@@ -760,8 +760,7 @@ func TestRoutedBrowserTabRequiresTunnelOpen(t *testing.T) {
 	assert.Contains(t, requireRejection(t, w, codes.PermissionDenied).message, "tunnel:open")
 
 	// Closing a routed tab still requires only browser:write so revoking tunnel:open cannot trap it open.
-	requireNoRejection(t, callBrowser(t, d, directNoTunnel, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER)))
+	closeBrowserTabAndWait(t, svc, d, directNoTunnel, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 }
 
 func TestBrowserTerminalUploads(t *testing.T) {
@@ -1656,22 +1655,27 @@ func TestBrowserCloseSerializesRowRetirement(t *testing.T) {
 			registerStoredBrowserTab(t, svc, tabID, "agent-tab")
 			unlock := sync.OnceFunc(svc.browserTabs.lock(tabID))
 			t.Cleanup(unlock)
+			// A CloseTab replies before its close ends, so the test waits for
+			// the outcome of the close.
+			var closing *startedClose
 			done := make(chan struct{})
-			w := newTestWriter()
-			go func() {
-				defer close(done)
-				if closeKind == "reconciliation" {
-					svc.closeRetiredTab(t.Context(), "user-1", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: tabID}, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
-					return
-				}
-				dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-			}()
+			if closeKind == "reconciliation" {
+				go func() {
+					defer close(done)
+					svc.closeRetiredTab(t.Context(), "user-1", &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: tabID}, keepWorktreeChoice)
+				}()
+			} else {
+				close(done)
+				closing = startCloseAs(t, d, t.Context(), browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+			}
 			waitForBrowserTabLockReferences(t, svc, tabID, 2)
 			_, err := svc.TabPayloads.Get(t.Context(), "user-1", tabID)
 			assert.NoError(t, err, "the row remains readable while another call holds the lock")
 			unlock()
 			<-done
-			assert.Empty(t, w.errors)
+			if closing != nil {
+				closing.wait(t, svc)
+			}
 			closed, rowGone := fake.calls()
 			assert.Equal(t, []string{"user-1/" + tabID}, closed)
 			assert.Equal(t, []bool{true}, rowGone)
@@ -1854,7 +1858,7 @@ func TestBrowserPendingCloseRefusesOpenCDPEndpointAndAgentRecording(t *testing.T
 			return closingOnOpenSession{browserSession: session, onEnsureOpen: func() {
 				row, err := svc.Queries.GetTabCreation(t.Context(), key)
 				require.NoError(t, err)
-				_, err = setCreationCancel(t.Context(), svc.Queries, row, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelLost, false)
+				_, err = setCreationCancel(t.Context(), svc.Queries, row, keepWorktreeChoice, cancelLost, false)
 				require.NoError(t, err)
 			}}
 		}}
@@ -1873,7 +1877,7 @@ func TestBrowserPendingCloseRefusesOpenCDPEndpointAndAgentRecording(t *testing.T
 		svc.Browsers = browserLifetimeManager{fakeBrowserManager: fake, wrap: func(session browserSession) browserSession {
 			row, err := svc.Queries.GetTabCreation(t.Context(), key)
 			require.NoError(t, err)
-			_, err = setCreationCancel(t.Context(), svc.Queries, row, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelLost, false)
+			_, err = setCreationCancel(t.Context(), svc.Queries, row, keepWorktreeChoice, cancelLost, false)
 			require.NoError(t, err)
 			return session
 		}}

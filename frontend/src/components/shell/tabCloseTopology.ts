@@ -1,8 +1,11 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { WorktreeCloseChoice } from './closeTabOnWorker'
 import type { CloseCheckout, CloseTabTreeReview } from './CloseTabTreeDialog'
+import type { TabIdentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import type { TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { OpBuilderCtx } from '~/lib/crdt/bridge'
 import type { TabCloseTopology } from '~/lib/crdt/tabHierarchy'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
@@ -13,14 +16,15 @@ import { create, toJsonString } from '@bufbuild/protobuf'
 import { userCRDTClient } from '~/api/clients'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { BatchRejectionReason, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { ctxFromBridge, getCRDTBridge } from '~/lib/crdt/bridge'
 import { guardedTabCloseBatch, planTabClose, tabWorkspaces } from '~/lib/crdt/tabHierarchy'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { warnKeptBranch } from './closeResultToast'
+import { KEEP_WORKTREE } from './closeTabOnWorker'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
 import { rejectionLabel } from './useOpsSubmitter'
 
@@ -240,7 +244,7 @@ export interface CommitTabTopologyDeps {
   retireAgentTabLocally: (agentId: string) => void
   ownerWorkspaceFor: (tab: Tab) => string | null
   migrateFocusAfterTabClose: (sourceTileId: string | undefined) => void
-  closeTabWithAction: (tab: Tab, worktreeAction: WorktreeAction, layoutCommitted?: boolean) => Promise<CloseTabResponse | undefined>
+  closeTabWithAction: (tab: Tab, worktree: WorktreeCloseChoice, layoutCommitted?: boolean) => Promise<TabCloseOutcome | undefined>
 }
 
 export async function commitTabTopology(
@@ -248,7 +252,7 @@ export async function commitTabTopology(
   topology: TabCloseTopology,
   tabs: readonly Tab[],
   structure?: StructuralClosePlan,
-  action: WorktreeAction = WorktreeAction.KEEP,
+  worktree: WorktreeCloseChoice = KEEP_WORKTREE,
 ) {
   const bridge = getCRDTBridge()
   if (!bridge?.commit)
@@ -266,7 +270,7 @@ export async function commitTabTopology(
   if (!batch.ops.length) {
     return {
       status: 'committed' as const,
-      results: new Map<string, Promise<CloseTabResponse | undefined>>(),
+      results: new Map<string, Promise<TabCloseOutcome | undefined>>(),
       isCurrent: () => getCRDTBridge() === bridge,
     }
   }
@@ -292,16 +296,23 @@ export async function commitTabTopology(
     tab.id,
     (async () => {
       if (!ordinary.has(tab.id)) {
-        if (tab.type === TabType.AGENT) {
-          deps.retireAgentTabLocally(tab.id)
-          if (!deps.ownerWorkspaceFor(tab))
-            deps.migrateFocusAfterTabClose(tab.tileId)
-          removeEmptyFloatingWindow(deps.layoutStore, deps.floatingWindowStore, deps.view, tab.tileId, tab.workspaceId)
+        // No code awaits this promise for a tab that is not ordinary, so a
+        // throw here must not become an unhandled rejection.
+        try {
+          if (tab.type === TabType.AGENT) {
+            deps.retireAgentTabLocally(tab.id)
+            if (!deps.ownerWorkspaceFor(tab))
+              deps.migrateFocusAfterTabClose(tab.tileId)
+            removeEmptyFloatingWindow(deps.layoutStore, deps.floatingWindowStore, deps.view, tab.tileId, tab.workspaceId)
+          }
+        }
+        catch (error) {
+          showWarnToast(`Closed ${tabDisplayLabel(tab)}, but cleanup could not finish.`, error)
         }
         return undefined
       }
       try {
-        return await deps.closeTabWithAction(tab, action, true)
+        return await deps.closeTabWithAction(tab, worktree, true)
       }
       catch (error) {
         showWarnToast(`Closed ${tabDisplayLabel(tab)}, but cleanup could not finish.`, error)
@@ -316,46 +327,48 @@ export async function commitTabTopology(
   }
 }
 
-export async function removeCheckout(workerId: string, path: string, removalSelectionId: string): Promise<void> {
-  try {
-    const result = await workerGit.removeGitWorktree(workerId, {
-      path,
-      removalSelectionId,
-      force: false,
-      deleteBranch: false,
-    })
-    if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.CONFIRMED)
-      showInfoToast(`Deleted worktree ${path}. The branch is available.`)
-    else if (result.reviewedOutcome === ReviewedWorktreeRemovalOutcome.REFUSED)
-      showWarnToast(`The Worker refused to remove ${path}. ${result.reviewedErrorHint}`.trim())
-    else
-      showWarnToast(`The Worker could not confirm removal of ${path}. ${result.reviewedErrorHint}`.trim())
-    if (result.cleanupWarning)
-      showWarnToast(result.cleanupWarning)
-  }
-  catch {
-    showWarnToast(`The Worker could not confirm removal of ${path}.`)
-  }
-}
-
-export async function removeReviewedWorktree(
-  row: CloseCheckout,
-  results: ReadonlyMap<string, Promise<CloseTabResponse | undefined>>,
-  isCurrent: () => boolean,
-): Promise<void> {
-  const path = row.review.checkoutPath
-  const dependencies = await Promise.all(row.review.tabs.map(tab => results.get(tab.tabId)))
-  if (!isCurrent())
-    return
-  const failures = dependencies.map(reply => reply?.teardownState)
-  if (!dependencies.length || failures.some(state => state !== TabTeardownState.CONFIRMED)) {
-    const reason = failures.includes(TabTeardownState.FAILED)
-      ? 'Worker cleanup failed.'
-      : !dependencies.length || failures.some(state => state === undefined || state === TabTeardownState.UNSPECIFIED)
-          ? 'Worker cleanup could not be confirmed.'
-          : 'Worker cleanup is pending.'
-    showWarnToast(`${path} was kept on disk. ${reason}`)
-    return
-  }
-  await removeCheckout(row.workerId, path, row.review.removalSelectionId)
+/**
+ * Starts the reviewed removal of a checkout right after the Hub committed the
+ * close of its tabs, and returns at once. The Worker waits for each tab of
+ * closingTabs to finish closing, then verifies the checkout and removes it with
+ * its branch, so the browser waits for no close outcome.
+ *
+ * The call waits for the reply while the channel to the Worker stays
+ * connected, because the Worker's wait has its own deadline. It never retries:
+ * the Worker consumes the selection once. The detached promise never rejects:
+ * every failure ends in a warning.
+ */
+export function startCheckoutRemoval(
+  workerId: string,
+  path: string,
+  removalSelectionId: string,
+  closingTabs: MessageInitShape<typeof TabIdentSchema>[],
+): void {
+  void (async () => {
+    try {
+      const result = await workerGit.removeReviewedWorktree(workerId, {
+        path,
+        removalSelectionId,
+        closingTabs,
+      }, { waitWhileConnected: true, retryUnavailable: false })
+      if (result.outcome === ReviewedWorktreeRemovalOutcome.CONFIRMED) {
+        const cleanup = result.branchCleanup
+        showInfoToast(cleanup && !cleanup.keptReason
+          ? `Deleted worktree ${path} and branch ${cleanup.branchName}.`
+          : `Deleted worktree ${path}.`)
+        warnKeptBranch(cleanup)
+      }
+      else if (result.outcome === ReviewedWorktreeRemovalOutcome.REFUSED) {
+        showWarnToast(`The Worker refused to remove ${path}. ${result.errorHint}`.trim())
+      }
+      else {
+        showWarnToast(`The Worker could not confirm removal of ${path}. ${result.errorHint}`.trim())
+      }
+      if (result.cleanupWarning)
+        showWarnToast(result.cleanupWarning)
+    }
+    catch {
+      showWarnToast(`The Worker could not confirm removal of ${path}.`)
+    }
+  })()
 }

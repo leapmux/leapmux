@@ -91,12 +91,9 @@ func TestWatchWorkerSemanticEventsReplaysAClosedTabFromAnEmptyWorker(t *testing.
 	// A Worker feed admission waits for the queued publication.
 	_, _, err := journal.OpenFeed(ctx, terminalKind, ready.GetCursor())
 	require.NoError(t, err)
-	closed := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
 		Tab: terminalTabIdent(tabID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, closed)
-	require.Empty(t, closed.errors)
-	require.Len(t, closed.responses, 1)
+	})
 	liveID := openTerminalViaRPC(t, svc, dispatcher, newTestWriter(), t.TempDir())
 	var bells []*leapmuxv1.SemanticWorkerWatchRecord
 	resumed := watch(ready.GetCursor(), true, func(frame *leapmuxv1.WatchWorkerSemanticEventsResponse) bool {

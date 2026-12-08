@@ -188,11 +188,9 @@ func TestCloseAgentOnChildKeepsRowAndTranscript(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab: agentTabIdent(childID),
-	}, w)
-	require.Empty(t, w.errors)
+	})
 
 	// The child row must NOT be marked closed_at.
 	child, err := svc.Queries.GetAgentByID(ctx, childID)
@@ -524,11 +522,9 @@ func TestCloseAgentOnRootClosesDescendantsAndMarksTasksStopped(t *testing.T) {
 	// Close the ROOT (not the child tab). This drives rootTeardown +
 	// rootClose: CloseAgent over the whole tree id list, CleanupAgent per
 	// descendant, and MarkAgentBackgroundTasksExited(root, stopped=true).
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab: agentTabIdent(rootID),
-	}, w)
-	require.Empty(t, w.errors, "CloseTab on the root must succeed")
+	})
 
 	// Both the root and the descendant child are stamped closed_at.
 	rootAfter, err := svc.Queries.GetAgentByID(ctx, rootID)
@@ -579,12 +575,7 @@ func TestCloseAgentReportsDescendantTabsToTheCaller(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, grandchildID)
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(rootID)}, w)
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(rootID)})
 
 	assert.ElementsMatch(t, []string{childID, grandchildID}, resp.GetDescendantAgentIds(),
 		"every subagent below the closed agent is reported, at any depth")
@@ -654,12 +645,7 @@ func TestCloseAgentOnChildStillReportsItsOwnDescendants(t *testing.T) {
 		SpawnSpanID:  "spawn-span-2", ProviderChildKey: "row-key-2", Title: "grandchild task"})
 	require.NoError(t, err)
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(childID)}, w)
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(childID)})
 
 	assert.Equal(t, []string{grandchildID}, resp.GetDescendantAgentIds())
 
@@ -682,12 +668,7 @@ func TestCloseAgentReportsNoDescendantsForALeafAgent(t *testing.T) {
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}))
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("leaf-1")}, w)
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("leaf-1")})
 
 	assert.Empty(t, resp.GetDescendantAgentIds())
 }

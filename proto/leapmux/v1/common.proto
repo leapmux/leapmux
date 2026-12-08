@@ -82,6 +82,17 @@ enum WorktreeRemovalOutcome {
   WORKTREE_REMOVAL_OUTCOME_FAILED = 3;            // Last reference, but removal failed (failure_* populated)
 }
 
+// What a worktree removal did with the local branch that the worktree had
+// checked out. The Worker deletes the branch only while it still points at
+// the commit that the removal recorded.
+message WorktreeBranchCleanup {
+  // The local branch name, such as "feature/login".
+  string branch_name = 1;
+  // Empty when the branch is gone. Otherwise, one sentence that says why
+  // the Worker kept the branch.
+  string kept_reason = 2;
+}
+
 // --- Per-file git status ---
 
 // GitFileStatusCode describes the status of a file in the index or working tree.

@@ -139,6 +139,38 @@ describe('channelRpc', () => {
     expect(released()).toEqual([1])
   })
 
+  it('waits beyond the RPC deadline for a call that waits while connected', async () => {
+    vi.useFakeTimers()
+    const ch = makeChannel()
+    const { mux, released } = makeMux()
+    const waiting = mux.call(ch, 'RemoveReviewedWorktree', new Uint8Array(), 'while-connected')
+    const ordinary = mux.call(ch, 'Slow', new Uint8Array())
+    const timedOut = expect(ordinary).rejects.toThrow('timed out')
+    await vi.advanceTimersByTimeAsync(60_000)
+    await timedOut
+    expect(released()).toEqual([2])
+    expect(ch.pendingRequests.has(1)).toBe(true)
+    mux.deliverResponse(ch, 1, create(InnerRpcResponseSchema, {
+      result: {
+        case: 'payload',
+        value: new Uint8Array([37]),
+      },
+    }))
+    await expect(waiting).resolves.toEqual(new Uint8Array([37]))
+    expect(ch.pendingRequests.size).toBe(0)
+  })
+
+  it('ends a call that waits while connected when the channel drains', async () => {
+    vi.useFakeTimers()
+    const ch = makeChannel()
+    const { mux } = makeMux()
+    const waiting = mux.call(ch, 'RemoveReviewedWorktree', new Uint8Array(), 'while-connected')
+    const disconnected = new ChannelError('transport', 'closed')
+    mux.drainChannel(ch, disconnected, 'error')
+    await expect(waiting).rejects.toBe(disconnected)
+    expect(ch.pendingRequests.size).toBe(0)
+  })
+
   it('drops the pending entry and releases the id when call is aborted', async () => {
     const ch = makeChannel()
     const { mux, released } = makeMux()

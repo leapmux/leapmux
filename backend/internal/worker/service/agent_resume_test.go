@@ -690,12 +690,9 @@ func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 
 	// The real CloseTab RPC joins the resume that it cancels. It runs on its own
 	// goroutine because that resume is still blocked.
-	closeWriter := newTestWriter()
-	closeDone := make(chan struct{})
-	go func() {
-		defer close(closeDone)
-		dispatchCloseTab(dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, closeWriter)
-	}()
+	closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{
+		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+	})
 
 	assert.Eventually(t, func() bool {
 		c := rec.ctxFor("agent-1")
@@ -705,12 +702,7 @@ func TestAgentResume_ACloseCancelsAnInFlightResume(t *testing.T) {
 
 	close(rec.block)
 	r.WaitForSweepForTest()
-	select {
-	case <-closeDone:
-	case <-testutil.DeadlineContext(t).Done():
-		t.Fatal("the close did not finish after the resume ended")
-	}
-	result := readCloseTab(t, closeWriter)
+	result := closing.wait(t, svc)
 	assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 }
 

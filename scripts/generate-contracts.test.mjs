@@ -37,6 +37,7 @@ import {
   checkRetry,
   checkScopes,
   checkSessionInfo,
+  checkTabClose,
   checkTabNames,
   checkTerminal,
   checkTheme,
@@ -70,6 +71,7 @@ import {
   emitGoProviders,
   emitGoRetry,
   emitGoSessionInfo,
+  emitGoTabClose,
   emitGoTerminal,
   emitGoTheme,
   emitGoTrustedProxies,
@@ -97,6 +99,7 @@ import {
   emitTsProviders,
   emitTsRetry,
   emitTsSessionInfo,
+  emitTsTabClose,
   emitTsTerminal,
   emitTsTheme,
   emitTsTrustedProxies,
@@ -168,6 +171,7 @@ const PAGINATION = readContract('pagination')
 const FILE_READ = readContract('file-read')
 const BROWSER_FILES = readContract('browser-files')
 const TERMINAL = readContract('terminal')
+const TAB_CLOSE = readContract('tab-close')
 const TRUSTED_PROXIES = readContract('trusted-proxies')
 const USER_SETTINGS = readContract('user-settings')
 const DESKTOP_FOR_SETTINGS = readContract('desktop')
@@ -537,6 +541,50 @@ describe('checkBrowserFiles', () => {
   })
 })
 
+describe('checkTabClose', () => {
+  it('accepts the shipped contract', () => {
+    expect(() => checkTabClose(TAB_CLOSE)).not.toThrow()
+  })
+
+  it('rejects a client wait that does not exceed the close budget', () => {
+    for (const clientWaitSeconds of [TAB_CLOSE.closeBudgetSeconds, TAB_CLOSE.closeBudgetSeconds - 1]) {
+      expectContractError(
+        () => checkTabClose({ ...TAB_CLOSE, clientWaitSeconds }),
+        'clientWaitSeconds must be greater than closeBudgetSeconds and less than outcomeLifetimeSeconds',
+      )
+    }
+  })
+
+  it('rejects a client wait that is not below the outcome lifetime', () => {
+    for (const clientWaitSeconds of [TAB_CLOSE.outcomeLifetimeSeconds, TAB_CLOSE.outcomeLifetimeSeconds + 1]) {
+      expectContractError(
+        () => checkTabClose({ ...TAB_CLOSE, clientWaitSeconds }),
+        'clientWaitSeconds must be greater than closeBudgetSeconds and less than outcomeLifetimeSeconds',
+      )
+    }
+  })
+
+  it('rejects a zero, negative, fractional, unsafe or non-numeric time', () => {
+    const invalid = [
+      0,
+      -1,
+      1.5,
+      2 ** 53,
+      '60',
+      null,
+      undefined,
+    ]
+    for (const key of ['closeBudgetSeconds', 'outcomeLifetimeSeconds', 'clientWaitSeconds']) {
+      for (const value of invalid) {
+        expectContractError(
+          () => checkTabClose({ ...TAB_CLOSE, [key]: value }),
+          `${key} must be a positive safe integer`,
+        )
+      }
+    }
+  })
+})
+
 describe('checkFileRead', () => {
   it('accepts the shipped contract', () => {
     expect(() => checkFileRead(FILE_READ, WIRE)).not.toThrow()
@@ -818,6 +866,20 @@ describe('emitters', () => {
   it('emits the terminal scrollback for Go and TypeScript', () => {
     expect(emitGoTerminal({ ...TERMINAL, scrollbackLines: 1234 })).toContain('const TerminalScrollbackLines = 1234\n')
     expect(emitTsTerminal({ ...TERMINAL, scrollbackLines: 1234 })).toContain('export const TERMINAL_SCROLLBACK_LINES = 1234 as const\n')
+  })
+
+  it('emits the tab close times for Go and TypeScript', () => {
+    const go = emitGoTabClose({
+      ...TAB_CLOSE,
+      closeBudgetSeconds: 61,
+      outcomeLifetimeSeconds: 601,
+      clientWaitSeconds: 121,
+    })
+    expect(go).toContain('import "time"\n')
+    expect(go).toContain('TabCloseBudget          = 61 * time.Second\n')
+    expect(go).toContain('TabCloseOutcomeLifetime = 601 * time.Second\n')
+    expect(go).toContain('TabCloseClientWait      = 121 * time.Second\n')
+    expect(emitTsTabClose({ ...TAB_CLOSE, clientWaitSeconds: 121 })).toContain('export const TAB_CLOSE_CLIENT_WAIT_MS = 121000 as const\n')
   })
 
   it('emits the file read limit for Go and TypeScript', () => {
@@ -2114,6 +2176,7 @@ describe('generate', () => {
       'backend/generated/contracts/retry.go',
       'backend/generated/contracts/scopes.go',
       'backend/generated/contracts/session-info.go',
+      'backend/generated/contracts/tab-close.go',
       'backend/generated/contracts/tab-names.go',
       'backend/generated/contracts/tab-types.go',
       'backend/generated/contracts/terminal.go',
@@ -2184,6 +2247,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/retry.ts',
       'frontend/src/generated/contracts/scopes.ts',
       'frontend/src/generated/contracts/session-info.ts',
+      'frontend/src/generated/contracts/tab-close.ts',
       'frontend/src/generated/contracts/tab-names.ts',
       'frontend/src/generated/contracts/tab-types.ts',
       'frontend/src/generated/contracts/terminal.ts',

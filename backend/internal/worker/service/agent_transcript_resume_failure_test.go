@@ -416,7 +416,7 @@ func TestARecoveringClearIsAStartupThatACloseCancels(t *testing.T) {
 	assert.Empty(t, startupError)
 	assert.Equal(t, agentStartupLabel("Restarting", leapmuxv1.AgentProvider_AGENT_PROVIDER_GEMINI_CLI), startupMessage)
 
-	closeTabThroughRPC(t, dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID})
+	closeTabThroughRPC(t, svc, dispatcher, &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: agentID})
 	assert.ErrorIs(t, launchCtx.Err(), context.Canceled, "the close did not reach the launch of the recovering clear")
 	drainAllInFlight(svc)
 

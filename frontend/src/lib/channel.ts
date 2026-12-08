@@ -35,7 +35,7 @@ import type { OpeningChannel } from './channelOpen'
  */
 import type { ChannelOpenMode, ChannelOpenScope } from './channelPool'
 import type { ChannelSocket } from './channelRelay'
-import type { StreamAction } from './channelRpc'
+import type { ChannelReplyWait, StreamAction } from './channelRpc'
 import type { SessionWorkerPort } from './channelSessionClient'
 import type { WorkerKeyPinSnapshot } from './keyPinStore'
 import type { WorkerKeyBundle } from './workerKeyBundle'
@@ -609,7 +609,7 @@ export class ChannelManager {
    * cancel: future channel revisions can add one without changing
    * any caller.
    */
-  call(channelId: string, method: string, payload: Uint8Array, timeoutMs?: number, signal?: AbortSignal): Promise<Uint8Array> {
+  call(channelId: string, method: string, payload: Uint8Array, replyWait?: ChannelReplyWait, signal?: AbortSignal): Promise<Uint8Array> {
     const ch = this.pool.get(channelId)
     if (!ch || ch.state === 'closed') {
       return Promise.reject(channelNotOpenError())
@@ -627,7 +627,7 @@ export class ChannelManager {
     catch (err) {
       return Promise.reject(err)
     }
-    return this.rpc.call(ch, method, payload, timeoutMs, signal)
+    return this.rpc.call(ch, method, payload, replyWait, signal)
   }
 
   /**
@@ -788,7 +788,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -802,7 +802,9 @@ export class ChannelManager {
       ? accountSignal
       : AbortSignal.any([opts.signal, accountSignal])
     const opening = this.getOrOpenChannel(workerId, scope)
-    const channelId = opts?.signal
+    // A call that waits while connected has no deadline, so an account change
+    // must end its wait for the channel too.
+    const channelId = opts?.signal || opts?.waitWhileConnected
       ? await waitWithAbort(opening, signal, () => abortError(signal, procedure))
       : await opening
     // Re-check after the (potentially async) channel-open: a long
@@ -822,7 +824,8 @@ export class ChannelManager {
     const payload = toBinary(reqSchema, msg)
     let responsePayload
     try {
-      responsePayload = await this.call(channelId, procedure, payload, opts?.timeoutMs, signal)
+      const replyWait = opts?.waitWhileConnected ? 'while-connected' : opts?.timeoutMs
+      responsePayload = await this.call(channelId, procedure, payload, replyWait, signal)
     }
     catch (err) {
       log.debug('callWorker error', {

@@ -80,7 +80,7 @@ func (p *tabReconciliationPass) ReapIf(kind leapmuxv1.TabType, owner, tabID stri
 		return false, false
 	}
 	tab := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
-	_, disposition := svc.closeRetiredTabIf(c.ctx, ownerID.String(), tab, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, func() bool {
+	_, disposition := svc.closeRetiredTabIf(c.ctx, ownerID.String(), tab, keepWorktreeChoice, func() bool {
 		c.mu.Lock()
 		newer := c.versions[newOwnedTabKey(kind, tabID, owner)] > p.generation
 		c.mu.Unlock()

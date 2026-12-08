@@ -387,7 +387,7 @@ func TestTabClose_BrowserKeepDoesNotRequireGitReadScope(t *testing.T) {
 			return nil, connect.NewError(connect.CodePermissionDenied, authscope.NotGrantedDenial(leapmuxv1.Scope_SCOPE_GIT_READ))
 		})
 		env.worker.setAnswer(leapmuxv1connect.WorkerTabServiceCloseTabProcedure, func([]byte) (proto.Message, error) {
-			return &leapmuxv1.CloseTabResponse{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED}, nil
+			return &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED}, nil
 		})
 		data := runControl(t, "tab", "close", testBrowserTabID, "--worktree", "keep").Data(t)
 		assert.Equal(t, testBrowserTabID, data["id"])
@@ -499,7 +499,7 @@ func TestBulkCloses_DoNotTreatGitReadDenialAsFatalBrowserRefusal(t *testing.T) {
 				return nil, connect.NewError(connect.CodePermissionDenied, gitReadDenial)
 			},
 			leapmuxv1connect.WorkerTabServiceCloseTabProcedure: func([]byte) (proto.Message, error) {
-				return &leapmuxv1.CloseTabResponse{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED}, nil
+				return &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED}, nil
 			},
 		}}
 		startBrowserIPC(t, &recordingHub{}, w, func(r *controlipc.Router) {

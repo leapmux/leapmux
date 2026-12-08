@@ -344,3 +344,246 @@ func TestGitOps_CreateWorktreeExistingPathAndDirtyRemovePreconditions(t *testing
 	require.Len(t, wRemove.errors, 1)
 	assert.Equal(t, int32(codes.FailedPrecondition), wRemove.errors[0].code)
 }
+
+// TestRemoveReviewedWorktreeRefusesAnUnresolvablePath guards the path check of
+// the reviewed removal: a path that does not resolve is refused before any
+// selection is read.
+func TestRemoveReviewedWorktreeRefusesAnUnresolvablePath(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path:               "relative/path",
+		RemovalSelectionId: "x",
+	}, w)
+
+	require.Len(t, w.errors, 1)
+	assert.Equal(t, int32(codes.PermissionDenied), w.errors[0].code)
+	assert.Equal(t, "access denied", w.errors[0].message)
+	assert.Empty(t, w.responses)
+}
+
+// addLinkedWorktree adds a linked worktree of repo on a new branch, from the
+// HEAD of repo, and returns its path.
+func addLinkedWorktree(t *testing.T, repo, branch string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), branch)
+	run(t, repo, "git", "worktree", "add", "-b", branch, dir)
+	return dir
+}
+
+// addUnmergedWorktree adds a linked worktree on branch with one commit that
+// the HEAD of repo lacks, and no upstream.
+func addUnmergedWorktree(t *testing.T, repo, branch string) string {
+	t.Helper()
+	dir := addLinkedWorktree(t, repo, branch)
+	run(t, dir, "git", "commit", "--allow-empty", "-m", "unmerged work")
+	return dir
+}
+
+// addPushedWorktree adds a linked worktree on branch with one commit that the
+// HEAD of repo lacks, pushed to a bare remote with an upstream. It returns
+// the worktree, the bare remote, and the pushed commit.
+func addPushedWorktree(t *testing.T, repo, branch string) (dir, remote, pushed string) {
+	t.Helper()
+	remote = t.TempDir()
+	initBareRepo(t, remote)
+	run(t, repo, "git", "remote", "add", "origin", remote)
+	dir = addUnmergedWorktree(t, repo, branch)
+	run(t, dir, "git", "push", "-u", "origin", branch)
+	return dir, remote, strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
+}
+
+func dispatchRemoveGitWorktree(d testRPCDispatcher, request *leapmuxv1.RemoveGitWorktreeRequest) *testResponseWriter {
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, request, w)
+	return w
+}
+
+// removedWorktreeResponse returns the one successful response of w.
+func removedWorktreeResponse(t *testing.T, w *testResponseWriter) *leapmuxv1.RemoveGitWorktreeResponse {
+	t.Helper()
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var response leapmuxv1.RemoveGitWorktreeResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+	return &response
+}
+
+// assertUnmergedRefusal asserts the refusal of 4.3 for branch and target, and
+// that the Worker changed nothing.
+func assertUnmergedRefusal(t *testing.T, w *testResponseWriter, repo, dir, branch, target string) {
+	t.Helper()
+	require.Len(t, w.errors, 1, "responses: %d", len(w.responses))
+	assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+	assert.Equal(t, `the branch "`+branch+`" has commits that are not merged into `+target+`. Keep the branch, or force the removal to delete it`, w.errors[0].message)
+	assert.DirExists(t, dir)
+	assert.True(t, localBranchExists(t, repo, branch))
+}
+
+func TestRemoveGitWorktreeRefusesAnUnmergedBranch(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir := addUnmergedWorktree(t, repo, "feat-unmerged")
+
+	w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
+
+	assertUnmergedRefusal(t, w, repo, dir, "feat-unmerged", "HEAD")
+}
+
+func TestRemoveGitWorktreeDeletesAMergedBranch(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir := addLinkedWorktree(t, repo, "feat-merged")
+
+	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
+
+	assert.NoDirExists(t, dir)
+	assert.False(t, localBranchExists(t, repo, "feat-merged"))
+	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "feat-merged"}, response.GetBranchCleanup()), "branch cleanup %v", response.GetBranchCleanup())
+}
+
+func TestRemoveGitWorktreeDeletesAPushedBranch(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir, remote, pushed := addPushedWorktree(t, repo, "feat-pushed")
+
+	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
+
+	assert.NoDirExists(t, dir)
+	assert.False(t, localBranchExists(t, repo, "feat-pushed"))
+	require.NotNil(t, response.GetBranchCleanup())
+	assert.Empty(t, response.GetBranchCleanup().GetKeptReason())
+	assert.Equal(t, pushed, strings.TrimSpace(run(t, remote, "git", "rev-parse", "refs/heads/feat-pushed")), "the remote keeps the pushed commit")
+}
+
+func TestRemoveGitWorktreeForceDeletesAnUnmergedBranch(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir := addUnmergedWorktree(t, repo, "feat-forced")
+
+	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: true}))
+
+	assert.NoDirExists(t, dir)
+	assert.False(t, localBranchExists(t, repo, "feat-forced"))
+	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "feat-forced"}, response.GetBranchCleanup()), "branch cleanup %v", response.GetBranchCleanup())
+}
+
+func TestRemoveGitWorktreeRefusesABranchAheadOfItsUpstream(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// mergedIntoHead also merges the unpushed commit into the HEAD of the
+		// main worktree, so only the upstream lacks it.
+		mergedIntoHead bool
+	}{
+		{name: "ahead of its upstream"},
+		{name: "merged into HEAD but not pushed", mergedIntoHead: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, d, _ := setupTestService(t)
+			repo := testutil.NewGitRepo(t)
+			dir, _, _ := addPushedWorktree(t, repo, "feat-ahead")
+			run(t, dir, "git", "commit", "--allow-empty", "-m", "unpushed work")
+			if tc.mergedIntoHead {
+				run(t, repo, "git", "merge", "--ff-only", "feat-ahead")
+			}
+
+			w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
+
+			assertUnmergedRefusal(t, w, repo, dir, "feat-ahead", "origin/feat-ahead")
+		})
+	}
+}
+
+func TestRemoveGitWorktreeRefusesWhenHeadIsUnborn(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir := addUnmergedWorktree(t, repo, "feat-unborn-head")
+	run(t, repo, "git", "checkout", "--orphan", "empty")
+
+	w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
+
+	assertUnmergedRefusal(t, w, repo, dir, "feat-unborn-head", "HEAD")
+}
+
+func TestRemoveGitWorktreeKeepsTheBranch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// prepare adds the worktree and returns its path and its branch, or ""
+		// for a detached HEAD.
+		prepare func(t *testing.T, repo string) (dir, branch string)
+		request func(dir string) *leapmuxv1.RemoveGitWorktreeRequest
+	}{
+		{
+			name: "an unmerged branch with keep_branch",
+			prepare: func(t *testing.T, repo string) (string, string) {
+				return addUnmergedWorktree(t, repo, "feat-kept"), "feat-kept"
+			},
+			request: func(dir string) *leapmuxv1.RemoveGitWorktreeRequest {
+				return &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, KeepBranch: true}
+			},
+		},
+		{
+			name: "a dirty worktree with force and keep_branch",
+			prepare: func(t *testing.T, repo string) (string, string) {
+				dir := addUnmergedWorktree(t, repo, "feat-dirty-kept")
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "untracked.txt"), []byte("dirty\n"), 0o600))
+				return dir, "feat-dirty-kept"
+			},
+			request: func(dir string) *leapmuxv1.RemoveGitWorktreeRequest {
+				return &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: true, KeepBranch: true}
+			},
+		},
+		{
+			name: "a detached HEAD",
+			prepare: func(t *testing.T, repo string) (string, string) {
+				dir := filepath.Join(t.TempDir(), "detached")
+				run(t, repo, "git", "worktree", "add", "--detach", dir)
+				return dir, ""
+			},
+			request: func(dir string) *leapmuxv1.RemoveGitWorktreeRequest {
+				return &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, d, _ := setupTestService(t)
+			repo := testutil.NewGitRepo(t)
+			dir, branch := tc.prepare(t, repo)
+
+			response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, tc.request(dir)))
+
+			assert.NoDirExists(t, dir)
+			assert.Nil(t, response.GetBranchCleanup(), "a kept or absent branch has no branch step")
+			if branch != "" {
+				assert.True(t, localBranchExists(t, repo, branch))
+			}
+		})
+	}
+}
+
+func TestRemoveGitWorktreeReportsAKeptBranch(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir := addLinkedWorktree(t, repo, "feat-locked-ref")
+	// A held ref lock makes git refuse the branch delete.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "refs", "heads", "feat-locked-ref.lock"), nil, 0o600))
+
+	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
+
+	assert.NoDirExists(t, dir)
+	assert.True(t, localBranchExists(t, repo, "feat-locked-ref"))
+	require.NotNil(t, response.GetBranchCleanup())
+	assert.True(t, strings.HasPrefix(response.GetBranchCleanup().GetKeptReason(), "Git could not delete the branch: "), response.GetBranchCleanup().GetKeptReason())
+}

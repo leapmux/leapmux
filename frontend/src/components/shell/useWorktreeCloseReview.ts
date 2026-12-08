@@ -14,8 +14,7 @@ import {
   commitTabTopology,
   inspectCheckoutSet,
   refreshCloseState,
-  removeCheckout,
-  removeReviewedWorktree,
+  startCheckoutRemoval,
 } from './tabCloseTopology'
 
 type RefreshWorktreeReview = (review: WorktreeTabReview) => void
@@ -150,14 +149,12 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
         ? 'tab'
         : 'tabs'}.`)
     }
-    if (checkout) {
-      await removeReviewedWorktree({
-        ...checkout,
-        review: { ...checkout.review, removalSelectionId: selectionId },
-      }, outcome.results, outcome.isCurrent)
-    }
-    else if (outcome.isCurrent()) {
-      await removeCheckout(workerId, path, selectionId)
+    // The Worker waits for the closing tabs, so the dialog closes once the
+    // Hub committed the close, and the removal reports with its own toast.
+    if (outcome.isCurrent()) {
+      startCheckoutRemoval(workerId, path, selectionId, checkout
+        ? [...checkout.review.tabs]
+        : [])
     }
     return true
   }

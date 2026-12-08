@@ -827,10 +827,9 @@ func TestArtifactsTabCloseRequiresArtifactReadScope(t *testing.T) {
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, storedKind)
 
 	// artifact:read caller can close the ARTIFACTS tab cleanly.
-	callArtifactRPC(t, dispatcher, artifactReadOnly, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{
-			Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
-		}, &leapmuxv1.CloseTabResponse{})
+	startCloseAs(t, dispatcher, t.Context(), artifactReadOnly, &leapmuxv1.CloseTabRequest{
+		Tab: &leapmuxv1.TabIdent{TabId: tabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACTS},
+	}).wait(t, svc)
 }
 
 func TestArtifactsTabRejectsWorktreeRemoveBeforeGitWrite(t *testing.T) {
@@ -1088,10 +1087,9 @@ func TestArtifactRPCsRequireDedicatedArtifactScopes(t *testing.T) {
 		&leapmuxv1.GetTabPayloadRequest{TabId: viewerTabID}, &gotViewer)
 	require.Equal(t, artifactID, gotViewer.GetPayload().GetArtifact().GetRef().GetArtifactId())
 
-	callArtifactRPC(t, dispatcher, artifactWrite, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{
-			Tab: &leapmuxv1.TabIdent{TabId: viewerTabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
-		}, &leapmuxv1.CloseTabResponse{})
+	startCloseAs(t, dispatcher, t.Context(), artifactWrite, &leapmuxv1.CloseTabRequest{
+		Tab: &leapmuxv1.TabIdent{TabId: viewerTabID, TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT},
+	}).wait(t, svc)
 	_, err := svc.TabPayloads.TabTypeOf(t.Context(), svc.RegisteredBy().String(), viewerTabID)
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
 

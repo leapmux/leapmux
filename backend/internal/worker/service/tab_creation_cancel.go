@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 
 	"connectrpc.com/connect/v2"
 
@@ -21,7 +22,12 @@ import (
 // cancelPendingCreation reads and writes the journal under the caller's
 // creation lock. It releases the lock before waiting for the Hub. When it
 // returns false, the caller still holds the lock for ordinary retirement.
-func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Caller, request *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter, unlock func()) bool {
+// A pending close also changes canonical workspace state, so it requires write.
+//
+// It keeps its synchronous checks and their RPC errors. A close that it
+// accepts replies at once, and the result of the cancellation arrives later as
+// the outcome of the request's close_id.
+func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmuxv1.CloseTabRequest, sender channel.ResponseWriter, unlock func()) bool {
 	validatedOwner, ownerOK := userid.OwnerFilter(caller.UserID)
 	if !ownerOK {
 		unlock()
@@ -95,7 +101,7 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 			sendInvalidArgument(sender, actionErr.Error())
 			return true
 		}
-		if int64(action) != row.CancelAction.Int64 {
+		if !sameCreationClose(row, worktreeCloseChoice{Action: action, ExpectedHeadCommit: request.ExpectedHeadCommit}) {
 			unlock()
 			sendFailedPrecondition(sender, "the creation already has a different close action")
 			return true
@@ -105,7 +111,7 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		if resultErr != nil {
 			sendInternalError(sender, resultErr.Error())
 		} else {
-			sendProtoResponse(sender, result)
+			svc.reportAndAcknowledge(sender, caller.UserID, request, result)
 			if row.CancelProgressPayload != nil {
 				svc.TriggerTabCreationRecovery()
 			}
@@ -122,7 +128,9 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		sendInvalidArgument(sender, actionErr.Error())
 		return true
 	}
-	if row.State == creationCancelRequested && row.CancelAction.Int64 != int64(action) {
+	// handleCloseTab validated the pin before this call.
+	choice := worktreeCloseChoice{Action: action, ExpectedHeadCommit: request.ExpectedHeadCommit}
+	if row.State == creationCancelRequested && !sameCreationClose(row, choice) {
 		unlock()
 		sendFailedPrecondition(sender, "the creation already has a different close action")
 		return true
@@ -152,22 +160,64 @@ func (svc *Service) cancelPendingCreation(ctx context.Context, caller channel.Ca
 		if row.State == creationPublished {
 			mode = cancelRetired
 		}
-		svc.admitPendingCreationClose(ctx, row, action, mode, unlock, endClosing, sender)
+		svc.admitPendingCreationClose(caller.UserID, request, row, choice, mode, unlock, endClosing, sender)
 		return true
 	}
 	unlock()
-	result, err := svc.finishPendingCreationCancellation(ctx, row)
-	if err != nil {
-		sendFailedPrecondition(sender, err.Error())
-	} else {
-		sendProtoResponse(sender, result)
-	}
+	svc.reportCancellationLater(sender, caller.UserID, request, func() (*leapmuxv1.TabCloseOutcome, error) {
+		return svc.finishPendingCreationCancellation(svc.creations.ctx, row)
+	})
 	return true
 }
 
+// reportCancellationLater acknowledges the request at once, and reports the
+// result of the cancellation that wait returns as the outcome of the request's
+// close_id. A goroutine that beginCleanup counts waits for the result, so
+// Shutdown waits for the report too.
+func (svc *Service) reportCancellationLater(sender channel.ResponseWriter, owner userid.UserID, r *leapmuxv1.CloseTabRequest, wait func() (*leapmuxv1.TabCloseOutcome, error)) {
+	if !svc.beginCleanup() {
+		svc.reportAndAcknowledge(sender, owner, r, teardownResult(teardownPending, "the Worker is shutting down"))
+		return
+	}
+	go func() {
+		var outcome *leapmuxv1.TabCloseOutcome
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				slog.Error("tab cancellation report panicked", "tab_id", r.GetTab().GetTabId(), "panic", recovered, "stack", string(debug.Stack()))
+				outcome = teardownResult(teardownFailed, "The Worker could not finish closing the tab")
+			}
+			svc.closeOutcomes.report(owner, r.GetTab(), r.GetCloseId(), outcome)
+			svc.Cleanup.Done()
+		}()
+		result, err := wait()
+		if err != nil {
+			outcome = cancellationOutcome(err)
+			return
+		}
+		outcome = result
+	}()
+	sendProtoResponse(sender, &leapmuxv1.CloseTabResponse{})
+}
+
+// cancellationOutcome is the outcome of a creation cancellation that ended with
+// err. A refused cancellation is final, and any other error leaves the close
+// pending for the recovery to finish.
+func cancellationOutcome(err error) *leapmuxv1.TabCloseOutcome {
+	state := teardownPending
+	if errors.Is(err, errCancellationRefused) {
+		state = teardownFailed
+	}
+	return &leapmuxv1.TabCloseOutcome{
+		TeardownState:  state,
+		FailureMessage: "The Worker could not stop the tab's startup",
+		FailureDetail:  err.Error(),
+	}
+}
+
 // admitPendingCreationClose owns the exact fence and hands the result to the
-// existing cleanup flight. Disconnecting the requester only ends its wait.
-func (svc *Service) admitPendingCreationClose(ctx context.Context, row db.TabCreation, action leapmuxv1.WorktreeAction, mode leapmuxv1.TabPublicationCancellationMode, unlock func(), endClosing func(), sender channel.ResponseWriter) {
+// existing cleanup flight. It acknowledges the request at once; the result of
+// the cancellation arrives as the outcome of the request's close_id.
+func (svc *Service) admitPendingCreationClose(owner userid.UserID, r *leapmuxv1.CloseTabRequest, row db.TabCreation, choice worktreeCloseChoice, mode leapmuxv1.TabPublicationCancellationMode, unlock func(), endClosing func(), sender channel.ResponseWriter) {
 	c := svc.creations
 	c.mu.Lock()
 	if c.stopped {
@@ -182,7 +232,7 @@ func (svc *Service) admitPendingCreationClose(ctx context.Context, row db.TabCre
 	c.workers.Add(1)
 	c.mu.Unlock()
 	type closeOutcome struct {
-		result *leapmuxv1.CloseTabResponse
+		result *leapmuxv1.TabCloseOutcome
 		err    error
 	}
 	done := make(chan closeOutcome, 1)
@@ -200,7 +250,7 @@ func (svc *Service) admitPendingCreationClose(ctx context.Context, row db.TabCre
 						browserUnlock := svc.browserTabs.lock(row.TabID)
 						defer browserUnlock()
 					}
-					saved, err := setCreationCancel(c.ctx, svc.Queries, row, action, mode, true)
+					saved, err := setCreationCancel(c.ctx, svc.Queries, row, choice, mode, true)
 					if err == nil && leapmuxv1.TabType(row.TabType) == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 						if owner, ok := userid.New(row.UserID); ok {
 							svc.browserTabs.cancelUses(owner, row.TabID, errBrowserClosing, nil)
@@ -223,26 +273,15 @@ func (svc *Service) admitPendingCreationClose(ctx context.Context, row db.TabCre
 		result, err := svc.finishPendingCreationCancellation(c.ctx, saved)
 		done <- closeOutcome{result: result, err: err}
 	}()
-	select {
-	case <-ctx.Done():
-		sendFailedPrecondition(sender, "the Worker is still resolving the close")
-	case outcome := <-done:
-		if outcome.err != nil {
-			var status *rpcStatusError
-			if errors.As(outcome.err, &status) {
-				sendBrowserError(sender, outcome.err)
-			} else {
-				sendFailedPrecondition(sender, outcome.err.Error())
-			}
-		} else {
-			sendProtoResponse(sender, outcome.result)
-		}
-	}
+	svc.reportCancellationLater(sender, owner, r, func() (*leapmuxv1.TabCloseOutcome, error) {
+		outcome := <-done
+		return outcome.result, outcome.err
+	})
 }
 
 type creationCancellationFlight struct {
 	done   chan struct{}
-	result *leapmuxv1.CloseTabResponse
+	result *leapmuxv1.TabCloseOutcome
 	err    error
 }
 
@@ -284,15 +323,16 @@ func (svc *Service) confirmCancellation(ctx context.Context, row db.TabCreation,
 	}
 }
 
-func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, action leapmuxv1.WorktreeAction, mode leapmuxv1.TabPublicationCancellationMode, admitted bool) (db.TabCreation, error) {
+func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, choice worktreeCloseChoice, mode leapmuxv1.TabPublicationCancellationMode, admitted bool) (db.TabCreation, error) {
 	ownerID, ownerOK := userid.New(row.UserID)
 	if !ownerOK {
 		return row, errCreationOwnerMissing
 	}
 	row.UserID = ownerID.String()
-	actionValue, modeValue := sql.NullInt64{Int64: int64(action), Valid: true}, sql.NullInt64{Int64: int64(mode), Valid: true}
+	actionValue, modeValue := sql.NullInt64{Int64: int64(choice.Action), Valid: true}, sql.NullInt64{Int64: int64(mode), Valid: true}
+	pinValue := storedHeadPin(choice.ExpectedHeadCommit)
 	changed, err := q.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
-		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted,
+		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted, CancelExpectedHeadCommit: pinValue,
 		UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
 	})
 	if err != nil {
@@ -302,7 +342,23 @@ func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, a
 		return row, errors.New("tab creation changed before cancellation was saved")
 	}
 	row.State, row.CancelAction, row.CancelMode, row.CancelAdmitted = creationCancelRequested, actionValue, modeValue, admitted
+	row.CancelExpectedHeadCommit = pinValue
 	return row, nil
+}
+
+// storedHeadPin is the cancel_expected_head_commit value of a HEAD pin: NULL
+// for no pin.
+func storedHeadPin(pin *string) sql.NullString {
+	if pin == nil {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: *pin, Valid: true}
+}
+
+// sameCreationClose reports whether choice asks for the close that row already
+// admitted: the same action and the same HEAD pin.
+func sameCreationClose(row db.TabCreation, choice worktreeCloseChoice) bool {
+	return row.CancelAction.Int64 == int64(choice.Action) && row.CancelExpectedHeadCommit == storedHeadPin(choice.ExpectedHeadCommit)
 }
 
 func normalizedCreationCloseAction(action leapmuxv1.WorktreeAction) (leapmuxv1.WorktreeAction, error) {
@@ -314,18 +370,18 @@ func normalizedCreationCloseAction(action leapmuxv1.WorktreeAction) (leapmuxv1.W
 	}
 	return action, nil
 }
-func recordedCreationCloseResponse(row db.TabCreation) (*leapmuxv1.CloseTabResponse, error) {
+func recordedCreationCloseResponse(row db.TabCreation) (*leapmuxv1.TabCloseOutcome, error) {
 	if !row.CloseResponsePayload.Valid {
 		return nil, errors.New("the completed cancellation has no recorded result")
 	}
-	response := &leapmuxv1.CloseTabResponse{}
+	response := &leapmuxv1.TabCloseOutcome{}
 	if err := proto.Unmarshal(row.CloseResponsePayload.V, response); err != nil {
 		return nil, fmt.Errorf("decode the recorded close result: %w", err)
 	}
 	return response, nil
 }
 
-func (svc *Service) finishPendingCreationCancellation(ctx context.Context, row db.TabCreation) (*leapmuxv1.CloseTabResponse, error) {
+func (svc *Service) finishPendingCreationCancellation(ctx context.Context, row db.TabCreation) (*leapmuxv1.TabCloseOutcome, error) {
 	flight, err := svc.startCreationCancellation(row)
 	if err != nil {
 		return nil, err
@@ -419,7 +475,7 @@ func (svc *Service) admitCreationCancellation(ctx context.Context, row db.TabCre
 	return errors.New("the creation changed before the Worker recorded its cancellation fence")
 }
 
-func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreation) (*leapmuxv1.CloseTabResponse, error) {
+func (svc *Service) runCreationCancellation(ctx context.Context, row db.TabCreation) (*leapmuxv1.TabCloseOutcome, error) {
 	ownerID, ownerOK := userid.New(row.UserID)
 	if !ownerOK {
 		return nil, errCreationOwnerMissing

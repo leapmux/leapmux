@@ -669,20 +669,20 @@ func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
 					require.NoError(t, err)
 				}
 			}
-			remove := func() *leapmuxv1.RemoveGitWorktreeResponse {
+			remove := func() *leapmuxv1.RemoveReviewedWorktreeResponse {
 				t.Helper()
 				token := storeWorktreeRemovalTestSelection(t, svc, svc.RegisteredBy(), info)
 				writer := newTestWriter()
-				dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
-					&leapmuxv1.RemoveGitWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}, writer)
+				dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure,
+					&leapmuxv1.RemoveReviewedWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}, writer)
 				require.Empty(t, writer.rejections())
 				require.Len(t, writer.responsesSnapshot(), 1)
-				var response leapmuxv1.RemoveGitWorktreeResponse
+				var response leapmuxv1.RemoveReviewedWorktreeResponse
 				require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
 				return &response
 			}
 			runCleanup(ctx, svc.DB, svc.InputQueue, time.Now())
-			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetReviewedOutcome())
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetOutcome())
 			require.DirExists(t, checkout.WorkingDir)
 
 			finish()
@@ -693,7 +693,7 @@ func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
 				_, err = svc.Queries.GetTerminal(ctx, test.id)
 			}
 			require.ErrorIs(t, err, sql.ErrNoRows)
-			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, remove().GetReviewedOutcome())
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, remove().GetOutcome())
 		})
 	}
 }

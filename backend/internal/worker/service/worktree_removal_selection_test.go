@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/coder/quartz"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -21,12 +23,13 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
-func TestReviewedWorktreeRemovalKeepsObservedNewFilesAndKeepsTheBranch(t *testing.T) {
+func TestReviewedWorktreeRemovalKeepsObservedNewFilesAndDeletesTheBranch(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	repo := initRepo(t)
@@ -41,9 +44,9 @@ func TestReviewedWorktreeRemovalKeepsObservedNewFilesAndKeepsTheBranch(t *testin
 
 	sentinel := filepath.Join(worktree.WorkingDir, "my-untracked-file")
 	require.NoError(t, os.WriteFile(sentinel, []byte("keep me"), 0o600))
-	request := &leapmuxv1.RemoveGitWorktreeRequest{Path: worktree.WorkingDir, RemovalSelectionId: selection}
+	request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: worktree.WorkingDir, RemovalSelectionId: selection}
 	result := svc.removeReviewedWorktree(ctx, caller, request, worktree.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetReviewedOutcome())
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
 	contents, err := os.ReadFile(sentinel)
 	require.NoError(t, err)
 	require.Equal(t, "keep me", string(contents))
@@ -52,11 +55,12 @@ func TestReviewedWorktreeRemovalKeepsObservedNewFilesAndKeepsTheBranch(t *testin
 	selection = storeWorktreeRemovalTestSelection(t, svc, owner, info)
 	request.RemovalSelectionId = selection
 	result = svc.removeReviewedWorktree(ctx, caller, request, worktree.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetReviewedOutcome(), result)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
 	require.NoDirExists(t, worktree.WorkingDir)
-	require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/reviewed-removal"))
+	assert.False(t, localBranchExists(t, repo, "reviewed-removal"), "the reviewed removal deletes the branch")
+	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "reviewed-removal"}, result.GetBranchCleanup()), "branch cleanup %v", result.GetBranchCleanup())
 	result = svc.removeReviewedWorktree(ctx, caller, request, worktree.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetReviewedOutcome())
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
 }
 
 func TestReviewedWorktreeRemovalWaitsForRetiringTerminal(t *testing.T) {
@@ -88,11 +92,11 @@ func TestReviewedWorktreeRemovalWaitsForRetiringTerminal(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, live, "the terminal remains a reference after it leaves the live directory view")
 
-	request := &leapmuxv1.RemoveGitWorktreeRequest{Path: worktree.WorkingDir, RemovalSelectionId: selection}
+	request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: worktree.WorkingDir, RemovalSelectionId: selection}
 	caller := channel.LocalAgentCaller(owner)
 	result := svc.removeReviewedWorktree(ctx, caller, request, worktree.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetReviewedOutcome())
-	require.Contains(t, result.GetReviewedErrorHint(), "still stopping")
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
+	require.Contains(t, result.GetErrorHint(), "still stopping")
 	require.DirExists(t, worktree.WorkingDir)
 
 	_, err = svc.Queries.FinishTabTeardown(ctx, db.FinishTabTeardownParams(params))
@@ -100,7 +104,7 @@ func TestReviewedWorktreeRemovalWaitsForRetiringTerminal(t *testing.T) {
 	selection = storeWorktreeRemovalTestSelection(t, svc, owner, info)
 	request.RemovalSelectionId = selection
 	result = svc.removeReviewedWorktree(ctx, caller, request, worktree.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetReviewedOutcome(), result)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
 	require.NoDirExists(t, worktree.WorkingDir)
 }
 
@@ -152,9 +156,9 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 			owner := svc.RegisteredBy()
 			token := storeWorktreeRemovalTestSelection(t, svc, owner, info)
 			caller := channel.LocalAgentCaller(owner)
-			removed := make(chan *leapmuxv1.RemoveGitWorktreeResponse, 1)
+			removed := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
 			remove := func() {
-				request := &leapmuxv1.RemoveGitWorktreeRequest{Path: outer.WorkingDir, RemovalSelectionId: token}
+				request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: outer.WorkingDir, RemovalSelectionId: token}
 				removed <- svc.removeReviewedWorktree(ctx, caller, request, outer.WorkingDir)
 			}
 			type recoveryResult struct {
@@ -195,12 +199,13 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 				}
 				allow()
 				result := receiveWorktreeTestResult(t, ctx, removed)
-				require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetReviewedOutcome(), result)
+				require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
 				recovery := receiveWorktreeTestResult(t, ctx, recovered)
 				require.ErrorContains(t, recovery.err, "ancestor of the planned worktree changed")
 				require.False(t, recovery.recovered)
 				require.NoDirExists(t, outer.WorkingDir)
 				require.NoDirExists(t, destination)
+				require.Error(t, gitutil.Run(ctx, outerRepo, "show-ref", "--verify", "refs/heads/outer"), "the confirmed removal deletes its branch")
 			} else {
 				svc.worktreeLifecycle.afterCreationAdmissionFn = hold
 				svc.worktreeLifecycle.beforeRemovalAdmissionFn = func() { close(contender) }
@@ -216,10 +221,10 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 				require.NoError(t, recovery.err)
 				require.True(t, recovery.recovered)
 				result := receiveWorktreeTestResult(t, ctx, removed)
-				require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetReviewedOutcome(), result)
+				require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome(), result)
 				require.FileExists(t, filepath.Join(destination, ".git"))
+				require.NoError(t, gitutil.Run(ctx, outerRepo, "show-ref", "--verify", "refs/heads/outer"), "a refused removal keeps its branch")
 			}
-			require.NoError(t, gitutil.Run(ctx, outerRepo, "show-ref", "--verify", "refs/heads/outer"))
 			require.NoError(t, gitutil.Run(ctx, innerRepo, "show-ref", "--verify", "refs/heads/recovered"))
 		})
 	}
@@ -236,7 +241,7 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 	require.NoError(t, err)
 	owner := svc.RegisteredBy()
 	selection := storeWorktreeRemovalTestSelection(t, svc, owner, info)
-	request := &leapmuxv1.RemoveGitWorktreeRequest{Path: original.WorkingDir, RemovalSelectionId: selection}
+	request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: original.WorkingDir, RemovalSelectionId: selection}
 	entered := make(chan struct{})
 	contender := make(chan struct{})
 	release := make(chan struct{})
@@ -250,7 +255,7 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 		}
 	}
 	svc.worktreeLifecycle.beforeCreationAdmissionFn = func() { close(contender) }
-	removed := make(chan *leapmuxv1.RemoveGitWorktreeResponse, 1)
+	removed := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
 	go func() {
 		removed <- svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), request, original.WorkingDir)
 	}()
@@ -277,7 +282,7 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 	}
 	allow()
 	result := receiveWorktreeTestResult(t, ctx, removed)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetReviewedOutcome(), result)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
 	require.Empty(t, result.GetCleanupWarning())
 	recreated := receiveWorktreeTestResult(t, ctx, created)
 	require.NoError(t, recreated.err)
@@ -286,7 +291,7 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, recreated.state.WorktreeID, tracking.ID)
 	require.Equal(t, "replacement", tracking.BranchName)
-	require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/original"))
+	require.Error(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/original"), "the confirmed removal deletes its branch")
 	require.FileExists(t, filepath.Join(original.WorkingDir, ".git"))
 }
 
@@ -315,9 +320,9 @@ func TestReviewedRemovalDoesNotBlockUnrelatedWorkspaceCreation(t *testing.T) {
 		}
 		return repo.Run(ctx, "worktree", "remove", path)
 	}
-	removed := make(chan *leapmuxv1.RemoveGitWorktreeResponse, 1)
+	removed := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
 	go func() {
-		removed <- svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveGitWorktreeRequest{
+		removed <- svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveReviewedWorktreeRequest{
 			Path:               wtA.WorkingDir,
 			RemovalSelectionId: token,
 		}, wtA.WorkingDir)
@@ -343,7 +348,7 @@ func TestReviewedRemovalDoesNotBlockUnrelatedWorkspaceCreation(t *testing.T) {
 
 	allow()
 	result := receiveWorktreeTestResult(t, ctx, removed)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetReviewedOutcome(), result)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
 }
 
 func receiveWorktreeTestResult[T any](t *testing.T, ctx context.Context, results <-chan T) T {
@@ -389,9 +394,9 @@ func TestReviewedRemovalDoesNotRunASubmoduleCleanFilter(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, review.GetRemovalSelectionId())
 	require.NotEmpty(t, review.GetWorktreeRemovalBlockedReason())
-	request := &leapmuxv1.RemoveGitWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}
+	request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}
 	result := svc.removeReviewedWorktree(ctx, caller, request, checkout.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetReviewedOutcome())
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
 	require.FileExists(t, file)
 	require.NoFileExists(t, marker)
 }
@@ -421,11 +426,11 @@ func TestReviewedWorktreeRemovalRefusesExecutableFiltersBeforeReadingStatus(t *t
 	require.NoError(t, err)
 	require.Empty(t, review.GetRemovalSelectionId())
 	require.Contains(t, review.GetWorktreeRemovalBlockedReason(), "executable Git filters")
-	result := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveGitWorktreeRequest{
+	result := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
 		Path: worktree.WorkingDir, RemovalSelectionId: selection,
 	}, worktree.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetReviewedOutcome())
-	require.Contains(t, result.GetReviewedErrorHint(), "executable Git filters")
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
+	require.Contains(t, result.GetErrorHint(), "executable Git filters")
 	require.NoFileExists(t, marker)
 	require.FileExists(t, file)
 }
@@ -497,30 +502,30 @@ func TestReviewedRemovalRPCReportsUncertainWithUTF8DiagnosticAfterNativeInvocati
 				}
 				return errors.New(strings.Repeat("a", maxDegradedHintDetail-2) + "é and omitted details")
 			}
-			remove := func() *leapmuxv1.RemoveGitWorktreeResponse {
+			remove := func() *leapmuxv1.RemoveReviewedWorktreeResponse {
 				w := newTestWriter()
-				dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
-					&leapmuxv1.RemoveGitWorktreeRequest{
+				dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure,
+					&leapmuxv1.RemoveReviewedWorktreeRequest{
 						Path: inspected.GetWorktreePath(), RemovalSelectionId: inspected.GetRemovalSelectionId(),
 					}, w)
 				require.Empty(t, w.errors)
 				require.Len(t, w.responses, 1)
-				var response leapmuxv1.RemoveGitWorktreeResponse
+				var response leapmuxv1.RemoveReviewedWorktreeResponse
 				require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
 				return &response
 			}
 			result := remove()
-			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN, result.GetReviewedOutcome())
-			require.True(t, utf8.ValidString(result.GetReviewedErrorHint()))
-			require.True(t, strings.HasSuffix(result.GetReviewedErrorHint(), "…"))
-			require.LessOrEqual(t, len(result.GetReviewedErrorHint()), maxDegradedHintDetail)
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN, result.GetOutcome())
+			require.True(t, utf8.ValidString(result.GetErrorHint()))
+			require.True(t, strings.HasSuffix(result.GetErrorHint(), "…"))
+			require.LessOrEqual(t, len(result.GetErrorHint()), maxDegradedHintDetail)
 			if nativeRemoves {
 				require.NoDirExists(t, worktree)
 			} else {
 				require.DirExists(t, worktree)
 			}
 			require.NoError(t, gitutil.Run(t.Context(), repo, "show-ref", "--verify", "refs/heads/uncertain-checkout"))
-			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetReviewedOutcome())
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, remove().GetOutcome())
 			require.Equal(t, 1, calls)
 		})
 	}
@@ -568,13 +573,13 @@ func TestReviewedRemovalRejectsChangedIdentityAuthorityAndLateReferences(t *test
 			token, path := review.GetRemovalSelectionId(), review.GetWorktreePath()
 			require.NotEmpty(t, token)
 			confirm := &leapmuxv1.InspectWorktreeRemovalRequest{Path: path, RemovalSelectionId: token}
-			remove := &leapmuxv1.RemoveGitWorktreeRequest{Path: path, RemovalSelectionId: token}
+			remove := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: path, RemovalSelectionId: token}
 			for _, operation := range []struct {
 				method  string
 				request proto.Message
 			}{
 				{leapmuxv1connect.WorkerGitServiceInspectWorktreeRemovalProcedure, confirm},
-				{leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, remove},
+				{leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, remove},
 			} {
 				denied := dispatchFor(readOnly, operation.method, operation.request)
 				require.Len(t, denied.errors, 1)
@@ -635,12 +640,12 @@ func TestReviewedRemovalRejectsChangedIdentityAuthorityAndLateReferences(t *test
 			} else {
 				require.NotEmpty(t, confirmation.GetBlockedReason())
 			}
-			result := dispatchFor(full, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, remove)
+			result := dispatchFor(full, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, remove)
 			require.Empty(t, result.errors)
 			require.Len(t, result.responses, 1)
-			var removed leapmuxv1.RemoveGitWorktreeResponse
+			var removed leapmuxv1.RemoveReviewedWorktreeResponse
 			require.NoError(t, proto.Unmarshal(result.responses[0].GetPayload(), &removed))
-			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, removed.GetReviewedOutcome())
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, removed.GetOutcome())
 			require.DirExists(t, path)
 			require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/reviewed"))
 		})
@@ -658,13 +663,13 @@ func TestReviewedRemovalUsesOneTokenForOneOwnerAndWorker(t *testing.T) {
 	require.NoError(t, err)
 	owner := svc.RegisteredBy()
 	caller := channel.LocalAgentCaller(owner)
-	req := &leapmuxv1.RemoveGitWorktreeRequest{Path: checkout.WorkingDir,
+	req := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: checkout.WorkingDir,
 		RemovalSelectionId: storeWorktreeRemovalTestSelection(t, svc, owner, info)}
 	const refused = leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED
 	const confirmed = leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED
-	require.Equal(t, refused, otherWorker.removeReviewedWorktree(ctx, caller, req, req.GetPath()).GetReviewedOutcome())
+	require.Equal(t, refused, otherWorker.removeReviewedWorktree(ctx, caller, req, req.GetPath()).GetOutcome())
 	otherUser := channel.LocalAgentCaller(userid.MustNew("another-owner"))
-	require.Equal(t, refused, svc.removeReviewedWorktree(ctx, otherUser, req, req.GetPath()).GetReviewedOutcome())
+	require.Equal(t, refused, svc.removeReviewedWorktree(ctx, otherUser, req, req.GetPath()).GetOutcome())
 	require.DirExists(t, checkout.WorkingDir)
 
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -679,7 +684,7 @@ func TestReviewedRemovalUsesOneTokenForOneOwnerAndWorker(t *testing.T) {
 		return repo.Run(ctx, "worktree", "remove", path)
 	}
 	results := make(chan leapmuxv1.ReviewedWorktreeRemovalOutcome, 2)
-	execute := func() { results <- svc.removeReviewedWorktree(ctx, caller, req, req.GetPath()).GetReviewedOutcome() }
+	execute := func() { results <- svc.removeReviewedWorktree(ctx, caller, req, req.GetPath()).GetOutcome() }
 	go execute()
 	select {
 	case <-entered:
@@ -723,4 +728,488 @@ func TestReviewedWorktreeRemovalIgnoresGlobalGitFilters(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, review.GetWorktreeRemovalBlockedReason(), "global git-lfs filters must not block worktree inspection")
 	require.NotEmpty(t, review.GetRemovalSelectionId())
+}
+
+// reviewedRemovalAfterRemove returns a removal run that runs the real `git
+// worktree remove` and then after, to change the branch between the removal
+// and the branch step.
+func reviewedRemovalAfterRemove(t *testing.T, after func()) func(context.Context, gitutil.Repository, string) error {
+	t.Helper()
+	return func(ctx context.Context, repository gitutil.Repository, path string) error {
+		if err := repository.Run(ctx, "worktree", "remove", path); err != nil {
+			return err
+		}
+		after()
+		return nil
+	}
+}
+
+func TestReviewedWorktreeRemovalKeepsABranchThatMoved(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repo, "moved-branch")
+	ctx := t.Context()
+	run(t, worktree.WorkingDir, "git", "commit", "--allow-empty", "-m", "work")
+	previous := strings.TrimSpace(run(t, worktree.WorkingDir, "git", "rev-parse", "HEAD^"))
+	info, err := queryGitPathInfo(ctx, worktree.WorkingDir)
+	require.NoError(t, err)
+	owner := svc.RegisteredBy()
+	selection := storeWorktreeRemovalTestSelection(t, svc, owner, info)
+	svc.reviewedWorktreeRemoveRun = reviewedRemovalAfterRemove(t, func() {
+		run(t, repo, "git", "update-ref", "refs/heads/moved-branch", previous)
+	})
+
+	result := svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: worktree.WorkingDir, RemovalSelectionId: selection,
+	}, worktree.WorkingDir)
+
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
+	assert.Equal(t, previous, strings.TrimSpace(run(t, repo, "git", "rev-parse", "refs/heads/moved-branch")), "a branch that moved stays")
+	require.NotNil(t, result.GetBranchCleanup())
+	assert.Equal(t, "The branch moved to another commit before the Worker could delete it.", result.GetBranchCleanup().GetKeptReason())
+}
+
+func TestReviewedWorktreeRemovalKeepsABranchCheckedOutElsewhere(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repo, "taken-branch")
+	ctx := t.Context()
+	info, err := queryGitPathInfo(ctx, worktree.WorkingDir)
+	require.NoError(t, err)
+	owner := svc.RegisteredBy()
+	selection := storeWorktreeRemovalTestSelection(t, svc, owner, info)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	svc.reviewedWorktreeRemoveRun = reviewedRemovalAfterRemove(t, func() {
+		run(t, repo, "git", "worktree", "add", elsewhere, "taken-branch")
+	})
+
+	result := svc.removeReviewedWorktree(ctx, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: worktree.WorkingDir, RemovalSelectionId: selection,
+	}, worktree.WorkingDir)
+
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
+	assert.True(t, localBranchExists(t, repo, "taken-branch"))
+	require.NotNil(t, result.GetBranchCleanup())
+	assert.Equal(t, "Another worktree has this branch checked out.", result.GetBranchCleanup().GetKeptReason())
+}
+
+// reviewedRemovalWait is a reviewed worktree on a service whose clock the test
+// drives. trap catches each poll timer of a waiting removal.
+type reviewedRemovalWait struct {
+	svc        *Service
+	dispatcher testRPCDispatcher
+	ctx        context.Context
+	clock      *quartz.Mock
+	trap       *quartz.Trap
+	repo       string
+	checkout   string
+	branch     string
+	info       *gitPathInfo
+}
+
+func setupReviewedRemovalWait(t *testing.T, branch string, opts ...setupOption) reviewedRemovalWait {
+	t.Helper()
+	ctx := testutil.DeadlineContext(t)
+	clock := testutil.NewQuartzMock(t)
+	svc, dispatcher, _ := setupTestService(t, append([]setupOption{withClock(clock)}, opts...)...)
+	trap := clock.Trap().NewTimer(reviewedRemovalPollTag)
+	t.Cleanup(trap.Close)
+	repo := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repo, branch)
+	info, err := queryGitPathInfo(ctx, worktree.WorkingDir)
+	require.NoError(t, err)
+	return reviewedRemovalWait{
+		svc: svc, dispatcher: dispatcher, ctx: ctx, clock: clock, trap: trap,
+		repo: repo, checkout: worktree.WorkingDir, branch: branch, info: info,
+	}
+}
+
+// remove stores a selection of the checkout and starts its removal, which
+// closes closing.
+func (fx reviewedRemovalWait) remove(t *testing.T, closing ...*leapmuxv1.TabIdent) <-chan *leapmuxv1.RemoveReviewedWorktreeResponse {
+	t.Helper()
+	owner := fx.svc.RegisteredBy()
+	return startReviewedRemoval(fx.svc, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: fx.checkout, RemovalSelectionId: storeWorktreeRemovalTestSelection(t, fx.svc, owner, fx.info), ClosingTabs: closing,
+	})
+}
+
+// assertRemoved asserts that a confirmed removal deleted the checkout and its
+// branch.
+func (fx reviewedRemovalWait) assertRemoved(t *testing.T, response *leapmuxv1.RemoveReviewedWorktreeResponse) {
+	t.Helper()
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, response.GetOutcome(), response)
+	assert.NoDirExists(t, fx.checkout)
+	assert.False(t, localBranchExists(t, fx.repo, fx.branch))
+}
+
+// assertRefused asserts a refusal that kept the checkout and its branch.
+func (fx reviewedRemovalWait) assertRefused(t *testing.T, response *leapmuxv1.RemoveReviewedWorktreeResponse, hint string) {
+	t.Helper()
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, response.GetOutcome(), response)
+	assert.Equal(t, hint, response.GetErrorHint())
+	assert.DirExists(t, fx.checkout)
+	assert.True(t, localBranchExists(t, fx.repo, fx.branch))
+}
+
+// startReviewedRemoval runs removeReviewedWorktree on its own goroutine, as
+// the handler does, and returns the channel that receives its answer.
+func startReviewedRemoval(svc *Service, caller channel.Caller, request *leapmuxv1.RemoveReviewedWorktreeRequest) <-chan *leapmuxv1.RemoveReviewedWorktreeResponse {
+	done := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
+	go func() { done <- svc.removeReviewedWorktree(bgCtx(), caller, request, request.GetPath()) }()
+	return done
+}
+
+// decodeRemovalReply reads the one reply of a RemoveReviewedWorktree dispatch.
+// Any other reply becomes a response whose error hint describes it, so a
+// goroutine can hand it to the test without failing the test itself.
+func decodeRemovalReply(w *testResponseWriter) *leapmuxv1.RemoveReviewedWorktreeResponse {
+	var response leapmuxv1.RemoveReviewedWorktreeResponse
+	if len(w.errors) != 0 || len(w.responses) != 1 || proto.Unmarshal(w.responses[0].GetPayload(), &response) != nil {
+		return &leapmuxv1.RemoveReviewedWorktreeResponse{ErrorHint: fmt.Sprintf("unexpected reply: errors %v, responses %d", w.errors, len(w.responses))}
+	}
+	return &response
+}
+
+// pollOrAnswer waits for the next trapped poll timer of a removal, or for its
+// answer, and returns the one that comes first. The call is unreleased.
+func pollOrAnswer(t *testing.T, ctx context.Context, trap *quartz.Trap, done <-chan *leapmuxv1.RemoveReviewedWorktreeResponse) (*quartz.Call, *leapmuxv1.RemoveReviewedWorktreeResponse) {
+	t.Helper()
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	calls := make(chan *quartz.Call, 1)
+	go func() {
+		// The removal makes no call after its answer, so a cancelled wait
+		// never drops a call.
+		if call, err := trap.Wait(waitCtx); err == nil {
+			calls <- call
+		}
+	}()
+	select {
+	case call := <-calls:
+		return call, nil
+	case response := <-done:
+		return nil, response
+	case <-ctx.Done():
+		require.FailNow(t, "the removal neither polled nor answered", ctx.Err().Error())
+		return nil, nil
+	}
+}
+
+// nextRemovalPoll returns the next trapped poll call of a removal, unreleased.
+// A removal that answers first fails the test with its answer, so a removal
+// that does not wait fails with its own refusal.
+func nextRemovalPoll(t *testing.T, ctx context.Context, trap *quartz.Trap, done <-chan *leapmuxv1.RemoveReviewedWorktreeResponse) *quartz.Call {
+	t.Helper()
+	call, response := pollOrAnswer(t, ctx, trap, done)
+	if call == nil {
+		require.FailNow(t, "the removal answered before its next poll", "%v", response)
+	}
+	return call
+}
+
+// releasePoll releases a trapped poll call and fires the timer that it makes.
+func releasePoll(ctx context.Context, clock *quartz.Mock, call *quartz.Call) {
+	call.MustRelease(ctx)
+	clock.Advance(reviewedRemovalTeardownPoll).MustWait(ctx)
+}
+
+// advanceRemovalPolls lets a waiting removal poll n times.
+func advanceRemovalPolls(t *testing.T, ctx context.Context, clock *quartz.Mock, trap *quartz.Trap, done <-chan *leapmuxv1.RemoveReviewedWorktreeResponse, n int) {
+	t.Helper()
+	for range n {
+		releasePoll(ctx, clock, nextRemovalPoll(t, ctx, trap, done))
+	}
+}
+
+// advanceRemovalPollsUntilDone lets a waiting removal poll until it answers,
+// and returns the answer.
+func advanceRemovalPollsUntilDone(t *testing.T, ctx context.Context, clock *quartz.Mock, trap *quartz.Trap, done <-chan *leapmuxv1.RemoveReviewedWorktreeResponse) *leapmuxv1.RemoveReviewedWorktreeResponse {
+	t.Helper()
+	for {
+		call, response := pollOrAnswer(t, ctx, trap, done)
+		if call == nil {
+			return response
+		}
+		releasePoll(ctx, clock, call)
+	}
+}
+
+// assertNoAnswer asserts that a waiting removal has not answered yet.
+func assertNoAnswer(t *testing.T, done <-chan *leapmuxv1.RemoveReviewedWorktreeResponse) {
+	t.Helper()
+	select {
+	case response := <-done:
+		require.FailNow(t, "the removal answered while a closing tab held it", "%v", response)
+	default:
+	}
+}
+
+// deadlinePolls is the number of polls after which a waiting removal stops
+// waiting and lets the verification decide.
+func deadlinePolls(svc *Service) int {
+	return int(svc.reviewedRemovalTeardownWait()/reviewedRemovalTeardownPoll) + 1
+}
+
+func TestReviewedRemovalWaitsForAClosingTab(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-for-close")
+	createTerminalForPath(t, fx.svc, "closing-terminal", fx.checkout)
+	done := fx.remove(t, terminalTabIdent("closing-terminal"))
+
+	call := nextRemovalPoll(t, fx.ctx, fx.trap, done)
+	assertNoAnswer(t, done)
+	closeTabAndWait(t, fx.svc, fx.dispatcher, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("closing-terminal")})
+	releasePoll(fx.ctx, fx.clock, call)
+
+	fx.assertRemoved(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done))
+}
+
+func TestReviewedRemovalRefusesAfterTheTeardownDeadline(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-deadline")
+	createTerminalForPath(t, fx.svc, "open-terminal", fx.checkout)
+	done := fx.remove(t, terminalTabIdent("open-terminal"))
+
+	advanceRemovalPolls(t, fx.ctx, fx.clock, fx.trap, done, deadlinePolls(fx.svc))
+
+	fx.assertRefused(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done), "open tabs still use this checkout")
+}
+
+func TestReviewedRemovalStopsWaitingWhenATeardownFails(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-failed-teardown")
+	createTerminalForPath(t, fx.svc, "failing-terminal", fx.checkout)
+	// The close retires the row, but its teardown_pending clear fails, so the
+	// tab stays a retiring reference and the close releases its teardown.
+	_, err := fx.svc.DB.ExecContext(fx.ctx, `CREATE TRIGGER fail_teardown_finish BEFORE UPDATE OF teardown_pending ON tab_creations WHEN OLD.tab_id = 'failing-terminal' AND NEW.teardown_pending = 0 BEGIN SELECT RAISE(ABORT, 'teardown finish failed'); END`)
+	require.NoError(t, err)
+	require.NoError(t, fx.svc.Queries.InsertTabCreation(fx.ctx, db.InsertTabCreationParams{
+		UserID: "user-1", WorkerID: fx.svc.WorkerID, TabID: "failing-terminal", TabType: int64(leapmuxv1.TabType_TAB_TYPE_TERMINAL),
+		RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: []byte{},
+		RuntimePayload: []byte{}, PublicationResult: []byte{}, State: creationCommitted,
+	}))
+	done := fx.remove(t, terminalTabIdent("failing-terminal"))
+	call := nextRemovalPoll(t, fx.ctx, fx.trap, done)
+
+	outcome := closeTabAndWait(t, fx.svc, fx.dispatcher, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("failing-terminal")})
+	require.NotEqual(t, teardownConfirmed, outcome.GetTeardownState(), "the injected failure keeps the teardown pending")
+	releasePoll(fx.ctx, fx.clock, call)
+
+	call, response := pollOrAnswer(t, fx.ctx, fx.trap, done)
+	require.Nil(t, call, "the removal stops waiting once the teardown released its entry")
+	fx.assertRefused(t, response, "a tab that uses this checkout is still stopping")
+}
+
+func TestReviewedRemovalStopsWaitingAtShutdown(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-shutdown")
+	createTerminalForPath(t, fx.svc, "open-terminal", fx.checkout)
+	done := fx.remove(t, terminalTabIdent("open-terminal"))
+
+	call := nextRemovalPoll(t, fx.ctx, fx.trap, done)
+	fx.svc.shuttingDown.Store(true)
+	releasePoll(fx.ctx, fx.clock, call)
+
+	call, response := pollOrAnswer(t, fx.ctx, fx.trap, done)
+	require.Nil(t, call)
+	fx.assertRefused(t, response, "the Worker is shutting down")
+}
+
+func TestReviewedRemovalDoesNotWaitForAnUnlistedTab(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "unlisted-tab")
+	createTerminalForPath(t, fx.svc, "unlisted-terminal", fx.checkout)
+	done := fx.remove(t)
+
+	call, response := pollOrAnswer(t, fx.ctx, fx.trap, done)
+	require.Nil(t, call, "the removal waits only for the tabs that it closes")
+	fx.assertRefused(t, response, "open tabs still use this checkout")
+}
+
+func TestReviewedRemovalWaitsForARunningTeardown(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-running-teardown")
+	createTerminalForPath(t, fx.svc, "held-terminal", fx.checkout)
+	retired := make(chan struct{})
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	fx.svc.afterTabRowRetiredFn = func(tabID string) {
+		if tabID == "held-terminal" {
+			close(retired)
+			<-gate
+		}
+	}
+	closing := startClose(t, fx.dispatcher, fx.ctx, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("held-terminal")})
+	awaitSignal(t, retired, "the close did not retire the row")
+
+	done := fx.remove(t, terminalTabIdent("held-terminal"))
+	call := nextRemovalPoll(t, fx.ctx, fx.trap, done)
+	assertNoAnswer(t, done)
+	release()
+	require.Equal(t, teardownConfirmed, closing.wait(t, fx.svc).GetTeardownState())
+	releasePoll(fx.ctx, fx.clock, call)
+
+	fx.assertRemoved(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done))
+}
+
+func TestReviewedRemovalIgnoresTheCallerCancellation(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-caller-cancel")
+	createTerminalForPath(t, fx.svc, "listed-terminal", fx.checkout)
+	owner := fx.svc.RegisteredBy()
+	payload, err := proto.Marshal(&leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: fx.checkout, RemovalSelectionId: storeWorktreeRemovalTestSelection(t, fx.svc, owner, fx.info),
+		ClosingTabs: []*leapmuxv1.TabIdent{terminalTabIdent("listed-terminal")},
+	})
+	require.NoError(t, err)
+	callerCtx, cancelCaller := context.WithCancel(fx.ctx)
+	done := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
+	go func() {
+		w := newTestWriter()
+		dispatchTestRequest(fx.dispatcher, callerCtx, channel.LocalAgentCaller(owner), &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, Payload: payload,
+		}, w)
+		done <- decodeRemovalReply(w)
+	}()
+	call := nextRemovalPoll(t, fx.ctx, fx.trap, done)
+	cancelCaller()
+	closeTabAndWait(t, fx.svc, fx.dispatcher, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("listed-terminal")})
+	releasePoll(fx.ctx, fx.clock, call)
+
+	fx.assertRemoved(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done))
+}
+
+func TestReviewedRemovalRenewsItsSelection(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-renewal")
+	createTerminalForPath(t, fx.svc, "slow-terminal", fx.checkout)
+	owner := fx.svc.RegisteredBy()
+	selection := storeWorktreeRemovalTestSelection(t, fx.svc, owner, fx.info)
+	advanceMockClock(t, fx.clock, checkoutSelectionLifetime-10*time.Second)
+	done := startReviewedRemoval(fx.svc, channel.LocalAgentCaller(owner), &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: fx.checkout, RemovalSelectionId: selection, ClosingTabs: []*leapmuxv1.TabIdent{terminalTabIdent("slow-terminal")},
+	})
+
+	advanceRemovalPolls(t, fx.ctx, fx.clock, fx.trap, done, 120)
+	closeTabAndWait(t, fx.svc, fx.dispatcher, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("slow-terminal")})
+	advanceRemovalPolls(t, fx.ctx, fx.clock, fx.trap, done, 1)
+
+	fx.assertRemoved(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done))
+}
+
+func TestReviewedRemovalWaitsOutACloseThatTheHubRefused(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-hub-refused")
+	fx.svc.CheckTabRetirement = func(context.Context, []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
+		return nil, nil
+	}
+	createTerminalForPath(t, fx.svc, "kept-terminal", fx.checkout)
+	outcome := closeTabAndWait(t, fx.svc, fx.dispatcher, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("kept-terminal")})
+	require.Equal(t, "The Hub has not retired this tab", outcome.GetFailureMessage())
+	done := fx.remove(t, terminalTabIdent("kept-terminal"))
+
+	advanceRemovalPolls(t, fx.ctx, fx.clock, fx.trap, done, deadlinePolls(fx.svc))
+
+	fx.assertRefused(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done), "open tabs still use this checkout")
+}
+
+// registerQuakeShell registers an open quake shell in dir, with no process.
+func registerQuakeShell(t *testing.T, svc *Service, id, dir string) {
+	t.Helper()
+	_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: id, WorkingDir: dir, Cols: 80, Rows: 24})
+	require.True(t, created)
+}
+
+func TestReviewedRemovalReapsAnUnusedQuakeShell(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "reap-quake")
+	createAgentForPath(t, fx.svc, "listed-agent", fx.checkout)
+	closeTabAndWait(t, fx.svc, fx.dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("listed-agent")})
+	registerQuakeShell(t, fx.svc, "checkout-shell", fx.checkout)
+	registerQuakeShell(t, fx.svc, "outside-shell", t.TempDir())
+	// A held startup entry keeps the reaped shell retiring.
+	registry := &fx.svc.TerminalStartup.startupCore
+	entry := registry.begin("checkout-shell", func() {})
+	require.NotNil(t, entry)
+	finish := sync.OnceFunc(func() { registry.finishEntry(entry) })
+	t.Cleanup(finish)
+
+	done := fx.remove(t, agentTabIdent("listed-agent"))
+	advanceRemovalPolls(t, fx.ctx, fx.clock, fx.trap, done, 1)
+	assertNoAnswer(t, done)
+	require.DirExists(t, fx.checkout)
+	finish()
+
+	fx.assertRemoved(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done))
+	assert.False(t, fx.svc.QuakeTerminals.Has("checkout-shell"))
+	assert.True(t, fx.svc.QuakeTerminals.Has("outside-shell"), "the removal reaps only the shells inside the checkout")
+}
+
+func TestReviewedRemovalKeepsAQuakeShellThatALiveTabUses(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "keep-used-quake")
+	registerQuakeShell(t, fx.svc, "used-shell", fx.checkout)
+	createTerminalForPath(t, fx.svc, "live-terminal", fx.checkout)
+	done := fx.remove(t)
+
+	call, response := pollOrAnswer(t, fx.ctx, fx.trap, done)
+	require.Nil(t, call)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, response.GetOutcome())
+	assert.True(t, fx.svc.QuakeTerminals.Has("used-shell"))
+	assert.DirExists(t, fx.checkout)
+}
+
+func TestReviewedRemovalWaitsForARunningCancellation(t *testing.T) {
+	t.Parallel()
+	fx := setupReviewedRemovalWait(t, "wait-cancellation")
+	tab := pendingRetirementFile(t, fx.svc, fx.dispatcher, "pending-file", fx.checkout)
+	entered := make(chan struct{})
+	enter := sync.OnceFunc(func() { close(entered) })
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	fx.svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		enter()
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_UNSPECIFIED, ctx.Err()
+		}
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+	closing := startClose(t, fx.dispatcher, fx.ctx, &leapmuxv1.CloseTabRequest{Tab: tab})
+	awaitSignal(t, entered, "the cancellation did not reach the Hub")
+
+	done := fx.remove(t, tab)
+	call := nextRemovalPoll(t, fx.ctx, fx.trap, done)
+	assertNoAnswer(t, done)
+	release()
+	require.Equal(t, teardownConfirmed, closing.wait(t, fx.svc).GetTeardownState())
+	releasePoll(fx.ctx, fx.clock, call)
+
+	fx.assertRemoved(t, advanceRemovalPollsUntilDone(t, fx.ctx, fx.clock, fx.trap, done))
+}
+
+func TestReviewedRemovalRefusesWhenItCannotReadTheLiveTabs(t *testing.T) {
+	t.Parallel()
+	var failLiveTabs atomic.Bool
+	fx := setupReviewedRemovalWait(t, "wait-read-error", withQueryRewrite(func(query string) string {
+		if failLiveTabs.Load() && strings.Contains(query, "-- name: ListLiveTabWorkingDirs ") {
+			return "SELECT * FROM no_such_table"
+		}
+		return query
+	}))
+	createTerminalForPath(t, fx.svc, "listed-terminal", fx.checkout)
+	failLiveTabs.Store(true)
+
+	response := <-fx.remove(t, terminalTabIdent("listed-terminal"))
+
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, response.GetOutcome(), response)
+	assert.Contains(t, response.GetErrorHint(), "no_such_table")
+	assert.DirExists(t, fx.checkout)
+	assert.True(t, localBranchExists(t, fx.repo, fx.branch))
 }

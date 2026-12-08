@@ -59,25 +59,31 @@ type workerPrivateOutput struct {
 // ctx ends, calling onEvent for each received event.
 type workerPrivateSource func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error
 
+// privateEventDecoder decodes each frame of a WatchWorkerPrivateEvents stream
+// and hands its event to onEvent.
+func privateEventDecoder(onEvent func(*leapmuxv1.WorkerPrivateEvent)) func([]byte) error {
+	return func(raw []byte) error {
+		if len(raw) == 0 {
+			return nil
+		}
+		var evt leapmuxv1.WorkerPrivateEvent
+		if err := proto.Unmarshal(raw, &evt); err != nil {
+			return cli.Wrap(cli.CodeInternal, err, "the Worker sent an invalid private event frame")
+		}
+		if evt.GetEvent() != nil {
+			onEvent(&evt)
+		}
+		return nil
+	}
+}
+
 func workerPrivateSourceOf(c control.Peer, workerID string, channels *sharedWorkerChannels) workerPrivateSource {
 	return func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
 		payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{})
 		if err != nil {
 			return err
 		}
-		decode := func(raw []byte) error {
-			if len(raw) == 0 {
-				return nil
-			}
-			var evt leapmuxv1.WorkerPrivateEvent
-			if err := proto.Unmarshal(raw, &evt); err != nil {
-				return cli.Wrap(cli.CodeInternal, err, "the Worker sent an invalid private event frame")
-			}
-			if evt.GetEvent() != nil {
-				onEvent(&evt)
-			}
-			return nil
-		}
+		decode := privateEventDecoder(onEvent)
 		if channels != nil {
 			ch, release, err := channels.acquire(ctx, workerID)
 			if err != nil {

@@ -607,7 +607,7 @@ test.describe('Branch context menu', () => {
     await dialog.getByRole('button', { name: 'Cancel' }).click()
   })
 
-  test('removes the worktree checkout and retains its branch', async ({
+  test('removes the worktree checkout and its branch', async ({
     page,
     leapmuxServer,
   }) => {
@@ -634,16 +634,20 @@ test.describe('Branch context menu', () => {
 
     // Worktree variant: dialog shows the worktree path.
     await expect(page.getByRole('dialog').getByText(/branch-delete-repo-worktrees\/delete-branch/)).toBeVisible()
+    await expect(page.getByRole('dialog').getByTestId('branch-delete-consequence'))
+      .toHaveText('Deleting removes this worktree directory and its branch. Commits that no other branch or remote holds are lost.')
 
     await confirmDelete(page, 'worktree')
 
-    // The reviewed close retires the tabs before requesting Git removal.
+    // The dialog closes once the Hub commits the close, and the Worker then
+    // removes the checkout and its branch.
     await expect(page.getByRole('heading', { name: 'Delete worktree' })).not.toBeVisible()
 
     await expect(async () => {
       expect(existsSync(worktreeDir)).toBe(false)
-      expect(branchExists(repoDir, 'delete-branch')).toBe(true)
+      expect(branchExists(repoDir, 'delete-branch')).toBe(false)
     }).toPass()
+    await expectToastRecorded(page, 'and branch delete-branch.')
   })
 
   test('requires another confirmation when the worktree gains a commit before the confirmation', async ({
@@ -696,8 +700,7 @@ test.describe('Branch context menu', () => {
     await expect(dialog).toBeHidden()
     await expect(agentTabs(page)).toHaveCount(0)
     await waitForPathDeleted(worktreeDir)
-    expect(branchExists(repoDir, branch)).toBe(true)
-    expect(git(repoDir, ['rev-parse', `refs/heads/${branch}`]).trim()).toBe(later)
+    await expect.poll(() => branchExists(repoDir, branch)).toBe(false)
   })
 
   for (const { worktree, squash, expectedCommitStatus } of [

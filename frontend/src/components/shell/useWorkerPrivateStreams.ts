@@ -17,6 +17,7 @@ import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt'
 import { sameKeys } from '~/lib/sameKeys'
+import { deliverTabCloseOutcome, pendingTabCloseWorkers } from '~/lib/tabCloseOutcomes'
 import { tabPayloadTypeForView } from '~/lib/tabPayload'
 import { showUserNotification } from '~/lib/userNotification'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
@@ -158,6 +159,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
   // an O(n log n) sort plus a string allocation per tick, and a separator that
   // appears in a worker id would make two different sets compare equal.
   // `sameKeys` reads a Set's members directly.
+  // A Worker that holds a waiter for the outcome of a tab close keeps its
+  // stream, because that stream delivers the outcome: the close of a Worker's
+  // last tab would otherwise close it.
+  const pendingCloseWorkers = pendingTabCloseWorkers()
   const workerSnapshot = createMemo<Set<string>>(() => {
     const workers = new Set<string>(gatewaySnapshot())
     for (const tab of opts.view.all()) {
@@ -165,6 +170,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
         continue
       workers.add(tab.workerId)
     }
+    for (const workerId of pendingCloseWorkers())
+      workers.add(workerId)
     return workers
   }, new Set(), { equals: sameKeys })
 
@@ -323,6 +330,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
       }
       const close = openWorkerPrivateEventStream({
         workerId,
+        onTabCloseFinished: (evt) => {
+          if (isCurrent())
+            deliverTabCloseOutcome(workerId, evt.closeId, evt.outcome)
+        },
         onSubscribed: () => {
           if (isCurrent()) {
             streamEntry.bufferedSshHosts = undefined

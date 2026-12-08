@@ -123,6 +123,28 @@ describe('CloseTabTreeDialog', () => {
     expect(screen.getByRole('button', { name: 'Close 0 tabs' })).toBeEnabled()
   })
 
+  it('states that deleting a reviewed worktree also deletes its branch', () => {
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          checkouts: [
+            checkout('/child', 'child-proof'),
+          ],
+          hints: [],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'child' }))
+    const note = 'Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.'
+    expect(group.getAllByText(note).filter(element => element.tagName === 'P')).toHaveLength(1)
+    expect(group.queryByText('Deleting the worktree keeps the branch.')).toBeNull()
+  })
+
   it('states an unverified worktree error once and keeps its removal refused', () => {
     const row = checkout('/linked', '')
     row.review.disposition = TabCloseCheckoutDisposition.UNVERIFIED

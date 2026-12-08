@@ -10,9 +10,13 @@ import (
 
 // tabCloseSnapshot retains the evidence captured before a resource disappears.
 type tabCloseSnapshot struct {
-	TabType         leapmuxv1.TabType
-	TabID           string
-	UserID          string
+	TabType leapmuxv1.TabType
+	TabID   string
+	UserID  string
+	// AdmittedAction is the action that the close asked for. Action is the
+	// action that the close runs, which is KEEP when the Worker refuses the
+	// selected checkout.
+	AdmittedAction  leapmuxv1.WorktreeAction
 	Action          leapmuxv1.WorktreeAction
 	WorkingDir      string
 	RootEligible    bool
@@ -20,7 +24,7 @@ type tabCloseSnapshot struct {
 	Worktree        *db.Worktree
 	RemovalIdentity *worktreeRemovalIdentity
 	LookupFailed    bool
-	Result          *leapmuxv1.CloseTabResponse
+	Result          *leapmuxv1.TabCloseOutcome
 }
 
 // worktreeRemovalCheckpoint records the live branch selected before removal.
@@ -38,6 +42,10 @@ type worktreeRemovalCheckpoint struct {
 // Ordinary closes retain checkpoints in memory; cancellation persists them.
 type worktreeRemovalJournal interface {
 	TargetIdentity() *worktreeRemovalIdentity
+	// ExpectedHeadCommit returns the commit that the user reviewed before a
+	// REMOVE close, and whether the close carries such a pin. The removal
+	// refuses a worktree whose HEAD no longer points at a pinned commit.
+	ExpectedHeadCommit() (commit string, pinned bool)
 	Checkpoint() *worktreeRemovalCheckpoint
 	SaveIntent(context.Context, worktreeRemovalCheckpoint) error
 	SaveRemoved(context.Context, worktreeRemovalCheckpoint) error
@@ -46,9 +54,19 @@ type worktreeRemovalJournal interface {
 type memoryWorktreeRemovalJournal struct {
 	checkpoint *worktreeRemovalCheckpoint
 	identity   *worktreeRemovalIdentity
+	// expectedHeadCommit is the commit that the user reviewed before a REMOVE
+	// close, or nil when the close carries no pin. "" pins an unborn HEAD.
+	expectedHeadCommit *string
 }
 
 func (j *memoryWorktreeRemovalJournal) TargetIdentity() *worktreeRemovalIdentity { return j.identity }
+
+func (j *memoryWorktreeRemovalJournal) ExpectedHeadCommit() (string, bool) {
+	if j.expectedHeadCommit == nil {
+		return "", false
+	}
+	return *j.expectedHeadCommit, true
+}
 
 func (j *memoryWorktreeRemovalJournal) Checkpoint() *worktreeRemovalCheckpoint { return j.checkpoint }
 func (j *memoryWorktreeRemovalJournal) SaveIntent(_ context.Context, checkpoint worktreeRemovalCheckpoint) error {

@@ -33,7 +33,15 @@ function flavorProps(flavor: PathFlavor | undefined): { flavor?: PathFlavor } {
     : { flavor }
 }
 
-export type LastTabCloseChoice = 'cancel' | 'schedule-delete' | 'close-anyway'
+/**
+ * The answer of the dialog. `schedule-delete` carries the HEAD commit that the
+ * dialog showed (`''` for an unborn HEAD), so the Worker removes the worktree
+ * only while HEAD still points at it.
+ */
+export type LastTabCloseChoice
+  = | { kind: 'cancel' }
+    | { kind: 'close-anyway' }
+    | { kind: 'schedule-delete', expectedHeadCommit: string }
 
 export interface LastTabConfirmState extends InspectLastTabCloseResponse {
   workerId: string
@@ -110,7 +118,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   const handleCancel = () => {
     if (pushPending())
       return
-    props.state.resolve('cancel')
+    props.state.resolve({ kind: 'cancel' })
     props.onDismiss()
   }
 
@@ -143,13 +151,15 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   const handleScheduleDelete = () => {
     if (pushPending() || removalBlockedReason())
       return
-    props.state.resolve('schedule-delete')
+    // The state follows every refreshed inspection (onStatusRefreshed), so the
+    // pin is the commit of the response that the user saw last.
+    props.state.resolve({ kind: 'schedule-delete', expectedHeadCommit: props.state.headCommit })
     props.onDismiss()
   }
   const handleCloseAnyway = () => {
     if (pushPending())
       return
-    props.state.resolve('close-anyway')
+    props.state.resolve({ kind: 'close-anyway' })
     props.onDismiss()
   }
 
@@ -196,6 +206,11 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             busy-only prompt uses, so both surfaces word the fact identically. */}
         <Show when={props.state.busyReason}>
           {reason => <TabBusyDetails reason={reason()} />}
+        </Show>
+        <Show when={isWorktree()}>
+          <p data-testid="last-tab-delete-consequence">
+            Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.
+          </p>
         </Show>
         {/* Why the Delete button below is unavailable. The worker's removal
             preflight rides on the same inspect response that opened this

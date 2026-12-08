@@ -447,14 +447,9 @@ func TestCloseTerminalKeepsTheReplacementForASelectedWorktree(t *testing.T) {
 			if test.dropLink {
 				require.NoError(t, svc.unregisterTabContext(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, ""))
 			}
-			closed := newTestWriter()
-			dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			result := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
 				Tab: terminalTabIdent(terminalID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-			}, closed)
-			require.Empty(t, closed.errors)
-			require.Len(t, closed.responses, 1)
-			var result leapmuxv1.CloseTabResponse
-			require.NoError(t, proto.Unmarshal(closed.responses[0].GetPayload(), &result))
+			})
 			assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.GetWorktreeRemoval())
 			assert.Contains(t, result.GetFailureDetail(), "selected Git worktree changed")
 			assert.DirExists(t, original)

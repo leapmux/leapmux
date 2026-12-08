@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentGoalAction, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
+import { fakeTabCloseChannel } from '../../../src/test-support/fakeTabCloseChannel'
 import { deepseekHarnessGoalOwner, withDeepseekHarnessGoalCleanup } from './goalCleanupRuntime'
 
 const mocks = vi.hoisted(() => ({
@@ -17,7 +18,7 @@ vi.mock('../helpers/nativeScenario', () => ({
 }))
 
 beforeEach(() => {
-  mocks.channel.mockReset().mockResolvedValue({ callWorker: mocks.callWorker })
+  mocks.channel.mockReset().mockResolvedValue(fakeTabCloseChannel(mocks.callWorker))
   mocks.callWorker.mockReset().mockImplementation(async (_worker: string, method: DescMethod) => {
     if (method === WorkerAgentService.method.updateAgentGoal)
       return {}
@@ -113,6 +114,7 @@ describe('withDeepseekHarnessGoalCleanup', () => {
     expect(mocks.callWorker).toHaveBeenNthCalledWith(2, 'owned-worker', WorkerTabService.method.closeTab, {
       tab: { tabType: TabType.AGENT, tabId: 'owned-root' },
       worktreeAction: WorktreeAction.KEEP,
+      closeId: expect.any(String),
     })
     expect(calls).toEqual(['UpdateAgentGoal', 'CloseTab', 'release'])
   })

@@ -1,4 +1,3 @@
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { createRoot, createSignal } from 'solid-js'
 
@@ -14,8 +13,10 @@ import { emitAddTab } from '~/stores/tabOps'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, flush, settle } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
+import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { REMOVE_REVIEWED, REVIEWED_HEAD } from '~/test-support/worktreeCloseChoices'
 
 let publisher: ReturnType<typeof createCanonicalTabPublisher>
 
@@ -54,7 +55,11 @@ vi.mock('~/api/workerRpc', () => ({
     resizeTerminal: vi.fn(async () => ({})),
   },
   workerTab: {
-    closeTab: vi.fn(async () => ({ worktreeId: '', failureMessage: '' })),
+    closeTab: vi.fn(),
+  },
+  // awaitTabCloseOutcome reads the identity signal of the open scope.
+  channelManager: {
+    captureOpenScope: () => ({ signal: new AbortController().signal }),
   },
 }))
 
@@ -109,7 +114,7 @@ beforeEach(() => {
       publication: publisher.publishCreation(TabType.TERMINAL, workerId, request.target.value),
     }
   })
-  closeTabMock.mockImplementation(async () => ({ worktreeId: '', failureMessage: '' }))
+  closeTabMock.mockImplementation(answerCloseTab())
   listAvailableShellsMock.mockImplementation(async () => ({ shells: [], defaultShell: '' }))
 })
 
@@ -1149,17 +1154,15 @@ describe('useTerminalOperations.handleterminalclose', () => {
     const { ops, add } = setup()
     add('term-remove', { workerId: 'w-1' })
 
-    closeTabMock.mockResolvedValueOnce({
-      worktreeId: '',
-      failureMessage: '',
-    } as CloseTabResponse)
+    closeTabMock.mockImplementationOnce(answerCloseTab())
 
-    ops.handleTerminalClose('term-remove', WorktreeAction.REMOVE)
+    ops.handleTerminalClose('term-remove', REMOVE_REVIEWED)
     await flush()
 
     expect(closeTabMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
       tab: { tabType: TabType.TERMINAL, tabId: 'term-remove' },
       worktreeAction: WorktreeAction.REMOVE,
+      expectedHeadCommit: REVIEWED_HEAD,
     }))
   })
 
@@ -1167,14 +1170,14 @@ describe('useTerminalOperations.handleterminalclose', () => {
     const { ops, add } = setup()
     add('term-fail', { workerId: 'w-1' })
 
-    closeTabMock.mockResolvedValueOnce({
+    closeTabMock.mockImplementationOnce(answerCloseTab({
       worktreeId: 'wt-1',
       worktreePath: '/some/wt',
       failureMessage: 'Failed to remove worktree',
       failureDetail: 'git worktree remove exit 128',
-    } as CloseTabResponse)
+    }))
 
-    ops.handleTerminalClose('term-fail', WorktreeAction.REMOVE)
+    ops.handleTerminalClose('term-fail', REMOVE_REVIEWED)
     await flush()
 
     expect(showWarnToastMock).toHaveBeenCalledWith('Failed to remove worktree: git worktree remove exit 128')

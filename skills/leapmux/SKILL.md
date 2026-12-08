@@ -141,7 +141,7 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.
   - Bulk closes (`workspace delete`, `tile close`, `window close`) refuse busy turns or dirty git worktrees unless `--allow-busy` is passed.
-  - `worktree remove` refuses dirty worktrees unless `--force` is passed.
+  - `worktree remove` also deletes the worktree's branch. It refuses a dirty worktree, or a branch whose commits are not merged into its upstream (or, without one, into the main checkout's HEAD), unless `--force` is passed. `--keep-branch` keeps the branch.
 - **Smart approval for spawned children:** When an agent **you spawned** pauses on `waiting_for_user`, inspect its full request payload (`leapmux agent requests <agent>`) before acting — never approve requests for unrelated user or sibling tabs. Approve by explicit request handle (`leapmux agent approve <agent> <handle>`) using one-time approval (not standing `allow_always` rules). Lean toward autonomy for safe, reversible, in-scope work:
   - **Approve:** In-scope edits, diagnostic probes, builds, linters, tests, temporary or gitignored files, and benign contextual actions (such as fetching docs or project dependencies).
   - **Deny with a corrective reason** (`leapmux agent deny <agent> <handle> --message "..."`): Edits to tracked files outside the child's assigned scope, or tracked-file mutations from a review or council agent.

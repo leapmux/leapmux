@@ -9,11 +9,12 @@ import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useTabOperations } from '~/components/shell/useTabOperations'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
-import { CloseTabResponseSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { createChatStore } from '~/stores/chat.store'
@@ -40,7 +41,7 @@ const mockGetMaterialized = vi.fn(() => Promise.resolve({
 const mockGetWorker = vi.fn()
 const mockInspectTabsClose = vi.fn()
 const mockInspectWorktreeRemoval = vi.fn()
-const mockRemoveGitWorktree = vi.fn()
+const mockRemoveReviewedWorktree = vi.fn()
 
 vi.mock('~/api/clients', () => ({
   userCRDTClient: {
@@ -59,7 +60,7 @@ vi.mock('~/api/workerRpc', () => ({
     getGitInfo: vi.fn(),
     inspectTabsClose: (...args: unknown[]) => mockInspectTabsClose(...args),
     inspectWorktreeRemoval: (...args: unknown[]) => mockInspectWorktreeRemoval(...args),
-    removeGitWorktree: (...args: unknown[]) => mockRemoveGitWorktree(...args),
+    removeReviewedWorktree: (...args: unknown[]) => mockRemoveReviewedWorktree(...args),
     inspectLastTabClose: vi.fn(),
     pushBranch: vi.fn(),
     inspectBranchDeletion: vi.fn(),
@@ -160,7 +161,7 @@ function mountReviewedDialog() {
 
   const commit = vi.fn(async (_batch: OpBatch) => ({ kind: 'committed' as const }))
   getCRDTBridge()!.commit = commit
-  const handleAgentClose = vi.fn(async () => create(CloseTabResponseSchema, { teardownState: TabTeardownState.CONFIRMED }))
+  const handleAgentClose = vi.fn(async () => create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
   const context = () => ({
     workerId: 'w-1',
     workingDir: '/tmp',
@@ -251,7 +252,7 @@ async function confirmDelete() {
 function expectNothingDestroyed(commit: Mock, handleAgentClose: Mock) {
   expect(commit).not.toHaveBeenCalled()
   expect(handleAgentClose).not.toHaveBeenCalled()
-  expect(mockRemoveGitWorktree).not.toHaveBeenCalled()
+  expect(mockRemoveReviewedWorktree).not.toHaveBeenCalled()
 }
 
 describe('AppShellDialogs reviewed worktree deletion', () => {
@@ -260,8 +261,35 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
     vi.mocked(workerGit.getGitInfo).mockResolvedValue({ isGitRepo: false, checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE } as never)
     vi.mocked(workerGit.inspectLastTabClose).mockResolvedValue({ shouldPrompt: false } as never)
     mockInspectTabsClose.mockResolvedValue(reviewedCheckout())
-    mockRemoveGitWorktree.mockResolvedValue({ reviewedOutcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+    mockRemoveReviewedWorktree.mockResolvedValue({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
     answerLiveTabs()
+  })
+
+  it('closes the dialog after the commit, while the Worker still removes the checkout', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({ isWorktree: true, worktreePath: CHECKOUT, removalSelectionId: 'original-selection' }),
+    )
+    const removal = deferred<{ outcome: ReviewedWorktreeRemovalOutcome, branchCleanup?: { branchName: string, keptReason: string } }>()
+    mockRemoveReviewedWorktree.mockReturnValue(removal.promise)
+    const mounted = mountReviewedDialog()
+    try {
+      mounted.open()
+      await confirmDelete()
+
+      await waitFor(() => expect(mockRemoveReviewedWorktree).toHaveBeenCalledOnce())
+      await waitFor(() => expect(mounted.dialogs.deleteBranch.value()).toBeNull())
+      // The close reports at the commit. The removal reports only with its reply.
+      expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Closed 1 tab.')
+
+      removal.resolve({
+        outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED,
+        branchCleanup: { branchName: 'feature', keptReason: '' },
+      })
+      await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith(`Deleted worktree ${CHECKOUT} and branch feature.`))
+    }
+    finally {
+      mounted.unmount()
+    }
   })
 
   it('proves the reviewed selection once, after the checkout read and before the commit', async () => {
@@ -291,13 +319,14 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
         ],
       ])
       expect(mounted.commit).toHaveBeenCalledOnce()
-      expect(mounted.handleAgentClose).toHaveBeenCalledExactlyOnceWith(TAB_ID, WorktreeAction.KEEP, 'w-1')
-      expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+      expect(mounted.handleAgentClose).toHaveBeenCalledExactlyOnceWith(TAB_ID, KEEP_WORKTREE, 'w-1')
+      expect(mockRemoveReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
         path: CHECKOUT,
         removalSelectionId: 'original-selection',
-        force: false,
-        deleteBranch: false,
-      })
+        closingTabs: [
+          expect.objectContaining({ tabType: TabType.AGENT, tabId: TAB_ID }),
+        ],
+      }, { waitWhileConnected: true, retryUnavailable: false })
     }
     finally {
       mounted.unmount()
@@ -355,12 +384,13 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
         ],
       ])
       expect(mounted.commit).toHaveBeenCalledOnce()
-      expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+      expect(mockRemoveReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
         path: CHECKOUT,
         removalSelectionId: 'second-selection',
-        force: false,
-        deleteBranch: false,
-      })
+        closingTabs: [
+          expect.objectContaining({ tabType: TabType.AGENT, tabId: TAB_ID }),
+        ],
+      }, { waitWhileConnected: true, retryUnavailable: false })
     }
     finally {
       mounted.unmount()

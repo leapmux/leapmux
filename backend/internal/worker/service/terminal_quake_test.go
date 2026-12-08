@@ -358,9 +358,7 @@ func TestCloseAgent_ClosesTheQuakeTerminalOfTheLastTabInTheDirectory(t *testing.
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 
 	assert.False(t, svc.QuakeTerminals.Has(terminalID), "the last tab in the directory takes the shell with it")
 	assert.False(t, svc.Terminals.HasTerminal(terminalID), "the PTY must be reaped, not merely marked")
@@ -380,9 +378,7 @@ func TestCloseAgent_KeepsTheQuakeTerminalWhileAnotherTabWorksInTheDirectory(t *t
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 
 	assert.True(t, svc.QuakeTerminals.Has(terminalID), "agent-2 still works here, so the shell stays")
 	assert.True(t, svc.Terminals.HasTerminal(terminalID), "and its PTY stays with it")
@@ -402,15 +398,11 @@ func TestCloseTerminalTab_ClosesTheQuakeTerminalOfTheLastTabInTheDirectory(t *te
 	quakeID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, quakeID, "spawn")
 
-	closeAgent := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, closeAgent)
-	require.Empty(t, closeAgent.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 
 	require.True(t, svc.QuakeTerminals.Has(quakeID), "the terminal tab still refers to the directory")
 
-	closeTab := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent(tabID)}, closeTab)
-	require.Empty(t, closeTab.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent(tabID)})
 
 	assert.False(t, svc.QuakeTerminals.Has(quakeID), "the last reference is gone, so the shell goes")
 }
@@ -456,9 +448,7 @@ func TestCloseChildAgent_LeavesTheQuakeTerminalAlone(t *testing.T) {
 		WorkingDir:    dir,
 	}))
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("child-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("child-1")})
 
 	assert.True(t, svc.QuakeTerminals.Has(terminalID), "a subagent close must not end the directory's shell")
 }
@@ -733,9 +723,7 @@ func TestCloseAgent_KeepsTheQuakeTerminalWhileAFileTabWorksInTheDirectory(t *tes
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 
 	assert.True(t, svc.QuakeTerminals.Has(terminalID), "the file tab still works here, so the shell stays")
 	assert.True(t, svc.Terminals.HasTerminal(terminalID), "and its PTY stays with it")
@@ -755,14 +743,10 @@ func TestCloseTab_FileTabClosesTheQuakeTerminalOfTheLastTabInTheDirectory(t *tes
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	closeAgent := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, closeAgent)
-	require.Empty(t, closeAgent.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 	require.True(t, svc.QuakeTerminals.Has(terminalID), "the file tab still refers to the directory")
 
-	revoke := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: fileTabIdent("file-1")}, revoke)
-	require.Empty(t, revoke.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: fileTabIdent("file-1")})
 
 	assert.False(t, svc.QuakeTerminals.Has(terminalID), "the last reference is gone, so the shell goes")
 	assert.False(t, svc.Terminals.HasTerminal(terminalID), "the PTY is reaped, not merely marked")
@@ -822,9 +806,7 @@ func TestApplyTabArchiveState_AnArchivedBrowserTabStopsHoldingTheQuakeTerminal(t
 	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
 	waitForTerminalSpawn(t, svc, terminalID, "spawn")
 
-	closeAgent := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, closeAgent)
-	require.Empty(t, closeAgent.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 	require.True(t, svc.QuakeTerminals.Has(terminalID), "the browser tab still refers to the directory")
 
 	_, err := svc.ApplyTabArchiveState(context.Background(),
@@ -1217,11 +1199,9 @@ func TestQuakeTerminal_ZeroSQLiteRowsAndCleanRestart(t *testing.T) {
 	assert.Empty(t, restarted.QuakeTerminals.ListOpen())
 
 	// Closing via CloseTab removes the quake terminal cleanly and leaves zero SQLite rows.
-	wClose := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab: terminalTabIdent(terminalID),
-	}, wClose)
-	require.Empty(t, wClose.errors)
+	})
 	assert.False(t, svc.QuakeTerminals.Has(terminalID))
 	assert.False(t, svc.Terminals.HasTerminal(terminalID))
 	require.NoError(t, svc.DB.QueryRowContext(ctx, "SELECT count(*) FROM terminals").Scan(&termCount))
@@ -1256,7 +1236,11 @@ func TestRestartTerminal_ExitedQuakeTerminalReturnsFailedPrecondition(t *testing
 
 func TestReviewedWorktreeRemovalWaitsForLateQuakeShellAndItsExitCallback(t *testing.T) {
 	t.Parallel()
-	svc, dispatcher, _ := setupTestService(t, withRemoteIPC(&fakeRemoteIPC{}))
+	clock := testutil.NewQuartzMock(t)
+	resizeStart, resizeStop := testutil.NewTimerTraps(t, clock, startupPendingResizeTimerTag)
+	pollTrap := clock.Trap().NewTimer(reviewedRemovalPollTag)
+	defer pollTrap.Close()
+	svc, dispatcher, _ := setupTestService(t, withRemoteIPC(&fakeRemoteIPC{}), withClock(clock))
 	ctx := testutil.WallClockContext(t)
 	repo := initRepo(t)
 	checkout := createWorktreeForTest(t, svc, repo, "late-quake-removal")
@@ -1289,36 +1273,42 @@ func TestReviewedWorktreeRemovalWaitsForLateQuakeShellAndItsExitCallback(t *test
 			t.Fatalf("%s: %v", description, ctx.Err())
 		}
 	}
-	remove := func() *leapmuxv1.RemoveGitWorktreeResponse {
-		w := newTestWriter()
-		dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
-			&leapmuxv1.RemoveGitWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}, w)
-		require.Empty(t, w.errors)
-		require.Len(t, w.responses, 1)
-		var result leapmuxv1.RemoveGitWorktreeResponse
-		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &result))
-		return &result
-	}
 	quakeID, _ := openQuakeTerminal(t, svc, dispatcher, checkout.WorkingDir)
+	// The quake open waits for a resize before it starts the shell.
+	delay := testutil.WaitForTimer(t, ctx, resizeStart)
+	testutil.AdvanceAndAwaitStop(t, ctx, clock, delay, resizeStop)
 	await(started, "quake startup did not reach installation")
 	require.False(t, svc.Terminals.HasTerminal(quakeID))
 	svc.closeQuakeTerminal(quakeID)
 	_, err = svc.Queries.CloseAgent(ctx, agentID)
 	require.NoError(t, err)
-	beforeInstall := remove()
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, beforeInstall.GetReviewedOutcome())
-	require.Contains(t, beforeInstall.GetReviewedErrorHint(), "quake terminal")
+
+	done := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
+	go func() {
+		w := newTestWriter()
+		dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure,
+			&leapmuxv1.RemoveReviewedWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}, w)
+		done <- decodeRemovalReply(w)
+	}()
+
+	// The retiring shell holds the removal while its install is held.
+	beforeInstall := nextRemovalPoll(t, ctx, pollTrap, done)
+	assertNoAnswer(t, done)
+	require.DirExists(t, checkout.WorkingDir)
 	allowInstall()
 	await(exiting, "the late shell did not exit")
-	duringExit := remove()
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, duringExit.GetReviewedOutcome())
-	require.Contains(t, duringExit.GetReviewedErrorHint(), "quake terminal")
+	// The next check runs while the exit callback is held.
+	releasePoll(ctx, clock, beforeInstall)
+	duringExit := nextRemovalPoll(t, ctx, pollTrap, done)
+	assertNoAnswer(t, done)
 	require.DirExists(t, checkout.WorkingDir)
 	allowExit()
-	await(svc.Cleanup.DoneChan(), "quake retirement did not join its publishers")
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, remove().GetReviewedOutcome())
+	releasePoll(ctx, clock, duringExit)
+
+	response := advanceRemovalPollsUntilDone(t, ctx, clock, pollTrap, done)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, response.GetOutcome(), response)
 	require.NoDirExists(t, checkout.WorkingDir)
-	require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/late-quake-removal"))
+	require.Error(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/late-quake-removal"), "the confirmed removal deletes its branch")
 }
 
 func TestQuakeRetirementJoinsStartupPastTheAPITimeout(t *testing.T) {

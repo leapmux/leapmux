@@ -249,6 +249,14 @@ interface WorkerCallOptions {
   timeoutMs?: number
   /** Stops the call, including during a retry backoff. */
   signal?: AbortSignal
+  /**
+   * Waits for the reply for as long as the channel stays connected, in place
+   * of the RPC deadline. A call whose Worker work outlasts the deadline, and
+   * that must never be sent twice, sets it with `retryUnavailable: false`.
+   */
+  waitWhileConnected?: boolean
+  /** `false` returns the first Unavailable reply instead of sending the request again. */
+  retryUnavailable?: boolean
 }
 
 /** Whether an error is the worker saying "I could not answer; ask again". */
@@ -321,7 +329,7 @@ async function callWorker<I extends DescMessage, O extends DescMessage>(
         at: performance.now(),
         ok: false,
       }))
-      if (attempt >= UNAVAILABLE_MAX_RETRIES || !isWorkerUnavailable(err) || opts?.signal?.aborted)
+      if (opts?.retryUnavailable === false || attempt >= UNAVAILABLE_MAX_RETRIES || !isWorkerUnavailable(err) || opts?.signal?.aborted)
         throw err
       await sleep(UNAVAILABLE_RETRY_BASE_MS * (2 ** attempt), retrySignal)
     }
@@ -450,8 +458,9 @@ export const workerSystem = createWorkerServiceClient(WorkerSystemService)
 /**
  * Tabs of any type, and the worktree cleanup of a workspace.
  *
- * `closeTab` closes one tab of any type. Partial failures come back in-band; see
- * CloseTabResponse.
+ * `closeTab` starts the close of one tab of any type and returns once the
+ * Worker accepted it. The private event TabCloseFinished reports the outcome,
+ * partial failures included; see `closeTabOnWorker`.
  */
 export const workerTab = createWorkerServiceClient(WorkerTabService)
 

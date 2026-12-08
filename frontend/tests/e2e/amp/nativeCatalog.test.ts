@@ -15,6 +15,7 @@ import { AgentInfoSchema, AgentProvider, AgentStatus, ControlResponseState } fro
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { isObject } from '../../../src/lib/jsonPick'
+import { fakeTabCloseChannel } from '../../../src/test-support/fakeTabCloseChannel'
 import { ampToolUseID } from '../helpers/ampSurface'
 import { ampCatalogPermission, ampCatalogProcess, ampExecutorToolNames, ampPidReceipt, ampSettingsPath, ampWorkspaceMcpAwaitingApproval, ampWorkspaceMcpConfiguration, assertAmpGeneratedSettings, readAmpExecutorCatalog } from './nativeCatalog'
 
@@ -286,7 +287,7 @@ function catalogFixture(options: {
     cancel: calls.cancelWatch,
   })
   const workerClose = vi.fn(async () => ({ failureMessage: '', failureDetail: '' }))
-  calls.channel.mockResolvedValue({ callWorker: workerClose })
+  calls.channel.mockResolvedValue(fakeTabCloseChannel(workerClose))
   calls.nativeAgent.mockResolvedValue(liveAgent)
   workerClose.mockImplementation(async () => {
     calls.nativeAgent.mockResolvedValue(null)

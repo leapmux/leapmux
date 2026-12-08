@@ -124,7 +124,7 @@ Open a branch group's **`⋯`** menu and choose **Delete worktree...** or **Dele
 
 ### Deleting a linked worktree
 
-**Delete worktree** closes the worktree's tabs and their descendants. After Worker cleanup, LeapMux asks Git to remove the reviewed checkout without force. The branch stays available. Tabs in a different checkout can close in the same operation while their own files stay on disk.
+**Delete worktree** closes the worktree's tabs and their descendants. After Worker cleanup, LeapMux asks Git to remove the reviewed checkout without force. LeapMux also deletes the worktree's branch while the branch still points at the reviewed commit. Commits that no other branch or remote holds are lost, so push them first to keep them. The dialog closes once LeapMux records the tab close, and the Worker finishes the removal after that. Tabs in a different checkout can close in the same operation while their own files stay on disk.
 
 The Worker checks the selected checkout again before Git runs. A dirty checkout, a changed branch or commit, an open tab, or a nested checkout can block removal. If the checkout changes before confirmation, review it again. If Git refuses removal after the tabs close, LeapMux reports the result for that checkout.
 
@@ -138,7 +138,7 @@ Branch deletion runs `git branch -D`. Unmerged, unpushed commits on that branch 
 
 ## Dirty-worktree protection when closing tabs
 
-A parent close checks the full subtree across Workers. The confirmation groups the tabs by their actual checkouts and shows one choice per affected last checkout. **Keep worktree** is selected by default. Reviewed pushes send the displayed commit to the displayed destination. LeapMux reports the result of each selected Git operation separately from the tab close.
+A parent close checks the full subtree across Workers. The confirmation groups the tabs by their actual checkouts and shows one choice per affected last checkout. **Keep worktree** is selected by default. **Delete worktree** also deletes the checkout's branch. Reviewed pushes send the displayed commit to the displayed destination. LeapMux reports the result of each selected Git operation separately from the tab close.
 
 A removal can fail after the tabs close. If the Worker loses contact after
 starting a Git action, LeapMux can report its outcome as unknown. Check the
@@ -152,7 +152,7 @@ Whenever you close the **last tab** pointing at a linked worktree — or the las
 | --- | --- | --- |
 | **Cancel** | Always | Keeps the tab open. |
 | **Commit and Push** / **Push** | Pushable work exists | Commits (if dirty) and pushes the branch before you decide whether to close or delete. |
-| **Delete worktree** | Target is a linked worktree | Closes the tab and schedules the worktree and branch for removal (requires confirmation; disabled with a reason if git refuses removal). |
+| **Delete worktree** | Target is a linked worktree | Closes the tab and schedules the worktree and branch for removal (requires confirmation; disabled with a reason if git refuses removal). LeapMux keeps the worktree and its branch when the checkout gained a commit after the dialog read it. |
 | **Close anyway** | Always | Closes the tab and leaves the worktree and any local git changes on disk (requires confirmation). |
 
 {{< callout type="info" >}}

@@ -1081,6 +1081,10 @@ CREATE TABLE tab_creations (
     cancel_mode INTEGER CHECK (cancel_mode IS NULL OR typeof(cancel_mode) = 'integer') CHECK (cancel_mode BETWEEN 1 AND 3),
     -- A local cancellation intent can exist before the Hub confirms the fence.
     cancel_admitted BOOLEAN NOT NULL DEFAULT FALSE CHECK (cancel_admitted IN (0, 1)),
+    -- The HEAD commit that a REMOVE cancellation was reviewed at. NULL means no
+    -- pin, and '' pins an unborn HEAD. The literal 2 is WORKTREE_ACTION_REMOVE;
+    -- TestTabCreationEnumColumnsMatchProto pins it.
+    cancel_expected_head_commit TEXT,
     -- NULL means no checkpoint/result. X'' is a recorded empty close response.
     cancel_progress_payload BLOB,
     close_response_payload BLOB,
@@ -1091,6 +1095,7 @@ CREATE TABLE tab_creations (
     created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     CHECK ((cancel_action IS NULL) = (cancel_mode IS NULL)),
     CHECK (NOT cancel_admitted OR cancel_mode IS NOT NULL),
+    CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2),
     PRIMARY KEY (user_id, worker_id, tab_id)
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);

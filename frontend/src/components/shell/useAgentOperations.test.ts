@@ -1,5 +1,6 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ListAvailableProvidersResponse } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { CloseTabRequestSchema, CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
@@ -11,10 +12,11 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerAgent } from '~/api/workerRpc'
 import { clearScheduleDraft, getScheduleDraft, setScheduleDraft } from '~/components/chat/composer/scheduleDrafts'
 import { approvePlanDecision, permissionDecision } from '~/components/chat/controls/controlDecision'
+import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useAgentOperations } from '~/components/shell/useAgentOperations'
 import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
-import { CloseTabResponseSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
 import { tombstoneTab } from '~/lib/crdt'
@@ -28,14 +30,16 @@ import { emitAddTab } from '~/stores/tabOps'
 import { deferred, flush } from '~/test-support/async'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { installTestBridge } from '~/test-support/crdtBridge'
+import { answerCloseTab, holdCloseTab } from '~/test-support/tabCloseOutcomes'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
+import { REMOVE_REVIEWED, REVIEWED_HEAD } from '~/test-support/worktreeCloseChoices'
 import { queueEditDraftKey } from '../chat/composer/draftIdentity'
 
 let publisher: ReturnType<typeof createCanonicalTabPublisher>
 
-const mockCloseTab = vi.fn<(workerId: string, req: { tab?: { tabType: TabType, tabId: string }, worktreeAction?: WorktreeAction }) => Promise<CloseTabResponse>>()
+const mockCloseTab = vi.fn<(workerId: string, req: MessageInitShape<typeof CloseTabRequestSchema>) => Promise<CloseTabResponse>>()
 const mockOpenAgent = vi.fn()
 const mockInterruptAgent = vi.fn()
 const mockUpdateAgentSettings = vi.fn()
@@ -52,7 +56,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     ...actual,
     workerTab: {
       ...actual.workerTab,
-      closeTab: (...args: unknown[]) => mockCloseTab(...args as [string, { tab?: { tabType: TabType, tabId: string }, worktreeAction?: WorktreeAction }]),
+      closeTab: (...args: unknown[]) => mockCloseTab(...args as [string, MessageInitShape<typeof CloseTabRequestSchema>]),
     },
     workerAgent: {
       ...actual.workerAgent,
@@ -1015,6 +1019,7 @@ describe('useAgentOperations', () => {
           expect(mockCloseTab).toHaveBeenCalledWith('w-1', {
             tab: { tabType: TabType.AGENT, tabId: 'a-1' },
             worktreeAction: WorktreeAction.KEEP,
+            closeId: expect.any(String),
           })
         }
         finally {
@@ -1093,19 +1098,21 @@ describe('useAgentOperations', () => {
             workingDir: '/tmp',
           })
 
-          mockCloseTab.mockResolvedValueOnce({
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
             worktreePath: '',
             worktreeId: '',
             failureMessage: '',
             failureDetail: '',
-          } as CloseTabResponse)
+          }))
 
-          ops.handleAgentClose('a-remove', WorktreeAction.REMOVE)
+          ops.handleAgentClose('a-remove', REMOVE_REVIEWED)
           await flush()
 
           expect(mockCloseTab).toHaveBeenCalledWith('w-1', {
             tab: { tabType: TabType.AGENT, tabId: 'a-remove' },
             worktreeAction: WorktreeAction.REMOVE,
+            closeId: expect.any(String),
+            expectedHeadCommit: REVIEWED_HEAD,
           })
         }
         finally {
@@ -1130,14 +1137,14 @@ describe('useAgentOperations', () => {
             workingDir: '/tmp',
           })
 
-          mockCloseTab.mockResolvedValueOnce({
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
             worktreeId: 'wt-1',
             worktreePath: '/some/wt',
             failureMessage: 'Failed to remove worktree',
             failureDetail: 'git worktree remove /some/wt: exit 128',
-          } as CloseTabResponse)
+          }))
 
-          ops.handleAgentClose('a-fail', WorktreeAction.REMOVE)
+          ops.handleAgentClose('a-fail', REMOVE_REVIEWED)
           await flush()
 
           expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to remove worktree: git worktree remove /some/wt: exit 128')
@@ -1259,13 +1266,13 @@ describe('useAgentOperations', () => {
           // has not landed, which is exactly when the local sweep is blind.
           expect(view.getAgentTab('a-child')).toBeDefined()
 
-          mockCloseTab.mockResolvedValueOnce({
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
             worktreePath: '',
             worktreeId: '',
             failureMessage: '',
             failureDetail: '',
             descendantAgentIds: ['a-grandchild', 'a-child'],
-          } as CloseTabResponse)
+          }))
 
           ops.handleAgentClose('a-root')
           // The parent goes synchronously; the children wait on the worker.
@@ -1311,14 +1318,14 @@ describe('useAgentOperations', () => {
             })
           }
 
-          mockCloseTab.mockResolvedValueOnce({
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
             worktreePath: '',
             worktreeId: '',
             failureMessage: '',
             failureDetail: '',
             // `a-never-opened` ran as a subagent but nobody opened its tab.
             descendantAgentIds: ['a-never-opened', 'a-real'],
-          } as CloseTabResponse)
+          }))
 
           ops.handleAgentClose('a-root3')
           await flush()
@@ -1364,13 +1371,13 @@ describe('useAgentOperations', () => {
           }
           const clearAgent = vi.spyOn(controlStore, 'clearAgent')
 
-          mockCloseTab.mockResolvedValueOnce({
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
             worktreePath: '',
             worktreeId: '',
             failureMessage: '',
             failureDetail: '',
             descendantAgentIds: ['a-kid'],
-          } as CloseTabResponse)
+          }))
 
           ops.handleAgentClose('a-root4')
           await flush()
@@ -1387,7 +1394,7 @@ describe('useAgentOperations', () => {
     })
 
     // A rejected close reports nothing, and the tab sweep must not throw on the
-    // way past -- `awaitCloseResult` owns the user-facing error.
+    // way past -- `closeTabOnWorker` owns the user-facing error.
     it('retires no subagent tab when the close RPC rejects', async () => {
       await createRoot(async (dispose) => {
         try {
@@ -1443,22 +1450,22 @@ describe('useAgentOperations', () => {
           }
           const clearAgent = vi.spyOn(controlStore, 'clearAgent')
           const batches = harness.pending.state.pendingBatches.length
-          const reply = deferred<CloseTabResponse>()
-          mockCloseTab.mockReturnValueOnce(reply.promise)
+          const reply = holdCloseTab()
+          mockCloseTab.mockImplementationOnce(reply.implementation)
           // The Hub applies the native tombstone that the Worker's sweep published.
           const sweep = () => publisher.deliver([
             tombstoneTab(publisher.context, TabType.AGENT, 'a-late'),
           ])
 
-          const closing = ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          const closing = ops.handleAgentClose('a-root', KEEP_WORKTREE, 'w-1')
           if (first === 'event') {
             sweep()
             expect(view.getAgentTab('a-late')).toBeUndefined()
           }
-          reply.resolve(create(CloseTabResponseSchema, {
+          reply.deliver({
             teardownState: TabTeardownState.CONFIRMED,
             descendantAgentIds: ['a-late'],
-          }))
+          })
           await closing
           await flush()
 
@@ -1498,12 +1505,12 @@ describe('useAgentOperations', () => {
             })
           }
           const batches = harness.pending.state.pendingBatches.length
-          mockCloseTab.mockResolvedValueOnce(create(CloseTabResponseSchema, {
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
             teardownState,
             descendantAgentIds: ['a-late'],
           }))
 
-          await ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          await ops.handleAgentClose('a-root', KEEP_WORKTREE, 'w-1')
           await flush()
 
           expect(view.getAgentTab('a-late')).toBeDefined()
@@ -1538,7 +1545,7 @@ describe('useAgentOperations', () => {
           mockShowWarnToast.mockClear()
           mockCloseTab.mockRejectedValueOnce(err)
 
-          await ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          await ops.handleAgentClose('a-root', KEEP_WORKTREE, 'w-1')
           await flush()
 
           expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to close agent', err)
@@ -1571,16 +1578,17 @@ describe('useAgentOperations', () => {
             })
           }
           const batches = harness.pending.state.pendingBatches.length
-          const reply = deferred<CloseTabResponse>()
-          mockCloseTab.mockReturnValueOnce(reply.promise)
+          const reply = holdCloseTab()
+          mockCloseTab.mockImplementationOnce(reply.implementation)
 
-          const closing = ops.handleAgentClose('a-root', WorktreeAction.KEEP, 'w-1')
+          const closing = ops.handleAgentClose('a-root', KEEP_WORKTREE, 'w-1')
+          await flush()
           // A sign-in under another account installs another bridge.
           other = installTestBridge({ workspaceId: 'ws-1' })
-          reply.resolve(create(CloseTabResponseSchema, {
+          reply.deliver({
             teardownState: TabTeardownState.CONFIRMED,
             descendantAgentIds: ['a-late'],
-          }))
+          })
           await closing
           await flush()
 

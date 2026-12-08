@@ -153,6 +153,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,
 	leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
 	leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
+	leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure,
 	leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 	leapmuxv1connect.WorkerTabServiceOpenNativeAgentTabProcedure,
 	leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure,
@@ -176,6 +177,10 @@ func harnessDispatcher(disp controlipc.LocalDispatcher) *channel.Dispatcher {
 	for _, procedure := range harnessWorkerProcedures {
 		dispatcher.Handle(procedure, channel.Registration{}, disp.DispatchWith)
 	}
+	// A close waits for its outcome on the Worker's private events, so the
+	// harness forwards that stream too. Without it, a close under the harness
+	// could not subscribe, and would resubscribe until its client wait passed.
+	dispatcher.Handle(leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, channel.Registration{Streaming: true}, disp.DispatchWith)
 	return dispatcher
 }
 

@@ -36,6 +36,7 @@ func registerGitOpsHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGitCommitProcedure, dispatchTracked, svc.handleGitCommit)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceCreateGitWorktreeProcedure, dispatchTracked, svc.handleCreateGitWorktree)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, dispatchTracked, svc.handleRemoveGitWorktree)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, dispatchTracked, svc.handleRemoveReviewedWorktree)
 }
 
 func sendGitReadError(sender channel.ResponseWriter, stderrStr string, err error) {
@@ -377,7 +378,19 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 	})
 }
 
-func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
+// handleRemoveReviewedWorktree removes a checkout that InspectBranchDeletion or
+// InspectTabsClose reviewed. The removal runs on bgCtx, so a caller that
+// disconnects does not end it.
+func (svc *Service) handleRemoveReviewedWorktree(_ context.Context, caller channel.Caller, r *leapmuxv1.RemoveReviewedWorktreeRequest, sender channel.ResponseWriter) {
+	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
+	if err != nil {
+		sendPermissionDenied(sender, "access denied")
+		return
+	}
+	sendProtoResponse(sender, svc.removeReviewedWorktree(bgCtx(), caller, r, dirPath))
+}
+
+func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller, r *leapmuxv1.RemoveGitWorktreeRequest, sender channel.ResponseWriter) {
 	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 	if err != nil {
 		sendPermissionDenied(sender, "access denied")
@@ -386,10 +399,6 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Ca
 
 	ctx, cancel := context.WithTimeout(bgCtx(), branchMutationTimeout)
 	defer cancel()
-	if r.GetRemovalSelectionId() != "" {
-		sendProtoResponse(sender, svc.removeReviewedWorktree(ctx, caller, r, dirPath))
-		return
-	}
 
 	info, err := queryGitPathInfo(ctx, dirPath)
 	if err != nil {
@@ -430,7 +439,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Ca
 	var (
 		preconditionErr error
 		internalErr     error
+		branchCleanup   *leapmuxv1.WorktreeBranchCleanup
 	)
+	// The merge check, the removal, and the branch deletion run under one index
+	// lock, so the branch that the check reads is the branch that goes.
 	_ = svc.withGitIndexLock(info.CommonDir, func() error {
 		liveInfo, probeErr := queryGitPathInfo(ctx, info.TopLevel)
 		if probeErr != nil {
@@ -446,13 +458,28 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Ca
 			preconditionErr = errSelectedWorktreeChanged
 			return nil
 		}
+		// Through the common directory, HEAD is the main checkout's HEAD. Inside
+		// the linked worktree, HEAD would be the branch itself, and every branch
+		// would read as merged.
+		repository := gitutil.Repository{GitDir: liveInfo.CommonDir}
+		if !r.GetKeepBranch() && !r.GetForce() && liveInfo.BranchName != "" && liveInfo.HeadSHA != "" {
+			target, merged, mergeErr := branchMergeTarget(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
+			if mergeErr != nil {
+				internalErr = mergeErr
+				return nil
+			}
+			if !merged {
+				preconditionErr = fmt.Errorf("the branch %q has commits that are not merged into %s. Keep the branch, or force the removal to delete it", liveInfo.BranchName, target)
+				return nil
+			}
+		}
 
 		args := []string{"worktree", "remove"}
 		if r.GetForce() {
 			args = append(args, "--force")
 		}
 		args = append(args, liveInfo.TopLevel)
-		if removeErr := (gitutil.Repository{GitDir: liveInfo.CommonDir}).Run(ctx, args...); removeErr != nil {
+		if removeErr := repository.Run(ctx, args...); removeErr != nil {
 			wt := db.Worktree{WorktreePath: liveInfo.TopLevel, RepoRoot: liveInfo.RepoRoot, RepoGitDir: liveInfo.CommonDir}
 			if _, statErr := os.Stat(liveInfo.TopLevel); !errors.Is(statErr, os.ErrNotExist) || svc.gitStillListsWorktree(ctx, wt) {
 				msg := removeErr.Error()
@@ -477,14 +504,10 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Ca
 			}
 		}
 
-		if r.GetDeleteBranch() && liveInfo.BranchName != "" {
-			flag := "-d"
-			if r.GetForce() {
-				flag = "-D"
-			}
-			if brErr := (gitutil.Repository{GitDir: liveInfo.CommonDir}).Run(ctx, "branch", flag, "--", liveInfo.BranchName); brErr != nil {
-				preconditionErr = fmt.Errorf("worktree removed, but deleting branch %q failed: %w", liveInfo.BranchName, brErr)
-			}
+		// The deletion uses the commit that the removal read, so a branch that
+		// moved stays. A kept branch is reported, not a failed RPC.
+		if !r.GetKeepBranch() && liveInfo.BranchName != "" {
+			branchCleanup = deleteRemovedWorktreeBranch(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
 		}
 		return nil
 	})
@@ -497,7 +520,7 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, caller channel.Ca
 		return
 	}
 
-	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{})
+	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{BranchCleanup: branchCleanup})
 }
 
 // countLiveTabsInWorktree checks canonical directory containment for legacy removal.

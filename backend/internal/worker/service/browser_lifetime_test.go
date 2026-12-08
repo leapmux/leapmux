@@ -192,9 +192,7 @@ func TestBrowserCloseCancelsPendingCreationAndStopsRecording(t *testing.T) {
 	session := fake.session(tabID)
 	session.setUserRecording(true)
 
-	closed := callBrowser(t, d, caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	requireNoRejection(t, closed)
+	closeBrowserTabAndWait(t, svc, d, caller, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: tabID})
 	require.NoError(t, err)
 	assert.Equal(t, creationCanceled, row.State)
@@ -230,15 +228,10 @@ func TestBrowserChooserStagingCannotOutliveClose(t *testing.T) {
 			&leapmuxv1.ProvideBrowserFilesRequest{TabId: tabID, ChooserId: "chooser1", Files: []*leapmuxv1.BrowserProvidedFile{{FileName: "sample.txt", Data: []byte("sample")}}})
 	}()
 	<-entered
-	closed := make(chan *testResponseWriter, 1)
-	go func() {
-		closed <- callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	}()
-	var closeResponse *testResponseWriter
+	closing := startCloseAs(t, d, t.Context(), browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	eventuallyTrue(t, "close waits for in-flight chooser staging or returns", func() bool {
 		select {
-		case closeResponse = <-closed:
+		case <-closing.done:
 			return true
 		default:
 		}
@@ -246,10 +239,7 @@ func TestBrowserChooserStagingCannotOutliveClose(t *testing.T) {
 	})
 	release()
 	requireBrowserAllowed(t, <-provided, "files reach the chooser")
-	if closeResponse == nil {
-		closeResponse = <-closed
-	}
-	requireBrowserAllowed(t, closeResponse, "the tab closes")
+	assert.Equal(t, teardownConfirmed, closing.wait(t, svc).GetTeardownState(), "the tab closes")
 	assert.NoDirExists(t, dir)
 	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceProvideBrowserFilesProcedure,
 		&leapmuxv1.ProvideBrowserFilesRequest{TabId: tabID, ChooserId: "chooser1"})
@@ -335,15 +325,10 @@ func TestBrowserOwnerCloseWaitsForTheUsersRecordingStart(t *testing.T) {
 	started := make(chan *testResponseWriter, 1)
 	go func() { started <- startLifetimeTestRecording(t, d, tabID) }()
 	<-recording
-	closed := make(chan *testResponseWriter, 1)
-	go func() {
-		closed <- callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	}()
-	var answer *testResponseWriter
+	closing := startCloseAs(t, d, t.Context(), browserAgentCaller("agent-tab"), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	eventuallyTrue(t, "close waits for in-flight recording start or returns", func() bool {
 		select {
-		case answer = <-closed:
+		case <-closing.done:
 			return true
 		default:
 			return browserTabMutationWaiters(svc, tabID) >= 1
@@ -351,10 +336,7 @@ func TestBrowserOwnerCloseWaitsForTheUsersRecordingStart(t *testing.T) {
 	})
 	release()
 	recordingResponse := <-started
-	if answer == nil {
-		answer = <-closed
-	}
-	requireBrowserAllowed(t, answer, "the owner closes the tab after recording start finishes")
+	assert.Equal(t, teardownConfirmed, closing.wait(t, svc).GetTeardownState(), "the owner closes the tab after recording start finishes")
 	// CloseTab canceled the in-flight use before waiting for Act to unwind, so
 	// recordingResponse truthfully reports the tab closed.
 	requireBrowserCode(t, recordingResponse, codes.NotFound, "the browser tab is closed")
@@ -369,7 +351,7 @@ func TestBrowserPendingCloseRefusesRecordingBeforeItRetiresTheTab(t *testing.T) 
 	key := seedPendingBrowserCreation(t, svc, tabID, "agent-tab")
 	row, err := svc.Queries.GetTabCreation(t.Context(), key)
 	require.NoError(t, err)
-	_, err = setCreationCancel(t.Context(), svc.Queries, row, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelUnpublished, false)
+	_, err = setCreationCancel(t.Context(), svc.Queries, row, keepWorktreeChoice, cancelUnpublished, false)
 	require.NoError(t, err)
 	registerStoredBrowserTab(t, svc, tabID, "agent-tab")
 	dirs := seedTabDirs(t, svc.DataDir, tabID)
@@ -382,11 +364,7 @@ func TestBrowserPendingCloseRefusesRecordingBeforeItRetiresTheTab(t *testing.T) 
 		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 	}
 
-	closed := make(chan *testResponseWriter, 1)
-	go func() {
-		closed <- callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	}()
+	closing := startCloseAs(t, d, t.Context(), browserAgentCaller("agent-tab"), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	<-canceling
 	row, err = svc.Queries.GetTabCreation(t.Context(), key)
 	require.NoError(t, err)
@@ -398,7 +376,7 @@ func TestBrowserPendingCloseRefusesRecordingBeforeItRetiresTheTab(t *testing.T) 
 		assert.FileExists(t, filepath.Join(dir, "1", "file"), "cancellation admission preserves files until retirement")
 	}
 	release()
-	requireBrowserAllowed(t, <-closed, "cancellation retires the tab")
+	assert.Equal(t, teardownConfirmed, closing.wait(t, svc).GetTeardownState(), "cancellation retires the tab")
 	for _, dir := range dirs {
 		assert.NoDirExists(t, dir)
 	}

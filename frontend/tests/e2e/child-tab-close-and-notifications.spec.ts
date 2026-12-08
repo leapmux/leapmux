@@ -109,6 +109,7 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await expect(dialog.getByRole('group', { name: 'debug-branch' }).getByRole('radio', { name: 'Delete worktree' })).toBeDisabled()
   const checkout = dialog.getByRole('group', { name: 'child-branch' })
   await checkout.getByRole('radio', { name: 'Delete worktree' }).click()
+  await expect(checkout.getByText('Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.')).toBeVisible()
   await dialog.getByRole('button', { name: 'Close 3 tabs and delete 1 worktree' }).click()
   await dialog.getByRole('button', { name: 'Confirm close 3 tabs and delete 1 worktree' }).click()
   await expect(tabById(page, parent.id)).toHaveCount(0)
@@ -120,7 +121,7 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await waitForPathDeleted(childDir)
   await waitForPathExists(parentDir)
   await waitForPathExists(uncommittedFile)
-  expect(branchExists(childRepo, 'child-branch')).toBe(true)
+  await expect.poll(() => branchExists(childRepo, 'child-branch')).toBe(false)
 })
 
 test('removes one selected checkout and keeps the linked checkout used by a late File tab', async ({ page, leapmuxServer }) => {
@@ -216,7 +217,7 @@ test('removes one selected checkout and keeps the linked checkout used by a late
     await waitForPathDeleted(working)
     await expectToastRecorded(page, 'open tabs still use this checkout')
     expect(readFileSync(filePath, 'utf8')).toBe(fileContents)
-    expect(branchExists(repository, 'mixed-working')).toBe(true)
+    await expect.poll(() => branchExists(repository, 'mixed-working')).toBe(false)
     expect(branchExists(repository, 'mixed-linked')).toBe(true)
   }
   finally {
@@ -286,11 +287,11 @@ test('keeps the checkout with unconfirmed File cleanup and removes an independen
     await expect(dialog).toBeHidden()
     await expect(tabById(page, child.id)).toHaveCount(0)
     await expect(tabById(page, parent.id)).toHaveCount(0)
-    await expectToastRecorded(page, `${linked} was kept on disk. Worker cleanup failed.`)
+    await expectToastRecorded(page, `The Worker refused to remove ${linked}. a tab that uses this checkout is still stopping`)
     await waitForPathDeleted(independent)
     expect(readFileSync(filePath, 'utf8')).toBe(fileContents)
     expect(branchExists(repository, 'proof-linked')).toBe(true)
-    expect(branchExists(independentRepo, 'proof-independent')).toBe(true)
+    await expect.poll(() => branchExists(independentRepo, 'proof-independent')).toBe(false)
     expect(executeSQL(`
       SELECT (SELECT COUNT(*) FROM worker_tab_payloads WHERE tab_id = ${tabId}) || ':' || teardown_pending
       FROM tab_creations WHERE tab_id = ${tabId};
@@ -343,7 +344,7 @@ test('requires another worktree confirmation when a new independent tab uses the
   await expect(tabById(page, original.id)).toHaveCount(0)
   await expect(tabById(page, arrival.id)).toHaveCount(0)
   await waitForPathDeleted(checkout)
-  expect(branchExists(repository, 'review-refresh')).toBe(true)
+  await expect.poll(() => branchExists(repository, 'review-refresh')).toBe(false)
 })
 
 test('states an unverified file checkout once and closes without removing a checkout', async ({ page, leapmuxServer }) => {

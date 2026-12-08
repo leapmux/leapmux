@@ -54,6 +54,8 @@ type worktreeTestDispatcher struct {
 	getReqs         []*leapmuxv1.GetGitWorktreeRequest
 	createReqs      []*leapmuxv1.CreateGitWorktreeRequest
 	removedPaths    []string
+	removeReqs      []*leapmuxv1.RemoveGitWorktreeRequest
+	removeResp      *leapmuxv1.RemoveGitWorktreeResponse
 	inspectedPaths  []string
 	removalArrived  chan struct{}
 	branchArrived   chan struct{}
@@ -105,8 +107,13 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 		}
 		d.mu.Lock()
 		d.removedPaths = append(d.removedPaths, in.GetPath())
+		d.removeReqs = append(d.removeReqs, &in)
+		resp := d.removeResp
 		d.mu.Unlock()
-		writeProtoResponse(w, &leapmuxv1.RemoveGitWorktreeResponse{})
+		if resp == nil {
+			resp = &leapmuxv1.RemoveGitWorktreeResponse{}
+		}
+		writeProtoResponse(w, resp)
 	case leapmuxv1connect.WorkerGitServiceInspectWorktreeRemovalProcedure:
 		var in leapmuxv1.InspectWorktreeRemovalRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -527,4 +534,88 @@ func TestGitWorktreeBranch_RemoteHubNeverLeaksTabWorkingDir(t *testing.T) {
 			assert.Empty(t, disp.calledMethods())
 		})
 	}
+}
+
+func (d *worktreeTestDispatcher) recordedRemoveReqs() []*leapmuxv1.RemoveGitWorktreeRequest {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]*leapmuxv1.RemoveGitWorktreeRequest(nil), d.removeReqs...)
+}
+
+// startWorktreeRemoveWorker serves the worktree commands of worker-A, the
+// Worker of the calling tab, from disp.
+func startWorktreeRemoveWorker(t *testing.T, disp *worktreeTestDispatcher) {
+	t.Helper()
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+}
+
+func TestWorktreeRemoveSendsKeepBranch(t *testing.T) {
+	disp := &worktreeTestDispatcher{}
+	startWorktreeRemoveWorker(t, disp)
+
+	for _, flags := range [][]string{nil, {"--keep-branch"}, {"--force"}} {
+		runControl(t, append([]string{"worktree", "remove", "/wt/x"}, flags...)...).Data(t)
+	}
+
+	reqs := disp.recordedRemoveReqs()
+	require.Len(t, reqs, 3)
+	for i, want := range []struct{ keepBranch, force bool }{{false, false}, {true, false}, {false, true}} {
+		assert.Equal(t, "/wt/x", reqs[i].GetPath())
+		assert.Equal(t, want.keepBranch, reqs[i].GetKeepBranch(), "request %d", i)
+		assert.Equal(t, want.force, reqs[i].GetForce(), "request %d", i)
+	}
+}
+
+func TestWorktreeRemoveReportsTheBranch(t *testing.T) {
+	t.Run("a deleted branch", func(t *testing.T) {
+		disp := &worktreeTestDispatcher{removeResp: &leapmuxv1.RemoveGitWorktreeResponse{
+			BranchCleanup: &leapmuxv1.WorktreeBranchCleanup{BranchName: "x"},
+		}}
+		startWorktreeRemoveWorker(t, disp)
+
+		data := runControl(t, "worktree", "remove", "/wt/x").Data(t)
+
+		assert.Equal(t, "x", data["branch"])
+		assert.Equal(t, "deleted", data["branch_removal"])
+		assert.NotContains(t, data, "branch_kept_reason")
+	})
+	t.Run("a kept branch", func(t *testing.T) {
+		const reason = "The branch moved to another commit before the Worker could delete it."
+		disp := &worktreeTestDispatcher{removeResp: &leapmuxv1.RemoveGitWorktreeResponse{
+			BranchCleanup: &leapmuxv1.WorktreeBranchCleanup{BranchName: "x", KeptReason: reason},
+		}}
+		startWorktreeRemoveWorker(t, disp)
+
+		out := runControl(t, "worktree", "remove", "/wt/x")
+
+		assert.Equal(t, cli.ExitFailure, out.Code, "a kept branch fails the command")
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out.Stdout), &env), "stdout: %s", out.Stdout)
+		assert.Equal(t, true, env.Data["removed"])
+		assert.Equal(t, "x", env.Data["branch"])
+		assert.Equal(t, "kept", env.Data["branch_removal"])
+		assert.Equal(t, reason, env.Data["branch_kept_reason"])
+	})
+	t.Run("no branch step", func(t *testing.T) {
+		disp := &worktreeTestDispatcher{}
+		startWorktreeRemoveWorker(t, disp)
+
+		data := runControl(t, "worktree", "remove", "/wt/x", "--keep-branch").Data(t)
+
+		assert.NotContains(t, data, "branch")
+		assert.NotContains(t, data, "branch_removal")
+	})
+}
+
+func TestWorktreeRemoveRefusesDeleteBranch(t *testing.T) {
+	disp := &worktreeTestDispatcher{}
+	startWorktreeRemoveWorker(t, disp)
+
+	failure := runControl(t, "worktree", "remove", "/wt/x", "--delete-branch").requireFailure(t, cli.CodeUsage)
+
+	assert.Contains(t, failure.Message, "delete-branch")
+	assert.Empty(t, disp.recordedRemoveReqs())
 }

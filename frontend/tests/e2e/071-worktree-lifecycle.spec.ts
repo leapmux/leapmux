@@ -11,6 +11,7 @@ import {
 } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
+import { expectToastRecorded } from './helpers/toast'
 import { agentTabs, chooseGitMode, fillWorkspaceTitle, loginViaToken, openNewWorkspaceDialogAt, openWorkspace, submitNewWorkspaceDialog, waitForWorkspaceReady } from './helpers/ui'
 import { closeAgentViaAPI, closeTerminalViaAPI, inspectLastTabCloseViaAPI, pushBranchViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
@@ -415,6 +416,9 @@ test.describe('Worktree Lifecycle', () => {
 
     // Dialog should show the branch name
     await expect(page.getByRole('dialog').getByTestId('working-tree-name')).toHaveText('dialog-branch')
+    // ...and what Delete worktree does with the branch.
+    await expect(page.getByRole('dialog').getByTestId('last-tab-delete-consequence'))
+      .toHaveText('Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.')
 
     // Click the dangerous action once — should arm the button (show "Confirm?")
     await page.getByRole('button', { name: 'Delete worktree' }).click()
@@ -434,6 +438,86 @@ test.describe('Worktree Lifecycle', () => {
       expect(existsSync(worktreeDir)).toBe(false)
       expect(branchExists(repoDir, 'dialog-branch')).toBe(false)
     }).toPass()
+  })
+
+  test('keeps the worktree and its branch when HEAD moves after the dialog opens', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepo(dataDir, 'test-repo-moved-head')
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Moved HEAD WS',
+      repoDir,
+      'moved-head',
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    const agentTab = agentTabs(page)
+    await expect(agentTab).toBeVisible()
+    await agentTab.locator('[data-testid="tab-close"]').dispatchEvent('click')
+    const dialog = page.getByRole('dialog')
+    await expect(page.getByRole('heading', { name: 'Close Last Tab' })).toBeVisible()
+
+    // A commit lands after the dialog read HEAD, so the reviewed commit is stale.
+    commitFile(worktreeDir, 'late.txt', 'late\n', 'late')
+
+    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Confirm?' }).click()
+
+    await expect(agentTab).not.toBeVisible()
+    await expectToastRecorded(page, 'Worktree kept: it changed after the review')
+    expect(existsSync(worktreeDir)).toBe(true)
+    expect(branchExists(repoDir, 'moved-head')).toBe(true)
+  })
+
+  test('deletes the worktree after Commit and Push in the dialog', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const { repoDir, bareDir } = createGitRepoWithRemote(dataDir, 'test-repo-push-then-delete')
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Push Then Delete WS',
+      repoDir,
+      'push-then-delete',
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+    writeFileSync(join(worktreeDir, 'extra.txt'), 'pushed work\n')
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    const agentTab = agentTabs(page)
+    await expect(agentTab).toBeVisible()
+    await agentTab.locator('[data-testid="tab-close"]').dispatchEvent('click')
+    const dialog = page.getByRole('dialog')
+    await expect(page.getByRole('heading', { name: 'Close Last Tab' })).toBeVisible()
+
+    await dialog.getByRole('button', { name: 'Commit and Push' }).click()
+    // The toast follows the refresh, so the dialog now pins the pushed commit.
+    await expectToastRecorded(page, 'Branch pushed successfully')
+    await expect(dialog.getByRole('button', { name: 'Commit and Push' })).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Delete worktree' }).click()
+    await dialog.getByRole('button', { name: 'Confirm?' }).click()
+
+    await expect(agentTab).not.toBeVisible()
+    await waitForPathDeleted(worktreeDir)
+    await expect.poll(() => branchExists(repoDir, 'push-then-delete')).toBe(false)
+    const remoteMessage = execFileSync('git', [
+      'log',
+      '-1',
+      '--pretty=%s',
+      'push-then-delete',
+    ], { cwd: bareDir, encoding: 'utf8' }).trim()
+    expect(remoteMessage).toBe('WIP')
   })
 
   test('dirty worktree confirmation dialog: close anyway closes tab but preserves worktree', async ({

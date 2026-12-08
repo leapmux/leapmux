@@ -138,3 +138,49 @@ func TestReviewedGitSelectionPathPoliciesMatchTheirOwnOperation(t *testing.T) {
 		assert.Error(t, err, "another checkout must not match the review")
 	})
 }
+
+func TestReviewedGitSelectionsRenew(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_700_000_000, 0)
+	owner := userid.MustNew("owner")
+	later := now.Add(checkoutSelectionLifetime + time.Minute)
+
+	t.Run("it extends the lifetime to the later deadline", func(t *testing.T) {
+		t.Parallel()
+		store := reviewedGitSelections[testGitSelection]{}
+		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
+		require.True(t, store.renew(selection, owner, "/checkout", now, later))
+		_, ok := store.read(selection, owner, "/checkout", later.Add(-time.Nanosecond), false)
+		assert.True(t, ok, "the renewed selection holds until its new deadline")
+		_, ok = store.read(selection, owner, "/checkout", later, false)
+		assert.False(t, ok, "the new deadline expires the selection")
+	})
+	t.Run("it never shortens the lifetime", func(t *testing.T) {
+		t.Parallel()
+		store := reviewedGitSelections[testGitSelection]{}
+		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
+		require.True(t, store.renew(selection, owner, "/checkout", now, now.Add(time.Second)))
+		_, ok := store.read(selection, owner, "/checkout", now.Add(checkoutSelectionLifetime-time.Nanosecond), false)
+		assert.True(t, ok)
+	})
+	t.Run("it refuses what read refuses and changes nothing", func(t *testing.T) {
+		t.Parallel()
+		store := reviewedGitSelections[testGitSelection]{}
+		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
+		assert.False(t, store.renew("missing", owner, "/checkout", now, later))
+		assert.False(t, store.renew(selection, userid.MustNew("other"), "/checkout", now, later))
+		assert.False(t, store.renew(selection, owner, "/other", now, later))
+		assert.False(t, store.renew(selection, owner, "/checkout", now.Add(checkoutSelectionLifetime), later),
+			"an expired selection stays expired")
+		_, ok := store.read(selection, owner, "/checkout", now.Add(checkoutSelectionLifetime), false)
+		assert.False(t, ok, "a refused renewal keeps the old deadline")
+	})
+	t.Run("it does not renew a consumed selection", func(t *testing.T) {
+		t.Parallel()
+		store := reviewedGitSelections[testGitSelection]{}
+		selection := store.put(testGitSelection{owner: owner, path: "/checkout"}, now)
+		_, ok := store.read(selection, owner, "/checkout", now, true)
+		require.True(t, ok)
+		assert.False(t, store.renew(selection, owner, "/checkout", now, later))
+	})
+}

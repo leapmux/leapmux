@@ -52,11 +52,10 @@ func assertRetriesCancelled(t *testing.T, svc *Service, agentID string) {
 func TestCloseAgent_CancelsScheduledRetries(t *testing.T) {
 	t.Parallel()
 
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	seedScheduledRetries(t, svc, "agent-1")
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 	assertRetriesCancelled(t, svc, "agent-1")
 }
 
@@ -67,7 +66,7 @@ func TestCloseAgent_CancelsScheduledRetries(t *testing.T) {
 func TestCloseAgent_RemovesARetryThatALateReportCreatesDuringTheClose(t *testing.T) {
 	t.Parallel()
 
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	injected := make(chan struct{}, 1)
 	svc.beforeAgentRetirementFn = func(agentID string) {
 		assert.NoError(t, svc.InputQueue.ScheduleAutoRetry(context.Background(), agentID, retrySchedule(
@@ -76,8 +75,7 @@ func TestCloseAgent_RemovesARetryThatALateReportCreatesDuringTheClose(t *testing
 	}
 	seedScheduledRetries(t, svc, "agent-1")
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 	require.Len(t, injected, 1, "the close must reach the subtree transaction")
 	assertRetriesCancelled(t, svc, "agent-1")
 

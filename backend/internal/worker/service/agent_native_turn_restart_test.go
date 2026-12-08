@@ -550,7 +550,7 @@ func TestNativeTurnRestartCloseAfterRegistrationStopsReplacement(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the replacement did not reach its held launch")
 	}
-	svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
+	svc.closeAgentTabCommon("", id, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED}, nil)
 	release()
 	select {
 	case restartErr := <-result:
@@ -594,7 +594,7 @@ func TestNativeTurnRestartCloseBeforeRegistrationStopsReplacement(t *testing.T) 
 	case <-ctx.Done():
 		t.Fatal("the restart did not reach the held registration")
 	}
-	svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
+	svc.closeAgentTabCommon("", id, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED}, nil)
 	release()
 	select {
 	case restartErr := <-result:
@@ -612,7 +612,7 @@ func TestClearContextStopsProcessRegisteredAfterClose(t *testing.T) {
 	svc, _, id := prepareNativeRestartAgent(t)
 	late := newNativeRestartProbeAgent(id)
 	svc.startAgentFn = func(startCtx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-		svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
+		svc.closeAgentTabCommon("", id, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED}, nil)
 		return svc.Agents.StartAgentWith(startCtx, opts, sink,
 			func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
 				return late, nil
@@ -672,7 +672,7 @@ func TestClearContextFinishSkipsClosedTab(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	svc, newAgent, id, finish := prepareClearContextFinish(t)
-	svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
+	svc.closeAgentTabCommon("", id, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED}, nil)
 	row, err := svc.Queries.GetAgentByID(ctx, id)
 	require.NoError(t, err)
 	require.True(t, row.ClosedAt.Valid)
@@ -692,7 +692,7 @@ func TestPlanExecutionRestartStopsProcessRegisteredAfterClose(t *testing.T) {
 	require.NoError(t, err)
 	late := newNativeRestartProbeAgent(id)
 	svc.startAgentFn = func(startCtx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
-		svc.closeAgentTabCommon("", id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, nil)
+		svc.closeAgentTabCommon("", id, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED}, nil)
 		return svc.Agents.StartAgentWith(startCtx, opts, sink,
 			func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
 				return late, nil

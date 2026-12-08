@@ -2,7 +2,8 @@ import type { Accessor } from 'solid-js'
 import type { NewTabTarget } from './AppShellDialogs'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { InputQueueDrain } from '~/lib/inputQueue'
@@ -14,9 +15,9 @@ import { untrack } from 'solid-js'
 import { apiLoadingTimeoutMs } from '~/api/transport'
 import { workerTerminal } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
-import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
+import { closeTabOnWorker, KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { disposeTerminalInstance } from '~/components/terminal/TerminalView'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
 import { createInflightCache } from '~/lib/inflightCache'
@@ -356,7 +357,7 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
   // Symmetric to handleAgentClose: store mutations run synchronously;
   // the worker close RPC and Hub unregister are fire-and-forget with
   // failure surfaced via toast.
-  const handleTerminalClose = (terminalId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP, committedWorkerId?: string): Promise<CloseTabResponse | undefined> => {
+  const handleTerminalClose = (terminalId: string, worktree: WorktreeCloseChoice = KEEP_WORKTREE, committedWorkerId?: string): Promise<TabCloseOutcome | undefined> => {
     const workerId = committedWorkerId ?? props.view.getTerminalTab(terminalId)?.workerId ?? ''
     unsentSizes.delete(terminalId)
     // Release the xterm immediately on local close, before removing the tab.
@@ -380,7 +381,7 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     // Background: PTY close, DB close, optional worktree removal. The
     // resolved result lets the delete-branch flow report the actual
     // worktree outcome.
-    return closeTabOnWorker(workerId, { type: TabType.TERMINAL, id: terminalId }, worktreeAction, 'Failed to close terminal')
+    return closeTabOnWorker(workerId, { type: TabType.TERMINAL, id: terminalId }, worktree, 'Failed to close terminal')
   }
 
   return {

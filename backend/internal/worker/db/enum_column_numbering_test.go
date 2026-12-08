@@ -802,6 +802,9 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 3)")
 	assert.Equal(t, int32(3), lastDeclaredOrdinal(t, leapmuxv1.TabPublicationCancellationMode_name))
+	// The pin of a REMOVE cancellation spells WORKTREE_ACTION_REMOVE as 2.
+	assert.Contains(t, declaration, "CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2)")
+	assert.Equal(t, int32(2), int32(leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE))
 }
 
 func TestArtifactSnapshotSizeChecks(t *testing.T) {

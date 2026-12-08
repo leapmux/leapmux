@@ -51,6 +51,8 @@ function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture = 
     // normal answer there too. The fixture default therefore matches the
     // shape every response that git does not refuse carries.
     worktreeRemovalBlockedReason: '',
+    // Empty for an unborn HEAD, and outside a WORKTREE prompt.
+    headCommit: '',
     branchName: 'feature',
     gitState: gitState ?? defaultGitState,
     workerId: 'w1',
@@ -139,6 +141,21 @@ describe('LastTabCloseDialog', () => {
     expect(screen.queryByText(/last non-worktree tab/)).toBeNull()
   })
 
+  it('states that Delete worktree also deletes the branch on a worktree prompt', () => {
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      branchName: 'wt-branch',
+    }))
+    expect(screen.getByTestId('last-tab-delete-consequence').textContent)
+      .toBe('Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.')
+  })
+
+  it('states no deletion consequence on a branch prompt', () => {
+    renderDialog(makeState({ target: LastTabCloseTarget.BRANCH, hasUncommittedChanges: true }))
+    expect(screen.queryByTestId('last-tab-delete-consequence')).toBeNull()
+  })
+
   it('renders the branch variant with its directory and no Delete button', () => {
     renderDialog(makeState({
       target: LastTabCloseTarget.BRANCH,
@@ -218,7 +235,7 @@ describe('LastTabCloseDialog', () => {
     const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
     const { onDismiss } = renderDialog(makeState({ resolve }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(resolve).toHaveBeenCalledWith('cancel')
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
     expect(onDismiss).toHaveBeenCalled()
   })
 
@@ -227,21 +244,35 @@ describe('LastTabCloseDialog', () => {
     const { onDismiss } = renderDialog(makeState({ resolve }))
     fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-    expect(resolve).toHaveBeenCalledWith('close-anyway')
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'close-anyway' })
     expect(onDismiss).toHaveBeenCalled()
   })
 
-  it('worktree Delete → arms then resolves schedule-delete', async () => {
+  it('worktree Delete → arms then resolves schedule-delete with the reviewed commit', async () => {
     const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
     const { onDismiss } = renderDialog(makeState({
       target: LastTabCloseTarget.WORKTREE,
       worktreePath: '/tmp/wt',
+      headCommit: 'c1',
       resolve,
     }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-    expect(resolve).toHaveBeenCalledWith('schedule-delete')
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c1' })
     expect(onDismiss).toHaveBeenCalled()
+  })
+
+  it('pins the commit of the latest state after a refresh', async () => {
+    // onStatusRefreshed replaces the state after a push, so the pin must be
+    // the commit that the dialog shows when the user confirms.
+    const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
+    const worktree = { target: LastTabCloseTarget.WORKTREE, worktreePath: '/tmp/wt', resolve }
+    const [state, setState] = createSignal(makeState({ ...worktree, headCommit: 'c1' }))
+    render(() => <LastTabCloseDialog state={state()} onDismiss={vi.fn()} />)
+    setState(makeState({ ...worktree, headCommit: 'c2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c2' })
   })
 
   it('disables Delete and states why when the worker reports the removal blocked', () => {
