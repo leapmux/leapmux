@@ -65,7 +65,7 @@ Running the Hub and one or more Workers as separate processes — typically the 
 
 ### Effort (reasoning level)
 
-A per-agent setting that controls how much reasoning the model applies. Available tiers depend on the model; for managed providers, the default is `auto` (letting the CLI decide). A new Claude Code agent instead runs the `effortLevel` from its Claude Code settings. Change effort mid-session from the composer's Effort chip or **[+]** menu. See [Coding Agents](/docs/using/coding-agents/).
+A per-agent setting that controls how much reasoning the model applies. Available tiers depend on the model. A new agent runs the level that the provider's own configuration sets, and `auto` runs the model's own default level instead. Change effort mid-session from the composer's Effort chip or **[+]** menu. See [Coding Agents](/docs/using/coding-agents/).
 
 ## F
 
