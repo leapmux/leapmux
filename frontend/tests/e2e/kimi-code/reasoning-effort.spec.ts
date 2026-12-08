@@ -1,10 +1,11 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
-import { KIMI_CONFIGURED_THINKING_EFFORT } from '../helpers/kimiEnvironment'
+import { KIMI_ALTERNATE_OFF_EFFORT, KIMI_CONFIGURED_THINKING_EFFORT } from '../helpers/kimiEnvironment'
 import { KIMI_MOCK_MODELS, MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, expectSettingsOptionsOffered, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { retryUntilPass } from '../helpers/retryUntilPass'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { chooseSettingsOption, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { kimiTest } from '../kimi-fixtures'
@@ -104,4 +105,22 @@ kimiTest('applies Auto live as the model default and keeps it after a model swit
     value: 'auto',
     nativeProof: request => expectModelAtEffort(request, MOCK_MODELS.deepseek, 'medium'),
   })
+})
+
+// On its OpenAI-compatible wire, Kimi Code refuses Off for a model with an effort ladder and no off effort
+// ("off-needs-offeffort"). The default thinking model declares none, so it offers no Off. The alternate model declares
+// one, so it offers Off, and Kimi sends that effort for it.
+kimiTest('offers Off only for a model that declares an off effort, and sends that effort', async ({ native }) => {
+  const { page } = native
+  await waitForNativeSettingsHydrated(page)
+  await retryUntilPass(() => expectSettingsOptionsOffered(page, 'effort', ['auto', 'high', 'medium', 'low']))
+
+  await chooseNativeModel(native, KIMI_MOCK_MODELS.alternateThinking)
+  await retryUntilPass(() => expectSettingsOptionsOffered(page, 'effort', ['auto', 'high', 'medium', 'low', 'off']))
+  await chooseSettingsOption(page, 'effort-off')
+  await waitForSettingsIdle(page)
+  await waitForNativeOptionApplied(native, 'effort', 'off')
+  await expectSettingsOptionChosen(page, 'effort-off')
+  const request = await sendNativeAnswer(native, 'Reply once with thinking off.', `Thinking off reached this turn: ${uniqueMarker('OFF')}.`)
+  expectModelAtEffort(request, MOCK_MODELS.deepseek, KIMI_ALTERNATE_OFF_EFFORT)
 })

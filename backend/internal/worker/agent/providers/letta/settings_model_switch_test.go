@@ -49,9 +49,10 @@ func TestLettaModelUpdateRejectsUnconfirmedSnapshots(t *testing.T) {
 	}
 }
 
-// newLettaModelSwitchAgent returns an agent on model that holds the effort held. The
-// catalog offers openai/one with a Low, a Medium and a High preset, openai/two with a
-// Low and a High preset, and custom/plain with no preset.
+// newLettaModelSwitchAgent returns an agent on model that holds the effort held. A
+// held Auto is LeapMux's own Auto request over a record with no level. The catalog
+// offers openai/one with a Low, a Medium and a High preset, openai/two with a Low and
+// a High preset, and custom/plain with no preset.
 func newLettaModelSwitchAgent(t *testing.T, model, held string) (*fakeAppServer, *Agent) {
 	t.Helper()
 	fake, a := newFakeAppServer(t)
@@ -59,7 +60,11 @@ func newLettaModelSwitchAgent(t *testing.T, model, held string) (*fakeAppServer,
 	a.agentID = "agent-local-1"
 	a.conversationID = "local-conv-1"
 	a.settings.model = model
-	a.settings.reasoningLevel = held
+	if held == agent.EffortAuto {
+		a.settings.autoEffort = true
+	} else {
+		a.settings.reasoningLevel = held
+	}
 	a.catalog.models = []lettaModel{
 		{id: "openai/one", variants: []lettaModelVariant{
 			{id: "one-low", effort: "low", providerType: "openai"},

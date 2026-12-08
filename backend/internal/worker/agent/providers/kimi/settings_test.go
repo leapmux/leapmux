@@ -475,11 +475,12 @@ func TestKimiUpdateSettings(t *testing.T) {
 	})
 }
 
-// kimiThinkingTestCatalog lists a model with a ladder, one that always thinks,
-// and one that cannot think.
+// kimiThinkingTestCatalog lists a model with a ladder and an off effort, one with
+// a ladder and none, one that always thinks, and one that cannot think.
 func kimiThinkingTestCatalog() kimiCatalog {
 	return buildKimiCatalog([]kimiModelItem{
-		{Model: "ladder", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}},
+		{Model: "ladder", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, OffEffort: "none"},
+		{Model: "noOff", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}},
 		{Model: "always", Capabilities: []string{"always_thinking"}},
 		{Model: "plain"},
 	}, "")
@@ -498,6 +499,9 @@ func TestKimiConfiguredThinking(t *testing.T) {
 		{"the configured level", kimiThinkingDefaults{Enabled: &enabled, Effort: "low"}, "ladder", "low"},
 		{"a configured level the model lacks", kimiThinkingDefaults{Effort: "ultra"}, "ladder", kimiThinkingOn},
 		{"thinking switched off", kimiThinkingDefaults{Enabled: &disabled, Effort: "low"}, "ladder", kimiThinkingOff},
+		// Kimi falls back the same way for a model that always thinks.
+		{"thinking off on a model that refuses off takes the configured level", kimiThinkingDefaults{Enabled: &disabled, Effort: "low"}, "noOff", "low"},
+		{"thinking off on a model that refuses off and no level", kimiThinkingDefaults{Enabled: &disabled}, "noOff", kimiThinkingOn},
 		{"thinking off on a model that always thinks", kimiThinkingDefaults{Enabled: &disabled}, "always", kimiThinkingOn},
 		{"no configuration", kimiThinkingDefaults{}, "ladder", kimiThinkingOn},
 		{"a model that cannot think", kimiThinkingDefaults{Effort: "low"}, "plain", kimiThinkingOff},
@@ -535,6 +539,94 @@ func TestKimiAutoThinking(t *testing.T) {
 			assert.Equal(t, tc.want, a.autoThinking(tc.model))
 		})
 	}
+}
+
+// effortOf returns the current effort of the agent.
+func effortOf(a *Agent) string {
+	return agent.CurrentOptions(a.OptionGroups())[agent.OptionIDEffort]
+}
+
+// Kimi Code reports the level that Auto resolved to, so a status alone cannot tell
+// Auto from a chosen level. Another client of the session can change the level: a
+// profile write or a prompt with a `thinking` override, or the `/effort` command of
+// a Kimi terminal UI on the session. LeapMux records the level of its own Auto
+// request from the reply, and a later status of that model with another level
+// comes from outside.
+func TestKimiAutoKeepsTrackOfTheResolvedLevel(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a level change from outside LeapMux clears Auto", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, agent.EffortAuto)})
+		require.Equal(t, agent.EffortAuto, effortOf(rig.agent))
+		// Another client writes the level to the session.
+		rig.fake.update(rig.sessionID(), func(session *fakeKapSession) { session.Thinking = "low" })
+		waitFor(t, func() bool { return effortOf(rig.agent) == "low" }, "the level from outside replaces Auto")
+		assert.Equal(t, "low", rig.sink.LastSettingsRefresh().Effort, "the new level is stored")
+	})
+
+	t.Run("the level that Auto resolved to keeps Auto", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, agent.EffortAuto)})
+		// The same level again, then a change of another axis as a marker.
+		rig.fake.update(rig.sessionID(), func(session *fakeKapSession) { session.SwarmMode = true })
+		waitFor(t, func() bool {
+			return agent.CurrentOptions(rig.agent.OptionGroups())[kimiOptionSwarmMode] == kimiSwarmOn
+		}, "the status with the resolved level is folded")
+		assert.Equal(t, agent.EffortAuto, effortOf(rig.agent))
+	})
+
+	t.Run("a model switch on Auto records the level of the new model", func(t *testing.T) {
+		t.Parallel()
+		fake, server := newFakeKap(t)
+		fake.models = append(fake.models, kimiExtraLadderModels()...)
+		rig := connectKimiTestRig(t, fake, server.URL, agent.Options{Options: options(agent.OptionIDEffort, agent.EffortAuto)})
+		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "kimi-k3", agent.OptionIDEffort: agent.EffortAuto})
+		require.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort])
+		// The new model runs Medium, its default. A status of the new model with High,
+		// the level that Auto resolved to on the old model, comes from outside.
+		fake.update(rig.sessionID(), func(session *fakeKapSession) { session.Thinking = "high" })
+		waitFor(t, func() bool { return effortOf(rig.agent) == "high" }, "the level from outside replaces Auto")
+	})
+}
+
+// The stream queues frames for its dispatcher, so a status of LeapMux's own Auto
+// request can arrive after the reply, with the level that the old model carried over.
+func TestKimiFoldThinkingOnAuto(t *testing.T) {
+	t.Parallel()
+	effort := func(a *Agent) string {
+		a.Mu.Lock()
+		defer a.Mu.Unlock()
+		return a.settings.effort
+	}
+
+	t.Run("a status of the request keeps Auto until the status of the reply", func(t *testing.T) {
+		t.Parallel()
+		a := newOfflineKimiAgent(t, &agenttest.Sink{})
+		a.autoResolution = kimiAutoResolution{resolved: kimiModelLevel{model: "kimi-k3", level: "medium"}, settling: true}
+		a.applyStatus(kimiStatus{Model: "kimi-k3", ThinkingLevel: "high"})
+		assert.Equal(t, agent.EffortAuto, effort(a), "the level that the old model carried over belongs to the request")
+		a.applyStatus(kimiStatus{Model: "kimi-k3", ThinkingLevel: "medium"})
+		assert.Equal(t, agent.EffortAuto, effort(a))
+		a.applyStatus(kimiStatus{Model: "kimi-k3", ThinkingLevel: "low"})
+		assert.Equal(t, "low", effort(a), "after the status of the reply, another level came from outside")
+		assert.Equal(t, kimiAutoResolution{}, a.autoResolution, "the record ends with Auto")
+	})
+
+	t.Run("another model keeps Auto", func(t *testing.T) {
+		t.Parallel()
+		a := newOfflineKimiAgent(t, &agenttest.Sink{})
+		a.autoResolution = kimiAutoResolution{resolved: kimiModelLevel{model: "kimi-k2", level: "high"}}
+		a.applyStatus(kimiStatus{Model: "kimi-text", ThinkingLevel: "off"})
+		assert.Equal(t, agent.EffortAuto, effort(a), "a level on another model is not the level that Auto resolved for")
+	})
+
+	t.Run("an unknown resolution keeps Auto", func(t *testing.T) {
+		t.Parallel()
+		a := newOfflineKimiAgent(t, &agenttest.Sink{})
+		a.applyStatus(kimiStatus{Model: "kimi-k2", ThinkingLevel: "low"})
+		assert.Equal(t, agent.EffortAuto, effort(a), "with no reply, the worker cannot tell the level that Auto resolved to")
+	})
 }
 
 func TestKimiStatusUpdated(t *testing.T) {

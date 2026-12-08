@@ -566,7 +566,13 @@ func (f *fakeKap) defaultReply(request fakeKapRequest) any {
 		if swarm, ok := body.Config[kimiConfigSwarmMode].(bool); ok {
 			session.SwarmMode = swarm
 		}
-		return map[string]any{}
+		// The server replies with the main agent's state after the write, as
+		// `readAgentState` reads it: no level while the session has no model.
+		state := map[string]any{"model": session.Model, "permission_mode": session.Permission, "plan_mode": session.PlanMode, "swarm_mode": session.SwarmMode}
+		if session.Model != "" {
+			state["thinking"] = session.Thinking
+		}
+		return map[string]any{"agent": state}
 	case request.Method == http.MethodPost && rest == "prompts":
 		f.nextPrompt++
 		status := "running"

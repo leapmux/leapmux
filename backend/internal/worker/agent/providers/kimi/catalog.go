@@ -27,6 +27,9 @@ type kimiModelItem struct {
 	Capabilities   []string `json:"capabilities"`
 	SupportEfforts []string `json:"support_efforts"`
 	DefaultEffort  string   `json:"default_effort"`
+	// OffEffort is the level that the model sends for `off`. GET /models does not
+	// carry it: it comes from the model's record in GET /config.
+	OffEffort string `json:"-"`
 }
 
 // kimiCatalog is the models the server reported and the configured defaults.
@@ -88,8 +91,14 @@ var kimiAutoEffort = &agent.EffortInfo{
 
 // kimiModelEfforts lists the thinking levels one model takes: Auto first, then
 // the model's effort ladder strongest first, or `on` for a model that has none,
-// then `off` unless the model always thinks. A model that cannot think takes no
-// level at all.
+// then `off` where Kimi Code accepts it. A model that cannot think takes no level
+// at all.
+//
+// A model that always thinks refuses `off`. So does a model with a ladder that
+// declares no off effort, on Kimi's OpenAI-compatible wires ("off-needs-offeffort"
+// in its `resolveThinkingEffort`). Kimi's own wire and the Anthropic wire turn
+// thinking off natively, but the worker cannot see a model's wire, so a model with
+// a ladder offers Off only with a declared off effort.
 func kimiModelEfforts(item kimiModelItem) []*agent.EffortInfo {
 	thinks := slices.Contains(item.Capabilities, kimiCapabilityThinking)
 	always := slices.Contains(item.Capabilities, kimiCapabilityAlwaysThinking)
@@ -109,10 +118,29 @@ func kimiModelEfforts(item kimiModelItem) []*agent.EffortInfo {
 	if len(levels) == 0 {
 		out = append(out, providerkit.EffortTier(kimiThinkingOn))
 	}
-	if !always {
+	if !always && (len(levels) == 0 || strings.TrimSpace(item.OffEffort) != "") {
 		out = append(out, providerkit.EffortTier(kimiThinkingOff))
 	}
 	return out
+}
+
+// kimiModelRecord is the part of a model record of GET /config that the worker
+// reads. GET /config returns each record as Kimi Code stores it, in camelCase,
+// keyed by the id that GET /models reports for the model. An override wins over
+// the record's own field (`effectiveModelConfig`).
+type kimiModelRecord struct {
+	OffEffort string `json:"offEffort"`
+	Overrides struct {
+		OffEffort string `json:"offEffort"`
+	} `json:"overrides"`
+}
+
+// offEffort returns the off effort that the record declares, or "".
+func (m kimiModelRecord) offEffort() string {
+	if declared := strings.TrimSpace(m.Overrides.OffEffort); declared != "" {
+		return declared
+	}
+	return strings.TrimSpace(m.OffEffort)
 }
 
 // kimiDeclaredDefaultEffort returns the level that a model declares as its default
@@ -157,7 +185,9 @@ func buildKimiCatalog(items []kimiModelItem, defaultModel string) kimiCatalog {
 	return catalog
 }
 
-// loadKimiCatalog reads the model list and the configured default.
+// loadKimiCatalog reads the model list, the configured default, and the off
+// effort of each model record of the configuration. Kimi Code writes the models
+// of a Kimi account into the configuration too, but with no off effort.
 func (a *Agent) loadKimiCatalog(ctx context.Context) (kimiCatalog, error) {
 	var models struct {
 		Items []kimiModelItem `json:"items"`
@@ -166,11 +196,19 @@ func (a *Agent) loadKimiCatalog(ctx context.Context) (kimiCatalog, error) {
 		return kimiCatalog{}, err
 	}
 	var config struct {
-		DefaultModel string          `json:"default_model"`
-		Thinking     json.RawMessage `json:"thinking"`
+		DefaultModel string                     `json:"default_model"`
+		Thinking     json.RawMessage            `json:"thinking"`
+		Models       map[string]json.RawMessage `json:"models"`
 	}
 	if err := a.api.get(ctx, kimiRouteConfig, &config); err != nil {
 		return kimiCatalog{}, err
+	}
+	for i, item := range models.Items {
+		var record kimiModelRecord
+		// A record that the worker cannot read declares no off effort.
+		if json.Unmarshal(config.Models[strings.TrimSpace(item.Model)], &record) == nil {
+			models.Items[i].OffEffort = record.offEffort()
+		}
 	}
 	catalog := buildKimiCatalog(models.Items, strings.TrimSpace(config.DefaultModel))
 	if len(config.Thinking) > 0 {

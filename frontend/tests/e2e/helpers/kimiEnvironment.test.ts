@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KIMI_CODE_SERVICE_PATH } from './kimiCodeSurface'
-import { createKimiEnvironment, KIMI_ACCOUNT_PROVIDER, KIMI_CONFIGURED_THINKING_EFFORT, kimiAccountCredentialKey } from './kimiEnvironment'
+import { createKimiEnvironment, KIMI_ACCOUNT_PROVIDER, KIMI_ALTERNATE_OFF_EFFORT, KIMI_CONFIGURED_THINKING_EFFORT, kimiAccountCredentialKey } from './kimiEnvironment'
 import { mcpProbeServer } from './mcpProbeServer'
 import { privateFileMode } from './privateConfigFile'
 
@@ -130,6 +130,13 @@ describe('createKimiEnvironment', () => {
     expect(['high', 'medium']).not.toContain(KIMI_CONFIGURED_THINKING_EFFORT)
     expect(plain).toContain('capabilities = ["tool_use"]')
     expect(plain).not.toContain('support_efforts')
+  })
+
+  // Kimi Code accepts Off for a model with a ladder only when the model declares an off effort.
+  it('declares an off effort for the alternate thinking alias alone', () => {
+    const config = readFileSync(join(createKimiEnvironment(options()).KIMI_CODE_HOME!, 'config.toml'), 'utf8')
+    expect(modelTable(config, 'unit-provider/wide')).toContain(`off_effort = "${KIMI_ALTERNATE_OFF_EFFORT}"`)
+    expect(modelTable(config, 'unit-provider/thinking')).not.toContain('off_effort')
   })
 
   it('lists the echo server, and turns off telemetry and the update', () => {

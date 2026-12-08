@@ -43,8 +43,9 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	if currentModel == "" {
 		currentModel = models[0].id
 	}
-	// An empty effort stays empty: the record holds no level, and nobody chose one.
-	groups := providerkit.ModelAndEffortGroups(infos, currentModel, settings.reasoningLevel, agent.EffortGroupLabel, nil)
+	// A record with no level reads as Auto only while LeapMux's own Auto request
+	// holds; otherwise nobody chose a level, and the effort stays empty.
+	groups := providerkit.ModelAndEffortGroups(infos, currentModel, settings.effort(), agent.EffortGroupLabel, nil)
 	groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 		Id:           agent.OptionIDPermissionMode,
 		Label:        PermissionModeLabel,
@@ -121,12 +122,12 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	if model != previous.model {
 		// A level that the old model did not offer, such as the reply of a model with
 		// no presets, is no choice to keep.
-		held := previous.reasoningLevel
+		held := previous.effort()
 		if !lettaModelOffersEffort(a.catalogModel(previous.model), held) {
 			held = ""
 		}
 		err = a.switchNativeModel(model, effort, held)
-	} else if effortRequested && effort != previous.reasoningLevel {
+	} else if effortRequested && effort != previous.effort() {
 		err = a.applyNativeEffort(effort)
 	}
 	if err != nil {

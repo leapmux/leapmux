@@ -154,12 +154,28 @@ func waitLettaStartup(t *testing.T, returned <-chan error) error {
 }
 
 // A stored Auto is a choice. The conversation record can hold a level, after an
-// effort change while the agent was stopped, or no effort at all, for a new agent
-// that the user opened on Auto. Startup states Auto in both cases.
-func TestLettaStartupStatesAuto(t *testing.T) {
+// effort change while the agent was stopped: startup then writes the Auto reset.
+func TestLettaStartupStatesAutoOverALevel(t *testing.T) {
+	t.Parallel()
+	settings := map[string]any{"provider_type": "openai", "reasoning_effort": "high"}
+	fake, a := newFakeAppServer(t)
+	options := newTestOptions()
+	options.Options[agent.OptionIDModel] = "openai/one"
+	options.Options[agent.OptionIDEffort] = agent.EffortAuto
+	returned := startLettaConversation(t, fake, a, options, settings)
+	info := nextLettaCommandBefore(t, fake, returned, "the Auto reset")
+	written := answerLettaEffortWrite(t, fake, info, "openai/one", settings, "")
+	assert.Equal(t, map[string]any{"reasoning_effort": nil}, written["reasoning"], "Auto clears every effort field")
+	require.NoError(t, waitLettaStartup(t, returned))
+	assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort], "the readback keeps the stored Auto")
+}
+
+// A record whose effort fields are null or absent already runs the model's default,
+// so a startup with Auto stored sends no reset: it records the Auto request only.
+func TestLettaStartupKeepsAutoOverTheModelDefault(t *testing.T) {
 	t.Parallel()
 	for name, settings := range map[string]map[string]any{
-		"over a record with a level":     {"provider_type": "openai", "reasoning_effort": "high"},
+		"over a record with nulls":       {"provider_type": "openai", "reasoning": map[string]any{"reasoning_effort": nil}, "reasoning_effort": nil},
 		"over a record with no effort":   {"provider_type": "openai"},
 		"over a record with no settings": nil,
 	} {
@@ -170,10 +186,12 @@ func TestLettaStartupStatesAuto(t *testing.T) {
 			options.Options[agent.OptionIDModel] = "openai/one"
 			options.Options[agent.OptionIDEffort] = agent.EffortAuto
 			returned := startLettaConversation(t, fake, a, options, settings)
-			info := nextLettaCommandBefore(t, fake, returned, "the Auto reset")
-			written := answerLettaEffortWrite(t, fake, info, "openai/one", settings, "")
-			assert.Equal(t, map[string]any{"reasoning_effort": nil}, written["reasoning"], "Auto clears every effort field")
 			require.NoError(t, waitLettaStartup(t, returned))
+			select {
+			case command := <-fake.commands:
+				t.Fatalf("startup over the model's default sent a settings command: %v", command["type"])
+			default:
+			}
 			assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort], "the readback keeps the stored Auto")
 		})
 	}
@@ -360,7 +378,9 @@ func TestLettaRestoresNativeModelSettings(t *testing.T) {
 	}{
 		{"inherits agent effort", `{}`, "high"},
 		{"conversation overrides agent", `{"model":"openai/one","model_settings":{"reasoning":{"reasoning_effort":"low"}}}`, "low"},
-		{"explicit reset overrides agent", `{"model_settings":{"reasoning":null,"reasoning_effort":null}}`, agent.EffortAuto},
+		// The reset runs the model's default. Only LeapMux's own Auto request reads as
+		// Auto, and a startup with Auto stored records it (openConversation).
+		{"explicit reset overrides agent", `{"model_settings":{"reasoning":null,"reasoning_effort":null}}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

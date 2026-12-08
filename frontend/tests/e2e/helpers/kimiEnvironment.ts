@@ -26,6 +26,13 @@ export const KIMI_ACCOUNT_PROVIDER = 'managed:kimi-code'
 export const KIMI_CONFIGURED_THINKING_EFFORT = 'low'
 
 /**
+ * The off effort of the alternate thinking model: the level that Kimi Code sends for Off. On its OpenAI-compatible
+ * wire, Kimi refuses Off for a model with an effort ladder and no off effort, so the default thinking model offers no
+ * Off.
+ */
+export const KIMI_ALTERNATE_OFF_EFFORT = 'none'
+
+/**
  * The sign-in host of the mocked account, on the mock. The mock serves nothing there: the stored token never expires,
  * so Kimi Code never refreshes it, and a refresh would fail at the mock instead of reaching Kimi's own host.
  */
@@ -71,7 +78,8 @@ export interface KimiEnvironmentOptions {
   plain: KimiModelAlias
   /**
    * A third model, which thinks and takes the effort ladder of the default model but starts at Medium, not High. A
-   * switch that keeps a level then differs from a switch that takes the default of the new model.
+   * switch that keeps a level then differs from a switch that takes the default of the new model. It alone declares an
+   * off effort ({@link KIMI_ALTERNATE_OFF_EFFORT}), so it alone of the two takes Off.
    */
   alternateThinking: KimiModelAlias
   mcpEchoServer: McpProbeServer
@@ -180,6 +188,7 @@ max_context_size = 128000
 capabilities = ["tool_use", "thinking"]
 support_efforts = ["low", "medium", "high"]
 default_effort = "medium"
+off_effort = "${KIMI_ALTERNATE_OFF_EFFORT}"
 
 [providers."${KIMI_ACCOUNT_PROVIDER}"]
 type = "openai"

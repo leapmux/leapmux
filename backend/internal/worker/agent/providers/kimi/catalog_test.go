@@ -23,18 +23,24 @@ func TestKimiModelEfforts(t *testing.T) {
 		item kimiModelItem
 		want []string
 	}{
+		// Kimi Code refuses `off` for a model with a ladder that declares no off
+		// effort ("off-needs-offeffort"), so such a model offers no Off.
 		{"an effort ladder, strongest first", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high", "medium"}},
-			[]string{agent.EffortAuto, "high", "medium", "low", "off"}},
+			[]string{agent.EffortAuto, "high", "medium", "low"}},
+		{"a ladder with a declared off effort", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, OffEffort: "none"},
+			[]string{agent.EffortAuto, "high", "low", "off"}},
 		{"a model that thinks with no ladder", kimiModelItem{Capabilities: []string{"thinking"}},
 			[]string{agent.EffortAuto, "on", "off"}},
-		{"a model that always thinks", kimiModelItem{Capabilities: []string{"always_thinking"}, SupportEfforts: []string{"high"}},
+		{"a model that always thinks", kimiModelItem{Capabilities: []string{"always_thinking"}, SupportEfforts: []string{"high"}, OffEffort: "none"},
 			[]string{agent.EffortAuto, "high"}},
 		{"a model that always thinks with no ladder", kimiModelItem{Capabilities: []string{"always_thinking"}},
 			[]string{agent.EffortAuto, "on"}},
 		{"on and off in the ladder are not levels", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"on", " ", "off", "low"}},
-			[]string{agent.EffortAuto, "low", "off"}},
+			[]string{agent.EffortAuto, "low"}},
 		{"a ladder with no capability", kimiModelItem{SupportEfforts: []string{"high"}},
-			[]string{agent.EffortAuto, "high", "off"}},
+			[]string{agent.EffortAuto, "high"}},
+		{"a blank off effort is none", kimiModelItem{Capabilities: []string{"thinking"}, SupportEfforts: []string{"high"}, OffEffort: " "},
+			[]string{agent.EffortAuto, "high"}},
 		{"a model that cannot think", kimiModelItem{Capabilities: []string{"image_in"}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,6 +151,35 @@ func TestLoadKimiCatalog(t *testing.T) {
 		assert.Equal(t, kimiThinkingDefaults{}, catalog.thinking)
 		assert.Equal(t, "kimi-text", catalog.defaultModel, "the configured default is read without its blanks")
 		assert.Equal(t, "kimi-text", agent.CurrentOptions(rig.agent.OptionGroups())[agent.OptionIDModel])
+	})
+
+	// GET /models carries no off effort. GET /config keeps each model record as Kimi
+	// stores it, keyed by the id that GET /models reports, and an override wins.
+	t.Run("offers Off for a laddered model only with an off effort from its record", func(t *testing.T) {
+		t.Parallel()
+		fake, server := newFakeKap(t)
+		fake.models = append(fake.models,
+			map[string]any{"model": "kimi-k3", "capabilities": []string{"thinking"}, "support_efforts": []string{"low", "high"}},
+			map[string]any{"model": "kimi-k4", "capabilities": []string{"thinking"}, "support_efforts": []string{"low", "high"}},
+			map[string]any{"model": "kimi-k5", "capabilities": []string{"thinking"}, "support_efforts": []string{"low", "high"}},
+		)
+		fake.mu.Lock()
+		fake.config["models"] = map[string]any{
+			"kimi-k3": map[string]any{"provider": "kimi", "offEffort": "none"},
+			"kimi-k4": map[string]any{"provider": "kimi", "offEffort": " ", "overrides": map[string]any{"offEffort": "minimal"}},
+			"kimi-k5": "unreadable",
+		}
+		fake.mu.Unlock()
+		rig := connectKimiTestRig(t, fake, server.URL, agent.Options{})
+		rig.agent.Mu.Lock()
+		catalog := rig.agent.catalog
+		rig.agent.Mu.Unlock()
+		offers := func(model string) []string { return effortIDs(catalog.model(model).SupportedEfforts) }
+		assert.Equal(t, []string{agent.EffortAuto, "high", "medium", "low"}, offers("kimi-k2"), "a record with no off effort hides Off")
+		assert.Contains(t, offers("kimi-k3"), "off", "the record declares an off effort")
+		assert.Contains(t, offers("kimi-k4"), "off", "the override declares an off effort")
+		assert.NotContains(t, offers("kimi-k5"), "off", "a record that the worker cannot read declares nothing")
+		assert.Nil(t, catalog.model("kimi-text").SupportedEfforts, "a model that cannot think takes no level")
 	})
 
 	t.Run("a configuration with no default runs the first model", func(t *testing.T) {

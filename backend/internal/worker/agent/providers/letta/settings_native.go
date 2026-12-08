@@ -166,10 +166,12 @@ func lettaReasoningSettings(raw json.RawMessage) (map[string]json.RawMessage, er
 }
 
 // lettaReportedEffort follows the native nested, effort, then flat precedence.
-// A null field lets the next native representation supply the value. A record
-// whose effort fields are all null is the native reset, which reads as Auto. A
-// record with no effort field reports "": Letta Code has no configured level, and
-// nobody chose one.
+// A null field lets the next native representation supply the value. It reports
+// only a concrete level: a record whose effort fields are null, empty or absent
+// runs the model's default, and reports "". An empty string ends the lookup, as
+// Letta Code's `typeof value === "string"` test ends it, and names no level. A
+// server default can hold nulls too, so only LeapMux's own Auto request reads as
+// Auto (lettaSettings.autoEffort). present reports whether an effort field exists.
 func lettaReportedEffort(settings map[string]json.RawMessage) (string, bool, error) {
 	reasoning, err := lettaReasoningSettings(settings["reasoning"])
 	if err != nil {
@@ -189,15 +191,9 @@ func lettaReportedEffort(settings map[string]json.RawMessage) (string, bool, err
 		if value == nil {
 			continue
 		}
-		if *value == "" {
-			return agent.EffortAuto, true, nil
-		}
 		return *value, true, nil
 	}
-	if !present {
-		return "", false, nil
-	}
-	return agent.EffortAuto, true, nil
+	return "", present, nil
 }
 
 // recordNativeModelSettings applies the native shallow merge of model_settings.
@@ -244,6 +240,10 @@ func (a *Agent) recordNativeModelSettings(base, conversation *lettaSettingsRecor
 		a.settings.modelProvider = provider
 	}
 	a.settings.reasoningLevel = effort
+	if effort != "" {
+		// A concrete level runs now, so LeapMux's Auto request no longer holds.
+		a.settings.autoEffort = false
+	}
 	a.Mu.Unlock()
 	return nil
 }
@@ -477,8 +477,19 @@ func (a *Agent) applyNativeEffort(effort string) error {
 	if _, present, err := lettaReportedEffort(lettaRecordSettings(confirmed)); err != nil || !present {
 		return errors.Join(errors.New("the Letta settings update contains no valid effort"), err)
 	}
+	inherited := base.Agent
 	if conversation == nil {
-		return a.recordNativeModelSettings(confirmed, nil)
+		inherited, confirmed = confirmed, nil
 	}
-	return a.recordNativeModelSettings(base.Agent, confirmed)
+	if err := a.recordNativeModelSettings(inherited, confirmed); err != nil {
+		return err
+	}
+	if effort == agent.EffortAuto {
+		// The confirmed record runs the model's default. Only this record of the
+		// request tells it from a server default with the same nulls.
+		a.Mu.Lock()
+		a.settings.autoEffort = a.settings.reasoningLevel == ""
+		a.Mu.Unlock()
+	}
+	return nil
 }

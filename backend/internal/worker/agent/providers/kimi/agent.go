@@ -83,6 +83,11 @@ type Agent struct {
 	turnSteerable bool
 	// settings is the live configuration of the main agent. See settings.go.
 	settings kimiSettings
+	// autoResolution is the level that the server resolved for LeapMux's own Auto
+	// request, and lastThinking is the last level that a status reported. See
+	// foldThinkingLocked.
+	autoResolution kimiAutoResolution
+	lastThinking   kimiModelLevel
 	// catalog is the model list GET /models reported, and the configured
 	// default model.
 	catalog kimiCatalog

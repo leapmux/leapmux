@@ -47,8 +47,9 @@ type kimiSettings struct {
 	//   - A thinking level, which the session states.
 	//   - EffortAuto, which states `on`. The server then runs the model's own
 	//     default and ignores the configuration. It reports the level that `on`
-	//     resolved to, so this value is the only record of the choice, and a
-	//     status read does not replace it.
+	//     resolved to, so this value is the only record of the choice. A status
+	//     read replaces it only with a level that came from outside LeapMux
+	//     (foldThinkingLocked).
 	effort string
 	// permission is the server's permission mode, manual, yolo or auto. It
 	// keeps its value under plan mode.
@@ -150,9 +151,10 @@ func (a *Agent) confirmProfileStatus(ctx context.Context, sessionID string, conf
 }
 
 // applyStatus folds a status read into the settings. An effort of Auto stays
-// Auto: the status reports the level that Auto resolved to, which is not a
-// choice that the user made. Any other effort takes the reported level, so an
-// effort that nobody chose shows the level that the configuration gives.
+// Auto while the status reports the level that Auto resolved to, which is not a
+// choice that the user made (foldThinkingLocked). Any other effort takes the
+// reported level, so an effort that nobody chose shows the level that the
+// configuration gives.
 func (a *Agent) applyStatus(status kimiStatus) {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -164,8 +166,8 @@ func (a *Agent) applyStatusLocked(status kimiStatus) bool {
 	if status.Model != "" {
 		a.settings.model = status.Model
 	}
-	if a.settings.effort != agent.EffortAuto && status.ThinkingLevel != "" {
-		a.settings.effort = status.ThinkingLevel
+	if status.ThinkingLevel != "" {
+		a.foldThinkingLocked(a.settings.model, status.ThinkingLevel)
 	}
 	if status.Permission != "" {
 		a.settings.permission = status.Permission
@@ -183,6 +185,86 @@ func (a *Agent) applyStatusLocked(status kimiStatus) bool {
 		return a.recordContextLocked(tokens, window)
 	}
 	return false
+}
+
+// kimiModelLevel is a thinking level that the server reported on a model.
+type kimiModelLevel struct {
+	model, level string
+}
+
+// kimiAutoResolution is what the worker knows of the level that Kimi Code
+// resolved for LeapMux's own Auto request. The status reports that resolved level,
+// so only this record tells it from a level that came from outside LeapMux.
+type kimiAutoResolution struct {
+	// resolved is the level that the reply of the request reported, or the zero
+	// value while the reply is unknown.
+	resolved kimiModelLevel
+	// settling is true while the request's own status frames may still arrive:
+	// from the request until the worker folds a status equal to its reply. The
+	// stream queues frames for its dispatcher, so a frame of the request can
+	// arrive after the reply, with the level that the old model carried over.
+	settling bool
+}
+
+// foldThinkingLocked folds a level that a status reports on model. The caller
+// holds a.Mu.
+//
+// Auto stays Auto while the level is unknown, while its own request settles, and
+// on a model other than the one that Auto resolved for. On that model, another
+// level came from outside LeapMux: another client's profile write or prompt with a
+// `thinking` override, or the `/effort` command of a Kimi terminal UI on the
+// session. That level replaces Auto.
+func (a *Agent) foldThinkingLocked(model, level string) {
+	reported := kimiModelLevel{model: model, level: level}
+	a.lastThinking = reported
+	if a.settings.effort != agent.EffortAuto {
+		a.settings.effort = level
+		return
+	}
+	auto := &a.autoResolution
+	switch {
+	case auto.resolved.model == "":
+	case auto.settling:
+		auto.settling = reported != auto.resolved
+	case auto.resolved.model == model && auto.resolved.level != level:
+		a.settings.effort = level
+		*auto = kimiAutoResolution{}
+	}
+}
+
+// kimiProfileReply is the part of the reply of POST /sessions/{id}/profile that the
+// worker reads: the main agent's state after the write (`readAgentState`).
+type kimiProfileReply struct {
+	Agent *struct {
+		Model    string `json:"model"`
+		Thinking string `json:"thinking"`
+	} `json:"agent"`
+}
+
+// postSettingsProfile posts a settings write that moves the session to an effort.
+// A write that states the thinking word of Auto is LeapMux's own Auto request, and
+// its reply records the level that the server resolved for it.
+func (a *Agent) postSettingsProfile(ctx context.Context, sessionID, effort string, config map[string]any) error {
+	if _, states := config[kimiConfigThinking]; !states || effort != agent.EffortAuto {
+		return a.postProfile(ctx, sessionID, config)
+	}
+	a.Mu.Lock()
+	a.autoResolution = kimiAutoResolution{settling: true}
+	a.Mu.Unlock()
+	var reply kimiProfileReply
+	err := a.api.post(ctx, kimiSessionPath(sessionID, "/profile"), map[string]any{"agent_config": config}, &reply)
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	switch {
+	case err != nil, reply.Agent == nil, reply.Agent.Model == "", reply.Agent.Thinking == "":
+		// The level stays unknown, so Auto stays until LeapMux changes it.
+		a.autoResolution = kimiAutoResolution{}
+	default:
+		resolved := kimiModelLevel{model: reply.Agent.Model, level: reply.Agent.Thinking}
+		// The status of the request can be folded before the reply arrives.
+		a.autoResolution = kimiAutoResolution{resolved: resolved, settling: a.lastThinking != resolved}
+	}
+	return err
 }
 
 // foldStatus folds a status read into the settings and the context readout,
@@ -369,7 +451,7 @@ func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResul
 			return result
 		}
 		ctx, cancel := a.requestContext()
-		err := a.postProfile(ctx, sessionID, config)
+		err := a.postSettingsProfile(ctx, sessionID, want.effort, config)
 		cancel()
 		if err != nil {
 			slog.Warn("kimi apply settings", "agent_id", a.AgentID(), "error", err)
@@ -499,7 +581,10 @@ func (a *Agent) autoThinking(model string) string {
 // configuration gives model, the level that a new session binds to. A model
 // that cannot think, and a model that the catalog does not list, take `off`.
 // When the configuration states no level that the model takes, `on` stands
-// for the model's own default, as it does for the server.
+// for the model's own default, as it does for the server. A configuration that
+// turns thinking off gives a model that refuses `off` (kimiModelEfforts) its
+// configured level, else `on`, as Kimi does for a model that always thinks: the
+// server would bind `off` and then fail every turn.
 func (a *Agent) configuredThinking(model string) string {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()

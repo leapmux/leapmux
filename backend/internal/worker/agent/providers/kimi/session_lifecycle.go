@@ -89,7 +89,7 @@ func (a *Agent) createSession(ctx context.Context, settings kimiSettings) (strin
 	if err := kimiCheckID("session", created.ID); err != nil {
 		return "", err
 	}
-	if err := a.postProfile(ctx, created.ID, a.profileConfig(settings, nil)); err != nil {
+	if err := a.postSettingsProfile(ctx, created.ID, settings.effort, a.profileConfig(settings, nil)); err != nil {
 		return "", fmt.Errorf("configure the Kimi Code session: %w", err)
 	}
 	a.dispatchMu.Lock()
@@ -135,7 +135,7 @@ func (a *Agent) resumeSession(ctx context.Context, sessionID string, wanted kimi
 		a.restateThinkingOnModelSwitch(config, wanted)
 	}
 	if len(config) > 0 {
-		if err := a.postProfile(ctx, sessionID, config); err != nil {
+		if err := a.postSettingsProfile(ctx, sessionID, wanted.effort, config); err != nil {
 			return kimiStatus{}, fmt.Errorf("configure the resumed Kimi Code session: %w", err)
 		}
 		if status, err = a.confirmProfileStatus(ctx, sessionID, config); err != nil {
