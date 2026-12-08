@@ -146,7 +146,11 @@ func temporaryPath(parent, pattern string) (string, error) {
 	if strings.ContainsAny(pattern, `/\`) {
 		return "", fmt.Errorf("temporary name must contain no path separator")
 	}
-	var random [16]byte
+	// Four random bytes keep the name unique among concurrent creates and
+	// leave room under the Unix socket path limit. A longer hex suffix made
+	// testutil.ShortTempDir too long for agentdir to bind a socket beneath it
+	// on a runner whose %TEMP% already takes half the budget.
+	var random [4]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return "", err
 	}

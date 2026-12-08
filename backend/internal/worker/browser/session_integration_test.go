@@ -68,7 +68,9 @@ func TestSessionStartsANewBrowserAfterTheOldOneWasKilled(t *testing.T) {
 	})
 	assert.Equal(t, "The browser stopped unexpectedly. The next use starts it again.", state.GetStatusMessage())
 	assert.Empty(t, state.GetPages())
-	assert.Empty(t, h.manager.BrowserPIDs())
+	eventually(t, "the killed browser to leave no PID", func() bool {
+		return len(h.manager.BrowserPIDs()) == 0
+	})
 	eventually(t, "the run directory of the killed browser to go", func() bool {
 		entries, err := os.ReadDir(browser.RunDir(h.dataDir))
 		return err == nil && len(entries) == 0

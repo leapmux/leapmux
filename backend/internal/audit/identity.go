@@ -32,7 +32,11 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
 	// Browser call cancellation requires a matching, nonzero owner.
 	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
-	"internal/worker/service.browserSessionOwnedBy":         "TestBrowserSessionRequiresMatchingOwner",
+	// The interactive-input fast path validates the cached row owner before it
+	// registers a write use, so a zero caller must not reach a tab owned by
+	// nobody or by someone else.
+	"internal/worker/service.(*browserTabState).beginFastInputUse": "TestBrowserInputRequiresMatchingOwner",
+	"internal/worker/service.browserSessionOwnedBy":                "TestBrowserSessionRequiresMatchingOwner",
 	// ---- hub/service: grant polarity (false means "deny") ----
 
 	// Workspace access is owner-only, and this is the single door onto it.
@@ -180,8 +184,10 @@ var identityComparisonSites = map[string]string{
 	// A reviewed Git selection grants one destructive action, so it must refuse
 	// a zero identity on either side: an unnamed caller must not consume a
 	// stored selection, and a selection that was stored for no owner must
-	// authorize nobody.
+	// authorize nobody. Renew applies the same checks as read, so a zero
+	// caller must not extend a selection either.
 	"internal/worker/service.(*reviewedGitSelections).read":        "TestReviewedGitSelectionsRejectZeroOwners",
+	"internal/worker/service.(*reviewedGitSelections).renew":       "TestReviewedGitSelectionsRejectZeroOwners",
 	"internal/worker/service.(*Service).closeRetiredTabWithCaller": "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
 	// The artifact gates admit only the Worker owner, on top of the dispatcher's
 	// owner gate. The publication commits compare again because the owner can
@@ -223,14 +229,4 @@ var identityComparisonSites = map[string]string{
 	// syntax-level rule could recognise, so the sharpest decision in the worker
 	// sat outside this net while appearing to be inside it.
 	"internal/worker/service.(*OrphanReconciler).reconcileTabPayloads": "TestOrphanReconciler_FileTab_SharedTabIDStaysWithItsOwner",
-	// The reconnect report's owner filter, and the mirror of the reap gate above:
-	// the same (user_id, tab_id) uniqueness rule, applied on the OTHER half of the
-	// same comparison. The worker's tab report carries no user axis on the wire, so
-	// the Hub attributes all of it to the connecting registrant -- meaning a row
-	// left behind by a previous owner (ClearState keeps worker.db, and
-	// workers.registered_by is never UPDATEd) would be claimed by whoever connects
-	// next, and a colliding client-minted id would suppress a tombstone the real
-	// owner's tab was due. BuildTabSync refuses an unminted owner outright rather
-	// than reporting every row on the machine.
-	"internal/worker/bootstrap.payloadTabIDsByType": "TestBuildTabSync_RefusesWithoutARegisteredOwner",
 }

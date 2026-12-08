@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -544,8 +545,8 @@ directory. Outside a tab, give absolute paths on the Worker's filesystem.`,
 // gives. Inside a LeapMux tab, the command runs on the Worker's machine, so a
 // relative path starts at the current directory. Outside a tab, the CLI can
 // run on another machine than the Worker, so a relative path would identify a
-// file there; it is refused. Cross-OS absolute paths (POSIX or Windows) pass
-// through unchanged so a CLI on one OS can address files on a Worker of another.
+// file there; it is refused. Cross-OS absolute paths (POSIX or Windows) keep
+// their spelling so a CLI on one OS can address files on a Worker of another.
 func browserUploadPaths(raw []string) ([]string, error) {
 	inTab := os.Getenv(controlenv.SocketVariable) != ""
 	out := make([]string, 0, len(raw))
@@ -553,12 +554,20 @@ func browserUploadPaths(raw []string) ([]string, error) {
 		if strings.TrimSpace(path) == "" {
 			return nil, cli.Usagef("a path is empty")
 		}
-		if filepath.IsAbs(path) {
-			out = append(out, filepath.Clean(path))
+		if isRemoteAbsolutePath(path) {
+			// A spelling that uses the other OS's separator is already the
+			// Worker's form; Clean would rewrite it to this host's separators
+			// and break the path there. A native spelling is cleaned so
+			// `sub/../a.png` reaches the Worker as `a.png`.
+			if strings.ContainsRune(path, foreignPathSeparator()) {
+				out = append(out, path)
+			} else {
+				out = append(out, filepath.Clean(path))
+			}
 			continue
 		}
-		if isRemoteAbsolutePath(path) {
-			out = append(out, path)
+		if filepath.IsAbs(path) {
+			out = append(out, filepath.Clean(path))
 			continue
 		}
 		if !inTab {
@@ -572,6 +581,14 @@ func browserUploadPaths(raw []string) ([]string, error) {
 		out = append(out, abs)
 	}
 	return out, nil
+}
+
+// foreignPathSeparator is the path separator of the OS that is not this host.
+func foreignPathSeparator() rune {
+	if runtime.GOOS == "windows" {
+		return '/'
+	}
+	return '\\'
 }
 
 // isRemoteAbsolutePath reports whether p is an absolute POSIX or Windows path

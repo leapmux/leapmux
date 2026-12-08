@@ -119,7 +119,17 @@ func (svc *Service) handleCloseTab(ctx context.Context, caller channel.Caller, r
 		if tabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			browserUnlock = svc.lockBrowserTabForRetirement(newOwnedTabKey(tabType, tabID, userID))
 		}
-		row, rowErr := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: userID, TabID: tabID})
+		// worker_tab_payloads is keyed (user_id, tab_id), so a zero id unwraps
+		// to "" and would MATCH every blank-owner row instead of none.
+		ownerID, ownerOK := userid.OwnerFilter(caller.UserID)
+		if !ownerOK {
+			if browserUnlock != nil {
+				browserUnlock()
+			}
+			sendInvalidArgument(sender, "caller identity is required")
+			return
+		}
+		row, rowErr := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID, TabID: tabID})
 		if rowErr != nil && !errors.Is(rowErr, sql.ErrNoRows) {
 			if browserUnlock != nil {
 				browserUnlock()

@@ -50,6 +50,22 @@ func TestReviewedGitSelectionsRejectZeroOwners(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, testGitSelection{owner: owner, path: "/checkout"}, got)
 	})
+	t.Run("it refuses a zero caller renewing a stored owner", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, store.renew(stored, userid.UserID{}, "/checkout", now, now.Add(time.Minute)))
+	})
+	t.Run("it refuses a real caller renewing a zero stored owner", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, store.renew(storedForNobody, owner, "/checkout", now, now.Add(time.Minute)))
+	})
+	t.Run("it refuses a zero caller renewing a zero stored owner", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, store.renew(storedForNobody, userid.UserID{}, "/checkout", now, now.Add(time.Minute)))
+	})
+	t.Run("it lets the matching owner renew", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, store.renew(stored, owner, "/checkout", now, now.Add(time.Minute)))
+	})
 }
 
 // The subtests share one selection and run in order. Only the last one consumes it.

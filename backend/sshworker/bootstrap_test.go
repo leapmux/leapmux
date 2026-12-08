@@ -784,7 +784,7 @@ func TestBinaryProviderCrossProcessLockPreventsDuplicateDownload(t *testing.T) {
 	}, 10*time.Second, time.Millisecond)
 
 	// Write the valid binary while holding the lock, then release the lock.
-	require.NoError(t, os.WriteFile(targetPath, validELF, 0o755))
+	testutil.WriteExecutable(t, targetPath, string(validELF))
 	require.NoError(t, filelock.Unlock(lockFile))
 
 	res := <-done

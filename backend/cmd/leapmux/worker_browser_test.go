@@ -392,15 +392,20 @@ func TestWorkerBrowserInstallRefusesToReplaceAFileWithALink(t *testing.T) {
 }
 
 // fakeAptCache puts an apt-cache first on PATH that knows a candidate for each
-// of packages and for nothing else.
+// of packages and for nothing else. The real command takes every candidate in
+// one `policy` call, so the fake answers for each argument after the verb.
 func fakeAptCache(t *testing.T, packages ...string) {
 	t.Helper()
 	bin := t.TempDir()
 	testutil.WriteExecutable(t, filepath.Join(bin, "apt-cache"), `#!/bin/sh
-# apt-cache policy <package>
+# apt-cache policy <packages...>
+[ "$1" = policy ] || exit 0
+shift
+for pkg in "$@"; do
 case " `+strings.Join(packages, " ")+` " in
-*" $2 "*) printf '%s:\n  Installed: (none)\n  Candidate: 1.0-1\n' "$2" ;;
+*" $pkg "*) printf '%s:\n  Installed: (none)\n  Candidate: 1.0-1\n' "$pkg" ;;
 esac
+done
 `)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
@@ -511,14 +516,17 @@ func TestWorkerBrowserCheckStartsTheBrowserOverThePipe(t *testing.T) {
 	assert.Equal(t, fakeBrowserProduct+" (no sandbox)\n", o.stdout)
 }
 
-// failingBrowser writes an executable that prints a loader error and exits,
-// as a browser without its libraries does.
+// failingBrowser writes an executable that prints a loader error to stderr
+// and exits, as a browser without its libraries does.
 func failingBrowser(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		path := filepath.Join(dir, "chrome.cmd")
-		testutil.WriteExecutable(t, path, "@echo off\r\necho chrome: error while loading shared libraries: libnss3.so: cannot open shared object file 1>&2\r\nexit /b 127\r\n")
+		// Redirect before echo, and LF only: `echo text 1>&2` plus a CR after
+		// the handle makes cmd.exe report "The syntax of the command is
+		// incorrect."
+		testutil.WriteExecutable(t, path, "@echo off\n1>&2 echo chrome: error while loading shared libraries: libnss3.so: cannot open shared object file\nexit /b 127\n")
 		return path
 	}
 	path := filepath.Join(dir, "chrome")

@@ -88,6 +88,30 @@ func TestBrowserCancellationRequiresMatchingOwner(t *testing.T) {
 	require.NoError(t, context.Cause(unownedCall))
 }
 
+func TestBrowserInputRequiresMatchingOwner(t *testing.T) {
+	t.Parallel()
+	const tabID = "browser-input-owner"
+	state := newBrowserTabState()
+	owner := userid.MustNew("owner")
+	state.rememberInputMeta(tabID, browserInputMeta{owner: owner})
+
+	_, _, releaseOwner, ok := state.beginFastInputUse(t.Context(), owner, tabID)
+	require.True(t, ok)
+	releaseOwner()
+
+	_, _, _, ok = state.beginFastInputUse(t.Context(), userid.MustNew("foreign-owner"), tabID)
+	assert.False(t, ok, "a foreign caller must not reach the tab")
+
+	_, _, _, ok = state.beginFastInputUse(t.Context(), userid.UserID{}, tabID)
+	assert.False(t, ok, "a zero caller must not reach the tab")
+
+	state.rememberInputMeta(tabID+"-nobody", browserInputMeta{})
+	_, _, _, ok = state.beginFastInputUse(t.Context(), owner, tabID+"-nobody")
+	assert.False(t, ok, "a selection stored for no owner authorizes nobody")
+	_, _, _, ok = state.beginFastInputUse(t.Context(), userid.UserID{}, tabID+"-nobody")
+	assert.False(t, ok, "a zero caller of a zero stored owner is refused")
+}
+
 func (s pausingBrowserControls) SetController(controller leapmuxv1.BrowserController) {
 	s.beforeChange()
 	s.browserSession.SetController(controller)
