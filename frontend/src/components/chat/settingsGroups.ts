@@ -27,6 +27,19 @@ export const OPTION_ID_PERMISSION_MODE = 'permissionMode' as const
  */
 export const UNSET_EFFORT_LABEL = 'Configured'
 
+/**
+ * The trigger label of an effort that nobody chose. The agent reports the level that
+ * its configuration runs as the group's `observedValue`, which reads "Low (configured)".
+ * Without one, the label is {@link UNSET_EFFORT_LABEL}.
+ */
+export function unsetEffortLabel(group: AvailableOptionGroup | undefined): string {
+  const observed = group?.observedValue ?? ''
+  if (observed === '')
+    return UNSET_EFFORT_LABEL
+  const name = group?.options.find(o => o.id === observed)?.name || observed
+  return `${name} (${UNSET_EFFORT_LABEL.toLowerCase()})`
+}
+
 /** Threshold above which an option group renders as a searchable list instead of radios. */
 export const OPTION_GROUP_SEARCHABLE_THRESHOLD = 7
 

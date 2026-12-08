@@ -4,7 +4,7 @@ import type { SettingsItem } from '~/components/chat/settingsGroups'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createMemo, createSignal } from 'solid-js'
-import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, UNSET_EFFORT_LABEL } from '~/components/chat/settingsGroups'
+import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, unsetEffortLabel } from '~/components/chat/settingsGroups'
 import { OptionGroupMenuItems } from '~/components/chat/settingsShared'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
@@ -15,7 +15,8 @@ export interface OptionGroupTriggerView {
   label: string
   /**
    * The label of the currently selected option. An effort that nobody chose reads
-   * {@link UNSET_EFFORT_LABEL}; any other group with no selection reads empty.
+   * the level that its configuration runs, or "Configured" (see unsetEffortLabel);
+   * any other group with no selection reads empty.
    */
   currentLabel: string
   /** Whether the group accepts a change (false = agent-controlled). */
@@ -172,13 +173,14 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   const current = createMemo(() => resolvedCurrent(props.optionGroups, props.optionValues, props.groupId))
 
   // An effort that nobody chose selects no option, and the agent's own configuration
-  // decides its level, so the trigger says that instead of falling back to the group name.
+  // decides its level, so the trigger states that level, or that the configuration
+  // decides, instead of falling back to the group name.
   const currentLabel = () => {
     const selected = items().find(i => i.value === current())
     if (selected)
       return selected.label
     return props.groupId === OPTION_ID_EFFORT && current() === '' && items().length > 0
-      ? UNSET_EFFORT_LABEL
+      ? unsetEffortLabel(group())
       : ''
   }
 

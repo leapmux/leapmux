@@ -371,6 +371,29 @@ func EffortGroupForModel(m *ModelInfo, currentEffort, label string) *leapmuxv1.A
 	return SelectGroup(OptionIDEffort, label, OptionOrderEffort, currentEffort, defs)
 }
 
+// WithObservedValue returns groups with the observed value of the group with id set to
+// observed: the value that the agent runs while nobody chose one, such as the effort
+// level of the CLI's own configuration. The Worker never stores an observed value, so
+// the next launch states nothing and the configuration decides again.
+//
+// It sets nothing for an empty observed value, for an absent group, and for a group that
+// holds a current value, because an observed value never stands beside a choice. It
+// clones the group that it changes, so a cached group is never changed in place.
+func WithObservedValue(groups []*leapmuxv1.AvailableOptionGroup, id, observed string) []*leapmuxv1.AvailableOptionGroup {
+	if observed == "" {
+		return groups
+	}
+	index := slices.IndexFunc(groups, func(g *leapmuxv1.AvailableOptionGroup) bool { return g.GetId() == id })
+	if index < 0 || groups[index].GetCurrentValue() != "" {
+		return groups
+	}
+	observedGroup := proto.Clone(groups[index]).(*leapmuxv1.AvailableOptionGroup)
+	observedGroup.ObservedValue = observed
+	out := slices.Clone(groups)
+	out[index] = observedGroup
+	return out
+}
+
 // ReadOnlyValueGroup builds a single-option, non-mutable group that surfaces a value
 // the user cannot change -- e.g. a third-party Claude session's fixed model, which has
 // no selectable catalog but should still be visible to `remote agent get`/list and the

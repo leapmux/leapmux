@@ -149,6 +149,59 @@ describe('OptionGroupPopover', () => {
       expect(screen.getByRole('menuitemradio', { name, hidden: true })).toHaveAttribute('aria-checked', 'false')
   })
 
+  it('labels an effort that nobody chose with the level that its configuration runs, and selects no option', () => {
+    // The agent reports that level as the observed value. It is no choice, so no option
+    // looks selected, and the Worker never stores it.
+    const effort = group({
+      id: 'effort',
+      label: 'Effort',
+      observedValue: 'high',
+      options: [
+        { id: 'auto', name: 'Auto' },
+        { id: 'high', name: 'High' },
+      ],
+    })
+    render(() => (
+      <OptionGroupPopover
+        groupId="effort"
+        optionGroups={[effort]}
+        optionValues={{}}
+        trigger={(triggerProps, view) => (
+          <button data-testid="trigger" {...triggerProps}>{view.currentLabel}</button>
+        )}
+      />
+    ))
+    const trigger = screen.getByTestId('trigger')
+    expect(trigger).toHaveTextContent('High (configured)')
+    fireEvent.click(trigger)
+    for (const name of [/Auto/, /High/])
+      expect(screen.getByRole('menuitemradio', { name, hidden: true })).toHaveAttribute('aria-checked', 'false')
+  })
+
+  it('labels a chosen effort by its option, never by an observed value', () => {
+    const effort = group({
+      id: 'effort',
+      label: 'Effort',
+      currentValue: 'auto',
+      observedValue: 'high',
+      options: [
+        { id: 'auto', name: 'Auto' },
+        { id: 'high', name: 'High' },
+      ],
+    })
+    render(() => (
+      <OptionGroupPopover
+        groupId="effort"
+        optionGroups={[effort]}
+        optionValues={{}}
+        trigger={(triggerProps, view) => (
+          <button data-testid="trigger" {...triggerProps}>{view.currentLabel}</button>
+        )}
+      />
+    ))
+    expect(screen.getByTestId('trigger')).toHaveTextContent(/^Auto$/)
+  })
+
   it('dispatches the selected value keyed by group id', async () => {
     const { onChange } = renderPopover()
     await fireEvent.click(screen.getByTestId('model-sonnet'))
