@@ -86,12 +86,19 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.Mu.Lock()
 	a.model, a.effort, a.mode, a.permissionPolicy = next.model, next.effort, next.mode, next.permissionPolicy
 	a.Mu.Unlock()
-	a.sink.PersistSettingsRefresh(optionmap.Map{
+	refresh := optionmap.Map{
 		agent.OptionIDModel:                  next.model,
-		agent.OptionIDEffort:                 next.effort,
 		agent.OptionIDPermissionMode:         next.mode,
 		contracts.MiMoOptionPermissionPolicy: next.permissionPolicy,
-	})
+	}
+	// The refresh merges into the stored options, and an empty value deletes its
+	// key, also a choice that the Worker stored meanwhile. An effort that nobody
+	// chose therefore stays out of the refresh. The Worker's settlement of this
+	// change deletes a stored effort that the snapshot no longer reports.
+	if next.effort != "" {
+		refresh[agent.OptionIDEffort] = next.effort
+	}
+	a.sink.PersistSettingsRefresh(refresh)
 	return a.SettingsSnapshot()
 }
 

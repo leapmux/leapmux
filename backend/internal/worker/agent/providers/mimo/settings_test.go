@@ -300,6 +300,64 @@ func (s *modeRecordingSink) reportedModes() []string {
 	return append([]string(nil), s.modes...)
 }
 
+// refreshRecordingSink is a recording sink that keeps each settings refresh as
+// the provider sent it. agenttest.Sink reads an absent effort and an empty one
+// alike, but the merge keeps an absent key and deletes an empty one.
+type refreshRecordingSink struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (s *refreshRecordingSink) PersistSettingsRefresh(refresh optionmap.Map) {
+	s.mu.Lock()
+	s.refreshes = append(s.refreshes, refresh.Clone())
+	s.mu.Unlock()
+	s.Sink.PersistSettingsRefresh(refresh)
+}
+
+func (s *refreshRecordingSink) lastRefresh(t *testing.T) optionmap.Map {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	require.NotEmpty(t, s.refreshes, "the agent sent a settings refresh")
+	return s.refreshes[len(s.refreshes)-1]
+}
+
+// A settings change refreshes only what it states. With no chosen effort, the
+// refresh omits the effort, because an empty value would delete an effort that
+// the Worker stored meanwhile. The Worker's settlement already deletes an effort
+// that the change no longer reports, as after D1. A chosen effort is refreshed.
+func TestUpdateSettingsRefreshesNoEmptyEffort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		held    string
+		model   string
+		options optionmap.Map
+		effort  string
+	}{
+		{name: "no chosen effort", model: "mock/alpha", options: optionmap.Map{agent.OptionIDPermissionMode: contracts.MiMoModePlan}},
+		{name: "a level that the new model lacks", held: "max", model: "mock/gamma", options: optionmap.Map{agent.OptionIDModel: "mock/alpha"}},
+		{name: "a chosen level", model: "mock/alpha", options: optionmap.Map{agent.OptionIDEffort: "low"}, effort: "low"},
+		{name: "a chosen Auto", model: "mock/alpha", options: optionmap.Map{agent.OptionIDEffort: agent.EffortAuto}, effort: agent.EffortAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &refreshRecordingSink{Sink: &agenttest.Sink{}}
+			a, _ := newTestAgent(t, agent.NewProviderServices(sink))
+			a.catalog = variantsCatalog()
+			a.model, a.effort = tc.model, tc.held
+
+			a.UpdateSettings(tc.options)
+
+			effort, refreshed := sink.lastRefresh(t)[agent.OptionIDEffort]
+			assert.Equal(t, tc.effort != "", refreshed, "the refresh states only a chosen effort")
+			assert.Equal(t, tc.effort, effort)
+		})
+	}
+}
+
 func TestAdoptMode(t *testing.T) {
 	t.Parallel()
 	sink := &modeRecordingSink{Sink: &agenttest.Sink{}}
