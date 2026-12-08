@@ -68,7 +68,7 @@ func TestAntigravityCatalogDropsDisabledAndResolvesDefault(t *testing.T) {
 	variant, effort, err := catalog.resolveModel(agent.DefaultModelSentinel, "")
 	require.NoError(t, err)
 	assert.Equal(t, "FIRST", variant.token)
-	assert.Equal(t, "low", effort, "an effort that nobody chose settles on a concrete level")
+	assert.Empty(t, effort, "an effort that nobody chose runs a level and stays unchosen")
 	_, _, err = catalog.resolveModel("unknown", "")
 	assert.ErrorContains(t, err, "unknown is not in the Antigravity catalog")
 }
@@ -145,6 +145,9 @@ func TestAntigravityAccountRefreshCannotDelayInactiveTurn(t *testing.T) {
 	}
 }
 
+// A refresh that removes the agent's model moves it to the default model. Nobody
+// chose that model or a level for it, so the selection empties, and the level
+// that runs is observed and never stored.
 func TestAntigravityCatalogRefreshSettlesUnavailableSelection(t *testing.T) {
 	a, sink := testAgent(t)
 	a.model, a.effort = "gemini-test", "high"
@@ -154,9 +157,20 @@ func TestAntigravityCatalogRefreshSettlesUnavailableSelection(t *testing.T) {
 	require.NoError(t, agenttest.SendInput(a, "continue the session", nil))
 	assert.Equal(t, "NEW_LOW", sentPlanModel(t, sent))
 	assert.Equal(t, "gemini-new", a.model)
-	assert.Equal(t, "low", a.effort, "nobody chose the replacement, so it settles like a new agent")
+	assert.Empty(t, a.effort, "nobody chose the replacement, so it runs like a new agent")
+	requireEffortReport(t, a, "", "low")
 	require.Positive(t, sink.SettingsRefreshCount())
-	assert.Equal(t, "low", sink.LastSettingsRefresh().Effort)
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh clears the held level and stores none")
+}
+
+// requireEffortReport requires the effort group of a to report current as its
+// current value and observed as its observed value.
+func requireEffortReport(t *testing.T, a *Agent, current, observed string) {
+	t.Helper()
+	group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group)
+	assert.Equal(t, current, group.GetCurrentValue(), "the current effort")
+	assert.Equal(t, observed, group.GetObservedValue(), "the observed effort")
 }
 
 // neonCarbonConfigs lists Neon, whose first-listed level is High, and Carbon,
@@ -194,10 +208,10 @@ func TestAntigravityCatalogAutoRunsTheModelDefault(t *testing.T) {
 		assert.Equal(t, wantToken, variant.token, model)
 		assert.Equal(t, agent.EffortAuto, settled, model)
 	}
-	variant, settled, err := catalog.resolveModel("gemini-4-neon", "")
+	variant, selection, err := catalog.resolveModel("gemini-4-neon", "")
 	require.NoError(t, err)
 	assert.Equal(t, "NEON_LOW", variant.token, "an effort that nobody chose runs the configured level")
-	assert.Equal(t, "low", settled)
+	assert.Empty(t, selection)
 
 	a, _ := testAgent(t)
 	a.catalog = catalog
@@ -206,9 +220,9 @@ func TestAntigravityCatalogAutoRunsTheModelDefault(t *testing.T) {
 	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gemini-4-neon", agent.OptionIDEffort: agent.EffortAuto})
 	assert.True(t, result.AppliedLive)
 	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	requireEffortReport(t, a, agent.EffortAuto, "")
 	effortGroup := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
 	require.NotNil(t, effortGroup)
-	assert.Equal(t, agent.EffortAuto, effortGroup.GetCurrentValue())
 	assert.Empty(t, effortGroup.GetDefaultValue())
 	require.NotEmpty(t, effortGroup.GetOptions())
 	assert.Equal(t, agent.EffortAuto, effortGroup.GetOptions()[0].GetId())
@@ -233,30 +247,49 @@ func agentOnNeonCarbon(t *testing.T, override, model, effort string) (*Agent, *a
 }
 
 // A model switch whose request carries no effort drops a held level that the new
-// model lacks, so the new model runs the level that nobody chose: the configured
-// one, else its default. A request that states the level keeps the nearest rank.
+// model lacks, so the selection empties and the new model runs the level that
+// nobody chose: the configured one, else its default. That level is observed and
+// never stored. A request that states the level keeps the nearest rank, because
+// someone chose a level.
 func TestAntigravityUpdateSettingsDropsALevelThatTheNewModelLacks(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		override   string
-		requested  optionmap.Map
-		wantEffort string
-		wantToken  string
+		name          string
+		override      string
+		requested     optionmap.Map
+		wantSelection string
+		wantObserved  string
+		wantToken     string
 	}{
-		{name: "the model default", requested: optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"}, wantEffort: "medium", wantToken: "CARBON_MEDIUM"},
-		{name: "the configured level", override: "CARBON_LOW", requested: optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"}, wantEffort: "low", wantToken: "CARBON_LOW"},
-		{name: "a stated level", requested: optionmap.Map{agent.OptionIDModel: "gemini-4-carbon", agent.OptionIDEffort: "xhigh"}, wantEffort: "high", wantToken: "CARBON_HIGH"},
+		{name: "the model default", requested: optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"}, wantObserved: "medium", wantToken: "CARBON_MEDIUM"},
+		{name: "the configured level", override: "CARBON_LOW", requested: optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"}, wantObserved: "low", wantToken: "CARBON_LOW"},
+		{name: "a stated level", requested: optionmap.Map{agent.OptionIDModel: "gemini-4-carbon", agent.OptionIDEffort: "xhigh"}, wantSelection: "high", wantToken: "CARBON_HIGH"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, sink, sent := agentOnNeonCarbon(t, tc.override, "gemini-4-neon", "xhigh")
 			result := a.UpdateSettings(tc.requested)
 			assert.Equal(t, "gemini-4-carbon", result.SurfacedOptions[agent.OptionIDModel])
-			assert.Equal(t, tc.wantEffort, result.SurfacedOptions[agent.OptionIDEffort])
-			assert.Equal(t, tc.wantEffort, sink.LastSettingsRefresh().Effort)
+			assert.Equal(t, tc.wantSelection, result.SurfacedOptions[agent.OptionIDEffort])
+			assert.Equal(t, tc.wantSelection, sink.LastSettingsRefresh().Effort)
+			requireEffortReport(t, a, tc.wantSelection, tc.wantObserved)
 			require.NoError(t, agenttest.SendInput(a, "hello", nil))
 			assert.Equal(t, tc.wantToken, sentPlanModel(t, sent))
 		})
 	}
+}
+
+// A model switch with an empty selection keeps it empty: the observed level
+// follows the new model, and nothing stores it.
+func TestAntigravityUpdateSettingsKeepsAnEmptySelectionAcrossAModelSwitch(t *testing.T) {
+	a, sink, sent := agentOnNeonCarbon(t, "NEON_HIGH", "gemini-4-neon", "")
+	requireEffortReport(t, a, "", "high")
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"})
+	assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+	assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+	assert.Empty(t, sink.LastSettingsRefresh().Effort)
+	assert.Empty(t, a.effort)
+	requireEffortReport(t, a, "", "medium")
+	require.NoError(t, agenttest.SendInput(a, "hello", nil))
+	assert.Equal(t, "CARBON_MEDIUM", sentPlanModel(t, sent))
 }
 
 // A model switch keeps a held level that the new model offers, although the
@@ -265,6 +298,7 @@ func TestAntigravityUpdateSettingsKeepsALevelThatTheNewModelOffers(t *testing.T)
 	a, _, sent := agentOnNeonCarbon(t, "", "gemini-4-neon", "high")
 	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"})
 	assert.Equal(t, "high", result.SurfacedOptions[agent.OptionIDEffort])
+	requireEffortReport(t, a, "high", "")
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	assert.Equal(t, "CARBON_HIGH", sentPlanModel(t, sent))
 }
@@ -280,6 +314,7 @@ func TestAntigravityUpdateSettingsKeepsAutoAcrossAModelSwitch(t *testing.T) {
 			result := a.UpdateSettings(requested)
 			assert.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort])
 			assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+			requireEffortReport(t, a, agent.EffortAuto, "")
 			require.NoError(t, agenttest.SendInput(a, "hello", nil))
 			assert.Equal(t, "CARBON_MEDIUM", sentPlanModel(t, sent), "Auto ignores the configured level")
 		})
@@ -291,6 +326,7 @@ func TestAntigravityUpdateSettingsStatesALevelAfterAuto(t *testing.T) {
 	a, _, sent := agentOnNeonCarbon(t, "", "gemini-4-neon", agent.EffortAuto)
 	result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "low"})
 	assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+	requireEffortReport(t, a, "low", "")
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	assert.Equal(t, "NEON_LOW", sentPlanModel(t, sent))
 }
@@ -307,9 +343,10 @@ func TestAntigravityUpdateSettingsReportsNoAutoForAModelWithoutLevels(t *testing
 	assert.Empty(t, a.effort)
 }
 
-// A new agent states no effort, so its start settles on the concrete level that
-// runs, here the model's default: Neon offers no Medium, so its lowest level.
-// The menu and the snapshot show that level, never Auto.
+// A new agent states no effort, so its start runs the level that nobody chose,
+// here the model's default: Neon offers no Medium, so its lowest level. The menu
+// observes that level, and the selection, the snapshot and every persisted map
+// stay empty, never Auto.
 func TestAntigravityLoadCatalogResolvesInitialDefaultModel(t *testing.T) {
 	a, _ := testAgent(t)
 	a.model = agent.DefaultModelSentinel
@@ -323,7 +360,7 @@ func TestAntigravityLoadCatalogResolvesInitialDefaultModel(t *testing.T) {
 
 	require.NoError(t, a.loadCatalog())
 	assert.Equal(t, "gemini-4-neon", a.model)
-	assert.Equal(t, "low", a.effort)
+	assert.Empty(t, a.effort)
 	assert.Nil(t, agent.FindAvailableModel(a.catalog.models, agent.DefaultModelSentinel))
 	neon := agent.FindAvailableModel(a.catalog.models, "gemini-4-neon")
 	require.NotNil(t, neon)
@@ -331,24 +368,26 @@ func TestAntigravityLoadCatalogResolvesInitialDefaultModel(t *testing.T) {
 
 	snapshot := a.SettingsSnapshot()
 	assert.Equal(t, "gemini-4-neon", snapshot.SurfacedOptions[agent.OptionIDModel])
-	assert.Equal(t, "low", snapshot.SurfacedOptions[agent.OptionIDEffort])
+	assert.NotContains(t, snapshot.SurfacedOptions, agent.OptionIDEffort)
+	assert.NotContains(t, snapshot.ConfirmedOptions(), agent.OptionIDEffort)
 
 	groups := a.OptionGroups()
 	modelGroup := optionids.GroupByID(groups, agent.OptionIDModel)
 	require.NotNil(t, modelGroup)
 	assert.Equal(t, "gemini-4-neon", modelGroup.GetCurrentValue())
 	assert.Equal(t, "gemini-4-neon", modelGroup.GetDefaultValue())
+	requireEffortReport(t, a, "", "low")
 	effortGroup := optionids.GroupByID(groups, agent.OptionIDEffort)
 	require.NotNil(t, effortGroup)
-	assert.Equal(t, "low", effortGroup.GetCurrentValue())
 	assert.Empty(t, effortGroup.GetDefaultValue(), "Neon declares no default level")
 
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	assert.Equal(t, "NEON_LOW", sentPlanModel(t, sent))
 }
 
-// A new agent runs the level that the Antigravity settings select, and a start
-// with Auto stored keeps Auto and runs the model's default instead.
+// A start or a resume with no stored effort runs the level that the Antigravity
+// settings select, observes it, and keeps the selection empty. A start with Auto
+// stored keeps Auto and runs the model's default instead. A stored level stays.
 func TestAntigravityLoadCatalogSettlesTheStoredEffort(t *testing.T) {
 	const reply = `{"clientModelConfigs":[
 		{"modelId":"gemini-4-neon-high","label":"Gemini 4 Neon (High)","modelOrAlias":{"model":"NEON_HIGH"}},
@@ -356,11 +395,11 @@ func TestAntigravityLoadCatalogSettlesTheStoredEffort(t *testing.T) {
 		{"modelId":"gemini-4-neon-low","label":"Gemini 4 Neon (Low)","modelOrAlias":{"model":"NEON_LOW"}}
 	],"defaultOverrideModelConfig":{"modelOrAlias":{"model":"NEON_HIGH"}}}`
 	for _, tc := range []struct {
-		stored, wantEffort, wantToken string
+		stored, wantObserved, wantToken string
 	}{
-		{stored: "", wantEffort: "high", wantToken: "NEON_HIGH"},
-		{stored: agent.EffortAuto, wantEffort: agent.EffortAuto, wantToken: "NEON_MEDIUM"},
-		{stored: "low", wantEffort: "low", wantToken: "NEON_LOW"},
+		{stored: "", wantObserved: "high", wantToken: "NEON_HIGH"},
+		{stored: agent.EffortAuto, wantToken: "NEON_MEDIUM"},
+		{stored: "low", wantToken: "NEON_LOW"},
 	} {
 		t.Run("stored "+tc.stored, func(t *testing.T) {
 			a, _ := testAgent(t)
@@ -369,7 +408,9 @@ func TestAntigravityLoadCatalogSettlesTheStoredEffort(t *testing.T) {
 			a.rpc = rpc
 
 			require.NoError(t, a.loadCatalog())
-			assert.Equal(t, tc.wantEffort, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+			assert.Equal(t, tc.stored, a.effort)
+			assert.Equal(t, tc.stored, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+			requireEffortReport(t, a, tc.stored, tc.wantObserved)
 			require.NoError(t, agenttest.SendInput(a, "hello", nil))
 			assert.Equal(t, tc.wantToken, sentPlanModel(t, sent))
 		})
@@ -388,8 +429,9 @@ func TestAntigravityCatalogDeduplicatesRepeatedModelIDs(t *testing.T) {
 }
 
 // The override is the variant that the Antigravity settings select. It chooses
-// the default family, and an effort that nobody chose runs its level there. Auto
-// runs the model's default instead: Carbon offers no Medium, so its lowest level.
+// the default family, and an effort that nobody chose runs its level there and
+// stays unchosen. Auto runs the model's default instead: Carbon offers no Medium,
+// so its lowest level.
 func TestAntigravityCatalogDefaultOverrideSelectsFamilyAndConfiguredLevel(t *testing.T) {
 	baseConfigs := `[
 		{"modelId":"gemini-4-neon-high","label":"Gemini 4 Neon (High)","modelOrAlias":{"model":"NEON_HIGH"}},
@@ -400,7 +442,6 @@ func TestAntigravityCatalogDefaultOverrideSelectsFamilyAndConfiguredLevel(t *tes
 		name          string
 		override      string
 		wantModel     string
-		wantEffort    string
 		wantToken     string
 		wantAutoToken string
 	}{
@@ -408,7 +449,6 @@ func TestAntigravityCatalogDefaultOverrideSelectsFamilyAndConfiguredLevel(t *tes
 			name:          "matches by token",
 			override:      `{"modelOrAlias":{"model":"CARBON_HIGH"}}`,
 			wantModel:     "gemini-4-carbon",
-			wantEffort:    "high",
 			wantToken:     "CARBON_HIGH",
 			wantAutoToken: "CARBON_LOW",
 		},
@@ -416,7 +456,6 @@ func TestAntigravityCatalogDefaultOverrideSelectsFamilyAndConfiguredLevel(t *tes
 			name:          "matches by modelId with empty token",
 			override:      `{"modelId":"gemini-4-carbon-high"}`,
 			wantModel:     "gemini-4-carbon",
-			wantEffort:    "high",
 			wantToken:     "CARBON_HIGH",
 			wantAutoToken: "CARBON_LOW",
 		},
@@ -424,7 +463,6 @@ func TestAntigravityCatalogDefaultOverrideSelectsFamilyAndConfiguredLevel(t *tes
 			name:          "ignores disabled override",
 			override:      `{"disabled":true,"modelOrAlias":{"model":"CARBON_HIGH"}}`,
 			wantModel:     "gemini-4-neon",
-			wantEffort:    "high",
 			wantToken:     "NEON_HIGH",
 			wantAutoToken: "NEON_HIGH",
 		},
@@ -437,7 +475,7 @@ func TestAntigravityCatalogDefaultOverrideSelectsFamilyAndConfiguredLevel(t *tes
 			}
 			settledModel, settledEffort := catalog.settleSelection(agent.DefaultModelSentinel, "")
 			assert.Equal(t, tc.wantModel, settledModel)
-			assert.Equal(t, tc.wantEffort, settledEffort)
+			assert.Empty(t, settledEffort, "the configured level runs, and nothing stores it")
 			variant, _, err := catalog.resolveModel(tc.wantModel, "")
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantToken, variant.token)
@@ -587,18 +625,21 @@ func TestAntigravityCatalogEffortlessModelHasNoEffortAxis(t *testing.T) {
 	assert.Nil(t, optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort))
 
 	// Nobody chose a level for Neon after the trip, so Neon runs its default:
-	// it offers no Medium, so its lowest level.
+	// it offers no Medium, so its lowest level. The level is observed, not stored.
 	a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gemini-4-neon"})
 	assert.Equal(t, "gemini-4-neon", a.model)
-	assert.Equal(t, "low", a.effort)
+	assert.Empty(t, a.effort)
+	requireEffortReport(t, a, "", "low")
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	assert.Equal(t, "NEON_LOW", sentPlanModel(t, sent))
 }
 
-// An effort that nobody chose settles on the concrete level that the Antigravity
-// settings select in the family, else on the model's default. Auto runs the
-// model's default and stays Auto. A request that the family cannot place settles
-// like an effort that nobody chose, so a stored Auto always means a choice.
+// An effort that nobody chose runs the level that the Antigravity settings select
+// in the family, else the model's default, and the selection stays empty, so
+// nothing stores that level. Auto runs the model's default and stays Auto. A
+// ranked level that the family lacks runs and stays as the nearest offered rank,
+// because someone chose a level. Any other request that the family cannot place
+// runs like an effort that nobody chose, and its selection is empty too.
 func TestAntigravityEffortSettlementBoundaries(t *testing.T) {
 	lowHigh := `{"modelId":"f-high","modelOrAlias":{"model":"HIGH"}},{"modelId":"f-low","modelOrAlias":{"model":"LOW"}}`
 	catalogs := map[string]antigravityCatalog{
@@ -610,53 +651,53 @@ func TestAntigravityEffortSettlementBoundaries(t *testing.T) {
 		"server default configured": mustBuildCatalogJSON(t, `{"clientModelConfigs":[`+lowHigh+`],"groupedModels":{"f":{"defaultThinkingSuffix":"high"}},"defaultOverrideModelConfig":{"modelOrAlias":{"model":"LOW"}}}`),
 	}
 	for _, tc := range []struct {
-		catalog     string
-		requested   string
-		wantToken   string
-		wantSettled string
+		catalog       string
+		requested     string
+		wantToken     string
+		wantSelection string
 	}{
-		{catalog: "low/high", requested: "", wantToken: "LOW", wantSettled: "low"},
-		{catalog: "low/high", requested: agent.EffortAuto, wantToken: "LOW", wantSettled: agent.EffortAuto},
-		{catalog: "low/high", requested: "unknown-tier", wantToken: "LOW", wantSettled: "low"},
-		{catalog: "low/high", requested: "medium", wantToken: "LOW", wantSettled: "low"},
-		{catalog: "low/high", requested: "max", wantToken: "HIGH", wantSettled: "high"},
-		{catalog: "low/high configured high", requested: "", wantToken: "HIGH", wantSettled: "high"},
-		{catalog: "low/high configured high", requested: agent.EffortAuto, wantToken: "LOW", wantSettled: agent.EffortAuto},
-		{catalog: "low/high configured high", requested: "unknown-tier", wantToken: "HIGH", wantSettled: "high"},
-		{catalog: "low/high configured high", requested: "low", wantToken: "LOW", wantSettled: "low"},
-		{catalog: "single medium", requested: "", wantToken: "MEDIUM", wantSettled: "medium"},
-		{catalog: "single medium", requested: agent.EffortAuto, wantToken: "MEDIUM", wantSettled: agent.EffortAuto},
-		{catalog: "single medium", requested: "unknown-tier", wantToken: "MEDIUM", wantSettled: "medium"},
-		{catalog: "single medium", requested: "high", wantToken: "MEDIUM", wantSettled: "medium"},
-		{catalog: "mixed", requested: "", wantToken: "BASE", wantSettled: ""},
-		{catalog: "mixed", requested: agent.EffortAuto, wantToken: "BASE", wantSettled: agent.EffortAuto},
-		{catalog: "mixed", requested: "unknown-tier", wantToken: "BASE", wantSettled: ""},
-		{catalog: "mixed", requested: "max", wantToken: "HIGH", wantSettled: "high"},
-		{catalog: "server default high", requested: "", wantToken: "HIGH", wantSettled: "high"},
-		{catalog: "server default high", requested: agent.EffortAuto, wantToken: "HIGH", wantSettled: agent.EffortAuto},
-		{catalog: "server default configured", requested: "", wantToken: "LOW", wantSettled: "low"},
-		{catalog: "server default configured", requested: agent.EffortAuto, wantToken: "HIGH", wantSettled: agent.EffortAuto},
+		{catalog: "low/high", requested: "", wantToken: "LOW", wantSelection: ""},
+		{catalog: "low/high", requested: agent.EffortAuto, wantToken: "LOW", wantSelection: agent.EffortAuto},
+		{catalog: "low/high", requested: "unknown-tier", wantToken: "LOW", wantSelection: ""},
+		{catalog: "low/high", requested: "medium", wantToken: "LOW", wantSelection: "low"},
+		{catalog: "low/high", requested: "max", wantToken: "HIGH", wantSelection: "high"},
+		{catalog: "low/high configured high", requested: "", wantToken: "HIGH", wantSelection: ""},
+		{catalog: "low/high configured high", requested: agent.EffortAuto, wantToken: "LOW", wantSelection: agent.EffortAuto},
+		{catalog: "low/high configured high", requested: "unknown-tier", wantToken: "HIGH", wantSelection: ""},
+		{catalog: "low/high configured high", requested: "low", wantToken: "LOW", wantSelection: "low"},
+		{catalog: "single medium", requested: "", wantToken: "MEDIUM", wantSelection: ""},
+		{catalog: "single medium", requested: agent.EffortAuto, wantToken: "MEDIUM", wantSelection: agent.EffortAuto},
+		{catalog: "single medium", requested: "unknown-tier", wantToken: "MEDIUM", wantSelection: ""},
+		{catalog: "single medium", requested: "high", wantToken: "MEDIUM", wantSelection: "medium"},
+		{catalog: "mixed", requested: "", wantToken: "BASE", wantSelection: ""},
+		{catalog: "mixed", requested: agent.EffortAuto, wantToken: "BASE", wantSelection: agent.EffortAuto},
+		{catalog: "mixed", requested: "unknown-tier", wantToken: "BASE", wantSelection: ""},
+		{catalog: "mixed", requested: "max", wantToken: "HIGH", wantSelection: "high"},
+		{catalog: "server default high", requested: "", wantToken: "HIGH", wantSelection: ""},
+		{catalog: "server default high", requested: agent.EffortAuto, wantToken: "HIGH", wantSelection: agent.EffortAuto},
+		{catalog: "server default configured", requested: "", wantToken: "LOW", wantSelection: ""},
+		{catalog: "server default configured", requested: agent.EffortAuto, wantToken: "HIGH", wantSelection: agent.EffortAuto},
 	} {
 		t.Run(tc.catalog+" "+tc.requested, func(t *testing.T) {
-			variant, settled, err := catalogs[tc.catalog].resolveModel("f", tc.requested)
+			variant, selection, err := catalogs[tc.catalog].resolveModel("f", tc.requested)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantToken, variant.token)
-			assert.Equal(t, tc.wantSettled, settled)
+			assert.Equal(t, tc.wantSelection, selection)
 		})
 	}
 }
 
 // A family whose levels the ladder does not rank cannot come from a reply,
 // because splitModelEffort cuts ranked suffixes only. Its model default is the
-// first listed level, and a ranked request settles like an effort that nobody
-// chose.
+// first listed level, and a ranked request runs like an effort that nobody
+// chose, with an empty selection.
 func TestAntigravityEffortSettlementOnUnrankedLevels(t *testing.T) {
 	family := catalogFamily{variants: map[string]catalogVariant{"custom": {token: "CUSTOM"}, "other": {token: "OTHER"}}}
 	family.modelDefaultEffort = antigravityModelDefaultEffort(family, []string{"custom", "other"}, "")
 	assert.Equal(t, "custom", family.modelDefaultEffort)
-	wire, settled := settleAntigravityEffort(family, "high")
+	wire, selection := settleAntigravityEffort(family, "high")
 	assert.Equal(t, "custom", wire)
-	assert.Equal(t, "custom", settled)
+	assert.Empty(t, selection)
 }
 
 func TestAntigravityCatalogOffersEffort(t *testing.T) {

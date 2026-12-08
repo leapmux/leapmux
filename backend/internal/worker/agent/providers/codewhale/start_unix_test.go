@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -144,6 +145,10 @@ func TestStartReportsNoEffortForANewAgent(t *testing.T) {
 	assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
 	require.Positive(t, sink.SettingsRefreshCount())
 	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the start persists no effort")
+	effort := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, effort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Empty(t, effort.GetObservedValue(), "the runtime reports no level that runs")
 }
 
 // A start with Auto stored keeps it: the next turn states it, and nothing

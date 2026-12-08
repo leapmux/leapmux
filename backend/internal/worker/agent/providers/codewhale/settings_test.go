@@ -49,6 +49,7 @@ func TestOptionGroupsStateEveryAxis(t *testing.T) {
 	effort := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
 	require.NotNil(t, effort)
 	assert.Empty(t, effort.GetCurrentValue())
+	assert.Empty(t, effort.GetObservedValue(), "the runtime reports no level that runs")
 	assert.Empty(t, effort.GetDefaultValue(), "Auto is not what runs when nobody chose an effort")
 	assert.Equal(t, agent.EffortAuto, effort.GetOptions()[0].GetId(), "Auto stays the first choice")
 }

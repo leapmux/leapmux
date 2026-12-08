@@ -37,6 +37,9 @@ func antigravityModeGroup(current string, autoAvailable bool) *leapmuxv1.Availab
 	return agent.SelectGroup(agent.OptionIDPermissionMode, "Permissions", agent.OptionOrderPermissionMode, current, modes)
 }
 
+// OptionGroups reports every axis. The effort's current value is the selection.
+// While the selection is empty, the level that runs is the observed value, which
+// the Worker never stores.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, model, effort, mode := a.catalog, a.model, a.effort, a.mode
@@ -44,6 +47,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Unlock()
 	_, autoErr := readAutoPermissionSettings(autoSettingsPath)
 	groups := providerkit.ModelAndEffortGroups(catalog.models, model, effort, agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, catalog.observedEffort(model, effort))
 	return append(groups, antigravityModeGroup(mode, autoErr == nil))
 }
 

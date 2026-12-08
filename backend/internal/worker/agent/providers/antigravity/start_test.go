@@ -268,8 +268,8 @@ func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
 // agy sets its default model override, the variant that the Antigravity settings
 // select, while it opens the ACP session of the Auto probe. A catalog read before
 // that session reports the language server's initial override instead, and a new
-// agent would settle on a level that the settings do not select. The fake states
-// the initial override, Carbon Low, until the probe's session/new.
+// agent would run a level that the settings do not select. The fake states the
+// initial override, Carbon Low, until the probe's session/new.
 func TestAntigravityStartupReadsTheCatalogAfterTheAutoProbe(t *testing.T) {
 	a, _ := testAgent(t)
 	a.homeDir = t.TempDir()
@@ -323,5 +323,6 @@ func TestAntigravityStartupReadsTheCatalogAfterTheAutoProbe(t *testing.T) {
 	assert.Equal(t, filepath.Join(a.homeDir, ".gemini", "antigravity-cli", "settings.json"), capability.path)
 	assert.False(t, readBeforeOverride.Load(), "the catalog was read before agy set its default override")
 	assert.Equal(t, "gemini-4-neon", a.catalog.defaultModel)
-	assert.Equal(t, "high", a.effort, "a new agent runs the level that the settings select")
+	assert.Empty(t, a.effort, "nobody chose a level")
+	requireEffortReport(t, a, "", "high")
 }

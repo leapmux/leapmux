@@ -262,25 +262,56 @@ func modelFamilyLabel(label, effort string) string {
 	return label
 }
 
+// resolveModel returns the variant that a request runs for model and the
+// effort selection, and the selection that the agent keeps
+// (settleAntigravityEffort).
 func (c antigravityCatalog) resolveModel(model, effort string) (catalogVariant, string, error) {
+	family, err := c.family(model)
+	if err != nil {
+		return catalogVariant{}, "", err
+	}
+	wireEffort, selection := settleAntigravityEffort(family, effort)
+	variant := family.variants[wireEffort]
+	if variant.token == "" {
+		return catalogVariant{}, "", fmt.Errorf("%s is not in the Antigravity catalog", model)
+	}
+	return variant, selection, nil
+}
+
+// family returns the family of model, the default model's for the account
+// default.
+func (c antigravityCatalog) family(model string) (catalogFamily, error) {
 	if agent.UsesAccountDefaultModel(model) {
 		if c.defaultModel == "" {
-			return catalogVariant{}, "", fmt.Errorf("the Antigravity catalog has no default model")
+			return catalogFamily{}, fmt.Errorf("the Antigravity catalog has no default model")
 		}
 		model = c.defaultModel
 	}
 	family, ok := c.families[model]
 	if !ok || len(family.variants) == 0 {
-		return catalogVariant{}, "", fmt.Errorf("%s is not in the Antigravity catalog", model)
+		return catalogFamily{}, fmt.Errorf("%s is not in the Antigravity catalog", model)
 	}
-	wireEffort, settled := settleAntigravityEffort(family, effort)
-	variant := family.variants[wireEffort]
-	if variant.token == "" {
-		return catalogVariant{}, "", fmt.Errorf("%s is not in the Antigravity catalog", model)
-	}
-	return variant, settled, nil
+	return family, nil
 }
 
+// observedEffort is the level that model runs while the effort selection is
+// empty, which the agent reports as observed and never stores. It is "" for a
+// selection that someone made, and for a model whose variant that runs has no
+// level.
+func (c antigravityCatalog) observedEffort(model, selection string) string {
+	if selection != "" {
+		return ""
+	}
+	family, err := c.family(model)
+	if err != nil || !family.hasEfforts() {
+		return ""
+	}
+	return family.unchosenEffort()
+}
+
+// settleSelection returns the model and the effort selection that the agent
+// keeps for a requested pair. A model that the catalog lacks gives way to the
+// default model with an empty selection.
 func (c antigravityCatalog) settleSelection(model, effort string) (string, string) {
 	if agent.UsesAccountDefaultModel(model) {
 		if c.defaultModel != "" {
@@ -289,13 +320,13 @@ func (c antigravityCatalog) settleSelection(model, effort string) (string, strin
 			model = agent.DefaultModelSentinel
 		}
 	}
-	if _, settled, err := c.resolveModel(model, effort); err == nil {
-		return model, settled
+	if _, selection, err := c.resolveModel(model, effort); err == nil {
+		return model, selection
 	}
 	// Nobody chose the default model, so nobody chose a level for it either.
 	if c.defaultModel != "" {
-		if _, settled, err := c.resolveModel(c.defaultModel, ""); err == nil {
-			return c.defaultModel, settled
+		if _, _, err := c.resolveModel(c.defaultModel, ""); err == nil {
+			return c.defaultModel, ""
 		}
 	}
 	return agent.DefaultModelSentinel, ""
@@ -319,17 +350,20 @@ func (c antigravityCatalog) offersEffort(model, effort string) bool {
 }
 
 // settleAntigravityEffort returns the level of the variant that a request runs,
-// and the effort that the agent then reports.
+// and the effort selection that the agent keeps. Every request names a variant,
+// so even an effort that nobody chose runs a concrete level. The selection never
+// holds a level that nobody chose: the agent reports that level as observed
+// (observedEffort), and nothing stores it.
 //
-//   - An effort that nobody chose runs unchosenEffort and reports that level, so
-//     the menu shows the level that runs.
-//   - Auto runs the model's default and reports Auto.
-//   - An offered level runs as it is. Another ranked level runs the nearest
-//     offered rank.
-//   - Every other request runs and reports unchosenEffort, so a reported Auto
-//     always means that someone chose Auto.
+//   - An effort that nobody chose runs unchosenEffort, and the selection stays
+//     empty.
+//   - Auto runs the model's default, and the selection stays Auto.
+//   - An offered level runs as it is. Another ranked level runs, and stays as,
+//     the nearest offered rank, because someone chose a level.
+//   - Every other request runs unchosenEffort with an empty selection, so a
+//     kept Auto or level always means that someone chose it.
 //
-// A family without levels runs its one variant and reports no effort.
+// A family without levels runs its one variant with an empty selection.
 func settleAntigravityEffort(family catalogFamily, requested string) (string, string) {
 	if !family.hasEfforts() {
 		return family.modelDefaultEffort, ""
@@ -337,7 +371,7 @@ func settleAntigravityEffort(family catalogFamily, requested string) (string, st
 	unchosen := family.unchosenEffort()
 	switch requested {
 	case "":
-		return unchosen, unchosen
+		return unchosen, ""
 	case agent.EffortAuto:
 		return family.modelDefaultEffort, agent.EffortAuto
 	}
@@ -346,7 +380,7 @@ func settleAntigravityEffort(family catalogFamily, requested string) (string, st
 	}
 	requestedRank, ok := providerkit.EffortRankOf(requested)
 	if !ok {
-		return unchosen, unchosen
+		return unchosen, ""
 	}
 	best := ""
 	bestDistance := math.MaxInt
@@ -362,7 +396,7 @@ func settleAntigravityEffort(family catalogFamily, requested string) (string, st
 		}
 	}
 	if best == "" {
-		return unchosen, unchosen
+		return unchosen, ""
 	}
 	return best, best
 }
@@ -409,6 +443,9 @@ func (a *Agent) refreshAccountCatalog() {
 	a.catalog, a.model, a.effort = catalog, model, effort
 	a.Mu.Unlock()
 	if changed {
+		// The map carries the selection. An empty one deletes a stored effort, as
+		// when the model that held it left the catalog, and stores no level that
+		// nobody chose.
 		a.sink.PersistSettingsRefresh(optionmap.Map{agent.OptionIDModel: model, agent.OptionIDEffort: effort})
 	}
 }

@@ -5,7 +5,7 @@ import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseNativeOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsOptionChosen, offeredSettingsOptions, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, offeredSettingsOptions, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { nativeContext } from './scenarios'
 
 const NEON_MODEL = 'gemini-4-neon'
@@ -21,9 +21,12 @@ const FLASH_MODEL = 'gemini-3.8-flash'
  * environment, which signs in with a Gemini API key, agy reports a Gemini 3.1 Pro variant as its default whatever
  * `settings.json` states, so neither model has a configured level. The provider tests cover the configured level
  * (`antigravity/catalog_test.go`).
+ *
+ * The Worker never stores a level that nobody chose: such an agent stores no effort, and the chip shows the level that
+ * runs as observed.
  */
-const MODEL_DEFAULT_EFFORT = 'medium'
 const MODEL_DEFAULT_LEVEL = 'MEDIUM'
+const MODEL_DEFAULT_CHIP = 'Medium (configured)'
 
 function expectGoogleThinkingLevel(request: MockModelRequestRecord, level: string, model?: string) {
   expect(request.protocol).toBe('google-generative-language')
@@ -71,7 +74,7 @@ antigravityTest('sends the chosen Neon reasoning variant and restores it after r
 // The user changes the model alone, so the switch carries no effort, and the Worker clears XHigh, which Flash lacks
 // (`clearEffortUnsupportedByModel`). The agent stops stating XHigh, and Flash runs the level that nobody chose. The
 // language server of this environment reports a Gemini 3.1 Pro variant as its default, so no Flash level is
-// configured, and Flash runs its own default. The menu shows that level.
+// configured, and Flash runs its own default. The agent stores no effort, and the chip shows that level.
 antigravityTest('drops a level that the new model lacks and runs the default of the new model', async ({ native }) => {
   await waitForNativeSettingsHydrated(native.page)
   await chooseNativeModel(native, NEON_MODEL)
@@ -81,16 +84,16 @@ antigravityTest('drops a level that the new model lacks and runs the default of 
   await waitForNativeOptionApplied(native, 'effort', 'xhigh')
 
   await chooseNativeModel(native, FLASH_MODEL)
-  await waitForNativeOptionApplied(native, 'effort', MODEL_DEFAULT_EFFORT)
-  await expectSettingsOptionChosen(native.page, `effort-${MODEL_DEFAULT_EFFORT}`)
+  await waitForNativeOptionApplied(native, 'effort', '')
+  await expectSettingsChip(native.page, MODEL_DEFAULT_CHIP)
 
   const request = await sendNativeAnswer(native, 'Reply after switching to a narrower model.', 'The narrower model ran at its default effort.')
   expectGoogleThinkingLevel(request, MODEL_DEFAULT_LEVEL, FLASH_MODEL)
 })
 
-// A new agent that nobody chose an effort for runs the level that nobody chose, here Neon's own default, and the menu
-// shows that level, never Auto. Auto is a choice of its own: it applies live, runs the model's default, and stays Auto
-// after a model switch and a reload.
+// A new agent that nobody chose an effort for runs the level that nobody chose, here Neon's own default. The agent
+// stores no effort, and the chip shows that level as configured, never Auto. Auto is a choice of its own: it applies
+// live, runs the model's default, and stays Auto after a model switch and a reload.
 antigravityTest('shows the level that runs for a new agent, and keeps Auto after a model switch and a reload', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
   const native = await nativeContext({
     page,
@@ -105,8 +108,8 @@ antigravityTest('shows the level that runs for a new agent, and keeps Auto after
     },
   })
   await waitForNativeSettingsHydrated(page)
-  const unchosen = await waitForNativeOptionApplied(native, 'effort', MODEL_DEFAULT_EFFORT)
-  await expectSettingsOptionChosen(page, `effort-${MODEL_DEFAULT_EFFORT}`)
+  const unchosen = await waitForNativeOptionApplied(native, 'effort', '')
+  await expectSettingsChip(page, MODEL_DEFAULT_CHIP)
   const first = await sendNativeAnswer(native, 'Reply once at the level that nobody chose.', `The unchosen level reached this turn: ${uniqueMarker('UNCHOSEN')}.`)
   expectGoogleThinkingLevel(first, MODEL_DEFAULT_LEVEL, NEON_MODEL)
 
