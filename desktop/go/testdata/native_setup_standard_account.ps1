@@ -216,15 +216,21 @@ try {
     if (!$profileRecord -or ![IO.Path]::GetFullPath($profilePath).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The standard-user profile falls outside its own home.' }
     $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
     $inheritableRule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, $inherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AuditFlags]::Success)
+    # The engine creates the LeapMux data directory for the standard account
+    # alone, so Get-Acl, which also reads the owner and the permissions, is
+    # denied to this administrator. SeSecurityPrivilege still grants the audit
+    # list, so read and write that section alone.
+    $auditSection = [Security.AccessControl.AccessControlSections]::Audit
     foreach ($directory in @($prepared.scripts | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
         if (![IO.Path]::GetFullPath($directory).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The completion directory falls outside the disposable home.' }
-        $parentAcl = Get-Acl -LiteralPath $directory -Audit
+        $directoryInfo = [IO.DirectoryInfo]::new($directory)
+        $parentAcl = [IO.FileSystemAclExtensions]::GetAccessControl($directoryInfo, $auditSection)
         $parentAcl.AddAuditRule($inheritableRule)
-        Set-Acl -LiteralPath $directory -AclObject $parentAcl
+        [IO.FileSystemAclExtensions]::SetAccessControl($directoryInfo, $parentAcl)
     }
     Invoke-StandardUser 'Apply' | Out-Null
     foreach ($path in $prepared.scripts) {
-        $scriptAcl = Get-Acl -LiteralPath $path -Audit
+        $scriptAcl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($path), $auditSection)
         $inherited = @($scriptAcl.GetAuditRules($false, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
             $_.IsInherited -and $_.IdentityReference.Value -eq $account.SID.Value -and
             ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -and
