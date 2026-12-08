@@ -70,11 +70,6 @@ func Registration() agent.Registration {
 		NormalizeModelID: normalizeClaudeCodeModel,
 		// model + permissionMode (static group) + effort (built from the model catalog).
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
-		// An effort that nobody chose stays absent, so the launch omits --effort and
-		// the CLI runs the effortLevel of its settings files. EffortAuto is the CLI's
-		// built-in automatic effort, which the startup handshake selects (see
-		// builtInAutoFlagSettings).
-		AutoEffortIsExplicit: true,
 		PermissionPresets: agent.PermissionPresets{
 			agent.PermissionPresetSmart:  {agent.OptionIDPermissionMode: contracts.ClaudeModeAuto},
 			agent.PermissionPresetBypass: {agent.OptionIDPermissionMode: contracts.ClaudeModeBypassPermissions},

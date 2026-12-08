@@ -300,14 +300,12 @@ func TestUpdateAgentSettings_RunningModelSwitchRelaunchCarriesTheKeptEffort(t *t
 	}
 }
 
-// TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWithAuto pins the
-// restart path for every provider that manages its effort. The new model offers no effort axis,
-// so the worker resets the effort to auto, and the provider needs a relaunch to drop a held
-// effort. The relaunch carries the new model and effort auto, never the old tier. The relaunched
-// provider reports no effort, so the row, the response, and the provider agree that the axis is gone.
-// A load of the row fills the absent effort with the provider's default: EffortAuto, or nothing for
-// a provider whose EffortAuto is an explicit choice (Registry.DefaultsEffortToAuto).
-func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWithAuto(t *testing.T) {
+// TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortDropsTheEffort pins the live
+// path for every provider that manages its effort, when the new model offers no effort axis. The
+// worker clears the held tier instead of storing an Auto that nobody chose, so the request carries
+// no effort, and the provider drops its held tier without a relaunch. The provider reports no
+// effort, so the row, the response, and the provider agree that the axis is gone.
+func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortDropsTheEffort(t *testing.T) {
 	t.Parallel()
 
 	for _, provider := range effortManagingProviders(t) {
@@ -318,18 +316,14 @@ func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWi
 
 			switchTo(fixtureModelPlain)
 
-			launches := starter.launched()
-			require.Len(t, launches, 1, "the provider asked for one relaunch")
-			assert.Equal(t, fixtureModelPlain, launches[0].Model())
-			assert.Equal(t, agent.EffortAuto, launches[0].Effort(), "the relaunch must not carry the old tier")
+			assert.Empty(t, starter.launched(), "the switch needs no relaunch")
+			updates := starter.process().updates
+			require.NotEmpty(t, updates)
+			assert.NotContains(t, updates[len(updates)-1], agent.OptionIDEffort, "the request states no effort")
 
 			stored := storedOptions(t, svc, provider)
 			assert.Equal(t, fixtureModelPlain, stored[agent.OptionIDModel])
-			wantStored := ""
-			if svc.Agents.Registry().DefaultsEffortToAuto(provider) {
-				wantStored = agent.EffortAuto
-			}
-			assert.Equal(t, wantStored, stored[agent.OptionIDEffort], "the row holds no concrete tier")
+			assert.Empty(t, stored[agent.OptionIDEffort], "the row holds no tier")
 			assert.Empty(t, starter.process().effort)
 
 			effort := lastSettlements(t, w)[agent.OptionIDEffort]

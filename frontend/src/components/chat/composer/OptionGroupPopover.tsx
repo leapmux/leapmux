@@ -4,7 +4,7 @@ import type { SettingsItem } from '~/components/chat/settingsGroups'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createMemo, createSignal } from 'solid-js'
-import { optionGroup, optionSideEffectText, resolvedCurrent } from '~/components/chat/settingsGroups'
+import { OPTION_ID_EFFORT, optionGroup, optionSideEffectText, resolvedCurrent, UNSET_EFFORT_LABEL } from '~/components/chat/settingsGroups'
 import { OptionGroupMenuItems } from '~/components/chat/settingsShared'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
@@ -13,7 +13,10 @@ import { shallowEqualArraysDeep } from '~/lib/shallowEqual'
 export interface OptionGroupTriggerView {
   /** The group's display label, falling back to its id. */
   label: string
-  /** The label of the currently selected option (empty when unresolved). */
+  /**
+   * The label of the currently selected option. An effort that nobody chose reads
+   * {@link UNSET_EFFORT_LABEL}; any other group with no selection reads empty.
+   */
   currentLabel: string
   /** Whether the group accepts a change (false = agent-controlled). */
   mutable: boolean
@@ -168,6 +171,17 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
   // value alone from touching any row.
   const current = createMemo(() => resolvedCurrent(props.optionGroups, props.optionValues, props.groupId))
 
+  // An effort that nobody chose selects no option, and the agent's own configuration
+  // decides its level, so the trigger says that instead of falling back to the group name.
+  const currentLabel = () => {
+    const selected = items().find(i => i.value === current())
+    if (selected)
+      return selected.label
+    return props.groupId === OPTION_ID_EFFORT && current() === '' && items().length > 0
+      ? UNSET_EFFORT_LABEL
+      : ''
+  }
+
   // A group the agent controls, or a composer that accepts no input at all,
   // both render the options read-only, and the reasons differ, so the tooltip does.
   // The composer-wide reason comes from the caller, which resolved it once for
@@ -198,7 +212,7 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
     <DropdownMenu
       trigger={triggerProps => props.trigger(triggerProps, {
         label: label(),
-        currentLabel: items().find(i => i.value === current())?.label ?? '',
+        currentLabel: currentLabel(),
         mutable: !readOnly(),
       })}
       {...(props.popoverClass === undefined

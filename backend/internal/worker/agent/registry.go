@@ -89,14 +89,6 @@ type Registration struct {
 	// Registry.ManagesEffort answers from DefaultModels alone, and a nil catalog reads
 	// as "this provider has no per-model effort".
 	ManagesEffort bool
-	// AutoEffortIsExplicit marks a provider whose EffortAuto is a choice of its own,
-	// not the stand-in for an effort that nobody chose. resolveProviderDefaults then
-	// leaves such an effort absent instead of stamping EffortAuto (see
-	// Registry.DefaultsEffortToAuto), and the provider's agent resolves an absent
-	// effort from its own configuration. Claude Code is the one: a launch without
-	// --effort runs the effortLevel of its settings files, while EffortAuto selects
-	// its built-in automatic effort, which ignores those files.
-	AutoEffortIsExplicit bool
 	// FixedPermissionModes marks a provider whose permission-mode enum LeapMux
 	// states itself, completely, so ValidateLaunchOptions may reject a value the
 	// static group omits. An ACP provider DISCOVERS its modes from the daemon, and
@@ -461,10 +453,9 @@ func (r *Registry) NormalizeModelID(provider leapmuxv1.AgentProvider, model stri
 
 // EffortEnvOverride returns the value of the provider's
 // LEAPMUX_*_DEFAULT_EFFORT environment variable, or "" if unset. This is the
-// only way LeapMux injects a concrete effort level at agent-open time; when
-// the env var is unset, DefaultsEffortToAuto decides whether the effort
-// defaults to EffortAuto or stays absent, and the agent binary picks its own
-// level either way. This avoids pinning users on newer effort names
+// only way LeapMux injects an effort at agent-open time; when the env var is
+// unset, a new agent has no effort, and the agent binary runs the level of its
+// own configuration. This avoids pinning users on newer effort names
 // (e.g. "xhigh") that an older CLI binary may not recognize.
 func (r *Registry) EffortEnvOverride(provider leapmuxv1.AgentProvider) string {
 	key := r.byProvider[provider].EnvEffortKey
@@ -480,17 +471,15 @@ func (r *Registry) EffortEnvOverride(provider leapmuxv1.AgentProvider) string {
 // Providers with dynamic catalogs set Registration.ManagesEffort instead. For example,
 // Copilot and Letta read their catalogs from the open session, while Codewhale reads
 // its catalog from the configured model provider. For these providers,
-// resolveProviderDefaults stamps an effort default into the launch options (see
-// DefaultsEffortToAuto), and
 // providerHasModelDependentGroups rebuilds the effort tiers on a model change. A model
 // switch that sends no effort keeps the stored tier when the catalog offers it for the
-// new model (resetEffortToAutoIfUnsupported).
+// new model, and clears it otherwise (clearEffortUnsupportedByModel).
 //
-// An ACP provider's reasoning axis, where it has one (OpenCode's and Kilo's reasoning
-// effort, Goose's thinking effort), is a server-driven config option that does NOT
-// depend on the model; leapmux must not stamp a default for one, or it would collide
-// with the server's own value (that config option's id is OptionIDEffort) and store an
-// inert key.
+// A provider whose server owns the effort axis is not managed here, even when the
+// server's menu depends on the model: an ACP config option (Kilo, Qwen Code, Grok
+// Build, Kiro, Goose) or OpenCode's per-model variants. The server settles the value
+// on a model switch, so leapmux must not clear it, and must not store a value that
+// the server never reported (that option's id is OptionIDEffort).
 func (r *Registry) ManagesEffort(provider leapmuxv1.AgentProvider) bool {
 	reg, ok := r.byProvider[provider]
 	if !ok {
@@ -505,15 +494,6 @@ func (r *Registry) ManagesEffort(provider leapmuxv1.AgentProvider) bool {
 		}
 	}
 	return false
-}
-
-// DefaultsEffortToAuto reports whether an agent of the provider that has no effort,
-// and no operator default (EffortEnvOverride), takes EffortAuto. It does for a
-// provider that manages a model-dependent effort (ManagesEffort), except where
-// EffortAuto is an explicit choice (Registration.AutoEffortIsExplicit): that
-// provider's agent resolves an absent effort from its own configuration instead.
-func (r *Registry) DefaultsEffortToAuto(provider leapmuxv1.AgentProvider) bool {
-	return r.ManagesEffort(provider) && !r.byProvider[provider].AutoEffortIsExplicit
 }
 
 // StaticOptionGroups returns the provider's static option-group templates, or nil

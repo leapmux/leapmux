@@ -3,7 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -641,42 +643,47 @@ func TestPersistConfirmedAgentSettingsAppliesConfirmedModelDespiteOtherAxisChang
 // TestPersistConfirmedAgentSettings_AppliesConfirmedModelWhenColumnLacksDefaultAxis guards the
 // CAS-guard regression: the options CAS expectation must be the row's OWN serialized form, not a
 // recomputed resolveProviderDefaults(testRegistry, latest). When a mid-startup refresh CLEARS a default-valued
-// axis (here effort is absent from the column), resolveProviderDefaults re-fills it (effort=auto),
+// axis (here a seeded Codex axis is absent from the column), resolveProviderDefaults re-fills it,
 // so a recomputed expectation would never match the column -- the options CASE would silently take
 // ELSE and the entire confirmed blob (including the sentinel->concrete model resolution) would be
 // discarded. Guarding on the column's canonical form makes the model resolution land.
 //
-// The agent is a Codex agent because Codex re-fills an absent effort with EffortAuto. Claude Code
-// keeps an absent effort absent (Registration.AutoEffortIsExplicit), so its column without an
-// effort is a fixed point and cannot reproduce the divergence.
+// The agent is a Codex agent because its registration seeds provider option defaults
+// (ProviderOptionDefaults), so its column without such an axis is not a fixed point.
 func TestPersistConfirmedAgentSettings_AppliesConfirmedModelWhenColumnLacksDefaultAxis(t *testing.T) {
-	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
+	t.Parallel()
 
 	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
+	codex := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	seeded := testRegistry.ProviderOptionDefaults(codex)
+	seededAxes := slices.Sorted(maps.Keys(seeded))
+	require.NotEmpty(t, seededAxes, "precondition: Codex seeds provider option defaults")
+	clearedAxis := seededAxes[0]
+
 	agentID := "agent-cleared-default-axis"
-	// The stored column is MISSING the effort axis (a refresh cleared it). It is NOT a fixed point
-	// of resolveProviderDefaults, which would re-fill effort=auto for a Codex agent.
+	// The stored column is MISSING a seeded axis (a refresh cleared it). It is NOT a fixed point
+	// of resolveProviderDefaults, which re-fills the axis for a Codex agent.
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: agentID, WorkingDir: t.TempDir(),
 		Title: "cleared default axis",
 		Options: marshalOptions(map[string]string{
 			agent.OptionIDModel: agent.DefaultModelSentinel,
 		}),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		AgentProvider: codex,
 	}))
 
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
-	require.NotContains(t, parseOptions(row.Options), agent.OptionIDEffort,
-		"precondition: the stored column lacks the effort axis")
-	// latest is the column re-loaded with provider defaults (so effort=auto reappears here), exactly
-	// as the startup handoff builds it -- but the column itself still lacks effort.
+	require.NotContains(t, parseOptions(row.Options), clearedAxis,
+		"precondition: the stored column lacks the seeded axis")
+	// latest is the column re-loaded with provider defaults (so the seeded axis reappears here),
+	// exactly as the startup handoff builds it -- but the column itself still lacks it.
 	latest := applyDBSettingsToAgentOptions(testRegistry, agent.Options{AgentID: agentID}, &row)
-	require.Equal(t, agent.EffortAuto, latest.Options[agent.OptionIDEffort],
-		"precondition: resolveProviderDefaults re-fills effort on load, so it diverges from the column")
+	require.Equal(t, seeded[clearedAxis], latest.Options[clearedAxis],
+		"precondition: resolveProviderDefaults re-fills the axis on load, so it diverges from the column")
 
 	// The provider confirms the sentinel resolved to a concrete model.
 	activeRow, err := svc.persistConfirmedAgentSettingsPreservingStartedSettings(

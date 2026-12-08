@@ -162,7 +162,7 @@ func TestModelEffortKnown(t *testing.T) {
 
 	// The account-default sentinel is SELECTABLE and carries no efforts, so the
 	// selectable-option loop would report it known and every tier unsupported --
-	// which makes resetEffortToAutoIfUnsupported clamp a user's effort to auto.
+	// which makes clearEffortUnsupportedByModel clear a user's effort.
 	// "Unresolved" is not "offers nothing": haiku above is genuinely effort-less
 	// and must stay known, while the sentinel must not.
 	sentinelModels := []*agent.ModelInfo{

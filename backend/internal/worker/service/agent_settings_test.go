@@ -392,7 +392,7 @@ func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
 
 // TestUpdateAgentSettings_ModelSwitchEffortBySupport is the regression guard for [A10]:
 // on a model switch for a catalog-effort provider, an effort the NEW model doesn't offer is
-// reset to auto, while an effort the new model DOES offer is kept. A CLI `agent set --model
+// cleared, while an effort the new model DOES offer is kept. A CLI `agent set --model
 // sonnet --effort xhigh` (xhigh exists on opus, not sonnet) would otherwise persist xhigh
 // against sonnet and surface it until a relaunch clamps it.
 // retiredEffort stands for an effort tier the catalog does not offer -- the
@@ -411,7 +411,7 @@ func TestUpdateAgentSettings_ModelSwitchEffortBySupport(t *testing.T) {
 		sentEffort string
 		wantEffort string
 	}{
-		{"unsupported effort resets to auto", retiredEffort, agent.EffortAuto},
+		{"unsupported effort is cleared", retiredEffort, ""},
 		{"supported effort survives", "high", "high"},
 	}
 	for _, tc := range cases {
@@ -438,8 +438,8 @@ func TestUpdateAgentSettings_ModelSwitchEffortBySupport(t *testing.T) {
 
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-			assert.Equal(t, tc.wantEffort, opts[agent.OptionIDEffort],
+			// The raw row: an operator default in the environment would fill a cleared effort on load.
+			assert.Equal(t, tc.wantEffort, parseOptions(dbAgent.Options)[agent.OptionIDEffort],
 				"effort persisted after the model switch")
 		})
 	}
@@ -458,7 +458,7 @@ func TestUpdateAgentSettings_ModelSwitchKeepsSupportedInheritedEffort(t *testing
 		wantEffort string
 	}{
 		{"the new model offers the tier", "sonnet", "xhigh"},
-		{"the new model has no effort axis", "haiku", agent.EffortAuto},
+		{"the new model has no effort axis", "haiku", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -484,7 +484,7 @@ func TestUpdateAgentSettings_ModelSwitchKeepsSupportedInheritedEffort(t *testing
 
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+			opts := parseOptions(dbAgent.Options)
 			assert.Equal(t, tc.newModel, opts[agent.OptionIDModel])
 			assert.Equal(t, tc.wantEffort, opts[agent.OptionIDEffort], "effort persisted after the model switch")
 		})
@@ -541,10 +541,10 @@ func TestUpdateAgentSettings_StoppedAgentModelSwitchKeepsTheEffortTheLiveCatalog
 
 // TestUpdateAgentSettings_UnknownModelKeepsExplicitEffort guards that a CLI `agent set --model <new>
 // --effort xhigh` against a STOPPED agent, where <new> is absent from the provider's static catalog
-// seed (a model only the running session's live catalog would list), does NOT silently reset the
-// effort to auto. The effort can't be judged against an incomplete seed, so it is left for the
+// seed (a model only the running session's live catalog would list), does NOT silently clear the
+// effort. The effort can't be judged against an incomplete seed, so it is left for the
 // running session to validate -- mirroring ValidateLaunchOptions's deliberate non-validation of
-// model/effort against the seed. (A model the seed DOES list still resets an unsupported tier; see
+// model/effort against the seed. (A model the seed DOES list still clears an unsupported tier; see
 // TestUpdateAgentSettings_ModelSwitchEffortBySupport.)
 func TestUpdateAgentSettings_UnknownModelKeepsExplicitEffort(t *testing.T) {
 	t.Parallel()
@@ -574,13 +574,13 @@ func TestUpdateAgentSettings_UnknownModelKeepsExplicitEffort(t *testing.T) {
 	require.NoError(t, err)
 	got := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	assert.Equal(t, "xhigh", got[agent.OptionIDEffort],
-		"an explicit effort for a model absent from the static seed must survive, not reset to auto")
+		"an explicit effort for a model absent from the static seed must survive, not be cleared")
 	assert.Equal(t, "claude-opus-99-unreleased", got[agent.OptionIDModel], "the requested model is persisted")
 }
 
 // TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch is the regression guard for the
 // no-model-switch effort validation: an explicitly-sent effort the CURRENT model doesn't offer
-// (e.g. xhigh against sonnet) must reset to auto rather than persist an unsupported tier and
+// (e.g. xhigh against sonnet) must be cleared rather than persist an unsupported tier and
 // surface a misleading effort until a relaunch clamps it. A supported effort sent without a
 // model switch must survive untouched. Previously effort was only validated on a model switch.
 func TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch(t *testing.T) {
@@ -591,7 +591,7 @@ func TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch(t *testing.T) {
 		sentEffort string
 		wantEffort string
 	}{
-		{"unsupported effort resets to auto", retiredEffort, agent.EffortAuto},
+		{"unsupported effort is cleared", retiredEffort, ""},
 		{"supported effort survives", "high", "high"},
 	}
 	for _, tc := range cases {
@@ -616,20 +616,19 @@ func TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch(t *testing.T) {
 			require.Empty(t, w.errors)
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantEffort,
-				loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)[agent.OptionIDEffort],
+			assert.Equal(t, tc.wantEffort, parseOptions(dbAgent.Options)[agent.OptionIDEffort],
 				"effort validated against the current model even without a model switch")
 		})
 	}
 }
 
-// TestUpdateAgentSettings_InheritedUnsupportedEffortResets is the regression guard for the
+// TestUpdateAgentSettings_InheritedUnsupportedEffortIsCleared is the regression guard for the
 // merged-effort validation: an edit that touches NEITHER model nor effort (e.g. only permission
-// mode) must still reset a STORED effort the unchanged model no longer offers, because the
+// mode) must still clear a STORED effort the unchanged model no longer offers, because the
 // validation now keys on the merged (inherited) effort rather than only the explicitly-sent one.
 // Without this a stale unsupported tier would survive on the row and surface a misleading effort
 // until a relaunch clamped it.
-func TestUpdateAgentSettings_InheritedUnsupportedEffortResets(t *testing.T) {
+func TestUpdateAgentSettings_InheritedUnsupportedEffortIsCleared(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -659,9 +658,9 @@ func TestUpdateAgentSettings_InheritedUnsupportedEffortResets(t *testing.T) {
 	require.Empty(t, w.errors)
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
-	got := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	assert.Equal(t, agent.EffortAuto, got[agent.OptionIDEffort],
-		"an inherited effort the unchanged model no longer offers resets to auto")
+	got := parseOptions(dbAgent.Options)
+	assert.NotContains(t, got, agent.OptionIDEffort,
+		"an inherited effort the unchanged model no longer offers is cleared")
 	assert.Equal(t, contracts.ClaudeModePlan, got[agent.OptionIDPermissionMode],
 		"the actual edit (permission mode) still applies")
 	assert.Equal(t, "sonnet", got[agent.OptionIDModel], "the model is unchanged")

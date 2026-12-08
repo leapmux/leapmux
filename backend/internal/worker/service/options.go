@@ -37,8 +37,9 @@ func marshalOptions(options OptionMap) string { return options.Marshal() }
 func mergeOptions(current, incoming OptionMap) OptionMap { return current.Merge(incoming) }
 
 // resolveProviderDefaults returns a clone of options with missing well-known and provider-
-// specific values filled: the model and effort defaults, plus the provider's seed defaults
-// (e.g. Codex's permission profile, collaboration mode and service tier). options is left untouched.
+// specific values filled: the model default, the operator's effort default, plus the
+// provider's seed defaults (e.g. Codex's permission profile, collaboration mode and service
+// tier). options is left untouched.
 // It lives here, not on optionmap.Map, because filling defaults needs the worker/agent
 // provider registry, which the leaf option-map package deliberately does not depend on.
 func resolveProviderDefaults(registry *agent.Registry, options OptionMap, provider leapmuxv1.AgentProvider) OptionMap {
@@ -47,20 +48,16 @@ func resolveProviderDefaults(registry *agent.Registry, options OptionMap, provid
 		out[agent.OptionIDModel] = registry.DefaultModel(provider)
 	}
 	// An explicit operator effort override (LEAPMUX_*_DEFAULT_EFFORT) is honored for
-	// any provider that registers one: a catalog-effort provider (Claude/Codex/Pi and
-	// native Copilot -- see Registry.ManagesEffort) pins it as the launch effort, while
-	// an ACP provider (Kilo/OpenCode) has it re-pushed to the server's "effort" config
-	// option by applyStartupOptions.
-	// Only the blanket EffortAuto fallback is limited to catalog-effort providers -- an
-	// unset override must NOT stamp a default that would shadow a server-driven axis
-	// or leave an inert "effort" key on a provider with no effort axis at all. A
-	// provider whose EffortAuto is an explicit choice (Claude Code) also keeps an
-	// absent effort absent, so a stored EffortAuto always means that someone chose it.
+	// any provider that registers one: a provider that manages its effort (Claude Code,
+	// Codex, Pi, native Copilot -- see Registry.ManagesEffort) launches with it, an ACP
+	// provider (Kilo) has it written to the server's "effort" config option by
+	// applyStartupOptions, and OpenCode states it when it opens or resumes the session.
+	// Without an override the effort stays absent for every provider: the agent runs
+	// the level of its own configuration, and a stored EffortAuto always means that
+	// someone chose Auto.
 	if out[agent.OptionIDEffort] == "" {
 		if env := registry.EffortEnvOverride(provider); env != "" {
 			out[agent.OptionIDEffort] = env
-		} else if registry.DefaultsEffortToAuto(provider) {
-			out[agent.OptionIDEffort] = agent.EffortAuto
 		}
 	}
 	// Provider-specific seed defaults, declared in the provider's registry entry so this layer

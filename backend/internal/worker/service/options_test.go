@@ -49,8 +49,8 @@ func TestOptionMap_Marshal(t *testing.T) {
 		"empties are dropped and keys are sorted")
 }
 
-// TestResolveProviderDefaults fills the model/effort defaults without mutating the input,
-// and leaves an explicit value untouched.
+// TestResolveProviderDefaults fills the model default without mutating the input, leaves
+// the effort that nobody chose absent, and leaves an explicit value untouched.
 func TestResolveProviderDefaults(t *testing.T) {
 	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
 
@@ -58,7 +58,7 @@ func TestResolveProviderDefaults(t *testing.T) {
 	src := OptionMap{}
 	got := resolveProviderDefaults(testRegistry, src, codex)
 	assert.NotEmpty(t, got[agent.OptionIDModel], "a missing model is filled with the provider default")
-	assert.Equal(t, agent.EffortAuto, got[agent.OptionIDEffort], "a catalog-effort provider gets EffortAuto")
+	assert.Empty(t, got[agent.OptionIDEffort], "an effort that nobody chose stays absent, also for a catalog-effort provider")
 	assert.Empty(t, src, "resolveProviderDefaults must not mutate the input")
 
 	claude := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
@@ -68,11 +68,12 @@ func TestResolveProviderDefaults(t *testing.T) {
 
 func TestResolveProviderDefaults_CodexUsesAccountDefaultSentinel(t *testing.T) {
 	t.Setenv("LEAPMUX_CODEX_DEFAULT_MODEL", "")
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
 
 	codex := resolveProviderDefaults(testRegistry, OptionMap{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
 
 	assert.Equal(t, agent.DefaultModelSentinel, codex[agent.OptionIDModel])
-	assert.Equal(t, agent.EffortAuto, codex[agent.OptionIDEffort])
+	assert.Empty(t, codex[agent.OptionIDEffort])
 }
 
 func TestResolveNewAgentDefaultsAppliesOnlyToFreshSessions(t *testing.T) {
@@ -282,14 +283,14 @@ func TestParseOptionGroups_AllOrNothing(t *testing.T) {
 	assert.Nil(t, parseOptionGroups("{not json"))
 }
 
-// TestResetEffortToAutoIfUnsupported_KeepsEffortOnTheAccountDefault is the guard
+// TestClearEffortUnsupportedByModel_KeepsEffortOnTheAccountDefault is the guard
 // for silent data loss on a stopped agent. The account-default sentinel is a
 // SELECTABLE model whose catalog entry carries no efforts, so a catalog lookup
 // reports every tier unsupported. Clamping on that answer discards a user's
 // effort on ANY edit -- including an edit that never touched the effort axis --
-// and resolveProviderDefaults only refills an EMPTY effort, so the choice is gone
-// for good. An unresolved model must be left for the running session to validate.
-func TestResetEffortToAutoIfUnsupported_KeepsEffortOnTheAccountDefault(t *testing.T) {
+// and nothing refills it, so the choice is gone for good. An unresolved model must
+// be left for the running session to validate.
+func TestClearEffortUnsupportedByModel_KeepsEffortOnTheAccountDefault(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
@@ -311,34 +312,34 @@ func TestResetEffortToAutoIfUnsupported_KeepsEffortOnTheAccountDefault(t *testin
 			// An edit on an unrelated axis: the effort is merely inherited from the
 			// stored row, and explicitEffort is empty because the client sent none.
 			inherited := OptionMap{agent.OptionIDModel: agent.DefaultModelSentinel, agent.OptionIDEffort: "high"}
-			resetEffortToAutoIfUnsupported(testRegistry, test.provider, inherited, catalog, agent.DefaultModelSentinel, agent.DefaultModelSentinel, "")
+			clearEffortUnsupportedByModel(testRegistry, test.provider, inherited, catalog, agent.DefaultModelSentinel, agent.DefaultModelSentinel, "")
 			assert.Equal(t, "high", inherited[agent.OptionIDEffort],
 				"an edit on another axis must not discard the stored effort")
 
 			// An explicit effort on a stopped agent still sitting on the sentinel.
 			explicit := OptionMap{agent.OptionIDModel: agent.DefaultModelSentinel, agent.OptionIDEffort: "high"}
-			resetEffortToAutoIfUnsupported(testRegistry, test.provider, explicit, catalog, agent.DefaultModelSentinel, agent.DefaultModelSentinel, "high")
+			clearEffortUnsupportedByModel(testRegistry, test.provider, explicit, catalog, agent.DefaultModelSentinel, agent.DefaultModelSentinel, "high")
 			assert.Equal(t, "high", explicit[agent.OptionIDEffort],
 				"an explicitly chosen effort must stick until the model resolves")
 
-			// Switching TO the sentinel with no effort sent still resets, so the
-			// account's own default model picks its own tier. That clause is
-			// untouched by the unresolved-model guard.
+			// Switching TO the sentinel with no effort sent still clears the tier, so the
+			// agent's own configuration decides for the account's default model. That
+			// clause is untouched by the unresolved-model guard.
 			switched := OptionMap{agent.OptionIDModel: agent.DefaultModelSentinel, agent.OptionIDEffort: "high"}
-			resetEffortToAutoIfUnsupported(testRegistry, test.provider, switched, catalog, "some-other-model", agent.DefaultModelSentinel, "")
-			assert.Equal(t, agent.EffortAuto, switched[agent.OptionIDEffort],
+			clearEffortUnsupportedByModel(testRegistry, test.provider, switched, catalog, "some-other-model", agent.DefaultModelSentinel, "")
+			assert.NotContains(t, switched, agent.OptionIDEffort,
 				"a model switch with no explicit effort still hands the tier back to the agent")
 		})
 	}
 }
 
-// TestResetEffortToAutoIfUnsupported_ModelSwitchWithoutEffort pins what a model switch that
+// TestClearEffortUnsupportedByModel_ModelSwitchWithoutEffort pins what a model switch that
 // sends no effort does with the effort that the stored row holds. The client sends only the axis
 // that the user changed, so the switch carries the model alone. The tier stays when the catalog
-// describes the new model and offers the tier. It resets to auto when the catalog describes the
-// new model and omits the tier, and when the catalog does not describe the new model at all,
-// because nothing can then show that the new model accepts the tier.
-func TestResetEffortToAutoIfUnsupported_ModelSwitchWithoutEffort(t *testing.T) {
+// describes the new model and offers the tier. It is cleared when the catalog describes the new
+// model and omits the tier, and when the catalog does not describe the new model at all, because
+// nothing can then show that the new model accepts the tier. Auto is never stored for the user.
+func TestClearEffortUnsupportedByModel_ModelSwitchWithoutEffort(t *testing.T) {
 	t.Parallel()
 
 	manager := agent.NewManager(testRegistry, nil)
@@ -353,10 +354,12 @@ func TestResetEffortToAutoIfUnsupported_ModelSwitchWithoutEffort(t *testing.T) {
 		{name: "the new model offers the tier", oldModel: "opus[1m]", newModel: "sonnet", inherited: "xhigh", want: "xhigh"},
 		{name: "the new model offers the weakest tier", oldModel: "opus[1m]", newModel: "sonnet", inherited: "low", want: "low"},
 		{name: "the inherited effort is auto", oldModel: "opus[1m]", newModel: "sonnet", inherited: agent.EffortAuto, want: agent.EffortAuto},
-		{name: "the new model has no effort axis", oldModel: "opus[1m]", newModel: "haiku", inherited: "xhigh", want: agent.EffortAuto},
-		{name: "the catalog does not describe the new model", oldModel: "opus[1m]", newModel: "unlisted-model", inherited: "xhigh", want: agent.EffortAuto},
-		{name: "the new model is the account default", oldModel: "opus[1m]", newModel: agent.DefaultModelSentinel, inherited: "xhigh", want: agent.EffortAuto},
-		{name: "the stored row holds no effort", oldModel: "opus[1m]", newModel: "sonnet", inherited: "", want: agent.EffortAuto},
+		{name: "the new model has no effort axis", oldModel: "opus[1m]", newModel: "haiku", inherited: "xhigh", want: ""},
+		{name: "the catalog does not describe the new model", oldModel: "opus[1m]", newModel: "unlisted-model", inherited: "xhigh", want: ""},
+		{name: "the new model is the account default", oldModel: "opus[1m]", newModel: agent.DefaultModelSentinel, inherited: "xhigh", want: ""},
+		// An effort that nobody chose stays absent: storing Auto here would turn it into a choice.
+		{name: "the stored row holds no effort", oldModel: "opus[1m]", newModel: "sonnet", inherited: "", want: ""},
+		{name: "the stored row holds no effort and the new model has none", oldModel: "opus[1m]", newModel: "haiku", inherited: "", want: ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -369,7 +372,7 @@ func TestResetEffortToAutoIfUnsupported_ModelSwitchWithoutEffort(t *testing.T) {
 				options[agent.OptionIDEffort] = test.inherited
 			}
 
-			resetEffortToAutoIfUnsupported(testRegistry, provider, options, catalog, test.oldModel, test.newModel, "")
+			clearEffortUnsupportedByModel(testRegistry, provider, options, catalog, test.oldModel, test.newModel, "")
 
 			assert.Equal(t, test.want, options[agent.OptionIDEffort])
 		})

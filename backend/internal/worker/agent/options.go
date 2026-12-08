@@ -102,8 +102,8 @@ func (r *Registry) ModelEffortKnown(groups []*leapmuxv1.AvailableOptionGroup, pr
 	// The account default is a placeholder, not a concrete model. Its catalog entry
 	// carries no efforts on purpose, so an empty effort sub-group here means "not yet
 	// resolved" and never "this model offers no tier". Report it as unknown, so the
-	// running session validates the effort and resetEffortToAutoIfUnsupported keeps
-	// the user's choice instead of clamping it against an empty list. The Claude
+	// running session validates the effort and clearEffortUnsupportedByModel keeps
+	// the user's choice instead of clearing it against an empty list. The Claude
 	// provider's definedEfforts already answers the same way for the same input.
 	if UsesAccountDefaultModel(model) {
 		return false

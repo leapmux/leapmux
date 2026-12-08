@@ -84,7 +84,7 @@ func effortRuleModelsOf(catalog []*leapmuxv1.AvailableOptionGroup) effortRuleMod
 	return found
 }
 
-// TestResetEffortToAutoIfUnsupported_EveryProviderThatManagesEffort pins the model-switch rule for
+// TestClearEffortUnsupportedByModel_EveryProviderThatManagesEffort pins the model-switch rule for
 // every provider that Registry.ManagesEffort reports, so that a provider added later joins it
 // without an edit. The client sends the model alone, so the effort is inherited from the stored row.
 //
@@ -94,9 +94,9 @@ func effortRuleModelsOf(catalog []*leapmuxv1.AvailableOptionGroup) effortRuleMod
 //   - The static catalog of the registry, for each provider whose seed lists two models that
 //     share a tier. This is the catalog that a stopped agent with no persisted catalog sees.
 //
-// A rule that resets the effort on every switch fails the first case for every provider. A provider
+// A rule that clears the effort on every switch fails the first case for every provider. A provider
 // whose model ids the rule cannot compare fails the same case.
-func TestResetEffortToAutoIfUnsupported_EveryProviderThatManagesEffort(t *testing.T) {
+func TestClearEffortUnsupportedByModel_EveryProviderThatManagesEffort(t *testing.T) {
 	t.Parallel()
 
 	manager := agent.NewManager(testRegistry, nil)
@@ -115,8 +115,11 @@ func TestResetEffortToAutoIfUnsupported_EveryProviderThatManagesEffort(t *testin
 
 				require.NotEmpty(t, models.shared, "the catalog needs two models that share a tier")
 				run := func(oldModel, newModel, inherited, explicit string) string {
-					options := OptionMap{agent.OptionIDModel: newModel, agent.OptionIDEffort: inherited}
-					resetEffortToAutoIfUnsupported(testRegistry, provider, options, models.catalog, oldModel, newModel, explicit)
+					options := OptionMap{agent.OptionIDModel: newModel}
+					if inherited != "" {
+						options[agent.OptionIDEffort] = inherited
+					}
+					clearEffortUnsupportedByModel(testRegistry, provider, options, models.catalog, oldModel, newModel, explicit)
 					return options[agent.OptionIDEffort]
 				}
 
@@ -124,15 +127,19 @@ func TestResetEffortToAutoIfUnsupported_EveryProviderThatManagesEffort(t *testin
 					"a switch keeps an inherited tier that the new model offers")
 				assert.Equal(t, models.shared, run(models.from, models.to, models.shared, models.shared),
 					"a switch keeps an explicit tier that the new model offers")
-				assert.Equal(t, agent.EffortAuto, run(models.from, "no-such-model-in-any-catalog", models.shared, ""),
-					"a switch to a model that the catalog omits resets the tier")
+				assert.Empty(t, run(models.from, "no-such-model-in-any-catalog", models.shared, ""),
+					"a switch to a model that the catalog omits clears the tier")
+				assert.Empty(t, run(models.from, models.to, "", ""),
+					"a switch keeps an effort that nobody chose absent")
 				if models.narrowTier != "" {
-					assert.Equal(t, agent.EffortAuto, run(models.narrowFrom, models.narrowTo, models.narrowTier, ""),
-						"a switch resets an inherited tier that the new model lacks")
+					assert.Empty(t, run(models.narrowFrom, models.narrowTo, models.narrowTier, ""),
+						"a switch clears an inherited tier that the new model lacks")
 				}
 				if models.plain != "" {
-					assert.Equal(t, agent.EffortAuto, run(models.from, models.plain, models.shared, ""),
-						"a switch to a model with no effort axis resets the tier")
+					assert.Empty(t, run(models.from, models.plain, models.shared, ""),
+						"a switch to a model with no effort axis clears the tier")
+					assert.Empty(t, run(models.from, models.plain, "", ""),
+						"a switch to a model with no effort axis keeps an absent effort absent")
 				}
 			})
 		}

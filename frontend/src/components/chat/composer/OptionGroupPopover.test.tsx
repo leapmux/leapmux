@@ -120,6 +120,35 @@ describe('OptionGroupPopover', () => {
     expect(screen.getByRole('menuitemradio', { name: /Opus/, hidden: true })).toHaveAttribute('aria-checked', 'true')
   })
 
+  it('labels an effort that nobody chose as configured, and selects no option', () => {
+    // The agent's own configuration decides an absent effort. Neither Auto nor the
+    // group's default may look selected, or the user could not choose Auto.
+    const effort = group({
+      id: 'effort',
+      label: 'Effort',
+      defaultValue: 'high',
+      options: [
+        { id: 'auto', name: 'Auto' },
+        { id: 'high', name: 'High' },
+      ],
+    })
+    render(() => (
+      <OptionGroupPopover
+        groupId="effort"
+        optionGroups={[effort]}
+        optionValues={{}}
+        trigger={(triggerProps, view) => (
+          <button data-testid="trigger" {...triggerProps}>{view.currentLabel}</button>
+        )}
+      />
+    ))
+    const trigger = screen.getByTestId('trigger')
+    expect(trigger).toHaveTextContent('Configured')
+    fireEvent.click(trigger)
+    for (const name of [/Auto/, /High/])
+      expect(screen.getByRole('menuitemradio', { name, hidden: true })).toHaveAttribute('aria-checked', 'false')
+  })
+
   it('dispatches the selected value keyed by group id', async () => {
     const { onChange } = renderPopover()
     await fireEvent.click(screen.getByTestId('model-sonnet'))
