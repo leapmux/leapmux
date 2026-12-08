@@ -129,6 +129,7 @@ export function ArtifactDocument(props: {
                 visible={props.visible}
                 view={view()}
                 dataOnly={props.dataOnly === true}
+                inline={props.inline}
                 readiness={props.readiness}
               />
             )}
@@ -138,7 +139,7 @@ export function ArtifactDocument(props: {
           </Match>
           <Match when={document.kind === 'table' && document.value}>
             {table => (
-              <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} />
+              <ArtifactDelimitedTable table={table()} workerId={props.workerId} revisionId={revisionId()} inline={props.inline} />
             )}
           </Match>
           <Match when={document.kind === 'markdown'
@@ -175,6 +176,7 @@ export function ArtifactDocument(props: {
               name={props.body.revision.title}
               zoom={view().state.rasterZoom}
               onZoomChange={mode => view().setState('rasterZoom', mode)}
+              inline={props.inline}
               class={props.inline
                 ? artifactPanZoomInline
                 : artifactPanZoomTab}

@@ -26,6 +26,7 @@ export function ArtifactReportBody(props: {
   visible: boolean
   view: State
   dataOnly?: boolean
+  inline?: boolean | undefined
   readiness?: RenderReadiness | undefined
 }): JSX.Element {
   const reducedMotion = usePrefersReducedMotion()
@@ -64,6 +65,7 @@ export function ArtifactReportBody(props: {
       onSelect={rowId => selectRow(table.id, rowId)}
       sort={props.view.state.sorts[artifactViewKey(table.id)]}
       onSort={next => props.view.setState('sorts', artifactViewKey(table.id), next)}
+      inline={props.inline}
     />
   )
 

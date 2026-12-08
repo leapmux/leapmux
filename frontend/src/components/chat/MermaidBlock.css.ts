@@ -12,10 +12,10 @@ export const headerLabel = style({
 export const stage = style({
   display: 'flex',
   justifyContent: 'center',
-  alignItems: 'flex-start',
+  alignItems: 'center',
   padding: 'var(--space-3)',
   maxHeight: `${MAX_RICH_BLOCK_HEIGHT_PX}px`,
-  overflow: 'auto',
+  overflow: 'hidden',
   backgroundColor: 'var(--pele-bg)',
   boxSizing: 'border-box',
 })
@@ -23,6 +23,7 @@ export const stage = style({
 globalStyle(`${stage} svg`, {
   display: 'block',
   maxWidth: '100%',
+  maxHeight: `calc(${MAX_RICH_BLOCK_HEIGHT_PX}px - 2 * var(--space-3))`,
   height: 'auto',
 })
 

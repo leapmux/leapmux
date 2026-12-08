@@ -201,6 +201,7 @@ export function ArtifactOccurrence(props: {
         workerId={props.context?.workerId ?? ''}
         visible={!props.measure && props.context?.visible() === true}
         displayHeld={props.displayHeld}
+        inline
         nonInteractive={props.measure === true}
         hideCopy={hasActions() && localTable() !== undefined}
         fallback={props.children}

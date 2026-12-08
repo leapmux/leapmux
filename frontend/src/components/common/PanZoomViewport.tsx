@@ -23,6 +23,8 @@ export interface PanZoomViewportProps {
   zoom?: ZoomMode | undefined
   onZoomChange?: ((mode: ZoomMode) => void) | undefined
   allowTextSelection?: boolean | undefined
+  /** Embedded inside a scrollable container (e.g. chat transcript): lets plain wheel and unzoomed vertical touch scroll pass through. */
+  inline?: boolean | undefined
   extraActions?: JSX.Element | undefined
   class?: string | undefined
   children: JSX.Element
@@ -67,6 +69,7 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
       excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_VIEWPORT_PADDING,
       allowTextSelection: props.allowTextSelection,
+      inline: props.inline,
       initialZoom: activeZoom(),
       getControlledZoom: () => untrack(activeZoom),
       contentSize: props.contentSize,
@@ -90,6 +93,10 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
 
   createEffect(() => {
     controller?.setAllowTextSelection(Boolean(props.allowTextSelection))
+  })
+
+  createEffect(() => {
+    controller?.setInline(Boolean(props.inline))
   })
 
   return (

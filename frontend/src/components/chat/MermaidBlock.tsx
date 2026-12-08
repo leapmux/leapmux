@@ -30,6 +30,7 @@ import { SkeletonLines } from './widgets/ChatRowSkeleton'
 type MermaidViewMode = 'diagram' | 'source'
 
 const DIAGRAM_PENDING_SKELETON_HEIGHT_PX = 160
+const INLINE_STAGE_PADDING_FALLBACK_PX = 24
 
 function findDiagramLinkTarget(
   start: EventTarget | null,
@@ -110,6 +111,8 @@ interface DiagramStageProps {
   interactive: boolean
   disableLinkTooltips: boolean
   naturalSize?: { w: number, h: number } | undefined
+  /** Intrinsic dimensions of an inline stage SVG so tall diagrams scale to fit without creating an inner scrollbar. */
+  inlineFitSize?: { w: number, h: number } | undefined
   onSvgMount?: ((el: SVGSVGElement | undefined) => void) | undefined
 }
 
@@ -155,6 +158,7 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
     const el = stageEl()
     void svg()
     const size = props.naturalSize
+    const fitSize = props.inlineFitSize
     const interactive = props.interactive
     const localActive = localLinksActive()
     if (!el)
@@ -167,6 +171,19 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
         svgEl.style.width = `${size.w}px`
         svgEl.style.height = `${size.h}px`
         svgEl.style.maxWidth = 'none'
+      }
+      else if (fitSize && fitSize.w > 0 && fitSize.h > 0) {
+        const cs = getComputedStyle(el)
+        const padY = Number.parseFloat(cs.paddingTop) + Number.parseFloat(cs.paddingBottom)
+        const verticalPad = Number.isFinite(padY) && padY > 0
+          ? padY
+          : INLINE_STAGE_PADDING_FALLBACK_PX
+        const maxH = Math.max(1, cardStyles.MAX_RICH_BLOCK_HEIGHT_PX - verticalPad)
+        if (fitSize.h > maxH) {
+          svgEl.style.width = `${fitSize.w * (maxH / fitSize.h)}px`
+          svgEl.style.height = 'auto'
+          svgEl.style.maxWidth = '100%'
+        }
       }
     }
     props.onSvgMount?.(svgEl ?? undefined)
@@ -491,6 +508,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
                 class={styles.stage}
                 interactive={!isPremeasure() && !isNonInteractive()}
                 disableLinkTooltips={props.disableLinkTooltips === true}
+                inlineFitSize={{ w: ok().width, h: ok().height }}
                 onSvgMount={(el) => { inlineSvgEl = el }}
               />
             )}

@@ -181,6 +181,7 @@ export function ArtifactRaster(props: {
             contentSize={contentSize()}
             zoom={zoom()}
             onZoomChange={setZoom}
+            inline={props.inline}
             extraActions={extraActions()}
             class={props.inline
               ? artifactPanZoomInline

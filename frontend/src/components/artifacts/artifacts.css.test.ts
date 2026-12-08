@@ -61,6 +61,11 @@ describe('artifacts.css', () => {
     expect(body).toContain('flex: 1')
     expect(body).toContain('minHeight: 0')
     expect(body).toContain(`overflow: 'auto'`)
+
+    const scrollX = extractStyleCallBlock(source, 'artifactScrollX')
+    expect(scrollX).toContain(`overflowX: 'auto'`)
+    expect(scrollX).toContain(`overflowY: 'hidden'`)
+    expect(scrollX).toContain(`touchAction: 'pan-x pan-y'`)
   })
 
   it('does not cap previewRegion with a viewport maxHeight inside scrollable tabs', () => {

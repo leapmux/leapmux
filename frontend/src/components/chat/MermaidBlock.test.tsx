@@ -722,4 +722,34 @@ describe('MermaidBlock', () => {
     expect(blobSpy.blobs).toHaveLength(2)
     expect(await blobSpy.blobs[1]!.text()).toContain('<svg')
   })
+
+  it('scales tall inline diagrams to fit MAX_RICH_BLOCK_HEIGHT_PX without creating an inner scrollbar', async () => {
+    const cssSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), 'MermaidBlock.css.ts'),
+      'utf8',
+    )
+    const stageBlock = extractStyleCallBlock(cssSource, 'stage')
+    expect(stageBlock).toContain(`overflow: 'hidden'`)
+    expect(stageBlock).not.toContain(`overflow: 'auto'`)
+
+    const tallSource = [
+      'flowchart TD',
+      ...Array.from({ length: 14 }, (_, i) => `  N${i}[Step ${i}] --> N${i + 1}[Step ${i + 1}]`),
+    ].join('\n')
+    const { container } = render(() => (
+      <MermaidBlock
+        source={tallSource}
+        sourceHtml={`<pre><code>${tallSource}</code></pre>`}
+        open={false}
+        blockKey="m:tall-fit"
+      />
+    ))
+    await settleWorkerReplies()
+
+    const svgEl = container.querySelector('[data-mermaid-block] svg') as SVGSVGElement
+    expect(svgEl).not.toBeNull()
+    expect(Number.parseFloat(svgEl.style.width)).toBeGreaterThan(0)
+    expect(svgEl.style.height).toBe('auto')
+    expect(svgEl.style.maxWidth).toBe('100%')
+  })
 })
