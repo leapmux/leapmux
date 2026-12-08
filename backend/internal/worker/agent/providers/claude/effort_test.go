@@ -44,12 +44,18 @@ func effortTestCatalog() []*agent.ModelInfo {
 	})
 }
 
+// heldChoice is the held effort of a session that runs the effort that someone
+// chose.
+func heldChoice(effort string) heldEffort {
+	return heldEffort{chosen: effort, running: effort}
+}
+
 func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 	tests := []struct {
 		name        string
 		targetModel string
 		newEffort   string
-		curEffort   string
+		held        heldEffort
 		expected    map[string]interface{}
 	}{
 		{
@@ -62,8 +68,18 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			name:        "model-only switch leaving ultracode for an unsupported model clears the flag and pins a safe effort",
 			targetModel: maxOnlyModelID,
 			newEffort:   "",
-			curEffort:   "ultracode",
+			held:        heldChoice("ultracode"),
 			expected:    map[string]interface{}{"effortLevel": "high", "ultracode": false},
+		},
+		{
+			// The settings files give an effort that nobody chose its ultracode, so
+			// it is not LeapMux's to take back: an unchosen effort states nothing on
+			// a model switch, and the CLI resolves the new model's level itself.
+			name:        "model-only switch leaving an unchosen ultracode states nothing",
+			targetModel: maxOnlyModelID,
+			newEffort:   "",
+			held:        heldEffort{running: "ultracode"},
+			expected:    nil,
 		},
 		{
 			// Model-only change to another ultracode-capable model keeps the
@@ -71,7 +87,7 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			name:        "model-only switch between ultracode-capable models is a no-op",
 			targetModel: "opus[1m]",
 			newEffort:   "",
-			curEffort:   "ultracode",
+			held:        heldChoice("ultracode"),
 			expected:    nil,
 		},
 		{
@@ -80,7 +96,7 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			name:        "combined model+effort leaving ultracode clears the flag once",
 			targetModel: "sonnet",
 			newEffort:   "high",
-			curEffort:   "ultracode",
+			held:        heldChoice("ultracode"),
 			expected:    map[string]interface{}{"effortLevel": "high", "ultracode": false},
 		},
 		{
@@ -90,28 +106,44 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			name:        "ultracode requested on unsupported model downgrades without setting the flag",
 			targetModel: maxOnlyModelID,
 			newEffort:   "ultracode",
-			curEffort:   "medium",
+			held:        heldChoice("medium"),
 			expected:    map[string]interface{}{"effortLevel": "high"},
 		},
 		{
 			name:        "enabling ultracode on a supported model sets the combo",
 			targetModel: "opus",
 			newEffort:   "ultracode",
-			curEffort:   "high",
+			held:        heldChoice("high"),
 			expected:    map[string]interface{}{"effortLevel": "xhigh", "ultracode": true},
 		},
 		{
 			name:        "ordinary effort change is unaffected",
 			targetModel: "sonnet",
 			newEffort:   "max",
-			curEffort:   "high",
+			held:        heldChoice("high"),
 			expected:    map[string]interface{}{"effortLevel": "max"},
 		},
 		{
 			name:        "no requested effort and not leaving ultracode is a no-op",
 			targetModel: "sonnet",
 			newEffort:   "",
-			curEffort:   "high",
+			held:        heldChoice("high"),
+			expected:    nil,
+		},
+		{
+			// A choice must not follow the settings files, so choosing the level
+			// that an unchosen effort already runs pins it.
+			name:        "choosing the level that an unchosen effort runs pins it",
+			targetModel: "sonnet",
+			newEffort:   "high",
+			held:        heldEffort{running: "high"},
+			expected:    map[string]interface{}{"effortLevel": "high"},
+		},
+		{
+			name:        "an unchosen effort with no request states nothing",
+			targetModel: "sonnet",
+			newEffort:   "",
+			held:        heldEffort{running: "high"},
 			expected:    nil,
 		},
 		{
@@ -128,13 +160,13 @@ func TestClaudeEffortUpdateFlagSettings(t *testing.T) {
 			name:        "model-only update on an unknown model running ultracode preserves the flag",
 			targetModel: "ghost",
 			newEffort:   "",
-			curEffort:   "ultracode",
+			held:        heldChoice("ultracode"),
 			expected:    nil,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, newEffortResolver(effortTestCatalog()).updateFlagSettings(tt.targetModel, tt.newEffort, tt.curEffort))
+			assert.Equal(t, tt.expected, newEffortResolver(effortTestCatalog()).updateFlagSettings(tt.targetModel, tt.newEffort, tt.held))
 		})
 	}
 }
@@ -426,67 +458,96 @@ func TestClaudeEffortFlagSettings(t *testing.T) {
 	tests := []struct {
 		name      string
 		newEffort string
-		curEffort string
+		held      heldEffort
 		expected  map[string]interface{}
 	}{
 		{
 			name:      "enable ultracode sets xhigh base + ultracode true",
 			newEffort: "ultracode",
-			curEffort: "high",
+			held:      heldChoice("high"),
 			expected:  map[string]interface{}{"effortLevel": "xhigh", "ultracode": true},
 		},
 		{
 			name:      "leaving ultracode clears the ultracode flag",
 			newEffort: "max",
-			curEffort: "ultracode",
+			held:      heldChoice("ultracode"),
 			expected:  map[string]interface{}{"effortLevel": "max", "ultracode": false},
+		},
+		{
+			// The settings files can give an effort that nobody chose the ultracode
+			// boolean. A level would not run while the boolean holds, so the choice
+			// clears it.
+			name:      "a level chosen over an unchosen ultracode clears the ultracode flag",
+			newEffort: "high",
+			held:      heldEffort{running: "ultracode"},
+			expected:  map[string]interface{}{"effortLevel": "high", "ultracode": false},
 		},
 		{
 			name:      "ordinary effort change carries no ultracode key",
 			newEffort: "high",
-			curEffort: "medium",
+			held:      heldChoice("medium"),
 			expected:  map[string]interface{}{"effortLevel": "high"},
+		},
+		{
+			// A choice is a pin, so a level that an unchosen effort already runs is
+			// sent anyway: it must not follow a later change of the settings files.
+			name:      "a level that an unchosen effort runs is pinned",
+			newEffort: "medium",
+			held:      heldEffort{running: "medium"},
+			expected:  map[string]interface{}{"effortLevel": "medium"},
 		},
 		{
 			name:      "ultracode unchanged is a no-op",
 			newEffort: "ultracode",
-			curEffort: "ultracode",
+			held:      heldChoice("ultracode"),
 			expected:  nil,
 		},
 		{
 			name:      "auto from a level selects the built-in automatic effort",
 			newEffort: "auto",
-			curEffort: "high",
+			held:      heldChoice("high"),
 			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
 		},
 		{
 			name:      "auto from ultracode also clears the ultracode flag",
 			newEffort: "auto",
-			curEffort: "ultracode",
+			held:      heldChoice("ultracode"),
+			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
+		},
+		{
+			name:      "auto from an unchosen effort selects the built-in automatic effort",
+			newEffort: "auto",
+			held:      heldEffort{running: "high"},
 			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
 		},
 		{
 			name:      "a level from auto pins the level",
 			newEffort: "low",
-			curEffort: "auto",
+			held:      heldEffort{chosen: "auto", running: "medium"},
 			expected:  map[string]interface{}{"effortLevel": "low"},
 		},
 		{
 			name:      "auto unchanged is a no-op",
 			newEffort: "auto",
-			curEffort: "auto",
+			held:      heldEffort{chosen: "auto", running: "medium"},
 			expected:  nil,
 		},
 		{
 			name:      "empty effort is a no-op",
 			newEffort: "",
-			curEffort: "high",
+			held:      heldChoice("high"),
+			expected:  nil,
+		},
+		{
+			name:      "empty effort on an unchosen effort is a no-op",
+			newEffort: "",
+			held:      heldEffort{running: "high"},
 			expected:  nil,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.expected, claudeEffortFlagSettings(tt.newEffort, tt.curEffort))
+			assert.Equal(t, tt.expected, claudeEffortFlagSettings(tt.newEffort, tt.held))
 		})
 	}
 }
@@ -508,7 +569,7 @@ func TestBuildStartupFlagSettings_Ultracode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			a := &Agent{model: tt.model, effort: tt.effort}
+			a := &Agent{model: tt.model, chosenEffort: tt.effort}
 			fs := a.buildStartupFlagSettings(nil)
 			if tt.wantUltracode {
 				assert.Equal(t, "xhigh", fs["effortLevel"])

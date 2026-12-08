@@ -22,7 +22,6 @@ type Agent struct {
 
 	model      string
 	sessionID  string
-	effort     string
 	workingDir string
 	homeDir    string
 	sink       agent.ProviderServices
@@ -88,11 +87,23 @@ type Agent struct {
 	fastMode              string // "on" / "off"
 	alwaysThinking        string // "on" / "off"
 	autoModeAvailable     bool
+	// chosenEffort is the effort that someone chose: a level, Ultracode or Auto,
+	// from the stored options at launch or from an UpdateSettings request. It is
+	// "" when nobody chose one, and Claude Code then runs the effortLevel of its
+	// settings files. Only a choice is the current value of the effort group,
+	// reaches a settings snapshot or a persist map, and is stated to the CLI.
+	// Guarded by a.Mu.
+	chosenEffort string
+	// reportedEffort is the effort that get_settings reported last, decoded by
+	// effortFromApplied: a level or Ultracode, never EffortAuto. While nobody
+	// chose an effort, it is the observed value of the effort group, which the
+	// Worker never stores. Guarded by a.Mu.
+	reportedEffort string
 	// builtInAutoEffort records that the CLI runs its built-in automatic effort:
 	// the last effortLevel that the CLI accepted was null (see
 	// builtInAutoFlagSettings). get_settings reports that effort as a concrete
-	// level, so refreshSettingsFromAgent reads this field to keep EffortAuto.
-	// sendApplyFlagSettings writes it. Guarded by a.Mu.
+	// level, so refreshSettingsFromAgent reads this field to keep a chosen
+	// EffortAuto. sendApplyFlagSettings writes it. Guarded by a.Mu.
 	builtInAutoEffort bool
 
 	// availableModels is the model catalog discovered from the initialize

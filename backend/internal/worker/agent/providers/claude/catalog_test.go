@@ -317,7 +317,7 @@ func TestEffortResolver_StaticFallbackTrustsFilteredModel(t *testing.T) {
 	assert.True(t, r.supportsUltracode("opus[1m]"), "filtered opus[1m] resolves via the static fallback")
 	assert.Equal(t, EffortUltracode, r.resolveEffort("opus[1m]", EffortUltracode), "filtered opus[1m] keeps ultracode")
 	// A live edit echoing the current ultracode must NOT strip it for the filtered model.
-	assert.Empty(t, r.updateFlagSettings("opus[1m]", EffortUltracode, EffortUltracode),
+	assert.Empty(t, r.updateFlagSettings("opus[1m]", EffortUltracode, heldChoice(EffortUltracode)),
 		"an unrelated live edit preserves a filtered model's ultracode")
 
 	// Dynamic precedence: a model the live CLI lists WITHOUT xhigh is genuinely not
@@ -364,7 +364,7 @@ func TestEffortResolver_SentinelIsUnresolved(t *testing.T) {
 	// (mirroring the launch path's omitted --effort), and the effort settles when the
 	// model resolves. Pushing an effortLevel against the placeholder risks a level the
 	// CLI's resolved model can't run.
-	assert.Nil(t, r.updateFlagSettings(agent.DefaultModelSentinel, "max", "high"))
+	assert.Nil(t, r.updateFlagSettings(agent.DefaultModelSentinel, "max", heldChoice("high")))
 }
 
 // TestEffortResolver_EmptyDynamicEntryDefersToFallback covers E4: a KNOWN model the
@@ -994,7 +994,7 @@ func TestBuildStartupFlagSettings_DynamicCatalogUltracode(t *testing.T) {
 		{Value: "mythos", DisplayName: "Mythos 6", SupportsEffort: true, SupportedEffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
 	}, nil)
 
-	a := &Agent{model: "mythos", effort: EffortUltracode, availableModels: dynamic}
+	a := &Agent{model: "mythos", chosenEffort: EffortUltracode, availableModels: dynamic}
 	fs := a.buildStartupFlagSettings(nil)
 	assert.Equal(t, "xhigh", fs["effortLevel"])
 	assert.Equal(t, true, fs["ultracode"])
@@ -1015,7 +1015,7 @@ func TestBuildStartupFlagSettings_DowngradesWhenDynamicDropsXHigh(t *testing.T) 
 		{Value: "opus", DisplayName: "Opus", SupportsEffort: true, SupportedEffortLevels: []string{"low", "medium", "high", "max"}},
 	}, nil)
 
-	a := &Agent{model: "opus[1m]", effort: EffortUltracode, availableModels: dynamic}
+	a := &Agent{model: "opus[1m]", chosenEffort: EffortUltracode, availableModels: dynamic}
 	fs := a.buildStartupFlagSettings(nil)
 	// Launch sent --effort xhigh (static opus is ultracode-capable); the dynamic
 	// catalog resolves ultracode->high and clears the ultracode boolean.
@@ -1028,7 +1028,7 @@ func TestBuildStartupFlagSettings_DowngradesWhenDynamicDropsXHigh(t *testing.T) 
 // not emit any effort flags (the resolved model's own default effort stands), even
 // if a concrete effort was somehow stored alongside the sentinel.
 func TestBuildStartupFlagSettings_SentinelEmitsNoEffort(t *testing.T) {
-	a := &Agent{model: agent.DefaultModelSentinel, effort: EffortUltracode}
+	a := &Agent{model: agent.DefaultModelSentinel, chosenEffort: EffortUltracode}
 	fs := a.buildStartupFlagSettings(nil)
 	_, hasLevel := fs["effortLevel"]
 	_, hasUltra := fs["ultracode"]
@@ -1057,14 +1057,14 @@ func TestBuildStartupFlagSettings_FilteredModelHonorsLaunchVerdict(t *testing.T)
 	// opus[1m]+ultracode: static knows opus[1m] is ultracode-capable and launch deferred
 	// the boolean here, so completing the combo preserves the user's choice. (a.model is
 	// the normalized "opus[1m]", which the sonnet-only dynamic catalog does not list.)
-	opus := &Agent{model: "opus[1m]", effort: EffortUltracode, availableModels: dynamic}
+	opus := &Agent{model: "opus[1m]", chosenEffort: EffortUltracode, availableModels: dynamic}
 	fs := opus.buildStartupFlagSettings(nil)
 	assert.Equal(t, agent.EffortXHigh, fs["effortLevel"], "filtered ultracode model completes the combo (xhigh base)")
 	assert.Equal(t, true, fs["ultracode"], "filtered static-ultracode model keeps its ultracode boolean")
 
 	// sonnet+max: launch sent --effort max (no deferred boolean); a filtered model is
 	// left as launched, never downgraded.
-	sonnet := &Agent{model: "sonnet", effort: "max", availableModels: dynamic}
+	sonnet := &Agent{model: "sonnet", chosenEffort: "max", availableModels: dynamic}
 	fs = sonnet.buildStartupFlagSettings(nil)
 	_, hasLevel := fs["effortLevel"]
 	_, hasUltra := fs["ultracode"]
@@ -1074,7 +1074,7 @@ func TestBuildStartupFlagSettings_FilteredModelHonorsLaunchVerdict(t *testing.T)
 	// claude-future-preview+ultracode: unknown to BOTH catalogs. Launch (static)
 	// resolved ultracode->high for an untrusted model, so it never ran ultracode;
 	// startup must not invent it.
-	unknown := &Agent{model: "claude-future-preview", effort: EffortUltracode, availableModels: dynamic}
+	unknown := &Agent{model: "claude-future-preview", chosenEffort: EffortUltracode, availableModels: dynamic}
 	fs = unknown.buildStartupFlagSettings(nil)
 	_, hasLevel = fs["effortLevel"]
 	_, hasUltra = fs["ultracode"]
@@ -1092,7 +1092,7 @@ func TestBuildStartupFlagSettings_ThirdPartyEmitsNoEffort(t *testing.T) {
 		{Value: "opus", DisplayName: "Opus", SupportsEffort: true, SupportedEffortLevels: []string{"low", "medium", "high", "xhigh", "max"}},
 	}, nil)
 
-	a := &Agent{model: "opus[1m]", effort: EffortUltracode, availableModels: dynamic, thirdPartyFromSettings: true}
+	a := &Agent{model: "opus[1m]", chosenEffort: EffortUltracode, availableModels: dynamic, thirdPartyFromSettings: true}
 	fs := a.buildStartupFlagSettings(nil)
 	_, hasLevel := fs["effortLevel"]
 	_, hasUltra := fs["ultracode"]
@@ -1117,14 +1117,14 @@ func TestBuildStartupFlagSettings_AppliesEffortWhenDynamicAddsEfforts(t *testing
 	dynamic := convertClaudeModels([]claudeCodeModelInfo{
 		{Value: "haiku", DisplayName: "Haiku", SupportsEffort: true, SupportedEffortLevels: []string{"low", "medium", "high"}},
 	}, nil)
-	a := &Agent{model: "haiku", effort: agent.EffortHigh, availableModels: dynamic}
+	a := &Agent{model: "haiku", chosenEffort: agent.EffortHigh, availableModels: dynamic}
 	fs := a.buildStartupFlagSettings(nil)
 	assert.Equal(t, agent.EffortHigh, fs["effortLevel"], "launch omitted --effort (static effort-less); startup applies the dynamic level")
 	_, hasUltra := fs["ultracode"]
 	assert.False(t, hasUltra, "no ultracode for a non-xhigh model")
 
 	// EffortAuto on the same model selects the built-in automatic effort, as on any model.
-	autoAgent := &Agent{model: "haiku", effort: agent.EffortAuto, availableModels: dynamic}
+	autoAgent := &Agent{model: "haiku", chosenEffort: agent.EffortAuto, availableModels: dynamic}
 	assert.Equal(t, builtInAutoFlagSettings(), autoAgent.buildStartupFlagSettings(nil))
 
 	// An effort that nobody chose keeps the effortLevel of the settings files (nothing to apply).
@@ -1140,13 +1140,13 @@ func TestBuildStartupFlagSettings_AppliesEffortWhenDynamicAddsEfforts(t *testing
 func TestBuildStartupFlagSettings_AutoSelectsTheBuiltInAutomaticEffort(t *testing.T) {
 	for _, model := range []string{"opus[1m]", "sonnet", agent.DefaultModelSentinel, "claude-future-preview"} {
 		t.Run(model, func(t *testing.T) {
-			a := &Agent{model: model, effort: agent.EffortAuto}
+			a := &Agent{model: model, chosenEffort: agent.EffortAuto}
 			assert.Equal(t, map[string]interface{}{"effortLevel": nil, "ultracode": false}, a.buildStartupFlagSettings(nil))
 		})
 	}
 
 	// A session that hides the model and effort controls takes no effort push.
-	thirdParty := &Agent{model: "opus[1m]", effort: agent.EffortAuto, thirdPartyFromSettings: true}
+	thirdParty := &Agent{model: "opus[1m]", chosenEffort: agent.EffortAuto, thirdPartyFromSettings: true}
 	assert.Empty(t, thirdParty.buildStartupFlagSettings(nil))
 }
 
@@ -1189,8 +1189,20 @@ func TestModelGroupDefault_ClaudeDefaultSentinel(t *testing.T) {
 // account-default sentinel signals a restart (returns false) rather than
 // pushing an unresolvable "default" model through apply_flag_settings.
 func TestUpdateSettings_SwitchToDefaultRestarts(t *testing.T) {
-	a := &Agent{model: "claude-fable-5[1m]", effort: agent.EffortHigh}
+	a := &Agent{model: "claude-fable-5[1m]", chosenEffort: agent.EffortHigh}
 	assert.False(t, a.UpdateSettings(map[string]string{agent.OptionIDModel: agent.DefaultModelSentinel}).AppliedLive)
+}
+
+// TestUpdateSettings_AnEffortThatIsNotStatedIsNoChoice: a session stuck on the account-default
+// placeholder states no effort (see updateFlagSettings), so the requested effort does not
+// become the choice. A choice changes only with what LeapMux states to the CLI, or by D1.
+func TestUpdateSettings_AnEffortThatIsNotStatedIsNoChoice(t *testing.T) {
+	a := &Agent{model: agent.DefaultModelSentinel, chosenEffort: agent.EffortHigh, alwaysThinking: AlwaysThinkingOn}
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: "max"})
+
+	assert.True(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortHigh, a.chosenEffort, "the request stated no effort")
 }
 
 // TestClaudeOptionGroups_HiddenModelEffortUISurfacesReadOnly verifies a third-party
@@ -1201,7 +1213,7 @@ func TestClaudeOptionGroups_HiddenModelEffortUISurfacesReadOnly(t *testing.T) {
 	a := &Agent{
 		thirdPartyFromSettings: true,
 		model:                  "third-party-model",
-		effort:                 agent.EffortHigh,
+		chosenEffort:           agent.EffortHigh,
 	}
 
 	groups := a.OptionGroups()
@@ -1218,18 +1230,63 @@ func TestClaudeOptionGroups_HiddenModelEffortUISurfacesReadOnly(t *testing.T) {
 }
 
 // A hidden-UI session surfaces a chosen Auto read-only, so a settings snapshot keeps it and the
-// Worker does not drop the stored Auto. An empty effort, which nobody chose, is not surfaced.
+// Worker does not drop the stored Auto. An empty effort, which nobody chose, is never a current
+// value: the level that the CLI reports for it is the observed value of a read-only group, and
+// without a report the session surfaces no effort.
 func TestClaudeOptionGroups_HiddenUISurfacesAChosenAutoAndNoEmptyEffort(t *testing.T) {
-	auto := (&Agent{thirdPartyFromSettings: true, model: "tp", effort: agent.EffortAuto}).OptionGroups()
+	auto := (&Agent{thirdPartyFromSettings: true, model: "tp", chosenEffort: agent.EffortAuto, reportedEffort: "medium"}).OptionGroups()
 	assert.NotNil(t, optionids.GroupByID(auto, agent.OptionIDModel))
 	eg := optionids.GroupByID(auto, agent.OptionIDEffort)
 	require.NotNil(t, eg, "a chosen Auto is surfaced")
 	assert.False(t, eg.GetMutable())
 	assert.Equal(t, agent.EffortAuto, eg.GetCurrentValue())
+	assert.Empty(t, eg.GetObservedValue(), "a choice has no observed value")
+
+	observed := (&Agent{thirdPartyFromSettings: true, model: "tp", reportedEffort: agent.EffortHigh}).OptionGroups()
+	eg = optionids.GroupByID(observed, agent.OptionIDEffort)
+	require.NotNil(t, eg, "the level that runs is surfaced")
+	assert.False(t, eg.GetMutable())
+	assert.Empty(t, eg.GetCurrentValue(), "nobody chose the level")
+	assert.Empty(t, eg.GetDefaultValue())
+	assert.Equal(t, agent.EffortHigh, eg.GetObservedValue())
+	require.Len(t, eg.GetOptions(), 1)
+	assert.Equal(t, agent.EffortHigh, eg.GetOptions()[0].GetId())
+	assert.Equal(t, providerkit.EffortLabel(agent.EffortHigh), eg.GetOptions()[0].GetName())
+	assert.NotContains(t, agent.CurrentOptions(observed), agent.OptionIDEffort, "the Worker stores no observed level")
 
 	unset := (&Agent{thirdPartyFromSettings: true, model: "tp"}).OptionGroups()
 	assert.NotNil(t, optionids.GroupByID(unset, agent.OptionIDModel))
-	assert.Nil(t, optionids.GroupByID(unset, agent.OptionIDEffort), "an empty effort is not surfaced")
+	assert.Nil(t, optionids.GroupByID(unset, agent.OptionIDEffort), "an effort with no report is not surfaced")
+}
+
+// TestClaudeOptionGroups_ReportsTheChoiceOrTheObservedLevel: the effort group's current value is
+// the effort that someone chose, with no observed value beside it. While nobody chose one, the
+// level that the CLI reports is the observed value only, so no settings snapshot carries it.
+func TestClaudeOptionGroups_ReportsTheChoiceOrTheObservedLevel(t *testing.T) {
+	for _, chosen := range []string{"low", EffortUltracode, agent.EffortAuto} {
+		t.Run(chosen, func(t *testing.T) {
+			groups := (&Agent{model: "opus[1m]", chosenEffort: chosen, reportedEffort: "medium"}).OptionGroups()
+			eg := optionids.GroupByID(groups, agent.OptionIDEffort)
+			require.NotNil(t, eg)
+			assert.Equal(t, chosen, eg.GetCurrentValue())
+			assert.Empty(t, eg.GetObservedValue())
+			assert.Equal(t, chosen, agent.CurrentOptions(groups)[agent.OptionIDEffort])
+		})
+	}
+	t.Run("nobody chose", func(t *testing.T) {
+		groups := (&Agent{model: "opus[1m]", reportedEffort: "medium"}).OptionGroups()
+		eg := optionids.GroupByID(groups, agent.OptionIDEffort)
+		require.NotNil(t, eg)
+		assert.Empty(t, eg.GetCurrentValue())
+		assert.Equal(t, "medium", eg.GetObservedValue())
+		assert.NotContains(t, agent.CurrentOptions(groups), agent.OptionIDEffort)
+	})
+	t.Run("nobody chose and nothing was reported", func(t *testing.T) {
+		eg := optionids.GroupByID((&Agent{model: "opus[1m]"}).OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, eg)
+		assert.Empty(t, eg.GetCurrentValue())
+		assert.Empty(t, eg.GetObservedValue())
+	})
 }
 
 // Each provider that carries the sentinel builds its row through

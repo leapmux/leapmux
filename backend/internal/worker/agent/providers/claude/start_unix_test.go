@@ -4,12 +4,18 @@ package claude
 
 import (
 	"context"
+	"maps"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/util/repopaths"
@@ -42,4 +48,58 @@ func TestStartGivesTheLeapMuxDirectoryOfTheWorkingDirectory(t *testing.T) {
 	require.Len(t, runs, 1)
 	require.NotEmpty(t, workingDir)
 	assert.Equal(t, []string{filepath.Join(workingDir, ".leapmux")}, runs[0].Values(repopaths.DirVariable))
+}
+
+// TestStart_UnsetEffortLaunchesWithoutAnEffortEveryTime is the regression guard
+// for the relaunch of an agent that nobody chose an effort for. The first launch
+// stated no --effort, so Claude Code ran the effortLevel of its settings files.
+// The Worker then stored that level, and every later launch pinned it with
+// --effort, so a later change of the settings files had no effect. The second
+// launch here reads the options that the Worker stores after the first one.
+//
+// It runs the real Start over a fake CLI that InstallFakeCLI puts on PATH, so it
+// cannot call t.Parallel.
+func TestStart_UnsetEffortLaunchesWithoutAnEffortEveryTime(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+		Binary:      "claude",
+		HelperRun:   "TestHelperProcessWithControlProtocol",
+		WantEnv:     "GO_WANT_HELPER_PROCESS_CONTROL",
+		Env:         []string{autoEffortSettingsEnv},
+		ArgsFile:    argsFile,
+		ForwardArgs: true,
+	})
+	home, workDir := t.TempDir(), t.TempDir()
+	stored := map[string]string{agent.OptionIDModel: "opus[1m]"}
+
+	for launch := 1; launch <= 2; launch++ {
+		sink := newRefreshRecordingSink()
+		started, err := Start(t.Context(), agent.Options{
+			AgentID:        "claude-unset-effort",
+			WorkingDir:     workDir,
+			HomeDir:        home,
+			Shell:          testutil.TestShell(),
+			AgentProvider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:        stored,
+			StartupTimeout: 30 * time.Second,
+			APITimeout:     30 * time.Second,
+		}, agent.NewProviderServices(sink))
+		require.NoError(t, err, "launch %d", launch)
+		a := started.(*Agent)
+		snapshot := a.SettingsSnapshot()
+		requireUnsetEffortObserved(t, a, agent.EffortXHigh)
+		a.Stop()
+		_ = a.Wait()
+
+		args, err := os.ReadFile(argsFile)
+		require.NoError(t, err)
+		assert.NotContains(t, strings.Fields(string(args)), "--effort", "launch %d states no effort", launch)
+		assertNoEffortPersisted(t, sink.Refreshes())
+
+		// The Worker stores the launch options overlaid with each value that the
+		// snapshot confirms (persistConfirmedStartupSettings), and the next
+		// launch reads them.
+		stored = maps.Clone(stored)
+		maps.Copy(stored, snapshot.ConfirmedOptions())
+	}
 }

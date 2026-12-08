@@ -246,7 +246,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		Process:                providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "claude", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		model:                  launchModel,
 		sessionID:              activeSessionID,
-		effort:                 opts.Effort(),
+		chosenEffort:           opts.Effort(),
 		workingDir:             opts.WorkingDir,
 		homeDir:                opts.HomeDir,
 		sink:                   agent.NewModelProgressResetSink(sink),
@@ -371,13 +371,14 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 			thinkingUnapplied = true
 		}
 	}
-	// Refresh from the CLI once startup completes so the persisted effort
-	// reflects the value the CLI actually picked (e.g. the effortLevel of
-	// its settings files when nobody chose an effort, so the launch omitted
-	// --effort). Run even if apply_flag_settings failed so the DB mirrors
-	// the CLI's actual state rather than what we tried to set: a refused
-	// EffortAuto leaves the session at the settings level, and the readback
-	// stores that level.
+	// Refresh from the CLI once startup completes so the reported settings
+	// reflect the values the CLI actually picked. When nobody chose an effort,
+	// the launch omitted --effort and the CLI runs the effortLevel of its
+	// settings files: the readback reports that level as the observed value
+	// and stores nothing, so the next launch omits --effort again. Run even if
+	// apply_flag_settings failed so the DB mirrors the CLI's actual state
+	// rather than what we tried to set: a refused EffortAuto leaves the session
+	// at the settings level, and the readback stores that level as the choice.
 	observedSettings := a.refreshSettingsFromAgent(timeout)
 	for _, id := range claudeFlagOptionIDs {
 		if _, observed := observedSettings[id]; !observed {
@@ -396,7 +397,7 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 // buildStartupFlagSettings builds an apply_flag_settings payload for the option
 // settings that differ from the initialized defaults.
 //
-// Reads a.effort/a.model without holding a.Mu: this runs only from
+// Reads a.chosenEffort/a.model without holding a.Mu: this runs only from
 // Start, before the agent is registered with the manager and thus
 // before any concurrent UpdateSettings/refreshSettingsFromAgent can touch those
 // fields, so the lock-free read is safe. Do not call it post-registration.
@@ -419,7 +420,7 @@ func (a *Agent) buildStartupFlagSettings(options map[string]string) map[string]i
 // freshly launched session's effort into agreement with the dynamic catalog, or nil
 // for a third-party session (which has no model/effort UI -- see hidesModelEffortUI).
 // The capability reconciliation itself lives on effortResolver (reconcileStartupFlags);
-// this method applies the agent-level gate and hands the launch-time a.model/a.effort
+// this method applies the agent-level gate and hands the launch-time a.model/a.chosenEffort
 // to the resolver it reconciles against.
 func (a *Agent) reconcileStartupEffortFlags() map[string]interface{} {
 	// A third-party session presents no model/effort UI and (when detected from
@@ -430,5 +431,5 @@ func (a *Agent) reconcileStartupEffortFlags() map[string]interface{} {
 	if a.hidesModelEffortUI() {
 		return nil
 	}
-	return a.effortResolver().reconcileStartupFlags(a.model, a.effort)
+	return a.effortResolver().reconcileStartupFlags(a.model, a.chosenEffort)
 }
