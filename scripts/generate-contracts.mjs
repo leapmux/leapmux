@@ -2023,8 +2023,9 @@ ${block('dark')}
 // OAuthPagePaletteCSS is the default palette's curated subset for the
 // server-rendered OAuth pages (CSP default-src 'none' forbids linking the
 // SPA stylesheet), light then dark under the system preference. The page
-// tokens rename one palette token (--danger-subtle is the palette's
-// --lm-danger-subtle: the page has no lm- namespace to keep).
+// tokens rename the semantic subtle tokens (--danger-subtle and
+// --success-subtle are the palette's --lm-danger-subtle and
+// --lm-success-subtle: the pages have no lm- namespace to keep).
 const OAuthPagePaletteCSS = ${goRawString(css)}
 `
 }
@@ -2135,9 +2136,11 @@ export function emitGoDesignTokens(d) {
 \t--radius-small: ${d.radii.small};
 \t--radius-medium: ${d.radii.medium};
 \t--radius-large: ${d.radii.large};
+\t--radius-full: ${d.radii.full};
 \t--font-sans: ${d.typography.sansStack};
 \t--font-mono: "Hack NF", "Hack", ${d.typography.monoFallbackStack};
 \t--primary-hover: color-mix(in oklab, var(--primary), var(--foreground) ${d.derivedColors.primaryHoverForegroundMixPercent}%);
+\t--success-text: color-mix(in oklab, var(--success), var(--foreground) ${d.derivedColors.successTextForegroundMixPercent}%);
 \t--danger-text: color-mix(in oklab, var(--danger), var(--foreground) ${d.derivedColors.dangerTextForegroundMixPercent}%);
 \t--focus-halo: 0 0 0 ${d.focus.inputHaloWidthPx}px rgb(from var(--ring) r g b / ${d.focus.inputHaloAlpha});
 }`

@@ -266,6 +266,8 @@ test.describe('consent page variants', () => {
 
     await expectConsentPage(page, consentURL, 'Sign in to LeapMux Desktop?', 'Sign in')
     await expect(page.locator('.scopes')).toHaveCount(0)
+    await expect(page.locator('.identity svg.app-icon')).toBeVisible()
+    await expect(page.locator('.identity .monogram')).toHaveCount(0)
   })
 
   test('shows the verify heading and button for control CLI step-up', async ({ page, leapmuxServer }) => {
@@ -300,6 +302,8 @@ test.describe('consent page variants', () => {
     try {
       await page.goto(consentURL)
       await expectConsentPage(page, consentURL, 'Authorize LeapMux control CLI?', 'Allow')
+      await expect(page.locator('.identity svg.app-icon')).toBeVisible()
+      await expect(page.locator('.identity .monogram')).toHaveCount(0)
       expect(navigationURLs).toEqual([consentURL])
     }
     finally {

@@ -1,17 +1,15 @@
 package service
 
 import (
-	"bytes"
 	"html/template"
-	"log/slog"
 	"net/http"
 	"strings"
-	"unicode"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/oauthpage"
 )
 
 // Every page the authorization server renders, in one place.
@@ -44,53 +42,10 @@ import (
 // pair and the system's light/dark preference, which is as close as a
 // server-rendered page can come.
 
-// pageCSS is every page's stylesheet: the default palette and shared design
-// tokens as custom properties (light, then dark under the system preference)
-// and the shared component rules. One copy, inside the chrome, so no page can
-// drift. Both halves are generated from contracts/theme-default.json and
-// contracts/design-tokens.json, so the authorization screens stay in step with
-// the app.
-const pageCSS = `
-` + contracts.OAuthPagePaletteCSS + `
-` + contracts.OAuthPageDesignTokensCSS + `
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  padding: 48px 16px;
-  background: var(--background);
-  color: var(--foreground);
-  font: 14px/1.5 var(--font-sans);
-}
-main { max-width: 520px; margin: 0 auto; }
-.card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-large);
-  padding: 24px;
-}
-h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px; }
-p { margin: 0 0 12px; }
+// extraPageCSS adds the Hub consent- and device-page rules on top of the
+// shared Warm Precision shell in internal/oauthpage.
+const extraPageCSS = `
 ul { margin: 0 0 12px; padding-left: 24px; }
-.alert {
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--danger);
-  background: var(--danger-subtle);
-  color: var(--danger-text);
-  padding: 8px 12px;
-  border-radius: var(--radius-medium);
-  margin: 0 0 12px;
-}
-.identity { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
-.identity img, .monogram { width: 48px; height: 48px; border-radius: var(--radius-large); flex: none; }
-.monogram {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--muted);
-  color: var(--muted-foreground);
-  font-size: 24px;
-}
-.identity strong { font-size: 18px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }
 .btn {
   display: inline-flex;
@@ -185,17 +140,9 @@ main.wide { max-width: 680px; }
 .scope-note { color: var(--muted-foreground); font-size: 12px; }
 `
 
-// pageChrome wraps each page's body, so the shell exists in one place.
-const pageChrome = `<!doctype html><html><head>
-<meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>LeapMux</title>
-<style>` + pageCSS + `</style>
-</head><body>
-<main class="card {{block "pageClass" .}}{{end}}">
-{{block "body" .}}{{end}}
-</main>
-</body></html>`
+// pageCSS is every Hub authorization page's complete stylesheet: the shared
+// Warm Precision base plus the consent/device rules above.
+const pageCSS = oauthpage.BaseCSS + extraPageCSS
 
 // consentPageTmpl is the authorization-code consent form, in the three
 // variants of the consent screen: the permission consent, the sign-in of an
@@ -265,13 +212,15 @@ var consentPageTmpl = mustParsePage("consent", `{{define "pageClass"}} wide{{end
 
 // appIdentityTmpl renders the app's icon and name.
 //
-// A VERIFIED app shows its stored icon, served from this origin so the page's
-// img-src stays 'self'. An UNVERIFIED one shows a MONOGRAM -- the first letter
-// of its name in a neutral square -- which fetches nothing at all, so an
-// unverified registrant can neither borrow a well-known icon nor learn when
-// the consent page rendered and from which address.
+// A BUILT-IN LeapMux app shows the official inline LeapMux mark. A VERIFIED
+// third-party app shows its stored icon, served from this origin so the page's
+// img-src stays 'self'. An UNVERIFIED one (or a verified app without an icon)
+// shows a MONOGRAM -- the first letter of its name in a neutral square -- which
+// fetches nothing at all, so an unverified registrant can neither borrow a
+// well-known icon nor learn when the consent page rendered and from which
+// address.
 const appIdentityTmpl = `{{define "appIdentity"}}
-<p class="identity">{{if .HasIcon}}<img src="/oauth/apps/{{.ClientID}}/icon" alt="" width="48" height="48"/>{{else}}<span aria-hidden="true" class="monogram">{{.Monogram}}</span>{{end}}
+<p class="identity">{{if .OfficialIcon}}` + oauthpage.BrandIconSVG + `{{else if .HasIcon}}<img src="/oauth/apps/{{.ClientID}}/icon" alt="" width="48" height="48"/>{{else}}<span aria-hidden="true" class="monogram">{{.Monogram}}</span>{{end}}
 <strong>{{.Name}}</strong></p>
 {{end}}`
 
@@ -328,8 +277,8 @@ var devicePageTmpl = mustParsePage("device", `{{define "pageClass"}} wide{{end}}
 // deviceDonePageTmpl is the end of the device flow. It says nothing about WHAT
 // was authorized: the program on the other machine is where the result belongs.
 var deviceDonePageTmpl = mustParsePage("deviceDone", `{{define "body"}}
-<h1>{{if .Denied}}Refused{{else if .Elevating}}Credential verified{{else}}App authorized{{end}}</h1>
-<p>You can close this window and return to the program that asked.</p>
+<div class="status-heading"><span class="status-badge {{if .Denied}}status-danger{{else}}status-success{{end}}" aria-hidden="true">{{if .Denied}}`+oauthpage.ErrorIconSVG+`{{else}}`+oauthpage.SuccessIconSVG+`{{end}}</span><h1>{{if .Denied}}Refused{{else if .Elevating}}Credential verified{{else}}App authorized{{end}}</h1></div>
+<p class="muted">You can close this window and return to the program that asked.</p>
 {{end}}`)
 
 // deviceDonePageData fills deviceDonePageTmpl.
@@ -365,51 +314,40 @@ type invalidRequestPageData struct {
 // text is a constant, so a failure is a programming error present at every
 // start rather than a condition a request can reach.
 func mustParsePage(name, body string) *template.Template {
-	return template.Must(template.New(name).Parse(pageChrome + appIdentityTmpl + permissionsTmpl + body))
+	return oauthpage.Parse(name, extraPageCSS, appIdentityTmpl+permissionsTmpl+body)
 }
 
 // appDisplayData is what a page says about one app. Every field comes from the
 // REGISTRATION; nothing here is chosen by whoever built the request URL.
 type appDisplayData struct {
-	ClientID string
-	Name     string
-	Verified bool
-	HasIcon  bool
-	Monogram string
+	ClientID     string
+	Name         string
+	Verified     bool
+	OfficialIcon bool
+	HasIcon      bool
+	Monogram     string
 }
 
 // appDisplay projects a registration for a page.
 //
-// The icon is shown only for a VERIFIED app. An unverified registrant supplies
-// the bytes, so an icon from one would let an app that nobody vouched for wear
-// a familiar face on the one screen where a person decides.
+// The official LeapMux icon is reserved strictly for built-in registrations
+// (RegistrationSource == OAuthClientSourceBuiltin). A stored icon is shown only
+// for a VERIFIED app. An unverified registrant supplies the bytes, so an icon
+// from one would let an app that nobody vouched for wear a familiar face on the
+// one screen where a person decides.
 func appDisplay(app *store.OAuthClient) appDisplayData {
 	name := strings.TrimSpace(app.ClientName)
 	if name == "" {
 		name = "an unnamed app"
 	}
 	return appDisplayData{
-		ClientID: app.ClientID,
-		Name:     name,
-		Verified: app.IsVerified(),
-		HasIcon:  app.IsVerified() && app.HasIcon,
-		Monogram: monogramOf(name),
+		ClientID:     app.ClientID,
+		Name:         name,
+		Verified:     app.IsVerified(),
+		OfficialIcon: app.RegistrationSource == store.OAuthClientSourceBuiltin,
+		HasIcon:      app.IsVerified() && app.HasIcon,
+		Monogram:     oauthpage.MonogramOf(name),
 	}
-}
-
-// monogramOf is the first LETTER of a name, upper-cased, for the neutral square
-// an unverified app renders instead of an icon.
-//
-// It skips anything that is not a letter, so a name starting with an emoji or a
-// quotation mark still yields a readable initial rather than a box glyph. A
-// name with no letter at all yields "?", which is honest.
-func monogramOf(name string) string {
-	for _, r := range name {
-		if unicode.IsLetter(r) {
-			return strings.ToUpper(string(r))
-		}
-	}
-	return "?"
 }
 
 // consentPageData fills consentPageTmpl.
@@ -599,30 +537,14 @@ func describeScopeCatalogue(set authscope.ScopeSet) []scopeCategoryView {
 //     origin.
 //   - `Cache-Control: no-store`, because a consent page is about one request.
 func writePage(w http.ResponseWriter, status int, tmpl *template.Template, data any, formActionSource string) {
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, data); err != nil {
-		slog.Error("render authorization page", "template", tmpl.Name(), "error", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
 	formAction := "'self'"
 	if formActionSource != "" {
 		formAction += " " + formActionSource
 	}
-	w.Header().Set("Content-Security-Policy", strings.Join([]string{
-		"default-src 'none'",
-		"style-src 'unsafe-inline'",
-		"img-src 'self' data:",
-		"form-action " + formAction,
-		"frame-ancestors 'none'",
-		"base-uri 'none'",
-	}, "; "))
-	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	_, _ = w.Write(buf.Bytes())
+	oauthpage.Write(w, status, tmpl, data, oauthpage.PolicyOptions{
+		AllowSelfImg: true,
+		FormAction:   formAction,
+	})
 }
 
 // credentialAddedLayout prints the date a credential was added. UTC and

@@ -173,3 +173,22 @@ func TestWait_ServesTheRegisteredCallbackPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "approved-code", code)
 }
+
+func TestCallback_ClosedFlowRendersClosedErrorPage(t *testing.T) {
+	flow, err := Start(Request{HubBaseURL: "https://hub.example", App: Desktop})
+	require.NoError(t, err)
+	t.Cleanup(flow.Close)
+
+	flow.finish(callbackResult{err: ErrClosed})
+
+	params := url.Values{"state": {flow.state}, "code": {"late-code"}}
+	rec := httptest.NewRecorder()
+	flow.callbackHandler().ServeHTTP(rec, httptest.NewRequest(
+		http.MethodGet, "/callback?"+params.Encode(), nil,
+	))
+	require.Equal(t, http.StatusGone, rec.Code)
+	assert.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+	body := rec.Body.String()
+	assert.Contains(t, body, "<h1>Authorization link expired</h1>")
+	assert.Contains(t, body, "was closed before the browser responded.")
+}
