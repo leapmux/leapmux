@@ -375,6 +375,58 @@ func TestACPConfigOption_EffortSortedStrongestFirst(t *testing.T) {
 	assert.Equal(t, []string{"xhigh", "high", "medium", "low", "none"}, ids)
 }
 
+// TestACPConfigOption_EffortAutoValueLeadsTheMenu verifies that the server's own automatic
+// effort value (Hooks.EffortAutoValue) leads the effort menu under the label Auto, as LeapMux's
+// Auto does for every other provider. The ladder does not rank it, so the strongest-first sort
+// alone would put it last. The server's own description stays.
+func TestACPConfigOption_EffortAutoValueLeadsTheMenu(t *testing.T) {
+	agent, _ := newTestAgentForRPCWithResponder(t, func(string) agenttest.RPCReply { return agenttest.RPCReply{Result: json.RawMessage(`{}`)} })
+	agent.hooks.EffortAutoValue = "default"
+	agent.Mu.Lock()
+	agent.applyOptionGroupsLocked([]ConfigOption{{
+		ID: "thinking_effort", Category: "thought_level", Name: "Reasoning Effort", CurrentValue: "default",
+		Options: []ConfigOptionValue{
+			{Value: "low"}, {Value: "default", Name: "Default", Description: "Use the model or provider default"}, {Value: "high"},
+		},
+	}})
+	agent.Mu.Unlock()
+
+	g := optionids.GroupByID(agent.OptionGroups(), testThinkingEffort)
+	require.NotNil(t, g)
+	var ids []string
+	for _, o := range g.GetOptions() {
+		ids = append(ids, o.GetId())
+	}
+	assert.Equal(t, []string{"default", "high", "low"}, ids, "the automatic value leads, then the ladder strongest-first")
+	assert.Equal(t, "Auto", g.GetOptions()[0].GetName())
+	assert.Equal(t, "Use the model or provider default", g.GetOptions()[0].GetDescription())
+	assert.Equal(t, "default", g.GetCurrentValue(), "the server's value stays the current value")
+}
+
+// TestBuildOptionGroup_EffortAutoValueAppliesOnlyToTheEffortAxis verifies that the automatic
+// value moves nothing when the effort axis does not offer it, when the provider declares none,
+// and in a config option that is not the effort axis.
+func TestBuildOptionGroup_EffortAutoValueAppliesOnlyToTheEffortAxis(t *testing.T) {
+	ids := func(g *leapmuxv1.AvailableOptionGroup) []string {
+		out := make([]string, 0, len(g.GetOptions()))
+		for _, o := range g.GetOptions() {
+			out = append(out, o.GetId())
+		}
+		return out
+	}
+	effort := ConfigOption{ID: "effort", Options: []ConfigOptionValue{{Value: "low"}, {Value: "auto"}, {Value: "high"}}}
+
+	assert.Equal(t, []string{"high", "low", "auto"}, ids(buildOptionGroup(effort, "low", effortAxis{})),
+		"a provider that declares no automatic value keeps it last")
+	assert.Equal(t, []string{"high", "low", "auto"}, ids(buildOptionGroup(effort, "low", effortAxis{autoValue: "default"})),
+		"a value the axis does not offer moves nothing")
+	assert.Equal(t, []string{"auto", "high", "low"}, ids(buildOptionGroup(effort, "low", effortAxis{autoValue: "auto"})))
+
+	other := ConfigOption{ID: "verbosity", Options: []ConfigOptionValue{{Value: "low"}, {Value: "auto"}, {Value: "high"}}}
+	assert.Equal(t, []string{"low", "auto", "high"}, ids(buildOptionGroup(other, "low", effortAxis{autoValue: "auto"})),
+		"another config option keeps the server's order and labels")
+}
+
 // TestSortEffortOptionsDescending_RanksUnrankedLast guards the degenerate path: a
 // provider-specific variant the rank table doesn't know sorts after every ranked
 // value, and -- crucially -- does NOT act as a barrier that leaves the ranked entries

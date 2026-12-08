@@ -451,12 +451,24 @@ func (g *optionState) offersValue(id, value string) bool {
 	return configOptionOffers(tmpl, value)
 }
 
+// effortAxis identifies the running provider's reasoning-effort axis to the option channel:
+// configID is Hooks.EffortConfigID and autoValue is Hooks.EffortAutoValue. One value carries
+// both, so every site that builds an option group sees the same axis.
+type effortAxis struct {
+	configID  string
+	autoValue string
+}
+
+// effortAxis returns the effort axis that the running provider declares in its hooks.
+func (b *Base) effortAxis() effortAxis {
+	return effortAxis{configID: b.hooks.EffortConfigID, autoValue: b.hooks.EffortAutoValue}
+}
+
 // buildOptionGroup builds the mutable option group for an unclaimed config-option
 // selector (effort / reasoning_effort / allow_all, ...), reordering a reasoning-effort
-// (thought_level) axis strongest-first since servers report it weakest-first.
-//
-// effortConfigID is the running provider's declared effort id (Base.effortConfigID).
-func buildOptionGroup(option ConfigOption, current, effortConfigID string) *leapmuxv1.AvailableOptionGroup {
+// (thought_level) axis strongest-first since servers report it weakest-first, and leading it
+// with the server's own automatic value (see leadWithAutomaticEffort).
+func buildOptionGroup(option ConfigOption, current string, axis effortAxis) *leapmuxv1.AvailableOptionGroup {
 	if option.Type == configOptionTypeBoolean {
 		option.Options = []ConfigOptionValue{{Value: "false", Name: "Off"}, {Value: "true", Name: "On"}}
 	}
@@ -472,8 +484,9 @@ func buildOptionGroup(option ConfigOption, current, effortConfigID string) *leap
 	// listed). This also subsumes recordOptimistic's off-spec injection, so it lives in one place.
 	option.Options = appendConfigOptionValueIfMissing(option.Options, current)
 	opts := buildOptionValues(option, nil)
-	if isEffortConfigOption(option, effortConfigID) {
+	if isEffortConfigOption(option, axis.configID) {
 		providerkit.SortEffortsDescending(opts)
+		opts = leadWithAutomaticEffort(opts, axis.autoValue)
 	}
 	return &leapmuxv1.AvailableOptionGroup{
 		Id:           option.ID,
@@ -488,6 +501,23 @@ func buildOptionGroup(option ConfigOption, current, effortConfigID string) *leap
 		Mutable: true,
 		Order:   agent.OptionOrderTrailing,
 	}
+}
+
+// leadWithAutomaticEffort moves the server's own automatic effort value to the front of a
+// sorted effort list and labels it Auto, the label of LeapMux's own Auto. It keeps the
+// server's description. A list that does not offer autoValue, or an empty autoValue, stays
+// as it is. The returned option is a copy, so the caller's slice entries are not mutated.
+func leadWithAutomaticEffort(opts []*leapmuxv1.AvailableOption, autoValue string) []*leapmuxv1.AvailableOption {
+	if autoValue == "" {
+		return opts
+	}
+	index := slices.IndexFunc(opts, func(o *leapmuxv1.AvailableOption) bool { return o.GetId() == autoValue })
+	if index < 0 {
+		return opts
+	}
+	auto := proto.Clone(opts[index]).(*leapmuxv1.AvailableOption)
+	auto.Name = providerkit.EffortLabel(agent.EffortAuto)
+	return append([]*leapmuxv1.AvailableOption{auto}, slices.Delete(slices.Clone(opts), index, index+1)...)
 }
 
 // applyOptionGroupsLocked surfaces the config-option selectors the model and
@@ -518,7 +548,7 @@ func buildOptionGroup(option ConfigOption, current, effortConfigID string) *leap
 // applyOptionGroupsKeepingStoredLocked, whose captured snapshot predates the reapply
 // re-push and so must NOT override the just-re-applied value.
 func (b *Base) applyOptionGroupsLocked(options []ConfigOption) (valueChanged, listChanged bool) {
-	return b.options.apply(options, authoritativePayload, b.hooks.ModeChannel, b.hooks.EffortConfigID)
+	return b.options.apply(options, authoritativePayload, b.hooks.ModeChannel, b.effortAxis())
 }
 
 // applyOptionGroupsKeepingStoredLocked folds a ClearContext session-refresh payload
@@ -527,7 +557,7 @@ func (b *Base) applyOptionGroupsLocked(options []ConfigOption) (valueChanged, li
 // snapshot's server default. An option the new session no longer reports is still dropped
 // (it won't appear in the payload). Caller holds b.Mu.
 func (b *Base) applyOptionGroupsKeepingStoredLocked(options []ConfigOption) (valueChanged, listChanged bool) {
-	return b.options.apply(options, preferStoredValue, b.hooks.ModeChannel, b.hooks.EffortConfigID)
+	return b.options.apply(options, preferStoredValue, b.hooks.ModeChannel, b.effortAxis())
 }
 
 // apply is the shared core of the two Base wrappers above; authority picks the value
@@ -535,7 +565,7 @@ func (b *Base) applyOptionGroupsKeepingStoredLocked(options []ConfigOption) (val
 // resolveCurrent). modeChannel tells it which mode option (if any) the provider already
 // consumes, so a claimed mode isn't double-rendered as an option. Caller holds the owning
 // Base.Mu.
-func (g *optionState) apply(options []ConfigOption, authority payloadAuthority, modeChannel ModeChannel, effortConfigID string) (valueChanged, listChanged bool) {
+func (g *optionState) apply(options []ConfigOption, authority payloadAuthority, modeChannel ModeChannel, axis effortAxis) (valueChanged, listChanged bool) {
 	// No configOptions delivered at all -> no information; leave the stored options
 	// untouched rather than wiping them. A non-empty payload is authoritative and complete
 	// (see the doc above), so it MAY legitimately drop an option that no longer applies.
@@ -612,7 +642,7 @@ func (g *optionState) apply(options []ConfigOption, authority payloadAuthority, 
 		if !surface {
 			continue
 		}
-		groups = append(groups, buildOptionGroup(option, current, effortConfigID))
+		groups = append(groups, buildOptionGroup(option, current, axis))
 		values[id] = current
 		g.markSurfaced(id)
 	}
@@ -744,7 +774,7 @@ func (g *optionState) mergeOptionValues(base map[string]string) optionmap.Map {
 // for applySettingsLive: its readback (CurrentOptions) drives the orphan reconcile, which would
 // otherwise DROP this just-accepted axis as one the live session no longer carries. A no-op
 // only for an empty value. Caller holds the owning Base.Mu.
-func (gs *optionState) recordOptimistic(configID, value, effortConfigID string) {
+func (gs *optionState) recordOptimistic(configID, value string, axis effortAxis) {
 	if value == "" {
 		return
 	}
@@ -777,7 +807,7 @@ func (gs *optionState) recordOptimistic(configID, value, effortConfigID string) 
 	if !ok {
 		tmpl = ConfigOption{ID: configID}
 	}
-	gs.groups = append(gs.groups, buildOptionGroup(tmpl, value, effortConfigID))
+	gs.groups = append(gs.groups, buildOptionGroup(tmpl, value, axis))
 	// A newly synthesized group grows the set -- a structural change the live UpdateSettings
 	// broadcast must see (the update-existing-value branch above returns first, as a value-only
 	// change that the structure-only comparison correctly ignores).

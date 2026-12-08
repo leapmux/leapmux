@@ -94,6 +94,7 @@ func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 		PermissionAllowsBypass: permissionAllowsBypass,
 		ModeChannel:            acp.ModeChannelPermissionMode,
 		EffortConfigID:         contracts.QwenConfigReasoningEffort,
+		EffortAutoValue:        qwenEffortDefault,
 		ModelDecorator:         decorateModel,
 		ExtraMethod:            a.handleExtraMethod,
 		// Qwen streams a foreground subagent in the parent session, tagged with

@@ -162,7 +162,7 @@ func TestACPSettingsSnapshotKeepsNativeValuesAndSettlementsTogether(t *testing.T
 	a.hooks.LocalOptionGroups = func() []*leapmuxv1.AvailableOptionGroup {
 		once.Do(func() {
 			a.Mu.Lock()
-			a.options.recordOptimistic(testThinkingEffort, "high", testThinkingEffort)
+			a.options.recordOptimistic(testThinkingEffort, "high", effortAxis{configID: testThinkingEffort})
 			a.options.markUnresolved(testThinkingEffort)
 			a.Mu.Unlock()
 		})

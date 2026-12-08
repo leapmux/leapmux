@@ -131,3 +131,28 @@ func TestQwenOutputStyleGroup(t *testing.T) {
 	require.Len(t, groups, 1)
 	assert.Equal(t, "Proactive", groups[0].GetCurrentValue())
 }
+
+// TestQwenEffortMenuLeadsWithTheModelDefaultAsAuto verifies that Qwen's `default` reasoning value,
+// which restores the model's own reasoning and drops the effort of `model.reasoningEffort`, leads
+// the menu under the label Auto, and that choosing it is a live write that the readback keeps.
+func TestQwenEffortMenuLeadsWithTheModelDefaultAsAuto(t *testing.T) {
+	t.Parallel()
+	server := newQwenSwitchServer("none", "default", "low", "medium", "high")
+	a, _, requests := newQwenAgent(t, nil, server.Respond)
+	server.Seed(a, false)
+
+	group := optionids.GroupByID(a.OptionGroups(), contracts.QwenConfigReasoningEffort)
+	require.NotNil(t, group)
+	var ids []string
+	for _, option := range group.GetOptions() {
+		ids = append(ids, option.GetId())
+	}
+	assert.Equal(t, []string{qwenEffortDefault, "high", "medium", "low", "none"}, ids)
+	assert.Equal(t, "Auto", group.GetOptions()[0].GetName())
+
+	result := a.UpdateSettings(map[string]string{contracts.QwenConfigReasoningEffort: qwenEffortDefault})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, []string{"reasoning_effort=default"}, acptest.ConfigWrites(requests()))
+	assert.Equal(t, qwenEffortDefault, agent.CurrentOptions(a.OptionGroups())[contracts.QwenConfigReasoningEffort])
+}

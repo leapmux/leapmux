@@ -11,6 +11,14 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
+// qwenEffortDefault is the value of Qwen Code's reasoning_effort config option that
+// restores the resolved model configuration's own reasoning and drops the effort that
+// `model.reasoningEffort` in ~/.qwen/settings.json applied ("Use the model or provider
+// default"). Qwen lists it only for a model whose reasoning profile states no
+// defaultEffort. The ACP base lists it first in the effort menu under the label Auto
+// (acp.Hooks.EffortAutoValue).
+const qwenEffortDefault = "default"
+
 // UpdateSettings applies a change of the Output Style through a restart,
 // because Qwen reads `--output-style` only at start. Every other axis goes to
 // the shared ACP writer.

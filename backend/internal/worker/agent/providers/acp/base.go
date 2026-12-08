@@ -3575,7 +3575,7 @@ func (b *Base) setConfigOptionForSession(sessionID, configID, value string, stil
 		b.applyOptionGroupsLocked(options)
 	} else {
 		b.options.markUnresolved(configID)
-		b.options.recordOptimistic(configID, value, b.hooks.EffortConfigID)
+		b.options.recordOptimistic(configID, value, b.effortAxis())
 	}
 	delete(b.options.deferredWrites, configID)
 	b.Mu.Unlock()

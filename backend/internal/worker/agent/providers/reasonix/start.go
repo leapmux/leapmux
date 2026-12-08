@@ -58,6 +58,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 				// Keep the launch selection until the session reports its current model.
 				InitialModel:         model,
 				ModeChannel:          acp.ModeChannelPermissionMode,
+				EffortAutoValue:      reasonixEffortAuto,
 				ModeSetter:           a.setReasonixMode,
 				InitializeResponse:   a.observeReasonixCapabilities,
 				ClientCapabilityMeta: map[string]any{"reasonix.io": map[string]any{"statusUpdates": map[string]any{"supported": true}}},
