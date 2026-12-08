@@ -20,6 +20,7 @@ import (
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 const fakeAmpThreadID = "T-00000000-0000-4000-8000-000000000001"
@@ -186,6 +187,31 @@ func TestFastModeReachesTheNativeLaunch(t *testing.T) {
 	require.NoError(t, agenttest.SendInput(h.agent, "ping", nil))
 	h.awaitTurnEnds(1)
 	assert.Contains(t, h.lines(h.createArgsFile), "--fast")
+}
+
+// The agent starts one process for each turn, so its root PID is the running
+// turn's process, and 0 between turns.
+func TestRootPIDFollowsTheRunningProcess(t *testing.T) {
+	t.Parallel()
+	h := newProcessHarness(t)
+	assert.Zero(t, h.agent.RootPID(), "no process runs before the first message")
+
+	require.NoError(t, agenttest.SendInput(h.agent, "hang", nil))
+	var proc *ampProcess
+	require.Eventually(t, func() bool {
+		h.agent.mu.Lock()
+		defer h.agent.mu.Unlock()
+		proc = h.agent.proc
+		return proc != nil && proc.sawInit.Load()
+	}, 30*time.Second, 5*time.Millisecond)
+	pid := h.agent.RootPID()
+	assert.Equal(t, proc.Cmd().Process.Pid, pid, "the PID of the running process")
+	assert.True(t, procutil.ProcessRuns(pid))
+
+	require.NoError(t, h.agent.Interrupt(agentapi.StopContext{}))
+	h.awaitTurnEnds(1)
+	h.awaitProcess(false)
+	assert.Zero(t, h.agent.RootPID(), "no process runs between turns")
 }
 
 // SIGINT makes Amp print its cancellation and exit. The turn ends as

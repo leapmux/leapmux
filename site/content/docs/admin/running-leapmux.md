@@ -157,12 +157,25 @@ Use the images at `ghcr.io/leapmux/leapmux` to run a Hub, a Worker, or both in o
 
 ### Image variants and tags
 
-| Variant | Tags | Example |
-| --- | --- | --- |
-| Alpine (default) | `:<version>`, `:<major>`, `:latest`, `:dev` | `ghcr.io/leapmux/leapmux:latest` |
-| Ubuntu | `:<version>-ubuntu`, `:<major>-ubuntu`, `:latest-ubuntu`, `:dev-ubuntu` | `ghcr.io/leapmux/leapmux:latest-ubuntu` |
+| Variant | Tags | Size | Example |
+| --- | --- | --- | --- |
+| Alpine (default) | `:<version>`, `:<major>`, `:latest`, `:dev` | about 180 MB | `ghcr.io/leapmux/leapmux:latest` |
+| Ubuntu | `:<version>-ubuntu`, `:<major>-ubuntu`, `:latest-ubuntu`, `:dev-ubuntu` | about 380 MB | `ghcr.io/leapmux/leapmux:latest-ubuntu` |
+| Alpine with a browser | `:<version>-browser`, `:<major>-browser`, `:latest-browser`, `:dev-browser` | about 1.1 GB | `ghcr.io/leapmux/leapmux:latest-browser` |
+| Ubuntu with a browser | `:<version>-ubuntu-browser`, `:<major>-ubuntu-browser`, `:latest-ubuntu-browser`, `:dev-ubuntu-browser` | about 1.3 GB | `ghcr.io/leapmux/leapmux:latest-ubuntu-browser` |
 
-Both variants support `linux/amd64` and `linux/arm64`. Pin a specific `:<version>` tag for predictable deployments. `:latest` tracks releases; `:dev` tracks `main`.
+Every variant supports `linux/amd64` and `linux/arm64`. The sizes are those of the unpacked `linux/arm64` images. Pin a specific `:<version>` tag for predictable deployments. `:latest` tracks releases; `:dev` tracks `main`.
+
+### Browser images
+
+A browser tab needs a browser on its Worker. The `-browser` variants hold one, with the system libraries that it needs and the Noto fonts, without which a page shows CJK text and emoji as boxes:
+
+- The Alpine browser image runs Alpine's Chromium, because Chrome for Testing has no build for Alpine.
+- The Ubuntu browser image runs the pinned Chrome for Testing, the version that a Worker downloads by itself elsewhere.
+
+Each browser image sets the browser for a standalone Worker and for the bundled Worker of `solo` or `dev` alike (`LEAPMUX_WORKER_BROWSER_EXECUTABLE` and `LEAPMUX_HUB_BROWSER_EXECUTABLE`). It also runs the browser without its sandbox (`LEAPMUX_WORKER_BROWSER_NO_SANDBOX` and `LEAPMUX_HUB_BROWSER_NO_SANDBOX`), because the image runs the Worker as root and a default container has no user namespaces. An exploit of a page therefore runs as root in the container, with the Worker's data and credentials, where the agents already run.
+
+A Worker in a lean image cannot run a browser. Its browser tabs show what to install instead: on Alpine, `apk add chromium`; on Ubuntu, the missing libraries and the `apt-get install` command for them. Use a `-browser` tag to open browser tabs in a container.
 
 ### Selecting the mode and volumes
 

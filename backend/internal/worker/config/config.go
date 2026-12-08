@@ -51,7 +51,54 @@ const (
 	// parallelism buys the sweep little; an operator who wants more asks for it
 	// by name.
 	DefaultMaxStartupConcurrency = 4
+
+	// DefaultBrowserIdleTimeout stops the browser of the BROWSER tabs when no
+	// tab used it for this long.
+	DefaultBrowserIdleTimeout = 15 * time.Minute
+
+	// DefaultBrowserMaxSessions caps the BROWSER tabs that run at once: 16
+	// sessions take about 1.3 GB.
+	DefaultBrowserMaxSessions = 16
 )
+
+// BrowserWindow is --browser-window: whether the browser gives each page a
+// window on this machine's display, hidden until the user shows it.
+type BrowserWindow string
+
+const (
+	// BrowserWindowAuto gives windows on a Worker that runs on the user's own
+	// machine: the Solo and Dev Worker, and the Desktop's local Worker. A
+	// standalone Worker runs headless.
+	BrowserWindowAuto BrowserWindow = "auto"
+	BrowserWindowOn   BrowserWindow = "on"
+	BrowserWindowOff  BrowserWindow = "off"
+)
+
+// ParseBrowserWindow reads a value of browser_window. An empty value is auto.
+func ParseBrowserWindow(raw string) (BrowserWindow, error) {
+	switch w := BrowserWindow(strings.ToLower(strings.TrimSpace(raw))); w {
+	case "":
+		return BrowserWindowAuto, nil
+	case BrowserWindowAuto, BrowserWindowOn, BrowserWindowOff:
+		return w, nil
+	default:
+		return "", fmt.Errorf("browser_window must be auto, on, or off, got %q", raw)
+	}
+}
+
+// Enabled resolves the setting for a Worker; onUsersMachine is true for the
+// Solo and Dev Worker and the Desktop's local Worker. The browser still runs
+// headless where the window mode cannot run (browser.ManagerConfig.Window).
+func (w BrowserWindow) Enabled(onUsersMachine bool) bool {
+	switch w {
+	case BrowserWindowOn:
+		return true
+	case BrowserWindowOff:
+		return false
+	default:
+		return onUsersMachine
+	}
+}
 
 // ResolveStartupConcurrency answers how many agent processes the resume sweep
 // may have inside their startup handshake at once. n <= 0 selects the default.
@@ -108,6 +155,27 @@ type Config struct {
 	EncryptionMode          string `koanf:"encryption_mode" json:"encryption_mode"`
 	UseLoginShell           bool   `koanf:"use_login_shell" json:"use_login_shell"`
 	SshEnabled              bool   `koanf:"ssh_enabled" json:"ssh_enabled"`
+
+	// The browser of the Worker's BROWSER tabs.
+	BrowserEnabled     bool          `koanf:"browser_enabled" json:"browser_enabled"`
+	BrowserExecutable  string        `koanf:"browser_executable" json:"browser_executable"`
+	BrowserDownload    bool          `koanf:"browser_download" json:"browser_download"`
+	BrowserIdleTimeout time.Duration `koanf:"browser_idle_timeout" json:"browser_idle_timeout"`
+	BrowserMaxSessions int           `koanf:"browser_max_sessions" json:"browser_max_sessions"`
+	BrowserNoSandbox   bool          `koanf:"browser_no_sandbox" json:"browser_no_sandbox"`
+	// BrowserWindow is auto, on, or off; auto means off for a standalone
+	// Worker. Validate and ValidateRuntime refuse any other value.
+	BrowserWindow string `koanf:"browser_window" json:"browser_window"`
+}
+
+// BrowserWindowEnabled resolves browser_window for a standalone Worker, whose
+// auto is off. It refuses a value other than auto, on, or off.
+func (c *Config) BrowserWindowEnabled() (bool, error) {
+	window, err := ParseBrowserWindow(c.BrowserWindow)
+	if err != nil {
+		return false, err
+	}
+	return window.Enabled(false), nil
 }
 
 // DefaultEncryptionMode is the canonical configuration value of the default suite.
@@ -150,6 +218,9 @@ func (c *Config) applyDurationDefaults() {
 	}
 	if c.APITimeout == 0 {
 		c.APITimeout = DefaultAPITimeout
+	}
+	if c.BrowserIdleTimeout == 0 {
+		c.BrowserIdleTimeout = DefaultBrowserIdleTimeout
 	}
 }
 
@@ -358,7 +429,7 @@ func (fd flagDef) register(fs *pflag.FlagSet) {
 // selects the defaults of the config file and the data directory, which follow
 // XDG_CONFIG_HOME and XDG_DATA_HOME.
 func workerFlagDefs(getenv func(string) string) []flagDef {
-	return []flagDef{
+	defs := []flagDef{
 		{name: "config", group: "Common options", usage: "path to config file", value: accountpaths.ConfigFile(getenv, workerMode)},
 		{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
 		{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: accountpaths.DataDir(getenv, workerMode)},
@@ -366,16 +437,31 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 		{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
 		{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},
 		{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
-		{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
-		{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
-		{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},
-		{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "JSON-RPC request timeout; " + internalconfig.UnitSyntax, value: DefaultAPITimeout},
-		// 0 means "resolve from this machine's core count" -- see Config.AgentStartupConcurrency.
-		{name: "agent-startup-concurrency", koanfKey: "agent_startup_concurrency", group: "Timeout and limit options", usage: fmt.Sprintf("how many agents to bring back at once after a restart (0 = %d, or the CPU count when that is lower); it never delays an agent you start yourself", DefaultMaxStartupConcurrency), value: 0},
-		{name: "db-max-conns", koanfKey: "db_max_conns", group: "SQLite database options", usage: "maximum number of open database connections", value: sqlitedb.DefaultMaxConns},
-		{name: "db-cache-size", koanfKey: "db_cache_size", group: "SQLite database options", usage: "SQLite page cache size (positive = pages, negative = KiB, e.g. -65536 = 64 MiB; 0 = default)", value: 0},
-		{name: "db-mmap-size", koanfKey: "db_mmap_size", group: "SQLite database options", usage: "SQLite memory-mapped I/O size in bytes (0 = disabled)", value: 0},
 	}
+	for _, spec := range BrowserFlagSpecs(false) {
+		usage := spec.Usage
+		if spec.Kind == BrowserFlagDuration {
+			usage += "; " + internalconfig.UnitSyntax
+		}
+		defs = append(defs, flagDef{
+			name:     spec.Name,
+			koanfKey: spec.KoanfKey,
+			group:    spec.Group,
+			usage:    usage,
+			value:    spec.Default,
+		})
+	}
+	return append(defs,
+		flagDef{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
+		flagDef{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
+		flagDef{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},
+		flagDef{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "JSON-RPC request timeout; " + internalconfig.UnitSyntax, value: DefaultAPITimeout},
+		// 0 means "resolve from this machine's core count" -- see Config.AgentStartupConcurrency.
+		flagDef{name: "agent-startup-concurrency", koanfKey: "agent_startup_concurrency", group: "Timeout and limit options", usage: fmt.Sprintf("how many agents to bring back at once after a restart (0 = %d, or the CPU count when that is lower); it never delays an agent you start yourself", DefaultMaxStartupConcurrency), value: 0},
+		flagDef{name: "db-max-conns", koanfKey: "db_max_conns", group: "SQLite database options", usage: "maximum number of open database connections", value: sqlitedb.DefaultMaxConns},
+		flagDef{name: "db-cache-size", koanfKey: "db_cache_size", group: "SQLite database options", usage: "SQLite page cache size (positive = pages, negative = KiB, e.g. -65536 = 64 MiB; 0 = default)", value: 0},
+		flagDef{name: "db-mmap-size", koanfKey: "db_mmap_size", group: "SQLite database options", usage: "SQLite memory-mapped I/O size in bytes (0 = disabled)", value: 0},
+	)
 }
 
 // Register adds the flags to fs, in the groups that the help prints.
@@ -486,7 +572,13 @@ func (c *Config) ValidateRuntime() error {
 	if _, err := c.EncryptionModeProto(); err != nil {
 		return err
 	}
-	return channelwire.ValidateConfiguredMaxMessageSize(c.MaxMessageSize)
+	if err := channelwire.ValidateConfiguredMaxMessageSize(c.MaxMessageSize); err != nil {
+		return err
+	}
+	if _, err := c.BrowserWindowEnabled(); err != nil {
+		return fmt.Errorf("%w (LEAPMUX_WORKER_BROWSER_WINDOW, --browser-window)", err)
+	}
+	return nil
 }
 
 // StatePath returns the path to the state file.

@@ -28,6 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Each OS family builds and pushes both its lean runtime and
+        # runtime-browser stages sequentially on the same Buildx daemon so
+        # builder and runtime-base run once per OS family.
         variant: [alpine, ubuntu]
         arch: [amd64, arm64]
 
@@ -106,6 +109,14 @@ jobs:
           arch: ${{ matrix.arch }}
           artifact-name: digest-${{ matrix.variant }}-${{ matrix.arch }}
 
+      - name: Upload browser image digest
+        uses: ./.github/actions/upload-docker-digest
+        with:
+          digest: ${{ steps.build.outputs.browser-digest }}
+          variant: ${{ matrix.variant }}-browser
+          arch: ${{ matrix.arch }}
+          artifact-name: digest-${{ matrix.variant }}-browser-${{ matrix.arch }}
+
   merge:
     needs: build
     runs-on: ubuntu-24.04
@@ -121,6 +132,10 @@ jobs:
             suffix: ''
           - variant: ubuntu
             suffix: '-ubuntu'
+          - variant: alpine-browser
+            suffix: '-browser'
+          - variant: ubuntu-browser
+            suffix: '-ubuntu-browser'
 
     steps:
       - name: Setup Docker Buildx
@@ -133,12 +148,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Download digests
+      # Each architecture's digest is downloaded by its exact name. A pattern
+      # such as digest-alpine-* also matches the artifacts of alpine-browser,
+      # whose digest files have the same names, so one variant's tags could
+      # point at the other variant's image.
+      - name: Download the amd64 digest
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digest-${{ matrix.variant }}-*
+          name: digest-${{ matrix.variant }}-amd64
           path: ${{ runner.temp }}/digests/${{ matrix.variant }}
-          merge-multiple: true
+
+      - name: Download the arm64 digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.variant }}-arm64
+          path: ${{ runner.temp }}/digests/${{ matrix.variant }}
 
       - name: Publish multi-architecture image
         shell: bash

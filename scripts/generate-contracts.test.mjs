@@ -18,6 +18,9 @@ import {
   bufDescriptor,
   checkArtifactKinds,
   checkBackgroundTaskRoles,
+  checkBrowserActivity,
+  checkBrowserFiles,
+  checkBrowserViewport,
   checkChatHistory,
   checkDesignTokens,
   checkDesktop,
@@ -51,6 +54,9 @@ import {
   emitGoArtifactKinds,
   emitGoArtifacts,
   emitGoBackgroundTaskRoles,
+  emitGoBrowserActivity,
+  emitGoBrowserFiles,
+  emitGoBrowserViewport,
   emitGoChatHistory,
   emitGoDesignTokens,
   emitGoDesktop,
@@ -74,6 +80,9 @@ import {
   emitTsArtifactKinds,
   emitTsArtifacts,
   emitTsBackgroundTaskRoles,
+  emitTsBrowserActivity,
+  emitTsBrowserFiles,
+  emitTsBrowserViewport,
   emitTsChatHistory,
   emitTsDesignTokens,
   emitTsDesktop,
@@ -157,6 +166,7 @@ const RETRY = readContract('retry')
 const CHAT_HISTORY = readContract('chat-history')
 const PAGINATION = readContract('pagination')
 const FILE_READ = readContract('file-read')
+const BROWSER_FILES = readContract('browser-files')
 const TERMINAL = readContract('terminal')
 const TRUSTED_PROXIES = readContract('trusted-proxies')
 const USER_SETTINGS = readContract('user-settings')
@@ -330,6 +340,33 @@ describe('checkHeaders / checkRetry', () => {
     )
   })
 
+  it('rejects a contract with no session cookies', () => {
+    const { sessionCookies: _, ...withoutCookies } = HEADERS
+    expectContractError(() => checkHeaders(withoutCookies), 'sessionCookies must be an object')
+  })
+
+  it('rejects a session cookie with no name-table entry instead of emitting nothing', () => {
+    expectContractError(
+      () => checkHeaders({
+        ...HEADERS,
+        sessionCookies: { ...HEADERS.sessionCookies, legacy: 'old-session' },
+      }),
+      'has no SESSION_COOKIE_GO_NAMES entry',
+    )
+  })
+
+  it('rejects a secure cookie that is not the __Host- form of the plain name', () => {
+    for (const secure of ['__Host-other-session', '__Secure-leapmux-session', 'leapmux-session']) {
+      expectContractError(
+        () => checkHeaders({
+          ...HEADERS,
+          sessionCookies: { ...HEADERS.sessionCookies, secure },
+        }),
+        'sessionCookies.secure must be "__Host-" plus sessionCookies.plain',
+      )
+    }
+  })
+
   it('rejects jitter at or above 1 on any policy', () => {
     expectContractError(
       () => checkRetry({
@@ -462,6 +499,41 @@ describe('checkTerminal', () => {
         'scrollbackLines must be a non-negative safe integer',
       )
     }
+  })
+})
+
+describe('checkBrowserFiles', () => {
+  it('accepts the shipped contract', () => {
+    expect(() => checkBrowserFiles(BROWSER_FILES, WIRE)).not.toThrow()
+  })
+
+  it('rejects a limit that is not a positive safe integer', () => {
+    for (const value of [0, -1, 1.5, 2 ** 53, undefined, '8']) {
+      expectContractError(
+        () => checkBrowserFiles({ ...BROWSER_FILES, providedFilesMax: value }, WIRE),
+        'providedFilesMax must be a positive safe integer',
+      )
+      expectContractError(
+        () => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: value }, WIRE),
+        'providedBytesMax must be a positive safe integer',
+      )
+    }
+  })
+
+  it('rejects a byte limit that is no whole number of MiB', () => {
+    expectContractError(
+      () => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: BROWSER_FILES.providedBytesMax - 1 }, WIRE),
+      'providedBytesMax must be a whole number of MiB',
+    )
+  })
+
+  it('rejects a byte limit that leaves no room for the envelope in the default payload budget', () => {
+    const room = WIRE.maxMessageSizeBytes - (1 << 20)
+    expect(() => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: room }, WIRE)).not.toThrow()
+    expectContractError(
+      () => checkBrowserFiles({ ...BROWSER_FILES, providedBytesMax: room + (1 << 20) }, WIRE),
+      'providedBytesMax must leave 1048576 bytes of maxMessageSizeBytes in wire.json',
+    )
   })
 })
 
@@ -696,6 +768,17 @@ describe('emitters', () => {
     expect(go).not.toContain('var ')
   })
 
+  it('emits the Hub session-cookie names to Go and TS', () => {
+    expect(HEADERS.sessionCookies).toEqual({
+      plain: 'leapmux-session',
+      secure: '__Host-leapmux-session',
+    })
+    expect(emitGoHeaders(HEADERS)).toMatch(/SessionCookieName += "leapmux-session"/)
+    expect(emitGoHeaders(HEADERS)).toMatch(/SecureSessionCookieName += "__Host-leapmux-session"/)
+    expect(emitTsHeaders(HEADERS)).toContain('export const SESSION_COOKIE_NAME = "leapmux-session" as const')
+    expect(emitTsHeaders(HEADERS)).toContain('export const SECURE_SESSION_COOKIE_NAME = "__Host-leapmux-session" as const')
+  })
+
   it('quotes strings as Go and TS both accept', () => {
     expect(emitGoHeaders(HEADERS)).toContain('"Leapmux-Elevation-Required"')
     // The TypeScript emitter uses JSON.stringify. It produces the double quotes
@@ -719,6 +802,17 @@ describe('emitters', () => {
     const ts = emitTsPagination(PAGINATION)
     expect(ts).toContain('DEFAULT_PAGE_LIMIT = 50 as const')
     expect(ts).toContain('MAX_PAGE_LIMIT = 500 as const')
+  })
+
+  it('emits the browser file limits for Go and TypeScript', () => {
+    // Values other than the shipped ones, so each value comes from its own field.
+    const limits = { ...BROWSER_FILES, providedFilesMax: 3, providedBytesMax: 5 << 20 }
+    const go = emitGoBrowserFiles(limits)
+    expect(go).toContain('\tBrowserProvidedFilesMax = 3\n')
+    expect(go).toContain('\tBrowserProvidedBytesMax = 5242880\n')
+    const ts = emitTsBrowserFiles(limits)
+    expect(ts).toContain('export const BROWSER_PROVIDED_FILES_MAX = 3 as const\n')
+    expect(ts).toContain('export const BROWSER_PROVIDED_BYTES_MAX = 5242880 as const\n')
   })
 
   it('emits the terminal scrollback for Go and TypeScript', () => {
@@ -1971,6 +2065,11 @@ describe('generate', () => {
       'backend/generated/contracts/artifacts.go',
       'backend/generated/contracts/attachment-media.go',
       'backend/generated/contracts/background-task-roles.go',
+      'backend/generated/contracts/browser-activity.go',
+      'backend/generated/contracts/browser-documents.go',
+      'backend/generated/contracts/browser-files.go',
+      'backend/generated/contracts/browser-pick.go',
+      'backend/generated/contracts/browser-viewport.go',
       'backend/generated/contracts/captcha.go',
       'backend/generated/contracts/chat-history.go',
       'backend/generated/contracts/claude-protocol.go',
@@ -2035,6 +2134,11 @@ describe('generate', () => {
       'frontend/src/generated/contracts/artifacts.ts',
       'frontend/src/generated/contracts/attachment-media.ts',
       'frontend/src/generated/contracts/background-task-roles.ts',
+      'frontend/src/generated/contracts/browser-activity.ts',
+      'frontend/src/generated/contracts/browser-documents.ts',
+      'frontend/src/generated/contracts/browser-files.ts',
+      'frontend/src/generated/contracts/browser-pick.ts',
+      'frontend/src/generated/contracts/browser-viewport.ts',
       'frontend/src/generated/contracts/captcha.ts',
       'frontend/src/generated/contracts/chat-history.ts',
       'frontend/src/generated/contracts/claude-protocol.ts',
@@ -2116,6 +2220,39 @@ describe('generate', () => {
     expect(ts.match(/^export const /gm)).toHaveLength(limits.length)
     expect(goLimits.sort()).toEqual(limits)
     expect(tsLimits.sort()).toEqual(limits)
+  })
+
+  it('reports invalid browser-viewport limits as a ContractError', () => {
+    const dir = contractScratchDirectory('browser-viewport-invalid')
+    try {
+      cpSync(join(ROOT, 'contracts'), dir, { recursive: true })
+      const viewportPath = join(dir, 'browser-viewport.json')
+      const viewport = JSON.parse(readFileSync(viewportPath, 'utf8'))
+      viewport.minSizePx = viewport.maxSizePx + 1
+      writeFileSync(viewportPath, JSON.stringify(viewport, null, 2))
+      expect(() => generate(dir, DESCRIPTOR)).toThrow(ContractError)
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('validates and emits browser-activity and browser-viewport contracts', () => {
+    const activity = JSON.parse(readFileSync(new URL('../contracts/browser-activity.json', import.meta.url), 'utf8'))
+    const viewport = JSON.parse(readFileSync(new URL('../contracts/browser-viewport.json', import.meta.url), 'utf8'))
+    expect(() => checkBrowserActivity(activity)).not.toThrow()
+    expect(() => checkBrowserActivity({ maxEntries: 0 })).toThrow(ContractError)
+    expect(() => checkBrowserActivity({ maxEntries: 1.5 })).toThrow(ContractError)
+    expect(emitGoBrowserActivity(activity)).toContain(`const BrowserActivityMaxEntries = ${activity.maxEntries}`)
+    expect(emitTsBrowserActivity(activity)).toContain(`export const BROWSER_ACTIVITY_MAX_ENTRIES = ${activity.maxEntries} as const`)
+
+    expect(() => checkBrowserViewport(viewport)).not.toThrow()
+    expect(() => checkBrowserViewport({ ...viewport, minSizePx: 0 })).toThrow(ContractError)
+    expect(() => checkBrowserViewport({ ...viewport, maxSizePx: 0 })).toThrow(ContractError)
+    expect(() => checkBrowserViewport({ ...viewport, minSizePx: viewport.maxSizePx + 1 })).toThrow(ContractError)
+    expect(() => checkBrowserViewport({ ...viewport, maxDeviceScaleFactor: 0 })).toThrow(ContractError)
+    expect(emitGoBrowserViewport(viewport)).toContain(`\tBrowserViewportMinSizePx            = ${viewport.minSizePx}\n\tBrowserViewportMaxSizePx            = ${viewport.maxSizePx}\n\tBrowserViewportMaxDeviceScaleFactor = ${viewport.maxDeviceScaleFactor}`)
+    expect(emitTsBrowserViewport(viewport)).toContain(`export const BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR = ${viewport.maxDeviceScaleFactor} as const`)
   })
 
   it('validates artifact-kinds enum coverage, defaults, unique extensions, and emitters', () => {
@@ -3081,6 +3218,20 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     }, ['SCOPE_UNSPECIFIED', 'SCOPE_ACCOUNT_READ', 'SCOPE_NEW_UNCOVERED']), 'SCOPE_NEW_UNCOVERED')
   })
 
+  it('rejects a browser scope that no category lists', () => {
+    // The categories must partition the grantable scopes, so a consent screen
+    // can never omit the scope that lets an app act as the user in a browser.
+    const shipped = readContract('scopes')
+    const categories = shipped.categories.map(category => ({
+      ...category,
+      scopes: category.scopes.filter(scope => scope !== 'SCOPE_BROWSER_READ'),
+    }))
+    expectContractError(
+      () => checkScopes({ ...shipped, categories }, enumValues(DESCRIPTOR, 'leapmux/v1/scope.proto', 'Scope')),
+      'SCOPE_BROWSER_READ',
+    )
+  })
+
   it('rejects an oauthPage token missing from one palette variant', () => {
     const theme = {
       light: { '--background': 'a', '--accent': 'b' },
@@ -3129,6 +3280,43 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     expect(ts).toContain('  brightCyan: "#19b8d0",')
     expect(ts).toContain('export const darkAnsi = {')
     expect(ts).toContain('  brightWhite: "#dee3e4",')
+  })
+
+  it('emits the light primary color as Go RGB in emitGoTheme', () => {
+    const go = emitGoTheme(readContract('theme-default'))
+    expect(go).toContain('var PrimaryLightRGB = [3]uint8{15, 118, 110}')
+    const hex = structuredClone(readContract('theme-default'))
+    hex.light['--primary'] = '#0f766e'
+    expectContractError(() => emitGoTheme(hex), 'light --primary must be an rgb(R G B) color')
+    const outOfRange = structuredClone(readContract('theme-default'))
+    outOfRange.light['--primary'] = 'rgb(15 300 110)'
+    expectContractError(() => emitGoTheme(outOfRange), 'light --primary must be an rgb(R G B) color')
+  })
+
+  it('takes each channel of the light primary color up to 255', () => {
+    const theme = structuredClone(readContract('theme-default'))
+    theme.light['--primary'] = 'rgb(255 0 255)'
+    expect(emitGoTheme(theme)).toContain('var PrimaryLightRGB = [3]uint8{255, 0, 255}')
+    for (const primary of [
+      'rgb(0 0 256)',
+      'rgb(15, 118, 110)',
+      'rgb(15 118)',
+      ' rgb(15 118 110)',
+      undefined,
+    ]) {
+      const refused = structuredClone(readContract('theme-default'))
+      if (primary === undefined)
+        delete refused.light['--primary']
+      else
+        refused.light['--primary'] = primary
+      expectContractError(() => emitGoTheme(refused), 'light --primary must be an rgb(R G B) color')
+    }
+  })
+
+  it('emits decimal RGB channels when the CSS numbers have leading zeros', () => {
+    const theme = structuredClone(readContract('theme-default'))
+    theme.light['--primary'] = 'rgb(015 00118 0110)'
+    expect(emitGoTheme(theme)).toContain('var PrimaryLightRGB = [3]uint8{15, 118, 110}')
   })
 
   it('rejects an impliedBy cycle', () => {
@@ -3877,11 +4065,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     sshAskpassHelper: 'F_U',
     sshConfig: 'G_T',
   })
-  const cookies = () => ({
-    plain: 'session',
-    secure: '__Host-session',
-  })
-
   // Supply every event when a fixture must pass the tauriEvents coverage check.
   const events = () => ({
     sidecarLog: 's:l',
@@ -3910,7 +4093,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -3922,7 +4104,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
   it('rejects a missing or empty DEV frontend URL', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -3933,7 +4114,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: '',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4012,7 +4192,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: {
         ...events(),
         sidecarLog: 'same:event',
@@ -4034,7 +4213,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'SAME_X',
       },
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4051,7 +4229,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
         extra: 'D_W',
       },
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4062,7 +4239,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: {
         ...events(),
         extra: 'e:x',
@@ -4076,7 +4252,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
@@ -4097,7 +4272,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
       expectContractError(() => checkDesktop({
         envVars: envVars(),
         devFrontendUrl: 'http://localhost:4328',
-        sessionCookies: cookies(),
         tauriEvents: events(),
         ipcHeaders: ipcHeaders(),
         windowBehavior: behavior(),
@@ -4116,7 +4290,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
@@ -4136,7 +4309,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
@@ -4165,7 +4337,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4182,7 +4353,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4202,7 +4372,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4219,7 +4388,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4267,14 +4435,11 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expect(emitRsDesktop(d)).toContain('pub const ENV_DEV_FRONTEND: &str = "LEAPMUX_HUB_DEV_FRONTEND"')
   })
 
-  it('emits the Hub session-cookie names to Go only', () => {
+  it('emits no Hub session-cookie name, which headers.json owns', () => {
     const d = readContract('desktop')
-    expect(d.sessionCookies).toEqual({
-      plain: 'leapmux-session',
-      secure: '__Host-leapmux-session',
-    })
-    expect(emitGoDesktop(d)).toMatch(/SessionCookieName += "leapmux-session"/)
-    expect(emitGoDesktop(d)).toMatch(/SecureSessionCookieName += "__Host-leapmux-session"/)
+    expect(d.sessionCookies).toBeUndefined()
+    expect(emitGoDesktop(d)).not.toContain('SessionCookieName')
+    // The Rust shell reads no Hub cookie: the sidecar's jar holds the session.
     expect(emitRsDesktop(d)).not.toContain('SESSION_COOKIE_NAME')
     expect(emitRsDesktop(d)).not.toContain('SECURE_SESSION_COOKIE_NAME')
   })

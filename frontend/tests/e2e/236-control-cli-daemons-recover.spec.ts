@@ -1,5 +1,5 @@
 /**
- * End-to-end coverage for all 48 `daemon`, `up`, `down`, and `recover` CLI leaf
+ * End-to-end coverage for all 51 `daemon`, `up`, `down`, and `recover` CLI leaf
  * commands against real isolated `--data-dir` instances and a live Hub:
  *
  *   recover create-admin|reset-password|db path|db version|db migrate,
@@ -9,6 +9,7 @@
  *   daemon dev run|status|logs|stop|disable|enable|start|restart,
  *   daemon worker register|run|status|logs|stop|deregister|disable|enable|start|restart,
  *   daemon worker cross-worker-pins list|get|remove,
+ *   daemon worker browser install|deps|check,
  *   up, down.
  *
  * Native OS service installation (`enable|start|restart|up`) is exercised via
@@ -17,9 +18,11 @@
  * spec never mutates host launchd or systemd units.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import process from 'node:process'
+import { chromium, expect } from '@playwright/test'
 import { test } from './fixtures'
 import { loginViaAPI } from './helpers/api'
 import { CLIError, mintCLITokenForAdmin, runCLI, runCLILocal } from './helpers/cli'
@@ -27,6 +30,7 @@ import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getGlobalState, hubSpawnEnv, waitForHubStart } from './helpers/server'
+import { closeServer, listen } from './helpers/testPages'
 
 /** Wait for a spawned child process to exit and return its exit code or signal. */
 function waitForExit(proc: ReturnType<typeof spawnTestProcess>): Promise<{ code: number | null, signal: NodeJS.Signals | null }> {
@@ -558,5 +562,96 @@ test.describe('control CLI daemons and recover commands', () => {
     expect(dereg.status).toBe('deregistered')
     expect(dereg.worker_id).toBe(newWorkerId)
     expect(existsSync(join(workerDir, 'state.json'))).toBe(false)
+  })
+
+  test('installs, lists the packages of, and checks the browser of a worker', async () => {
+    const workerDir = createTestDirectory('leapmux-cli-worker-browser-')
+    // An absent configuration file keeps the developer's own Worker settings out.
+    const selection = [
+      '--data-dir',
+      workerDir,
+      '--config',
+      join(workerDir, 'absent-worker.yaml'),
+    ]
+    // The sandbox of a Linux runner or container refuses to start, and the
+    // command checks LeapMux, not the sandbox.
+    const env = { LEAPMUX_WORKER_BROWSER_EXECUTABLE: '', LEAPMUX_WORKER_BROWSER_NO_SANDBOX: 'true' }
+
+    // The download goes through a proxy that refuses every tunnel, so the
+    // install fails before it downloads anything. The Go tests install from a
+    // local HTTPS server.
+    const proxy = createServer()
+    proxy.on('connect', (_request, socket) => socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'))
+    const proxyPort = await listen(proxy)
+    try {
+      const proxyURL = `http://127.0.0.1:${proxyPort}`
+      const installDir = join(workerDir, 'browser-install')
+      await expect(runCLILocal([
+        'daemon',
+        'worker',
+        'browser',
+        'install',
+        '--dir',
+        installDir,
+        ...selection,
+      ], {
+        env: {
+          ...env,
+          HTTPS_PROXY: proxyURL,
+          https_proxy: proxyURL,
+          NO_PROXY: '',
+          no_proxy: '',
+        },
+      })).rejects.toThrow(/download Chrome for Testing \S+ for \S+/)
+      const leftovers = existsSync(installDir)
+        ? readdirSync(installDir, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name)
+        : []
+      expect(leftovers).toEqual([])
+    }
+    finally {
+      await closeServer(proxy)
+    }
+
+    // The suite's own Chromium stands in for the Worker's browser. Only Linux
+    // with apt-cache resolves packages, so elsewhere the list is empty.
+    const executable = chromium.executablePath()
+    const deps = await runCLILocal([
+      'daemon',
+      'worker',
+      'browser',
+      'deps',
+      '--exe',
+      executable,
+      ...selection,
+    ], { env }) as { packages: string[] }
+    expect(Array.isArray(deps.packages)).toBe(true)
+    if (process.platform !== 'linux')
+      expect(deps.packages).toEqual([])
+    for (const name of deps.packages)
+      expect(name).toMatch(/^[a-z0-9][a-z0-9+.-]+$/)
+
+    const check = await runCLILocal([
+      'daemon',
+      'worker',
+      'browser',
+      'check',
+      '--exe',
+      executable,
+      ...selection,
+    ], { env }) as { executable: string, version: string }
+    expect(check.executable).toBe(executable)
+    expect(check.version).toMatch(/Chrome\/\d+\.\d+\.\d+\.\d+/)
+
+    // Without --exe and with nothing installed, the check downloads nothing
+    // and states how to install the browser.
+    await expect(runCLILocal([
+      'daemon',
+      'worker',
+      'browser',
+      'check',
+      ...selection,
+    ], { env }))
+      .rejects
+      .toMatchObject({ code: 'not_found' })
   })
 })

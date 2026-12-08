@@ -987,6 +987,36 @@ func TestInspectLastTabClose_LoneFileTabOnDirtyBranchPrompts(t *testing.T) {
 	assert.Empty(t, resp.GetErrorHint())
 }
 
+// A BROWSER tab carries the working directory of the tab that opened it, so
+// a close reads its branch from that directory: the lone browser tab on a
+// dirty branch prompts, and an open browser tab keeps the branch alive when
+// the agent beside it closes.
+func TestInspectLastTabClose_BrowserTabReadsItsWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	repoDir := initRepo(t)
+	run(t, repoDir, "git", "checkout", "-b", "lone-browser")
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("dirty\n"), 0o644))
+	payload := browserTabPayload("http://localhost:5173/", "", "")
+	payload.WorkingDir = repoDir
+	require.NoError(t, svc.TabPayloads.Register(context.Background(), RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-lone", Payload: payload}))
+
+	resp, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_BROWSER, "browser-lone", "user-1")
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH, resp.GetTarget())
+	assert.True(t, resp.GetShouldPrompt())
+	assert.Equal(t, "lone-browser", resp.GetBranchName())
+	assert.True(t, resp.GetGitState().GetHasUncommittedChanges())
+	assert.Empty(t, resp.GetErrorHint(), "the browser tab's directory is a readable repository")
+
+	createAgentForPath(t, svc, "agent-beside-browser", repoDir)
+	resp, err = svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-beside-browser", "user-1")
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE, resp.GetTarget())
+	assert.False(t, resp.GetShouldPrompt(), "the open browser tab is a sibling on the branch")
+}
+
 // A CLOSED agent is not a branch sibling.
 //
 // "Open" means something different per tab type, and `tab_locations` is where

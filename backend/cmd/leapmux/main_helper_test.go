@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 		// main ends the process with its own exit code.
 		main()
 	}
+	if code, ok := runAsFakeBrowser(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	os.Exit(m.Run())
 }
 

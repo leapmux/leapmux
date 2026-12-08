@@ -1244,7 +1244,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ctx,
 				caller.UserID,
 				func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
-				func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					// Use the cancellable stream ctx, not bgCtx: a client cancel
 					// frame during a slow/large snapshot must retire the stream
 					// rather than wait for a SQLite lock, a wait with no
@@ -1259,16 +1259,16 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					}
 					return events
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(ctx context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					data, err := proto.Marshal(evt)
 					if err != nil {
 						return err
 					}
-					return sender.SendStream(&leapmuxv1.InnerStreamMessage{Payload: data})
+					return sendStreamWhileActive(ctx, sender, &leapmuxv1.InnerStreamMessage{Payload: data})
 				},
 			)
 			if errors.Is(err, errPrivateEventOverflow) {
-				_ = sender.SendStream(channelwire.NewStreamError(int32(codes.Unavailable), "private artifact state changed. Subscribe again"))
+				_ = sendStreamWhileActive(parent, sender, channelwire.NewStreamError(int32(codes.Unavailable), "private event subscription fell behind. Subscribe again"))
 			}
 		})
 
@@ -5057,17 +5057,16 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 }
 
 // tabTypeReadScope returns the scope that governs the facts a tab of this kind
-// carries, and whether any scope beyond the stream's own file:read floor
-// applies.
+// carries, and whether a scope applies.
 //
-// An AGENT or a TERMINAL tab's title, and an IMAGE payload's agent id, message
-// seq and title, all describe a transcript or a session. agent:read and
-// tabTypeReadScope returns the read scope governing a tab kind. Every real
-// TabType has an explicit scope; TAB_TYPE_UNSPECIFIED returns (_, false) and
-// callerReadsTabType fails closed on it.
+// Every real TabType has an explicit scope: AGENT and IMAGE use agent:read,
+// ARTIFACT and ARTIFACTS use artifact:read, TERMINAL uses terminal:read,
+// BROWSER uses browser:read, and FILE uses file:read. TAB_TYPE_UNSPECIFIED
+// returns (_, false) and callerReadsTabType fails closed on it.
 //
 // The switch lists every kind and has no default, so `exhaustive` fails the
-// build when a new TabType arrives without an answer here.
+// build when a new TabType arrives without an answer here. A default would
+// silently let the next payload-backed kind slip past per-kind access checks.
 func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 	switch tabType {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_IMAGE:
@@ -5076,6 +5075,8 @@ func tabTypeReadScope(tabType leapmuxv1.TabType) (leapmuxv1.Scope, bool) {
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return leapmuxv1.Scope_SCOPE_TERMINAL_READ, true
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		return leapmuxv1.Scope_SCOPE_BROWSER_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_FILE:
 		return leapmuxv1.Scope_SCOPE_FILE_READ, true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:

@@ -9,6 +9,7 @@ import Code from 'lucide-solid/icons/code'
 import File from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import GitBranch from 'lucide-solid/icons/git-branch'
+import Globe from 'lucide-solid/icons/globe'
 import Image from 'lucide-solid/icons/image'
 import Layers from 'lucide-solid/icons/layers'
 import Table from 'lucide-solid/icons/table'
@@ -19,6 +20,7 @@ import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/g
 import { saveBytesFile } from '~/lib/fileDownload'
 import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { extractUrlHost } from '~/lib/url'
 import { ArtifactActions } from './ArtifactActions'
 import { peekCachedArtifactBody, readArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
@@ -229,6 +231,10 @@ export function ArtifactInline(props: {
       return meta
     return props.publication.summary || undefined
   }
+  const browserProvenance = () => props.publication.provenance?.kind === 'browser'
+    ? props.publication.provenance
+    : undefined
+  const browserHost = () => extractUrlHost(browserProvenance()?.sanitizedUrl) || 'Browser'
   const hasBody = () => effectiveBody() !== undefined || reservedHeight() !== undefined || hasDeterministicInlineStage()
 
   return (
@@ -238,6 +244,10 @@ export function ArtifactInline(props: {
       data-artifact-revision={props.publication.revisionId}
       data-artifact-title={props.publication.title}
       data-artifact-ordinal={props.publication.ordinal}
+      data-artifact-origin-kind={browserProvenance()
+        ? 'browser'
+        : undefined}
+      data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
     >
       <div class={hasBody()
         ? `${artifactCardHeader} ${artifactCardHeaderBordered}`
@@ -260,6 +270,13 @@ export function ArtifactInline(props: {
                 v
                 {props.publication.ordinal}
               </span>
+              <Show when={browserProvenance()}>
+                <span class={artifactVersionBadge} data-testid="artifact-inline-browser-provenance">
+                  <Icon icon={Globe} size="xs" />
+                  {' '}
+                  {browserHost()}
+                </span>
+              </Show>
             </h3>
             <Show when={subtitle()}>
               {text => <p class={artifactCardSummary}>{text()}</p>}

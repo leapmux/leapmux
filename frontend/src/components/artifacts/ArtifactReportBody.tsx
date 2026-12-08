@@ -13,6 +13,8 @@ import { saveBytesFile } from '~/lib/fileDownload'
 import { usePrefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { artifactTableDownloadName, exportArtifactTableCsv } from './artifactExport'
 import { ArtifactGraph } from './ArtifactGraph'
+import { ArtifactRaster } from './ArtifactRaster'
+import { inspectArtifactRaster } from './artifactRasterSource'
 import { ALL_FILTER_VALUES_LABEL, fencedArtifactMarkdown, filterOptions, filterReportTableRows, fixedReportChart, projectTableChart, reportDataChart } from './artifactReportModel'
 import { artifactActionOutline, artifactFilterLabel, artifactStack, artifactSummary, artifactTitle, artifactToolbar } from './artifacts.css'
 import { ArtifactTable } from './ArtifactTable'
@@ -169,6 +171,26 @@ export function ArtifactReportBody(props: {
             }}
             selectedRowId={selectedRowId(graph.selectionTableId)}
           />
+        )
+      }
+      case 'image': {
+        const image = block.body.value
+        const inspected = createMemo(() => props.visible
+          ? inspectArtifactRaster(image.data)
+          : undefined)
+        return (
+          <figure class={artifactStack} style={{ margin: 0 }}>
+            <ArtifactRaster
+              source={inspected()}
+              title={image.alt || block.title || props.report.title}
+              visible={props.visible}
+              inline
+              readiness={props.readiness}
+            />
+            <Show when={image.caption}>
+              {caption => <figcaption class={artifactSummary}>{caption()}</figcaption>}
+            </Show>
+          </figure>
         )
       }
       default:

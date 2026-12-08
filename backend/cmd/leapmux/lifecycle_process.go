@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/hub"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/logging"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/solo"
@@ -64,6 +65,10 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 	mode, err := cfg.EncryptionModeProto()
 	if err != nil {
 		return err
+	}
+	browserWindow, err := cfg.BrowserWindowEnabled()
+	if err != nil {
+		return fmt.Errorf("validate runtime configuration: %w", err)
 	}
 	level, err := logging.ParseLevel(cfg.LogLevel)
 	if err != nil {
@@ -143,9 +148,18 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 		EncryptionMode:          mode,
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
-		ControlCLI:              controlCLIExecutable(),
-		OnDeregister:            func() error { return clearDeletedWorkerState(cfg) },
-		ReconnectWake:           runtime.ReconnectSignal(),
+		Browser: browser.Settings{
+			Enabled:     cfg.BrowserEnabled,
+			Executable:  cfg.BrowserExecutable,
+			Download:    cfg.BrowserDownload,
+			IdleTimeout: cfg.BrowserIdleTimeout,
+			MaxSessions: cfg.BrowserMaxSessions,
+			NoSandbox:   cfg.BrowserNoSandbox,
+			Window:      browserWindow,
+		},
+		ControlCLI:    controlCLIExecutable(),
+		OnDeregister:  func() error { return clearDeletedWorkerState(cfg) },
+		ReconnectWake: runtime.ReconnectSignal(),
 	})
 	return reregistrationAdvice(err)
 }

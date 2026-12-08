@@ -35,7 +35,7 @@ func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
 	method := "worker." + leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
 	_, err = router.CallInner(t.Context(), token, method, data, "local")
 	require.NoError(t, err)
-	assert.True(t, local.gotCaller.LocalControl)
+	assert.True(t, local.gotCaller.IsLocalIPC())
 	assert.Equal(t, token.TabID, local.gotCaller.SourceTabID)
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, local.gotCaller.SourceTabType)
 	assert.Equal(t, token.ControlLaunchID, local.gotCaller.ControlLaunchID)

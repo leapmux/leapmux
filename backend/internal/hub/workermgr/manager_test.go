@@ -66,7 +66,15 @@ func newOwnedTestConn(t *testing.T, workerID, owner string, write func(*leapmuxv
 	if write == nil {
 		write = func(*leapmuxv1.ConnectResponse) error { return nil }
 	}
-	conn, pump := NewConn(ctx, cancel, workerID, owner, sendq.NewMaxBytesPoolForTest(), func(_ context.Context, msg *leapmuxv1.ConnectResponse) error { return write(msg) }, greeting, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID:      workerID,
+		Owner:         owner,
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(_ context.Context, msg *leapmuxv1.ConnectResponse) error { return write(msg) },
+		OnChannelShed: ignoreChannelShed,
+		Greeting:      greeting,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 	return conn, pump
 }

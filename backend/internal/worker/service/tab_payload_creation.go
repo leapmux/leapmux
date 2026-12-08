@@ -2,39 +2,187 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 
+	"google.golang.org/grpc/codes"
+
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"google.golang.org/protobuf/proto"
 )
 
+type stagedBrowserDoc struct {
+	docID     string
+	mediaType string
+	data      []byte
+}
+
+func randomOfflineDocID() (string, error) {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("generate offline document id: %w", err)
+	}
+	return "d" + hex.EncodeToString(raw[:]), nil
+}
+
+func (svc *Service) resolveOfflineBrowserDocument(ctx context.Context, caller channel.Caller, doc *leapmuxv1.BrowserArtifactDocument) (*stagedBrowserDoc, string, error) {
+	if doc == nil {
+		return nil, "", nil
+	}
+	if svc.DataDir == "" {
+		return nil, "", browserRefusal(codes.Unavailable, "this Worker has no data directory to stage offline documents")
+	}
+	inlineMediaType, err := validateOfflineBrowserDocument(doc)
+	if err != nil {
+		return nil, "", err
+	}
+	var (
+		data      []byte
+		mediaType = inlineMediaType
+		title     = doc.GetTitle()
+	)
+	switch src := doc.GetSource().(type) {
+	case *leapmuxv1.BrowserArtifactDocument_Address:
+		decoded, rev, err := svc.readDirectUserArtifactBytes(
+			ctx, caller, src.Address, contracts.MaxArtifactSourceBytes,
+			func(snap db.ArtifactSnapshot) error {
+				switch snap.Kind {
+				case leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML:
+					mediaType = "text/html; charset=utf-8"
+					return nil
+				case leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG:
+					mediaType = "image/svg+xml"
+					return nil
+				default:
+					return browserRefusal(codes.InvalidArgument, "only HTML and SVG artifacts can open in an offline browser tab")
+				}
+			},
+		)
+		if err != nil {
+			return nil, "", err
+		}
+		data = decoded
+		if title == "" {
+			title = rev.GetTitle()
+		}
+	case *leapmuxv1.BrowserArtifactDocument_Inline:
+		data = src.Inline.GetContent()
+	}
+
+	docID, err := randomOfflineDocID()
+	if err != nil {
+		return nil, "", err
+	}
+	return &stagedBrowserDoc{
+		docID:     docID,
+		mediaType: mediaType,
+		data:      data,
+	}, title, nil
+}
+
+// handleRegisterTabPayload is the RPC entry of RegisterTabPayload. It checks
+// the request and the caller, stamps a BROWSER payload's owner, and hands the
+// rest to registerTabPayloadCreation.
+//
+// Recovery after a restart calls registerTabPayloadCreation, never this
+// entry: the stored request already holds the owner, and a recovered caller
+// carries no SourceTabID, so the checks that depend on the transport would
+// refuse a creation that they already admitted.
 func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel.Caller, r *leapmuxv1.RegisterTabPayloadRequest, sender channel.ResponseWriter) {
 	kind, err := tabPayloadType(r.GetPayload())
 	if err != nil {
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
-	if !callerReadsTabType(caller, kind) || kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
+	if !callerReadsTabType(caller, kind) ||
+		kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACT && !canWriteArtifactViewer(caller) {
 		sendPermissionDenied(sender, "scope required for this tab kind")
 		return
 	}
+	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		if err := svc.authorizeBrowserPayload(caller, r.GetPayload()); err != nil {
+			sendBrowserError(sender, err)
+			return
+		}
+		r = withBrowserOwner(caller, r)
+	}
+	svc.registerTabPayloadCreation(ctx, caller, r, kind, sender)
+}
+
+// sendPayloadCreationError maps tab payload preparation and persistence errors
+// to RPC status codes, keeping ErrInvalidTabPayload as InvalidArgument and
+// delegating artifact and browser errors to sendArtifactOrBrowserError.
+func sendPayloadCreationError(sender channel.ResponseWriter, err error) {
+	if errors.Is(err, ErrInvalidTabPayload) {
+		sendInvalidArgument(sender, err.Error())
+		return
+	}
+	sendArtifactOrBrowserError(sender, err, rpcErrorFallback{
+		canceled: "tab payload registration cancelled",
+		timedOut: "tab payload registration timed out",
+		internal: "failed to register tab payload",
+	})
+}
+
+// registerTabPayloadCreation runs a payload tab's creation from an admitted
+// request: the RPC entry's, or the stored one that recovery resumes.
+func (svc *Service) registerTabPayloadCreation(ctx context.Context, caller channel.Caller, r *leapmuxv1.RegisterTabPayloadRequest, kind leapmuxv1.TabType, sender channel.ResponseWriter) {
 	svc.coordinateCreation(ctx, caller, r, r.GetCreation(), kind, sender, func(op *creationOperation, writer channel.ResponseWriter) { svc.preparePayloadCreation(op, writer) })
 }
 func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel.ResponseWriter) {
 	if op.record == nil {
 		request := op.request.(*leapmuxv1.RegisterTabPayloadRequest)
 		stored := proto.CloneOf(request.GetPayload())
+		var stagedDoc *stagedBrowserDoc
+		if payload := stored.GetBrowser(); payload != nil {
+			if svc.refuseBrowsersDisabled(sender) {
+				return
+			}
+			if bound := payload.GetBoundAgentId(); bound != "" {
+				if err := svc.checkBrowserBinding(op.coordinator.ctx, "bound_agent_id", bound); err != nil {
+					sendBrowserError(sender, err)
+					return
+				}
+			}
+			if doc := payload.GetInitialDocument(); doc != nil {
+				if err := svc.Browsers.WaitReady(op.coordinator.ctx); err != nil {
+					sendBrowserError(sender, err)
+					return
+				}
+				resolvedDoc, docTitle, err := svc.resolveOfflineBrowserDocument(op.coordinator.ctx, op.caller, doc)
+				if err != nil {
+					sendPayloadCreationError(sender, err)
+					return
+				}
+				stagedDoc = resolvedDoc
+				payload.Url = browser.DocumentURL(stagedDoc.docID)
+				payload.Offline = true
+				payload.InitialDocument = nil
+				if payload.Title == "" && docTitle != "" {
+					payload.Title = docTitle
+				}
+			}
+			payload.Revision = 1
+		}
 		workingDir, err := resolveTabPayloadWorkingDir(stored)
 		if err != nil {
 			sendInvalidArgument(sender, err.Error())
 			return
 		}
 		stored.WorkingDir = workingDir
-		if !tabTypeParticipatesInGit(op.publication.GetTabType()) {
-			err = svc.persistPayloadCreation(op, stored)
+		if !tabcreation.TabTypeParticipatesInGit(op.publication.GetTabType()) {
+			err = svc.persistPayloadCreation(op, stored, stagedDoc)
 		} else {
 			var release func()
 			release, err = svc.worktreeLifecycle.admit(workingDir, tabPayloadLinkDir(stored))
@@ -42,22 +190,11 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 				sendFailedPrecondition(sender, err.Error())
 				return
 			}
-			err = svc.persistPayloadCreation(op, stored)
+			err = svc.persistPayloadCreation(op, stored, stagedDoc)
 			release()
 		}
 		if err != nil {
-			switch {
-			case errors.Is(err, errArtifactAccess):
-				sendPermissionDenied(sender, errArtifactAccess.Error())
-			case errors.Is(err, errArtifactNotFound):
-				sendNotFoundError(sender, errArtifactNotFound.Error())
-			case errors.Is(err, errArtifactPrecondition):
-				sendFailedPrecondition(sender, errArtifactPrecondition.Error())
-			case errors.Is(err, ErrInvalidTabPayload):
-				sendInvalidArgument(sender, err.Error())
-			default:
-				sendInternalError(sender, err.Error())
-			}
+			sendPayloadCreationError(sender, err)
 			return
 		}
 		if svc.afterPayloadPersistenceFn != nil {
@@ -73,7 +210,7 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 }
 
 // persistPayloadCreation orders registration before cancellation can revoke the payload.
-func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload) error {
+func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmuxv1.TabPayload, stagedDoc *stagedBrowserDoc) error {
 	origin := proto.CloneOf(stored.GetArtifact())
 	if viewer := stored.GetArtifact(); viewer != nil {
 		viewer.Source = &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_TabId{TabId: op.key().tabID}}
@@ -82,8 +219,44 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	if err != nil {
 		return err
 	}
+
+	var (
+		tmpDir        string
+		tabDir        string
+		finalDocDir   string
+		createdTabDir bool
+		renamed       bool
+	)
+	if stagedDoc != nil {
+		tabDir, err = browser.TabDir(svc.DataDir, browser.TabDirDocuments, op.key().tabID)
+		if err != nil {
+			return err
+		}
+		finalDocDir, err = browser.ChildDir(tabDir, stagedDoc.docID)
+		if err != nil {
+			return err
+		}
+		docsRoot := filepath.Join(svc.DataDir, "browser", string(browser.TabDirDocuments))
+		if err := os.MkdirAll(docsRoot, 0o700); err != nil {
+			return fmt.Errorf("create browser documents root: %w", err)
+		}
+		// Prefix "stage-" satisfies tabcreation.ValidTabID so startup
+		// removeDeadTabDirs sweeps any crash-leaked staging directory.
+		tmpDir, err = os.MkdirTemp(docsRoot, "stage-")
+		if err != nil {
+			return fmt.Errorf("create offline document staging dir: %w", err)
+		}
+		if err := browser.StageDocument(tmpDir, stagedDoc.mediaType, stagedDoc.data); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return err
+		}
+	}
+
 	unlock := op.coordinator.lock(op.key())
 	defer unlock()
+	if stored.GetBrowser() != nil {
+		defer svc.browserTabs.lock(op.key().tabID)()
+	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
 		if origin != nil {
 			if err := svc.authorizeArtifactViewerCreation(ctx, q, op.caller, origin); err != nil {
@@ -92,23 +265,46 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		}
 		tabType := op.publication.GetTabType()
 		sqlWorkingDir := stored.WorkingDir
-		if !tabTypeParticipatesInGit(tabType) {
+		if !tabcreation.TabTypeParticipatesInGit(tabType) {
 			sqlWorkingDir = ""
 		}
 		if err := q.InsertWorkerTabPayload(ctx, db.InsertWorkerTabPayloadParams{UserID: op.key().owner, TabID: op.key().tabID, TabType: int64(tabType), Payload: blob, WorkingDir: sqlWorkingDir}); err != nil {
 			return err
+		}
+		if stagedDoc != nil {
+			if err := os.MkdirAll(tabDir, 0o700); err != nil {
+				return fmt.Errorf("create offline tab document dir: %w", err)
+			}
+			createdTabDir = true
+			if err := os.Rename(tmpDir, finalDocDir); err != nil {
+				return fmt.Errorf("move staged offline document: %w", err)
+			}
+			renamed = true
 		}
 		if origin != nil {
 			return q.BindArtifactTab(ctx, db.BindArtifactTabParams{
 				UserID: op.key().owner, TabID: op.key().tabID, RevisionID: origin.GetRef().GetRevisionId(),
 			})
 		}
-		if tabTypeParticipatesInGit(tabType) {
+		if tabcreation.TabTypeParticipatesInGit(tabType) {
 			svc.TabPayloads.linkTabToWorktreeUsing(ctx, q, op.key().owner, tabPayloadLinkDir(stored), tabType, op.key().tabID)
 		}
 		return nil
 	})
 	if err != nil {
+		if stagedDoc != nil {
+			if renamed {
+				_ = os.RemoveAll(finalDocDir)
+			} else if tmpDir != "" {
+				_ = os.RemoveAll(tmpDir)
+			}
+			if createdTabDir {
+				_ = os.Remove(tabDir)
+			}
+		}
+		if stored.GetBrowser() != nil && sqlitedb.IsUniqueConstraint(err) {
+			return browserRefusal(codes.FailedPrecondition, "the browser tab ID is already in use on this Worker")
+		}
 		return err
 	}
 	svc.TabPayloads.publishRegistered(op.caller.UserID, op.key().tabID, stored)

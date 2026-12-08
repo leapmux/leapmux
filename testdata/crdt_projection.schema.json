@@ -156,7 +156,7 @@
       }
     },
     "tabType": {
-      "enum": ["TAB_TYPE_AGENT", "TAB_TYPE_TERMINAL", "TAB_TYPE_FILE"]
+      "enum": ["TAB_TYPE_AGENT", "TAB_TYPE_TERMINAL", "TAB_TYPE_FILE", "TAB_TYPE_IMAGE", "TAB_TYPE_ARTIFACT", "TAB_TYPE_ARTIFACTS", "TAB_TYPE_BROWSER"]
     },
     "tabIdent": {
       "type": "object",

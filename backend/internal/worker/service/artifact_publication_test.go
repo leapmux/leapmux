@@ -2,7 +2,13 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,14 +16,18 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 func seedArtifactAgent(t *testing.T, svc *Service, agentID string) {
@@ -126,11 +136,11 @@ func TestArtifactPublicationRejectsTurnChangeAndRollsBackFailedReceipt(t *testin
 		Title: "Report", Source: []byte("<h1>Report</h1>"),
 	}
 	callerScope := "agent:" + caller.SourceTabID
-	digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
+	in, err := svc.readInlinePublicationInput(caller, request, callerScope)
 	require.NoError(t, err)
 	turn := svc.Output.captureArtifactTurn(caller.SourceTabID)
 	require.NotNil(t, turn)
-	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, "", "", callerScope, digest, turn)
+	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, in, turn)
 	require.NoError(t, err)
 	sink.SetTurnState(agent.TurnState{Active: true, TurnSequence: 2}, 2)
 	_, committed, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
@@ -222,9 +232,9 @@ func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
 		RequestId: "archived", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>"),
 	}
-	digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
+	in, err := svc.readInlinePublicationInput(caller, request, "agent:"+caller.SourceTabID)
 	require.NoError(t, err)
-	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, "", "", "agent:"+caller.SourceTabID, digest, turn)
+	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), caller, request, in, turn)
 	require.NoError(t, err)
 	_, err = svc.Queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{
 		ID: caller.SourceTabID, WorkspaceArchived: true,
@@ -232,7 +242,7 @@ func TestArtifactPublicationRefusesAnArchivedTurn(t *testing.T) {
 	require.NoError(t, err)
 	result, committed, err := svc.commitAgentArtifactPublication(t.Context(), caller, turn, prepared)
 	require.Error(t, err)
-	var status *artifactRequestError
+	var status *rpcStatusError
 	require.ErrorAs(t, err, &status)
 	assert.Equal(t, codes.FailedPrecondition, status.code)
 	assert.False(t, committed)
@@ -352,9 +362,9 @@ func TestArtifactPublicationRetiredByStopAndRemintCannotCommit(t *testing.T) {
 	require.Equal(t, old.SourceTabID, svc.artifactLaunch(old).agentID)
 	request := &leapmuxv1.PublishArtifactRequest{RequestId: "retired-publication", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML,
 		Title: "Report", Source: []byte("<p>Report</p>")}
-	digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
+	in, err := svc.readInlinePublicationInput(old, request, "agent:"+agentID)
 	require.NoError(t, err)
-	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), old, request, "", "", "agent:"+agentID, digest, turn)
+	prepared, err := svc.prepareAgentArtifactPublication(t.Context(), old, request, in, turn)
 	require.NoError(t, err)
 
 	stopWriter, done := dispatchHeldStop(t, dispatcher, false)
@@ -411,4 +421,1128 @@ func TestArtifactPublicationCommitBeforeArchiveRemainsReadable(t *testing.T) {
 	require.Len(t, discovered.GetBlocks(), 1)
 	require.NotNil(t, discovered.GetBlocks()[0].GetView())
 	assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 2, "artifact_publication_receipts": 1, "messages": 2})
+}
+
+func testPNGBytes(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))))
+	return buf.Bytes()
+}
+
+func testJPEGBytes(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	require.NoError(t, jpeg.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h)), nil))
+	return buf.Bytes()
+}
+
+func seedBrowserTabForArtifactTest(t *testing.T, svc *Service, owner userid.UserID, tabID, ownerTabID, workingDir string, archived bool) {
+	t.Helper()
+	payload := &leapmuxv1.TabPayload{
+		Kind: &leapmuxv1.TabPayload_Browser{
+			Browser: &leapmuxv1.BrowserTabPayload{
+				Url:        "http://localhost:5173/settings?token=secret#frag",
+				OwnerTabId: ownerTabID,
+				Title:      "Settings",
+			},
+		},
+	}
+	blob, err := proto.Marshal(payload)
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
+		UserID:     owner.String(),
+		TabID:      tabID,
+		TabType:    int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+		Payload:    blob,
+		WorkingDir: workingDir,
+	}))
+	if archived {
+		_, err = svc.DB.ExecContext(t.Context(),
+			"UPDATE worker_tab_payloads SET workspace_archived = 1 WHERE user_id = ? AND tab_id = ?",
+			owner.String(), tabID)
+		require.NoError(t, err)
+	}
+}
+
+func TestPublishArtifactBrowserCaptureHappyPathsAndIdempotency(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+	browserDir := t.TempDir()
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-tab-1", agentCaller.SourceTabID, browserDir, false)
+
+	// Direct caller with ONLY SCOPE_BROWSER_READ + SCOPE_ARTIFACT_WRITE (NO SCOPE_FILE_READ!).
+	directCaller := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_BROWSER_READ,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+	))
+	directCaller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+
+	pngBytes := testPNGBytes(t, 40, 20)
+	jpegBytes := testJPEGBytes(t, 32, 18)
+
+	// Pre-register the fake session so we can attach downloads, picks, recording frames, and screenshot handler.
+	rawSession, err := fake.Session(t.Context(), browser.SessionKey{
+		UserID:     svc.RegisteredBy(),
+		TabID:      "b-tab-1",
+		URL:        "http://localhost:5173/settings?token=secret#frag",
+		OwnerTabID: agentCaller.SourceTabID,
+		WorkingDir: browserDir,
+	})
+	require.NoError(t, err)
+	fs := rawSession.(*fakeBrowserSession)
+	fs.onScreenshot = func(_ context.Context, pageID string, q *leapmuxv1.BrowserScreenshotQuery, _ browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+		assert.Equal(t, int32(contracts.MaxArtifactRasterDimension), q.GetMaxHeight())
+		assert.Equal(t, int64(contracts.MaxArtifactRasterPixels), q.GetMaxPixels())
+		return &leapmuxv1.BrowserScreenshotResult{
+			Image: pngBytes, MimeType: "image/png", Width: 40, Height: 20,
+		}, &leapmuxv1.BrowserTargetInfo{
+			TabId: "b-tab-1", PageId: "p1", Url: "http://localhost:5173/settings?token=secret#frag", Title: "Settings",
+		}, nil
+	}
+	fs.downloads = []*leapmuxv1.BrowserDownload{
+		{DownloadId: "dl-csv", FileName: "metrics.csv", Url: "https://user:pw@app.test/metrics.csv?sig=1", Bytes: 12, Complete: true},
+		{DownloadId: "dl-bad-csv", FileName: "corrupt.csv", Url: "https://app.test/corrupt.csv", Bytes: 4, Complete: true},
+	}
+	fs.downloadBodies = map[string][]byte{
+		"dl-csv":     []byte("a,b\n1,2\n"),
+		"dl-bad-csv": {0xff, 0xfe, 0x00, 0x01}, // invalid UTF-8 CSV -> falls back to BINARY
+	}
+	fs.picks = []*leapmuxv1.BrowserPick{
+		{PickId: "pick-1", PageId: "p1", Url: "http://localhost:5173/settings?x=1", Role: "button", Name: "Save", Ref: "e12", CropPng: pngBytes, TimeUnixMs: 1765110000000},
+	}
+	fs.recordingFrames = map[string][]*leapmuxv1.BrowserRecordedFrame{
+		"rec-1": {{Index: 0, TimeUnixMs: 1765110001000, Jpeg: jpegBytes}},
+	}
+
+	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	// 1. Screenshot via direct caller without SCOPE_FILE_READ; inherits browserWorkingDir.
+	shotReq := &leapmuxv1.PublishArtifactRequest{
+		RequestId: "shot-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}
+	var shotView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, shotReq, &shotView)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE, shotView.GetRevision().GetKind())
+	assert.Equal(t, "Settings", shotView.GetRevision().GetTitle())
+	prov := shotView.GetRevision().GetProvenance().GetBrowser()
+	require.NotNil(t, prov)
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT, prov.GetCaptureKind())
+	assert.Equal(t, "b-tab-1", prov.GetTabId())
+	assert.Equal(t, "http://localhost:5173/settings", prov.GetSanitizedUrl())
+	assert.Equal(t, 1, fs.screenshots)
+
+	// Idempotent retry replays receipt without calling Screenshot a second time.
+	var shotRetry leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, shotReq, &shotRetry)
+	assert.True(t, proto.Equal(&shotView, &shotRetry))
+	assert.Equal(t, 1, fs.screenshots, "idempotent retry must not re-capture the browser")
+
+	// Conflicting query with same request_id returns AlreadyExists.
+	conflictReq := proto.CloneOf(shotReq)
+	conflictReq.GetBrowserCapture().GetScreenshot().FullPage = true
+	conflict := callArtifactRPC(t, dispatcher, directCaller, pubProc, conflictReq, nil)
+	require.Len(t, conflict.errors, 1)
+	assert.EqualValues(t, codes.AlreadyExists, conflict.errors[0].code)
+
+	// Verify ListArtifacts + GetArtifact + ListArtifactRevisions all surface Provenance & working_dir.
+	var listed leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{}, &listed)
+	require.Len(t, listed.GetArtifacts(), 1)
+	assert.Equal(t, "http://localhost:5173/settings", listed.GetArtifacts()[0].GetLatest().GetRevision().GetProvenance().GetBrowser().GetSanitizedUrl())
+	assert.Equal(t, pathutil.CanonicalizeAbsent(browserDir), listed.GetArtifacts()[0].GetWorkingDir(), "direct browser capture inherits browser tab working_dir")
+	assert.Empty(t, listed.GetArtifacts()[0].GetSourcePath(), "browser captures keep source_path empty")
+
+	var got leapmuxv1.GetArtifactResponse
+	callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, &leapmuxv1.GetArtifactRequest{
+		Address:        testArtifactAddress(&shotView),
+		Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+	}, &got)
+	gotProv := got.GetView().GetRevision().GetProvenance().GetBrowser()
+	require.NotNil(t, gotProv)
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT, gotProv.GetCaptureKind())
+	assert.Equal(t, "b-tab-1", gotProv.GetTabId())
+	assert.Equal(t, "http://localhost:5173/settings", gotProv.GetSanitizedUrl())
+
+	var revs leapmuxv1.ListArtifactRevisionsResponse
+	callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, &leapmuxv1.ListArtifactRevisionsRequest{
+		Address: testArtifactAddress(&shotView),
+	}, &revs)
+	require.Len(t, revs.GetRevisions(), 1)
+	revProv := revs.GetRevisions()[0].GetRevision().GetProvenance().GetBrowser()
+	require.NotNil(t, revProv)
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT, revProv.GetCaptureKind())
+	assert.Equal(t, "b-tab-1", revProv.GetTabId())
+	assert.Equal(t, "http://localhost:5173/settings", revProv.GetSanitizedUrl())
+
+	// 2. Download, pick crop, and recording frame succeed without calling EnsureOpen.
+	fs.ensureOpens = 0
+	var dlView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dl-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DownloadId{DownloadId: "dl-csv"},
+		},
+	}, &dlView)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, dlView.GetRevision().GetKind())
+	assert.Equal(t, "https://app.test/metrics.csv", dlView.GetRevision().GetProvenance().GetBrowser().GetSanitizedUrl())
+
+	// Corrupt .csv falls back to BINARY when Kind == UNSPECIFIED and Base == nil.
+	var fallbackView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dl-2",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DownloadId{DownloadId: "dl-bad-csv"},
+		},
+	}, &fallbackView)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, fallbackView.GetRevision().GetKind())
+
+	// Explicit Kind == CSV fails on corrupt .csv instead of falling back.
+	explicitFail := callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dl-3",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV,
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DownloadId{DownloadId: "dl-bad-csv"},
+		},
+	}, nil)
+	require.Len(t, explicitFail.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, explicitFail.errors[0].code)
+
+	// Invalid or mismatched media_type on a valid inferred download must fail
+	// with InvalidArgument instead of silently downgrading to BINARY.
+	badMediaType := callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dl-bad-media",
+		MediaType: "image/png",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DownloadId{DownloadId: "dl-csv"},
+		},
+	}, nil)
+	require.Len(t, badMediaType.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, badMediaType.errors[0].code)
+
+	// Revising a CSV base with corrupt .csv inherits CSV and fails instead of silently falling back to BINARY.
+	baseFail := callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dl-4",
+		Base:      testArtifactAddress(&dlView),
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DownloadId{DownloadId: "dl-bad-csv"},
+		},
+	}, nil)
+	require.Len(t, baseFail.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, baseFail.errors[0].code)
+
+	// Pick crop + recording frame.
+	var pickView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "pick-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick-1"},
+		},
+	}, &pickView)
+	assert.Equal(t, `button "Save"`, pickView.GetRevision().GetProvenance().GetBrowser().GetElementLabel())
+
+	var frameView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "frame-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: &leapmuxv1.BrowserRecordingFrameQuery{RecordingId: "rec-1", FrameIndex: 0}},
+		},
+	}, &frameView)
+	assert.Equal(t, "image/jpeg", frameView.GetRevision().GetMediaType())
+	assert.Zero(t, fs.ensureOpens, "download, pick, and recording frame captures must not call EnsureOpen")
+
+	// 3. Agent caller publishes screenshot using default tab (empty tab_id); message envelope carries provenance.
+	var agentView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, agentCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "agent-shot-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &agentView)
+	msg, err := svc.Queries.GetMessageByAgentAndID(t.Context(), db.GetMessageByAgentAndIDParams{
+		AgentID: agentCaller.SourceTabID, ID: agentView.GetOrigin().GetMessageId(),
+	})
+	require.NoError(t, err)
+	rawMsg, err := msgcodec.Decompress(msg.Content, msg.ContentCompression)
+	require.NoError(t, err)
+	var env artifactPublicationEnvelope
+	require.NoError(t, json.Unmarshal(rawMsg, &env))
+	require.NotNil(t, env.Publication.Provenance)
+	assert.Equal(t, "browser", env.Publication.Provenance.Kind)
+	assert.Equal(t, "screenshot", env.Publication.Provenance.CaptureKind)
+	assert.Equal(t, "http://localhost:5173/settings", env.Publication.Provenance.SanitizedURL)
+
+	// Verify ListMessageArtifacts surfaces browser provenance on saved message blocks.
+	require.NoError(t, svc.Queries.BindArtifactMessage(t.Context(), db.BindArtifactMessageParams{
+		MessageID:    agentView.GetOrigin().GetMessageId(),
+		BlockLocator: "image:v1:0@browser-prov",
+		RevisionID:   agentView.GetRevision().GetRef().GetRevisionId(),
+	}))
+	var msgArts leapmuxv1.ListMessageArtifactsResponse
+	callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceListMessageArtifactsProcedure, &leapmuxv1.ListMessageArtifactsRequest{
+		MessageIds: []string{agentView.GetOrigin().GetMessageId()},
+	}, &msgArts)
+	require.Len(t, msgArts.GetEntries(), 1)
+	msgProv := msgArts.GetEntries()[0].GetView().GetRevision().GetProvenance().GetBrowser()
+	require.NotNil(t, msgProv)
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT, msgProv.GetCaptureKind())
+	assert.Equal(t, "b-tab-1", msgProv.GetTabId())
+	assert.Equal(t, "http://localhost:5173/settings", msgProv.GetSanitizedUrl())
+
+	// 4. Verify working_dir precedence: req.WorkingDir > agent/terminal WorkingDir > browser tab WorkingDir.
+	artifactWorkingDir := func(artifactID string) string {
+		var resp leapmuxv1.ListArtifactsResponse
+		callArtifactRPC(t, dispatcher, directCaller, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, &leapmuxv1.ListArtifactsRequest{
+			ArtifactIds: []string{artifactID},
+		}, &resp)
+		require.Len(t, resp.GetArtifacts(), 1)
+		return resp.GetArtifacts()[0].GetWorkingDir()
+	}
+	explicitDir := t.TempDir()
+
+	// Direct caller with explicit req.WorkingDir overrides browser tab working_dir.
+	var directExplicitView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId:  "shot-explicit-wd",
+		WorkingDir: explicitDir,
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &directExplicitView)
+	assert.Equal(t, pathutil.CanonicalizeAbsent(explicitDir), artifactWorkingDir(directExplicitView.GetRevision().GetRef().GetArtifactId()))
+
+	// Agent caller without req.WorkingDir inherits agent working_dir over browser tab working_dir.
+	agentRow, err := svc.Queries.GetAgentByID(t.Context(), agentCaller.SourceTabID)
+	require.NoError(t, err)
+	require.NotEqual(t, pathutil.CanonicalizeAbsent(browserDir), pathutil.CanonicalizeAbsent(agentRow.WorkingDir))
+	assert.Equal(t, pathutil.CanonicalizeAbsent(agentRow.WorkingDir), artifactWorkingDir(agentView.GetRevision().GetRef().GetArtifactId()))
+
+	// Agent caller with explicit req.WorkingDir overrides agent working_dir.
+	var agentExplicitView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, agentCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId:  "agent-shot-explicit-wd",
+		WorkingDir: explicitDir,
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &agentExplicitView)
+	assert.Equal(t, pathutil.CanonicalizeAbsent(explicitDir), artifactWorkingDir(agentExplicitView.GetRevision().GetRef().GetArtifactId()))
+
+	// Terminal caller with own working_dir inherits terminal working_dir; explicit req.WorkingDir overrides it.
+	termDir := t.TempDir()
+	seedArtifactTerminal(t, svc, "term-wd-1", termDir)
+	termCaller := terminalArtifactCaller(t, svc, "term-wd-1", "term-launch-1")
+	var termDefaultView, termExplicitView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, termCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "term-shot-default-wd",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &termDefaultView)
+	assert.Equal(t, pathutil.CanonicalizeAbsent(termDir), artifactWorkingDir(termDefaultView.GetRevision().GetRef().GetArtifactId()))
+
+	callArtifactRPC(t, dispatcher, termCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId:  "term-shot-explicit-wd",
+		WorkingDir: explicitDir,
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &termExplicitView)
+	assert.Equal(t, pathutil.CanonicalizeAbsent(explicitDir), artifactWorkingDir(termExplicitView.GetRevision().GetRef().GetArtifactId()))
+
+	// Terminal caller with empty working_dir falls back to browser tab working_dir.
+	seedArtifactTerminal(t, svc, "term-wd-empty", "")
+	emptyTermCaller := terminalArtifactCaller(t, svc, "term-wd-empty", "term-launch-empty")
+	var termFallbackView leapmuxv1.ArtifactRevisionView
+	callArtifactRPC(t, dispatcher, emptyTermCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "term-shot-browser-wd",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-tab-1"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &termFallbackView)
+	assert.Equal(t, pathutil.CanonicalizeAbsent(browserDir), artifactWorkingDir(termFallbackView.GetRevision().GetRef().GetArtifactId()))
+}
+
+func TestPublishArtifactBrowserCaptureNegativeSecurityAndErrorMapping(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, sink := artifactPublicationFixture(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	// 1. Agent with empty tab_id and no default browser tab -> NotFound (never panic).
+	noDef := callArtifactRPC(t, dispatcher, agentCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "no-default",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, noDef.errors, 1)
+	assert.EqualValues(t, codes.NotFound, noDef.errors[0].code)
+
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-live", agentCaller.SourceTabID, t.TempDir(), false)
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-arch", agentCaller.SourceTabID, t.TempDir(), true)
+
+	// 2. Missing SCOPE_BROWSER_READ -> PermissionDenied; missing SCOPE_ARTIFACT_WRITE -> PermissionDenied.
+	noReadScope := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE))
+	noReadScope.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	w := callArtifactRPC(t, dispatcher, noReadScope, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "no-scope",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+
+	noWriteScope := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(leapmuxv1.Scope_SCOPE_BROWSER_READ))
+	noWriteScope.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	w = callArtifactRPC(t, dispatcher, noWriteScope, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "no-write-scope",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+
+	// 2b. Cross-owner tab_id -> NotFound without registering session.
+	direct := artifactTestCaller(t, svc)
+	seedBrowserTabForArtifactTest(t, svc, userid.MustNew("other-user"), "b-other-owner", "", t.TempDir(), false)
+	w = callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "cross-owner-tab",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-other-owner"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.NotFound, w.errors[0].code)
+	assert.Nil(t, fake.session("b-other-owner"), "cross-owner tab must fail before session registration")
+
+	// 3. Mutual exclusion: source + browser_capture and source_path + browser_capture -> InvalidArgument.
+	for _, tc := range []struct {
+		name string
+		req  *leapmuxv1.PublishArtifactRequest
+	}{
+		{
+			name: "source + browser_capture",
+			req: &leapmuxv1.PublishArtifactRequest{
+				RequestId: "mut-1", Source: []byte("x"),
+				BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+					Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+					Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+				},
+			},
+		},
+		{
+			name: "source_path + browser_capture",
+			req: &leapmuxv1.PublishArtifactRequest{
+				RequestId: "mut-2", SourcePath: "/tmp/a.png",
+				BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+					Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+					Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+				},
+			},
+		},
+		{
+			name: "mismatched explicit kind",
+			req: &leapmuxv1.PublishArtifactRequest{
+				RequestId: "mut-3", Kind: leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF,
+				BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+					Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+					Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+				},
+			},
+		},
+	} {
+		res := callArtifactRPC(t, dispatcher, direct, pubProc, tc.req, nil)
+		require.Len(t, res.errors, 1, tc.name)
+		assert.EqualValues(t, codes.InvalidArgument, res.errors[0].code, tc.name)
+	}
+
+	// 4. Relayed caller -> PermissionDenied.
+	relayed := agentCaller
+	relayed.RelayWorkerID = "remote-worker"
+	w = callArtifactRPC(t, dispatcher, relayed, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "relayed",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+
+	// 4b. Subagent caller refused: unregistered subagent -> PermissionDenied; registered-launch child agent -> FailedPrecondition.
+	require.NoError(t, svc.Queries.CreateChildAgent(t.Context(), db.CreateChildAgentParams{
+		ID:            "sub-agent-1",
+		ParentAgentID: sql.NullString{String: agentCaller.SourceTabID, Valid: true},
+		WorkingDir:    t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	subCaller := channel.LocalIPCCaller(svc.RegisteredBy())
+	subCaller.SourceTabID = "sub-agent-1"
+	subCaller.SourceTabType = leapmuxv1.TabType_TAB_TYPE_AGENT
+	subCaller.ControlLaunchID = "sub-launch-1"
+	w = callArtifactRPC(t, dispatcher, subCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "subagent-unreg",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+
+	require.True(t, svc.agentCleanups.registerResource("sub-agent-1", controlIPCResource{launchID: "sub-launch-1"}))
+	w = callArtifactRPC(t, dispatcher, subCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "subagent-reg",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+
+	// 5. Archived workspace browser tab -> FailedPrecondition without registering session.
+	w = callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "archived-tab",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-arch"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+	assert.Nil(t, fake.session("b-arch"), "archived tab must fail before session registration")
+
+	// 6. Browser error mapping:
+	//   - stale ref -> NotFound
+	//   - wrapped UnavailableError timeout -> Unavailable
+	//   - wrapped RouteError timeout -> Unavailable
+	//   - RefusedError -> FailedPrecondition
+	rawSession, err := fake.Session(t.Context(), browser.SessionKey{UserID: svc.RegisteredBy(), TabID: "b-live"})
+	require.NoError(t, err)
+	fs := rawSession.(*fakeBrowserSession)
+
+	for _, tc := range []struct {
+		name     string
+		capErr   error
+		wantCode codes.Code
+	}{
+		{"stale ref", browser.ErrStaleRef, codes.NotFound},
+		{"wrapped unavailable timeout", fmt.Errorf("%w: %w", &browser.UnavailableError{Reason: "browser launch timed out"}, context.DeadlineExceeded), codes.Unavailable},
+		{"wrapped route timeout", &browser.RouteError{NetworkWorkerID: "w-net", Cause: context.DeadlineExceeded}, codes.Unavailable},
+		{"refused error", &browser.RefusedError{Message: "user controls browser"}, codes.FailedPrecondition},
+	} {
+		fs.onScreenshot = func(context.Context, string, *leapmuxv1.BrowserScreenshotQuery, browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+			return nil, nil, tc.capErr
+		}
+		res := callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+			RequestId: "err-" + tc.name,
+			BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+				Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+				Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+			},
+		}, nil)
+		require.Len(t, res.errors, 1, tc.name)
+		assert.EqualValues(t, tc.wantCode, res.errors[0].code, tc.name)
+	}
+
+	// 6a. Pick with empty CropPng -> NotFound; download exceeding MaxArtifactSourceBytes -> FailedPrecondition.
+	fs.picks = []*leapmuxv1.BrowserPick{
+		{PickId: "pick-empty", PageId: "p1", Url: "http://localhost:5173/settings", Role: "button", Name: "Empty"},
+	}
+	w = callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "pick-empty-crop",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick-empty"},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.NotFound, w.errors[0].code)
+
+	fs.downloads = []*leapmuxv1.BrowserDownload{
+		{DownloadId: "dl-oversized", FileName: "huge.bin", Url: "https://app.test/huge.bin", Bytes: int64(contracts.MaxArtifactSourceBytes + 1), Complete: true},
+	}
+	fs.downloadBodies = map[string][]byte{
+		"dl-oversized": make([]byte, contracts.MaxArtifactSourceBytes+1),
+	}
+	w = callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dl-oversized",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DownloadId{DownloadId: "dl-oversized"},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+
+	// 6b. Mid-flight workspace archive cancels in-flight browser capture with FailedPrecondition (not Canceled).
+	fs.onScreenshot = func(capCtx context.Context, _ string, _ *leapmuxv1.BrowserScreenshotQuery, _ browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+		svc.browserTabs.cancelUses(svc.RegisteredBy(), "b-live", errBrowserArchived, func(use *browserUse) bool {
+			return use.cancelOnArchive
+		})
+		<-capCtx.Done()
+		return nil, nil, capCtx.Err()
+	}
+	w = callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "mid-archive",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, w.errors[0].domain)
+
+	// 7. Root-agent turn ending mid-capture -> FailedPrecondition with ARTIFACT domain.
+	pngBytes := testPNGBytes(t, 16, 16)
+	fs.onScreenshot = func(context.Context, string, *leapmuxv1.BrowserScreenshotQuery, browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+		sink.SetTurnState(agent.TurnState{}, 2)
+		return &leapmuxv1.BrowserScreenshotResult{Image: pngBytes, MimeType: "image/png", Width: 16, Height: 16}, &leapmuxv1.BrowserTargetInfo{TabId: "b-live", PageId: "p1"}, nil
+	}
+	w = callArtifactRPC(t, dispatcher, agentCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "turn-ended",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, w.errors[0].domain)
+
+	// 8. Browsers disabled -> FailedPrecondition with BROWSER domain.
+	svc.BrowserEnabled = false
+	w = callArtifactRPC(t, dispatcher, direct, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "disabled",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-live"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, w.errors[0].domain)
+}
+
+func TestPublishArtifactDiagnosticReportAndViewportMatrix(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+	pubProc := leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	browserDir := t.TempDir()
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-diag", "", browserDir, false)
+	// Seed a network-routed browser tab to verify SCOPE_TUNNEL_OPEN enforcement.
+	netPayload := &leapmuxv1.TabPayload{
+		Kind: &leapmuxv1.TabPayload_Browser{
+			Browser: &leapmuxv1.BrowserTabPayload{
+				Url:             "http://localhost:5173/settings",
+				NetworkWorkerId: "worker-net",
+				Title:           "Remote",
+			},
+		},
+	}
+	netBlob, err := proto.Marshal(netPayload)
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
+		UserID:     svc.RegisteredBy().String(),
+		TabID:      "b-net",
+		TabType:    int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+		Payload:    netBlob,
+		WorkingDir: browserDir,
+	}))
+
+	rawSession, err := fake.Session(t.Context(), browser.SessionKey{
+		UserID:     svc.RegisteredBy(),
+		TabID:      "b-diag",
+		URL:        "http://localhost:5173/settings?token=secret#frag",
+		WorkingDir: browserDir,
+	})
+	require.NoError(t, err)
+	fs := rawSession.(*fakeBrowserSession)
+	fs.SetController(leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER)
+
+	directReadOnly := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+		leapmuxv1.Scope_SCOPE_BROWSER_READ,
+	))
+	directReadOnly.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	directFull := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+		leapmuxv1.Scope_SCOPE_BROWSER_READ,
+		leapmuxv1.Scope_SCOPE_BROWSER_WRITE,
+	))
+	directFull.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+
+	// 1. Diagnostic report succeeds with SCOPE_BROWSER_READ only.
+	var diagView leapmuxv1.ArtifactRevisionView
+	w := callArtifactRPC(t, dispatcher, directReadOnly, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "diag-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-diag"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DiagnosticReport{DiagnosticReport: &leapmuxv1.BrowserDiagnosticReportQuery{IncludeScreenshot: true}},
+		},
+	}, &diagView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, diagView.GetRevision().GetKind())
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
+		diagView.GetRevision().GetProvenance().GetBrowser().GetCaptureKind())
+
+	// 2. Viewport matrix requires SCOPE_BROWSER_WRITE.
+	w = callArtifactRPC(t, dispatcher, directReadOnly, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "matrix-no-write",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-diag"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_ViewportMatrix{ViewportMatrix: &leapmuxv1.BrowserViewportMatrixQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+
+	// 3. Viewport matrix on network-routed tab requires SCOPE_TUNNEL_OPEN.
+	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "matrix-no-tunnel",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-net"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_ViewportMatrix{ViewportMatrix: &leapmuxv1.BrowserViewportMatrixQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+
+	// 3b. Agent calling viewport_matrix while user controls the tab -> FailedPrecondition (never Internal).
+	w = callArtifactRPC(t, dispatcher, agentCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "matrix-agent-under-user-control",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-diag"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_ViewportMatrix{ViewportMatrix: &leapmuxv1.BrowserViewportMatrixQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.FailedPrecondition, w.errors[0].code)
+	assert.Contains(t, w.errors[0].message, "user controls")
+
+	// 4. Viewport matrix pre-validates base revision kind BEFORE mutating viewports.
+	var mdView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "base-md",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+		Title:     "Notes",
+		Source:    []byte("# hello"),
+	}, &mdView)
+	require.Empty(t, w.errors)
+	beforeCalls := fs.viewportMatrices
+	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "matrix-bad-base",
+		Base: &leapmuxv1.ArtifactAddress{
+			Ref:    mdView.GetRevision().GetRef(),
+			Source: mdView.GetSource(),
+		},
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-diag"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_ViewportMatrix{ViewportMatrix: &leapmuxv1.BrowserViewportMatrixQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
+	assert.Equal(t, beforeCalls, fs.viewportMatrices, "base revision kind check must run before mutating browser viewports")
+
+	// 5. Viewport matrix succeeds for direct user under USER control.
+	var matrixView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "matrix-ok",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-diag"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_ViewportMatrix{ViewportMatrix: &leapmuxv1.BrowserViewportMatrixQuery{}},
+		},
+	}, &matrixView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT, matrixView.GetRevision().GetKind())
+	assert.Equal(t, leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX,
+		matrixView.GetRevision().GetProvenance().GetBrowser().GetCaptureKind())
+}
+
+func TestBrowserCaptureKindTokenCoversEveryEnumValue(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "", browserCaptureKindToken(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_UNSPECIFIED))
+	seen := make(map[string]leapmuxv1.ArtifactBrowserCaptureKind)
+	for num := range leapmuxv1.ArtifactBrowserCaptureKind_name {
+		kind := leapmuxv1.ArtifactBrowserCaptureKind(num)
+		if kind == leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_UNSPECIFIED {
+			continue
+		}
+		tok := browserCaptureKindToken(kind)
+		require.NotEmpty(t, tok, "missing token for %v", kind)
+		assert.NotContains(t, seen, tok, "duplicate token %q for %v and %v", tok, seen[tok], kind)
+		seen[tok] = kind
+	}
+}
+
+func TestSendPayloadCreationError_ContextErrorsDoNotSayArtifact(t *testing.T) {
+	t.Parallel()
+	w := newTestWriter()
+	sendPayloadCreationError(w, context.Canceled)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.Canceled, w.errors[0].code)
+	assert.NotContains(t, w.errors[0].message, "artifact")
+
+	w2 := newTestWriter()
+	sendPayloadCreationError(w2, context.DeadlineExceeded)
+	require.Len(t, w2.errors, 1)
+	assert.EqualValues(t, codes.DeadlineExceeded, w2.errors[0].code)
+	assert.NotContains(t, w2.errors[0].message, "artifact")
+}
+
+func TestPublishBrowserCaptureStripsNULFromUntrustedMetadata(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+	browserDir := t.TempDir()
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-nul", agentCaller.SourceTabID, browserDir, false)
+
+	directCaller := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(
+		leapmuxv1.Scope_SCOPE_BROWSER_READ,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE,
+		leapmuxv1.Scope_SCOPE_ARTIFACT_READ,
+	))
+	directCaller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+
+	pngBytes := testPNGBytes(t, 32, 16)
+	rawSession, err := fake.Session(t.Context(), browser.SessionKey{
+		UserID:     svc.RegisteredBy(),
+		TabID:      "b-nul",
+		URL:        "http://localhost:5173/checkout",
+		OwnerTabID: agentCaller.SourceTabID,
+		WorkingDir: browserDir,
+	})
+	require.NoError(t, err)
+	fs := rawSession.(*fakeBrowserSession)
+
+	currentTitle := "Checkout\x00Page"
+	fs.onScreenshot = func(_ context.Context, _ string, _ *leapmuxv1.BrowserScreenshotQuery, _ browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+		return &leapmuxv1.BrowserScreenshotResult{
+			Image: pngBytes, MimeType: "image/png", Width: 32, Height: 16,
+		}, &leapmuxv1.BrowserTargetInfo{
+			TabId: "b-nul", PageId: "p1", Url: "http://localhost:5173/checkout", Title: currentTitle,
+		}, nil
+	}
+	fs.picks = []*leapmuxv1.BrowserPick{
+		{PickId: "pick-nul", PageId: "p1", Url: "http://localhost:5173/checkout", Role: "but\x00ton", Name: "Save\x00Now", Ref: "e1", CropPng: pngBytes, TimeUnixMs: 1765110000000},
+	}
+
+	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	var shotView leapmuxv1.ArtifactRevisionView
+	w := callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "nul-shot-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-nul"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &shotView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, "CheckoutPage", shotView.GetRevision().GetTitle())
+	assert.Equal(t, "CheckoutPage", shotView.GetRevision().GetProvenance().GetBrowser().GetPageTitle())
+
+	// A title consisting solely of NUL bytes must fall back to the URL host instead of failing validation.
+	currentTitle = "\x00\x00"
+	var fallbackShotView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "nul-shot-2",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-nul"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &fallbackShotView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, "localhost:5173", fallbackShotView.GetRevision().GetTitle())
+	assert.Empty(t, fallbackShotView.GetRevision().GetProvenance().GetBrowser().GetPageTitle())
+
+	var pickView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "nul-pick-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-nul"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick-nul"},
+		},
+	}, &pickView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, `button "SaveNow"`, pickView.GetRevision().GetTitle())
+	assert.Equal(t, `button "SaveNow"`, pickView.GetRevision().GetProvenance().GetBrowser().GetElementLabel())
+}
+
+func TestPublishArtifactBrowserCapture_PrevalidatesBaseAndPersistsImageDimensions(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+
+	browserDir := t.TempDir()
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-preval", agentCaller.SourceTabID, browserDir, false)
+	directCaller := channel.NewCaller(svc.RegisteredBy(), mustScopes("artifact:read artifact:write browser:read browser:write"))
+	directCaller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+
+	rawSession, err := fake.Session(t.Context(), browser.SessionKey{
+		UserID:     svc.RegisteredBy(),
+		TabID:      "b-preval",
+		URL:        "http://localhost:5173/dashboard",
+		OwnerTabID: agentCaller.SourceTabID,
+		WorkingDir: browserDir,
+	})
+	require.NoError(t, err)
+	fs := rawSession.(*fakeBrowserSession)
+
+	pngBytes := testPNGBytes(t, 40, 24)
+	jpegBytes := testJPEGBytes(t, 36, 18)
+	fs.onScreenshot = func(_ context.Context, _ string, _ *leapmuxv1.BrowserScreenshotQuery, _ browser.Actor) (*leapmuxv1.BrowserScreenshotResult, *leapmuxv1.BrowserTargetInfo, error) {
+		return &leapmuxv1.BrowserScreenshotResult{
+			Image: pngBytes, MimeType: "image/png", Width: 40, Height: 24,
+		}, &leapmuxv1.BrowserTargetInfo{
+			TabId: "b-preval", PageId: "p1", Url: "http://localhost:5173/dashboard", Title: "Dashboard",
+		}, nil
+	}
+	fs.picks = []*leapmuxv1.BrowserPick{
+		{PickId: "pick-dims", PageId: "p1", Url: "http://localhost:5173/dashboard", Role: "button", Name: "Go", CropPng: pngBytes, TimeUnixMs: 1765110000000},
+	}
+	fs.recordingFrames = map[string][]*leapmuxv1.BrowserRecordedFrame{
+		"rec-dims": {{Index: 0, TimeUnixMs: 1765110000000, Jpeg: jpegBytes}},
+	}
+
+	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	// 1. Publish Screenshot, PickCrop, RecordingFrame and verify persisted image_width/image_height.
+	var shotV1 leapmuxv1.ArtifactRevisionView
+	w := callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dims-shot-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, &shotV1)
+	require.Empty(t, w.errors)
+	assert.Equal(t, int32(40), shotV1.GetRevision().GetProvenance().GetBrowser().GetImageWidth())
+	assert.Equal(t, int32(24), shotV1.GetRevision().GetProvenance().GetBrowser().GetImageHeight())
+
+	var pickView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dims-pick-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_PickId{PickId: "pick-dims"},
+		},
+	}, &pickView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, int32(40), pickView.GetRevision().GetProvenance().GetBrowser().GetImageWidth())
+	assert.Equal(t, int32(24), pickView.GetRevision().GetProvenance().GetBrowser().GetImageHeight())
+
+	var frameView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dims-frame-1",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_RecordingFrame{RecordingFrame: &leapmuxv1.BrowserRecordingFrameQuery{RecordingId: "rec-dims", FrameIndex: 0}},
+		},
+	}, &frameView)
+	require.Empty(t, w.errors)
+	assert.Equal(t, int32(36), frameView.GetRevision().GetProvenance().GetBrowser().GetImageWidth())
+	assert.Equal(t, int32(18), frameView.GetRevision().GetProvenance().GetBrowser().GetImageHeight())
+
+	// Advance shotV1 to v2 so shotV1 becomes a stale base.
+	var shotV2 leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "dims-shot-2",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		Title:     "Dashboard v2",
+		Source:    pngBytes,
+		Base: &leapmuxv1.ArtifactAddress{
+			Ref:    shotV1.GetRevision().GetRef(),
+			Source: artifactLibrarySource(),
+		},
+	}, &shotV2)
+	require.Empty(t, w.errors)
+
+	fs.mu.Lock()
+	shotsBefore := fs.screenshots
+	diagsBefore := fs.diagnosticReports
+	fs.mu.Unlock()
+
+	// 2. Stale base on Screenshot fails with Aborted BEFORE capturing.
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "stale-shot",
+		Base: &leapmuxv1.ArtifactAddress{
+			Ref:    shotV1.GetRevision().GetRef(),
+			Source: artifactLibrarySource(),
+		},
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.Aborted, w.errors[0].code)
+
+	// 3. Wrong-kind base (IMAGE base for REPORT capture) on DiagnosticReport fails BEFORE capturing.
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "wrong-kind-diag",
+		Base: &leapmuxv1.ArtifactAddress{
+			Ref:    shotV2.GetRevision().GetRef(),
+			Source: artifactLibrarySource(),
+		},
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-preval"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DiagnosticReport{DiagnosticReport: &leapmuxv1.BrowserDiagnosticReportQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
+
+	fs.mu.Lock()
+	assert.Equal(t, shotsBefore, fs.screenshots, "stale base must fail before capturing screenshot")
+	assert.Equal(t, diagsBefore, fs.diagnosticReports, "wrong-kind base must fail before capturing diagnostic report")
+	fs.mu.Unlock()
+
+	// 4. Browser-tab error takes precedence over stale base.
+	w = callArtifactRPC(t, dispatcher, directCaller, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "missing-tab-before-stale-base",
+		Base: &leapmuxv1.ArtifactAddress{
+			Ref:    shotV1.GetRevision().GetRef(),
+			Source: artifactLibrarySource(),
+		},
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-nonexistent"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_Screenshot{Screenshot: &leapmuxv1.BrowserScreenshotQuery{}},
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.NotFound, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, w.errors[0].domain)
+}
+
+func TestPublishArtifact_OptionalBrowserProvenanceAndCrossWorkerCaptureRPCs(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, agentCaller, _ := artifactPublicationFixture(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	svc.Browsers = fake
+
+	seedBrowserTabForArtifactTest(t, svc, svc.RegisteredBy(), "b-cross", agentCaller.SourceTabID, t.TempDir(), false)
+	directFull := channel.NewCaller(svc.RegisteredBy(), mustScopes("artifact:read artifact:write browser:read browser:write"))
+	directFull.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+	directNoBrowser := channel.NewCaller(svc.RegisteredBy(), mustScopes("artifact:read artifact:write"))
+	directNoBrowser.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+
+	const pubProc = leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure
+
+	// 1. CaptureBrowserReport & CaptureBrowserViewportMatrix RPCs return valid report payloads.
+	var reportResp leapmuxv1.CaptureBrowserReportResponse
+	w := callArtifactRPC(t, dispatcher, agentCaller, leapmuxv1connect.WorkerBrowserServiceCaptureBrowserReportProcedure, &leapmuxv1.CaptureBrowserReportRequest{
+		Target: &leapmuxv1.BrowserTarget{TabId: "b-cross"},
+	}, &reportResp)
+	require.Empty(t, w.errors)
+	assert.NotEmpty(t, reportResp.GetReportJson())
+	assert.Equal(t, "App", reportResp.GetDefaultTitle())
+	assert.NotEmpty(t, reportResp.GetDefaultSummary())
+
+	var matrixResp leapmuxv1.CaptureBrowserViewportMatrixResponse
+	w = callArtifactRPC(t, dispatcher, agentCaller, leapmuxv1connect.WorkerBrowserServiceCaptureBrowserViewportMatrixProcedure, &leapmuxv1.CaptureBrowserViewportMatrixRequest{
+		Target: &leapmuxv1.BrowserTarget{TabId: "b-cross"},
+	}, &matrixResp)
+	require.Empty(t, w.errors)
+	assert.NotEmpty(t, matrixResp.GetReportJson())
+	assert.Equal(t, "App", matrixResp.GetDefaultTitle())
+	assert.NotEmpty(t, matrixResp.GetDefaultSummary())
+
+	// 2. PublishArtifact with BrowserProvenance sanitizes URL/strings and clamps negative dims.
+	var provView leapmuxv1.ArtifactRevisionView
+	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "remote-prov-1",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+		Title:     "Remote Report",
+		Source:    reportResp.GetReportJson(),
+		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
+			CaptureKind:    leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
+			TabId:          "b-cross",
+			PageId:         "p1",
+			SanitizedUrl:   "https://user:secret@app.example:8443/report?token=xyz#frag",
+			PageTitle:      "Report\x00Page",
+			ViewportWidth:  -10,
+			ViewportHeight: 800,
+			ImageWidth:     -5,
+			ImageHeight:    600,
+		},
+	}, &provView)
+	require.Empty(t, w.errors)
+	gotProv := provView.GetRevision().GetProvenance().GetBrowser()
+	require.NotNil(t, gotProv)
+	assert.Equal(t, "https://app.example:8443/report", gotProv.GetSanitizedUrl())
+	assert.Equal(t, "ReportPage", gotProv.GetPageTitle())
+	assert.Equal(t, int32(0), gotProv.GetViewportWidth())
+	assert.Equal(t, int32(800), gotProv.GetViewportHeight())
+	assert.Equal(t, int32(0), gotProv.GetImageWidth())
+	assert.Equal(t, int32(600), gotProv.GetImageHeight())
+
+	// 3. Missing SCOPE_BROWSER_READ is rejected with PermissionDenied (BROWSER domain).
+	w = callArtifactRPC(t, dispatcher, directNoBrowser, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "remote-prov-noscope",
+		Kind:      leapmuxv1.ArtifactKind_ARTIFACT_KIND_REPORT,
+		Title:     "Remote Report",
+		Source:    reportResp.GetReportJson(),
+		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
+			CaptureKind: leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, w.errors[0].domain)
+
+	// 4. Combining browser_capture and browser_provenance is rejected with InvalidArgument.
+	w = callArtifactRPC(t, dispatcher, directFull, pubProc, &leapmuxv1.PublishArtifactRequest{
+		RequestId: "remote-prov-both",
+		BrowserCapture: &leapmuxv1.ArtifactBrowserCapture{
+			Target:  &leapmuxv1.BrowserTarget{TabId: "b-cross"},
+			Capture: &leapmuxv1.ArtifactBrowserCapture_DiagnosticReport{DiagnosticReport: &leapmuxv1.BrowserDiagnosticReportQuery{}},
+		},
+		BrowserProvenance: &leapmuxv1.ArtifactBrowserProvenance{
+			CaptureKind: leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT,
+		},
+	}, nil)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
 }

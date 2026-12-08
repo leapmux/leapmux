@@ -482,6 +482,11 @@ func (s *stubWriter) SendError(int32, string) error {
 	return nil
 }
 
+func (s *stubWriter) SendErrorWithDetails(int32, string, leapmuxv1.RpcErrorDomain, leapmuxv1.RpcErrorReason) error {
+	s.sent.Add(1)
+	return nil
+}
+
 func (s *stubWriter) SendStream(*leapmuxv1.InnerStreamMessage) error {
 	s.sent.Add(1)
 	return nil
@@ -716,9 +721,11 @@ func TestDispatcher_AsyncPassesWriterThrough(t *testing.T) {
 // recordingWriter captures every send by shape, so a refusal's reply shape is
 // observable: a unary method must not be answered with a stream frame.
 type recordingWriter struct {
-	responses atomic.Int32
-	errors    atomic.Int32
-	streams   atomic.Int32
+	responses  atomic.Int32
+	errors     atomic.Int32
+	lastDomain atomic.Int32
+	lastReason atomic.Int32
+	streams    atomic.Int32
 }
 
 func (w *recordingWriter) SendResponse(*leapmuxv1.InnerRpcResponse) error {
@@ -726,7 +733,13 @@ func (w *recordingWriter) SendResponse(*leapmuxv1.InnerRpcResponse) error {
 	return nil
 }
 
-func (w *recordingWriter) SendError(int32, string) error {
+func (w *recordingWriter) SendError(code int32, msg string) error {
+	return w.SendErrorWithDetails(code, msg, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+
+func (w *recordingWriter) SendErrorWithDetails(_ int32, _ string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) error {
+	w.lastDomain.Store(int32(domain))
+	w.lastReason.Store(int32(reason))
 	w.errors.Add(1)
 	return nil
 }
@@ -990,4 +1003,132 @@ func TestDispatcherClosedAdmissionReleasesPreparedStream(t *testing.T) {
 	assert.Equal(t, int32(1), w.released.Load())
 	assert.Equal(t, int32(1), w.streams.Load())
 	assert.Zero(t, w.errors.Load())
+}
+
+type contextAwareStreamWriter struct {
+	streamRecordingWriter
+	ctxCalls atomic.Int32
+}
+
+func (w *contextAwareStreamWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+	w.ctxCalls.Add(1)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.SendStream(msg)
+}
+
+func TestShapedWriterForwardsSendStreamContext(t *testing.T) {
+	t.Parallel()
+
+	type contextStreamSender interface {
+		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
+	}
+
+	d := NewDispatcher()
+	var gotErr error
+	var sawContextSender bool
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	d.Handle("watch", Registration{Streaming: true}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, w ResponseWriter) {
+		scoped, ok := w.(contextStreamSender)
+		sawContextSender = ok
+		if !ok {
+			return
+		}
+		gotErr = scoped.SendStreamContext(canceledCtx, &leapmuxv1.InnerStreamMessage{Payload: []byte("blocked")})
+	})
+
+	aware := &contextAwareStreamWriter{}
+	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "watch"}, aware)
+	require.True(t, sawContextSender, "shapedWriter must expose SendStreamContext")
+	require.ErrorIs(t, gotErr, context.Canceled)
+	assert.Equal(t, int32(1), aware.ctxCalls.Load())
+	assert.Empty(t, aware.frames, "canceled context must withdraw the message before SendStream")
+
+	// Fallback when the wrapped ResponseWriter does not implement SendStreamContext.
+	plain := &streamRecordingWriter{}
+	d.Handle("watch-fallback", Registration{Streaming: true}, func(ctx context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, w ResponseWriter) {
+		scoped, ok := w.(contextStreamSender)
+		require.True(t, ok)
+		require.NoError(t, scoped.SendStreamContext(ctx, &leapmuxv1.InnerStreamMessage{Payload: []byte("fallback")}))
+	})
+	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")), &leapmuxv1.InnerRpcRequest{Method: "watch-fallback"}, plain)
+	require.Len(t, plain.frames, 1)
+	assert.Equal(t, []byte("fallback"), plain.frames[0].GetPayload())
+}
+
+type embeddedResponseWriter struct {
+	ResponseWriter
+}
+
+func TestResponseWriter_SendErrorWithDetailsPreservesDomainAndReason(t *testing.T) {
+	t.Parallel()
+
+	d := NewDispatcher()
+	d.Handle("unary-domain", Registration{}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, sender ResponseWriter) {
+		_ = sender.SendErrorWithDetails(
+			int32(codes.FailedPrecondition),
+			"browser paused",
+			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER,
+			leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED,
+		)
+	})
+	d.Handle("stream-domain", Registration{Streaming: true}, func(_ context.Context, _ Caller, _ *leapmuxv1.InnerRpcRequest, sender ResponseWriter) {
+		_ = sender.SendErrorWithDetails(
+			int32(codes.NotFound),
+			"no default browser",
+			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER,
+			leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_NO_DEFAULT_BROWSER,
+		)
+	})
+
+	// 1. Unary dispatch through a wrapper embedding ResponseWriter preserves domain and reason.
+	inner := &recordingWriter{}
+	wrapped := embeddedResponseWriter{ResponseWriter: inner}
+	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")),
+		&leapmuxv1.InnerRpcRequest{Method: "unary-domain"}, wrapped)
+	assert.Equal(t, int32(1), inner.errors.Load())
+	assert.Equal(t, int32(leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER), inner.lastDomain.Load())
+	assert.Equal(t, int32(leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED), inner.lastReason.Load())
+
+	// 2. Streaming dispatch (shapedWriter) emits a stream-ending error frame carrying domain and reason.
+	streamRec := &streamRecordingWriter{}
+	d.DispatchWith(t.Context(), LocalAgentCaller(userid.MustNew("u")),
+		&leapmuxv1.InnerRpcRequest{Method: "stream-domain"}, streamRec)
+	streamRec.mu.Lock()
+	require.Len(t, streamRec.frames, 1)
+	frame := streamRec.frames[0]
+	streamRec.mu.Unlock()
+	require.NotNil(t, frame.GetError())
+	assert.Equal(t, int32(codes.NotFound), frame.GetError().GetCode())
+	assert.Equal(t, "no default browser", frame.GetError().GetMessage())
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, frame.GetError().GetDomain())
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_NO_DEFAULT_BROWSER, frame.GetError().GetReason())
+	assert.True(t, frame.GetEnd())
+
+	// 3. Encrypted channel boundSender preserves domain and reason across the wire.
+	workerSession, initiatorSession := setupTestSessions(t)
+	collect := newCollectSender()
+	cs := &channelSender{
+		channelID:      "domain-ch",
+		session:        workerSession,
+		sendFn:         collect.send,
+		maxReassembled: contracts.DefaultMaxReassembledMessageSize,
+	}
+	d.Dispatch(t.Context(), LocalAgentCaller(userid.MustNew("u")),
+		&leapmuxv1.InnerRpcRequest{Method: "unary-domain"}, 11, cs)
+	msgs := collect.messages()
+	require.Len(t, msgs, 1)
+	pt, err := channelwire.OpenChannelMessage(initiatorSession, msgs[0].GetChannelMessageResp())
+	require.NoError(t, err)
+	var env leapmuxv1.InnerMessage
+	require.NoError(t, proto.Unmarshal(pt, &env))
+	resp := env.GetResponse()
+	require.NotNil(t, resp.GetError())
+	assert.Equal(t, int32(codes.FailedPrecondition), resp.GetError().GetCode())
+	assert.Equal(t, "browser paused", resp.GetError().GetMessage())
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, resp.GetError().GetDomain())
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED, resp.GetError().GetReason())
 }

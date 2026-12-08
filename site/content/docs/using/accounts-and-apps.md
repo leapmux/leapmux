@@ -2,7 +2,7 @@
 title: "Accounts & Connected Apps"
 description: "Sign in to LeapMux across run modes, manage your profile, passkeys, linked OAuth providers, and account recovery, and control authorized CLI tools and connected apps."
 type: docs
-weight: 13
+weight: 14
 ---
 
 Every LeapMux account owns its workspaces, agents, and terminals privately — there is no cross-account sharing. Whether you see a sign-in screen depends on how LeapMux is running. This chapter explains how accounts behave in each run mode, how to sign in, verify your email, manage passkeys and recovery, and authorize or revoke connected apps.
@@ -78,7 +78,7 @@ When an app requests access, your Hub shows a consent screen (requiring a verifi
 
 1. **Verification status:** Administrator-vouched apps read **"Authorize {name}?"**; unvouched apps display an **"Authorize an unverified app?"** warning banner. Deny any request you did not initiate.
 2. **Account and destination:** Confirm your account and expected callback destination.
-3. **Requested permissions:** Each requested scope is checked and explained in plain language (for example, `terminal:write` can run shell commands on your Workers, and `tunnel:open` can reach services on a Worker's network).
+3. **Requested permissions:** Each requested scope is checked and explained in plain language (for example, `terminal:write` can run shell commands on your Workers, and `tunnel:open` can reach services on a Worker's network). A connected app can inspect Browser tabs with `browser:read`. With `browser:write`, it can also act in the browser, take control, and hand control back. See [Browser tab permissions](/docs/using/browser/#who-counts-as-the-user).
 4. **Hub administration scopes:** Never requested by default and available only to administrators; headless device-code approvals require a second confirmation click for admin scopes.
 
 ### Inspecting and revoking apps

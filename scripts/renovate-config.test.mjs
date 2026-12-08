@@ -243,6 +243,7 @@ describe('trusted Renovate configuration', () => {
     for (const path of [
       ...new Set(upgradable.map(claim => claim.file)),
       'buf.gen.yaml',
+      'backend/internal/worker/browser/chrome-for-testing.sha256',
       'backend/go.sum',
       'desktop/go/go.sum',
       'site/go.sum',
@@ -275,6 +276,99 @@ describe('trusted Renovate configuration', () => {
     expect(config.requireConfig).toBe('ignored')
     expect(config.dependencyDashboard).toEqual({ enabled: true, footer: '{{{leapmuxSkippedDependencies}}}' })
   })
+  it('includes the regenerated Chrome checksum in Renovate branch output', () => {
+    const trusted = fixtureDirectory()
+    const localDir = resolve(trusted, 'checkout')
+    const origin = resolve(trusted, 'origin')
+    const checksum = 'backend/internal/worker/browser/chrome-for-testing.sha256'
+    mkdirSync(resolve(origin, 'backend/internal/worker/browser'), { recursive: true })
+    mkdirSync(resolve(trusted, 'scripts'))
+    mkdirSync(localDir)
+    const hooks = resolve(trusted, 'empty-hooks')
+    mkdirSync(hooks)
+    writeFileSync(resolve(origin, checksum), 'old chrome checksum')
+    writeFileSync(resolve(origin, 'versions.env'), 'CHROME_FOR_TESTING_VERSION=158.0.8127.106')
+    const git = (args) => {
+      const result = spawnSync('git', args, { cwd: origin, encoding: 'utf8' })
+      expect(result.status, result.stderr).toBe(0)
+    }
+    git(['init', '--initial-branch=main'])
+    for (const [key, value] of Object.entries({ 'core.fsmonitor': 'false', 'gc.auto': '0', 'maintenance.auto': 'false' }))
+      git(['config', key, value])
+    git(['config', 'core.hooksPath', hooks])
+    git(['add', 'versions.env', checksum])
+    git([
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      '-c',
+      'commit.gpgsign=false',
+      'commit',
+      '-m',
+      'Add fixture pins',
+    ])
+
+    // Use the real post-upgrade dispatcher. Its sync command writes fixture
+    // bytes so this test downloads no Chrome archives.
+    writeFileSync(resolve(trusted, 'scripts/renovate-post-upgrade.mjs'), [
+      'import { readFileSync, writeFileSync } from "node:fs"',
+      `import { postUpgrade } from ${JSON.stringify(pathToFileURL(resolve(root, 'scripts/renovate-post-upgrade.mjs')).href)}`,
+      'const upgrades = JSON.parse(readFileSync(process.env.RENOVATE_POST_UPGRADE_COMMAND_DATA_FILE, "utf8"))',
+      'await postUpgrade(upgrades, { run: (cmd, [task]) => {',
+      '  if (cmd !== "task") throw new Error("Unexpected command " + cmd)',
+      `  if (task === "sync-chrome-for-testing") writeFileSync(${JSON.stringify(checksum)}, "new chrome checksum")`,
+      '  else if (task !== "sync-versions") throw new Error("Unexpected task " + task)',
+      '} })',
+    ].join('\n'))
+
+    const source = `
+      const { resolve } = await import('node:path');
+      const { pathToFileURL } = await import('node:url');
+      const [root, trusted, origin, localDir] = process.argv.slice(1);
+      const { renovateModule: engine } = await import(pathToFileURL(resolve(root, 'scripts/renovate-engine.mjs')));
+      await (await engine('logger/index.js')).init();
+      const { default: load } = await import(pathToFileURL(resolve(root, '.github/renovate-config.cjs')));
+      const config = await load();
+      const { GlobalConfig } = await engine('config/global.js');
+      GlobalConfig.set({ ...config, localDir, cacheDir: resolve(trusted, 'cache') });
+      const git = await engine('util/git/index.js');
+      await git.initRepo({ url: pathToFileURL(origin).href, defaultBranch: 'main', fullClone: true });
+      await git.getRepoStatus();
+      const { default: executePostUpgradeCommands } = await engine('workers/repository/update/branch/execute-post-upgrade-commands.js');
+      const result = await executePostUpgradeCommands({
+        ...config,
+        manager: 'regex',
+        branchName: 'renovate/chrome-for-testing',
+        upgrades: [{
+          manager: 'regex', packageFile: 'versions.env', depName: 'chrome-for-testing',
+          depType: 'CHROME_FOR_TESTING_VERSION', newValue: '158.0.8127.107',
+        }],
+        updatedPackageFiles: [{ type: 'addition', path: 'versions.env', contents: 'CHROME_FOR_TESTING_VERSION=158.0.8127.107' }],
+      });
+      console.log(JSON.stringify({
+        errors: result.artifactErrors,
+        files: result.updatedArtifacts.map(file => ({ path: file.path, contents: file.contents.toString('utf8') })),
+      }));
+    `
+    const result = spawnSync(process.env.RENOVATE_NODE ?? 'node', [
+      '--input-type=module',
+      '-e',
+      source,
+      root,
+      trusted,
+      origin,
+      localDir,
+    ], {
+      encoding: 'utf8',
+      env: { ...process.env, RENOVATE_TRUSTED_ROOT: trusted, LOG_LEVEL: 'fatal' },
+    })
+    expect(result.status, result.stderr).toBe(0)
+    const branch = JSON.parse(result.stdout)
+    expect(branch.errors).toEqual([])
+    expect(branch.files).toContainEqual({ path: checksum, contents: 'new chrome checksum' })
+  })
+
   it('puts the shims that run-renovate.mjs wrote first on the child PATH, and rejects a directory without them', () => {
     const shims = resolve(fixtureDirectory(), '.tmp/renovate-shims/bin')
     mkdirSync(shims, { recursive: true })

@@ -22,7 +22,7 @@ When you revise the plan or document, publish the updated Markdown as a new vers
 
 ## Report
 
-Create a UTF-8 JSON file (up to 10 MiB) with version `1`, a title, and at least one block. Use `leapmux artifact report-schema` for block types and field names. The [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md) describes the cross-field rules.
+Create a UTF-8 JSON file (up to 10 MiB) with version `1`, a title, and at least one block (including optional `image` blocks carrying base64-encoded PNG/JPEG/GIF/WebP `data`, `alt`, and `caption`). Use `leapmux artifact report-schema` for block types and field names. The [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md) describes the cross-field rules.
 
 ```json
 {
@@ -52,13 +52,14 @@ leapmux artifact publish --kind binary --input - --file-name results.zip \
   --title 'CI raw results' --media-type application/zip --json < results.zip
 ```
 
+- **Browser captures:** Promote directly from a Browser tab with `leapmux browser screenshot --publish` (or `--revise <artifactId>` for multi-revision Compare mode, or `--viewports 1440x900,390x844 --publish` for a responsive viewport matrix report), `leapmux browser report --publish` for a diagnostic snapshot report, `leapmux browser downloads --save <id> --publish`, or `leapmux browser picks --publish-crop <id>`.
 - **Standalone SVGs (`--kind svg`):** Must be well-formed UTF-8 XML with a single root `<svg xmlns="http://www.w3.org/2000/svg">` element. LeapMux renders them safely via `<img src="blob:...">` inside `PanZoomViewport`.
 - **PDFs (`--kind pdf`):** Must contain a `%PDF-` header within the first 1,024 bytes. LeapMux renders them lazily with `pdfjs-dist` Canvas + Web Worker.
 - Supply `--title` for a screenshot, image, SVG, PDF, or binary stream so the card and version history stay identifiable (otherwise the Worker falls back to the filename).
 
 ## HTML preview profile (UI mockups and interactive visuals)
 
-Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifact publish <file.html> --json` for UI mockups, wireframes, custom animations, and bespoke interactive visuals. Preview starts with static markup, and the reader selects **Run preview** to start inline classic scripts and supported animation inside an isolated QuickJS WASM Web Worker on **both browser and Tauri Desktop**.
+Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifact publish <file.html> --json` for UI mockups, wireframes, custom animations, and bespoke interactive visuals. Preview starts with static markup, and the reader selects **Run preview** to start inline classic scripts and supported animation inside an isolated QuickJS WASM Web Worker on **both browser and Tauri Desktop**. When a document needs `<canvas>`, WebGL, or browser APIs outside the QuickJS profile, the reader can click **Open in offline Browser tab** to render it in a hermetic offline Chromium tab with zero network egress.
 
 ### Supported markup, CSS, and script API
 

@@ -306,6 +306,10 @@ interface ChatViewProps {
    * another workspace.
    */
   tabTitle?: (tabId: string) => string | undefined
+  /** Focus an open Browser tab referred to by a `leapmux-browser-pick` card. */
+  onFocusBrowserTab?: (tabId: string) => void
+  /** Promote a picked element's crop image from its owning Browser tab into Artifacts. */
+  onSavePickCrop?: (tabId: string, pickId: string) => Promise<void>
 }
 
 /**
@@ -454,6 +458,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       : {}),
     ...(props.tabTitle !== undefined
       ? { tabTitle: props.tabTitle }
+      : {}),
+    ...(props.onFocusBrowserTab !== undefined
+      ? { onFocusBrowserTab: props.onFocusBrowserTab }
+      : {}),
+    ...(props.onSavePickCrop !== undefined
+      ? { onSavePickCrop: props.onSavePickCrop }
       : {}),
   }))
 

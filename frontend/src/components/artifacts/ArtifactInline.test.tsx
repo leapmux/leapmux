@@ -660,4 +660,33 @@ describe('ArtifactInline', () => {
     ))
     expect(screen.queryByRole('button', { name: 'Open as child tab…' })).toBeNull()
   })
+
+  it('stamps browser origin attributes and renders the provenance chip in both live and measure modes', () => {
+    const browserPub = {
+      ...publication,
+      inline: false,
+      title: 'Settings Shot',
+      provenance: {
+        kind: 'browser' as const,
+        captureKind: 'screenshot' as const,
+        tabId: 'b-1',
+        pageId: 'p1',
+        sanitizedUrl: 'http://localhost:5173/settings',
+        pageTitle: 'Settings',
+        viewportWidth: 1280,
+        viewportHeight: 800,
+        elementLabel: '',
+        capturedAtUnixMs: 1765110000000,
+      },
+    }
+    const { unmount } = render(() => <ArtifactInline publication={browserPub} />)
+    const card = screen.getByRole('region', { name: 'Settings Shot' })
+    expect(card).toHaveAttribute('data-artifact-origin-kind', 'browser')
+    expect(card).toHaveAttribute('data-artifact-origin-url', 'http://localhost:5173/settings')
+    expect(screen.getByTestId('artifact-inline-browser-provenance')).toHaveTextContent('localhost:5173')
+    unmount()
+
+    render(() => <ArtifactInline publication={browserPub} measure />)
+    expect(screen.getByTestId('artifact-inline-browser-provenance')).toHaveTextContent('localhost:5173')
+  })
 })

@@ -404,7 +404,7 @@ func (p *workerQueuePool) readQueue(ctx context.Context, workerID, agentID strin
 			}
 			callCtx, cancel := rpcDeadline(ctx)
 			var resp leapmuxv1.ListAgentInputQueueResponse
-			err = (workerCall{hub: c, workerID: workerID, ch: ch}).Call(callCtx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure, req, &resp)
+			err = (workerCall{workerID: workerID, ch: ch}).Call(callCtx, leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure, req, &resp)
 			cancel()
 			if err == nil {
 				return resp.GetSnapshot(), nil

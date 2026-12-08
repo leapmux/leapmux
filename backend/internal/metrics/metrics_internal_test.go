@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,6 +144,43 @@ func (p *mutablePool) Used() int64        { return p.used }
 func (p *mutablePool) Members() int64     { return 1 }
 func (p *mutablePool) Evictions() int64   { return 0 }
 func (p *mutablePool) Overcommits() int64 { return 0 }
+
+// The `pool` label of leapmux_sendq_lane_sheds_total must use the vocabulary of
+// leapmux_sendq_pool_* and leapmux_sendq_giveups_total. An operator joins the
+// three to tell "this pool sheds channels" from "this pool is full" and "this
+// pool drops connections"; a second spelling silently produces no rows.
+func TestCountSendqLaneShedUsesThePoolLabelVocabulary(t *testing.T) {
+	before := map[string]float64{}
+	for _, pool := range []string{PoolRelay, PoolWorker, PoolUserEvents, PoolWorkerClient} {
+		before[pool] = testutil.ToFloat64(SendqLaneShedsTotal.WithLabelValues(pool))
+	}
+	CountSendqLaneShed(PoolRelay)
+	CountSendqLaneShed(PoolWorker)
+	CountSendqLaneShed(PoolWorker)
+
+	reg := prometheus.NewPedanticRegistry()
+	require.NoError(t, reg.Register(SendqLaneShedsTotal))
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	require.Len(t, families, 1)
+	family := families[0]
+	assert.Equal(t, "leapmux_sendq_lane_sheds_total", family.GetName())
+	assert.Equal(t, dto.MetricType_COUNTER, family.GetType(), "a rate over a shed count must be meaningful")
+
+	allowed := map[string]bool{PoolRelay: true, PoolWorker: true, PoolUserEvents: true, PoolWorkerClient: true}
+	counted := map[string]float64{}
+	for _, m := range family.GetMetric() {
+		require.Len(t, m.GetLabel(), 1, "the pool is the only label")
+		label := m.GetLabel()[0]
+		require.Equal(t, "pool", label.GetName())
+		assert.True(t, allowed[label.GetValue()], "label %q is not a pool name", label.GetValue())
+		counted[label.GetValue()] = m.GetCounter().GetValue()
+	}
+	assert.Equal(t, before[PoolRelay]+1, counted[PoolRelay], "each shed counts once, on its own pool")
+	assert.Equal(t, before[PoolWorker]+2, counted[PoolWorker], "each shed counts once, on its own pool")
+	assert.Equal(t, before[PoolUserEvents], counted[PoolUserEvents], "a pool that shed nothing counts nothing")
+	assert.Equal(t, before[PoolWorkerClient], counted[PoolWorkerClient], "a pool that shed nothing counts nothing")
+}
 
 // TestSendqPoolCollectorEmitsNothingWithoutAPool pins that a scrape before any
 // Hub is built -- or in a worker process, which has no shared budget -- reports

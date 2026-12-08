@@ -217,6 +217,10 @@ export interface MessageBubbleHost {
    * agent states its sender by the title of the sender's tab.
    */
   tabTitle?: ((tabId: string) => string | undefined) | undefined
+  /** Focus an open Browser tab referred to by a `leapmux-browser-pick` card. */
+  onFocusBrowserTab?: ((tabId: string) => void) | undefined
+  /** Promote a picked element's crop image from its owning Browser tab into Artifacts. */
+  onSavePickCrop?: ((tabId: string, pickId: string) => Promise<void>) | undefined
   /** Lifted per-message diff view override, managed by ChatView. */
   localDiffView?: ('unified' | 'split') | undefined
   /** Set the per-message diff view override. */
@@ -625,6 +629,8 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
     },
     toolProgress,
     get tabTitle() { return props.host?.tabTitle },
+    get onFocusBrowserTab() { return props.host?.onFocusBrowserTab },
+    get onSavePickCrop() { return props.host?.onSavePickCrop },
     get headerExpansionPending() { return headerLookup.pending() },
     get hasPendingPreview() { return props.host?.pendingRowOpen?.() === true },
     get pendingPreviewExpandable() {

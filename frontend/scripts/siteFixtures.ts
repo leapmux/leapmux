@@ -1,12 +1,15 @@
 /**
  * The fixture repositories of the site media generator (generate-site-media.ts): one payments-api
- * repository with three linked worktrees, each with the changes that the screenshots show.
+ * repository with three linked worktrees, each with the changes that the screenshots show, and a
+ * repository of its own for each scene that must not share one.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { PICK_PAGES_DIR } from '../tests/e2e/helpers/testPages'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
 import { fixtureGit } from './fixtureGit'
+import { settingsPageHtml } from './siteBrowserPage'
 
 export interface FixtureRepos {
   paymentsMain: string
@@ -15,6 +18,8 @@ export interface FixtureRepos {
   wtTokenRace: string
   telemetryRepo: string
   mobileRepo: string
+  /** The web app of the Browser tab screenshots. The page gives its `src/SaveBar.tsx` as the source of Save (siteBrowserPage.ts). */
+  billingWebRepo: string
   backoffPath: string
   mobileBackoffPath: string
   webhookPath: string
@@ -229,6 +234,13 @@ func (c *TokenCache) Valid(now time.Time) bool {
 }
 `
 
+const BILLING_WEB_PACKAGE_JSON = `${JSON.stringify({
+  name: 'billing-web',
+  private: true,
+  type: 'module',
+  scripts: { dev: 'vite' },
+}, null, 2)}\n`
+
 function writeFile(filePath: string, content: string): void {
   mkdirSync(dirname(filePath), { recursive: true })
   writeFileSync(filePath, content, 'utf8')
@@ -306,6 +318,22 @@ export function createFixtureRepos(runDir: string): FixtureRepos {
   fixtureGit(mobileRepo, 'commit', '-m', 'feat(retry): add exponential backoff helper')
   fixtureGit(mobileRepo, 'checkout', '-b', 'feat/retry-jitter')
 
+  // The web app of the Browser tab screenshots. A pick resolves the source location that the page
+  // states by its suffix among the files of the agent's working directory, so the save bar of the
+  // page must exist here. The file is the one that the Worker's pick fixtures hold, so the Go
+  // tests, the pick spec, and these screenshots read one copy.
+  const billingWebRepo = join(runDir, 'repos', 'billing-web')
+  mkdirSync(billingWebRepo, { recursive: true })
+  initGitRepo(billingWebRepo)
+  fixtureGit(billingWebRepo, 'remote', 'add', 'origin', 'https://github.com/acme/billing-web.git')
+  writeFile(join(billingWebRepo, 'package.json'), BILLING_WEB_PACKAGE_JSON)
+  writeFile(join(billingWebRepo, 'settings.html'), settingsPageHtml('light'))
+  mkdirSync(join(billingWebRepo, 'src'), { recursive: true })
+  copyFileSync(join(PICK_PAGES_DIR, 'src', 'SaveBar.tsx'), join(billingWebRepo, 'src', 'SaveBar.tsx'))
+  fixtureGit(billingWebRepo, 'add', '.')
+  fixtureGit(billingWebRepo, 'commit', '-m', 'feat(settings): add the billing settings page')
+  fixtureGit(billingWebRepo, 'checkout', '-b', 'fix/settings-save')
+
   return {
     paymentsMain,
     wtRetryJitter,
@@ -313,6 +341,7 @@ export function createFixtureRepos(runDir: string): FixtureRepos {
     wtTokenRace,
     telemetryRepo,
     mobileRepo,
+    billingWebRepo,
     backoffPath: join(wtRetryJitter, 'internal/retry/backoff.go'),
     mobileBackoffPath: join(mobileRepo, 'internal/retry/backoff.go'),
     webhookPath: join(wtRetryJitter, 'internal/handler/webhook.go'),

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -33,14 +34,22 @@ func BaseName(p string) string {
 	}
 }
 
-// TerminalChoices returns the configured default followed by the first executable
-// for each other shell on PATH. A terminal can retain a manually configured path.
+const terminalShellsEnv = "LEAPMUX_SHELLS"
+
+// TerminalChoices returns the default shell followed by the configured list of
+// shells. When LEAPMUX_SHELLS is empty, it discovers the other shells on PATH.
 func TerminalChoices() (shells []string, defaultShell string) {
 	defaultShell = resolveDefaultShellOnce()
 	// Place the default shell first so it appears at the top of
 	// the UI dropdown.
 	if defaultShell != "" {
 		shells = append(shells, defaultShell)
+	}
+
+	if configured := os.Getenv(terminalShellsEnv); configured != "" {
+		shells = appendConfiguredShells(shells, configured)
+		slog.Info("available shells from "+terminalShellsEnv, "shells", shells, "default", defaultShell)
+		return shells, defaultShell
 	}
 
 	defaultBase := BaseName(defaultShell)
@@ -60,6 +69,31 @@ func TerminalChoices() (shells []string, defaultShell string) {
 
 	slog.Info("available shells resolved", "shells", shells, "default", defaultShell)
 	return shells, defaultShell
+}
+
+// appendConfiguredShells appends the shells of LEAPMUX_SHELLS to shells, in
+// their order. The value separates its entries as PATH does: with ":" on Unix
+// and ";" on Windows. An entry is an absolute path, which the Worker offers as
+// it is, as it does for LEAPMUX_DEFAULT_SHELL, or a command name, which it
+// resolves through PATH and leaves out when PATH has no such command. An empty
+// entry, and a shell that shells already holds, are left out.
+func appendConfiguredShells(shells []string, configured string) []string {
+	for _, entry := range filepath.SplitList(configured) {
+		path := entry
+		if entry != "" && !filepath.IsAbs(entry) {
+			resolved, err := exec.LookPath(entry)
+			if err != nil {
+				slog.Info("a shell of "+terminalShellsEnv+" is not on PATH", "shell", entry, "error", err)
+				continue
+			}
+			path = resolved
+		}
+		if path == "" || slices.Contains(shells, path) {
+			continue
+		}
+		shells = append(shells, path)
+	}
+	return shells
 }
 
 // PlatformDefault returns the OS login shell hint without consulting user shell settings.

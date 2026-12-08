@@ -87,7 +87,7 @@ func (tabs archiveTabSet) lockKeys() []string {
 		keys = append(keys, "terminal:"+id)
 	}
 	for _, ref := range tabs.payloads {
-		keys = append(keys, "payload:"+ref.userID+"\x00"+ref.tabID)
+		keys = append(keys, "payload:"+ref.owner.String()+"\x00"+ref.tabID)
 	}
 	sort.Strings(keys)
 	return keys

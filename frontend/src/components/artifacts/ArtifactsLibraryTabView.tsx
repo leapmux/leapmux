@@ -21,6 +21,7 @@ import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { formatBytes } from '~/lib/formatBytes'
 import { browserLinkOrigin } from '~/lib/systemInfo'
+import { extractUrlHost } from '~/lib/url'
 import {
   artifactEntryKey,
   artifactKindLabel,
@@ -60,6 +61,13 @@ export interface ArtifactsLibraryTabViewProps {
 
 function sourceLabel(entry: ArtifactCatalogEntry): string {
   const summary = entry.summary
+  const provenance = summary.latest?.revision?.provenance?.source
+  if (provenance?.case === 'browser') {
+    const host = extractUrlHost(provenance.value.sanitizedUrl)
+    return host
+      ? `Browser · ${host}`
+      : 'Browser'
+  }
   if (summary.latest?.origin?.messageSeq && summary.latest.origin.messageSeq > 0n)
     return `Chat #${summary.latest.origin.messageSeq}`
   if (summary.sourcePath)

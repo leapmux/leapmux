@@ -97,7 +97,7 @@ const REQUIRED_CONFIG_SECTIONS = [
   'prometheus-metrics',
 ]
 
-const EXPECTED_METRIC_COUNT = 21
+const EXPECTED_METRIC_COUNT = 22
 
 const PRUNED_PAGEFIND_ASSETS = [
   'pagefind/pagefind-ui.js',

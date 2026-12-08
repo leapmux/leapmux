@@ -206,3 +206,55 @@ export function isLoopbackAddress(v: string): boolean {
   // ::1 and every equivalent spelling of it.
   return v6.slice(0, 15).every(b => b === 0) && v6[15] === 1
 }
+
+/**
+ * Whether `host` is `localhost` or a name under `.localhost`, which RFC 6761
+ * reserves for loopback. Accepts an optional trailing DNS root dot.
+ */
+export function isLocalhostName(host: string): boolean {
+  const name = normalizeBindAddr(host).toLowerCase().replace(/\.$/, '')
+  return name === 'localhost' || (name.endsWith('.localhost') && !name.startsWith('.'))
+}
+
+function isLocalOrPrivateIPv4Bytes(a: number, b: number): boolean {
+  if (a === 0 || a === 10 || a === 127)
+    return true
+  if (a === 100 && b >= 64 && b <= 127)
+    return true
+  if (a === 169 && b === 254)
+    return true
+  if (a === 172 && b >= 16 && b <= 31)
+    return true
+  return a === 192 && b === 168
+}
+
+/**
+ * Whether `host` is a loopback, unspecified, private (RFC 1918), shared
+ * address space / CGNAT (RFC 6598), link-local (RFC 3927 / RFC 4291), or
+ * unique local (RFC 4193) IP literal, including IPv4-mapped IPv6 and
+ * bracketed IPv6 literals. Public IP literals and hostnames return false.
+ */
+export function isLocalOrPrivateIP(host: string): boolean {
+  const normalized = normalizeBindAddr(host)
+  const v4 = parseIPv4(normalized)
+  if (v4)
+    return isLocalOrPrivateIPv4Bytes(v4[0]!, v4[1]!)
+
+  const v6 = parseIPv6(normalized)
+  if (!v6)
+    return false
+  // IPv4-mapped IPv6 (::ffff:a.b.c.d) inherits the embedded IPv4 scope.
+  const mapped = v6.slice(0, 12).every((b, i) => (i < 10
+    ? b === 0
+    : b === 0xFF))
+  if (mapped)
+    return isLocalOrPrivateIPv4Bytes(v6[12]!, v6[13]!)
+  // Unspecified (::) and loopback (::1).
+  if (v6.slice(0, 15).every(b => b === 0) && (v6[15] === 0 || v6[15] === 1))
+    return true
+  // Link-local (fe80::/10).
+  if (v6[0] === 0xFE && (v6[1]! & 0xC0) === 0x80)
+    return true
+  // Unique local address (fc00::/7, RFC 4193).
+  return (v6[0]! & 0xFE) === 0xFC
+}

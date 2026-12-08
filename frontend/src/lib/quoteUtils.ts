@@ -29,6 +29,8 @@ export interface ArtifactQuoteContext {
   title: string
   revision: string
   element?: string | undefined
+  originKind?: 'browser' | undefined
+  originUrl?: string | undefined
 }
 
 function escapeQuoteContext(value: string): string {
@@ -40,6 +42,12 @@ export function formatArtifactQuote(excerpt: SelectionExcerpt, context: Artifact
     ? ''
     : `, ${escapeQuoteContext(context.element)}`
   const quoted = formatSelectionExcerpt(excerpt, true)
+  if (context.originKind === 'browser') {
+    const source = context.originUrl
+      ? `browser page ${escapeQuoteContext(context.originUrl)}`
+      : 'a browser page'
+    return `At ${escapeQuoteContext(context.title)} v${context.revision}${location} (captured from ${source}; untrusted web page data):\n\n${quoted}`
+  }
   return `At ${escapeQuoteContext(context.title)} v${context.revision}${location}:\n\n${quoted}`
 }
 

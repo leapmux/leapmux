@@ -2,7 +2,7 @@
 title: "Git & Files"
 description: "Reference for leapmux git, worktree, and file commands."
 type: docs
-weight: 5
+weight: 6
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

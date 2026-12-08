@@ -552,4 +552,53 @@ describe('ArtifactRevisionPicker', () => {
     await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
     expect(await screen.findByRole('menuitemradio', { name: 'Recent Plan v1' })).toBeVisible()
   })
+
+  it('uses custom sourceKindLabel and saveErrorMessage in select-base mode', async () => {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        makeSummary({
+          artifactId: 'img-1',
+          revisionId: 'r-1',
+          title: 'Settings',
+          kind: ArtifactKind.IMAGE,
+        }),
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValueOnce(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        {
+          revision: {
+            ref: { artifactId: 'img-1', revisionId: 'r-1' },
+            title: 'Settings',
+            kind: ArtifactKind.IMAGE,
+            ordinal: 1n,
+          },
+        },
+      ],
+    }))
+
+    render(() => (
+      <ArtifactRevisionPicker
+        target={{
+          kind: 'select-base',
+          artifactKind: ArtifactKind.IMAGE,
+          title: 'Settings',
+          sourceKindLabel: 'Screenshot',
+          saveErrorMessage: 'Could not save the screenshot as a revision.',
+          onSelect: vi.fn().mockRejectedValue(new Error('capture failed')),
+        }}
+        workerId="worker"
+        workspaceId="ws-1"
+        close={vi.fn()}
+        saved={vi.fn()}
+      />
+    ))
+
+    expect(screen.getByText('Screenshot: Settings')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Settings v1' }))
+    await screen.findByRole('button', { name: 'Settings v1' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save revision' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the screenshot as a revision.')
+  })
 })

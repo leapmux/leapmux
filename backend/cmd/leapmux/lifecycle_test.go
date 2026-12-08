@@ -105,6 +105,25 @@ func TestWorkerForegroundRefusesDifferentConfigurationDirectory(t *testing.T) {
 	assert.Equal(t, state, unchanged)
 }
 
+// A browser_window other than auto, on, or off stops the foreground Worker
+// before it reads its credentials, with the message that states the setting.
+// The credentials do not parse, so a check that ran after their read would
+// fail with "load state" instead.
+func TestWorkerForegroundRefusesAnInvalidBrowserWindow(t *testing.T) {
+	dataDir := t.TempDir()
+	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleWorker, DataDir: dataDir, Execution: lifecycle.ExecutionForeground})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = runtime.Finish(nil) })
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "state.json"), []byte("invalid credentials"), 0o600))
+	cfg := preparedWorkerConfig(t, dataDir)
+	cfg.BrowserWindow = "sometimes"
+
+	err = runWorkerForeground(t.Context(), runtime, cfg)
+	require.ErrorContains(t, err, "validate runtime configuration")
+	require.ErrorContains(t, err, `browser_window must be auto, on, or off, got "sometimes"`)
+	assert.NotContains(t, err.Error(), "load state")
+}
+
 func TestForegroundFlagValuesAreNotLifecycleSelectors(t *testing.T) {
 	for _, name := range []string{"--data-dir", "--service-spec", "--config"} {
 		t.Run(name, func(t *testing.T) {
@@ -562,7 +581,7 @@ func TestModeCommandListsEachCommandOnce(t *testing.T) {
 		}
 		want := slices.Clone(lifecycleVerbs)
 		if mode == "worker" {
-			want = append(want, "register", "deregister", "cross-worker-pins")
+			want = append(want, "register", "deregister", "cross-worker-pins", "browser")
 		}
 		assert.Equal(t, want, names)
 		for _, command := range group.Commands()[:len(lifecycleVerbs)] {
@@ -609,7 +628,7 @@ func TestLifecycleTimeoutOptions(t *testing.T) {
 
 // An unresponsive instance -- the runtime lock held, the endpoint
 // silent -- is a status FAILURE (exit 1), never a stopped instance
-// (exit 3): the evidence says the process still exists.
+// (exit 8): the evidence says the process still exists.
 func TestStatusReportsUnresponsiveAsFailureNotStopped(t *testing.T) {
 	dataDir := t.TempDir()
 	canonical := mustCanonicalDir(t, dataDir)

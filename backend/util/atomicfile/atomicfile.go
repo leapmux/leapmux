@@ -256,3 +256,9 @@ func TempFiles(path string) ([]string, error) {
 	}
 	return files, nil
 }
+
+// RenameNoReplace atomically renames oldpath to newpath. It fails with
+// fs.ErrExist when newpath already exists.
+func RenameNoReplace(oldpath, newpath string) error {
+	return renameNoReplace(oldpath, newpath)
+}

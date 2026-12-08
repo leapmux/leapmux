@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -279,7 +281,7 @@ func fetchWorkerTabData(ctx context.Context, c control.Peer, tabs []*leapmuxv1.W
 			wt.agents = append(wt.agents, t.GetTab().GetTabId())
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			wt.terminals = append(wt.terminals, t.GetTab().GetTabId())
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 			wt.viewers = append(wt.viewers, t.GetTab())
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
 			// The Worker reports nothing for a tab of an unknown type.
@@ -441,7 +443,35 @@ func viewerTabTitle(kind leapmuxv1.TabType, payload *leapmuxv1.TabPayload) (stri
 	if kind == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS && payload.GetArtifactLibrary() != nil {
 		return "Artifacts", true
 	}
+	if browserPayload := payload.GetBrowser(); kind == leapmuxv1.TabType_TAB_TYPE_BROWSER && browserPayload != nil {
+		if title := strings.TrimSpace(browserPayload.GetTitle()); title != "" {
+			return title, true
+		}
+		return browserTabTitle(browserPayload.GetUrl()), true
+	}
 	return "", false
+}
+
+// browserTabTitle is a Browser tab's fallback title in the CLI when its payload
+// carries no page title: its page's host, or "Browser" for about:blank,
+// synthetic offline document hosts, and a tab with no URL.
+func browserTabTitle(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil && u.Host != "" && !isSyntheticOfflineDocumentHost(u.Hostname()) {
+		return u.Host
+	}
+	return "Browser"
+}
+
+// isSyntheticOfflineDocumentHost reports whether host is one of the Worker's
+// synthetic offline document hosts.
+func isSyntheticOfflineDocumentHost(host string) bool {
+	h := strings.TrimRight(strings.ToLower(host), ".")
+	for _, suffix := range contracts.BrowserOfflineDocumentReservedHostSuffixes {
+		if h == strings.TrimPrefix(suffix, ".") || strings.HasSuffix(h, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // fileTabBasename splits a path as the Worker would. A backslash in a POSIX

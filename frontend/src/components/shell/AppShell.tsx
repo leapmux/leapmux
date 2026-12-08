@@ -6,6 +6,7 @@ import type { SectionActions } from './sectionUtils'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ArtifactLink } from '~/components/artifacts/artifactLinks'
+import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
@@ -23,12 +24,13 @@ import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps } from '~/stores
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { isTauriApp, localWorkerId } from '~/api/platformBridge'
+import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
 import { artifactLinkAddress, clearArtifactContinuation, isArtifactLinkHash, parseArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
+import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -87,6 +89,7 @@ import { isLocalWorker } from '~/lib/workerLocality'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
+import { browserStore } from '~/stores/browser.store'
 import { createChatStore } from '~/stores/chat.store'
 import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksSection } from '~/stores/chatBackgroundTasks'
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
@@ -559,6 +562,7 @@ export const AppShell: Component = () => {
       tabHydrators.reaskWorkerTerminals(workerId)
       resendUnsentSizesRef?.(workerId)
     },
+    revealTab,
   })
 
   // Auto-open new workspace dialog from URL search params
@@ -981,6 +985,7 @@ export const AppShell: Component = () => {
       archivedPreviewDialog.open(preview)
     },
     onFocusExistingTab: () => archivedPreviewDialog.close(),
+    onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
   })
 
   /**
@@ -1024,6 +1029,7 @@ export const AppShell: Component = () => {
     confirmDeleteSection: confirmDeleteSectionDialog,
     lastTabConfirm: tabOps.lastTabConfirmDialog,
     busyTabConfirm: tabOps.busyTabConfirmDialog,
+    newBrowserTab: tabOps.newBrowserTabDialog,
     keyPinConfirm: keyPinConfirmDialog,
     confirmLink: confirmLinkDialog,
     setGoal: setGoalDialog,
@@ -1232,6 +1238,9 @@ export const AppShell: Component = () => {
     // A status belongs to its tab. The Worker clears it on the close too, and
     // this drops it even when the stream missed that event.
     tabStatuses.dropTabs(retired)
+    // A Browser tab's live state belongs to its tab too; a closed tab's page
+    // title and frame metadata must not outlive it.
+    browserStore.dropTabs(retired)
     // The same "was live, now is not" edge answers "a tab closed", and the
     // store re-asks its own question from it: has the LAST tab of some
     // directory gone, which is one of the two things that ends a quake
@@ -1652,6 +1661,7 @@ export const AppShell: Component = () => {
     onNewAgentWithProviderAt: (at, provider) => atStartPoint(at, target => void agentOps.handleOpenAgent(provider, target)),
     onNewTerminalAt: at => atStartPoint(at, target => newTerminalDialog.open(target)),
     onNewTerminalWithShellAt: (at, shell) => atStartPoint(at, target => void termOps.handleOpenTerminalWithShell(shell, target)),
+    onNewBrowserAt: at => atStartPoint(at, target => tabOps.requestBrowserOpen(target)),
   }
 
   /**
@@ -1949,6 +1959,15 @@ export const AppShell: Component = () => {
     openArtifacts: activeWorkspaceOpenArtifacts,
   })
 
+  /** Open a Browser tab's page in the system's browser, through a Desktop tunnel when its Worker is remote. */
+  const openBrowserPageInSystemBrowser = (target: SystemBrowserTarget) => {
+    void openInSystemBrowser(target, {
+      isLocalWorker: workerId => isLocalWorker(workerSection.workers(), workerId, localSolo(), distributedLocalWorkerId()),
+      tunnels: workerSection.tunnelStore,
+      scope: auth.workerTrustScope,
+    }).catch(err => showWarnToast('Could not open the page in your browser.', err))
+  }
+
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
     mruEditorDeps,
@@ -1989,6 +2008,8 @@ export const AppShell: Component = () => {
       newShellLoading,
       newAgentDialog,
       newTerminalDialog,
+      openBrowser: target => tabOps.requestBrowserOpen(target),
+      onlineWorkerIds: () => workerSection.workers().filter(w => w.online).map(w => w.id),
     },
     chrome: {
       isMobileLayout,
@@ -2006,6 +2027,7 @@ export const AppShell: Component = () => {
     onOpenChatImage: tabOps.handleChatImageOpen,
     onOpenArtifact: tabOps.handleArtifactOpen,
     onOpenArtifactAsChild: chooseArtifactParent,
+    onOpenBrowserTab: tabOps.handleBrowserOpen,
     originalViewerCloseFor: originalViewers.closeFor,
     onRevealArtifactOrigin: revealTab,
     onActivateLocalLink: handleActivateLocalLink,
@@ -2018,6 +2040,12 @@ export const AppShell: Component = () => {
       startActions: workspaceStartActions,
       isWorkerKnownOnline: workerId => isWorkerKnownOnline(workerSection.workers(), workerId),
     },
+    // Only runtimes with Desktop tunnels can open a Browser tab's page in the
+    // system's browser: web and distributed mobile clients have no local tunnel
+    // to reach a remote Worker's loopback ports.
+    openInSystemBrowser: isTunnelAvailable()
+      ? openBrowserPageInSystemBrowser
+      : undefined,
   })
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
 

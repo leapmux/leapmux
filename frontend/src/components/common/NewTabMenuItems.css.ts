@@ -51,3 +51,10 @@ export const shellDefault = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
 })
+
+/** The Browser item: its globe, then its label. */
+export const browserItem = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+})

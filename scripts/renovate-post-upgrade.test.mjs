@@ -302,6 +302,30 @@ describe('postUpgrade', () => {
       ])
     }
   })
+  it('pins the archive digests of Chrome for Testing on its toolchain branch', async () => {
+    const fixture = preparation()
+    await postUpgrade([
+      upgrade({
+        manager: 'regex',
+        packageFile: 'versions.env',
+        depName: 'chrome-for-testing',
+        depType: 'CHROME_FOR_TESTING_VERSION',
+        newValue: '159.0.8154.6',
+      }),
+    ], fixture.options)
+    expect(fixture.calls).toEqual([
+      {
+        command: 'task',
+        args: ['sync-versions'],
+        options: {},
+      },
+      {
+        command: 'task',
+        args: ['sync-chrome-for-testing'],
+        options: {},
+      },
+    ])
+  })
   it('does not generate unrelated artifacts for Actions, container, or Renovate updates', async () => {
     const cases = [
       [

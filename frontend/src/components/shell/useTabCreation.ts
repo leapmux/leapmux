@@ -5,6 +5,7 @@ import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { OptimisticRepoGitSource } from '~/stores/tab.helpers'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabMetadataStore, TabWritesLanded } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -41,9 +42,16 @@ export interface TabCreationOrigin {
   viewIdentity?: Accessor<unknown>
   /** Account-scoped bookkeeping after the Worker confirms publication. */
   onCommitted?: (publication: PublishedTab, isCurrent: () => boolean) => void
-  /** Local UI completion after the canonical tab arrives. */
-  onObserved?: () => void
+  /** Local UI completion after the canonical tab arrives, with that tab. */
+  onObserved?: (tab?: Tab) => void
   onError: (error: unknown) => void
+  /**
+   * Whether the arrival selects the new tab, as a new tab normally does: it
+   * becomes the active tab of its tile, its tile takes the focus, and so does
+   * its editor. False adds the tab beside the tab that its tile shows, and that
+   * tab stays on screen. Default true.
+   */
+  select?: boolean | undefined
 }
 
 export interface AgentTabCreation extends TabCreationOrigin {
@@ -66,6 +74,12 @@ export interface PayloadTabCreation extends TabCreationOrigin {
     checkoutRoot: string
     reuseExisting: () => boolean
   } | undefined
+}
+
+/** Placement and account captured before a payload open does asynchronous work. */
+export interface PayloadOpenOrigin {
+  workspaceId: string
+  registerPayload: (input: Omit<PayloadTabCreation, 'workspaceId'>) => Promise<boolean>
 }
 
 export interface WorkspaceTabCreation extends Omit<AgentTabCreation, 'workspaceId'> {
@@ -104,7 +118,7 @@ interface TabSelectionSnapshot {
 interface CreationFrame extends AccountLifetime {
   activeWorkspace: string | null | undefined
   focusedTile: string | null
-  sourceTab: Tab | undefined
+  sourceTab: OptimisticRepoGitSource | undefined
   selectedWorkspaceTab: TabSelectionSnapshot | undefined
   selectedFocusedTab: TabSelectionSnapshot | undefined
   view: Accessor<unknown> | undefined
@@ -116,6 +130,8 @@ interface CreationObserver {
   onObserved: TabCreationOrigin['onObserved']
   onError: TabCreationOrigin['onError']
   onParentInvalid: TabCreationOrigin['onParentInvalid']
+  /** See `TabCreationOrigin.select`. */
+  select: boolean
   frame: CreationFrame
   destinationFocus: string | null
   selectedDestinationTab: TabSelectionSnapshot
@@ -281,9 +297,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
       // Retain Git facts without retaining a terminal screen or agent catalogs.
       sourceTab: source
         ? {
-            id: source.id,
-            workspaceId: source.workspaceId,
-            type: source.type,
             workerId: source.workerId,
             workingDir: source.workingDir,
             gitToplevel: source.gitToplevel,
@@ -455,7 +468,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           observer.resolve(false)
           continue
         }
-        const activate = selectionIsCurrent(observer, attempt)
+        const activate = observer.select && selectionIsCurrent(observer, attempt)
         batch(() => {
           if (activate) {
             if (options.activeWorkspaceId() !== tab.workspaceId)
@@ -464,7 +477,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             if (tab.tileId)
               options.layoutStore.setFocusedTile(tab.tileId, tab.workspaceId)
           }
-          runLocalCallback(() => observer.onObserved?.())
+          runLocalCallback(() => observer.onObserved?.(tab))
           observer.resolve(true)
           if (activate)
             focusAfterCompletion(observer, tab)
@@ -549,6 +562,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         onObserved: origin.onObserved,
         onError: origin.onError,
         onParentInvalid: origin.onParentInvalid,
+        select: origin.select !== false,
         frame,
         resolve,
         destinationFocus: effectiveFocusedTile(origin.workspaceId),
@@ -929,10 +943,28 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
+  function capturePayloadOpenOrigin(workspaceId: string): PayloadOpenOrigin | undefined {
+    const frame = captureFrame({})
+    if (!frame)
+      return undefined
+    const placement = capturePlacement(workspaceId)
+    const isCurrent = () => accountIsCurrent(frame)
+    return {
+      workspaceId,
+      registerPayload: input => isCurrent()
+        ? registerPayloadAt({ ...input, workspaceId }, frame, placement)
+        : Promise.resolve(false),
+    }
+  }
+
   function registerPayload(input: PayloadTabCreation): Promise<boolean> {
     const frame = captureFrame(input)
-    if (!frame)
-      return Promise.resolve(false)
+    return frame
+      ? registerPayloadAt(input, frame)
+      : Promise.resolve(false)
+  }
+
+  function registerPayloadAt(input: PayloadTabCreation, frame: CreationFrame, placement?: TabPlacement): Promise<boolean> {
     try {
       const request = clone(RegisterTabPayloadRequestSchema, create(RegisterTabPayloadRequestSchema, input.request))
       request.creation = undefined
@@ -966,13 +998,13 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => capturePlacement(input.workspaceId, input.parentTabId, input.tileId),
+        placement: () => placement ?? capturePlacement(input.workspaceId, input.parentTabId, input.tileId),
         prepare: (prepared) => {
           request.creation = prepared.creation
           // Artifact requests carry the caller's source. The Worker's payload
           // supplies the saved tab's own source for reading the revision.
           if (payload.kind !== 'artifact') {
-            options.metadata.patch(prepared.creation.tabId, {
+            options.metadata.patchPayload(prepared.creation.tabId, {
               ...tabPayloadMetadata(payload),
               ...(payload.kind === 'file'
                 ? { title: basename(payload.filePath) || payload.filePath }
@@ -984,7 +1016,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             if (payload.kind !== 'artifactLibrary' && (!explicitFile || explicitFile.checkoutRoot === prepared.frame.sourceTab?.gitToplevel))
               seedGit(prepared, payload.workingDir, true)
             if (explicitFile)
-              options.metadata.patch(prepared.creation.tabId, { fileCheckoutRoot: explicitFile.checkoutRoot })
+              options.metadata.patch(prepared.creation.tabId, { checkoutRoot: explicitFile.checkoutRoot })
           }
           return async () => {
             const response = await workerPrivate.registerTabPayload(prepared.operation.workerId, request, { signal: prepared.signal })
@@ -1022,6 +1054,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
 
   return {
     acceptsEarlyMetadata,
+    capturePayloadOpenOrigin,
     openAgent,
     openTerminal,
     registerPayload,

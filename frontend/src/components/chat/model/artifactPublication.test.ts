@@ -49,4 +49,58 @@ describe('readArtifactPublication', () => {
     svgInline.artifactPublication.mediaType = 'image/svg+xml'
     expect(readArtifactPublication(svgInline)?.inline).toBe(true)
   })
+
+  it('parses valid browser provenance and rejects forged or malformed provenance', () => {
+    const valid = {
+      artifactPublication: {
+        ...publication('image').artifactPublication,
+        provenance: {
+          kind: 'browser',
+          captureKind: 'screenshot',
+          tabId: 'b-tab-1',
+          pageId: 'p1',
+          sanitizedUrl: 'http://localhost:5173/settings',
+          pageTitle: 'Settings',
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          elementLabel: '',
+          capturedAtUnixMs: 1765110000000,
+        },
+      },
+    }
+    expect(readArtifactPublication(valid)?.provenance).toEqual({
+      kind: 'browser',
+      captureKind: 'screenshot',
+      tabId: 'b-tab-1',
+      pageId: 'p1',
+      sanitizedUrl: 'http://localhost:5173/settings',
+      pageTitle: 'Settings',
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      elementLabel: '',
+      capturedAtUnixMs: 1765110000000,
+    })
+
+    for (const bad of [
+      { kind: 'other', captureKind: 'screenshot' },
+      { kind: 'browser', captureKind: 'unknown' },
+      { kind: 'browser', captureKind: 'screenshot', sanitizedUrl: 'http://localhost:5173/?token=secret' },
+      { kind: 'browser', captureKind: 'screenshot', sanitizedUrl: 'javascript:alert(1)' },
+      { kind: 'browser', captureKind: 'screenshot', sanitizedUrl: 'data:text/html,hi' },
+      { kind: 'browser', captureKind: 'screenshot', sanitizedUrl: 'file:///etc/passwd' },
+      { kind: 'browser', captureKind: 'screenshot', viewportWidth: -1 },
+      {
+        kind: 'browser',
+        captureKind: 'screenshot',
+        tabId: 'x'.repeat(129),
+      },
+    ]) {
+      expect(readArtifactPublication({
+        artifactPublication: {
+          ...publication('image').artifactPublication,
+          provenance: bad,
+        },
+      })).toBeUndefined()
+    }
+  })
 })

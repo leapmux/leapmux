@@ -73,6 +73,11 @@ func (defaultFileOps) syncDir(string) error { return nil }
 // already exists. MoveFileExW with neither replacement nor copy flags
 // publishes the move write-through, so the subtree becomes visible only
 // once its metadata reached the disk.
+//
+// On Windows, MoveFileExW without MOVEFILE_REPLACE_EXISTING returns
+// ERROR_ACCESS_DENIED (rather than ERROR_ALREADY_EXISTS) when renaming a
+// directory onto an existing directory. Checking os.Lstat(newpath) separates
+// that collision from a genuine permission failure on an absent destination.
 func renameNoReplace(oldpath, newpath string) error {
 	from, err := windows.UTF16PtrFromString(oldpath)
 	if err != nil {
@@ -83,12 +88,24 @@ func renameNoReplace(oldpath, newpath string) error {
 		return err
 	}
 	if err := moveFileExDurable(from, to, windows.MOVEFILE_WRITE_THROUGH); err != nil {
-		if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) {
-			return os.ErrExist
-		}
-		return &os.LinkError{Op: "renameat", Old: oldpath, New: newpath, Err: err}
+		return mapRenameNoReplaceErr(oldpath, newpath, err, pathExists)
 	}
 	return nil
+}
+
+func pathExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func mapRenameNoReplaceErr(oldpath, newpath string, err error, destExists func(string) bool) error {
+	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) {
+		return os.ErrExist
+	}
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) && destExists(newpath) {
+		return os.ErrExist
+	}
+	return &os.LinkError{Op: "renameat", Old: oldpath, New: newpath, Err: err}
 }
 
 // currentAccountID reports the current account's security identifier, the

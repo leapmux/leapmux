@@ -11,10 +11,11 @@ import { DragDropProvider } from '@thisbeyond/solid-dnd'
 import { createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
+import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -31,6 +32,7 @@ import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { emitAddTab } from '~/stores/tabOps'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred } from '~/test-support/async'
@@ -58,6 +60,7 @@ beforeAll(() => {
 })
 const setupCleanups: Array<() => void> = []
 const toastSpies = vi.hoisted(() => ({
+  info: vi.fn(),
   warn: vi.fn(),
 }))
 
@@ -65,6 +68,7 @@ vi.mock('~/components/common/Toast', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/components/common/Toast')>()
   return {
     ...actual,
+    showInfoToast: (...args: unknown[]) => toastSpies.info(...args),
     showWarnToast: (...args: unknown[]) => toastSpies.warn(...args),
   }
 })
@@ -179,6 +183,31 @@ vi.mock('./agentInputQueueOperations', async (importOriginal) => {
   }
 })
 
+// The pane holds a Worker stream; here it is a stub that states its props, so
+// these cases see what the renderer hands it and how often it mounts. `props`
+// is the last mounted pane's, so a case can call what the renderer handed it.
+const browserPaneMounts = vi.hoisted(() => ({
+  count: 0,
+  props: undefined as undefined | Parameters<typeof import('~/components/browser/BrowserPane').BrowserPane>[0],
+}))
+vi.mock('~/components/browser/BrowserPane', () => ({
+  BrowserPane: (props: Parameters<typeof import('~/components/browser/BrowserPane').BrowserPane>[0]) => {
+    browserPaneMounts.count += 1
+    browserPaneMounts.props = props
+    return (
+      <div
+        data-testid="browser-pane-stub"
+        data-tab-id={props.tabId}
+        data-worker-id={props.workerId}
+        data-owner={props.ownerTabId ?? ''}
+        data-bound={props.boundAgentId ?? ''}
+        data-on-screen={String(props.onScreen)}
+        data-archived={String(props.archived)}
+      />
+    )
+  },
+}))
+
 vi.mock('~/components/fileviewer/FileViewer', () => ({
   FileViewer: (props: {
     rootPath?: string
@@ -220,10 +249,15 @@ const enqueueAgentInput = vi.hoisted(() => vi.fn(async () => ({ snapshot: undefi
 const advanceAgentInputQueue = vi.hoisted(() => vi.fn(async (): Promise<{ snapshot: AgentInputQueueSnapshot | undefined }> => ({ snapshot: undefined })))
 const listAgentInputRecoveries = vi.hoisted(() => vi.fn())
 const recoverAgentInputProcess = vi.hoisted(() => vi.fn())
+const publishArtifact = vi.hoisted(() => vi.fn())
 vi.mock('~/api/workerRpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/workerRpc')>()
   return {
     ...actual,
+    workerArtifact: {
+      ...actual.workerArtifact,
+      publishArtifact,
+    },
     workerAgent: {
       ...actual.workerAgent,
       renameAgent,
@@ -271,16 +305,23 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
   addAgent: (id: string, tileId: string, title?: string, workerId?: string) => Tab
   /** Same, for a FILE tab. */
   addFile: (id: string, tileId: string) => Tab
+  /** Same, for a BROWSER tab, with its payload in metadata. */
+  addBrowser: (id: string, tileId: string, workerId?: string) => Tab
 }
 
 interface RenderRendererOptions {
+  onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
+  onOpenBrowserTab?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenBrowserTab']>
+  handleTabSelect?: (tab: Tab) => void
   onOpenChatImage?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenChatImage']>
-  onNewAgent?: (provider: AgentProvider) => void
+  /** `handleOpenAgent`: the tab bar passes the provider, a Browser tab's To: menu a target and options. */
+  onNewAgent?: (provider?: AgentProvider, ...rest: unknown[]) => unknown
   onNewTerminal?: () => void
   onNewTerminalWithShell?: (shell: string) => void
   onNewAgentAdvanced?: () => void
   onNewTerminalAdvanced?: () => void
+  onNewBrowser?: () => void
   handleControlAnswer?: (...args: unknown[]) => unknown
   handleRetryTurn?: (...args: unknown[]) => unknown
   handleInterrupt?: (...args: unknown[]) => unknown
@@ -311,6 +352,8 @@ interface RenderRendererOptions {
   handleRespondAgentStartupPrompt?: (agentId: string, promptId: string, proceed: boolean) => Promise<void>
   /** Optional worker online store so tests can toggle offline state. */
   workerOnline?: ReturnType<typeof createWorkerOnlineStore>
+  /** Optional online Worker IDs for multi-Worker Browser menu checks. */
+  onlineWorkerIds?: () => readonly string[]
   /** Extra tiles to mount beside focusedTileId for split-pane tests. */
   extraTileIds?: string[]
   isMobileLayout?: () => boolean
@@ -319,6 +362,8 @@ interface RenderRendererOptions {
   renderMobileTabBar?: boolean
   onActivateLocalLink?: NonNullable<Parameters<typeof createTileRenderer>[0]['onActivateLocalLink']>
   closeTabTree?: Parameters<typeof createTileRenderer>[0]['tab']['closeTabTree']
+  /** The Desktop app's handler; absent, as in the web client, by default. */
+  openInSystemBrowser?: NonNullable<Parameters<typeof createTileRenderer>[0]['openInSystemBrowser']>
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -355,14 +400,23 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         tasksForRoot: () => [],
       }),
       clientId: () => 'test-client',
+      ...(options.onOpenArtifact
+        ? { onOpenArtifact: options.onOpenArtifact }
+        : {}),
       ...(options.onRevealArtifactOrigin
         ? { onRevealArtifactOrigin: options.onRevealArtifactOrigin }
+        : {}),
+      ...(options.onOpenBrowserTab
+        ? { onOpenBrowserTab: options.onOpenBrowserTab }
         : {}),
       ...(options.onOpenChatImage
         ? { onOpenChatImage: options.onOpenChatImage }
         : {}),
       ...(options.onActivateLocalLink
         ? { onActivateLocalLink: options.onActivateLocalLink }
+        : {}),
+      ...(options.openInSystemBrowser
+        ? { openInSystemBrowser: options.openInSystemBrowser }
         : {}),
       ops: {
         agentOps: {
@@ -395,7 +449,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
       },
       tab: {
-        handleTabSelect: () => {},
+        handleTabSelect: options.handleTabSelect ?? (() => {}),
         handleTabClose: s.handleTabClose as (tab: Tab) => Promise<boolean>,
         closeTabTree: options.closeTabTree ?? (async () => true),
         setIsTabEditing: () => () => {},
@@ -416,6 +470,10 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
           close: () => {},
           value: () => null,
         },
+        openBrowser: options.onNewBrowser ?? (() => {}),
+        ...(options.onlineWorkerIds
+          ? { onlineWorkerIds: options.onlineWorkerIds }
+          : {}),
       },
       chrome: {
         isMobileLayout: options.isMobileLayout ?? (() => false),
@@ -459,7 +517,9 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
 }
 
 afterEach(() => {
+  toastSpies.info.mockReset()
   toastSpies.warn.mockReset()
+  publishArtifact.mockReset()
   advanceAgentInputQueue.mockReset()
   advanceAgentInputQueue.mockResolvedValue({ snapshot: undefined })
   listAgentInputRecoveries.mockReset()
@@ -523,6 +583,24 @@ function createSetup(existingHarness?: ReturnType<typeof installTestBridge>): Re
         stores.metadata.patch(id, { title: id, filePath: `/repo/${id}.ts`, workingDir: '/repo' })
         stores.selection.setActiveById(TabType.FILE, id)
         return stores.view.getById(TabType.FILE, id)!
+      },
+      addBrowser(id, tileId, workerId = 'worker-1') {
+        nextPosition += 1
+        emitAddTab({
+          type: TabType.BROWSER,
+          id,
+          tileId,
+          position: `p${nextPosition}`,
+          workerId,
+        })
+        stores.metadata.patch(id, {
+          workingDir: '/repo',
+          browserUrl: 'http://localhost:5173/',
+          browserOwnerTabId: 'agent-owner',
+          browserBoundAgentId: '',
+        })
+        stores.selection.setActiveById(TabType.BROWSER, id)
+        return stores.view.getById(TabType.BROWSER, id)!
       },
     }
   })
@@ -768,6 +846,234 @@ function tombstonedNodes(ops: CrdtOp[]): string[] {
     ? [op.body.value.nodeId]
     : [])
 }
+
+describe('TileRenderer browser panes', () => {
+  beforeEach(() => {
+    browserPaneMounts.count = 0
+    browserPaneMounts.props = undefined
+  })
+
+  /** The props that the renderer handed the pane that mounted last. */
+  function paneProps() {
+    const props = browserPaneMounts.props
+    if (!props)
+      throw new Error('No BrowserPane mounted.')
+    return props
+  }
+
+  it('renders a BrowserPane for a Browser tab, with its Worker and its owner', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId)
+
+    const pane = await screen.findByTestId('browser-pane-stub')
+    expect(pane).toHaveAttribute('data-tab-id', 'b1')
+    expect(pane).toHaveAttribute('data-worker-id', 'worker-1')
+    expect(pane).toHaveAttribute('data-owner', 'agent-owner')
+    expect(pane).toHaveAttribute('data-on-screen', 'true')
+  })
+
+  // Only the tile's active tab is on screen; a hidden pane stays mounted, as
+  // every other pane kind does, and holds no stream.
+  it('keeps a hidden Browser pane mounted with tilePaneHidden, and tells it it is off screen', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    s.addAgent('a1', tileId)
+    renderRenderer(s, tileId)
+
+    const pane = await screen.findByTestId('browser-pane-stub')
+    expect(pane).toHaveAttribute('data-on-screen', 'false')
+    expect(pane.parentElement?.className).toMatch(/tilePaneHidden/)
+
+    s.selection.setActive(s.view.getBrowserTab('b1')!)
+    await waitFor(() => expect(screen.getByTestId('browser-pane-stub')).toHaveAttribute('data-on-screen', 'true'))
+    expect(screen.getByTestId('browser-pane-stub'), 'the pane is the SAME DOM node').toBe(pane)
+    expect(pane.parentElement?.className).not.toMatch(/tilePaneHidden/)
+  })
+
+  // A pane's identity is its tab id: a new page URL or a binding must not drop
+  // its stream and its drawn frame.
+  it('keeps the Browser pane mounted across a payload change', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId)
+    const pane = await screen.findByTestId('browser-pane-stub')
+
+    expect(pane).toHaveAttribute('data-bound', '')
+    s.metadata.patch('b1', { browserUrl: 'http://localhost:5173/settings', browserBoundAgentId: 'a9' })
+    await waitFor(() => expect(s.view.getBrowserTab('b1')?.url).toBe('http://localhost:5173/settings'))
+    // The mounted pane receives the new binding through its props.
+    await waitFor(() => expect(pane).toHaveAttribute('data-bound', 'a9'))
+    expect(screen.getByTestId('browser-pane-stub')).toBe(pane)
+    expect(browserPaneMounts.count).toBe(1)
+  })
+
+  // The web client cannot reach a page on the Worker's localhost, so its
+  // panes offer no Open in system browser at all.
+  it('hands the pane no Open in system browser without the shell\'s handler', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId)
+    await screen.findByTestId('browser-pane-stub')
+    expect(paneProps().onOpenInSystemBrowser).toBeUndefined()
+  })
+
+  it('opens a page in the system browser through the shell, on the tab\'s Worker', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    const openInSystemBrowser = vi.fn()
+    renderRenderer(s, tileId, { openInSystemBrowser })
+    await screen.findByTestId('browser-pane-stub')
+    paneProps().onOpenInSystemBrowser?.({ url: 'http://localhost:5173/settings', loopbackAddress: '127.0.0.1' })
+    expect(openInSystemBrowser).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'worker-1',
+      url: 'http://localhost:5173/settings',
+      loopbackAddress: '127.0.0.1',
+    })
+  })
+
+  it('opens routed loopback through the network Worker', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    s.metadata.patch('b1', { browserNetworkWorkerId: 'worker-remote' })
+    const openInSystemBrowser = vi.fn()
+    renderRenderer(s, tileId, { openInSystemBrowser })
+    await screen.findByTestId('browser-pane-stub')
+    expect(paneProps().networkWorkerId).toBe('worker-remote')
+    paneProps().onOpenInSystemBrowser?.({ url: 'http://localhost:5173/settings', loopbackAddress: '::1' })
+    expect(openInSystemBrowser).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'worker-remote',
+      url: 'http://localhost:5173/settings',
+      loopbackAddress: '::1',
+    })
+  })
+
+  // The To: menu opens an agent for the picks. The agent lands in the Browser
+  // tab's tile, beside it, and the Browser tab stays on screen with its
+  // popover.
+  it('opens an agent for the picks in the Browser tab\'s tile without selecting it', async () => {
+    const s = createSetup()
+    const otherTile = s.layoutStore.focusedTileId()!
+    s.addAgent('other', otherTile)
+    const browserTile = s.layoutStore.splitTile(otherTile, 'horizontal')!
+    s.addBrowser('b1', browserTile)
+    s.layoutStore.setFocusedTile(otherTile)
+    const onNewAgent = vi.fn(async () => 'new-agent')
+    renderRenderer(s, browserTile, { onNewAgent })
+    await screen.findByTestId('browser-pane-stub')
+
+    await expect(paneProps().agents.openAgentOnBranch()).resolves.toBe('new-agent')
+
+    expect(onNewAgent).toHaveBeenCalledExactlyOnceWith(undefined, { workerId: 'worker-1', workingDir: '/repo' }, { select: false })
+    expect(s.layoutStore.focusedTileId()).toBe(browserTile)
+  })
+
+  it('lists the workspace’s steerable agents across Workers as pick recipients', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    s.addAgent('elsewhere', tileId, 'Elsewhere', 'worker-2')
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId)
+    await screen.findByTestId('browser-pane-stub')
+    expect(paneProps().agents.agents().map(a => a.id)).toEqual(['elsewhere', 'a1'])
+  })
+
+  // The banner identifies the tab that drives the browser: an agent or a terminal.
+  it('resolves a driving tab of either kind, and nothing for an unknown id', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    s.addTerminal('t1', tileId)
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId)
+    await screen.findByTestId('browser-pane-stub')
+    const { resolveTab } = paneProps()
+    expect(resolveTab('a1')).toMatchObject({ id: 'a1', type: TabType.AGENT })
+    expect(resolveTab('t1')).toMatchObject({ id: 't1', type: TabType.TERMINAL })
+    expect(resolveTab('b1')).toBeUndefined()
+    expect(resolveTab('no-such-tab')).toBeUndefined()
+  })
+
+  // The tab bar's Browser item states what the active tab's Worker reported,
+  // before the user clicks it.
+  it('disables the tab bar\'s Browser item when the Worker cannot run a browser', () => {
+    const readSpy = vi.spyOn(workerBrowserInfoStore, 'browserInfo').mockImplementation(id => id === 'worker-1'
+      ? {
+          browserAvailable: false,
+          browserEnabled: true,
+          browserReason: 'Chrome for Testing needs libnss3.so.',
+        }
+      : undefined)
+    setupCleanups.push(() => readSpy.mockRestore())
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    const onNewBrowser = vi.fn()
+    renderRenderer(s, tileId, { onNewBrowser })
+
+    fireEvent.click(screen.getByTestId('tab-more-menu'))
+    const item = screen.getByRole('menuitem', { name: /^Browser/ })
+    expect(item).toBeDisabled()
+    expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toBe('Chrome for Testing needs libnss3.so.')
+    fireEvent.click(item)
+    expect(onNewBrowser).not.toHaveBeenCalled()
+  })
+
+  it('keeps the tab bar\'s Browser item enabled when another online Worker can run a browser', () => {
+    const readSpy = vi.spyOn(workerBrowserInfoStore, 'browserInfo').mockImplementation(id => id === 'worker-1'
+      ? {
+          browserAvailable: false,
+          browserEnabled: true,
+          browserReason: 'Chrome for Testing needs libnss3.so.',
+        }
+      : {
+          browserAvailable: true,
+          browserEnabled: true,
+        })
+    setupCleanups.push(() => readSpy.mockRestore())
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    const onNewBrowser = vi.fn()
+    renderRenderer(s, tileId, {
+      onNewBrowser,
+      onlineWorkerIds: () => ['worker-1', 'worker-2'],
+    })
+
+    fireEvent.click(screen.getByTestId('tab-more-menu'))
+    const item = screen.getByRole('menuitem', { name: /^Browser/ })
+    expect(item).toBeEnabled()
+    fireEvent.click(item)
+    expect(onNewBrowser).toHaveBeenCalledOnce()
+  })
+
+  it('opens a Browser tab from an empty tile', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const onNewBrowser = vi.fn()
+    renderRenderer(s, tileId, { onNewBrowser })
+    fireEvent.click(await screen.findByTestId('empty-tile-open-browser'))
+    expect(onNewBrowser).toHaveBeenCalledOnce()
+    expect(s.layoutStore.focusedTileId()).toBe(tileId)
+  })
+
+  it('tells the pane that an archived workspace takes no action', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addBrowser('b1', tileId)
+    renderRenderer(s, tileId, {
+      isActiveWorkspaceArchived: () => true,
+    })
+    expect(await screen.findByTestId('browser-pane-stub')).toHaveAttribute('data-archived', 'true')
+  })
+})
 
 describe('TileRenderer close-tile flow', () => {
   it('requests one canonical structural close for a populated tile', async () => {
@@ -1569,6 +1875,7 @@ describe('createTileRenderer new-tab actions', () => {
     ['shell', 'onNewTerminalWithShell', '/bin/test-shell'],
     ['agent dialog', 'onNewAgentAdvanced', 'New agent...'],
     ['terminal dialog', 'onNewTerminalAdvanced', 'New terminal...'],
+    ['browser', 'onNewBrowser', 'Browser'],
   ] as const
 
   for (const initialSelection of ['unset', 'another tile'] as const) {
@@ -2828,6 +3135,334 @@ describe('StartupPromptDialog', () => {
       expect(mobileOverlay.overlay()).toBe('right')
       expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
       expect(rightBtn).toHaveAttribute('aria-expanded', 'true')
+    })
+  })
+
+  describe('browser and artifact integration wiring', () => {
+    it('focuses an existing Browser tab or opens a new one from ArtifactTabView provenance', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addBrowser('b1', tileId)
+      emitAddTab({
+        type: TabType.ARTIFACT,
+        id: 'art-1',
+        tileId,
+        position: 'b',
+        workerId: 'worker-1',
+      })
+      s.metadata.patch('art-1', {
+        artifactAddress: create(ArtifactAddressSchema, {
+          ref: { artifactId: 'shot', revisionId: 'rev-1' },
+          source: {
+            reference: { case: 'tabId', value: 'art-1' },
+          },
+        }),
+      })
+      s.selection.setActive(s.view.getArtifactTab('art-1')!)
+      const onOpenBrowserTab = vi.fn()
+      const handleTabSelect = vi.fn()
+      const onRevealArtifactOrigin = vi.fn()
+      artifactViewState.props = undefined
+      renderRenderer(s, tileId, { onOpenBrowserTab, handleTabSelect, onRevealArtifactOrigin })
+      await screen.findByTestId('artifact-reader')
+
+      artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
+        tabId: 'b1',
+        sanitizedUrl: 'http://localhost:5173/form.html',
+      }))
+      expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
+      expect(handleTabSelect).not.toHaveBeenCalled()
+      expect(onOpenBrowserTab).not.toHaveBeenCalled()
+
+      artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
+        tabId: 'closed-browser-tab',
+        sanitizedUrl: 'http://localhost:5173/missing',
+      }))
+      expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        hostWorkerId: 'worker-1',
+        url: 'http://localhost:5173/missing',
+      }))
+
+      // Closed offline preview tabs have synthetic hostnames that an online Browser tab would reject with 403.
+      onOpenBrowserTab.mockClear()
+      toastSpies.warn.mockClear()
+      for (const syntheticUrl of [
+        'http://doc-abc.doc.leapmux.invalid/index.html',
+        'http://doc-xyz.doc.leapmux.internal/diagram.svg',
+      ]) {
+        artifactViewState.props!.onOpenProvenanceInBrowser!(create(ArtifactBrowserProvenanceSchema, {
+          tabId: 'closed-offline-tab',
+          sanitizedUrl: syntheticUrl,
+        }))
+      }
+      expect(onOpenBrowserTab).not.toHaveBeenCalled()
+      expect(toastSpies.warn).toHaveBeenCalledTimes(2)
+    })
+
+    it('opens an offline Browser tab from ArtifactTabView and from BrowserPane offline artifact launchpad', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addBrowser('b1', tileId)
+      s.metadata.patch('b1', { browserOffline: true })
+      emitAddTab({
+        type: TabType.ARTIFACT,
+        id: 'art-html',
+        tileId,
+        position: 'b',
+        workerId: 'worker-1',
+      })
+      const artAddress = create(ArtifactAddressSchema, {
+        ref: { artifactId: 'html-1', revisionId: 'rev-1' },
+        source: {
+          reference: { case: 'tabId', value: 'art-html' },
+        },
+      })
+      s.metadata.patch('art-html', { artifactAddress: artAddress })
+      s.selection.setActive(s.view.getArtifactTab('art-html')!)
+
+      const onOpenBrowserTab = vi.fn()
+      artifactViewState.props = undefined
+      renderRenderer(s, tileId, { onOpenBrowserTab })
+      await screen.findByTestId('artifact-reader')
+
+      artifactViewState.props!.onOpenInOfflineBrowserTab!({
+        address: artAddress,
+        title: 'Canvas Preview',
+      })
+      expect(onOpenBrowserTab).toHaveBeenCalledWith(expect.objectContaining({
+        hostWorkerId: 'worker-1',
+        offline: true,
+        initialDocument: expect.objectContaining({
+          source: { case: 'address', value: artAddress },
+          title: 'Canvas Preview',
+        }),
+      }))
+
+      expect(browserPaneMounts.props?.offline).toBe(true)
+      onOpenBrowserTab.mockClear()
+      browserPaneMounts.props!.onOpenOfflineArtifact!({
+        latest: {
+          revision: {
+            ref: { artifactId: 'html-2', revisionId: 'rev-3' },
+            title: 'Start Page HTML',
+            fileName: 'start.html',
+          },
+        },
+      } as never)
+      expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        hostWorkerId: 'worker-1',
+        offline: true,
+        initialDocument: expect.objectContaining({
+          title: 'Start Page HTML',
+          source: {
+            case: 'address',
+            value: expect.objectContaining({
+              $typeName: 'leapmux.v1.ArtifactAddress',
+              ref: expect.objectContaining({ artifactId: 'html-2', revisionId: 'rev-3' }),
+              source: expect.objectContaining({
+                reference: { case: 'library', value: true },
+              }),
+            }),
+          },
+        }),
+      }))
+    })
+
+    it('focuses an existing Browser tab from ChatView onFocusBrowserTab', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addBrowser('b1', tileId)
+      s.addAgent('a1', tileId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      const handleTabSelect = vi.fn()
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, { handleTabSelect })
+      expect(chatViewState.props?.onFocusBrowserTab).toBeTypeOf('function')
+
+      chatViewState.props!.onFocusBrowserTab!('b1')
+      expect(handleTabSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
+    })
+
+    it('wires ChatView onSavePickCrop to the Browser tab Worker, invalidates history, warns when missing, and omits when archived', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      // Agent lives on worker-1 while Browser tab b1 lives on worker-2 (cross-Worker targeting).
+      s.addBrowser('b1', tileId, 'worker-2')
+      s.addAgent('a1', tileId, 'Agent', 'worker-1')
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      const publishedView = create(ArtifactRevisionViewSchema, {
+        source: {
+          reference: { case: 'library', value: true },
+        },
+        revision: create(ArtifactRevisionSchema, {
+          ref: { artifactId: 'art-crop', revisionId: 'rev-1' },
+          title: 'Save button crop',
+          ordinal: 1n,
+        }),
+      })
+      publishArtifact.mockResolvedValueOnce(publishedView)
+
+      const onOpenArtifact = vi.fn()
+      const onHistoryChange = vi.fn()
+      onTestFinished(onArtifactHistoryChange('worker-2', 'art-crop', onHistoryChange))
+
+      const [archived, setArchived] = createSignal(false)
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, {
+        onOpenArtifact,
+        isActiveWorkspaceArchived: archived,
+      })
+
+      expect(chatViewState.props?.onSavePickCrop).toBeTypeOf('function')
+      await chatViewState.props!.onSavePickCrop!('b1', 'pick-1')
+
+      expect(publishArtifact).toHaveBeenCalledExactlyOnceWith('worker-2', expect.objectContaining({
+        workingDir: '/repo',
+        browserCapture: {
+          target: { tabId: 'b1', pageId: '' },
+          capture: { case: 'pickId', value: 'pick-1' },
+        },
+      }))
+      await waitFor(() => expect(onHistoryChange).toHaveBeenCalledOnce())
+
+      expect(toastSpies.info).toHaveBeenCalledWith(
+        'Saved element crop to Artifacts',
+        expect.objectContaining({ label: 'Open artifact' }),
+      )
+      const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
+      toastAction?.run()
+      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          ref: expect.objectContaining({ artifactId: 'art-crop', revisionId: 'rev-1' }),
+        }),
+        expect.objectContaining({
+          workerId: 'worker-2',
+          workspaceId: s.workspaceId,
+          tileId,
+          title: 'Save button crop',
+        }),
+      )
+
+      // Closed or missing browser tab warns without calling publishArtifact.
+      publishArtifact.mockClear()
+      await chatViewState.props!.onSavePickCrop!('missing-tab', 'pick-2')
+      expect(publishArtifact).not.toHaveBeenCalled()
+      expect(toastSpies.warn).toHaveBeenCalledWith(
+        'Cannot save element crop',
+        'The originating browser tab is no longer open.',
+      )
+
+      // Archived workspace omits onSavePickCrop on ChatView.
+      setArchived(true)
+      await waitFor(() => expect(chatViewState.props?.onSavePickCrop).toBeUndefined())
+    })
+
+    it('warns when ChatView onFocusBrowserTab targets a closed tab and reveals cross-workspace tabs', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addBrowser('b1', tileId)
+      s.addAgent('a1', tileId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      const onRevealArtifactOrigin = vi.fn()
+      const handleTabSelect = vi.fn()
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, { handleTabSelect, onRevealArtifactOrigin })
+
+      chatViewState.props!.onFocusBrowserTab!('closed-tab')
+      expect(toastSpies.warn).toHaveBeenCalledWith(
+        'Browser tab is closed',
+        'The originating browser tab is no longer open.',
+      )
+
+      chatViewState.props!.onFocusBrowserTab!('b1')
+      expect(onRevealArtifactOrigin).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1' }))
+    })
+
+    it('pairs onSavePickCrop artifact open with the chat pane workspace rather than a cross-workspace Browser tab', async () => {
+      const harness = installTestBridge()
+      seedWorkspace(harness, 'ws-other', 'other-root')
+      const s = createSetup(harness)
+      const tileId = s.layoutStore.focusedTileId()!
+      // Browser tab lives in another workspace (`ws-other`), while chat pane is in `s.workspaceId`.
+      s.addBrowser('b-other', 'other-root', 'worker-2')
+      s.metadata.patch('b-other', { workingDir: '/other-repo', browserUrl: 'http://localhost:5173/' })
+      s.addAgent('a1', tileId, 'Agent', 'worker-1')
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      publishArtifact.mockResolvedValueOnce(create(ArtifactRevisionViewSchema, {
+        source: {
+          reference: { case: 'library', value: true },
+        },
+        revision: create(ArtifactRevisionSchema, {
+          ref: { artifactId: 'art-cross', revisionId: 'rev-1' },
+          title: 'Cross-workspace crop',
+          ordinal: 1n,
+        }),
+      }))
+      const onOpenArtifact = vi.fn()
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, { onOpenArtifact })
+
+      await chatViewState.props!.onSavePickCrop!('b-other', 'pick-cross')
+      const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
+      toastAction?.run()
+      expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.objectContaining({
+          workerId: 'worker-2',
+          workspaceId: s.workspaceId,
+          tileId,
+        }),
+      )
+    })
+
+    it('allows BrowserPane onShowAgent in a split-tile layout when the Browser tab is visible in a non-active tile', async () => {
+      const s = createSetup()
+      const initialTile = s.layoutStore.focusedTileId()!
+      const tileB = s.layoutStore.splitTile(initialTile, 'horizontal')!
+      const tileA = s.layoutStore.owner().findHeirTile(tileB)!
+      s.addBrowser('b1', tileA)
+      s.addAgent('a1', tileB)
+      // Tile A displays b1, Tile B displays a1, and workspace active tab is a1 (not b1).
+      s.selection.setActive(s.view.getBrowserTab('b1')!)
+      s.selection.setActive(s.view.getAgentTab('a1')!)
+
+      const handleTabSelect = vi.fn()
+      renderRenderer(s, tileA, {
+        handleTabSelect,
+        extraTileIds: [tileB],
+      })
+      await screen.findByTestId('browser-pane-stub')
+
+      browserPaneMounts.props!.onShowAgent('a1')
+      expect(handleTabSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
+    })
+
+    it('skips workerBrowserInfoStore.browserInfo for offline Workers and archived workspaces', () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent', 'worker-off')
+      const workerOnline = createWorkerOnlineStore()
+      workerOnline.setOnline('worker-off', false)
+      const infoSpy = vi.spyOn(workerBrowserInfoStore, 'browserInfo').mockReturnValue(undefined)
+      try {
+        const first = renderRenderer(s, tileId, { workerOnline })
+        expect(infoSpy).not.toHaveBeenCalled()
+        first.unmount()
+
+        workerOnline.setOnline('worker-off', true)
+        renderRenderer(s, tileId, {
+          workerOnline,
+          isActiveWorkspaceMutatable: () => false,
+        })
+        expect(infoSpy).not.toHaveBeenCalled()
+      }
+      finally {
+        infoSpy.mockRestore()
+      }
     })
   })
 })

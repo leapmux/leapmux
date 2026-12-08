@@ -1,17 +1,21 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -115,4 +119,129 @@ func TestGetWorkerSystemInfoReportsSshCapabilities(t *testing.T) {
 			assert.Equal(t, tc.wantSshAvail, resp.GetSshAvailable())
 		})
 	}
+}
+
+func TestGetBrowserAvailabilityReportsTheBrowser(t *testing.T) {
+	t.Parallel()
+	for _, enabled := range []bool{true, false} {
+		svc, d, w := setupTestService(t)
+		svc.BrowserEnabled = enabled
+		svc.Browsers = newFakeBrowserManager(svc)
+
+		dispatch(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, &leapmuxv1.GetBrowserAvailabilityRequest{}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var resp leapmuxv1.GetBrowserAvailabilityResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		assert.Equal(t, enabled, resp.GetEnabled())
+		assert.True(t, resp.GetAvailable())
+		assert.Equal(t, "/fake/chrome", resp.GetExecutable())
+		assert.Equal(t, "158.0.8127.107", resp.GetVersion())
+	}
+}
+
+func TestGetBrowserAvailabilityWithoutABrowserManager(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	svc.Browsers = nil
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, &leapmuxv1.GetBrowserAvailabilityRequest{}, w)
+	require.Len(t, w.responses, 1)
+	var resp leapmuxv1.GetBrowserAvailabilityResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	assert.False(t, resp.GetAvailable())
+	assert.NotEmpty(t, resp.GetReason())
+}
+
+// A Worker that cannot run a browser reports each field of the manager's
+// probe: why no browser runs, and the command that installs one.
+func TestGetBrowserAvailabilityReportsAnUnavailableBrowser(t *testing.T) {
+	t.Parallel()
+	svc, d, w := setupTestService(t)
+	svc.BrowserEnabled = true
+	fake := newFakeBrowserManager(svc)
+	fake.availability = &browser.Availability{
+		Reason:         "No Chromium was found on this Worker.",
+		InstallCommand: "leapmux worker browser install",
+	}
+	svc.Browsers = fake
+
+	dispatch(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, &leapmuxv1.GetBrowserAvailabilityRequest{}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var resp leapmuxv1.GetBrowserAvailabilityResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	assert.True(t, proto.Equal(&leapmuxv1.GetBrowserAvailabilityResponse{
+		Enabled:        true,
+		Reason:         "No Chromium was found on this Worker.",
+		InstallCommand: "leapmux worker browser install",
+	}, &resp), "got %v", &resp)
+}
+
+func TestGetBrowserAvailabilityReportsWhyTheBrowserIsDisabled(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, writer := setupTestService(t)
+	svc.BrowserEnabled = false
+	fake := newFakeBrowserManager(svc)
+	fake.availability = &browser.Availability{Available: true}
+	svc.Browsers = fake
+
+	dispatch(dispatcher, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, &leapmuxv1.GetBrowserAvailabilityRequest{}, writer)
+	require.Empty(t, writer.errors)
+	require.Len(t, writer.responses, 1)
+	var response leapmuxv1.GetBrowserAvailabilityResponse
+	require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &response))
+	assert.False(t, response.GetEnabled())
+	assert.True(t, response.GetAvailable())
+	assert.Contains(t, response.GetReason(), "--browser-enabled=false")
+}
+
+type trackedAvailabilityManager struct {
+	*fakeBrowserManager
+	probe func(context.Context) browser.Availability
+}
+
+func (m trackedAvailabilityManager) Availability(ctx context.Context) browser.Availability {
+	return m.probe(ctx)
+}
+
+func TestGetWorkerSystemInfoSkipsTheBrowserProbe(t *testing.T) {
+	t.Parallel()
+	svc, d, fake := setupBrowserService(t)
+	calls := 0
+	svc.Browsers = trackedAvailabilityManager{fakeBrowserManager: fake, probe: func(context.Context) browser.Availability {
+		calls++
+		return browser.Availability{Available: true}
+	}}
+	w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{})
+	requireNoRejection(t, w)
+	assert.Zero(t, calls)
+}
+
+func TestBrowserAvailabilityPassesOneDeadlineAndCancellationToTheProbe(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, fake := setupBrowserService(t)
+	started := make(chan context.Context, 1)
+	svc.Browsers = trackedAvailabilityManager{fakeBrowserManager: fake, probe: func(ctx context.Context) browser.Availability {
+		started <- ctx
+		<-ctx.Done()
+		return browser.Availability{}
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	writer := newTestWriter()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchTestRequest(dispatcher, ctx, browserUserCaller(), &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure,
+		}, writer)
+	}()
+	probeCtx := testutil.Receive(t, started, "availability probe")
+	deadline, ok := probeCtx.Deadline()
+	require.True(t, ok)
+	assert.LessOrEqual(t, time.Until(deadline), browserAvailabilityTimeout)
+	cancel()
+	testutil.Receive(t, done, "canceled availability request")
+	assert.ErrorIs(t, probeCtx.Err(), context.Canceled)
+	requireRejection(t, writer, codes.Canceled)
 }

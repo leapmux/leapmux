@@ -301,23 +301,30 @@ func (a *Agent) SupportsSteering() bool { return true }
 //
 // The steer drain of CodeBuddy keeps the text of the blocks only (ny and ly in
 // 2.160.0). An image, a PDF or a binary file would lose its bytes there, and its
-// label would still tell the model that a file is attached. SteerInput
-// therefore refuses an input that carries any file but a text file as
-// unsupported, and the worker sends that input as the next turn, files and all.
-// The refusal depends on the input alone, so it comes before the turn check.
+// label would still tell the model that a file is attached. So each image goes
+// to a file under .leapmux/tmp, and the steer text states its path
+// (providerkit.PlanSteerImages). SteerInput refuses an input that carries a
+// PDF or a binary file as unsupported, and the worker sends that input as the
+// next turn, files and all. The refusal depends on the input alone, so it
+// comes before the turn check.
 //
 // See codebuddySteerOutcome for how the answer of CodeBuddy maps to the result.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the CodeBuddy process is stopped")
 	}
-	classified := agent.ClassifyAttachments(attachments)
-	for _, attachment := range classified {
+	images, others, err := providerkit.PlanSteerImages(a.opts.WorkingDir, agent.ClassifyAttachments(request.Attachments))
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	for _, attachment := range others {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
-			return agent.NativeInputReceipt{}, fmt.Errorf("%w: CodeBuddy steers a running turn with text only, so %q goes in the next turn",
+			return agent.NativeInputReceipt{}, fmt.Errorf("%w: CodeBuddy steers a running turn with text and images only, so %q goes in the next turn",
 				agent.ErrSteeringUnsupported, attachment.Filename)
 		}
+	}
+	if err := images.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 	a.steerDispatchMu.Lock()
 	defer a.steerDispatchMu.Unlock()
@@ -352,7 +359,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	payload := map[string]any{
 		"subtype":        "steer",
 		"session_id":     sessionID,
-		"content_blocks": codebuddyContentBlocks(content, classified),
+		"content_blocks": codebuddyContentBlocks(images.Text(request.Content), others),
 	}
 	if turnID != "" {
 		payload["expected_request_id"] = turnID

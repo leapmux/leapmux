@@ -9,8 +9,8 @@
 # - Plain words only. The landing page comes before the Concepts page, so it
 #   never says Hub, Worker, or Frontend. Say "relay server", "the machine that
 #   runs your agents", and "your browser" or "the desktop app".
-# - A `body`, an `answer`, a `note`, and each comparison cell are Markdown.
-#   Every other string is plain text.
+# - A `body`, an `answer`, a `note`, a scene `caption`, and each comparison
+#   cell are Markdown. Every other string is plain text.
 # - Never write the number of supported agents, or the name of an agent that
 #   the hero states. The templates count the providers of the feature matrix
 #   and fill these placeholders:
@@ -82,6 +82,11 @@ scenes:
     clip: "tiling-floating-layout"
     alt: "A tile splits in two, one half becomes a grid of four tiles, and an agent tab moves into a floating window and back"
     caption: "Split a tile, build a grid, and move a tab into a floating window."
+  - key: "browser"
+    label: "Browser tabs"
+    clip: "browser-tab-workflow"
+    alt: "An agent splits its tile and opens the billing page beside its chat. The agent edits the billing email. The user takes control and sends a pick of Save with a note, source location, and screenshot."
+    caption: "Watch an agent open a browser beside its chat and edit a page. Then [send the agent a page element](/docs/using/browser/#ask-about-an-element) with a note and source location."
   - key: "queue"
     label: "Input queue and steering"
     clip: "input-queue-steering"

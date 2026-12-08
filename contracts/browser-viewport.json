@@ -1,0 +1,6 @@
+{
+  "_readme": "The Worker validates viewport requests against these limits. The Browser pane uses the same limits when fitting the page to its CSS dimensions and device pixel ratio.",
+  "minSizePx": 200,
+  "maxSizePx": 3840,
+  "maxDeviceScaleFactor": 4
+}

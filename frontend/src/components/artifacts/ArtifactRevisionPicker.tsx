@@ -40,6 +40,8 @@ export type ArtifactRevisionPickerTarget
       artifactKind: ArtifactKind
       preferredSourcePath?: string | undefined
       title?: string | undefined
+      sourceKindLabel?: string | undefined
+      saveErrorMessage?: string | undefined
       onSelect: (base: ArtifactAddress, baseTitle?: string) => Promise<ArtifactRevisionView>
     }
 
@@ -386,7 +388,7 @@ export function ArtifactRevisionPicker(props: {
           setError('This version already has a successor. Open the latest version and try again.')
         }
         else if (target.kind === 'select-base') {
-          setError('Could not save the file as a revision.')
+          setError(target.saveErrorMessage ?? 'Could not save the file as a revision.')
         }
         else {
           setError('Could not save the revision. The source message may be unavailable or archived.')
@@ -407,7 +409,7 @@ export function ArtifactRevisionPicker(props: {
       return `Candidate: ${describeRevisionCandidate(target.candidate)}`
     if (target.kind === 'select-base') {
       return target.title
-        ? `File: ${target.title}`
+        ? `${target.sourceKindLabel ?? 'File'}: ${target.title}`
         : 'Choose a base revision in the Artifacts Library.'
     }
     return `Candidate: ${target.candidate.title} · message ${target.candidate.seq}`

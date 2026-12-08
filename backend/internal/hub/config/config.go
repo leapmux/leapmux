@@ -179,6 +179,17 @@ func (c *Config) ExtraBool(key string, def bool) bool {
 	return def
 }
 
+// ExtraDuration returns the time.Duration extra stored under key, or def when absent.
+func (c *Config) ExtraDuration(key string, def time.Duration) time.Duration {
+	if c == nil {
+		return def
+	}
+	if v, ok := c.Extras[key].(time.Duration); ok {
+		return v
+	}
+	return def
+}
+
 // StorageType identifies a storage backend.
 type StorageType string
 
@@ -398,7 +409,12 @@ func relayQueueClass(configured int64) queueClass {
 		configured: configured,
 		// A channel relay frame is the ciphertext the browser sent, bounded by
 		// the socket's own read limit.
-		maxFrame: channelwire.WSReadLimit + queueFrameEnvelopeHeadroom + sendq.DefaultFrameOverhead,
+		//
+		// Plus the private control allowance, which the relay holds for the
+		// close of a shed channel: charge tests `size > capacity - reserve`, so
+		// the reserve is headroom the data path never sees.
+		maxFrame: channelwire.WSReadLimit + queueFrameEnvelopeHeadroom +
+			sendq.DefaultFrameOverhead + sendq.DefaultControlReserve,
 	}
 }
 
@@ -629,12 +645,14 @@ func (fd flagDef) register(fs *pflag.FlagSet) {
 
 // ExtraFlagDef defines a CLI flag that is not part of the hub's own config
 // but should be parsed alongside it (e.g. worker-specific flags in solo
-// mode). Build one with StringExtraFlag, BoolExtraFlag or IntExtraFlag, so
-// the type of the default is the type of the flag, as it is for the same
-// flag of `leapmux worker`.
+// mode). Build one with StringExtraFlag, BoolExtraFlag, IntExtraFlag, or
+// DurationExtraFlag, so the type of the default is the type of the flag, as
+// it is for the same flag of `leapmux worker`.
 //
-// Every extra lands in Config.Extras, a map[string]string that k.String reads
-// back: a bool reads as "true" or "false", and an int as its decimal form.
+// Every extra lands in Config.Extras, a map[string]any decoded via
+// decodeExtraValue into the default's Go type (string, bool, int, or
+// time.Duration), and read back with ExtraString, ExtraBool, ExtraInt, or
+// ExtraDuration.
 type ExtraFlagDef struct {
 	def flagDef
 }
@@ -666,6 +684,13 @@ func BoolExtraFlag(name, koanfKey, category, usage string, def bool) ExtraFlagDe
 // "Server options" section of the help.
 func IntExtraFlag(name, koanfKey, category, usage string, def int) ExtraFlagDef {
 	return newExtraFlag(intFlag(name, koanfKey, category, usage, def))
+}
+
+// DurationExtraFlag defines an extra duration flag parsed with
+// internalconfig.ParseDuration. An empty category puts it in the "Server
+// options" section of the help.
+func DurationExtraFlag(name, koanfKey, category, usage string, def time.Duration) ExtraFlagDef {
+	return newExtraFlag(durationFlag(name, koanfKey, category, usage, def))
 }
 
 // EnvironmentPrefix selects Hub settings from the process environment.
@@ -995,6 +1020,25 @@ func decodeExtraValue(key string, raw, def any) (any, error) {
 			return b, nil
 		default:
 			return nil, fmt.Errorf("invalid bool value %v for %s", raw, key)
+		}
+	case time.Duration:
+		switch v := raw.(type) {
+		case time.Duration:
+			return v, nil
+		case string:
+			d, err := internalconfig.ParseDuration(v)
+			if err != nil {
+				return nil, fmt.Errorf("invalid duration value %q for %s: %w", v, key, err)
+			}
+			return d, nil
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+			d, err := internalconfig.ParseDuration(fmt.Sprintf("%v", v))
+			if err != nil {
+				return nil, fmt.Errorf("invalid duration value %v for %s: %w", v, key, err)
+			}
+			return d, nil
+		default:
+			return nil, fmt.Errorf("invalid duration value %v for %s", raw, key)
 		}
 	default:
 		return raw, nil

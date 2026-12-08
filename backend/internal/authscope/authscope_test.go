@@ -414,3 +414,9 @@ func TestWorkerSetupScope(t *testing.T) {
 	}
 	assert.True(t, authscope.DefaultGrant(authscope.ScopeSet{}).IsEmpty())
 }
+
+func TestDelegationCeilingIncludesBrowserReadAndWrite(t *testing.T) {
+	ceiling := authscope.DelegationCeiling()
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ))
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE))
+}

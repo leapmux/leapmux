@@ -280,7 +280,7 @@ func (svc *Service) discoverArtifacts(ctx context.Context, caller channel.Caller
 func fitArtifactDiscoveryDiagnostics(response *leapmuxv1.DiscoverArtifactsResponse, diagnostics []discoveryDiagnostic, budget int64) error {
 	remaining := budget - int64(proto.Size(response))
 	if remaining < 0 {
-		return &artifactRequestError{code: codes.ResourceExhausted, message: "discovery results exceed the channel budget"}
+		return &rpcStatusError{code: codes.ResourceExhausted, message: "discovery results exceed the channel budget"}
 	}
 	for i, diagnostic := range diagnostics {
 		block := diagnostic.block
@@ -458,6 +458,17 @@ func (svc *Service) listMessageArtifacts(ctx context.Context, caller channel.Cal
 			MediaType:        row.MediaType,
 			FileName:         row.FileName,
 			UncompressedSize: row.UncompressedSize,
+			CaptureKind:      row.CaptureKind,
+			BrowserTabID:     row.BrowserTabID,
+			PageID:           row.PageID,
+			SanitizedUrl:     row.SanitizedUrl,
+			PageTitle:        row.PageTitle,
+			ViewportWidth:    row.ViewportWidth,
+			ViewportHeight:   row.ViewportHeight,
+			ElementLabel:     row.ElementLabel,
+			CapturedAtUnixMs: row.CapturedAtUnixMs,
+			ImageWidth:       row.ImageWidth,
+			ImageHeight:      row.ImageHeight,
 		}
 		entry := &leapmuxv1.MessageArtifactEntry{
 			MessageId:    row.MessageID,

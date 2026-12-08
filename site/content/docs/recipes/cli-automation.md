@@ -27,7 +27,7 @@ Branch on the exit code in scripts instead of parsing stderr:
 | --- | --- | --- |
 | `0` | Command succeeded (reply settled and passed schema validation) | Consume stdout and continue |
 | `2` | Usage error (invalid flag, missing argument, or rejected value) | Fix the command line; do not retry |
-| `5` | Safety guard refusal or `agent_waiting` (already blocked on a permission prompt) | Inspect `leapmux agent requests` or pass the required override flag |
+| `5` | Safety guard refusal, `agent_waiting` (already blocked on a permission prompt), or `browser_refused` (the Worker refused a `leapmux browser` command) | Inspect `leapmux agent requests`, pass the required override flag, or act on the reason that the message gives |
 | `6` | Wait timed out, agent stopped at a new prompt, or `--schema-retries` exhausted | Inspect `leapmux agent requests` / `agent messages`, then retry with the same `--request-id` |
 | `7` | Hub or Worker unavailable (`worker_offline` / `unavailable`) | Retry after backoff with the same `--request-id` |
 

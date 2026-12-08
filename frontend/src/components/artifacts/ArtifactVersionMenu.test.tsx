@@ -1,17 +1,8 @@
+import type { ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { deferred, flush } from '~/test-support/async'
-import { invalidateArtifactHistory } from './artifactHistory'
+import { describe, expect, it, vi } from 'vitest'
 import { artifactLinkAddress } from './artifactLinks'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
-
-const { listArtifactRevisions } = vi.hoisted(() => ({
-  listArtifactRevisions: vi.fn(),
-}))
-vi.mock('~/api/workerRpc', () => ({
-  workerArtifact: { listArtifactRevisions },
-}))
 
 const address = artifactLinkAddress({
   workspaceId: 'workspace',
@@ -21,126 +12,92 @@ const address = artifactLinkAddress({
   sourceKind: 'tab',
   sourceId: 'viewer',
 })
-const empty = { revisions: [], nextBeforeOrdinal: 0n }
 
-beforeEach(() => listArtifactRevisions.mockReset())
+function revisionView(fields: {
+  artifactId?: string
+  revisionId: string
+  ordinal: bigint
+  title?: string
+  summary?: string
+  createdAt?: string
+}): ArtifactRevisionView {
+  return {
+    revision: {
+      ref: { artifactId: fields.artifactId ?? 'family', revisionId: fields.revisionId },
+      ordinal: fields.ordinal,
+      title: fields.title ?? '',
+      summary: fields.summary ?? '',
+      createdAt: fields.createdAt ?? '',
+    },
+    source: address.source,
+  } as ArtifactRevisionView
+}
 
 describe('ArtifactVersionMenu', () => {
-  it('opens a revision with the returned access source when it has no transcript origin', async () => {
-    const ref = { artifactId: 'family', revisionId: 'newer' }
-    listArtifactRevisions.mockResolvedValue({
-      revisions: [
-        {
-          revision: { ref, ordinal: 2n, title: 'Newer report' },
-          source: address.source,
-        },
-      ],
-      nextBeforeOrdinal: 0n,
-    })
-    const open = vi.fn()
-    render(() => <ArtifactVersionMenu workerId="worker" address={address} current={1n} visible open={open} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'View revision 2' }))
-    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      ref: expect.objectContaining(ref),
+  it('opens a revision with the returned access source when it has no transcript origin', () => {
+    const onOpen = vi.fn()
+    render(() => (
+      <ArtifactVersionMenu
+        versions={[
+          revisionView({ revisionId: 'newer', ordinal: 2n, title: 'Newer report' }),
+        ]}
+        current={1n}
+        earlier={0n}
+        loading={false}
+        failed={false}
+        onOpen={onOpen}
+        onLoadMore={vi.fn()}
+        onRetry={vi.fn()}
+      />
+    ))
+    fireEvent.click(screen.getByRole('button', { name: 'View revision 2' }))
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ref: expect.objectContaining({ artifactId: 'family', revisionId: 'newer' }),
       source: address.source,
     }))
   })
 
-  it('coalesces a readiness signal and the same family changes during a request', async () => {
-    const first = deferred<typeof empty>()
-    listArtifactRevisions.mockResolvedValue(empty).mockReturnValueOnce(first.promise)
-    render(() => <ArtifactVersionMenu workerId="worker" address={address} current={1n} visible open={vi.fn()} />)
-    const signal = listArtifactRevisions.mock.calls[0]![2].signal as AbortSignal
-
-    invalidateArtifactHistory('worker')
-    invalidateArtifactHistory('worker', 'family')
-    invalidateArtifactHistory('worker', 'family')
-    invalidateArtifactHistory('other-worker', 'family')
-    await flush()
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(1)
-    expect(signal.aborted).toBe(false)
-
-    first.resolve(empty)
-    await flush()
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(2)
-
-    invalidateArtifactHistory('worker', 'unrelated-family')
-    await flush()
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(2)
-    expect(screen.getByText('Version 1')).toBeInTheDocument()
-  })
-
-  it('drops queued refreshes when the viewer is hidden', async () => {
-    const first = deferred<typeof empty>()
-    listArtifactRevisions.mockResolvedValue(empty).mockReturnValueOnce(first.promise)
-    const [visible, setVisible] = createSignal(true)
-    render(() => <ArtifactVersionMenu workerId="worker" address={address} current={1n} visible={visible()} open={vi.fn()} />)
-    const signal = listArtifactRevisions.mock.calls[0]![2].signal as AbortSignal
-
-    invalidateArtifactHistory('worker', 'family')
-    setVisible(false)
-    first.resolve(empty)
-    await flush()
-    expect(signal.aborted).toBe(true)
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(1)
-
-    setVisible(true)
-    await flush()
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(2)
-  })
-
-  it('shows timestamp and summary, omits unchanged titles, and displays renamed titles', async () => {
+  it('shows timestamp and summary, omits unchanged titles, and displays renamed titles', () => {
     const now = Date.now()
     const twoMinAgo = new Date(now - 2 * 60 * 1000).toISOString()
     const oneHourAgo = new Date(now - 60 * 60 * 1000).toISOString()
-    listArtifactRevisions.mockResolvedValue({
-      revisions: [
-        {
-          revision: {
-            ref: { artifactId: 'family', revisionId: 'rev-3' },
+    render(() => (
+      <ArtifactVersionMenu
+        versions={[
+          revisionView({
+            revisionId: 'rev-3',
             ordinal: 3n,
             title: 'Rollout Plan',
             summary: 'Added rollback checklist',
             createdAt: twoMinAgo,
-          },
-          source: address.source,
-        },
-        {
-          revision: {
-            ref: { artifactId: 'family', revisionId: 'rev-2' },
+          }),
+          revisionView({
+            revisionId: 'rev-2',
             ordinal: 2n,
             title: 'Rollout Plan',
             summary: '',
             createdAt: oneHourAgo,
-          },
-          source: address.source,
-        },
-        {
-          revision: {
-            ref: { artifactId: 'family', revisionId: 'rev-1' },
+          }),
+          revisionView({
+            revisionId: 'rev-1',
             ordinal: 1n,
             title: 'Draft Migration Plan',
             summary: 'Initial outline',
             createdAt: 'not-a-timestamp',
-          },
-          source: address.source,
-        },
-      ],
-      nextBeforeOrdinal: 0n,
-    })
-
-    render(() => (
-      <ArtifactVersionMenu
-        workerId="worker"
-        address={address}
+          }),
+        ]}
         current={3n}
         currentTitle="Rollout Plan"
-        visible
-        open={vi.fn()}
+        earlier={0n}
+        loading={false}
+        failed={false}
+        onOpen={vi.fn()}
+        onLoadMore={vi.fn()}
+        onRetry={vi.fn()}
       />
     ))
 
-    const v3 = await screen.findByRole('button', { name: /Version 3/ })
+    const v3 = screen.getByRole('button', { name: /Version 3/ })
     expect(v3).toBeDisabled()
     expect(v3).toHaveAttribute('aria-current', 'true')
     expect(v3).toHaveTextContent('2m ago')
@@ -158,48 +115,32 @@ describe('ArtifactVersionMenu', () => {
     expect(v1).not.toHaveTextContent('ago')
   })
 
-  it('derives the active title when currentTitle is omitted, ignores blank summary, and closes the menu on selection', async () => {
-    const rev1Ref = { artifactId: 'family', revisionId: 'rev-1' }
-    listArtifactRevisions.mockResolvedValue({
-      revisions: [
-        {
-          revision: {
-            ref: { artifactId: 'family', revisionId: 'rev-2' },
+  it('derives the active title when currentTitle is omitted, ignores blank summary, and closes the menu on selection', () => {
+    const onOpen = vi.fn()
+    const { container } = render(() => (
+      <ArtifactVersionMenu
+        versions={[
+          revisionView({
+            revisionId: 'rev-2',
             ordinal: 2n,
             title: '  Queue Report  ',
             summary: '   ',
-            createdAt: '',
-          },
-          source: address.source,
-        },
-        {
-          revision: {
-            ref: rev1Ref,
-            ordinal: 1n,
-            title: 'Queue Report',
-            summary: '',
-            createdAt: '',
-          },
-          source: address.source,
-        },
-      ],
-      nextBeforeOrdinal: 0n,
-    })
-
-    const open = vi.fn()
-    const { container } = render(() => (
-      <ArtifactVersionMenu
-        workerId="worker"
-        address={address}
+          }),
+          revisionView({ revisionId: 'rev-1', ordinal: 1n, title: 'Queue Report' }),
+        ]}
         current={2n}
-        visible
-        open={open}
+        earlier={0n}
+        loading={false}
+        failed={false}
+        onOpen={onOpen}
+        onLoadMore={vi.fn()}
+        onRetry={vi.fn()}
       />
     ))
 
     const details = container.querySelector('details')!
     details.open = true
-    const v2 = await screen.findByRole('button', { name: 'Version 2' })
+    const v2 = screen.getByRole('button', { name: 'Version 2' })
     expect(v2).toBeDisabled()
     expect(v2).not.toHaveTextContent('Queue Report')
 
@@ -207,8 +148,70 @@ describe('ArtifactVersionMenu', () => {
     expect(v1).not.toHaveTextContent('Queue Report')
     fireEvent.click(v1)
     expect(details.open).toBe(false)
-    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      ref: expect.objectContaining(rev1Ref),
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ref: expect.objectContaining({ artifactId: 'family', revisionId: 'rev-1' }),
     }))
+  })
+
+  it('invokes onLoadMore and reflects loading via aria-busy and disabled pagination button', () => {
+    const onLoadMore = vi.fn()
+    const { container, unmount } = render(() => (
+      <ArtifactVersionMenu
+        versions={[
+          revisionView({ revisionId: 'rev-2', ordinal: 2n, title: 'V2' }),
+        ]}
+        current={2n}
+        earlier={1n}
+        loading={false}
+        failed={false}
+        onOpen={vi.fn()}
+        onLoadMore={onLoadMore}
+        onRetry={vi.fn()}
+      />
+    ))
+
+    expect(container.querySelector('[aria-busy="false"]')).not.toBeNull()
+    const loadMoreBtn = screen.getByRole('button', { name: 'Earlier versions' })
+    expect(loadMoreBtn).toBeEnabled()
+    fireEvent.click(loadMoreBtn)
+    expect(onLoadMore).toHaveBeenCalledOnce()
+    unmount()
+
+    const { container: loadingContainer } = render(() => (
+      <ArtifactVersionMenu
+        versions={[
+          revisionView({ revisionId: 'rev-2', ordinal: 2n, title: 'V2' }),
+        ]}
+        current={2n}
+        earlier={1n}
+        loading
+        failed={false}
+        onOpen={vi.fn()}
+        onLoadMore={onLoadMore}
+        onRetry={vi.fn()}
+      />
+    ))
+    expect(loadingContainer.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Earlier versions' })).toBeDisabled()
+  })
+
+  it('renders error status and invokes onRetry when failed is true', () => {
+    const onRetry = vi.fn()
+    render(() => (
+      <ArtifactVersionMenu
+        versions={[]}
+        current={1n}
+        earlier={0n}
+        loading={false}
+        failed
+        onOpen={vi.fn()}
+        onLoadMore={vi.fn()}
+        onRetry={onRetry}
+      />
+    ))
+
+    expect(screen.getByText('Revision history is unavailable.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(onRetry).toHaveBeenCalledOnce()
   })
 })

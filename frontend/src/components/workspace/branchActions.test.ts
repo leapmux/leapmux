@@ -297,11 +297,13 @@ describe('bindNewTabActions', () => {
     bound.onNewAgentAdvanced()
     bound.onNewTerminalWithShell('/bin/zsh')
     bound.onNewTerminalAdvanced()
+    bound.onNewBrowser()
 
     expect(actions.onNewAgentWithProviderAt).toHaveBeenCalledWith(at, AgentProvider.CODEX)
     expect(actions.onNewAgentAt).toHaveBeenCalledWith(at)
     expect(actions.onNewTerminalWithShellAt).toHaveBeenCalledWith(at, '/bin/zsh')
     expect(actions.onNewTerminalAt).toHaveBeenCalledWith(at)
+    expect(actions.onNewBrowserAt).toHaveBeenCalledWith(at)
   })
 
   it('evaluates the target getter lazily at click time', () => {
@@ -327,7 +329,7 @@ describe('bindNewTabActions', () => {
     bound.onNewAgentAdvanced()
     bound.onNewTerminalWithShell('/bin/zsh')
     bound.onNewTerminalAdvanced()
-
+    bound.onNewBrowser()
     for (const fn of Object.values(actions))
       expect(fn).not.toHaveBeenCalled()
   })

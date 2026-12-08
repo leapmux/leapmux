@@ -179,5 +179,5 @@ func (svc *Service) appendLinkedArtifactRevision(ctx context.Context, q *db.Quer
 }
 
 func artifactLinkConflict() error {
-	return &artifactRequestError{code: codes.Aborted, message: "the base revision already has a successor"}
+	return &rpcStatusError{code: codes.Aborted, message: "the base revision already has a successor"}
 }

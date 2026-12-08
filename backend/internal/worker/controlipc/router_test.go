@@ -418,9 +418,15 @@ func TestRouter_CallInner_PreservesUpstreamCode(t *testing.T) {
 // do: the CLI reads a Connect NotFound or Unavailable as a worker it could not
 // reach (channel_open_failed), and any other plain error became Internal.
 func TestRouter_CallInner_CrossWorkerKeepsTheSiblingsInBandError(t *testing.T) {
+	baseErr := &channelwire.RPCError{
+		Code:    int32(codes.NotFound),
+		Message: "agent not found",
+		Domain:  leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER,
+		Reason:  leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_NO_DEFAULT_BROWSER,
+	}
 	for name, siblingErr := range map[string]error{
-		"as returned":  &channelwire.RPCError{Code: int32(codes.NotFound), Message: "agent not found"},
-		"when wrapped": fmt.Errorf("cross-worker call: %w", &channelwire.RPCError{Code: int32(codes.NotFound), Message: "agent not found"}),
+		"as returned":  baseErr,
+		"when wrapped": fmt.Errorf("cross-worker call: %w", baseErr),
 	} {
 		t.Run(name, func(t *testing.T) {
 			cw := &fakeCrossWorker{respErr: siblingErr}
@@ -436,6 +442,8 @@ func TestRouter_CallInner_CrossWorkerKeepsTheSiblingsInBandError(t *testing.T) {
 			require.NotNil(t, resp.GetError(), "the sibling's error must stay in-band")
 			assert.Equal(t, int32(codes.NotFound), resp.GetError().GetCode())
 			assert.Equal(t, "agent not found", resp.GetError().GetMessage())
+			assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, resp.GetError().GetDomain())
+			assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_NO_DEFAULT_BROWSER, resp.GetError().GetReason())
 			assert.Empty(t, resp.GetPayload())
 		})
 	}

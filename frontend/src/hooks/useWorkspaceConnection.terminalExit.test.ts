@@ -28,6 +28,9 @@ const WORKER = 'w-1'
 
 const deliverWatchEvent = testWatchStreams.deliverFor(WORKER)
 
+const notifyOs = vi.hoisted(() => vi.fn())
+vi.mock('~/lib/osNotification', () => ({ notifyOs }))
+
 const QUAKE_TERMINAL = 'q1'
 const TERMINAL_TAB = 't1'
 
@@ -139,6 +142,7 @@ const AGENT_TAB: Tab = {
 async function mount() {
   const harness = installTestBridge({ workspaceId: WS })
   const [agentTabOpen, setAgentTabOpen] = createSignal(true)
+  const revealTab = vi.fn<(tab: Tab) => void>()
   let dispose!: () => void
   const mounted = createRoot((d) => {
     dispose = d
@@ -166,6 +170,7 @@ async function mount() {
     stores.metadata.patch(TERMINAL_TAB, { terminalStatus: TerminalStatus.READY })
     useWorkspaceConnection({
       workerOnline: createWorkerOnlineStore(),
+      revealTab,
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view: stores.view,
@@ -187,6 +192,7 @@ async function mount() {
   return {
     ...mounted,
     dispose,
+    revealTab,
     /** Close the last tab in the directory of the quake panel. */
     closeLastTabOfQuakeDirectory: () => {
       setAgentTabOpen(false)
@@ -231,6 +237,83 @@ function mountInstance(terminalId: string): void {
   for (const listener of terminalView.readyListeners)
     listener(terminalId)
 }
+
+describe('useWorkspaceConnection terminal notification', () => {
+  beforeEach(() => {
+    notifyOs.mockReset()
+  })
+
+  // A click on the desktop notification of a terminal that is not on screen
+  // reveals its tab through the shell, as a click in the sidebar does.
+  it('reveals the terminal tab on a click on its desktop notification', async () => {
+    const s = await mount()
+    emitAddTab({
+      type: TabType.TERMINAL,
+      id: 'other',
+      tileId: s.rootTileId,
+      position: 'p2',
+      workerId: WORKER,
+    })
+    s.selection.setActiveById(TabType.TERMINAL, 'other')
+
+    deliverWatchEvent(terminalEvent(TERMINAL_TAB, {
+      case: 'notification',
+      value: { title: 'build', body: 'done' },
+    }))
+
+    expect(notifyOs).toHaveBeenCalledOnce()
+    expect(s.revealTab).not.toHaveBeenCalled()
+    notifyOs.mock.calls[0]![0].open()
+    expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: TERMINAL_TAB, type: TabType.TERMINAL }))
+    s.dispose()
+  })
+
+  it('reveals nothing for a terminal tab that closed before the click', async () => {
+    const s = await mount()
+    emitAddTab({
+      type: TabType.TERMINAL,
+      id: 'other',
+      tileId: s.rootTileId,
+      position: 'p2',
+      workerId: WORKER,
+    })
+    s.selection.setActiveById(TabType.TERMINAL, 'other')
+    deliverWatchEvent(terminalEvent(TERMINAL_TAB, {
+      case: 'notification',
+      value: { title: 'build', body: 'done' },
+    }))
+    emitRemoveTab(TabType.TERMINAL, TERMINAL_TAB)
+
+    notifyOs.mock.calls[0]![0].open()
+    expect(s.revealTab).not.toHaveBeenCalled()
+    s.dispose()
+  })
+
+  // A quake terminal has no tab of its own. A click reveals the tab of its
+  // directory, from which the user reaches the panel, as the badge does.
+  it('reveals the tab of a quake terminal\'s directory on a click on its desktop notification', async () => {
+    const s = await mount()
+    emitAddTab({
+      type: TabType.AGENT,
+      id: AGENT_TAB.id,
+      tileId: s.rootTileId,
+      position: 'p0',
+      workerId: WORKER,
+    })
+    s.quakeStore.close(AGENT_TAB as { workerId: string, workingDir: string })
+
+    deliverWatchEvent(terminalEvent(QUAKE_TERMINAL, {
+      case: 'notification',
+      value: { title: 'build', body: 'done' },
+    }))
+
+    expect(notifyOs).toHaveBeenCalledOnce()
+    expect(s.metadata.get(AGENT_TAB.id)?.attentionEvent?.kind).toBe('activity')
+    notifyOs.mock.calls[0]![0].open()
+    expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: AGENT_TAB.id, type: TabType.AGENT }))
+    s.dispose()
+  })
+})
 
 /**
  * A shell exit reaches the client in two shapes: a live `closed` event, and a

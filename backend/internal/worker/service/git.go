@@ -2376,7 +2376,7 @@ func (svc *Service) readTabWorkingDir(ctx context.Context, tabType leapmuxv1.Tab
 			return "", err
 		}
 		return terminalRow.WorkingDir, nil
-	case leapmuxv1.TabType_TAB_TYPE_FILE:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		payload, err := svc.TabPayloads.Get(ctx, userID, tabID)
 		if err != nil {
 			return "", fmt.Errorf("resolve tab payload working dir: %w", err)

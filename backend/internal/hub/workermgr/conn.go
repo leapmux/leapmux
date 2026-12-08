@@ -25,6 +25,13 @@ const (
 // ErrConnectionClosed is returned when a sender races worker disconnect.
 var ErrConnectionClosed = errors.New("worker connection closed")
 
+// ErrChannelShed is returned by Send and SendWait for a frame of a channel that
+// the connection's queue shed: the channel held the most queued bytes when the
+// queue went over its byte budget, or it is the channel of a later frame that
+// arrived before the channel closed. The channel is being closed end to end;
+// the connection and every other channel on it stay.
+var ErrChannelShed = errors.New("worker connection shed the channel: it held the most queued bytes")
+
 // ErrControlSaturated is returned when SendControl cannot enqueue a control
 // frame within the available byte budget. SendControl fences the connection
 // before returning it. The distinct error lets shutdown notification reporting
@@ -111,19 +118,40 @@ func (p *SendPump) drain(lim sendq.DrainLimits) (err error) {
 	return p.c.q.DrainLimited(lim)
 }
 
-// NewConn builds a handler-drained worker connection. write is injected rather
-// than stored on Conn -- production passes stream.Send, tests pass a capture
-// -- so there is one source of truth about who the writer is. The returned
-// SendPump is the only way to drain; callers that only need to send receive
-// the *Conn.
-//
-// owner is the account the worker is registered to (Worker.RegisteredBy),
-// taken here rather than at Register because THIS is where the pool member is
-// created: the connection whose owner nobody recorded is exactly the one the
-// per-account cap in Manager.Register cannot count. An empty owner is not
-// rejected -- the registry must still be able to hold a connection whose
-// registrant is unknown -- but every such connection shares one bucket, so an
-// unknown owner cannot be used to escape the cap.
+// ConnConfig is what NewConn builds a worker connection from. Pool, Write,
+// OnChannelShed, and Hello are required.
+type ConnConfig struct {
+	// WorkerID identifies the worker of the connection.
+	WorkerID string
+	// Owner is the account the worker is registered to (Worker.RegisteredBy),
+	// taken here rather than at Register because THIS is where the pool member
+	// is created: the connection whose owner nobody recorded is exactly the one
+	// the per-account cap in Manager.Register cannot count. An empty owner is
+	// not rejected -- the registry must still be able to hold a connection
+	// whose registrant is unknown -- but every such connection shares one
+	// bucket, so an unknown owner cannot be used to escape the cap.
+	Owner string
+	// Pool is the byte budget that the connection's queue draws from; see
+	// NewConn.
+	Pool *sendq.Pool
+	// Write writes one frame to the worker's stream. It is injected rather
+	// than stored on Conn -- production passes stream.Send, tests pass a
+	// capture -- so there is one source of truth about who the writer is.
+	Write func(context.Context, *leapmuxv1.ConnectResponse) error
+	// OnChannelShed closes a channel that the byte budget shed; see NewConn.
+	OnChannelShed func(channelID string)
+	// Greeting, when non-nil, becomes Conn.Greeting: the first frame that the
+	// connection writes once Register enqueues it.
+	Greeting *leapmuxv1.ConnectResponse
+	// Hello is the WorkerHello the worker opened the stream with, which the
+	// caller has already validated. The Conn keeps its own copy, so a later
+	// change to the caller's message cannot change what Handshake reports.
+	Hello *leapmuxv1.WorkerHello
+}
+
+// NewConn builds a handler-drained worker connection whose context is ctx and
+// whose cancel ends it. The returned SendPump is the only way to drain;
+// callers that only need to send receive the *Conn.
 //
 // The byte budget is the WORKER pool -- shared by every worker connection, and
 // deliberately not with the frontend relays. Within a pool the admission rule
@@ -147,41 +175,63 @@ func (p *SendPump) drain(lim sendq.DrainLimits) (err error) {
 //
 // A wall-clock stall cutoff on a server-to-server link invites a reconnect
 // storm under sustained load, so MaxStall is deliberately unset -- the byte
-// budget alone disconnects a worker that cannot keep up.
+// budget alone acts on a worker that cannot keep up.
 //
-// hello is the WorkerHello the worker opened the stream with, which the caller
-// has already validated. The Conn keeps its own copy, so a later change to the
-// caller's message cannot change what Handshake reports.
-func NewConn(
-	ctx context.Context,
-	cancel context.CancelFunc,
-	workerID string,
-	owner string,
-	pool *sendq.Pool,
-	write func(context.Context, *leapmuxv1.ConnectResponse) error,
-	greeting *leapmuxv1.ConnectResponse,
-	hello *leapmuxv1.WorkerHello,
-) (*Conn, *SendPump) {
-	if pool == nil {
-		panic("workermgr.NewConn: pool is required")
+// The byte budget closes one channel, not the connection. Each channel is a
+// lane of the queue (see sendq's lane.go): when the queue goes over its budget,
+// or the worker pool reclaims from it, the channel that holds the most queued
+// bytes is shed, and OnChannelShed closes it end to end. Only a backlog on the
+// connection lane -- frames that belong to no channel -- still fences the
+// connection, because then no channel is to blame.
+//
+// OnChannelShed runs on a goroutine of its own, and the queue refuses the
+// channel's frames until it returns. It never runs inline: a Send that sheds
+// comes from the channel relay, which holds the sending channel's operation
+// lock, and a close takes that lock -- at once on the same channel, or between
+// two channels locked in opposite orders.
+func NewConn(ctx context.Context, cancel context.CancelFunc, cfg ConnConfig) (*Conn, *SendPump) {
+	if cfg.Pool == nil {
+		panic("workermgr.NewConn: Pool is required")
 	}
-	if hello == nil {
-		panic("workermgr.NewConn: hello is required")
+	if cfg.Write == nil {
+		panic("workermgr.NewConn: Write is required")
 	}
+	if cfg.Hello == nil {
+		panic("workermgr.NewConn: Hello is required")
+	}
+	if cfg.OnChannelShed == nil {
+		panic("workermgr.NewConn: OnChannelShed is required")
+	}
+	workerID, onChannelShed := cfg.WorkerID, cfg.OnChannelShed
 	c := &Conn{
 		WorkerID: workerID,
-		Greeting: greeting,
-		owner:    owner,
+		Greeting: cfg.Greeting,
+		owner:    cfg.Owner,
 		ctx:      ctx,
 		cancel:   cancel,
-		hello:    proto.CloneOf(hello),
+		hello:    proto.CloneOf(cfg.Hello),
 	}
 	c.q = sendq.NewUnstarted(ctx, sendq.Config[*leapmuxv1.ConnectResponse]{
-		Write: write,
+		Write: cfg.Write,
 		Size: func(m *leapmuxv1.ConnectResponse) int {
 			return proto.Size(m)
 		},
-		Pool:           pool,
+		Pool: cfg.Pool,
+		// A relayed ChannelMessage rides its channel's lane. Every other payload
+		// (greeting, channel open, close, nudge, inventory) belongs to no
+		// channel, so it rides the connection lane, which is never shed.
+		Lane: func(m *leapmuxv1.ConnectResponse) string {
+			return m.GetChannelMessage().GetChannelId()
+		},
+		OnLaneShed: func(channelID string, frames int, bytes int64) {
+			metrics.CountSendqLaneShed(metrics.PoolWorker)
+			slog.Warn("worker connect stream shed a channel that held the most queued bytes",
+				"worker_id", workerID, "channel_id", channelID, "frames", frames, "bytes", bytes)
+			go func() {
+				onChannelShed(channelID)
+				c.q.ForgetLane(channelID)
+			}()
+		},
 		ControlReserve: sendq.DefaultControlReserve,
 		FrameOverhead:  sendq.DefaultFrameOverhead,
 		WriteTimeout:   sendq.DefaultWriteTimeout,
@@ -209,13 +259,18 @@ func NewConn(
 // use because it never changes.
 func (c *Conn) Owner() string { return c.owner }
 
-// Send enqueues a data-path frame. Over budget gives up, fences the conn, and
-// returns ErrConnectionClosed. Non-blocking: a parked drain write does not
-// stall this call. Used by the frontend→worker channel relay; over-budget
-// disconnects the worker, and recovery is the frontend reopening the channel
-// -- there is no documented replay for this direction.
+// Send enqueues a data-path frame. Over budget sheds the channel that holds
+// the most queued bytes, and returns ErrChannelShed when that is the frame's
+// own channel; only when the connection lane holds the most does it give up,
+// fence the conn, and return ErrConnectionClosed. Non-blocking: a parked drain
+// write does not stall this call. Used by the frontend→worker channel relay;
+// recovery from a shed is the frontend reopening the channel -- there is no
+// documented replay for this direction.
 func (c *Conn) Send(msg *leapmuxv1.ConnectResponse) error {
 	if err := c.q.Enqueue(msg); err != nil {
+		if errors.Is(err, sendq.ErrLaneShed) {
+			return ErrChannelShed
+		}
 		return ErrConnectionClosed
 	}
 	return nil
@@ -224,11 +279,15 @@ func (c *Conn) Send(msg *leapmuxv1.ConnectResponse) error {
 // SendWait enqueues a data-path frame, parking until the byte budget frees,
 // ctx ends, or the writer closes. Used by request/response RPCs (ChannelOpen,
 // the DEREGISTER instruction) that must not compete with the tiny-control
-// reserve and can afford to wait.
+// reserve and can afford to wait. A frame of a shed channel returns
+// ErrChannelShed.
 func (c *Conn) SendWait(ctx context.Context, msg *leapmuxv1.ConnectResponse) error {
 	if err := c.q.EnqueueWait(ctx, msg); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
+		}
+		if errors.Is(err, sendq.ErrLaneShed) {
+			return ErrChannelShed
 		}
 		return ErrConnectionClosed
 	}

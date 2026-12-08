@@ -229,6 +229,18 @@ func (a *Agent) Stderr() string {
 	return last
 }
 
+// RootPID returns the PID of the running `amp` process, or 0 between
+// processes: the agent starts one process for each turn.
+func (a *Agent) RootPID() int {
+	a.mu.Lock()
+	proc := a.proc
+	a.mu.Unlock()
+	if proc == nil {
+		return 0
+	}
+	return proc.RootPID()
+}
+
 // HandleOutput handles one line as if the running process printed it. Tests
 // drive the agent through it.
 func (a *Agent) HandleOutput(content []byte) {

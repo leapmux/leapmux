@@ -110,7 +110,7 @@ func newDownCommand(deps modeDependencies) *cobra.Command {
 }
 
 // newModeCommand builds `leapmux daemon <mode>`: the lifecycle commands, plus
-// the Worker's registration commands and pin store.
+// the Worker's registration commands, its pin store, and its browser.
 func newModeCommand(mode string, deps modeDependencies) *cobra.Command {
 	group := cli.Group(mode, modeSummary(mode))
 	for _, verb := range lifecycleVerbs {
@@ -121,6 +121,7 @@ func newModeCommand(mode string, deps modeDependencies) *cobra.Command {
 			newWorkerRegisterCommand(deps.registrationFiles),
 			newWorkerDeregisterCommand(deps.registrationFiles),
 			newCrossWorkerPinsCommand(),
+			newWorkerBrowserCommand(),
 		)
 	}
 	return group

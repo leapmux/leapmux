@@ -28,6 +28,7 @@ interface OpenedStream {
   onTabPayloadRevoked: (evt: { tabId: string }) => void
   onQuakePanelCommand: (evt: { workingDir: string, action: QuakePanelAction }) => void
   onUserNotification: (evt: WorkerNotification) => void
+  onUserNotificationCleared: (id: string) => void
   onTabRevealCommand: (evt: { tabId: string }) => void
   onTabStatusChanged: (evt: { tabId: string, status: TabStatusView | undefined }) => void
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[]) => void
@@ -58,6 +59,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabPayloadRevoked: o.onTabPayloadRevoked as OpenedStream['onTabPayloadRevoked'],
     onQuakePanelCommand: o.onQuakePanelCommand as OpenedStream['onQuakePanelCommand'],
     onUserNotification: o.onUserNotification as OpenedStream['onUserNotification'],
+    onUserNotificationCleared: o.onUserNotificationCleared as OpenedStream['onUserNotificationCleared'],
     onTabRevealCommand: o.onTabRevealCommand as OpenedStream['onTabRevealCommand'],
     onTabStatusChanged: o.onTabStatusChanged as OpenedStream['onTabStatusChanged'],
     onTabTunnelsChanged: o.onTabTunnelsChanged as OpenedStream['onTabTunnelsChanged'],
@@ -79,11 +81,17 @@ vi.mock('~/lib/workerPrivateEvents', () => ({
 // what the stream hands them.
 const showUserNotification = vi.hoisted(() => vi.fn())
 vi.mock('~/lib/userNotification', () => ({ showUserNotification }))
+const dismissNotificationToast = vi.hoisted(() => vi.fn())
+vi.mock('~/components/common/Toast', async importOriginal => ({
+  ...await importOriginal<typeof import('~/components/common/Toast')>(),
+  dismissNotificationToast,
+}))
 
 beforeEach(() => {
   opened.length = 0
   mockOpen.mockClear()
   showUserNotification.mockClear()
+  dismissNotificationToast.mockClear()
 })
 afterEach(() => setCRDTBridge(null))
 
@@ -465,6 +473,93 @@ describe('useWorkerPrivateStreams', () => {
         filePath: '/repo/a.ts',
         workingDir: '/repo',
       })
+      dispose()
+    })
+  })
+
+  // The worker publishes a browser payload again each time its page navigates
+  // or the user binds an agent. A second registration of the same tab must
+  // update that tab in place, never add a second one.
+  it('replaces a browser tab\'s payload in place when the worker registers it again', async () => {
+    await createRoot(async (dispose) => {
+      const s = mount()
+      emitAddTab({
+        type: TabType.BROWSER,
+        id: 'b1',
+        tileId: s.harness.rootTileId,
+        position: 'a',
+        workerId: 'w1',
+      })
+      s.run()
+      await flush()
+
+      firstOpened().onTabPayloadRegistered({
+        tabId: 'b1',
+        payload: {
+          kind: 'browser',
+          workingDir: '/repo',
+          url: 'http://localhost:5173/',
+          title: '',
+          ownerTabId: 'agent-1',
+          boundAgentId: 'agent-1',
+          networkWorkerId: 'worker-remote',
+        },
+      })
+      firstOpened().onTabPayloadRegistered({
+        tabId: 'b1',
+        payload: {
+          kind: 'browser',
+          workingDir: '/repo',
+          url: 'http://localhost:5173/settings',
+          title: '',
+          ownerTabId: 'agent-1',
+          boundAgentId: '',
+          networkWorkerId: '',
+        },
+      })
+
+      const browsers = s.view.all().filter(tab => tab.type === TabType.BROWSER)
+      expect(browsers.map(tab => tab.id)).toEqual(['b1'])
+      expect(s.view.getBrowserTab('b1')).toMatchObject({
+        url: 'http://localhost:5173/settings',
+        ownerTabId: 'agent-1',
+        boundAgentId: '',
+        networkWorkerId: '',
+        workingDir: '/repo',
+      })
+      dispose()
+    })
+  })
+
+  // A browser payload for a tab that the CRDT holds as another kind is not
+  // this tab's answer: its kind decides which tab may take it.
+  it('ignores a browser payload for a tab of another kind', async () => {
+    await createRoot(async (dispose) => {
+      const s = mount()
+      emitAddTab({
+        type: TabType.FILE,
+        id: 'f9',
+        tileId: s.harness.rootTileId,
+        position: 'a',
+        workerId: 'w1',
+      })
+      s.run()
+      await flush()
+
+      firstOpened().onTabPayloadRegistered({
+        tabId: 'f9',
+        payload: {
+          kind: 'browser',
+          workingDir: '/repo',
+          url: 'http://localhost:5173/',
+          title: '',
+          ownerTabId: '',
+          boundAgentId: '',
+          networkWorkerId: '',
+        },
+      })
+
+      expect(s.metadata.get('f9')?.browserUrl).toBeUndefined()
       dispose()
     })
   })
@@ -1029,14 +1124,46 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         })
         const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
         expect(content?.destination?.label).toBe('Open Builder')
-        content?.destination?.open()
+        content?.destination?.run()
         expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
         s.publisher.deliver([
           tombstoneTab(s.publisher.context, TabType.AGENT, 'a1'),
         ])
         await flush()
-        content?.destination?.open()
+        content?.destination?.run()
         expect(s.revealTab).toHaveBeenCalledOnce()
+      }
+      finally { dispose() }
+    })
+  })
+
+  // The Worker gives a browser handoff notification the tab as its
+  // destination, and clears the notification when the handoff ends.
+  it('reveals the browser tab of a handoff notification, and dismisses the notification that the worker clears', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        s.publisher.publish(TabType.BROWSER, 'b1', { workerId: 'w1' })
+        await flush()
+        s.streamOf('w1').onUserNotification({
+          id: 'browser-handoff-b1-handoff-1',
+          title: 'Claude Code handed you a browser tab',
+          body: 'Sign in, then hand the tab back.',
+          sourceTabId: 'a1',
+          destination: create(NotificationDestinationSchema, {
+            target: {
+              case: 'tab',
+              value: { tabId: 'b1', tabType: TabType.BROWSER },
+            },
+          }),
+        })
+        const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
+        expect(content?.destination?.label).toBe('Open Browser')
+        content?.destination?.run()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'b1', type: TabType.BROWSER, workerId: 'w1' }))
+
+        s.streamOf('w1').onUserNotificationCleared('browser-handoff-b1-handoff-1')
+        expect(dismissNotificationToast).toHaveBeenCalledExactlyOnceWith('browser-handoff-b1-handoff-1')
       }
       finally { dispose() }
     })
@@ -1066,7 +1193,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         })
         const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
         expect(content?.destination?.label).toBe('Open tab')
-        content?.destination?.open()
+        content?.destination?.run()
         expect(s.revealTab).not.toHaveBeenCalled()
       }
       finally { dispose() }

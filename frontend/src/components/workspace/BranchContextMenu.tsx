@@ -23,7 +23,8 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
   'newTabActions'?: NewTabActions | undefined
   /**
    * The Worker the branch is checked out on. The menu lists THIS Worker's agent
-   * providers and shells, which is the whole point of asking for it: the lists
+   * providers and shells, and states whether it can open a Browser tab, which
+   * is the whole point of asking for it: the lists
    * the app already holds belong to whichever Worker the active tab sits on,
    * and that is a different machine whenever the row is on another one.
    */

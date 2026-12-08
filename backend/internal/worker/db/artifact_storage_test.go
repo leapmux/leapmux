@@ -469,3 +469,92 @@ func TestListArtifactFamiliesQueryPlanUsesCoveringIndexWithoutTempSort(t *testin
 	assert.NotContains(t, plan, "USE TEMP B-TREE FOR ORDER BY", "ListArtifactFamilies must not sort via a temp B-tree: %s", plan)
 	assert.NotContains(t, plan, "idx_artifact_revisions_family", "ListArtifactFamilies must not run correlated scans over artifact_revisions: %s", plan)
 }
+
+func TestArtifactSnapshotProvenanceCascadeAndChecks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(ctx, connection))
+	q := db.New(connection)
+
+	now := sqltime.NewSQLiteTime(time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC))
+	require.NoError(t, q.CreateArtifactSnapshot(ctx, db.CreateArtifactSnapshotParams{
+		ID:                         "snap-prov",
+		Kind:                       leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE,
+		SchemaVersion:              1,
+		MediaType:                  "image/png",
+		FileName:                   "shot.png",
+		Source:                     []byte{0x89, 'P', 'N', 'G'},
+		ContentCompression:         leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		UncompressedSize:           4,
+		MarkdownPreviewCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+	}))
+	require.NoError(t, q.CreateArtifactSnapshotProvenance(ctx, db.CreateArtifactSnapshotProvenanceParams{
+		SnapshotID:       "snap-prov",
+		CaptureKind:      int64(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT),
+		BrowserTabID:     "tab-1",
+		PageID:           "p1",
+		SanitizedUrl:     "http://localhost:5173/settings",
+		PageTitle:        "Settings",
+		ViewportWidth:    1440,
+		ViewportHeight:   900,
+		ElementLabel:     "",
+		CapturedAtUnixMs: 1765110000000,
+		ImageWidth:       2880,
+		ImageHeight:      1800,
+	}))
+	require.NoError(t, q.CreateArtifactFamily(ctx, db.CreateArtifactFamilyParams{
+		ID: "fam-prov", OwnerUserID: "user", WorkingDir: "/work", RetainedInLibrary: 1, CreatedAt: now,
+	}))
+	_, err = q.AppendArtifactRevision(ctx, db.AppendArtifactRevisionParams{
+		ID: "rev-prov", ArtifactID: "fam-prov", SnapshotID: "snap-prov", Title: "Settings", CreatedAt: now,
+	})
+	require.NoError(t, err)
+
+	rev, err := q.GetArtifactRevision(ctx, db.GetArtifactRevisionParams{OwnerUserID: "user", ID: "rev-prov"})
+	require.NoError(t, err)
+	require.True(t, rev.CaptureKind.Valid)
+	assert.Equal(t, int64(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT), rev.CaptureKind.Int64)
+	assert.Equal(t, "tab-1", rev.BrowserTabID.String)
+	assert.Equal(t, "http://localhost:5173/settings", rev.SanitizedUrl.String)
+	assert.Equal(t, int64(1440), rev.ViewportWidth.Int64)
+	assert.Equal(t, int64(900), rev.ViewportHeight.Int64)
+	assert.Equal(t, int64(2880), rev.ImageWidth.Int64)
+	assert.Equal(t, int64(1800), rev.ImageHeight.Int64)
+
+	meta, err := q.GetArtifactRevisionMetadata(ctx, db.GetArtifactRevisionMetadataParams{OwnerUserID: "user", ID: "rev-prov"})
+	require.NoError(t, err)
+	require.True(t, meta.CaptureKind.Valid)
+	assert.Equal(t, "p1", meta.PageID.String)
+	assert.Equal(t, int64(2880), meta.ImageWidth.Int64)
+	assert.Equal(t, int64(1800), meta.ImageHeight.Int64)
+
+	// Negative numeric fields and over-length strings must be refused by CHECK constraints.
+	for name, sqlStmt := range map[string]string{
+		"negative viewport_width":      "UPDATE artifact_snapshot_provenance SET viewport_width = -1 WHERE snapshot_id = 'snap-prov'",
+		"negative viewport_height":     "UPDATE artifact_snapshot_provenance SET viewport_height = -1 WHERE snapshot_id = 'snap-prov'",
+		"negative image_width":         "UPDATE artifact_snapshot_provenance SET image_width = -1 WHERE snapshot_id = 'snap-prov'",
+		"negative image_height":        "UPDATE artifact_snapshot_provenance SET image_height = -1 WHERE snapshot_id = 'snap-prov'",
+		"negative captured_at_unix_ms": "UPDATE artifact_snapshot_provenance SET captured_at_unix_ms = -1 WHERE snapshot_id = 'snap-prov'",
+		"over-length browser_tab_id":   "UPDATE artifact_snapshot_provenance SET browser_tab_id = '" + strings.Repeat("a", 129) + "' WHERE snapshot_id = 'snap-prov'",
+		"over-length page_id":          "UPDATE artifact_snapshot_provenance SET page_id = '" + strings.Repeat("p", 65) + "' WHERE snapshot_id = 'snap-prov'",
+		"over-length sanitized_url":    "UPDATE artifact_snapshot_provenance SET sanitized_url = '" + strings.Repeat("u", 2049) + "' WHERE snapshot_id = 'snap-prov'",
+		"over-length page_title":       "UPDATE artifact_snapshot_provenance SET page_title = '" + strings.Repeat("t", 257) + "' WHERE snapshot_id = 'snap-prov'",
+		"over-length element_label":    "UPDATE artifact_snapshot_provenance SET element_label = '" + strings.Repeat("e", 257) + "' WHERE snapshot_id = 'snap-prov'",
+	} {
+		_, err := connection.ExecContext(ctx, sqlStmt)
+		assert.ErrorContains(t, err, "CHECK constraint failed", name)
+	}
+
+	// Deleting the family + unreferenced snapshot cascades to artifact_snapshot_provenance.
+	_, err = connection.ExecContext(ctx, "DELETE FROM artifact_families WHERE id = 'fam-prov'")
+	require.NoError(t, err)
+	deleted, err := q.DeleteUnreferencedArtifactSnapshots(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), deleted)
+	var remaining int
+	require.NoError(t, connection.QueryRowContext(ctx, "SELECT count(*) FROM artifact_snapshot_provenance WHERE snapshot_id = 'snap-prov'").Scan(&remaining))
+	assert.Zero(t, remaining)
+}

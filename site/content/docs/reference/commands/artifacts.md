@@ -2,7 +2,7 @@
 title: "Artifacts"
 description: "Reference for leapmux artifact commands for publication, revisions, downloads, and saved tabs."
 type: docs
-weight: 9
+weight: 11
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

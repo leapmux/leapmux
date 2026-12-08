@@ -77,9 +77,10 @@ func ipcServiceClient(t *testing.T, sockURL, token string, selectHTTPClient func
 }
 
 // unaryTestClient is the client that a test of a unary call uses: the
-// endpoint's unary client, with a timeout of 5 seconds.
+// endpoint's unary client, with a generous timeout for post-quantum handshakes
+// under -race.
 func unaryTestClient(endpoint *hubtransport.Endpoint) *http.Client {
-	return endpoint.UnaryClient(5 * time.Second)
+	return endpoint.UnaryClient(30 * time.Second)
 }
 
 // injectAuthHeader is a small RoundTripper wrapper that adds the

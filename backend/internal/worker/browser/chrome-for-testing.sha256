@@ -1,0 +1,9 @@
+# The Chrome for Testing archive of each platform that the Worker installs:
+# <sha256>  <size>  <platform>  <version>  <url>. The Worker embeds this file
+# and refuses an archive that differs. `task sync-chrome-for-testing` rewrites
+# it for CHROME_FOR_TESTING_VERSION in versions.env.
+18368baabebfa6cef247752a0c2778f431ed03c3940f64befea8b8fe2cee6d10  205800827  linux-arm64  158.0.8127.107  https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux-arm64/chrome-linux-arm64.zip
+6cd5523dce2a8fe69e1578f36602afcee2ddda3d89ca8030abe25d60929353f7  208053173  linux64  158.0.8127.107  https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/linux64/chrome-linux64.zip
+e4d6b2ed13ff288fc7500bb6e7398a20c173e74457f8514c0fb930811952f300  200359156  mac-arm64  158.0.8127.107  https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-arm64/chrome-mac-arm64.zip
+49db2fdd120d18f9ca856ddffd1c99e4308ae839e52898c44e1652b0b65a686e  213038890  mac-x64  158.0.8127.107  https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-x64/chrome-mac-x64.zip
+d0a7815ae8a34213d3ebf1a212f012b19465d85d2d1518158e3fe27126214337  215816316  win64  158.0.8127.107  https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/win64/chrome-win64.zip

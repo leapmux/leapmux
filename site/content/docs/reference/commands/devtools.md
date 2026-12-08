@@ -2,7 +2,7 @@
 title: "Developer tools"
 description: "Reference for leapmux setup, completion, and skill commands."
 type: docs
-weight: 8
+weight: 9
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run
@@ -17,6 +17,7 @@ These selectors and flags repeat across commands on this page.
 
 | Selector / Flag | Description |
 |---|---|
+| `--dry-run` | preview changes without writing any files or settings |
 | `--target string` | skill root ID, auto to discover installed roots, or dir:&lt;path&gt; locally (repeat for multiple roots) (repeatable) |
 | `--scope string` | local install scope: user (home directory) or project (current working directory) (one of: user, project; default: user) |
 | `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
@@ -43,8 +44,9 @@ leapmux setup [capability] [flags]
 | `--all-workers` | target all online Workers owned by this account |
 | `--off` | turn off the selected developer tools and remove LeapMux-managed files |
 | `--yes` | apply changes without prompting |
-| `--dry-run` | preview changes without writing any files or settings |
 | `--force` | back up and replace conflicting CLI links or edited skills, re-add removed shell lines, or force-remove edited skills with `--off` |
+
+_Common: `--dry-run` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Interactively set up CLI commands, shell completion, and Agent Skills on this computer.
@@ -231,12 +233,11 @@ leapmux skill install [skill]... [flags]
 | Flag | Description |
 |---|---|
 | `--all` | select every bundled skill |
-| `--dry-run` | preview changes without writing any files or settings |
 | `--force` | overwrite locally modified or unmanaged skill files |
 | `--auto-sync` | with `--worker`, keep enabled skills refreshed automatically on Worker startup |
 | `--no-auto-sync` | with `--worker`, disable automatic skill refresh on Worker startup |
 
-_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker`, `--dry-run` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Install all bundled skills into auto-detected targets.
@@ -270,11 +271,10 @@ leapmux skill uninstall [skill]... [flags]
 | Flag | Description |
 |---|---|
 | `--all` | select every bundled skill |
-| `--dry-run` | preview changes without writing any files or settings |
 | `--force` | also remove locally modified or unmanaged skill files |
 | `--no-auto-sync` | with `--worker`, disable automatic skill refresh on Worker startup |
 
-_Common: `--target`, `--scope`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--target`, `--scope`, `--worker`, `--dry-run` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux skill uninstall leapmux-council

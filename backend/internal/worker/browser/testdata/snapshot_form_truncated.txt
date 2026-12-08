@@ -1,0 +1,5 @@
+- page "Settings" url=http://127.0.0.1:5173/settings
+  - heading "Profile" [level=1]
+  - textbox "Email" [ref=e1]: ada@example.com
+  - textbox "Password" [ref=e2] [password]
+- … 13 more lines omitted, in 7 subtrees such as e3 (button "Save"), e4 (checkbox "Remember"), and e5 (combobox "Color"). Narrow the snapshot with --ref <ref>, --depth, or --interactive, or raise --max-chars.

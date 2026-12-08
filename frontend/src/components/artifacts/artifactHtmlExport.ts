@@ -22,6 +22,7 @@ import { ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableS
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import { diagramFonts } from '~/lib/diagramFontStore'
 import { escapeHtml } from '~/lib/escapeHtml'
+import { sniffRasterImageMime } from '~/lib/fileType'
 import { plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { markdownSourceFallbackHtml } from '~/lib/markdownSourceFallback'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
@@ -33,6 +34,7 @@ import { defaultTheme } from '~/styles/themes/default'
 import { artifactSourceText } from './ArtifactDocument'
 import { canExportArtifactHtml } from './artifactExport'
 import { renderArtifactGraphSvgMarkup } from './artifactGraphSvg'
+import { inspectArtifactRaster } from './artifactRasterSource'
 import { fencedArtifactMarkdown, filterOptions, filterReportTableRows, fixedReportChart, projectTableChart } from './artifactReportModel'
 import { artifactCellValue, sortReportTableRows } from './ArtifactTable'
 import { artifactViewKey } from './artifactViewState'
@@ -613,6 +615,21 @@ async function renderReportHtml(
             : ''}</li>`).join('')}</ol>`
           : ''
         sectionParts.push(`<details><summary>Diagram description</summary><ul aria-label="Nodes">${nodeList}</ul><ul aria-label="Connections">${edgeList}</ul>${stepList}</details>`)
+        break
+      }
+      case 'image': {
+        const image = block.body.value
+        const mime = sniffRasterImageMime(image.data)
+        const inspected = mime
+          ? inspectArtifactRaster(image.data, mime)
+          : undefined
+        if (inspected) {
+          const alt = escapeHtml(image.alt || block.title || report.title)
+          const caption = image.caption
+            ? `<figcaption>${escapeHtml(image.caption)}</figcaption>`
+            : ''
+          sectionParts.push(`<figure class="export-figure"><img src="data:${inspected.mediaType};base64,${uint8ArrayToBase64(inspected.bytes)}" alt="${alt}">${caption}</figure>`)
+        }
         break
       }
     }

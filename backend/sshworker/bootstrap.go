@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"os"
 	"runtime"
 	"slices"
@@ -540,32 +541,6 @@ func sha256File(path string) (string, error) {
 	return sum, nil
 }
 
-type countingReader struct {
-	r         io.Reader
-	total     int64
-	read      int64
-	lastPct   int32
-	onPercent func(int32)
-}
-
-func (c *countingReader) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	if n > 0 {
-		c.read += int64(n)
-		if c.total > 0 && c.onPercent != nil {
-			pct := int32((c.read * 100) / c.total)
-			if pct > 100 {
-				pct = 100
-			}
-			if pct != c.lastPct {
-				c.lastPct = pct
-				c.onPercent(pct)
-			}
-		}
-	}
-	return n, err
-}
-
 type uploadStream struct {
 	reader io.Reader
 	pr     *io.PipeReader
@@ -648,4 +623,37 @@ func (u *uploadStream) Wait() error {
 	}
 	<-u.done
 	return u.err
+}
+
+// countingReader reports how much of r has been read, as a percentage of
+// total, each time that percentage changes.
+type countingReader struct {
+	r         io.Reader
+	total     int64
+	onPercent func(int32)
+
+	read    int64
+	lastPct int32
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.read += int64(n)
+		if c.total > 0 && c.onPercent != nil {
+			var pct int32
+			if c.read >= c.total {
+				pct = 100
+			} else {
+				hi, lo := bits.Mul64(uint64(c.read), 100)
+				q, _ := bits.Div64(hi, lo, uint64(c.total))
+				pct = int32(min(100, q))
+			}
+			if pct != c.lastPct {
+				c.lastPct = pct
+				c.onPercent(pct)
+			}
+		}
+	}
+	return n, err
 }

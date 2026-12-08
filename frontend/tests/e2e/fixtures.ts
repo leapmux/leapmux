@@ -1,6 +1,7 @@
 import type { BrowserContext, Page, ViewportSize } from '@playwright/test'
 import type { ModelScriptFixtures } from './helpers/modelScriptFixture'
 import type { SuiteServerState } from './helpers/suiteServer'
+import type { TestPageServer } from './helpers/testPages'
 import type { TranscriptGuardState } from './helpers/transcriptGuard'
 import type { AgentWorkspaceFixture, WorkspaceFixture } from './helpers/workspace'
 import { writeFileSync } from 'node:fs'
@@ -23,6 +24,7 @@ import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { getGlobalState } from './helpers/server'
 import { attachServerLog } from './helpers/serverOutput'
 import { markSuiteServerLog, readSuiteServerLog } from './helpers/suiteServerLog'
+import { startTestPageServer } from './helpers/testPages'
 import { attachToastLog, clearRecordedToasts, installToastRecorder } from './helpers/toast'
 import { createTranscriptGuard, runTranscriptGuard } from './helpers/transcriptGuard'
 import { loginViaToken, openWorkspace } from './helpers/ui'
@@ -62,6 +64,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '161-watch-stream-continuity.spec.ts',
   '426-desktop-solo-stop-confirm.spec.ts',
   '427-devtools.spec.ts',
+  '435-browser-system-open.spec.ts',
   'ssh-hosts.spec.ts',
   // These install the Playwright clock, which no API removes from its context again.
   'codex/rate-limit-countdown.spec.ts',
@@ -201,6 +204,8 @@ export const test = base.extend<
   {
     sharedPageState: () => Promise<SharedPageState>
     leapmuxServer: ServerInfo
+    /** The server of the fixture pages that the browser specs load in a Browser tab. */
+    testPages: TestPageServer
   }
 >({
   ...modelScriptFixtures,
@@ -221,6 +226,21 @@ export const test = base.extend<
           closeAllUserEventsSubscriptions(),
           closeTestChannels(globalState.hubUrl),
         ])
+      }
+    },
+    { scope: 'worker' },
+  ],
+
+  // A worker starts the server at its first spec that asks for it, so a worker that runs no browser spec starts none.
+  testPages: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      const server = await startTestPageServer()
+      try {
+        await use(server)
+      }
+      finally {
+        await server.close()
       }
     },
     { scope: 'worker' },

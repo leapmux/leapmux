@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -85,20 +86,16 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 		}
 	}
 	for _, checkout := range r.Checkouts {
-		path := termsanitize.SingleLine(checkout.GetCheckoutPath())
-		branch := termsanitize.SingleLine(checkout.GetBranchName())
-		if branch != "" {
-			path += " (" + branch + ")"
-		}
-		if _, err := fmt.Fprintf(w, "Checkout %s\n", path); err != nil {
+		if _, err := fmt.Fprintf(w, "Checkout %s\n", checkoutLabel(checkout)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// runTabClose tombstones a tab via UserCRDT.SubmitOps and dispatches
-// worker-side teardown (CloseTab).
+// runTabCloseFor tombstones a tab via UserCRDT.SubmitOps and dispatches
+// worker-side teardown (CloseTab). It resolves the targets, and closeTabs
+// runs the rest.
 // The hub's remove-wins semantics mean the tab id is dead afterward;
 // recreating at the UI level mints a fresh id.
 //
@@ -158,6 +155,29 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	if len(resolved) == 0 {
 		return nil, cli.Newf(cli.CodeNotFound, "no open child agent tabs to close")
 	}
+	return closeTabs(inv, s, resolved, tabCloseOptions{worktree: wt, allowSelf: allowSelf, allowBusy: allowBusy, layoutOnly: layoutOnly})
+}
+
+// tabCloseOptions holds the flags of a close that apply to every tab of the
+// batch.
+type tabCloseOptions struct {
+	// worktree is the parsed --worktree flag.
+	worktree tabCloseWorktree
+	// allowSelf permits a close of the tab that runs the command.
+	allowSelf bool
+	// allowBusy permits a close of a tab whose work is in progress.
+	allowBusy bool
+	// layoutOnly removes a stale tab from the layout without contacting its Worker.
+	layoutOnly bool
+}
+
+// closeTabs closes resolved, the tabs that a close command already resolved
+// with their workspaces, tiles, Workers and types. It runs the self-target
+// guard of every tab first, then the CRDT bootstrap and its preflight, the
+// worktree preflight of a batch, and the close of each tab on its Worker.
+// `tab close`, `agent close`, `terminal close` and `browser close` share it.
+func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCloseOptions) (any, error) {
+	wt, allowSelf, allowBusy, layoutOnly := opts.worktree, opts.allowSelf, opts.allowBusy, opts.layoutOnly
 
 	// Evaluate safety guards across every target before opening the CRDT or
 	// closing any tab, so a later self-target refusal never destroys earlier
@@ -170,7 +190,7 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		if got.Type == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
 			return nil, cli.Newf(cli.CodeNotFound, "the hub reports no type for tab %s", got.ID)
 		}
-		if wt == closeWorktreeDiscard && !tabTypeParticipatesInGit(got.Type) {
+		if wt == closeWorktreeDiscard && !tabcreation.TabTypeParticipatesInGit(got.Type) {
 			return nil, cli.Usagef("cannot discard: this tab is not eligible to delete a linked worktree")
 		}
 		workspaceIDs = append(workspaceIDs, got.WorkspaceID)
@@ -314,24 +334,6 @@ func closeArtifactTabInLayout(cc *crdtCall, tabID string, topology tabCloseTopol
 	return &tabCloseResult{ID: tabID, Type: resolve.TabTypeWireName(kind), Status: "closed", Tombstoned: true}, nil
 }
 
-// tabTypeParticipatesInGit reports whether tabs of this kind have a Git
-// working directory, link into worktree_tabs, or accept worktree actions on
-// close. Exhaustive so every new TabType explicitly opts in or out.
-func tabTypeParticipatesInGit(tt leapmuxv1.TabType) bool {
-	switch tt {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT,
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-		leapmuxv1.TabType_TAB_TYPE_FILE:
-		return true
-	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
-		leapmuxv1.TabType_TAB_TYPE_IMAGE,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
-		return false
-	}
-	return false
-}
-
 // closeTabOnWorker runs the close from the inspect to the result, and it
 // makes every worker call on w.
 //
@@ -342,6 +344,12 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	tt := got.Type
 	callWorker := func(method string, in, out proto.Message) error {
 		return w.Call(ctx, method, in, out)
+	}
+
+	if tt == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		if checkErr := checkBrowserCloseOnChannel(ctx, w, []string{got.ID}); checkErr != nil && !isWorkerUnreachable(checkErr) {
+			return nil, checkErr
+		}
 	}
 
 	var (
@@ -355,7 +363,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 			return item.GetErrorHint() != ""
 		})
 	}
-	if wt != closeWorktreeKeep && tabTypeParticipatesInGit(tt) {
+	if wt != closeWorktreeKeep && tabcreation.TabTypeParticipatesInGit(tt) {
 		prepare := wt == closeWorktreePush || wt == closeWorktreeDiscard
 		review, reviewErr = inspectTabsCloseWithOptions(ctx, w, topology.ordinary, prepare)
 		if reviewErr != nil && !isWorkerUnreachable(reviewErr) {
@@ -629,17 +637,6 @@ func parseTabCloseWorktree(s string) (tabCloseWorktree, error) {
 		return closeWorktreeUnspecified, cli.Usagef(`--worktree must be one of "keep", "push", "discard"; got %q`, s)
 	}
 	return v, nil
-}
-
-func (c tabCloseWorktree) worktreeAction() leapmuxv1.WorktreeAction {
-	switch c {
-	case closeWorktreeDiscard:
-		return leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE
-	case closeWorktreeKeep, closeWorktreePush:
-		return leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP
-	default:
-		return leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED
-	}
 }
 
 // workerCaller issues one inner-RPC against a worker already fixed by the

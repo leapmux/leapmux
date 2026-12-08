@@ -87,6 +87,7 @@ function makeDialogs(): AppShellDialogStates {
   return {
     newAgent: createDialogState(),
     newTerminal: createDialogState(),
+    newBrowserTab: createDialogState(),
     newWorkspace: createDialogState(),
     confirmDeleteWs: createDialogState(),
     confirmArchiveWs: createDialogState(),
@@ -194,6 +195,7 @@ function mountReviewedDialog() {
         probe: async () => null,
         checkMany,
       },
+      onlineWorkerIds: () => ['w-1'],
       workerOnlineState: () => true,
       creation,
     })

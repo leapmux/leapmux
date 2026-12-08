@@ -2,7 +2,7 @@
 title: "Keyboard Shortcuts"
 description: "Default keyboard shortcuts for workspaces, tabs, splits, terminals, and coding agents in LeapMux, plus account-synced customization in Preferences."
 type: docs
-weight: 11
+weight: 12
 ---
 
 You can open agents and terminals, switch tabs, split panes, toggle the Quake terminal, and steer the agent input queue without leaving the keyboard. Every workspace shortcut can be remapped in **Preferences → Keyboard Shortcuts**, and custom bindings sync automatically across your devices.
@@ -95,13 +95,19 @@ When a terminal is focused on **macOS**, four extra bindings send standard shell
 | Go to Previous Word | `⌥←` |
 | Go to Next Word | `⌥→` |
 
+### Browser
+
+| Action | macOS | Windows / Linux | Notes |
+| --- | --- | --- | --- |
+| Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Active while a browser tab holds the focus. Starts the element picker, or stops it while it runs. `Esc` also stops it. |
+
 ### Desktop app only
 
 These bindings apply only in **LeapMux Desktop**:
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| Open in External App | `⇧⌘E` | `Ctrl+Shift+E` | Opens the active tab's local directory in your chosen editor or file manager (solo mode only). |
+| Open in External App | `⇧⌘E` | `Ctrl+Shift+E` | Opens the active tab's local directory in your chosen editor or file manager (solo mode only). While a browser tab holds the focus, the same keys run **Select Element** instead. |
 | Open Web Inspector | `⌥⌘I` or `F12` | `Ctrl+Alt+I` or `F12` | Works on every desktop screen. |
 | Zoom In | `⌘=` or `⌘Num+` | `Ctrl+=` or `Ctrl+Num+` | Works on every desktop screen. |
 | Zoom Out | `⌘-` or `⌘Num-` | `Ctrl+-` or `Ctrl+Num-` | Works on every desktop screen. |
@@ -150,7 +156,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 ]
 ```
 
-**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`), `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, and `terminalFocused`.
+**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
 
 **Bindable workspace command IDs:**
 
@@ -171,6 +177,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 | `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` | Go to Next Error, Toggle Chat Outline, Go Back in Chat |
 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake` | Toggle / Open / Close Quake Terminal |
 | `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` | Go to Line Start / End, Previous / Next Word (macOS) |
+| `browser.selectElement` | Select Element |
 
 ## Keyboard layouts and input methods
 

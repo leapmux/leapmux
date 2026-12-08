@@ -580,8 +580,18 @@ func (s *WorkerConnectorService) registerGreetedConn(
 	readCtx, release := s.identityReadContext(connCtx)
 	defer release()
 	username, _ := s.ownerUsername(readCtx, owner)
-	conn, pump = workermgr.NewConn(connCtx, cancelConn, worker.ID, owner, s.queuePool, send,
-		s.workerIdentityFrame(owner, username), hello)
+	// The shed handler reads conn, which this statement assigns. A shed can only
+	// follow a Send to the conn, and a sender reaches the conn only after
+	// Register publishes it, so the handler never reads it unassigned.
+	conn, pump = workermgr.NewConn(connCtx, cancelConn, workermgr.ConnConfig{
+		WorkerID:      worker.ID,
+		Owner:         owner,
+		Pool:          s.queuePool,
+		Write:         send,
+		OnChannelShed: func(channelID string) { s.closeShedChannel(conn, worker.ID, channelID) },
+		Greeting:      s.workerIdentityFrame(owner, username),
+		Hello:         hello,
+	})
 	replaced, err = s.workerMgr.Register(conn)
 	return conn, pump, replaced, err
 }
@@ -1011,7 +1021,23 @@ func (s *WorkerConnectorService) processWorkerMessage(
 	return nil
 }
 
-// closeWorkerChannel tears down a channel whose frontend delivery failed.
+// closeShedChannel closes, end to end, a channel that the Worker connection's
+// queue shed because it held the most queued bytes: the Hub forgets the
+// channel, which sends its close sentinel to the frontend, and the Worker is
+// told through the control path, whose reserve admits the close. Any binding
+// of the channel matches, because the shed belongs to the Worker side.
+//
+// The connection runs this on a goroutine of its own, never inline; see
+// workermgr.NewConn.
+func (s *WorkerConnectorService) closeShedChannel(conn *workermgr.Conn, workerID, channelID string) {
+	if s.channelMgr == nil {
+		return
+	}
+	s.closeWorkerChannel(conn, workerID, "", channelID)
+}
+
+// closeWorkerChannel tears down a channel whose frontend delivery failed, or
+// whose frames the Worker connection's queue shed (closeShedChannel).
 //
 // connID is the connection the failed relay was addressed to, and the
 // predicate checks it as well as the worker. The frontend relay flips its

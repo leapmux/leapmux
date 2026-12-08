@@ -3,9 +3,10 @@ import type { BranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { create } from '@bufbuild/protobuf'
 import { render, screen } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonFailure, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
 import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
-import { BranchStatusInfo, hasPushableWork } from './BranchStatusInfo'
+import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from './BranchStatusInfo'
 
 function gitState(overrides: BranchGitFixture = {}) {
   return splitBranchGitFixture({ canPush: true, ...overrides }).gitState
@@ -22,15 +23,8 @@ function branch(overrides: Partial<BranchSnapshot> = {}): BranchSnapshot {
   }
 }
 
-function affectedTabs(overrides: Partial<AffectedTabs> = {}): AffectedTabs {
-  return {
-    agents: 0,
-    terminals: 0,
-    files: 0,
-    images: 0,
-    willStop: true,
-    ...overrides,
-  }
+function affectedTabs(counts: AffectedTabs['counts'] = {}, willStop = true): AffectedTabs {
+  return { counts, willStop }
 }
 
 describe('BranchStatusInfo', () => {
@@ -219,7 +213,7 @@ describe('BranchStatusInfo', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch()}
-        affectedTabs={affectedTabs({ agents: 2, terminals: 1 })}
+        affectedTabs={affectedTabs({ [TabType.AGENT]: 2, [TabType.TERMINAL]: 1 })}
       />
     ))
     expect(screen.getByText('2 agents and 1 terminal will be stopped.')).toBeInTheDocument()
@@ -229,7 +223,7 @@ describe('BranchStatusInfo', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch()}
-        affectedTabs={affectedTabs({ agents: 0, terminals: 1 })}
+        affectedTabs={affectedTabs({ [TabType.AGENT]: 0, [TabType.TERMINAL]: 1 })}
       />
     ))
     expect(screen.getByText('1 terminal will be stopped.')).toBeInTheDocument()
@@ -239,7 +233,7 @@ describe('BranchStatusInfo', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch()}
-        affectedTabs={affectedTabs({ agents: 1, terminals: 0, willStop: false })}
+        affectedTabs={affectedTabs({ [TabType.AGENT]: 1, [TabType.TERMINAL]: 0 }, false)}
       />
     ))
     expect(screen.getByText('1 agent will keep running.')).toBeInTheDocument()
@@ -259,12 +253,7 @@ describe('BranchStatusInfo', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch()}
-        affectedTabs={affectedTabs({
-          agents: 0,
-          terminals: 0,
-          files: 2,
-          willStop: true,
-        })}
+        affectedTabs={affectedTabs({ [TabType.FILE]: 2 }, true)}
       />
     ))
     expect(screen.getByText('2 files will be closed.')).toBeInTheDocument()
@@ -276,15 +265,40 @@ describe('BranchStatusInfo', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch()}
-        affectedTabs={affectedTabs({
-          agents: 1,
-          terminals: 0,
-          files: 3,
-          willStop: true,
-        })}
+        affectedTabs={affectedTabs({ [TabType.AGENT]: 1, [TabType.FILE]: 3 }, true)}
       />
     ))
     expect(screen.getByText('1 agent will be stopped, 3 files will be closed.')).toBeInTheDocument()
+  })
+
+  // A Browser tab holds no process of the branch either, so it joins the files
+  // and the images after the verb, never the agents before it.
+  it('counts one browser tab as a closed viewer, not as a stopped process', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch()}
+        affectedTabs={affectedTabs({ [TabType.BROWSER]: 1 }, false)}
+      />
+    ))
+    expect(screen.getByText('1 browser will be closed.')).toBeInTheDocument()
+    expect(screen.queryByText(/will be stopped/)).toBeNull()
+    expect(screen.queryByText(/will keep running/)).toBeNull()
+  })
+
+  it('pluralizes browser tabs and lists three viewer kinds with commas', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch()}
+        affectedTabs={affectedTabs({
+          [TabType.AGENT]: 1,
+          [TabType.TERMINAL]: 2,
+          [TabType.FILE]: 1,
+          [TabType.IMAGE]: 1,
+          [TabType.BROWSER]: 2,
+        })}
+      />
+    ))
+    expect(screen.getByText('1 agent and 2 terminals will be stopped, 1 file, 1 image and 2 browsers will be closed.')).toBeInTheDocument()
   })
 
   it('hides the clean message when gitState is undefined (fast-path skipped)', () => {
@@ -352,5 +366,29 @@ describe('hasPushableWork', () => {
 
   it('returns true when no upstream is set yet (first push)', () => {
     expect(hasPushableWork(gitState({ upstreamExists: false }))).toBe(true)
+  })
+})
+
+describe('countAffectedTabs', () => {
+  it('returns an empty record for no tabs', () => {
+    expect(countAffectedTabs([])).toEqual({})
+  })
+
+  it('tallies each tab kind by TabType', () => {
+    expect(countAffectedTabs([
+      { id: 'a1', workspaceId: 'ws', type: TabType.AGENT },
+      { id: 'a2', workspaceId: 'ws', type: TabType.AGENT },
+      { id: 't1', workspaceId: 'ws', type: TabType.TERMINAL },
+      { id: 'f1', workspaceId: 'ws', type: TabType.FILE },
+      { id: 'i1', workspaceId: 'ws', type: TabType.IMAGE },
+      { id: 'b1', workspaceId: 'ws', type: TabType.BROWSER },
+      { id: 'b2', workspaceId: 'ws', type: TabType.BROWSER },
+    ])).toEqual({
+      [TabType.AGENT]: 2,
+      [TabType.TERMINAL]: 1,
+      [TabType.FILE]: 1,
+      [TabType.IMAGE]: 1,
+      [TabType.BROWSER]: 2,
+    })
   })
 })

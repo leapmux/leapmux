@@ -157,6 +157,7 @@ describe('WorkspaceContextMenu', () => {
     expect(itemsOf('workspace-context-menu')).toEqual([
       'New agent...',
       'New terminal...',
+      'New browser...',
       'Rename',
       'Move to',
       'Archive',
@@ -182,6 +183,7 @@ describe('WorkspaceContextMenu', () => {
     expect(itemsOf('workspace-context-menu')).toEqual([
       'New agent in example.com/o/r...',
       'New terminal in example.com/o/r...',
+      'New browser in example.com/o/r...',
       'Copy repository URL',
       'Copy repository path',
       'Collapse all groups',
@@ -220,6 +222,7 @@ describe('WorkspaceContextMenu', () => {
     const items = itemsOf('workspace-context-menu')
     expect(items.some(i => i.startsWith('New agent'))).toBe(false)
     expect(items.some(i => i.startsWith('New terminal'))).toBe(false)
+    expect(items.some(i => i.startsWith('New browser'))).toBe(false)
   })
 
   it('keeps Move to on an archived workspace', () => {
@@ -382,6 +385,7 @@ describe('WorkspaceContextMenu', () => {
       expect(itemsOf('workspace-repository-example-com-o-a-popover')).toEqual([
         'New agent...',
         'New terminal...',
+        'New browser...',
         'Copy repository URL',
         'Copy repository path',
       ])
@@ -436,6 +440,7 @@ describe('WorkspaceContextMenu', () => {
 
       expect(screen.queryByTestId('workspace-new-agent')).not.toBeInTheDocument()
       expect(screen.queryByTestId('workspace-new-terminal')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('workspace-new-browser')).not.toBeInTheDocument()
     })
 
     // The flat shape is the one repository a workspace has, rendered without a
@@ -453,6 +458,7 @@ describe('WorkspaceContextMenu', () => {
 
       expect(screen.getByTestId('workspace-repo-new-agent')).toBeInTheDocument()
       expect(screen.getByTestId('workspace-repo-new-terminal')).toBeInTheDocument()
+      expect(screen.getByTestId('workspace-repo-new-browser')).toBeInTheDocument()
     })
 
     // Inside a `<For>` the id would be one per repository, which is a selector
@@ -490,6 +496,40 @@ describe('WorkspaceContextMenu', () => {
         workspaceId: 'ws-1',
         workerId: '',
         workingDir: '',
+      })
+    })
+
+    it('offers New browser in both empty-workspace and per-repository menus', () => {
+      const emptyActions = stubWorkspaceStartActions()
+      renderMenu({ startActions: emptyActions })
+      openMenu()
+      const emptyBrowser = screen.getByTestId('workspace-new-browser')
+      expect(emptyBrowser.textContent).toBe('New browser...')
+      fireEvent.click(emptyBrowser)
+      expect(emptyActions.onNewBrowserAt).toHaveBeenCalledWith({
+        workspaceId: 'ws-1',
+        workerId: '',
+        workingDir: '',
+      })
+      cleanup()
+
+      const { store, tabs } = tabsAndStore([
+        { toplevel: '/home/me/leapmux', originUrl: 'https://example.com/o/r.git' },
+      ])
+      const repoActions = stubWorkspaceStartActions()
+      renderMenu({
+        getTabs: () => tabs,
+        repoGitStore: store,
+        startActions: repoActions,
+      })
+      openMenu()
+      const repoBrowser = screen.getByTestId('workspace-repo-new-browser')
+      expect(repoBrowser.textContent).toBe('New browser in example.com/o/r...')
+      fireEvent.click(repoBrowser)
+      expect(repoActions.onNewBrowserAt).toHaveBeenCalledWith({
+        workspaceId: 'ws-1',
+        workerId: 'w1',
+        workingDir: '/home/me/leapmux',
       })
     })
   })
@@ -572,6 +612,7 @@ describe('WorkspaceContextMenu', () => {
       expect(items).toContain('Copy repository path')
       expect(items).not.toContain('New agent...')
       expect(items).not.toContain('New terminal...')
+      expect(items).not.toContain('New browser...')
     })
   })
 

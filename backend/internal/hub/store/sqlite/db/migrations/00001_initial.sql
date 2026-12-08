@@ -391,7 +391,7 @@ CREATE TABLE workspace_tab_owned (
     user_id      TEXT NOT NULL,
     workspace_id TEXT NOT NULL,
     -- A TabType ordinal.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 6),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 7),
     tab_id       TEXT NOT NULL,
     worker_id    TEXT NOT NULL,
     tile_id      TEXT NOT NULL,

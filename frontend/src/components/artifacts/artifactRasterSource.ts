@@ -104,8 +104,12 @@ export function withinRasterLimits(width: number, height: number): boolean {
     && height <= MAX_ARTIFACT_RASTER_DIMENSION && width * height <= MAX_ARTIFACT_RASTER_PIXELS
 }
 
-export function inspectArtifactRaster(bytes: Uint8Array, mediaType: string) {
-  if (bytes.byteLength > MAX_ARTIFACT_SOURCE_BYTES || !isArtifactRasterMediaType(mediaType) || sniffRasterImageMime(bytes) !== mediaType)
+export function inspectArtifactRaster(bytes: Uint8Array, mediaType?: string) {
+  if (bytes.byteLength > MAX_ARTIFACT_SOURCE_BYTES)
+    return undefined
+  const sniffed = sniffRasterImageMime(bytes)
+  const resolved = mediaType || sniffed
+  if (!resolved || !isArtifactRasterMediaType(resolved) || sniffed !== resolved)
     return undefined
   const dimensions = sniffImageDimensionsFromBytes(bytes)
   if (dimensions === null || !withinRasterLimits(dimensions.width, dimensions.height))
@@ -113,7 +117,7 @@ export function inspectArtifactRaster(bytes: Uint8Array, mediaType: string) {
 
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let frames = 1
-  switch (mediaType) {
+  switch (resolved) {
     case 'image/png':
       frames = pngFrameCount(header)
       break
@@ -126,7 +130,7 @@ export function inspectArtifactRaster(bytes: Uint8Array, mediaType: string) {
   }
   return {
     bytes,
-    mediaType,
+    mediaType: resolved,
     dimensions,
     animated: frames > 1,
     canPlay: frames <= maxAnimationFrames && frames * dimensions.width * dimensions.height <= maxAnimationFramePixels,

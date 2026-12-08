@@ -34,6 +34,9 @@ func validateParentFlags(inv *cli.Invocation) error {
 }
 
 func (s *session) launchParent() (*tabTarget, error) {
+	if s.inv.Command.Flag("parent") == nil && s.inv.Command.Flag("child") == nil && s.inv.Command.Flag("top-level") == nil {
+		return nil, nil
+	}
 	if err := validateParentFlags(s.inv); err != nil {
 		return nil, err
 	}

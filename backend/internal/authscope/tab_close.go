@@ -15,6 +15,8 @@ func TabCloseScope(tabType leapmuxv1.TabType) leapmuxv1.Scope {
 		return leapmuxv1.Scope_SCOPE_FILE_READ
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
 		return leapmuxv1.Scope_SCOPE_ARTIFACT_READ
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		return leapmuxv1.Scope_SCOPE_BROWSER_WRITE
 	default:
 		return leapmuxv1.Scope_SCOPE_NEVER
 	}

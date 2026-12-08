@@ -1,5 +1,5 @@
-// The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE, or
-// ARTIFACT tab displays. The Worker sends it over the private E2EE channel.
+// The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE,
+// ARTIFACT, ARTIFACTS, or BROWSER tab displays. The Worker sends it over the private E2EE channel.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated
@@ -8,8 +8,9 @@
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { BrowserArtifactDocumentSchema, TabPayload, TabPayloadSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { assertNever } from '~/lib/assertNever'
 
 /** A decoded payload, discriminated by tab kind. */
 export type TabPayloadView
@@ -28,16 +29,45 @@ export type TabPayloadView
     }
     | { kind: 'artifact', workingDir: '', address: ArtifactAddress }
     | { kind: 'artifactLibrary', workingDir: string }
+    | {
+      kind: 'browser'
+      workingDir: string
+      /** The URL the tab opened, and later the last committed URL of its active page. */
+      url: string
+      title: string
+      /** The agent or terminal tab that opened the tab; empty when a user opened it. */
+      ownerTabId: string
+      /** The agent that may drive the tab besides its owner; empty when none is bound. */
+      boundAgentId: string
+      /** The network Worker, or empty to use the Worker that runs the browser. */
+      networkWorkerId: string
+      /** When true, the tab runs in hermetic offline artifact preview mode. */
+      offline?: boolean
+      /** The Worker's revision. An optimistic creation has no revision yet. */
+      revision?: bigint
+    }
 
-const tabPayloadTypes = {
-  file: TabType.FILE,
-  image: TabType.IMAGE,
-  artifact: TabType.ARTIFACT,
-  artifactLibrary: TabType.ARTIFACTS,
-} satisfies Record<TabPayloadView['kind'], TabType>
-
+/**
+ * The tab type that a payload creates.
+ *
+ * One switch over the view's kinds, so a kind added to `TabPayloadView` is a
+ * compile error here rather than a tab that opens as the wrong kind.
+ */
 export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
-  return tabPayloadTypes[payload.kind]
+  switch (payload.kind) {
+    case 'file':
+      return TabType.FILE
+    case 'image':
+      return TabType.IMAGE
+    case 'artifact':
+      return TabType.ARTIFACT
+    case 'artifactLibrary':
+      return TabType.ARTIFACTS
+    case 'browser':
+      return TabType.BROWSER
+    default:
+      return assertNever(payload)
+  }
 }
 
 /**
@@ -73,6 +103,23 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
   }
   if (kind.case === 'artifactLibrary')
     return { kind: 'artifactLibrary', workingDir }
+  if (kind.case === 'browser') {
+    return {
+      kind: 'browser',
+      workingDir,
+      url: kind.value.url,
+      title: kind.value.title,
+      ownerTabId: kind.value.ownerTabId,
+      boundAgentId: kind.value.boundAgentId,
+      networkWorkerId: kind.value.networkWorkerId,
+      ...(kind.value.offline
+        ? { offline: true }
+        : {}),
+      ...(kind.value.revision > 0n
+        ? { revision: kind.value.revision }
+        : {}),
+    }
+  }
   return null
 }
 
@@ -115,6 +162,48 @@ export function imageTabPayload(image: {
         seq: image.seq,
         imageIndex: image.imageIndex,
         title: image.title,
+      },
+    },
+  }
+}
+
+/**
+ * Build the BROWSER case for `registerTabPayload`.
+ *
+ * It takes no owner: the Worker sets `owner_tab_id` from the caller's tab and
+ * refuses a request that states one, so no client can claim another tab's
+ * browser.
+ */
+export function browserTabPayload(browser: {
+  /** An http or https URL, or about:blank (empty when initialDocument is set). */
+  url: string
+  /** The agent that uses this tab as a default. Empty clears the association. */
+  boundAgentId: string
+  workingDir: string
+  /**
+   * The Worker whose network carries the tab's connections; empty for the
+   * network of the Worker that runs the browser. The Worker refuses its own id.
+   */
+  networkWorkerId: string
+  /** Hermetic offline mode (no external/LAN/loopback network access). */
+  offline?: boolean
+  /** Optional initial HTML/SVG artifact document staged on tab creation. */
+  initialDocument?: MessageInitShape<typeof BrowserArtifactDocumentSchema>
+}): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    workingDir: browser.workingDir,
+    kind: {
+      case: 'browser',
+      value: {
+        url: browser.url,
+        boundAgentId: browser.boundAgentId,
+        networkWorkerId: browser.networkWorkerId,
+        ...(browser.offline
+          ? { offline: true }
+          : {}),
+        ...(browser.initialDocument !== undefined
+          ? { initialDocument: browser.initialDocument }
+          : {}),
       },
     },
   }

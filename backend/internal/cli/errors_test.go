@@ -26,6 +26,7 @@ func TestExitCode(t *testing.T) {
 		CodeSelfTargetRefused: ExitRefused,
 		CodeTabBusyRefused:    ExitRefused,
 		CodeAgentWaiting:      ExitRefused,
+		CodeBrowserRefused:    ExitRefused,
 		CodeTimeout:           ExitWaitEnded,
 		CodeWorkerOffline:     ExitUnavailable,
 		CodeUnavailable:       ExitUnavailable,
@@ -36,6 +37,23 @@ func TestExitCode(t *testing.T) {
 	for code, want := range cases {
 		assert.Equal(t, want, ExitCode(code), code)
 	}
+}
+
+// Only the browser commands convert a Worker's FailedPrecondition to
+// CodeBrowserRefused. The shared conversion, which every other command uses,
+// keeps exit 1 for that refusal and exit 3 for PermissionDenied.
+func TestFromError_KeepsTheSharedExitCodesOfAWorkerRefusal(t *testing.T) {
+	refused := FromError(fmt.Errorf("close tab: %w", connect.NewError(connect.CodeFailedPrecondition, "this browser tab belongs to another agent")))
+	assert.Equal(t, CodeConflict, refused.Code)
+	assert.Equal(t, ExitFailure, refused.ExitCode())
+
+	denied := FromError(connect.NewError(connect.CodePermissionDenied, "the grant lacks browser:write"))
+	assert.Equal(t, CodePermissionDenied, denied.Code)
+	assert.Equal(t, ExitAuth, denied.ExitCode())
+
+	browser := Newf(CodeBrowserRefused, "the user controls this browser tab")
+	assert.Equal(t, ExitRefused, browser.ExitCode())
+	assert.False(t, browser.Retryable(), "a refusal holds until the state changes, so a retry of the same call does not help")
 }
 
 func TestErrorWithExitCodeReplacesTheCodesStatus(t *testing.T) {

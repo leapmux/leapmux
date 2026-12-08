@@ -297,6 +297,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  agent         Start, message, watch and configure coding agents\n" +
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
+	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +
 	"  events        Print what happens in your workspaces as it happens, one event per line\n" +
 	"  notify        Show a notification in every LeapMux window that you have open\n" +
 	"  notification  Send, list and clear recent Worker notifications\n" +
@@ -749,7 +750,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "agent", "artifact", "terminal", "tab", "workspace", "section", "events",
+		"tree", "agent", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -820,12 +821,21 @@ var controlReferenceGroups = []controlReferenceGroup{
 		commands:    []string{"terminal"},
 	},
 	{
+		slug:        "browser",
+		title:       "Browser",
+		description: "Reference for leapmux browser commands: open, read, and act on web pages in browser tabs.",
+		icon:        "globe-alt",
+		subtitle:    "Open, read, and act on web pages in browser tabs that a Worker runs.",
+		weight:      3,
+		commands:    []string{"browser"},
+	},
+	{
 		slug:        "workspaces-and-tabs",
 		title:       "Workspaces & Tabs",
 		description: "Reference for leapmux workspace, section, tab, and tree commands.",
 		icon:        "collection",
 		subtitle:    "Manage workspaces, sidebar sections, tabs, and the tree overview.",
-		weight:      3,
+		weight:      4,
 		commands:    []string{"workspace", "section", "tab", "tree"},
 	},
 	{
@@ -834,7 +844,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux tile, window, and layout commands.",
 		icon:        "view-grid",
 		subtitle:    "Split tiles, arrange layouts, and manage floating windows.",
-		weight:      4,
+		weight:      5,
 		commands:    []string{"tile", "window", "layout"},
 	},
 	{
@@ -843,7 +853,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux git, worktree, and file commands.",
 		icon:        "code",
 		subtitle:    "Inspect git state, manage worktrees, and browse or search files on a Worker.",
-		weight:      5,
+		weight:      6,
 		commands:    []string{"git", "worktree", "file"},
 	},
 	{
@@ -852,7 +862,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux worker, ssh, tunnel, events, notify, and notification commands.",
 		icon:        "chip",
 		subtitle:    "Manage Workers, SSH hosts, TCP/stdio tunnels, live event streams, and notifications.",
-		weight:      6,
+		weight:      7,
 		commands:    []string{"worker", "ssh", "tunnel", "events", "notify", "notification"},
 	},
 	{
@@ -861,7 +871,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, version, and rpc commands.",
 		icon:        "key",
 		subtitle:    "Sign in, set CLI context and preferences, run diagnostics, and call RPCs.",
-		weight:      7,
+		weight:      8,
 		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "guide", "version", "rpc"},
 	},
 	{
@@ -870,7 +880,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux setup, completion, and skill commands.",
 		icon:        "code",
 		subtitle:    "Install CLI commands, shell completion, and Agent Skills.",
-		weight:      8,
+		weight:      9,
 		commands:    []string{"setup", "completion", "skill"},
 	},
 	{
@@ -879,7 +889,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux admin commands: administer Hub users, sessions, settings, and tokens.",
 		icon:        "shield-check",
 		subtitle:    "Administer Hub users, sessions, settings, OAuth apps, and Workers.",
-		weight:      9,
+		weight:      10,
 		commands:    []string{"admin"},
 	},
 	{
@@ -888,12 +898,12 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux artifact commands for publication, revisions, downloads, and saved tabs.",
 		icon:        "chart-bar",
 		subtitle:    "Publish reports and files, download an exact revision, or close a saved view.",
-		weight:      9,
+		weight:      11,
 		commands:    []string{"artifact"},
 	},
 }
 
-const controlSharedFlagsIntro = "Every control command takes these output flags, and every online command takes `--hub`, `--ssh`, and `--via-worker` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2."
+const controlSharedFlagsIntro = "Every control command takes these output flags. Online commands generally take `--hub`, `--ssh`, and `--via-worker`. Browser commands inside a managed tab refuse `--hub`. Offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub. The `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`. Commands that lack `-q` / `--quiet` support reject `--quiet` with exit code 2."
 
 func renderControlReferenceIndex(globalFlags []cli.FlagInfo) (string, error) {
 	var out bytes.Buffer
@@ -952,6 +962,8 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	case "devtools":
 		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of setting up CLI commands, shell completion, and Agent Skills, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
+	case "browser":
+		out.WriteString("\nSee [Browser Tabs](/docs/using/browser/) for the user interface, permissions, and control handoffs. Browser commands take the [global flags](/docs/reference/commands/#flags-of-every-command). Inside a managed tab, browser commands use that tab's credentials and refuse `--hub`. See the [CLI Guide](/docs/using/cli-guide/) for general target selection and authentication.\n\n")
 	default:
 		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	}
@@ -986,10 +998,15 @@ func TestControlReference_IsCurrent(t *testing.T) {
 	}
 	assigned := map[string]string{}
 	seenSlugs := map[string]bool{}
+	seenWeights := map[int]string{}
 	for _, g := range controlReferenceGroups {
 		require.NotEmpty(t, g.slug)
 		require.False(t, seenSlugs[g.slug], "duplicate controlReferenceGroups slug %q", g.slug)
 		seenSlugs[g.slug] = true
+		require.Positive(t, g.weight, "controlReferenceGroups %q must have a positive weight", g.slug)
+		prevSlug, dupWeight := seenWeights[g.weight]
+		require.False(t, dupWeight, "duplicate controlReferenceGroups weight %d for %q and %q", g.weight, prevSlug, g.slug)
+		seenWeights[g.weight] = g.slug
 		for _, cmd := range g.commands {
 			require.False(t, exclude[cmd], "group %q lists excluded top-level command %q", g.slug, cmd)
 			require.True(t, nonExcluded[cmd], "group %q lists unknown top-level command %q", g.slug, cmd)

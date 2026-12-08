@@ -94,8 +94,12 @@ function loadFixture(fixturePath: string): ConformanceFixture {
   return parsed
 }
 
-/** Proto enum number → the name protojson emits, so both sides compare strings. */
-const TAB_TYPE_NAMES: Record<number, string> = {
+/**
+ * Proto enum number → the name protojson emits, so both sides compare strings.
+ * The Record over TabType makes a new tab kind a type error here until it has
+ * a name, so a fixture that identifies it can never read as a bare number.
+ */
+const TAB_TYPE_NAMES: Record<TabType, string> = {
   [TabType.UNSPECIFIED]: 'TAB_TYPE_UNSPECIFIED',
   [TabType.AGENT]: 'TAB_TYPE_AGENT',
   [TabType.TERMINAL]: 'TAB_TYPE_TERMINAL',
@@ -103,6 +107,7 @@ const TAB_TYPE_NAMES: Record<number, string> = {
   [TabType.IMAGE]: 'TAB_TYPE_IMAGE',
   [TabType.ARTIFACT]: 'TAB_TYPE_ARTIFACT',
   [TabType.ARTIFACTS]: 'TAB_TYPE_ARTIFACTS',
+  [TabType.BROWSER]: 'TAB_TYPE_BROWSER',
 }
 
 function projectedTabs(tabs: ReadonlyArray<{
@@ -114,7 +119,7 @@ function projectedTabs(tabs: ReadonlyArray<{
   position: string
 }>): ConformanceTab[] {
   return tabs.map(t => ({
-    tabType: TAB_TYPE_NAMES[t.tabType] ?? `TAB_TYPE_${t.tabType}`,
+    tabType: TAB_TYPE_NAMES[t.tabType],
     tabId: t.tabId,
     workspaceId: t.workspaceId,
     tileId: t.tileId,

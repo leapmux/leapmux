@@ -1081,6 +1081,60 @@ describe('MarkdownEditor surface', () => {
     await waitFor(() => expect(seen.at(-1)?.trim()).toBe('Keep COMMANDCODE_MODE_CONTEXT and _this_ emphasis in snake_case_name'))
   })
 
+  /**
+   * A URL and an email address are not markup for the agent either.
+   *
+   * The autolink rule escapes the colon of `http://` and the `@` of an address, so
+   * that the text cannot become a link on a second read. Typed text stays text in
+   * the document, so the agent received `http\://localhost:5173`, which is not the
+   * URL that the reader typed. `insert` puts the text in as a keystroke does.
+   */
+  it('reports a typed URL and email address without the autolink rule escapes', async () => {
+    const seen: string[] = []
+    let insert: ((text: string) => void) | undefined
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="goal"
+          onSend={() => {}}
+          onMarkdownChange={md => seen.push(md)}
+          imperative={{
+            insertRef: fn => insert = fn,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(insert).toBeTypeOf('function'))
+    insert?.('Open http://localhost:5173 and https://github.com/a/b, then mail ops@example.com')
+    await waitFor(() => expect(seen.at(-1)?.trim()).toBe('Open http://localhost:5173 and https://github.com/a/b, then mail ops@example.com'))
+  })
+
+  it('sends a typed URL without the autolink rule escape', async () => {
+    const onSend = vi.fn()
+    let send: (() => void | Promise<void>) | undefined
+    let insert: ((text: string) => void) | undefined
+    const { getByTestId } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={{ key: DRAFT_KEY }}
+          onSend={onSend}
+          imperative={{
+            sendRef: fn => send = fn,
+            insertRef: fn => insert = fn,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(send).toBeTypeOf('function'))
+    await waitFor(() => expect(insert).toBeTypeOf('function'))
+    insert?.('Open http://localhost:5173 in the browser.')
+    const document = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
+    await waitFor(() => expect(document).toHaveTextContent('http://localhost:5173'))
+    await send?.()
+    expect(onSend).toHaveBeenCalledWith('Open http://localhost:5173 in the browser.')
+  })
+
   it('sends an identifier without the serializer escape', async () => {
     const onSend = vi.fn()
     let send: (() => void | Promise<void>) | undefined

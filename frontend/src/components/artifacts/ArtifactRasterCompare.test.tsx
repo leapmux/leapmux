@@ -1,0 +1,775 @@
+import type { ArtifactBody } from './artifactData'
+import { create } from '@bufbuild/protobuf'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { workerArtifact } from '~/api/workerRpc'
+import {
+  ArtifactKind,
+  ArtifactRepresentation,
+  ArtifactRevisionSchema,
+  ArtifactRevisionViewSchema,
+  GetArtifactResponseSchema,
+} from '~/generated/proto/leapmux/v1/artifact_pb'
+import { chars, pngBytes, u32be } from '~/test-support/imageBytes'
+import { ArtifactRasterCompare } from './ArtifactRasterCompare'
+
+function pngWithSize(width: number, height: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(45)
+  bytes.set([
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A,
+  ], 0)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(8, 13)
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12) // IHDR
+  view.setUint32(16, width)
+  view.setUint32(20, height)
+  // Minimal IDAT chunk at offset 33 (8 sig + 4 len + 4 tag + 13 data + 4 crc) so pngFrameCount sees a 1-frame static PNG.
+  view.setUint32(33, 0)
+  bytes.set([0x49, 0x44, 0x41, 0x54], 37)
+  return bytes
+}
+
+function animatedPng(frames: number): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from([
+    ...pngBytes(2, 1),
+    8,
+    6,
+    0,
+    0,
+    0, // Remaining IHDR fields.
+    0,
+    0,
+    0,
+    0, // CRC placeholder.
+    ...u32be(8),
+    ...chars('acTL'),
+    ...u32be(frames),
+    ...u32be(0),
+    0,
+    0,
+    0,
+    0,
+    ...Array.from({
+      length: Math.min(frames, 2),
+    }, () => [
+      ...u32be(26),
+      ...chars('fcTL'),
+      ...new Uint8Array(26),
+      ...u32be(0),
+    ]).flat(),
+    ...u32be(0),
+    ...chars('IEND'),
+    ...u32be(0),
+  ])
+}
+
+function makeView(revId: string, ordinal: bigint, kind: ArtifactKind, mediaType: string, size: number, artifactId = 'shot-1', title = 'Settings') {
+  return create(ArtifactRevisionViewSchema, {
+    source: {
+      reference: { case: 'library', value: true },
+    },
+    revision: create(ArtifactRevisionSchema, {
+      ref: { artifactId, revisionId: revId },
+      ordinal,
+      kind,
+      mediaType,
+      title,
+      sourceSize: BigInt(size),
+    }),
+  })
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('ArtifactRasterCompare', () => {
+  it('compares two IMAGE revisions across Swipe, Overlay, and Split modes and revokes blob URLs on unmount', async () => {
+    const v1Bytes = pngWithSize(1280, 800)
+    const v2Bytes = pngWithSize(1280, 840)
+    const v1View = makeView('rev-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length)
+    const v2View = makeView('rev-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length)
+
+    let urlSeq = 0
+    const createdUrls: string[] = []
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const next = `blob:compare-${++urlSeq}`
+      createdUrls.push(next)
+      return next
+    })
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const currentBody: ArtifactBody = {
+      revision: v2View.revision!,
+      origin: undefined,
+      bytes: v2Bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+
+    const { unmount } = render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={currentBody}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(1280×800 → 1280×840)')
+    expect(screen.getByTestId('artifact-compare-divider')).toHaveAttribute('aria-valuenow', '50')
+
+    fireEvent.keyDown(screen.getByTestId('artifact-compare-divider'), { key: 'ArrowRight' })
+    expect(screen.getByTestId('artifact-compare-divider')).toHaveAttribute('aria-valuenow', '55')
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Overlay' }))
+    expect(screen.getByTestId('artifact-compare-overlay')).toBeVisible()
+    fireEvent.input(screen.getByTestId('artifact-compare-opacity'), {
+      target: { value: '75' },
+    })
+    expect(screen.getByText('75%')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Split' }))
+    expect(screen.getByTestId('artifact-compare-split')).toBeVisible()
+
+    expect(createObjectURL).toHaveBeenCalledTimes(2)
+    unmount()
+    for (const url of createdUrls)
+      expect(revokeObjectURL).toHaveBeenCalledWith(url)
+  })
+
+  it('renders SVG comparisons via blob URLs without inline svg DOM elements', async () => {
+    const svgV1 = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"></svg>')
+    const svgV2 = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"></svg>')
+    const v1View = makeView('rev-1', 1n, ArtifactKind.SVG, 'image/svg+xml', svgV1.length)
+    const v2View = makeView('rev-2', 2n, ArtifactKind.SVG, 'image/svg+xml', svgV2.length)
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:svg-compare')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: svgV1,
+      totalSize: BigInt(svgV1.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const currentBody: ArtifactBody = {
+      revision: v2View.revision!,
+      origin: undefined,
+      bytes: svgV2,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+
+    const { container } = render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={currentBody}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    await waitFor(() => expect(screen.getByTestId('artifact-compare-swipe')).toBeVisible())
+    const images = container.querySelectorAll('img[src="blob:svg-compare"]')
+    expect(images.length).toBe(2)
+  })
+
+  it('shows a status message without rendering a compare viewport when loading the base revision fails', async () => {
+    const v1View = makeView('rev-err-1', 1n, ArtifactKind.IMAGE, 'image/png', 24, 'shot-err')
+    const v2Bytes = pngWithSize(1280, 840)
+    const v2View = makeView('rev-err-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-err')
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current-only')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('storage offline'))
+
+    const currentBody: ArtifactBody = {
+      revision: v2View.revision!,
+      origin: undefined,
+      bytes: v2Bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={currentBody}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    expect(await screen.findByText('Could not load the base revision for comparison.')).toBeVisible()
+    expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
+    expect(screen.queryByTestId('artifact-compare-overlay')).toBeNull()
+    expect(screen.queryByTestId('artifact-compare-split')).toBeNull()
+  })
+
+  it('switches the base revision via the DropdownMenu without rendering a native select', async () => {
+    const v1Bytes = pngWithSize(800, 600)
+    const v2Bytes = pngWithSize(1024, 768)
+    const v3Bytes = pngWithSize(1280, 840)
+    const v1View = makeView('rev-menu-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-menu', 'Initial')
+    const v2View = makeView('rev-menu-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-menu', 'Middle')
+    const v3View = makeView('rev-menu-3', 3n, ArtifactKind.IMAGE, 'image/png', v3Bytes.length, 'shot-menu', 'Latest')
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:menu-compare')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
+      const revId = req.address?.ref?.revisionId
+      if (revId === 'rev-menu-1') {
+        return create(GetArtifactResponseSchema, {
+          view: v1View,
+          chunk: v1Bytes,
+          totalSize: BigInt(v1Bytes.length),
+          representation: ArtifactRepresentation.SOURCE,
+        })
+      }
+      return create(GetArtifactResponseSchema, {
+        view: v2View,
+        chunk: v2Bytes,
+        totalSize: BigInt(v2Bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    })
+
+    const currentBody: ArtifactBody = {
+      revision: v3View.revision!,
+      origin: undefined,
+      bytes: v3Bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+
+    const { container } = render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={currentBody}
+        versions={[v3View, v2View, v1View]}
+        visible
+      />
+    ))
+
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(container.querySelector('select')).toBeNull()
+    expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(1024×768 → 1280×840)')
+
+    const trigger = screen.getByTestId('artifact-compare-base-select')
+    expect(trigger.tagName).toBe('BUTTON')
+    expect(trigger).toHaveAttribute('aria-label', 'Base revision')
+    expect(trigger).toHaveTextContent('v2 · Middle')
+
+    fireEvent.click(trigger)
+    const v2Item = screen.getByRole('menuitemradio', { name: 'v2 · Middle' })
+    const v1Item = screen.getByRole('menuitemradio', { name: 'v1 · Initial' })
+    expect(v2Item).toHaveAttribute('aria-checked', 'true')
+    expect(v1Item).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(v1Item)
+    await waitFor(() => expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(800×600 → 1280×840)'))
+    expect(trigger).toHaveTextContent('v1 · Initial')
+    expect(getArtifact).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a status message when a raster revision is corrupt or over the dimension limit', async () => {
+    const corruptBytes = new TextEncoder().encode('not-a-valid-png')
+    const validBytes = pngWithSize(1280, 840)
+    const v1View = makeView('rev-bad-1', 1n, ArtifactKind.IMAGE, 'image/png', corruptBytes.length, 'shot-corrupt')
+    const v2View = makeView('rev-bad-2', 2n, ArtifactKind.IMAGE, 'image/png', validBytes.length, 'shot-corrupt')
+
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:valid-only')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: corruptBytes,
+      totalSize: BigInt(corruptBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const currentBody: ArtifactBody = {
+      revision: v2View.revision!,
+      origin: undefined,
+      bytes: validBytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+
+    const first = render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={currentBody}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    expect(await screen.findByText('This revision cannot be displayed for comparison.')).toHaveAttribute('role', 'status')
+    expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
+    expect(createUrl).toHaveBeenCalledTimes(1)
+    first.unmount()
+
+    // Over-limit current revision (> 8192 px) also displays the fallback status without creating a URL for it.
+    createUrl.mockClear()
+    const oversizedBytes = pngWithSize(8193, 1)
+    const v1OkView = makeView('rev-over-1', 1n, ArtifactKind.IMAGE, 'image/png', validBytes.length, 'shot-over')
+    const v2OverView = makeView('rev-over-2', 2n, ArtifactKind.IMAGE, 'image/png', oversizedBytes.length, 'shot-over')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1OkView,
+      chunk: validBytes,
+      totalSize: BigInt(validBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2OverView.revision!,
+          origin: undefined,
+          bytes: oversizedBytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2OverView, v1OkView]}
+        visible
+      />
+    ))
+
+    expect(await screen.findByText('This revision cannot be displayed for comparison.')).toHaveAttribute('role', 'status')
+    expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
+    expect(createUrl).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws a static poster instead of raw bytes when an animated raster exceeds the playback limit', async () => {
+    const overLimitApng = animatedPng(100_000)
+    const staticBytes = pngWithSize(2, 1)
+    const v1View = makeView('rev-anim-1', 1n, ArtifactKind.IMAGE, 'image/png', overLimitApng.length, 'shot-anim')
+    const v2View = makeView('rev-anim-2', 2n, ArtifactKind.IMAGE, 'image/png', staticBytes.length, 'shot-anim')
+
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:poster-compare')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const bitmap = {
+      width: 2,
+      height: 1,
+      close: vi.fn(),
+    }
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
+      Uint8Array.of(9),
+    ], { type: 'image/png' })))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: overLimitApng,
+      totalSize: BigInt(overLimitApng.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: staticBytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(screen.getByRole('status')).toHaveTextContent('Animation exceeds the playback limit.')
+    // Raw animated bytes must never be turned into an object URL; only the static v2 and 1-byte poster may be.
+    const sizes = createUrl.mock.calls.map(([blob]) => blob instanceof Blob
+      ? blob.size
+      : undefined)
+    expect(sizes).not.toContain(overLimitApng.length)
+    expect(sizes).toContain(1)
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('shows the playback-limit message without rendering raw animated bytes when poster decoding is unavailable', async () => {
+    const overLimitApng = animatedPng(100_000)
+    const staticBytes = pngWithSize(2, 1)
+    const v1View = makeView('rev-anim-fail-1', 1n, ArtifactKind.IMAGE, 'image/png', overLimitApng.length, 'shot-anim-fail')
+    const v2View = makeView('rev-anim-fail-2', 2n, ArtifactKind.IMAGE, 'image/png', staticBytes.length, 'shot-anim-fail')
+
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:static-only')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.stubGlobal('createImageBitmap', undefined)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: overLimitApng,
+      totalSize: BigInt(overLimitApng.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: staticBytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    expect(await screen.findByText('Animation exceeds the playback limit.')).toHaveAttribute('role', 'status')
+    expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
+    const sizes = createUrl.mock.calls.map(([blob]) => blob instanceof Blob
+      ? blob.size
+      : undefined)
+    expect(sizes).not.toContain(overLimitApng.length)
+  })
+
+  it('ignores pointermove drags that did not start on the swipe divider and caches frame rect during drags', async () => {
+    const v1Bytes = pngWithSize(800, 600)
+    const v2Bytes = pngWithSize(800, 600)
+    const v1View = makeView('rev-drag-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-drag')
+    const v2View = makeView('rev-drag-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-drag')
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:drag-compare')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: v2Bytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    const frame = await screen.findByTestId('artifact-compare-swipe')
+    const divider = screen.getByTestId('artifact-compare-divider')
+    const rectSpy = vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 200,
+      bottom: 100,
+      width: 200,
+      height: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // Passing over the divider while dragging from outside (buttons === 1, no pointerdown on divider)
+    // must neither move the split nor swallow propagation.
+    const parentMove = vi.fn()
+    frame.addEventListener('pointermove', parentMove)
+    fireEvent(divider, new MouseEvent('pointermove', { bubbles: true, buttons: 1, clientX: 20 }))
+    expect(divider).toHaveAttribute('aria-valuenow', '50')
+    expect(parentMove).toHaveBeenCalledOnce()
+
+    // Starting a drag on the divider caches frame rect on pointerdown and updates split on pointermove.
+    rectSpy.mockClear()
+    fireEvent(divider, new MouseEvent('pointerdown', { bubbles: true, buttons: 1, clientX: 50 }))
+    fireEvent(divider, new MouseEvent('pointermove', { bubbles: true, buttons: 1, clientX: 150 }))
+    fireEvent(divider, new MouseEvent('pointermove', { bubbles: true, buttons: 1, clientX: 180 }))
+    expect(divider).toHaveAttribute('aria-valuenow', '90')
+    expect(rectSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores stale SVG load events and avoids overwriting inspected raster dimensions on load', async () => {
+    const v1Bytes = pngWithSize(800, 600)
+    const v2Bytes = pngWithSize(1024, 768)
+    const v1View = makeView('rev-dim-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-dim')
+    const v2View = makeView('rev-dim-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-dim')
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:raster-dim')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const { container, unmount } = render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: v2Bytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    await screen.findByTestId('artifact-compare-swipe')
+    const rasterImg = container.querySelector('img')!
+    Object.defineProperty(rasterImg, 'naturalWidth', { value: 999, configurable: true })
+    Object.defineProperty(rasterImg, 'naturalHeight', { value: 999, configurable: true })
+    fireEvent.load(rasterImg)
+    expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(800×600 → 1024×768)')
+    unmount()
+
+    // SVG load whose src no longer matches the current blob URL must be ignored.
+    const svgV1 = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    const svgV2 = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    const svg1View = makeView('rev-svg-1', 1n, ArtifactKind.SVG, 'image/svg+xml', svgV1.length, 'shot-svg-stale')
+    const svg2View = makeView('rev-svg-2', 2n, ArtifactKind.SVG, 'image/svg+xml', svgV2.length, 'shot-svg-stale')
+    let seq = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:svg-stale-${++seq}`)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: svg1View,
+      chunk: svgV1,
+      totalSize: BigInt(svgV1.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const svgRender = render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: svg2View.revision!,
+          origin: undefined,
+          bytes: svgV2,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[svg2View, svg1View]}
+        visible
+      />
+    ))
+    await screen.findByTestId('artifact-compare-swipe')
+    const svgImgs = svgRender.container.querySelectorAll('img')
+    Object.defineProperty(svgImgs[0]!, 'naturalWidth', { value: 120, configurable: true })
+    Object.defineProperty(svgImgs[0]!, 'naturalHeight', { value: 60, configurable: true })
+    fireEvent.load(svgImgs[0]!)
+    Object.defineProperty(svgImgs[1]!, 'naturalWidth', { value: 100, configurable: true })
+    Object.defineProperty(svgImgs[1]!, 'naturalHeight', { value: 50, configurable: true })
+    fireEvent.load(svgImgs[1]!)
+    expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(100×50 → 120×60)')
+
+    // Simulate a stale load event carrying an old src URL.
+    const staleImg = svgImgs[1]!
+    staleImg.setAttribute('src', 'blob:old-rev')
+    Object.defineProperty(staleImg, 'naturalWidth', { value: 333, configurable: true })
+    Object.defineProperty(staleImg, 'naturalHeight', { value: 222, configurable: true })
+    fireEvent.load(staleImg)
+    expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(100×50 → 120×60)')
+  })
+
+  it('defers currentVisual object URL allocation while hidden', () => {
+    const v1Bytes = pngWithSize(800, 600)
+    const v2Bytes = pngWithSize(800, 600)
+    const v1View = makeView('rev-hid-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-hid')
+    const v2View = makeView('rev-hid-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-hid')
+
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hidden-check')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: v2Bytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible={false}
+      />
+    ))
+
+    expect(createUrl).not.toHaveBeenCalled()
+  })
+
+  it('requests the base revision with preview representation', async () => {
+    const v1Bytes = pngWithSize(640, 480)
+    const v2Bytes = pngWithSize(640, 480)
+    const v1View = makeView('rev-prev-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-prev')
+    const v2View = makeView('rev-prev-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-prev')
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview-rep')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: v2Bytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(getArtifact).toHaveBeenCalledWith(
+      'w-1',
+      expect.objectContaining({
+        representation: ArtifactRepresentation.PREVIEW,
+      }),
+      expect.anything(),
+    )
+  })
+
+  it('draws a static poster without a playback-limit banner when prefers-reduced-motion is active', async () => {
+    const playableApng = animatedPng(2)
+    const staticBytes = pngWithSize(2, 1)
+    const v1View = makeView('rev-rm-1', 1n, ArtifactKind.IMAGE, 'image/png', playableApng.length, 'shot-rm')
+    const v2View = makeView('rev-rm-2', 2n, ArtifactKind.IMAGE, 'image/png', staticBytes.length, 'shot-rm')
+
+    const mediaQuery = new class extends EventTarget {
+      matches = true
+    }()
+    vi.stubGlobal('matchMedia', () => mediaQuery)
+
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:reduced-poster')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const bitmap = {
+      width: 2,
+      height: 1,
+      close: vi.fn(),
+    }
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(new Blob([
+      Uint8Array.of(9),
+    ], { type: 'image/png' })))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: playableApng,
+      totalSize: BigInt(playableApng.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactRasterCompare
+        workerId="w-1"
+        body={{
+          revision: v2View.revision!,
+          origin: undefined,
+          bytes: staticBytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={[v2View, v1View]}
+        visible
+      />
+    ))
+
+    await screen.findByTestId('artifact-compare-swipe')
+    expect(screen.queryByText('Animation exceeds the playback limit.')).toBeNull()
+    const sizes = createUrl.mock.calls.map(([blob]) => blob instanceof Blob
+      ? blob.size
+      : undefined)
+    expect(sizes).not.toContain(playableApng.length)
+    expect(sizes).toContain(1)
+    expect(bitmap.close).toHaveBeenCalledOnce()
+  })
+
+  it('revokes object URLs when the document becomes hidden and restores them when visible again', async () => {
+    const v1Bytes = pngWithSize(640, 480)
+    const v2Bytes = pngWithSize(640, 480)
+    const v1View = makeView('rev-docvis-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-docvis')
+    const v2View = makeView('rev-docvis-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-docvis')
+
+    let seq = 0
+    const createdUrls: string[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const next = `blob:docvis-${++seq}`
+      createdUrls.push(next)
+      return next
+    })
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: v1View,
+      chunk: v1Bytes,
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const setVisibility = (value: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', { value, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+
+    try {
+      setVisibility('visible')
+      render(() => (
+        <ArtifactRasterCompare
+          workerId="w-1"
+          body={{
+            revision: v2View.revision!,
+            origin: undefined,
+            bytes: v2Bytes,
+            representation: ArtifactRepresentation.SOURCE,
+          }}
+          versions={[v2View, v1View]}
+          visible
+        />
+      ))
+
+      await screen.findByTestId('artifact-compare-swipe')
+      expect(createdUrls).toHaveLength(2)
+
+      setVisibility('hidden')
+      await waitFor(() => {
+        for (const url of createdUrls)
+          expect(revokeUrl).toHaveBeenCalledWith(url)
+      })
+      expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
+
+      setVisibility('visible')
+      await screen.findByTestId('artifact-compare-swipe')
+      expect(createdUrls.length).toBeGreaterThan(2)
+    }
+    finally {
+      setVisibility('visible')
+    }
+  })
+})

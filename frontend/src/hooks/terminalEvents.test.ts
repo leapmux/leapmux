@@ -24,6 +24,7 @@ const QUAKE_ID = 'quake-1'
 function deps(over: {
   isDetachedOnScreen?: (id: string) => boolean
   detachedOwnerOf?: (id: string) => string | undefined
+  revealTabById?: (id: string) => void
 } = {}) {
   const metadata = createTabMetadataStore()
   const selection = {
@@ -39,6 +40,9 @@ function deps(over: {
     },
     ...(over.isDetachedOnScreen !== undefined
       ? { isDetachedOnScreen: over.isDetachedOnScreen }
+      : {}),
+    ...(over.revealTabById !== undefined
+      ? { revealTabById: over.revealTabById }
       : {}),
     ...(over.detachedOwnerOf !== undefined
       ? { detachedOwnerOf: over.detachedOwnerOf }
@@ -77,6 +81,61 @@ describe('handleTerminalNotification for a quake terminal', () => {
 
     expect(notifyOs).toHaveBeenCalledWith({ title: 'build', body: 'done', tag: QUAKE_ID })
     expect(d.metadata.get(QUAKE_ID)?.attentionEvent?.kind).toBe('activity')
+  })
+
+  // A click on the desktop notification goes where the badge went: the tab
+  // in the directory, from which the user reaches the panel.
+  it('reveals the tab that holds its badge on a click on its desktop notification', () => {
+    const revealTabById = vi.fn()
+    const d = deps({
+      isDetachedOnScreen: () => false,
+      detachedOwnerOf: id => (id === QUAKE_ID
+        ? 'agent-1'
+        : undefined),
+      revealTabById,
+    })
+
+    handleTerminalNotification(QUAKE_ID, NOTIFICATION, d)
+
+    const [shown] = notifyOs.mock.calls.at(-1)!
+    expect(revealTabById).not.toHaveBeenCalled()
+    shown.open()
+    expect(revealTabById).toHaveBeenCalledExactlyOnceWith('agent-1')
+  })
+
+  // The tab that held the badge can close while the notification waits, and
+  // another tab of the directory then stands for the quake terminal. A click
+  // resolves the tab when it happens, so it reaches the tab that exists.
+  it('reveals the tab that stands for it at the click, not the one at the notification', () => {
+    const revealTabById = vi.fn()
+    let owner: string | undefined = 'agent-1'
+    const d = deps({
+      isDetachedOnScreen: () => false,
+      detachedOwnerOf: id => (id === QUAKE_ID
+        ? owner
+        : undefined),
+      revealTabById,
+    })
+
+    handleTerminalNotification(QUAKE_ID, NOTIFICATION, d)
+    owner = 'agent-2'
+
+    notifyOs.mock.calls.at(-1)![0].open()
+    expect(revealTabById).toHaveBeenCalledExactlyOnceWith('agent-2')
+  })
+
+  it('reveals a placed terminal\'s own tab on a click on its desktop notification', () => {
+    const revealTabById = vi.fn()
+    const d = deps({
+      isDetachedOnScreen: () => false,
+      detachedOwnerOf: () => undefined,
+      revealTabById,
+    })
+
+    handleTerminalNotification('t-placed', NOTIFICATION, d)
+
+    notifyOs.mock.calls.at(-1)![0].open()
+    expect(revealTabById).toHaveBeenCalledExactlyOnceWith('t-placed')
   })
 
   // The badge goes on the row a surface RENDERS. No surface renders a quake

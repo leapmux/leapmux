@@ -148,8 +148,8 @@ func TestCreationCancellation_UsesConfiguredPayloadEvents(t *testing.T) {
 			t.Cleanup(bus.Stop)
 			configuredEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
 			otherEvents := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
-			bus.subscribers["user-1"] = map[string]*privateEventSubscriber{"test": {events: configuredEvents}}
-			svc.PrivateEvents.subscribers["user-1"] = map[string]*privateEventSubscriber{"test": {events: otherEvents}}
+			bus.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, configuredEvents)}
+			svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"test": testPrivateEventSubscriber(t, otherEvents)}
 			if configured {
 				svc.TabPayloads.events = bus
 			} else {
@@ -177,7 +177,7 @@ func TestCreationCancellation_RejectsWrongTypeBeforeResultReplay(t *testing.T) {
 	require.NoError(t, err)
 	w := newTestWriter()
 	caller := channel.NewCaller(userid.MustNew(row.UserID), mustScopes("worker:read file:read git:write"))
-	require.True(t, svc.cancelPendingCreation(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, w))
+	svc.handleCloseTab(t.Context(), caller, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabId: row.TabID, TabType: leapmuxv1.TabType_TAB_TYPE_FILE}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, w)
 	assert.Empty(t, w.responsesSnapshot())
 	require.Len(t, w.rejections(), 1)
 	assert.Equal(t, codeInvalidArgument, w.rejections()[0].code)

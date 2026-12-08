@@ -16,6 +16,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { isLoopbackAddress, isValidPort, normalizeBindAddr } from '~/lib/ipAddress'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './AddTunnelDialog.css'
+import { TUNNEL_KEY_MISMATCH_ADVICE, TUNNEL_KEY_MISMATCH_LEAD } from './tunnelKeyMismatch'
 import { trustWorkerOnFirstContact, verifyWorkerKey, WorkerKeyPinMissingError, WorkerKeyPinPresentError } from './verifyWorkerKey'
 
 export interface AddTunnelTarget {
@@ -124,6 +125,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     const v = normalizeBindAddr(bindAddr())
     if (!v)
       return 'Required'
+    if (v === 'localhost')
+      return null
     if (!isLoopbackAddress(v))
       return 'Must be a loopback address (127.0.0.1 or ::1) — the tunnel listener is unauthenticated'
     return null
@@ -204,6 +207,10 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
       : undefined)
     if (!identityIsLive())
       return
+    if (result.kind === 'bindFailure') {
+      setSubmissionError(result.bindFailure.message)
+      return
+    }
     if (result.kind === 'workerKeyMismatch') {
       setTrust({ kind: 'needsReview', expectedPublicKeyHex: result.keyMismatch.expectedPublicKeyHex })
       return
@@ -309,8 +316,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
           <Show when={trust().kind === 'needsReview' && submissionError() === null}>
             <Alert variant="danger" class={styles.trustNotice} data-testid="tunnel-key-mismatch">
               <div class={styles.trustNoticeContent}>
-                <strong>The Hub reported a different Worker key.</strong>
-                <div>Compare the announced key with the Worker console before creating this tunnel.</div>
+                <strong>{TUNNEL_KEY_MISMATCH_LEAD}</strong>
+                <div>{TUNNEL_KEY_MISMATCH_ADVICE}</div>
               </div>
             </Alert>
           </Show>

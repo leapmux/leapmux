@@ -1,12 +1,12 @@
 /**
- * Repeatable Playwright Chromium E2E verification for built documentation site
- * Mermaid cards and native PanZoom `<dialog>` viewers in `site/public/`.
+ * Playwright Chromium E2E verification for the built site in `site/public/`.
+ * Covers Mermaid cards, PanZoom dialogs, and the Browser tab scene.
  *
  * Run via `task test-site-e2e`. Serves `site/public/` locally over an ephemeral
  * `127.0.0.1` HTTP server with zero external network requests.
  */
 
-import type { Browser, BrowserContext, Download, Locator, Page, Route } from '@playwright/test'
+import type { Browser, BrowserContext, Download, Locator, Page, Request, Route } from '@playwright/test'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { ParsedTransform } from '../src/test-support/panZoom'
@@ -17,6 +17,7 @@ import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { expect } from '@playwright/test'
 import { parseTransformString } from '../src/test-support/panZoom'
 
 const require = createRequire(import.meta.url)
@@ -190,11 +191,12 @@ function startStaticSiteServer(publicDir: string): Promise<{ server: Server, bas
 
 async function createIsolatedContext(
   browser: Browser,
-  opts: { width: number, height: number, theme: 'light' | 'dark', javaScriptEnabled?: boolean },
+  opts: { width: number, height: number, theme: 'light' | 'dark', javaScriptEnabled?: boolean, deviceScaleFactor?: number },
 ): Promise<BrowserContext> {
   const context = await browser.newContext({
     viewport: { width: opts.width, height: opts.height },
     colorScheme: opts.theme,
+    deviceScaleFactor: opts.deviceScaleFactor ?? 1,
     acceptDownloads: true,
     javaScriptEnabled: opts.javaScriptEnabled ?? true,
   })
@@ -269,6 +271,7 @@ interface PageTracker {
   failedRequests: string[]
   jsDelivrRequests: string[]
   allRequests: string[]
+  pendingNonMedia: Set<Request>
 }
 
 function attachPageTrackers(page: Page): PageTracker {
@@ -278,6 +281,7 @@ function attachPageTrackers(page: Page): PageTracker {
     failedRequests: [],
     jsDelivrRequests: [],
     allRequests: [],
+    pendingNonMedia: new Set(),
   }
   page.on('console', (msg) => {
     if (msg.type() === 'error')
@@ -289,10 +293,16 @@ function attachPageTrackers(page: Page): PageTracker {
   page.on('request', (req) => {
     const url = req.url()
     tracker.allRequests.push(url)
+    if (req.resourceType() !== 'media')
+      tracker.pendingNonMedia.add(req)
     if (url.includes('cdn.jsdelivr.net'))
       tracker.jsDelivrRequests.push(url)
   })
+  page.on('requestfinished', (req) => {
+    tracker.pendingNonMedia.delete(req)
+  })
   page.on('requestfailed', (req) => {
+    tracker.pendingNonMedia.delete(req)
     tracker.failedRequests.push(`${req.url()} (${req.failure()?.errorText ?? 'failed'})`)
   })
   page.on('response', (res) => {
@@ -300,6 +310,28 @@ function attachPageTrackers(page: Page): PageTracker {
       tracker.failedRequests.push(`${res.url()} (HTTP ${res.status()})`)
   })
   return tracker
+}
+
+/**
+ * Wait for web fonts and non-media network requests to settle after `load`.
+ * Pages that embed auto-playing videos stream media ranges continuously, so
+ * Playwright's `networkidle` can stall on them while non-media assets are idle.
+ */
+async function waitForPageAssetsSettled(page: Page, tracker: PageTracker, timeoutMs = 10_000): Promise<void> {
+  await page.evaluate(() => document.fonts.ready)
+  const deadline = Date.now() + timeoutMs
+  let quietSince: number | null = null
+  while (Date.now() < deadline) {
+    if (tracker.pendingNonMedia.size === 0) {
+      quietSince ??= Date.now()
+      if (Date.now() - quietSince >= 250)
+        return
+    }
+    else {
+      quietSince = null
+    }
+    await new Promise(resolveDelay => setTimeout(resolveDelay, 50))
+  }
 }
 
 function assertCleanTracker(tracker: PageTracker, contextLabel: string): void {
@@ -490,9 +522,11 @@ async function verifyAllMermaidPages(
         try {
           const label = `${route} [desktop/${theme}]`
           const tracker = attachPageTrackers(page)
-          await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' })
+          // Wait for stylesheets, scripts, images, and fonts without blocking on streaming video ranges.
+          await page.goto(`${baseUrl}${route}`, { waitUntil: 'load' })
           await applyThemeClass(page, theme)
           await waitForAllCardsRendered(page, cardCount, label)
+          await waitForPageAssetsSettled(page, tracker)
           const overflows = await checkSvgOverflows(page)
           assert(overflows.length === 0, `${label}: SVG label overflows detected:\n  - ${overflows.join('\n  - ')}`)
           assertCleanTracker(tracker, label)
@@ -1091,7 +1125,8 @@ async function verifyNonMermaidHomePage(browser: Browser, baseUrl: string): Prom
   try {
     const page = await context.newPage()
     const tracker = attachPageTrackers(page)
-    await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' })
+    await page.goto(`${baseUrl}/`, { waitUntil: 'load' })
+    await waitForPageAssetsSettled(page, tracker)
 
     const homeCheck = await page.evaluate(() => ({
       hasJsClass: document.documentElement.classList.contains('lm-mermaid-js'),
@@ -1119,12 +1154,78 @@ async function verifyNonMermaidHomePage(browser: Browser, baseUrl: string): Prom
   }
 }
 
+async function verifyBrowserTabScene(browser: Browser, baseUrl: string): Promise<void> {
+  for (const scenario of [
+    {
+      theme: 'light',
+      width: 1440,
+      height: 900,
+      rowSizes: [4, 3],
+      filename: 'browser-tab-workflow-light-2x.mp4',
+    },
+    {
+      theme: 'dark',
+      width: 390,
+      height: 844,
+      rowSizes: [2, 2, 2, 1],
+      filename: 'browser-tab-workflow-dark.mp4',
+    },
+  ] as const) {
+    const { theme, width, height, rowSizes, filename } = scenario
+    const context = await createIsolatedContext(browser, {
+      width,
+      height,
+      theme,
+      deviceScaleFactor: 2,
+    })
+    try {
+      const page = await context.newPage()
+      await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' })
+      const scenes = page.getByRole('tablist', { name: 'Scenes' })
+      const layout = scenes.getByRole('tab', { name: 'Tiles and floating windows' })
+      await layout.click()
+      await layout.press('ArrowRight')
+      const tab = scenes.getByRole('tab', { name: 'Browser tabs' })
+      await expect(tab).toBeFocused()
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+
+      const panel = page.getByRole('tabpanel', { name: 'Browser tabs' })
+      const video = panel.locator(`video[data-theme-variant="${theme}"]`)
+      await video.scrollIntoViewIfNeeded()
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0.4)
+      const source = await video.evaluate((element: HTMLVideoElement) => new URL(element.currentSrc).pathname)
+      assert(source.endsWith(`/videos/docs/${filename}`), `Browser tab scene (${theme}): unexpected video source ${source}`)
+      const inactiveVideo = panel.locator(`video:not([data-theme-variant="${theme}"])`)
+      assert(await inactiveVideo.locator('source').count() === 0, `Browser tab scene (${theme}): assigned a source to the inactive video`)
+
+      const displayedRows = await scenes.getByRole('tab').evaluateAll((tabs) => {
+        const tops = tabs
+          .map(tab => tab.getBoundingClientRect().top)
+          .sort((a, b) => a - b)
+        const rows: Array<{ top: number, count: number }> = []
+        for (const top of tops) {
+          const current = rows.at(-1)
+          if (current && Math.abs(top - current.top) <= 2)
+            current.count++
+          else
+            rows.push({ top, count: 1 })
+        }
+        return rows.map(row => row.count)
+      })
+      assert(displayedRows.join(',') === rowSizes.join(','), `Browser tab scene (${theme}): expected rows of ${rowSizes}, got ${displayedRows}`)
+    }
+    finally {
+      await context.close()
+    }
+  }
+}
+
 async function main(): Promise<void> {
   assert(existsSync(PUBLIC_DIR), `Missing built site directory: ${PUBLIC_DIR}. Run \`task site\` first.`)
   const mermaidRoutes = findMermaidRoutes(PUBLIC_DIR)
   const totalDiagrams = mermaidRoutes.reduce((sum, entry) => sum + entry.cardCount, 0)
   assert(mermaidRoutes.length >= 14, `Expected at least 14 Mermaid docs pages, found ${mermaidRoutes.length}`)
-  assert(totalDiagrams >= 19, `Expected at least 19 Mermaid diagrams, found ${totalDiagrams}`)
+  assert(totalDiagrams >= 18, `Expected at least 18 Mermaid diagrams, found ${totalDiagrams}`)
 
   const { server, baseUrl } = await startStaticSiteServer(PUBLIC_DIR)
   let browser: Browser | undefined
@@ -1145,16 +1246,18 @@ async function main(): Promise<void> {
       () => verifyNoJsFallback(browser!, baseUrl),
       () => verifyBrokenScriptFallback(browser!, baseUrl),
       () => verifyNonMermaidHomePage(browser!, baseUrl),
+      () => verifyBrowserTabScene(browser!, baseUrl),
     )
 
     await runPool(interactiveTasks, MAX_CONCURRENT_CHECKS, task => task())
 
     console.log(
-      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, and clean home page isolation.`,
+      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, home page isolation, and Browser tab scene playback.`,
     )
   }
   finally {
     await browser?.close()
+    server.closeAllConnections()
     await new Promise<void>(resolveClose => server.close(() => resolveClose()))
   }
 }

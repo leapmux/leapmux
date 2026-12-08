@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -248,7 +249,7 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			svc, dispatcher, _ := setupTestService(t)
 			ctx := creationOutcomeContext(t)
 			events := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
-			svc.PrivateEvents.subscribers["user-1"] = map[string]*privateEventSubscriber{"ordering": {events: events}}
+			svc.PrivateEvents.subscribers["user-1"] = map[string]privateEventSubscriber{"ordering": testPrivateEventSubscriber(t, events)}
 			persisted, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			finish := sync.OnceFunc(func() { close(release) })
 			defer func() { finish(); svc.creations.stop(); <-done }()
@@ -323,4 +324,71 @@ func TestCreationCancellation_RejectsImageWorktreeRemoval(t *testing.T) {
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
 	}, w)
 	require.Len(t, w.rejections(), 1, "pending IMAGE close with WORKTREE_ACTION_REMOVE must be rejected")
+}
+
+func TestHandleCloseTab_CallerDisconnectKeepsCreationLockUntilGoroutineExits(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupBrowserService(t)
+	const tabID = "b-cancel-lock-handoff"
+	seedPendingBrowserCreation(t, svc, tabID, "")
+	registerStoredBrowserTab(t, svc, tabID, "")
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	svc.CancelTabPublication = func(_ context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		close(entered)
+		<-release
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+
+	reqCtx, cancelReq := context.WithCancel(t.Context())
+	defer cancelReq()
+	w := newTestWriter()
+	returned := make(chan struct{})
+	go func() {
+		defer close(returned)
+		svc.handleCloseTab(reqCtx, browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
+	}()
+
+	testutil.Receive(t, entered, "cancellation goroutine enters confirmCancellation")
+	cancelReq()
+	testutil.Receive(t, returned, "handleCloseTab returns after caller disconnect")
+
+	// The background cancellation goroutine MUST still hold svc.creations.lock
+	// until confirmCancellation and setCreationCancel complete.
+	acquired := make(chan struct{})
+	go func() {
+		unlock := svc.creations.lock(creationKey{owner: "user-1", tabID: tabID})
+		close(acquired)
+		unlock()
+	}()
+	select {
+	case <-acquired:
+		close(release)
+		t.Fatal("handleCloseTab released svc.creations.lock early when caller disconnected")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	testutil.Receive(t, acquired, "creation lock releases once background admission finishes")
+}
+
+func TestCreationFlight_ResetsDomainOnPanic(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupBrowserService(t)
+	w := newTestWriter()
+	req := registerBrowserRequest("b-panic-domain", browserTabPayload("", "", ""))
+	svc.coordinateCreation(t.Context(), browserUserCaller(), req, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_BROWSER, w, func(_ *creationOperation, writer channel.ResponseWriter) {
+		_ = writer.SendErrorWithDetails(
+			int32(codes.FailedPrecondition),
+			"before panic",
+			leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER,
+			leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED,
+		)
+		panic("boom")
+	})
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.Internal, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, w.errors[0].domain,
+		"panic recovery must clear stale flight.domain")
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, w.errors[0].reason,
+		"panic recovery must clear stale flight.reason")
 }

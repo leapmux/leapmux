@@ -1,0 +1,158 @@
+import type { Accessor } from 'solid-js'
+import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { workerArtifact } from '~/api/workerRpc'
+import { onArtifactHistoryChange } from './artifactHistory'
+
+export interface UseArtifactRevisionsOptions {
+  workerId: Accessor<string>
+  address: Accessor<ArtifactAddress>
+  /** True while the owning view is visible and ready to fetch/subscribe to history. */
+  active: Accessor<boolean>
+}
+
+export interface ArtifactRevisionsState {
+  versions: Accessor<readonly ArtifactRevisionView[]>
+  earlier: Accessor<bigint>
+  loading: Accessor<boolean>
+  failed: Accessor<boolean>
+  loadMore: () => void
+  retry: () => void
+}
+
+/**
+ * Fetches and paginates revision history for an artifact family via
+ * `listArtifactRevisions`, subscribes to `onArtifactHistoryChange`, aborts
+ * in-flight requests when hidden or unmounted, and preserves cached revisions
+ * across tab visibility toggles while resetting when the artifact family or
+ * authorization source changes.
+ */
+export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): ArtifactRevisionsState {
+  const [versions, setVersions] = createSignal<ArtifactRevisionView[]>([])
+  const [earlier, setEarlier] = createSignal(0n)
+  const [failed, setFailed] = createSignal(false)
+  const [loading, setLoading] = createSignal(false)
+  let current: AbortController | undefined
+  let refreshPending = false
+
+  function load(before: bigint, append: boolean) {
+    if (current || !opts.active())
+      return
+    const controller = new AbortController()
+    current = controller
+    setLoading(true)
+    setFailed(false)
+    void workerArtifact.listArtifactRevisions(
+      opts.workerId(),
+      {
+        address: opts.address(),
+        beforeOrdinal: before,
+      },
+      { signal: controller.signal },
+    ).then(
+      (result) => {
+        if (controller.signal.aborted)
+          return
+        setVersions(prev => (append
+          ? [
+              ...prev,
+              ...result.revisions,
+            ]
+          : result.revisions))
+        setEarlier(result.nextBeforeOrdinal)
+      },
+      () => {
+        if (!controller.signal.aborted)
+          setFailed(true)
+      },
+    ).finally(() => {
+      if (current !== controller)
+        return
+      current = undefined
+      setLoading(false)
+      if (refreshPending) {
+        refreshPending = false
+        load(0n, false)
+      }
+    })
+  }
+
+  function refresh() {
+    if (current)
+      refreshPending = true
+    else
+      load(0n, false)
+  }
+
+  function loadMore() {
+    const cursor = earlier()
+    if (cursor > 0n)
+      load(cursor, true)
+  }
+
+  const sourceKey = createMemo(() => {
+    const source = opts.address().source?.reference
+    if (!source?.case)
+      return ''
+    return `${source.case}:${String(source.value)}`
+  })
+  const familyKey = createMemo(() => {
+    const id = opts.address().ref?.artifactId
+    return id
+      ? `${opts.workerId()}\0${id}\0${sourceKey()}`
+      : ''
+  })
+  const revisionId = createMemo(() => opts.address().ref?.revisionId ?? '')
+
+  // Reset cached history only when the artifact family or authorization source
+  // changes, never when a tab simply hides (so Compare mode survives tab switches).
+  createEffect(() => {
+    familyKey()
+    setVersions([])
+    setEarlier(0n)
+    setFailed(false)
+  })
+
+  createEffect(() => {
+    const active = opts.active()
+    const key = familyKey()
+    if (!active || !key)
+      return
+    const workerId = opts.workerId()
+    const id = untrack(() => opts.address().ref?.artifactId)
+    if (!id)
+      return
+    const unsubscribe = onArtifactHistoryChange(workerId, id, refresh)
+    untrack(() => load(0n, false))
+    onCleanup(() => {
+      unsubscribe()
+      current?.abort()
+      current = undefined
+      setLoading(false)
+      refreshPending = false
+    })
+  })
+
+  // Reload when revisionId changes after a failed load or to a revision not yet
+  // in the loaded list, while keeping healthy same-artifact switches cache-warm.
+  createEffect(() => {
+    const revId = revisionId()
+    const active = opts.active()
+    const key = familyKey()
+    if (!active || !key || !revId)
+      return
+    const loaded = untrack(versions)
+    const alreadyKnown = !untrack(failed) && loaded.some(item => item.revision?.ref?.revisionId === revId)
+    if (!alreadyKnown && !current)
+      untrack(() => load(0n, false))
+  })
+
+  return {
+    versions,
+    earlier,
+    loading,
+    failed,
+    loadMore,
+    retry: refresh,
+  }
+}

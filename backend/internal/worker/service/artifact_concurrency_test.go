@@ -56,11 +56,11 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	prepare := func(id string) (preparedArtifactPublication, *providerTurnAdmission) {
 		t.Helper()
 		request := &leapmuxv1.PublishArtifactRequest{RequestId: id, Base: testArtifactAddress(&initial), Title: id, Source: []byte(id)}
-		digest, err := artifactPublicationDigest(request, request.GetKind(), request.GetFileName(), "", "", request.GetSource())
+		in, err := svc.readInlinePublicationInput(publisher, request, "agent:"+publisher.SourceTabID)
 		require.NoError(t, err)
 		turn := svc.Output.captureArtifactTurn(publisher.SourceTabID)
 		require.NotNil(t, turn)
-		prepared, err := svc.prepareAgentArtifactPublication(t.Context(), publisher, request, "", "", "agent:"+publisher.SourceTabID, digest, turn)
+		prepared, err := svc.prepareAgentArtifactPublication(t.Context(), publisher, request, in, turn)
 		require.NoError(t, err)
 		return prepared, turn
 	}
@@ -95,7 +95,7 @@ func TestArtifactPublicationSerializesPreparedSuccessorsAndPublishesAfterCommit(
 	require.True(t, accepted.committed)
 	require.EqualValues(t, 2, accepted.receipt.GetRevision().GetOrdinal())
 	refused := testutil.Receive(t, loser, "the stale successor")
-	var requestError *artifactRequestError
+	var requestError *rpcStatusError
 	require.ErrorAs(t, refused.err, &requestError)
 	assert.Equal(t, codes.Aborted, requestError.code)
 	assert.False(t, refused.committed)

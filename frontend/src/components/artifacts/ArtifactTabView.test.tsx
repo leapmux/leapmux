@@ -203,6 +203,7 @@ describe('ArtifactTabView', () => {
     })
     const [origin, setOrigin] = createSignal<string | undefined>(undefined)
     vi.spyOn(platformBridge, 'desktopHub').mockReturnValue({ kind: 'solo' })
+    // eslint-disable-next-line solid/reactivity -- ArtifactTabView reads browserLinkOrigin inside its JSX
     vi.spyOn(systemInfo, 'browserLinkOrigin').mockImplementation(() => origin())
     vi.spyOn(workerArtifact, 'getArtifact').mockRejectedValue(new Error('Test Worker is unavailable'))
     render(() => (
@@ -932,5 +933,597 @@ describe('ArtifactTabView', () => {
     await screen.findByText('The saved revision is unavailable.')
     expect(screen.queryByRole('heading', { name: 'Spec v1' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Back to message' })).not.toBeInTheDocument()
+  })
+
+  it('resolves selectionDestination for non-chat artifacts without an origin agent unless archived', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'browser-notes', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Notes from browser')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Browser Notes',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+      },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const insert = vi.fn(() => true)
+    const selectionDestination = vi.fn(() => ({
+      title: 'Agent 1',
+      formatSourcePath: (path: string) => path,
+      insert,
+    }))
+    const [archived, setArchived] = createSignal(false)
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        workspaceArchived={archived()}
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        selectionDestination={selectionDestination as (agentId?: string) => ReturnType<typeof selectionDestination>}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Browser Notes' })
+    const contentHeading = await screen.findByText('Notes from browser')
+    const textNode = contentHeading.firstChild!
+    const range = document.createRange()
+    range.setStart(textNode, 0)
+    range.setEnd(textNode, textNode.textContent?.length ?? 0)
+    range.getClientRects = () => [
+      new DOMRect(20, 40, 120, 18),
+    ] as unknown as DOMRectList
+    range.getBoundingClientRect = () => new DOMRect(20, 40, 120, 18)
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      rangeCount: 1,
+      anchorNode: textNode,
+      anchorOffset: 0,
+      focusNode: textNode,
+      focusOffset: textNode.textContent?.length ?? 0,
+      toString: () => 'Notes from browser',
+      getRangeAt: () => range,
+      removeAllRanges: vi.fn(),
+    } as unknown as Selection)
+    fireEvent(document, new Event('selectionchange'))
+    fireEvent.mouseUp(contentHeading)
+
+    const quoteBtn = await screen.findByRole('button', { name: /Quote/i })
+    expect(selectionDestination).toHaveBeenCalledWith(undefined)
+    fireEvent.click(quoteBtn)
+    expect(insert).toHaveBeenCalledOnce()
+
+    selectionDestination.mockClear()
+    setArchived(true)
+    fireEvent(document, new Event('selectionchange'))
+    fireEvent.mouseUp(contentHeading)
+    await waitFor(() => expect(screen.getByRole('button', { name: /Quote/i })).toBeDisabled())
+    expect(selectionDestination).not.toHaveBeenCalled()
+  })
+
+  it('stamps browser provenance attributes and exposes Browser back-link unless archived', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'browser-shot', revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const bytes = new TextEncoder().encode('# Captured page')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'Settings Page',
+          kind: ArtifactKind.MARKDOWN,
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+          provenance: {
+            source: {
+              case: 'browser',
+              value: {
+                tabId: 'b-tab-1',
+                pageId: 'p1',
+                sanitizedUrl: 'http://localhost:5173/settings',
+                pageTitle: 'Settings',
+              },
+            },
+          },
+        },
+        source: address.source,
+      },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const onOpenProvenanceInBrowser = vi.fn()
+    const [archived, setArchived] = createSignal(false)
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        workspaceArchived={archived()}
+        address={address}
+        visible
+        onRevision={vi.fn()}
+        onOpenProvenanceInBrowser={onOpenProvenanceInBrowser}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Settings Page' })
+    const section = screen.getByRole('region', { name: 'Settings Page' })
+    expect(section).toHaveAttribute('data-artifact-origin-kind', 'browser')
+    expect(section).toHaveAttribute('data-artifact-origin-url', 'http://localhost:5173/settings')
+
+    const btn = screen.getByTestId('artifact-open-provenance-browser')
+    fireEvent.click(btn)
+    expect(onOpenProvenanceInBrowser).toHaveBeenCalledWith(expect.objectContaining({
+      tabId: 'b-tab-1',
+      sanitizedUrl: 'http://localhost:5173/settings',
+    }))
+
+    setArchived(true)
+    expect(screen.queryByTestId('artifact-open-provenance-browser')).toBeNull()
+  })
+
+  it('shows Preview and Compare for multi-revision IMAGE, preserves Source for SVG, and falls back to Preview on 1-revision', async () => {
+    const pngBytes = new Uint8Array(45)
+    pngBytes.set([
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+    ], 0)
+    const pngView = new DataView(pngBytes.buffer)
+    pngView.setUint32(8, 13)
+    pngBytes.set([0x49, 0x48, 0x44, 0x52], 12)
+    pngView.setUint32(16, 100)
+    pngView.setUint32(20, 80)
+    // Minimal IDAT chunk at offset 33 (8 sig + 4 len + 4 tag + 13 data + 4 crc) so pngFrameCount sees a 1-frame static PNG.
+    pngView.setUint32(33, 0)
+    pngBytes.set([0x49, 0x44, 0x41, 0x54], 37)
+
+    const rev2Addr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'img-1', revisionId: 'rev-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const rev1 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'img-1', revisionId: 'rev-1' },
+      title: 'Login',
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      ordinal: 1n,
+      sourceSize: BigInt(pngBytes.length),
+    })
+    const rev2 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'img-1', revisionId: 'rev-2' },
+      title: 'Login',
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      ordinal: 2n,
+      sourceSize: BigInt(pngBytes.length),
+    })
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:img-compare')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: rev2, source: rev2Addr.source },
+        { revision: rev1, source: rev2Addr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_w, req) => create(GetArtifactResponseSchema, {
+      view: {
+        revision: req.address?.ref?.revisionId === 'rev-1'
+          ? rev1
+          : rev2,
+        source: rev2Addr.source,
+      },
+      chunk: pngBytes,
+      totalSize: BigInt(pngBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const [visible, setVisible] = createSignal(true)
+    const { unmount } = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={rev2Addr}
+        visible={visible()}
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('radio', { name: 'Compare' })
+    expect(screen.queryByRole('radio', { name: 'Source' })).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'Compare' }))
+    expect(await screen.findByTestId('artifact-raster-compare')).toBeVisible()
+    // Switching tabs (visible false -> true) must preserve Compare mode.
+    setVisible(false)
+    expect(screen.getByRole('radio', { name: 'Compare' })).toHaveAttribute('aria-checked', 'true')
+    setVisible(true)
+    expect(await screen.findByTestId('artifact-raster-compare')).toBeVisible()
+    unmount()
+
+    // SVG with 2 revisions shows Preview, Compare, and Source.
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    const svgAddr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'svg-1', revisionId: 's-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const svgRev1 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'svg-1', revisionId: 's-1' },
+      title: 'Diagram',
+      kind: ArtifactKind.SVG,
+      mediaType: 'image/svg+xml',
+      ordinal: 1n,
+      sourceSize: BigInt(svgBytes.length),
+    })
+    const svgRev2 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'svg-1', revisionId: 's-2' },
+      title: 'Diagram',
+      kind: ArtifactKind.SVG,
+      mediaType: 'image/svg+xml',
+      ordinal: 2n,
+      sourceSize: BigInt(svgBytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: svgRev2, source: svgAddr.source },
+        { revision: svgRev1, source: svgAddr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: svgRev2, source: svgAddr.source },
+      chunk: svgBytes,
+      totalSize: BigInt(svgBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const { unmount: unmountSvg } = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={svgAddr}
+        visible
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('radio', { name: 'Compare' })
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeVisible()
+    expect(screen.getByRole('radio', { name: 'Source' })).toBeVisible()
+    unmountSvg()
+
+    // 1-revision IMAGE with viewMode="compare" falls back to Preview.
+    const singleImgAddr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'img-single', revisionId: 'single-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const singleImgRev = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'img-single', revisionId: 'single-1' },
+      title: 'Single shot',
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      ordinal: 1n,
+      sourceSize: BigInt(pngBytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: singleImgRev, source: singleImgAddr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: singleImgRev, source: singleImgAddr.source },
+      chunk: pngBytes,
+      totalSize: BigInt(pngBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const { unmount: unmountSingleImg } = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={singleImgAddr}
+        visible
+        viewMode="compare"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    expect(await screen.findByRole('img', { name: 'Single shot' })).toBeVisible()
+    expect(screen.queryByRole('radio', { name: 'Compare' })).toBeNull()
+    expect(screen.queryByTestId('artifact-raster-compare')).toBeNull()
+    unmountSingleImg()
+
+    // Multi-revision MARKDOWN with viewMode="compare" also falls back to Preview.
+    const mdBytes = new TextEncoder().encode('# Release notes\n\nEverything passed.')
+    const mdAddr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'md-1', revisionId: 'md-2' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const mdRev1 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'md-1', revisionId: 'md-1' },
+      title: 'Release notes',
+      kind: ArtifactKind.MARKDOWN,
+      mediaType: 'text/markdown',
+      ordinal: 1n,
+      sourceSize: BigInt(mdBytes.length),
+    })
+    const mdRev2 = create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'md-1', revisionId: 'md-2' },
+      title: 'Release notes',
+      kind: ArtifactKind.MARKDOWN,
+      mediaType: 'text/markdown',
+      ordinal: 2n,
+      sourceSize: BigInt(mdBytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: mdRev2, source: mdAddr.source },
+        { revision: mdRev1, source: mdAddr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: mdRev2, source: mdAddr.source },
+      chunk: mdBytes,
+      totalSize: BigInt(mdBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={mdAddr}
+        visible
+        viewMode="compare"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    expect(await screen.findByText('Everything passed.')).toBeVisible()
+    expect(screen.queryByRole('radio', { name: 'Compare' })).toBeNull()
+    expect(screen.queryByTestId('artifact-raster-compare')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('offers Open in offline Browser tab for HTML/SVG artifacts when unarchived and hides it when archived', async () => {
+    const htmlBytes = new TextEncoder().encode('<!doctype html><p>hi</p>')
+    const htmlAddr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'html-1', revisionId: 'h-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const htmlRev = create(ArtifactRevisionSchema, {
+      ref: htmlAddr.ref,
+      title: 'Canvas mockup',
+      fileName: 'mockup.html',
+      kind: ArtifactKind.HTML,
+      mediaType: 'text/html; charset=utf-8',
+      ordinal: 1n,
+      sourceSize: BigInt(htmlBytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: htmlRev, source: htmlAddr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: htmlRev, source: htmlAddr.source },
+      chunk: htmlBytes,
+      totalSize: BigInt(htmlBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const onOpenOffline = vi.fn()
+    const first = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={htmlAddr}
+        visible
+        onRevision={vi.fn()}
+        onOpenInOfflineBrowserTab={onOpenOffline}
+      />
+    ))
+    const btn = await screen.findByTestId('artifact-open-offline-browser')
+    fireEvent.click(btn)
+    expect(onOpenOffline).toHaveBeenCalledExactlyOnceWith({
+      address: htmlAddr,
+      title: 'Canvas mockup',
+    })
+    first.unmount()
+
+    const second = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        workspaceArchived
+        address={htmlAddr}
+        visible
+        onRevision={vi.fn()}
+        onOpenInOfflineBrowserTab={onOpenOffline}
+      />
+    ))
+    await screen.findByRole('heading', { name: 'Canvas mockup' })
+    expect(screen.queryByTestId('artifact-open-offline-browser')).toBeNull()
+    second.unmount()
+
+    // SVG artifact: offered when unarchived, hidden when archived.
+    const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>')
+    const svgAddr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'svg-off-1', revisionId: 's-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const svgRev = create(ArtifactRevisionSchema, {
+      ref: svgAddr.ref,
+      title: 'Diagram SVG',
+      fileName: 'diagram.svg',
+      kind: ArtifactKind.SVG,
+      mediaType: 'image/svg+xml',
+      ordinal: 1n,
+      sourceSize: BigInt(svgBytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: svgRev, source: svgAddr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: svgRev, source: svgAddr.source },
+      chunk: svgBytes,
+      totalSize: BigInt(svgBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    onOpenOffline.mockClear()
+    const third = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={svgAddr}
+        visible
+        onRevision={vi.fn()}
+        onOpenInOfflineBrowserTab={onOpenOffline}
+      />
+    ))
+    const svgBtn = await screen.findByTestId('artifact-open-offline-browser')
+    fireEvent.click(svgBtn)
+    expect(onOpenOffline).toHaveBeenCalledExactlyOnceWith({
+      address: svgAddr,
+      title: 'Diagram SVG',
+    })
+    third.unmount()
+
+    const fourth = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        workspaceArchived
+        address={svgAddr}
+        visible
+        onRevision={vi.fn()}
+        onOpenInOfflineBrowserTab={onOpenOffline}
+      />
+    ))
+    await screen.findByRole('heading', { name: 'Diagram SVG' })
+    expect(screen.queryByTestId('artifact-open-offline-browser')).toBeNull()
+    fourth.unmount()
+
+    // Non-HTML/SVG artifact (MARKDOWN): never offers offline browser action.
+    const mdBytes = new TextEncoder().encode('# Notes')
+    const mdAddr = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'md-off-1', revisionId: 'm-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const mdRev = create(ArtifactRevisionSchema, {
+      ref: mdAddr.ref,
+      title: 'Notes Doc',
+      fileName: 'notes.md',
+      kind: ArtifactKind.MARKDOWN,
+      mediaType: 'text/markdown',
+      ordinal: 1n,
+      sourceSize: BigInt(mdBytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: mdRev, source: mdAddr.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision: mdRev, source: mdAddr.source },
+      chunk: mdBytes,
+      totalSize: BigInt(mdBytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={mdAddr}
+        visible
+        onRevision={vi.fn()}
+        onOpenInOfflineBrowserTab={onOpenOffline}
+      />
+    ))
+    await screen.findByRole('heading', { name: 'Notes Doc' })
+    expect(screen.queryByTestId('artifact-open-offline-browser')).toBeNull()
+  })
+
+  it.each([
+    { kind: ArtifactKind.BINARY, mediaType: 'application/octet-stream', title: 'Archive blob' },
+    { kind: ArtifactKind.PDF, mediaType: 'application/pdf', title: 'Spec sheet' },
+  ])('hides the view toggle and stays in preview for $title even when source view is requested', async ({ kind, mediaType, title }) => {
+    const bytes = Uint8Array.of(0x25, 0x50, 0x44, 0x46)
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: `no-toggle-${kind}`, revisionId: 'rev-1' },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const revision = create(ArtifactRevisionSchema, {
+      ref: address.ref,
+      title,
+      kind,
+      mediaType,
+      ordinal: 1n,
+      sourceSize: BigInt(bytes.length),
+    })
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision, source: address.source },
+      ],
+    }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: { revision, source: address.source },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={address}
+        visible
+        viewMode="source"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: title })
+    expect(screen.queryByRole('radiogroup', { name: 'Artifact view' })).toBeNull()
+    expect(screen.queryByRole('radio', { name: 'Source' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy source' })).toBeNull()
   })
 })

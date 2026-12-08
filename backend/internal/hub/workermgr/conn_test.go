@@ -38,15 +38,22 @@ func TestConnSendReturnsWhileWriteParked(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 
-	conn, pump := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		select {
-		case <-started:
-		default:
-			close(started)
-		}
-		<-release
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			<-release
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	require.NoError(t, conn.Send(channelMsg(1)))
@@ -64,13 +71,25 @@ func TestConnSendReturnsWhileWriteParked(t *testing.T) {
 	}
 }
 
-func TestConnOverBudgetFencesAndCancels(t *testing.T) {
+// A backlog that belongs to no channel -- here, channel frames with no channel
+// id -- rides the connection lane, which is never shed: no channel is to blame,
+// so the Worker connection fences as it always did.
+func TestConnOverBudgetWithoutAChannelFencesAndCancels(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	conn, _ := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		select {} // never drain — fill the queue
-	}, nil, testHello())
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {} // never drain — fill the queue
+		},
+		OnChannelShed: func(channelID string) {
+			t.Errorf("a backlog with no channel shed channel %q", channelID)
+		},
+		Hello: testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	const chunk = 1 << 20
@@ -96,11 +115,194 @@ func TestConnOverBudgetFencesAndCancels(t *testing.T) {
 	assert.ErrorIs(t, conn.Send(channelMsg(1)), ErrConnectionClosed)
 }
 
+// ignoreChannelShed is the shed handler of a Conn whose test never sheds a
+// channel.
+func ignoreChannelShed(string) {}
+
+// channelFrame is a data frame of channelID with n bytes of ciphertext.
+func channelFrame(channelID string, id uint64, n int) *leapmuxv1.ConnectResponse {
+	return &leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_ChannelMessage{
+			ChannelMessage: &leapmuxv1.ChannelMessage{ChannelId: channelID, CorrelationId: id, Ciphertext: make([]byte, n)},
+		},
+	}
+}
+
+// shedHandler is a Conn's shed handler that reports each call and then waits
+// until the test releases it, so a test can act while the channel is still
+// shed and the queue still refuses its frames.
+type shedHandler struct {
+	shed    chan string
+	release chan struct{}
+}
+
+func newShedHandler() *shedHandler {
+	return &shedHandler{shed: make(chan string, 8), release: make(chan struct{})}
+}
+
+func (h *shedHandler) onChannelShed(channelID string) {
+	h.shed <- channelID
+	<-h.release
+}
+
+// next waits for the next shed. The handler runs on a goroutine of its own.
+func (h *shedHandler) next(t *testing.T) string {
+	t.Helper()
+	select {
+	case channelID := <-h.shed:
+		return channelID
+	case <-time.After(30 * time.Second):
+		t.Fatal("the shed handler did not run")
+		return ""
+	}
+}
+
+// floodChannel sends 1 MiB frames of channelID until Send refuses one.
+func floodChannel(conn *Conn, channelID string) error {
+	const chunk = 1 << 20
+	for i := 0; i < int(sendq.DefaultMaxBytes/int64(chunk))+4; i++ {
+		if err := conn.Send(channelFrame(channelID, uint64(i), chunk)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// One channel that floods the Hub's queue to a Worker closes alone. Fencing the
+// connection instead dropped every channel of every client on that Worker.
+func TestConnSendShedsTheOverflowingChannelWithoutFencing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	handler := newShedHandler()
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {} // never drain — fill the queue
+		},
+		OnChannelShed: handler.onChannelShed,
+		Hello:         testHello(),
+	})
+	t.Cleanup(conn.Fence)
+	// This test is not parallel, so no other shed of this package moves the
+	// counters while it runs.
+	workerSheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolWorker)
+	relaySheds := metrics.SendqLaneShedsTotal.WithLabelValues(metrics.PoolRelay)
+	workerShedsBefore, relayShedsBefore := promtestutil.ToFloat64(workerSheds), promtestutil.ToFloat64(relaySheds)
+
+	err := floodChannel(conn, "ch-1")
+	require.ErrorIs(t, err, ErrChannelShed, "the flooding channel is shed, not the connection")
+	assert.Equal(t, workerShedsBefore+1, promtestutil.ToFloat64(workerSheds),
+		"the shed is counted once, on the worker pool")
+	assert.Equal(t, relayShedsBefore, promtestutil.ToFloat64(relaySheds), "a Worker connection is not a relay")
+	select {
+	case <-conn.Done():
+		t.Fatal("one channel's backlog must not fence the Worker connection")
+	default:
+	}
+	assert.False(t, conn.GaveUp())
+	assert.NoError(t, conn.Send(channelFrame("ch-2", 1, 16)), "another channel must still be served")
+	assert.Equal(t, "ch-1", handler.next(t), "the owner is told to close the shed channel")
+
+	// Until the owner has closed the channel, its frames are refused.
+	assert.ErrorIs(t, conn.Send(channelFrame("ch-1", 99, 16)), ErrChannelShed)
+	close(handler.release)
+	require.Eventually(t, func() bool { return conn.Send(channelFrame("ch-1", 100, 16)) == nil }, 30*time.Second, time.Millisecond,
+		"the queue admits the channel again once its owner closed it")
+	select {
+	case channelID := <-handler.shed:
+		t.Fatalf("the flood shed %q a second time", channelID)
+	default:
+	}
+}
+
+// SendWait refuses a frame of a shed channel as Send does. A request that waits
+// for room must not queue a frame for a channel that is being closed, and its
+// caller must not read the refusal as a lost Worker connection.
+func TestConnSendWaitRefusesAFrameOfAShedChannel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	handler := newShedHandler()
+	defer close(handler.release)
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {}
+		},
+		OnChannelShed: handler.onChannelShed,
+		Hello:         testHello(),
+	})
+	t.Cleanup(conn.Fence)
+
+	require.ErrorIs(t, floodChannel(conn, "ch-1"), ErrChannelShed)
+	require.Equal(t, "ch-1", handler.next(t))
+
+	waitCtx, cancelWait := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelWait()
+	err := conn.SendWait(waitCtx, channelFrame("ch-1", 99, 16))
+	require.ErrorIs(t, err, ErrChannelShed)
+	assert.NotErrorIs(t, err, ErrConnectionClosed)
+	assert.NoError(t, conn.SendWait(waitCtx, channelFrame("ch-2", 1, 16)), "another channel is admitted")
+	select {
+	case <-conn.Done():
+		t.Fatal("a refused frame of a shed channel must not fence the connection")
+	default:
+	}
+}
+
+// The close of a shed channel goes through SendControl. It must be admitted
+// while the channel is still shed, or the Worker would never hear that the
+// channel closed.
+func TestConnSendControlForAShedChannelIsAdmitted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	handler := newShedHandler()
+	defer close(handler.release)
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {}
+		},
+		OnChannelShed: handler.onChannelShed,
+		Hello:         testHello(),
+	})
+	t.Cleanup(conn.Fence)
+
+	require.ErrorIs(t, floodChannel(conn, "ch-1"), ErrChannelShed)
+	require.Equal(t, "ch-1", handler.next(t))
+
+	assert.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_ChannelClose{ChannelClose: &leapmuxv1.ChannelCloseNotification{ChannelId: "ch-1"}},
+	}), "the close of the shed channel")
+	assert.NoError(t, conn.SendControl(channelFrame("ch-1", 1, 16)),
+		"the control path ignores the shed set, whatever the frame's channel")
+	select {
+	case <-conn.Done():
+		t.Fatal("admitting a control frame must not fence the connection")
+	default:
+	}
+}
+
 func TestConnSendControlSucceedsWhenDataCeilingFull(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn, _ := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		select {}
-	}, nil, testHello())
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {}
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	ceiling := sendq.DefaultMaxBytes - sendq.DefaultControlReserve
@@ -127,9 +329,16 @@ func TestConnSendControlFencesWhenFullySaturated(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	conn, _ := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		select {}
-	}, nil, testHello())
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {}
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	// Fill via the control path until TryEnqueueControl refuses. Control
@@ -155,9 +364,16 @@ func TestConnSendControlFencesWhenFullySaturated(t *testing.T) {
 }
 
 func TestConnFlushReturnsImmediatelyWhenIdle(t *testing.T) {
-	conn, _ := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		return nil
-	}, nil, testHello())
+	conn, _ := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -167,9 +383,16 @@ func TestConnFlushReturnsImmediatelyWhenIdle(t *testing.T) {
 
 func TestConnDrainWriteErrorFences(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		return errors.New("stream reset")
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			return errors.New("stream reset")
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	require.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{
@@ -190,7 +413,14 @@ func TestConnFenceIsIdempotent(t *testing.T) {
 	conn, _ := NewConn(ctx, func() {
 		cancels.Add(1)
 		cancel()
-	}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, testHello())
+	}, ConnConfig{
+		WorkerID:      "w1",
+		Owner:         "u1",
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 
 	conn.Fence()
 	conn.Fence()
@@ -225,7 +455,14 @@ func sizedCiphertext(t *testing.T, targetBytes int64) []byte {
 
 func TestConnDoneClosesOnFence(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn, _ := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, testHello())
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID:      "w1",
+		Owner:         "u1",
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	conn.Fence()
 	select {
 	case <-conn.Done():
@@ -236,10 +473,17 @@ func TestConnDoneClosesOnFence(t *testing.T) {
 
 func TestConnDrainAfterFenceWritesNothing(t *testing.T) {
 	var wrote int
-	conn, pump := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		wrote++
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			wrote++
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	require.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{}))
 	conn.Fence()
 	require.NoError(t, pump.Drain())
@@ -251,13 +495,20 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 	var wrote []int
 	gate := make(chan struct{})
 
-	conn, pump := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
-		<-gate
-		mu.Lock()
-		wrote = append(wrote, int(msg.GetChannelMessage().GetCorrelationId()))
-		mu.Unlock()
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(_ context.Context, msg *leapmuxv1.ConnectResponse) error {
+			<-gate
+			mu.Lock()
+			wrote = append(wrote, int(msg.GetChannelMessage().GetCorrelationId()))
+			mu.Unlock()
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	require.NoError(t, conn.Send(channelMsg(1)))
@@ -293,9 +544,16 @@ func TestConnFlushWaitsForEveryQueuedFrame(t *testing.T) {
 func TestConnHandshakeIsAnImmutableSnapshot(t *testing.T) {
 	expected := testHello()
 	hello := testHello()
-	conn, _ := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		return nil
-	}, nil, hello)
+	conn, _ := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         hello,
+	})
 	t.Cleanup(conn.Fence)
 
 	changedKeys := workerkeystest.Keys(0x6b)
@@ -318,9 +576,14 @@ func TestConnHandshakeIsAnImmutableSnapshot(t *testing.T) {
 }
 
 func TestNewConnRequiresAHello(t *testing.T) {
-	assert.PanicsWithValue(t, "workermgr.NewConn: hello is required", func() {
-		NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(),
-			func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, nil)
+	assert.PanicsWithValue(t, "workermgr.NewConn: Hello is required", func() {
+		NewConn(context.Background(), func() {}, ConnConfig{
+			WorkerID:      "w1",
+			Owner:         "u1",
+			Pool:          sendq.NewMaxBytesPoolForTest(),
+			Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+			OnChannelShed: ignoreChannelShed,
+		})
 	})
 }
 
@@ -329,8 +592,14 @@ func TestNewConnRequiresAHello(t *testing.T) {
 // worker sent.
 func TestConnHandshakeKeepsAnAbsentKeyMessageAbsent(t *testing.T) {
 	hello := &leapmuxv1.WorkerHello{EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM}
-	conn, _ := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(),
-		func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, hello)
+	conn, _ := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID:      "w1",
+		Owner:         "u1",
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+		OnChannelShed: ignoreChannelShed,
+		Hello:         hello,
+	})
 	t.Cleanup(conn.Fence)
 
 	handshake := conn.Handshake()
@@ -341,8 +610,14 @@ func TestConnHandshakeKeepsAnAbsentKeyMessageAbsent(t *testing.T) {
 // Concurrent Handshake calls share nothing they could race on: each answer is
 // its own message, built from a hello no one writes after construction.
 func TestConnHandshakeIsSafeForConcurrentUse(t *testing.T) {
-	conn, _ := NewConn(context.Background(), func() {}, "w1", "u1", sendq.NewMaxBytesPoolForTest(),
-		func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, testHello())
+	conn, _ := NewConn(context.Background(), func() {}, ConnConfig{
+		WorkerID:      "w1",
+		Owner:         "u1",
+		Pool:          sendq.NewMaxBytesPoolForTest(),
+		Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	var wg sync.WaitGroup
@@ -359,9 +634,16 @@ func TestConnHandshakeIsSafeForConcurrentUse(t *testing.T) {
 
 func TestSendPumpDrain_WritePanicDoesNotEscape(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		panic("worker stream already finished")
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			panic("worker stream already finished")
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	require.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{
@@ -386,10 +668,17 @@ func TestConnSendWaitEnqueuesAndHonoursDeadline(t *testing.T) {
 	defer cancel()
 
 	var wrote atomic.Int32
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		wrote.Add(1)
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			wrote.Add(1)
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 	go func() {
 		for {
@@ -409,9 +698,16 @@ func TestConnSendWaitEnqueuesAndHonoursDeadline(t *testing.T) {
 	// park SendWait on a frame that cannot fit until budget frees.
 	fillCtx, fillCancel := context.WithCancel(context.Background())
 	defer fillCancel()
-	fill, _ := NewConn(fillCtx, fillCancel, "w2", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		select {}
-	}, nil, testHello())
+	fill, _ := NewConn(fillCtx, fillCancel, ConnConfig{
+		WorkerID: "w2",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {}
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(fill.Fence)
 	ceiling := sendq.DefaultMaxBytes - sendq.DefaultControlReserve
 	pad := sizedCiphertext(t, ceiling-512)
@@ -432,9 +728,16 @@ func TestConnSendWaitEnqueuesAndHonoursDeadline(t *testing.T) {
 
 func TestConnFlushReturnsErrConnectionClosedAfterDiscard(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn, _ := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		select {}
-	}, nil, testHello())
+	conn, _ := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			select {}
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	require.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{
@@ -453,11 +756,18 @@ func TestConnFlushReturnsErrConnectionClosedOnWriteError(t *testing.T) {
 	release := make(chan struct{})
 	var writeStarted sync.WaitGroup
 	writeStarted.Add(1)
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		writeStarted.Done()
-		<-release
-		return fmt.Errorf("connection reset")
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			writeStarted.Done()
+			<-release
+			return fmt.Errorf("connection reset")
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	go func() {
@@ -502,11 +812,18 @@ func TestConnFlushPreservesCallerDeadlineWhenQueueStillOpen(t *testing.T) {
 	defer close(release)
 	var writeStarted sync.WaitGroup
 	writeStarted.Add(1)
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		writeStarted.Done()
-		<-release
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			writeStarted.Done()
+			<-release
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	go func() {
@@ -539,10 +856,17 @@ func TestSendPumpDrainTurnBoundsBatchAndResignals(t *testing.T) {
 	defer cancel()
 
 	var wrote atomic.Int32
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		wrote.Add(1)
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			wrote.Add(1)
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	// Enqueue more frames than one DrainTurn admits (connDrainMaxFrames=32).
@@ -573,11 +897,18 @@ func TestSendPumpRePanicsConcurrentDrain(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 
-	conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(context.Context, *leapmuxv1.ConnectResponse) error {
-		close(started)
-		<-release
-		return nil
-	}, nil, testHello())
+	conn, pump := NewConn(ctx, cancel, ConnConfig{
+		WorkerID: "w1",
+		Owner:    "u1",
+		Pool:     sendq.NewMaxBytesPoolForTest(),
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			close(started)
+			<-release
+			return nil
+		},
+		OnChannelShed: ignoreChannelShed,
+		Hello:         testHello(),
+	})
 	t.Cleanup(conn.Fence)
 
 	require.NoError(t, conn.SendControl(&leapmuxv1.ConnectResponse{
@@ -604,9 +935,46 @@ func channelMsg(id uint64) *leapmuxv1.ConnectResponse {
 func TestNewConnRefusesToBuildWithoutABudget(t *testing.T) {
 	t.Parallel()
 
-	assert.PanicsWithValue(t, "workermgr.NewConn: pool is required", func() {
-		NewConn(context.Background(), func() {}, "w1", "u1", nil,
-			func(context.Context, *leapmuxv1.ConnectResponse) error { return nil }, nil, testHello())
+	assert.PanicsWithValue(t, "workermgr.NewConn: Pool is required", func() {
+		NewConn(context.Background(), func() {}, ConnConfig{
+			WorkerID:      "w1",
+			Owner:         "u1",
+			Write:         func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+			OnChannelShed: ignoreChannelShed,
+			Hello:         testHello(),
+		})
+	})
+}
+
+// A Conn whose queue sheds a channel that nobody closes would refuse that
+// channel's frames forever, while the Hub and the frontend still held it open.
+func TestNewConnRequiresAChannelShedHandler(t *testing.T) {
+	t.Parallel()
+
+	assert.PanicsWithValue(t, "workermgr.NewConn: OnChannelShed is required", func() {
+		NewConn(context.Background(), func() {}, ConnConfig{
+			WorkerID: "w1",
+			Owner:    "u1",
+			Pool:     sendq.NewMaxBytesPoolForTest(),
+			Write:    func(context.Context, *leapmuxv1.ConnectResponse) error { return nil },
+			Hello:    testHello(),
+		})
+	})
+}
+
+// A ConnConfig that omits its writer fails at wiring time, with the same
+// message as each other required field, not at the first drain.
+func TestNewConnRequiresAWriter(t *testing.T) {
+	t.Parallel()
+
+	assert.PanicsWithValue(t, "workermgr.NewConn: Write is required", func() {
+		NewConn(context.Background(), func() {}, ConnConfig{
+			WorkerID:      "w1",
+			Owner:         "u1",
+			Pool:          sendq.NewMaxBytesPoolForTest(),
+			OnChannelShed: ignoreChannelShed,
+			Hello:         testHello(),
+		})
 	})
 }
 
@@ -625,11 +993,18 @@ func TestConnectionCancellationEndsAWriteWithoutAGiveUp(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			started := make(chan struct{})
-			conn, pump := NewConn(ctx, cancel, "w1", "u1", sendq.NewMaxBytesPoolForTest(), func(writeCtx context.Context, _ *leapmuxv1.ConnectResponse) error {
-				close(started)
-				<-writeCtx.Done()
-				return writeCtx.Err()
-			}, nil, testHello())
+			conn, pump := NewConn(ctx, cancel, ConnConfig{
+				WorkerID: "w1",
+				Owner:    "u1",
+				Pool:     sendq.NewMaxBytesPoolForTest(),
+				Write: func(writeCtx context.Context, _ *leapmuxv1.ConnectResponse) error {
+					close(started)
+					<-writeCtx.Done()
+					return writeCtx.Err()
+				},
+				OnChannelShed: ignoreChannelShed,
+				Hello:         testHello(),
+			})
 			t.Cleanup(conn.Fence)
 			require.NoError(t, conn.Send(channelMsg(1)))
 			drained := make(chan error, 1)

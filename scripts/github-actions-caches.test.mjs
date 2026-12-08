@@ -139,8 +139,8 @@ function actionSteps(relPath) {
   return yaml(relPath).runs?.steps ?? []
 }
 
-/** The lines of one Dockerfile stage, keyed by its `AS <name>`. */
-function dockerStage(name) {
+/** The `FROM` line of each Dockerfile stage: its `AS <name>` and its index. */
+function dockerStageStarts() {
   const lines = raw('docker/Dockerfile').split('\n')
   const starts = []
   for (const [index, line] of lines.entries()) {
@@ -148,6 +148,17 @@ function dockerStage(name) {
     if (match)
       starts.push({ name: match[1], index })
   }
+  return { lines, starts }
+}
+
+/** The names of the Dockerfile's stages, in their order. */
+function dockerStageNames() {
+  return dockerStageStarts().starts.map(entry => entry.name)
+}
+
+/** The lines of one Dockerfile stage, keyed by its `AS <name>`. */
+function dockerStage(name) {
+  const { lines, starts } = dockerStageStarts()
   const stage = starts.find(entry => entry.name === name)
   expect(stage).toBeDefined()
   const next = starts.find(entry => entry.index > stage.index)
@@ -219,9 +230,9 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   it('uses the prepared builder for every Docker cache and build operation', () => {
     const steps = actionSteps('.github/actions/build-docker-image/action.yaml')
     const operations = steps.filter(step => String(step.uses).startsWith('docker/build-push-action@') || String(step.uses).startsWith('reproducible-containers/buildkit-cache-dance@'))
-    // Dependency injection, Go snapshot import, the tools stage, the image,
-    // and Go snapshot export.
-    expect(operations).toHaveLength(5)
+    // Dependency injection, Go snapshot import, the tools stage, the lean image,
+    // the browser image, and Go snapshot export.
+    expect(operations).toHaveLength(6)
     for (const step of operations) expect(step.with.builder).toBe(expression('inputs.builder'))
   })
 
@@ -329,8 +340,86 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     })
   }
 
-  it('ends the builder stage at the unnamed runtime stage', () => {
+  it('keeps the arguments of the runtime stage out of the builder stage', () => {
     expect(dockerStage('builder').some(line => line.startsWith('ARG S6_OVERLAY_VERSION'))).toBe(false)
+  })
+
+  it('maps each image OS family to its base image and shared-cache ownership', () => {
+    const steps = actionSteps('.github/actions/setup-docker-build/action.yaml')
+    const validate = steps.find(step => step.name === 'Validate the inputs')
+    const plan = steps.find(step => step.name === 'Define the build inputs')
+    const bin = join(fixture(), 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'date'), '#!/bin/sh\nprintf "2027-W01\\n"\n')
+    chmodSync(join(bin, 'date'), 0o755)
+    const run = plan.run
+      .replaceAll(/\$\{\{\s*hashFiles\([^)]*\)\s*\}\}/g, 'a'.repeat(64))
+      .replaceAll('node scripts/cache-snapshot.mjs', `node '${root}/scripts/cache-snapshot.mjs'`)
+    for (const [variant, base, writesShared] of [
+      [
+        'alpine',
+        'alpine:fixture',
+        'true',
+      ],
+      [
+        'ubuntu',
+        'ubuntu:fixture',
+        'false',
+      ],
+    ]) {
+      const dir = fixture()
+      expect(runShell(validate.run, dir, { VARIANT: variant, ARCH: 'arm64', RUNNER_ARCH: 'ARM64' }).status).toBe(0)
+      const result = runShell(run, dir, {
+        VARIANT: variant,
+        ARCH: 'arm64',
+        SAVE_CACHES: 'true',
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_EVENT_NAME: 'push',
+        ALPINE_IMAGE: 'alpine:fixture',
+        UBUNTU_IMAGE: 'ubuntu:fixture',
+        CACHE_IMAGE: 'ubuntu24',
+        RUNNER_OS: 'Linux',
+        RUNNER_ARCH: 'ARM64',
+        GOLANG_VERSION: '1.27.1',
+        RUNNER_TEMP: dir,
+        COMMIT_HASH: 'fixture',
+      }, bin)
+      expect(result.status, result.stderr).toBe(0)
+      const output = outputFile(dir)
+      expect(/^BASE_IMAGE=(.*)$/m.exec(output)?.[1], variant).toBe(base)
+      // Only the Alpine OS family job of a main-branch push saves the shared
+      // caches, so two builds never write one cache.
+      expect(/^writes-shared=(.*)$/m.exec(output)?.[1], variant).toBe(writesShared)
+    }
+    for (const bad of ['alpine-browser', 'debian-browser']) {
+      const refused = runShell(validate.run, fixture(), { VARIANT: bad, ARCH: 'arm64', RUNNER_ARCH: 'ARM64' })
+      expect(refused.status).not.toBe(0)
+      expect(refused.stderr).toContain('variant must be alpine or ubuntu')
+    }
+  })
+
+  it('makes the lean runtime stage the last stage of the Dockerfile, and builds runtime-browser from runtime-base', () => {
+    // A build without `--target` builds the last stage: the sandboxed lean runtime image.
+    const stages = dockerStageNames()
+    expect(stages.at(-1)).toBe('runtime')
+    expect(stages).toContain('runtime-base')
+    expect(stages).toContain('runtime-browser')
+    expect(raw('docker/Dockerfile')).toMatch(/^FROM runtime-base AS runtime-browser$/m)
+    expect(raw('docker/Dockerfile')).toMatch(/^FROM runtime-base AS runtime$/m)
+    const browser = dockerStage('runtime-browser')
+    for (const setting of ['WORKER', 'HUB']) {
+      expect(browser.join('\n')).toContain(`LEAPMUX_${setting}_BROWSER_EXECUTABLE=/usr/local/bin/leapmux-browser`)
+      expect(browser.join('\n')).toContain(`LEAPMUX_${setting}_BROWSER_NO_SANDBOX=true`)
+      // A container has no display, so its browser runs without windows.
+      expect(browser.join('\n')).toContain(`LEAPMUX_${setting}_BROWSER_WINDOW=off`)
+    }
+    // The stage ends with the browser's own check, so an image whose browser
+    // cannot start, or sends traffic of its own, fails to build.
+    const instructions = browser.join('\n').split(/\n(?=[A-Z]+ )/)
+    expect(instructions.at(-1)).toStartWith('RUN ')
+    expect(instructions.at(-1)).toContain('leapmux daemon worker browser check --stray-traffic')
+    expect(dockerStage('runtime-base').join('\n')).not.toContain('BROWSER')
+    expect(dockerStage('runtime').join('\n')).not.toContain('BROWSER')
   })
 
   it('preserves complete diagnostics and continues after command failures', () => {
@@ -403,7 +492,9 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(exportStep.with.outputs).toBe(exportOutput)
     expect(exportStep.if).toBe('inputs.writes-shared == \'true\' && inputs.write-snapshot == \'true\'')
     const testIndex = buildSteps.findIndex(step => step.name === 'Test the image')
-    expect(buildSteps.indexOf(exportStep)).toBeGreaterThan(testIndex)
+    const browserTestIndex = buildSteps.findIndex(step => step.name === 'Test the browser image')
+    expect(browserTestIndex).toBeGreaterThan(testIndex)
+    expect(buildSteps.indexOf(exportStep)).toBeGreaterThan(browserTestIndex)
     for (const [file, jobName, reader] of [
       ['ci.yaml', 'docker', true],
       ['publish-container.yaml', 'build', false],
@@ -460,7 +551,12 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   it('writes validated image digests under their original artifact layout', () => {
     const action = actionSteps('.github/actions/upload-docker-digest/action.yaml')
     const digest = `sha256:${'a'.repeat(64)}`
-    for (const variant of ['alpine', 'ubuntu']) {
+    for (const variant of [
+      'alpine',
+      'ubuntu',
+      'alpine-browser',
+      'ubuntu-browser',
+    ]) {
       for (const arch of ['amd64', 'arm64']) {
         const dir = fixture()
         expect(runShell(action[0].run, dir, {
@@ -476,6 +572,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       { DIGEST: '' },
       { DIGEST: `${digest}\ninjected` },
       { VARIANT: '../outside' },
+      { VARIANT: 'debian' },
       { ARCH: 'x86' },
     ]) {
       const dir = fixture()
@@ -489,8 +586,23 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       expect(existsSync(join(dir, 'digests'))).toBe(false)
     }
     expect(action[1].with['retention-days']).toBe(1)
-    const caller = yaml('.github/workflows/publish-container.yaml').jobs.build.steps.find(step => step.uses === './.github/actions/upload-docker-digest')
-    expect(caller.with['artifact-name']).toBe(`digest-${expression('matrix.variant')}-${expression('matrix.arch')}`)
+    const callers = yaml('.github/workflows/publish-container.yaml').jobs.build.steps.filter(step => step.uses === './.github/actions/upload-docker-digest')
+    expect(callers.map(step => ({
+      digest: step.with.digest,
+      variant: step.with.variant,
+      artifact: step.with['artifact-name'],
+    }))).toEqual([
+      {
+        digest: expression('steps.build.outputs.digest'),
+        variant: expression('matrix.variant'),
+        artifact: `digest-${expression('matrix.variant')}-${expression('matrix.arch')}`,
+      },
+      {
+        digest: expression('steps.build.outputs.browser-digest'),
+        variant: `${expression('matrix.variant')}-browser`,
+        artifact: `digest-${expression('matrix.variant')}-browser-${expression('matrix.arch')}`,
+      },
+    ])
   })
 
   it('continues credential cleanup after a keychain deletion failure', () => {
@@ -1035,7 +1147,13 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(tools?.with?.target).toBe('tools')
     expect(String(tools?.with?.['cache-to'] ?? '')).toContain('mode=max')
     const image = byName.get('Build the image')
+    expect(image?.with?.target).toBe('runtime')
     expect(String(image?.with?.['cache-to'] ?? '')).toContain('mode=min')
+    const browserImage = byName.get('Build the browser image')
+    expect(browserImage?.with?.target).toBe('runtime-browser')
+    expect(String(browserImage?.with?.['cache-to'] ?? '')).toContain('mode=min')
+    expect(String(browserImage?.with?.['cache-from'] ?? '')).toContain(`type=gha,scope=${expression('inputs.variant')}-browser-${expression('inputs.arch')}`)
+    expect(String(browserImage?.with?.['cache-from'] ?? '')).toContain(`type=gha,scope=${expression('inputs.variant')}-${expression('inputs.arch')}`)
     for (const step of steps) {
       if (String(step.with?.['cache-to'] ?? '').includes('mode=max')) {
         expect(step.name).toBe('Build the tools stage')
@@ -1055,8 +1173,9 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   it('allows cache export failures while retaining fatal Docker build failures', () => {
     const steps = actionSteps('.github/actions/build-docker-image/action.yaml')
     const builds = steps.filter(step => String(step.uses).startsWith('docker/build-push-action@'))
-    // Go snapshot import, the tools stage, the image, and Go snapshot export.
-    expect(builds).toHaveLength(4)
+    // Go snapshot import, the tools stage, the lean image, the browser image,
+    // and Go snapshot export.
+    expect(builds).toHaveLength(5)
     for (const step of builds) {
       if (step.with['cache-to'] !== undefined)
         expect(String(step.with['cache-to'])).toContain('ignore-error=true')
@@ -1098,6 +1217,48 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       for (const line of raw(file).split('\n'))
         expect(line, `${file}: ${line.trim()}`).not.toMatch(uncached)
     }
+  })
+
+  it('installs the test browser of every native test job through its cached snapshot', () => {
+    // A browser install outside ./.github/actions/install-test-browser
+    // downloads the pinned archive, about 200 MB, on every run.
+    const action = '.github/actions/install-test-browser/action.yaml'
+    for (const file of [
+      ...workflowFiles,
+      ...actionFiles,
+    ]) {
+      if (file === action)
+        continue
+      for (const { step } of allSteps(yaml(file)))
+        expect(String(step.run ?? ''), `${file}: ${step.name}`).not.toMatch(/browser\s+install/)
+    }
+    const { jobs } = yaml('.github/workflows/ci.yaml')
+    for (const name of ['linux', 'macos', 'windows']) {
+      const steps = jobs[name].steps
+      const install = steps.findIndex(step => step.uses === './.github/actions/install-test-browser')
+      expect(install, name).toBeGreaterThanOrEqual(0)
+      // The install runs the leapmux binary that an earlier build step wrote.
+      const build = steps.findIndex(step => /\btask build(?:-backend)?\b/.test(String(step.run ?? '')))
+      expect(build, name).toBeGreaterThanOrEqual(0)
+      expect(build, name).toBeLessThan(install)
+    }
+    const [locate, restore, install, save] = actionSteps(action)
+    expect(locate.env.INSTALL_RECIPE_HASH).toContain('\'backend/internal/worker/browser/chrome-for-testing.sha256\'')
+    expect(restore.uses).toBe('./.github/actions/build-output-cache')
+    expect(restore.with).toEqual({
+      kind: 'chrome-for-testing',
+      key: expression('steps.locate.outputs.key'),
+      writer: 'true',
+    })
+    // The install reads the directory that the snapshot policy resolves, so a
+    // restored browser is the one that it finds.
+    expect(install.env.BROWSER_DIR).toBe(expression('steps.restore.outputs.active-path'))
+    expect(save.uses).toBe('./.github/actions/save-cache-snapshot')
+    expect(save.if).toBe('steps.restore.outputs.save-required == \'true\'')
+    expect(save.with).toEqual({
+      kind: 'chrome-for-testing',
+      key: expression('steps.restore.outputs.cache-key'),
+    })
   })
 
   it('assigns each command substitution before a step echoes it', () => {
@@ -1679,11 +1840,20 @@ describe('renovate workflow and protection', () => {
       expect(raw(file)).not.toContain('RELEASE_ADMIN_TOKEN')
     expect(release.steps.find(step => step.name === 'Create GitHub Release (draft)').env.GH_TOKEN).toBe(expression('secrets.GITHUB_TOKEN'))
   })
-  it('builds both container variants and reports NOTICE on every pull request and push', () => {
+  it('builds every published container variant and reports NOTICE on every pull request and push', () => {
     const ci = yaml('.github/workflows/ci.yaml')
-    expect(ci.jobs.docker.strategy.matrix.variant).toEqual(['alpine', 'ubuntu'])
+    // Each OS family job builds and tests both its lean runtime and
+    // runtime-browser stages sequentially on one Buildx daemon.
+    expect(ci.jobs.docker.strategy.matrix.variant).toEqual(yaml('.github/workflows/publish-container.yaml').jobs.build.strategy.matrix.variant)
+    expect(ci.jobs.docker.strategy.matrix.variant).toEqual([
+      'alpine',
+      'ubuntu',
+    ])
     for (const step of ci.jobs.docker.steps.filter(step => String(step.uses).includes('docker-build') || String(step.uses).includes('build-docker-image')))
       expect(step.with.variant).toBe(expression('matrix.variant'))
+    const buildImageSteps = actionSteps('.github/actions/build-docker-image/action.yaml')
+    expect(buildImageSteps.find(step => step.id === 'image')?.with?.target).toBe('runtime')
+    expect(buildImageSteps.find(step => step.id === 'browser-image')?.with?.target).toBe('runtime-browser')
     expect(ci.jobs.linux.steps.find(step => step.run === 'task lint').if).toBe('matrix.arch == \'amd64\'')
     expect(ci.jobs.linux.steps.find(step => step.run === 'task validate-site-tools').if).toBe('matrix.arch == \'amd64\'')
     expect(ci.jobs.linux.steps.find(step => step.run === 'task renovate-extract').if).toBe('matrix.arch == \'amd64\'')
@@ -2319,6 +2489,11 @@ describe('cache workflow execution', () => {
         { tools: 'protoc,task' },
       ],
       [
+        '.github/actions/install-test-browser/action.yaml',
+        'locate',
+        { key: 'chrome-for-testing' },
+      ],
+      [
         '.github/workflows/publish-site.yaml',
         'site-key',
         { key: 'site-go' },
@@ -2348,6 +2523,66 @@ describe('cache workflow execution', () => {
         expect(fields(outputFile(dir, 'environment')).LEAPMUX_CLI_TOOLS_KEY).toBe(output.key)
       }
     }
+  })
+
+  it('installs the test browser into the snapshot root and exports its executable', () => {
+    const install = actionSteps('.github/actions/install-test-browser/action.yaml').find(step => step.id === 'install')
+    for (const [os, binary] of [
+      ['Linux', 'leapmux'],
+      // The fake is a shell script, which a Windows host runs under an .exe
+      // name only as a real executable, so only another host checks this case.
+      ...(process.platform === 'win32'
+        ? []
+        : [
+            ['Windows', 'leapmux.exe'],
+          ]),
+    ]) {
+      const dir = fixture()
+      const env = {
+        ...environment(dir),
+        RUNNER_OS: os,
+        USERPROFILE: join(dir, 'home'),
+      }
+      const browserDir = rootActivePath('chrome-for-testing', 'browser', env, dir)
+      // The fake binary records its arguments and prints the executable, as
+      // `leapmux daemon worker browser install -q` does.
+      writeFileSync(join(dir, binary), '#!/bin/sh\nprintf "%s\\n" "$@" > args\nprintf "/fixture/chrome\\n"\n')
+      chmodSync(join(dir, binary), 0o755)
+      const result = execute(install, dir, env, {
+        outputs: {
+          restore: { 'active-path': browserDir },
+        },
+      })
+      expect(result.status, result.stderr).toBe(0)
+      expect(readFileSync(join(dir, 'args'), 'utf8').trim().split('\n')).toEqual([
+        'daemon',
+        'worker',
+        'browser',
+        'install',
+        '--dir',
+        browserDir,
+        '-q',
+      ])
+      expect(fields(outputFile(dir)).executable).toBe('/fixture/chrome')
+      expect(fields(outputFile(dir, 'environment')).LEAPMUX_TEST_BROWSER_EXECUTABLE).toBe('/fixture/chrome')
+    }
+
+    // A failed install fails the step and exports no executable.
+    const failed = fixture()
+    writeFileSync(join(failed, 'leapmux'), '#!/bin/sh\necho "the download failed" >&2\nexit 1\n')
+    chmodSync(join(failed, 'leapmux'), 0o755)
+    const env = environment(failed)
+    const result = execute(install, failed, env, {
+      outputs: {
+        restore: {
+          'active-path': rootActivePath('chrome-for-testing', 'browser', env, failed),
+        },
+      },
+    })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('the download failed')
+    expect(outputFile(failed)).toBe('')
+    expect(outputFile(failed, 'environment')).toBe('')
   })
 
   it('isolates APT downloads by the enabled package sets', () => {
@@ -2589,7 +2824,9 @@ describe('cache workflow execution', () => {
   it('supplies the validated image build arguments to the cache export', () => {
     const steps = actionSteps('.github/actions/build-docker-image/action.yaml')
     const image = steps.find(step => step.id === 'image')
+    const browserImage = steps.find(step => step.id === 'browser-image')
     const exportStep = steps.find(step => step.with?.target === 'go-cache-files')
+    expect(browserImage.with['build-args']).toBe(image.with['build-args'])
     expect(exportStep.with['build-args']).toContain(image.with['build-args'])
     expect(exportStep.with['build-args']).toContain('GO_CACHE_EXPORT_TOKEN=')
   })

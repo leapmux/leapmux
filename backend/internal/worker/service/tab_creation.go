@@ -47,6 +47,8 @@ type creationFlight struct {
 	response *leapmuxv1.InnerRpcResponse
 	code     int32
 	message  string
+	domain   leapmuxv1.RpcErrorDomain
+	reason   leapmuxv1.RpcErrorReason
 }
 
 // tabCreationCoordinator owns admitted creation until a definite result or shutdown.
@@ -105,8 +107,13 @@ func (w creationResponse) SendResponse(r *leapmuxv1.InnerRpcResponse) error {
 	return nil
 }
 func (w creationResponse) SendError(code int32, message string) error {
+	return w.SendErrorWithDetails(code, message, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+func (w creationResponse) SendErrorWithDetails(code int32, message string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) error {
 	w.flight.code = code
 	w.flight.message = message
+	w.flight.domain = domain
+	w.flight.reason = reason
 	return nil
 }
 func (creationResponse) SendStream(*leapmuxv1.InnerStreamMessage) error {
@@ -194,6 +201,8 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 					}
 					flight.code = int32(codes.Internal)
 					flight.message = "Tab creation failed."
+					flight.domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED
+					flight.reason = leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED
 				}
 				op.releaseStartupAdmission()
 				c.mu.Lock()
@@ -210,7 +219,7 @@ func (svc *Service) coordinateCreation(ctx context.Context, caller channel.Calle
 		sendFailedPrecondition(sender, "tab creation continues on the Worker; retry the same request to learn its result")
 	case <-flight.done:
 		if flight.code != 0 {
-			_ = sender.SendError(flight.code, flight.message)
+			_ = sender.SendErrorWithDetails(flight.code, flight.message, flight.domain, flight.reason)
 		} else if flight.response != nil {
 			sendInnerResponse(sender, proto.CloneOf(flight.response))
 		} else {
@@ -329,9 +338,10 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		response, publishErr := svc.PublishTab(attempt, op.publication)
 		cancel()
 		var hosted *leapmuxv1.ResolveTabPublicationResponse
-		payloadTab := op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_FILE ||
-			op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_IMAGE ||
-			op.publication.GetTabType() == leapmuxv1.TabType_TAB_TYPE_ARTIFACTS
+		// Exclude TAB_TYPE_ARTIFACT because artifact viewer tabs use atomic
+		// pin retirement without a ResolveTabPublication confirmation step.
+		payloadTab := isPayloadTabType(op.publication.GetTabType()) &&
+			op.publication.GetTabType() != leapmuxv1.TabType_TAB_TYPE_ARTIFACT
 		if payloadTab && publishErr == nil && response.GetPublished() != nil {
 			attempt, cancel := context.WithTimeout(c.ctx, timeout)
 			hosted, publishErr = svc.ResolveTabPublication(attempt, op.publication)
@@ -567,7 +577,7 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {
 				sendCreationError(sender, &creationAbortedError{message: "the created payload was closed"})
@@ -604,6 +614,8 @@ func (c *tabCreationCoordinator) runCreationFlight(op *creationOperation, flight
 		flight.response = nil
 		flight.code = 0
 		flight.message = ""
+		flight.domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED
+		flight.reason = leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED
 		unlock := c.lock(op.key())
 		row, err := svc.Queries.GetTabCreation(c.ctx, queryKey)
 		unlock()

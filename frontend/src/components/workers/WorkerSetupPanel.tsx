@@ -22,6 +22,7 @@ import { useCopyButton } from '~/hooks/useCopyButton'
 import { hubOrigin } from '~/lib/hubSite'
 import { deriveWorkerSetupState } from '~/lib/sshGateways'
 import { isSoloMode } from '~/lib/systemInfo'
+import { extractUrlHost } from '~/lib/url'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
@@ -29,12 +30,7 @@ import { cliAuthLoginCommand } from './workerRegistrationCommands'
 import * as styles from './WorkerSetupPanel.css'
 
 export function formatHubHost(origin: string): string {
-  try {
-    return new URL(origin).host || origin
-  }
-  catch {
-    return origin
-  }
+  return extractUrlHost(origin) || origin
 }
 
 interface CopyableCliLineProps {

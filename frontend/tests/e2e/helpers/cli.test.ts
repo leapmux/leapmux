@@ -1,6 +1,7 @@
 import type { JsonValue } from '@bufbuild/protobuf'
 import { fromJson } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SCOPE_TOKENS } from '../../../src/generated/contracts/scopes'
 import { AdminUserService } from '../../../src/generated/proto/leapmux/v1/admin_pb'
 import { AuthService } from '../../../src/generated/proto/leapmux/v1/auth_pb'
 import { UserService } from '../../../src/generated/proto/leapmux/v1/user_pb'
@@ -30,20 +31,28 @@ afterEach(() => {
 })
 
 describe('mintCLITokenForAdmin', () => {
-  it('issues the token for the session user, which it selects by ID', async () => {
+  /**
+   * Run the helper against a hub whose IssueAPIToken reply carries no token, and return the hub requests.
+   * The helper stops there, before it writes a credential file.
+   */
+  async function issueWithoutToken() {
     const currentUser = {
       sessionReport: {
         user: { id: 'admin-id', username: 'admin' },
       },
     }
     fromJson(AuthService.method.getCurrentUser.output, currentUser)
-    // The reply carries no token, so the helper stops before it writes a credential file.
     const requests = hub(procedure => procedure === procedureOf(AuthService.method.getCurrentUser)
       ? Response.json(currentUser)
       : Response.json({}))
     await expect(mintCLITokenForAdmin({ hubUrl, adminToken: 'leapmux-session=admin' }))
       .rejects
       .toThrow('mintCLITokenForAdmin: no accessToken in IssueAPIToken response')
+    return requests
+  }
+
+  it('issues the token for the session user, which it selects by ID', async () => {
+    const requests = await issueWithoutToken()
     expect(requests.map(request => request.procedure)).toEqual([
       procedureOf(AuthService.method.getCurrentUser),
       procedureOf(UserService.method.elevateSession),
@@ -59,5 +68,30 @@ describe('mintCLITokenForAdmin', () => {
       ttlSeconds: '3600',
     })
     expect(issue?.body).not.toHaveProperty('userId')
+  })
+
+  it('requests every scope that the hub grants by default, so the credential reaches every procedure', async () => {
+    const requests = await issueWithoutToken()
+    const scopes = (requests[2]?.body as { scopes?: string[] } | undefined)?.scopes ?? []
+    expect([...scopes].sort()).toEqual(Object.values(SCOPE_TOKENS).sort())
+    // The browser scopes make the credential act as the user in a browser tab.
+    expect(scopes).toEqual(expect.arrayContaining(['browser:read', 'browser:write']))
+  })
+
+  it('requests the scopes that the caller gives instead of the default', async () => {
+    const currentUser = {
+      sessionReport: {
+        user: { id: 'admin-id', username: 'admin' },
+      },
+    }
+    const requests = hub(procedure => procedure === procedureOf(AuthService.method.getCurrentUser)
+      ? Response.json(currentUser)
+      : Response.json({}))
+    await expect(mintCLITokenForAdmin({ hubUrl, adminToken: 'leapmux-session=admin' }, {
+      scopes: ['agent:read'],
+    }))
+      .rejects
+      .toThrow('mintCLITokenForAdmin: no accessToken in IssueAPIToken response')
+    expect((requests[2]?.body as { scopes?: string[] } | undefined)?.scopes).toEqual(['agent:read'])
   })
 })

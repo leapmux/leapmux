@@ -104,3 +104,27 @@ func TestCheckWindowsTrailingDotOrSpace(t *testing.T) {
 	assert.ErrorIs(t, checkWindowsPath(`C:\Users\alice\repo.`, `C:`), ErrTrailingDotOrSpace)
 	assert.ErrorIs(t, checkWindowsPath(`\\fileserver.corp.example.\share\repo.`, `\\fileserver.corp.example.\share`), ErrTrailingDotOrSpace)
 }
+
+func TestIsReservedDeviceName(t *testing.T) {
+	t.Parallel()
+	reserved := []string{
+		"CON", "con", "Con.txt", "CON.", "con .log",
+		"PRN", "prn.pdf", "AUX", "aux .bin", "NUL", "nul.tar.gz",
+		"CONIN$", "conin$", "CONIN$.txt", "CONOUT$", "conout$ .log",
+		"COM0", "com0.txt", "COM1", "com9.log", "COM¹", "com²", "COM³.txt",
+		"LPT0", "lpt0.txt", "LPT1", "lpt9.log", "LPT¹", "lpt²", "LPT³.doc",
+	}
+	for _, name := range reserved {
+		assert.True(t, IsReservedDeviceName(name), "expected %q to be reserved", name)
+	}
+	allowed := []string{
+		"", ".", "..", "   ",
+		"CONSOLE", "CONIN", "CONOUT", "CONIN$$", "NULL", "AUX1", "PRN1",
+		"COM", "COM10", "COMa", "COM⁴",
+		"LPT", "LPT10", "LPTx", "LPT⁰",
+		"normal.txt", "my-con.md", "_con",
+	}
+	for _, name := range allowed {
+		assert.False(t, IsReservedDeviceName(name), "expected %q to be allowed", name)
+	}
+}

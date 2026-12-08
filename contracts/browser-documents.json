@@ -1,0 +1,8 @@
+{
+  "_readme": "Reserved synthetic host suffixes for offline Browser artifact documents served exclusively inside EgressProxy. Both the Go Worker/CLI and the TypeScript frontend consume these suffixes so offline document URLs are never exposed as tab titles, provenance links, or system-browser targets.",
+  "primaryHostSuffix": ".doc.leapmux.invalid",
+  "reservedHostSuffixes": [
+    ".doc.leapmux.invalid",
+    ".doc.leapmux.internal"
+  ]
+}

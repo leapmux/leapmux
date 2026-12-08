@@ -48,9 +48,10 @@ func (c integerEnumColumn) accepts(ordinal int64) bool {
 func integerEnumColumns() []integerEnumColumn {
 	return []integerEnumColumn{
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
-		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS), nil, false},
-		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS), nil, false},
+		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_BROWSER), nil, false},
+		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_BROWSER), nil, false},
 		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF), nil, false},
+		{"artifact_snapshot_provenance.capture_kind", "UPDATE artifact_snapshot_provenance SET capture_kind = ?", "SELECT typeof(capture_kind), capture_kind FROM artifact_snapshot_provenance", 1, int64(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"artifact_snapshots.markdown_preview_compression", fmt.Sprintf(`UPDATE artifact_snapshots
 			SET kind = %d, markdown_preview = X'01', markdown_preview_compression = ?1,
@@ -104,6 +105,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO tab_creations(user_id,worker_id,tab_id,tab_type,request_hash,request_payload,publication_payload,runtime_payload,state) VALUES ('user','worker','tab',1,zeroblob(32),X'',X'',X'',1)",
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload) VALUES ('user', 'payload-tab', 3, X'')",
 		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1)",
+		"INSERT INTO artifact_snapshot_provenance (snapshot_id, capture_kind) VALUES ('snapshot', 1)",
 		"INSERT INTO messages (id, agent_id, seq, source, content, content_compression) VALUES ('enum-message', 'enum-owner', 1, 1, X'7b7d', 1)",
 		"INSERT INTO agent_input_queue_items (id, agent_id, order_index, kind, state, idempotency_key) VALUES ('enum-input', 'enum-owner', 1, 1, 1, 'enum-key')",
 		"INSERT INTO control_deliveries (id, agent_id, kind, operation_id, instance_id, state) VALUES ('enum-response', 'enum-owner', 1, 'enum-request', 'enum-claim', 1)",
@@ -569,6 +571,12 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastAccepted: int32(leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SshTransportMode_name),
 		},
+		{
+			column:       "artifact_snapshot_provenance.capture_kind",
+			check:        "CHECK (capture_kind BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ArtifactBrowserCaptureKind_name),
+		},
 	} {
 		t.Run(c.column, func(t *testing.T) {
 			// Count rather than Contains: a CHECK that a second column copied
@@ -788,8 +796,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 6)")
-	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 7)")
+	assert.Equal(t, int32(7), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 3)")
@@ -825,6 +833,65 @@ func TestArtifactSnapshotSizeChecks(t *testing.T) {
 	}
 }
 
+// TestWorkerTabPayloadTypesMatchThePayloadKinds pins the tab types that
+// worker_tab_payloads admits to the kinds of TabPayload's oneof: a payload
+// kind that the CHECK refuses could never be stored, and a type that the CHECK
+// admits with no payload kind would be a row that nothing can decode.
+func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
+	t.Parallel()
+	var kinds []int64
+	fields := (&leapmuxv1.TabPayload{}).ProtoReflect().Descriptor().Oneofs().ByName("kind").Fields()
+	for i := range fields.Len() {
+		fieldName := string(fields.Get(i).Name())
+		name := "TAB_TYPE_" + strings.ToUpper(fieldName)
+		if fieldName == "artifact_library" {
+			name = "TAB_TYPE_ARTIFACTS"
+		}
+		ordinal, ok := leapmuxv1.TabType_value[name]
+		require.Truef(t, ok, "the payload kind %s identifies no TabType", fieldName)
+		kinds = append(kinds, int64(ordinal))
+	}
+	slices.Sort(kinds)
+	assert.Equal(t, []int64{
+		int64(leapmuxv1.TabType_TAB_TYPE_FILE),
+		int64(leapmuxv1.TabType_TAB_TYPE_IMAGE),
+		int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
+		int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS),
+		int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+	}, kinds)
+
+	data, err := os.ReadFile(workerMigration)
+	require.NoError(t, err)
+	_, suffix, found := strings.Cut(string(data), "CREATE TABLE worker_tab_payloads (")
+	require.True(t, found)
+	declaration, _, found := strings.Cut(suffix, "\n);")
+	require.True(t, found)
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 7)")
+
+	store := integerEnumStore(t)
+	var admitted []int64
+	for ordinal := int64(0); ordinal <= int64(lastDeclaredOrdinal(t, leapmuxv1.TabType_name))+1; ordinal++ {
+		_, err := store.ExecContext(t.Context(),
+			"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload, working_dir) VALUES ('enum-user', ?, ?, X'', '')",
+			fmt.Sprintf("enum-payload-%d", ordinal), ordinal)
+		if err == nil {
+			admitted = append(admitted, ordinal)
+		} else {
+			assert.ErrorContains(t, err, "CHECK constraint failed")
+		}
+	}
+	assert.Equal(t, kinds, admitted, "the CHECK admits exactly the payload kinds")
+}
+func TestBrowserTabIDIndexesUseTheBrowserOrdinal(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(workerMigration)
+	require.NoError(t, err)
+	for _, table := range []string{"worker_tab_payloads", "tab_creations"} {
+		assert.Contains(t, string(data), fmt.Sprintf(
+			"CREATE UNIQUE INDEX idx_%s_browser_id ON %s(CASE WHEN tab_type = %d THEN lower(tab_id) END);",
+			table, table, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+	}
+}
 func TestSemanticEventEnumColumnsMatchProto(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile(workerMigration)
@@ -923,8 +990,9 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 	content, err := os.ReadFile(workerMigration)
 	require.NoError(t, err)
 	expected := fmt.Sprintf(
-		"FROM worker_tab_payloads WHERE tab_type = %d;",
+		"FROM worker_tab_payloads WHERE tab_type IN (%d, %d);",
 		leapmuxv1.TabType_TAB_TYPE_FILE,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER,
 	)
 	assert.Contains(t, string(content), expected)
 
@@ -941,9 +1009,18 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'lib-tab', ?, '/repo', X'')",
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS)
 	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'browser-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_BROWSER)
+	require.NoError(t, err)
 
 	var nonGitCount int
 	require.NoError(t, store.QueryRowContext(t.Context(),
 		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab')").Scan(&nonGitCount))
 	assert.Equal(t, 0, nonGitCount)
+
+	var browserCount int
+	require.NoError(t, store.QueryRowContext(t.Context(),
+		"SELECT COUNT(*) FROM tab_locations WHERE tab_id = 'browser-tab'").Scan(&browserCount))
+	assert.Equal(t, 1, browserCount)
 }

@@ -121,3 +121,37 @@ func TestCreateFileDurablePublishesOnlyCompleteSyncedData(t *testing.T) {
 	}
 	assert.Equal(t, expected, recorder.calls)
 }
+
+func TestRenameNoReplace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("directory over existing directory returns ErrExist", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src")
+		dst := filepath.Join(dir, "dst")
+		require.NoError(t, os.Mkdir(src, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "marker"), []byte("new"), 0o600))
+		require.NoError(t, os.Mkdir(dst, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dst, "marker"), []byte("existing"), 0o600))
+
+		require.ErrorIs(t, RenameNoReplace(src, dst), os.ErrExist)
+		got, err := os.ReadFile(filepath.Join(dst, "marker"))
+		require.NoError(t, err)
+		assert.Equal(t, "existing", string(got))
+	})
+
+	t.Run("directory to absent destination succeeds", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src")
+		dst := filepath.Join(dir, "dst")
+		require.NoError(t, os.Mkdir(src, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "marker"), []byte("published"), 0o600))
+
+		require.NoError(t, RenameNoReplace(src, dst))
+		got, err := os.ReadFile(filepath.Join(dst, "marker"))
+		require.NoError(t, err)
+		assert.Equal(t, "published", string(got))
+	})
+}

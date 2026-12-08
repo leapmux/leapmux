@@ -1,6 +1,6 @@
 ---
 title: "Tabs & Layout"
-description: "Arrange your workspace canvas in LeapMux with agent, terminal, file, image, and artifact tabs. Build splits and grids, pop out floating windows, and switch between desktop and mobile layouts."
+description: "Arrange your workspace canvas in LeapMux with agent, terminal, browser, file, image, and artifact tabs. Build splits and grids, pop out floating windows, and switch between desktop and mobile layouts."
 type: docs
 weight: 5
 ---
@@ -11,12 +11,13 @@ The center of every workspace is a tiling canvas. Divide it into **tiles** (rect
 
 ## Tabs
 
-LeapMux supports five tab kinds:
+LeapMux supports six tab kinds:
 
 | Tab kind | What it holds | Learn more |
 | --- | --- | --- |
 | **Agent** | A coding-agent conversation and composer | [Coding Agents](/docs/using/coding-agents/) |
 | **Terminal** | A live shell pseudo-terminal (PTY) session | [Terminals](/docs/using/terminals/) |
+| **Browser** | A live web page that a browser on the Worker renders, for you and your agents | [Browser Tabs](/docs/using/browser/) |
 | **File** | A read-only file viewer or inline git diff | [File Browser](/docs/using/file-browser/) |
 | **Image** | A zoomable viewer for inline images opened from agent tool results | [Coding Agents](/docs/using/coding-agents/#images-in-tool-results) |
 | **Artifact** | A viewer for one saved revision of a report, diagram, chart, table, or file | [Interactive Artifacts](/docs/using/interactive-artifacts/) |
@@ -33,10 +34,14 @@ In any active (non-archived) workspace, open tabs from the tile's tab bar or key
 
 - **Recent agent buttons** — up to two buttons for your most recently used providers appear directly in the tab bar. Press `⌘N` / `Ctrl+N` to open an agent in the active tab's directory (or open **New workspace** when no workspace is active).
 - **New terminal button** — opens a terminal at the active tab's working directory (or opens the dialog when none is in scope). Shortcut: `⌘T` / `Ctrl+T`.
-- **More options (`+`)** — opens a menu listing all available providers (**New agent...**, `⇧⌘N` / `Ctrl+Shift+N`), all detected shells (**New terminal...**, `⇧⌘T` / `Ctrl+Shift+T`, with the Worker's default marked **(default)**), and **Advanced** toggles (**Expand agent thoughts** and **Show hidden messages**).
+- **More options (`+`)** — opens a menu with these sections:
+  - **Agents:** every available provider, and **New agent...** (`⇧⌘N` / `Ctrl+Shift+N`).
+  - **Terminals:** **New terminal...** (`⇧⌘T` / `Ctrl+Shift+T`), and every detected shell, with the Worker's default marked **(default)**.
+  - **Browser:** **Browser**, which opens a [browser tab](/docs/using/browser/) on the active tab's Worker.
+  - **Advanced:** the toggles **Expand agent thoughts** and **Show hidden messages**.
 - **Empty tab-bar space** — double-click empty space in the tab bar to open the **New agent** dialog.
 
-{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, and Advanced toggles" caption="The tab bar's + menu launches detected coding agents and shells directly or opens the full New agent and New terminal dialogs." >}}
+{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, Browser, and Advanced toggles" caption="The tab bar's + menu launches detected coding agents, shells, and a browser tab directly, or opens the full New agent and New terminal dialogs." >}}
 
 On narrow tiles, the tab bar collapses its controls into a single **`+`** button or a **`…`** overflow menu that also holds the tile's split, grid, and close actions.
 
@@ -48,7 +53,7 @@ Use **Open in tab** on a saved artifact in Chat to inspect that revision in the 
 - **Cycle tabs:** `⌘[` / `Ctrl+[` (or `⌘PageUp` / `Ctrl+PageUp`) and `⌘]` / `Ctrl+]` (or `⌘PageDown` / `Ctrl+PageDown`) wrap through tabs in the focused tile.
 - **Scroll overflow:** Scroll the mouse wheel over a crowded tab bar to scroll horizontally.
 - **Activity and custom status:** A small dot marks unseen activity and clears when you activate the tab. Scripts or agents can also attach a short status badge with a progress ring and tone using `leapmux tab status set` (see [CLI Guide](/docs/using/cli-guide/)). Hover a truncated status to read it in full.
-- **Renaming:** Double-click an **agent** or **terminal** tab to rename it inline (`Enter` commits, `Esc` cancels). File tabs, image tabs, and tabs inside an archived workspace cannot be renamed. An agent tab still using its auto-generated `Agent <Name>` title is renamed automatically from the plan title when the agent enters plan mode; any name you type manually is preserved.
+- **Renaming:** Double-click an **agent** or **terminal** tab to rename it inline (`Enter` commits, `Esc` cancels). File tabs, image tabs, browser tabs, and tabs inside an archived workspace cannot be renamed. An agent tab still using its auto-generated `Agent <Name>` title is renamed automatically from the plan title when the agent enters plan mode; any name you type manually is preserved.
 
 ### Closing tabs
 
@@ -138,7 +143,13 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 
 ## Empty tiles, sidebars, and mobile layout
 
-An empty focused tile shows quick buttons for **Open a new agent tab...** (`⌘N` / `Ctrl+N`) and **Open a new terminal tab...** (`⌘T` / `Ctrl+T`); you can also drag tabs directly into it. When no workspace is open, the canvas shows **Create a new workspace...** (`⌥⌘N` / `Ctrl+Alt+N`).
+An empty focused tile shows these quick buttons, and you can also drag tabs directly into it:
+
+- **Open a new agent tab...** (`⌘N` / `Ctrl+N`)
+- **Open a new terminal tab...** (`⌘T` / `Ctrl+T`)
+- **Open a new browser tab**
+
+When no workspace is open, the canvas shows **Create a new workspace...** (`⌥⌘N` / `Ctrl+Alt+N`).
 
 On **desktop**, LeapMux renders three columns: the left Workspaces sidebar (`⇧⌘[` / `Ctrl+Shift+[`), the center tiling canvas, and the right Files sidebar (`⇧⌘]` / `Ctrl+Shift+]`). Drag either sidebar border to resize it. When you shrink the browser window, LeapMux auto-collapses open sidebars if they would occupy more than half the viewport and restores auto-collapsed sidebars when space returns.
 

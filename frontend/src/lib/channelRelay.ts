@@ -39,11 +39,29 @@ export interface ChannelSocket {
   removeEventListener: (type: string, listener: (ev: any) => void) => void
 }
 
+/**
+ * The event type a ChannelSocket fires when its native relay shed one channel
+ * because the renderer fell behind. Only the Tauri relay socket fires it; a
+ * browser WebSocket never does.
+ */
+export const CHANNEL_OVERFLOW_EVENT = 'channeloverflow'
+
+/** The event of CHANNEL_OVERFLOW_EVENT: the channel that the relay shed. */
+export interface ChannelOverflowEvent {
+  channelId: string
+}
+
 export interface ChannelRelayDeps {
   createWebSocket: () => ChannelSocket
   wsOpenTimeoutMs: number
   /** Decrypted ChannelMessage for a worker channel (after length-prefix strip). */
   onFrame: (channelId: string, msg: ChannelMessage) => void
+  /**
+   * The native relay under the socket shed this channel because the renderer
+   * fell behind, and dropped frames of it. The socket stays open for every
+   * other channel; the coordinator closes this one.
+   */
+  onChannelOverflow: (channelId: string) => void
   /**
    * Tear down every live channel after the current socket closes.
    * `successorDialing` is true when a newer ensureWebSocket owns wsPromise —
@@ -185,6 +203,14 @@ export class ChannelRelay {
           // watch.
           if (this.ws === ws) {
             this.handleWebSocketMessage(event)
+          }
+        })
+
+        ws.addEventListener(CHANNEL_OVERFLOW_EVENT, (event: ChannelOverflowEvent) => {
+          // The same stale-socket fence as the message listener: an event of a
+          // superseded socket must not act on the channels of its successor.
+          if (this.ws === ws) {
+            this.deps.onChannelOverflow(event.channelId)
           }
         })
 

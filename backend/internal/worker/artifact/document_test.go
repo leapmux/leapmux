@@ -176,6 +176,26 @@ func TestInferKindFromPath(t *testing.T) {
 	}
 }
 
+func TestInferValidatedKind(t *testing.T) {
+	t.Parallel()
+
+	kind, doc := InferValidatedKind("metrics.csv", []byte("a,b\n1,2\n"), "custom.csv")
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV, kind)
+	require.NotNil(t, doc)
+	assert.Equal(t, "text/csv", doc.MediaType)
+	assert.Equal(t, "custom.csv", doc.FileName)
+
+	// Invalid bytes for an inferred extension fall back to BINARY with nil Document.
+	kind, doc = InferValidatedKind("corrupt.csv", []byte{0xff, 0xfe, 0x00, 0x01}, "corrupt.csv")
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, kind)
+	assert.Nil(t, doc)
+
+	// Unknown extension falls back to BINARY with nil Document.
+	kind, doc = InferValidatedKind("archive.bin", []byte("plain"), "archive.bin")
+	assert.Equal(t, leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, kind)
+	assert.Nil(t, doc)
+}
+
 func TestValidateSourceDisplaysAnySingleReportBlockInline(t *testing.T) {
 	t.Parallel()
 	for _, body := range []string{

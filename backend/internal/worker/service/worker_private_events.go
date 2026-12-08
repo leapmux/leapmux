@@ -38,34 +38,28 @@ import (
 // is long enough to lose a whole Stop: a subscriber that read "open" and then
 // blocked on the mutex would wake up after Stop had already emptied the map.
 //
-// `done` is what retires live subscribers, and no sender ever closes a
-// subscriber channel. Closing them from Stop is the obvious implementation and
-// it is unsafe: publish would race the close and panic with "send on closed
-// channel" -- fatally, since one publish path (the orphan reconciler's
-// RevokeRow, reached from a bare goroutine) has no recover above it. Closing a
-// single `done` instead makes that panic unreachable by construction rather
-// than merely excluded by a mutex.
+// Each subscriber has a context for its snapshot, queued sends, and retirement.
+// Publishers leave the event channels open and cancel an overloaded subscriber.
 type PrivateEventsBus struct {
 	mu          sync.RWMutex
-	subscribers map[string]map[string]*privateEventSubscriber
+	subscribers map[string]map[string]privateEventSubscriber
 	closed      bool
-	done        chan struct{}
 	bufSize     int
 }
 
 type privateEventSubscriber struct {
-	events   chan *leapmuxv1.WorkerPrivateEvent
-	overflow chan struct{}
-	visible  func(*leapmuxv1.WorkerPrivateEvent) bool
+	events  chan *leapmuxv1.WorkerPrivateEvent
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	visible func(*leapmuxv1.WorkerPrivateEvent) bool
 }
 
-var errPrivateEventOverflow = errors.New("private artifact state needs a fresh subscription")
+var errPrivateEventOverflow = errors.New("the private event subscription fell behind")
 
 // NewPrivateEventsBus returns a ready-to-use bus.
 func NewPrivateEventsBus() *PrivateEventsBus {
 	return &PrivateEventsBus{
-		subscribers: make(map[string]map[string]*privateEventSubscriber),
-		done:        make(chan struct{}),
+		subscribers: make(map[string]map[string]privateEventSubscriber),
 		bufSize:     32,
 	}
 }
@@ -78,11 +72,11 @@ func (b *PrivateEventsBus) Stop() {
 		return
 	}
 	b.closed = true
-	// Wakes every SnapshotAndSubscribe loop, which then runs its own deferred
-	// map cleanup. The map is deliberately NOT nilled: a subscriber released by
-	// `done` still has to delete its own entry, and a nil map would make that
-	// deferred write a panic.
-	close(b.done)
+	for _, subscribers := range b.subscribers {
+		for _, sub := range subscribers {
+			sub.cancel(nil)
+		}
+	}
 }
 
 // HasSubscribers reports whether owner currently has at least one active
@@ -94,7 +88,12 @@ func (b *PrivateEventsBus) HasSubscribers(owner userid.UserID) bool {
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return !b.closed && len(b.subscribers[owner.String()]) > 0
+	for _, sub := range b.subscribers[owner.String()] {
+		if sub.ctx.Err() == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // publish broadcasts evt to every subscriber owned by owner. An unminted
@@ -113,19 +112,17 @@ func (b *PrivateEventsBus) publish(owner userid.UserID, evt *leapmuxv1.WorkerPri
 	if b.closed {
 		return
 	}
-	for _, subscriber := range b.subscribers[owner.String()] {
-		if subscriber.visible != nil && !subscriber.visible(evt) {
+	for _, sub := range b.subscribers[owner.String()] {
+		if sub.ctx.Err() != nil {
+			continue
+		}
+		if sub.visible != nil && !sub.visible(evt) {
 			continue
 		}
 		select {
-		case subscriber.events <- evt:
+		case sub.events <- evt:
 		default:
-			if evt.GetArtifactRevisionsChanged() != nil {
-				select {
-				case subscriber.overflow <- struct{}{}:
-				default:
-				}
-			}
+			sub.cancel(errPrivateEventOverflow)
 		}
 	}
 }
@@ -287,10 +284,10 @@ func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEv
 // the caller's `worker_tab_payloads` rows, and sends them as
 // `TabPayloadRegistered` events ahead of any live traffic.
 //
-// Register first so live events can queue while the snapshot reads. Events can
-// appear twice, and the client applies registrations and revocations by tab ID.
-// If its queue fills, a subscriber can miss a live event. An overflow on an
-// artifact revision change signals the client to subscribe again.
+// Register-then-snapshot, not snapshot-then-register: registering first means
+// concurrent changes enter the subscriber's queue or retire the subscription
+// on overflow. An event can appear in both the snapshot and the live stream.
+// The client applies these state updates by tab ID.
 //
 // Quake commands, notification events and tab reveals belong to the live
 // stream. Replaying them would change the client view on every reconnect.
@@ -309,18 +306,21 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	ctx context.Context,
 	owner userid.UserID,
 	visible func(*leapmuxv1.WorkerPrivateEvent) bool,
-	snapshotFn func(owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent,
-	sendFn func(*leapmuxv1.WorkerPrivateEvent) error,
+	snapshotFn func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent,
+	sendFn func(context.Context, *leapmuxv1.WorkerPrivateEvent) error,
 ) error {
 	if owner.IsZero() {
 		return nil
 	}
 	ownerKey := owner.String()
 	subID := id.Generate()
-	subscriber := &privateEventSubscriber{
-		events:   make(chan *leapmuxv1.WorkerPrivateEvent, b.bufSize),
-		overflow: make(chan struct{}, 1),
-		visible:  visible,
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	sub := privateEventSubscriber{
+		events:  make(chan *leapmuxv1.WorkerPrivateEvent, b.bufSize),
+		ctx:     ctx,
+		cancel:  cancel,
+		visible: visible,
 	}
 
 	b.mu.Lock()
@@ -333,10 +333,10 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 	}
 	byID, ok := b.subscribers[ownerKey]
 	if !ok {
-		byID = make(map[string]*privateEventSubscriber)
+		byID = make(map[string]privateEventSubscriber)
 		b.subscribers[ownerKey] = byID
 	}
-	byID[subID] = subscriber
+	byID[subID] = sub
 	b.mu.Unlock()
 
 	defer func() {
@@ -350,40 +350,47 @@ func (b *PrivateEventsBus) SnapshotAndSubscribe(
 		b.mu.Unlock()
 	}()
 
-	// Read the snapshot outside the lock so a slow SQLite query can overlap
-	// delivery to every subscriber.
+	// Snapshot AFTER releasing the lock. The registration above is what makes
+	// that safe: every publication reaches the queue or retires this subscriber.
+	//
+	// It used to run under the WRITE lock, and the only production snapshotFn
+	// issues a SQLite query on a context with no deadline. Every publisher takes
+	// the read lock, so one subscriber's query stalled every other client's tab
+	// renames and file-tab events on that worker for its duration -- limited only
+	// by the connection pool, because SQLite waits for a lock without a
+	// practical limit (`sqlitedb.Open`). The sibling decision in
+	// crdt.Manager backgrounds an analogous DB lookup for exactly this reason.
 	var snapshot []*leapmuxv1.WorkerPrivateEvent
 	if snapshotFn != nil {
-		snapshot = snapshotFn(owner)
+		snapshot = snapshotFn(ctx, owner)
 	}
 
 	for _, evt := range snapshot {
+		if ctx.Err() != nil {
+			break
+		}
 		if visible != nil && !visible(evt) {
 			continue
 		}
-		if err := sendFn(evt); err != nil {
+		if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
 			return err
 		}
 	}
 
-	for {
-		select {
-		case <-subscriber.overflow:
-			return errPrivateEventOverflow
-		default:
-		}
+	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			return nil
-		case <-b.done:
-			// The bus announces shutdown on done.
-			return nil
-		case <-subscriber.overflow:
-			return errPrivateEventOverflow
-		case evt := <-subscriber.events:
-			if err := sendFn(evt); err != nil {
+		case evt := <-sub.events:
+			if ctx.Err() != nil {
+				break
+			}
+			if err := sendFn(ctx, evt); err != nil && ctx.Err() == nil {
 				return err
 			}
 		}
 	}
+	if errors.Is(context.Cause(ctx), errPrivateEventOverflow) {
+		return errPrivateEventOverflow
+	}
+	return nil
 }

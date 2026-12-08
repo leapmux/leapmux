@@ -213,6 +213,20 @@ describe('LastTabCloseDialog', () => {
     expect(screen.queryByText(/will keep running/)).toBeNull()
   })
 
+  // A Browser tab ends a browser session and stops no process of the branch,
+  // so it reads like a file viewer, not like an agent.
+  it('renders BranchStatusInfo with one browser and a Delete button when tabType is BROWSER', () => {
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      tabType: TabType.BROWSER,
+    }))
+    expect(screen.getByText('1 browser will be closed.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeInTheDocument()
+    expect(screen.queryByText(/will be stopped/)).toBeNull()
+    expect(screen.queryByText(/will keep running/)).toBeNull()
+  })
+
   it('cancel resolves cancel and dismisses', () => {
     const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
     const { onDismiss } = renderDialog(makeState({ resolve }))

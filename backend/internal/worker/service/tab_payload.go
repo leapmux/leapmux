@@ -13,7 +13,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
@@ -59,13 +61,16 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 		return fmt.Errorf("artifact viewers require transactional creation: %w", ErrInvalidTabPayload)
 	}
 	stored := proto.Clone(p.Payload).(*leapmuxv1.TabPayload)
+	if browserPayload := stored.GetBrowser(); browserPayload != nil {
+		browserPayload.Revision = 1
+	}
 	workingDir, err := resolveTabPayloadWorkingDir(stored)
 	if err != nil {
 		return fmt.Errorf("register tab payload: %w: %w", ErrInvalidTabPayload, err)
 	}
 	stored.WorkingDir = workingDir
 	sqlWorkingDir := workingDir
-	if !tabTypeParticipatesInGit(tabType) {
+	if !tabcreation.TabTypeParticipatesInGit(tabType) {
 		sqlWorkingDir = ""
 	} else {
 		release, err := s.lifecycle.admit(workingDir, tabPayloadLinkDir(stored))
@@ -107,7 +112,7 @@ func (s *TabPayloadStore) Register(ctx context.Context, p RegisterTabPayloadPara
 	// the canonical top-level against the tracked worktrees. Best-effort: a
 	// dir outside any tracked worktree leaves the tab unbound, matching
 	// today's behavior for non-worktree files.
-	if tabTypeParticipatesInGit(tabType) {
+	if tabcreation.TabTypeParticipatesInGit(tabType) {
 		s.linkTabToWorktree(ctx, owner.String(), tabPayloadLinkDir(stored), tabType, p.TabID)
 	}
 	s.publishRegistered(owner, p.TabID, stored)
@@ -173,24 +178,39 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 		return leapmuxv1.TabType_TAB_TYPE_ARTIFACT, nil
 	case *leapmuxv1.TabPayload_ArtifactLibrary:
 		return leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, nil
+	case *leapmuxv1.TabPayload_Browser:
+		// Only the RPC entry checks caller rights, creator, and binding.
+		// Stored payloads and events have no caller.
+		if kind.Browser.GetInitialDocument() != nil {
+			if kind.Browser.GetUrl() != "" {
+				return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("url must be empty when initial_document is set")
+			}
+			return leapmuxv1.TabType_TAB_TYPE_BROWSER, nil
+		}
+		if raw := kind.Browser.GetUrl(); raw != "" {
+			if err := browser.URLAllowedForMode(raw, kind.Browser.GetOffline()); err != nil {
+				return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, err
+			}
+		}
+		return leapmuxv1.TabType_TAB_TYPE_BROWSER, nil
 	default:
 		return leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, errors.New("payload specifies no tab kind")
 	}
 }
 
-// tabTypeParticipatesInGit reports whether tabs of this kind have a Git
-// working directory, link into worktree_tabs, or accept worktree removal on
-// close. Exhaustive so every new TabType explicitly opts in or out.
-func tabTypeParticipatesInGit(tabType leapmuxv1.TabType) bool {
-	switch tabType {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT,
-		leapmuxv1.TabType_TAB_TYPE_TERMINAL,
-		leapmuxv1.TabType_TAB_TYPE_FILE:
-		return true
-	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+// isPayloadTabType reports whether t is backed by a worker_tab_payloads row.
+// Exhaustive with no default so adding a TabType forces updating this switch.
+func isPayloadTabType(t leapmuxv1.TabType) bool {
+	switch t {
+	case leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+		leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		return true
+	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
+		leapmuxv1.TabType_TAB_TYPE_AGENT,
+		leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		return false
 	}
 	return false
@@ -198,17 +218,20 @@ func tabTypeParticipatesInGit(tabType leapmuxv1.TabType) bool {
 
 // tabPayloadLinkDir is the directory whose worktree this tab ref-counts.
 //
-// Only FILE tabs hold a file on disk inside a directory that `git worktree
-// remove` could delete, so only FILE returns a link directory (the file's own
-// directory). IMAGE and ARTIFACT tabs read SQLite/saved rows and never pin a
-// worktree.
+// FILE tabs pin the file's own directory so `git worktree remove` cannot delete
+// an open file's checkout. BROWSER tabs participate in Git and pin their
+// resolved working directory. IMAGE and ARTIFACT tabs read SQLite/saved rows
+// and never pin a worktree.
 func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
 	tabType, err := tabPayloadType(payload)
-	if err != nil || !tabTypeParticipatesInGit(tabType) {
+	if err != nil || !tabcreation.TabTypeParticipatesInGit(tabType) {
 		return ""
 	}
 	if file := payload.GetFile(); file != nil {
 		return filepath.Dir(file.GetFilePath())
+	}
+	if payload.GetBrowser() != nil {
+		return payload.GetWorkingDir()
 	}
 	return ""
 }

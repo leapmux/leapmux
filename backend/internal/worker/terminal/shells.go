@@ -29,6 +29,8 @@ func ResolveDefaultShell() string {
 // Each well-known shell name is resolved via exec.LookPath, which searches PATH.
 // Shells with different invocation modes get separate entries even when they
 // share a binary. For example, invoking Bash as sh activates POSIX mode.
+// LEAPMUX_SHELLS supplies the list in place of the PATH search. The default
+// shell still comes first.
 func ListAvailableShells() (shells []string, defaultShell string) {
 	return resolveShells()
 }

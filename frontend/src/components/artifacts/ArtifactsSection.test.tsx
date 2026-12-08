@@ -101,7 +101,7 @@ describe('ArtifactsSection', () => {
     await waitFor(() => expect(notifSpy).toHaveBeenCalledOnce())
 
     // Trigger Undo from the toast and verify UnhideArtifact fires.
-    notifSpy.mock.calls[0]![0].destination!.open()
+    notifSpy.mock.calls[0]![0].destination!.run()
     await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
 
     // Switch scope to All.

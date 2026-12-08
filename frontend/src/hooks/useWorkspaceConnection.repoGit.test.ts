@@ -125,6 +125,7 @@ function mountConnection() {
     dispose = d
     useWorkspaceConnection({
       workerOnline,
+      revealTab: vi.fn(),
       chatStore,
       agentInputQueueStore: createAgentInputQueueStore(),
       view,

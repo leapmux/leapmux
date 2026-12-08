@@ -125,7 +125,7 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	// All writes to this websocket go through one sendq drain goroutine,
 	// so the hub's per-worker read loop never blocks on this client's
 	// socket. See relayWriter for why that matters and why a lagging
-	// client is dropped rather than having its frames dropped.
+	// channel is closed rather than having its frames dropped.
 	//
 	// No deferred close here: sendq.Writer.run owns that (`defer
 	// w.Close()`), and a defer registered at this point would run AFTER
@@ -135,7 +135,9 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	// ordering.
 	writer := newRelayWriter(ctx, h.queuePool, func(writeCtx context.Context, msg *leapmuxv1.ChannelMessage) error {
 		return channelwire.WriteChannelMessage(writeCtx, wsConn, msg)
-	}, cancel, user.ID.String(), connID)
+	}, cancel, func(channelID string) {
+		h.closeShedChannel(user.ID.String(), connID, channelID)
+	}, user.ID.String(), connID)
 
 	// Register this connection for receiving channel messages.
 	h.channelMgr.BindUser(user.ID.String(), connID, func(msg *leapmuxv1.ChannelMessage) error {
@@ -232,6 +234,30 @@ func (h *ChannelRelayHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// closeShedChannel closes, end to end, a channel that connID's relay queue
+// shed because it held the most queued bytes. Removing the channel sends its
+// close sentinel to the frontend through that same queue, and the dispatcher
+// tells the Worker. The predicate matches the connection as well as the
+// channel: a tab that reconnected may have rebound the channel to a fresh
+// connection, and the shed belongs to the old one.
+//
+// The relay writer runs this on a goroutine of its own, never inline; see
+// newRelayWriter.
+func (h *ChannelRelayHandler) closeShedChannel(userID, connID, channelID string) {
+	closed := h.channelMgr.CloseByIDIf(channelID, func(info channelmgr.ChannelInfo) bool {
+		return info.ConnID == connID
+	})
+	for _, cc := range closed {
+		slog.Info("channel closed (relay queue shed it)",
+			"channel_id", cc.ChannelID,
+			"worker_id", cc.WorkerID,
+			"user_id", userID,
+			"conn_id", connID,
+		)
+	}
+	h.closeDispatcher.enqueueChannelCloses(closed)
+}
+
 // answerUnavailableChannel tells this connection that a channel it sent a frame
 // for is closed, so the frontend fails the requests on it at once and opens a
 // new channel for the next one.
@@ -255,8 +281,9 @@ func (h *ChannelRelayHandler) answerUnavailableChannel(writer *relayWriter, chan
 // relayFrontendMessageToWorker forwards one authorized frontend ciphertext frame
 // to the channel's worker: it enforces chunk-reassembly limits, resolves the
 // worker connection, and sends. A chunk-protocol violation, an offline worker,
-// or a broken worker stream returns errTerminalChannelRelay so the read loop
-// tears the channel down; a channel with no worker (already gone) is a no-op.
+// a broken worker stream, or a worker queue that shed this channel returns
+// errTerminalChannelRelay so the read loop tears the channel down; a channel
+// with no worker (already gone) is a no-op.
 func (h *ChannelRelayHandler) relayFrontendMessageToWorker(info channelmgr.ChannelInfo, msg *leapmuxv1.ChannelMessage) error {
 	channelID := info.ChannelID
 	workerID := info.WorkerID
@@ -310,9 +337,12 @@ func (h *ChannelRelayHandler) relayFrontendMessageToWorker(info channelmgr.Chann
 			ChannelMessage: msg,
 		},
 	}); err != nil {
-		// Over-budget on the data path fences the worker connection. Unlike
-		// the frontend relay there is no documented replay for this
-		// direction; recovery is the frontend reopening the channel.
+		// workermgr.ErrChannelShed ends this channel only: the Worker's queue
+		// shed it because it held the most queued bytes, and the read loop's
+		// close of this channel is the same close the shed asks for. Any other
+		// error means the Worker connection is gone. Either way the channel
+		// ends; unlike the frontend relay there is no documented replay for
+		// this direction, and recovery is the frontend reopening the channel.
 		slog.Debug("channel relay: failed to relay to worker",
 			"channel_id", channelID, "error", err)
 		return errTerminalChannelRelay

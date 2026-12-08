@@ -14,5 +14,10 @@
   "maxArtifactGraphEdges": 512,
   "maxArtifactTimelineSteps": 120,
   "maxArtifactTitleChars": 160,
-  "maxArtifactSummaryChars": 2000
+  "maxArtifactSummaryChars": 2000,
+  "maxArtifactProvenanceTabIdChars": 128,
+  "maxArtifactProvenancePageIdChars": 64,
+  "maxArtifactProvenanceUrlChars": 2048,
+  "maxArtifactProvenancePageTitleChars": 256,
+  "maxArtifactProvenanceElementLabelChars": 256
 }

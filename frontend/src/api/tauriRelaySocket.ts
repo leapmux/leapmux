@@ -11,13 +11,17 @@
  * orders events, or dedups registrations, this wrapper must too.
  */
 
+import type { ChannelOverflowEvent } from '~/lib/channelRelay'
 import { platformBridge } from '~/api/platformBridge'
+import { CHANNEL_OVERFLOW_EVENT } from '~/lib/channelRelay'
 import { createLogger } from '~/lib/logger'
 import { relayClaim } from '~/lib/relayClaim'
 
 const log = createLogger('tauriRelaySocket')
 
-type WSEventType = 'open' | 'close' | 'message' | 'error'
+// CHANNEL_OVERFLOW_EVENT is the one event a native WebSocket does not have: the
+// native relay shed one channel, and the socket stays open for the others.
+type WSEventType = 'open' | 'close' | 'message' | 'error' | typeof CHANNEL_OVERFLOW_EVENT
 interface WSListener { handler: EventListener, once: boolean }
 
 export class TauriRelayWebSocket {
@@ -71,6 +75,14 @@ export class TauriRelayWebSocket {
           else {
             this.handleClose(message as CloseEvent)
           }
+        },
+        onChannelOverflow: (channelId) => {
+          // Never a message, which ChannelManager would decode as a frame, and
+          // never after the close, which already retired every channel.
+          if (this.readyState === WebSocket.CLOSED)
+            return
+          const overflow: ChannelOverflowEvent = { channelId }
+          this.dispatch(CHANNEL_OVERFLOW_EVENT, Object.assign(new Event(CHANNEL_OVERFLOW_EVENT), overflow))
         },
       })
       if (!installed) {

@@ -1198,6 +1198,11 @@ type Agent interface {
 	DiscardOutput()
 	Wait() error
 	Stderr() string
+	// RootPID returns the PID of the process at the root of this agent's
+	// process tree while that process runs. It returns 0 when no process
+	// runs: before the start, after the exit, and between the turns of a
+	// provider that starts one process for each turn.
+	RootPID() int
 	HandleOutput(content []byte)
 	// OptionGroups returns every agent configuration axis (model, effort,
 	// permission mode, and provider-specific options) as option groups,

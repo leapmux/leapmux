@@ -1,4 +1,4 @@
-import type { LocalWorkerStatus, TunnelConfig } from './platformBridge'
+import type { LocalWorkerStatus, RelayReceiver, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -21,6 +21,7 @@ import {
   ProxyHttpResponseSchema,
   RelayCloseSchema,
   RelayReadResponseSchema,
+  TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
@@ -54,14 +55,19 @@ function encodeProxyResponseEnvelope(response: {
 
 function encodeRelayRead(
   cursor: bigint,
-  item: { data: Uint8Array } | { close: { code: number, reason: string, wasClean: boolean } },
+  item:
+    | { data: Uint8Array }
+    | { close: { code: number, reason: string, wasClean: boolean } }
+    | { channelOverflow: string },
 ): ArrayBuffer {
   const value = 'data' in item
     ? { case: 'data' as const, value: item.data }
-    : {
-        case: 'close' as const,
-        value: create(RelayCloseSchema, item.close),
-      }
+    : 'close' in item
+      ? {
+          case: 'close' as const,
+          value: create(RelayCloseSchema, item.close),
+        }
+      : { case: 'channelOverflow' as const, value: item.channelOverflow }
   const bytes = toBinary(RelayReadResponseSchema, create(RelayReadResponseSchema, {
     cursor,
     item: value,
@@ -966,6 +972,31 @@ describe('platformBridge tunnel operations', () => {
     expect(invocations).toEqual(['list_tunnels'])
   })
 
+  it.each([TunnelBindFailureReason.ADDRESS_IN_USE, TunnelBindFailureReason.ADDRESS_UNAVAILABLE])('passes native bind failure reason %i to the caller', async (reason) => {
+    const outcome = {
+      kind: 'bindFailure',
+      bindFailure: { reason, message: 'The requested socket is unavailable.' },
+    }
+    mockIPC(cmd => cmd === 'create_tunnel'
+      ? outcome
+      : list)
+
+    await expect(platformBridge.createTunnel(config, scope, async () => 'verified-key')).resolves.toEqual(outcome)
+  })
+
+  it.each([TunnelBindFailureReason.UNSPECIFIED, 999])('rejects unknown native bind failure reason %i', async (reason) => {
+    mockIPC(cmd => cmd === 'create_tunnel'
+      ? {
+          kind: 'bindFailure',
+          bindFailure: { reason, message: 'The requested socket is unavailable.' },
+        }
+      : list)
+
+    await expect(platformBridge.createTunnel(config, scope, async () => 'verified-key'))
+      .rejects
+      .toThrow('The desktop returned an unknown tunnel bind failure.')
+  })
+
   it('replays deletion natively and derives bulk targets from the scoped list', async () => {
     const invocations: string[] = []
     const args: unknown[] = []
@@ -1425,6 +1456,80 @@ describe('channel relay bridge', () => {
     await opened.promise
 
     expect(Array.from(new Uint8Array(await frame.promise))).toEqual([1, 2, 3])
+  })
+
+  // A shed channel is one channel's end, not the relay's: the pump hands the
+  // notice to the receiver in order and keeps reading the frames after it.
+  it('passes a channel overflow on and keeps reading', async () => {
+    const hold = deferred<ArrayBuffer>()
+    mockIPC((cmd, args) => {
+      if (cmd === 'open_channel_relay')
+        return null
+      if (cmd === 'read_channel_relay') {
+        switch ((args as { afterCursor: string }).afterCursor) {
+          case '0':
+            return encodeRelayRead(1n, {
+              data: new Uint8Array([1]),
+            })
+          case '1':
+            return encodeRelayRead(2n, { channelOverflow: 'ch-1' })
+          case '2':
+            return encodeRelayRead(3n, {
+              data: new Uint8Array([2]),
+            })
+          default:
+            return hold.promise
+        }
+      }
+      throw new Error(`unmocked Tauri command: ${cmd}`)
+    })
+
+    let abandoned = false
+    const delivered: string[] = []
+    await expect(platformBridge.openChannelRelay(7, {
+      isAbandoned: () => abandoned,
+      onMessage: message => delivered.push(message instanceof ArrayBuffer
+        ? `data:${Array.from(new Uint8Array(message)).join(',')}`
+        : `close:${message.code}`),
+      onChannelOverflow: channelId => delivered.push(`overflow:${channelId}`),
+    })).resolves.toBe(true)
+
+    await vi.waitFor(() => expect(delivered).toEqual(['data:1', 'overflow:ch-1', 'data:2']))
+    abandoned = true
+    hold.resolve(encodeRelayRead(4n, {
+      data: new Uint8Array([3]),
+    }))
+  })
+
+  // Only the channel relay carries channels. A shed on the user-events relay is
+  // a protocol error, and closes that relay like any other.
+  it.each([false, true])('rejects overflow on the user-events relay with overflow callback present %s', async (hasCallback) => {
+    mockIPC((cmd) => {
+      if (cmd === 'open_userevents_relay')
+        return null
+      if (cmd === 'read_userevents_relay')
+        return encodeRelayRead(1n, { channelOverflow: 'ch-1' })
+      throw new Error(`unmocked Tauri command: ${cmd}`)
+    })
+
+    const closed = deferred<{ code: number, reason: string }>()
+    const onChannelOverflow = vi.fn()
+    const receiver = {
+      isAbandoned: () => false,
+      onMessage: (message) => {
+        if (!(message instanceof ArrayBuffer))
+          closed.resolve(message)
+      },
+      ...(hasCallback
+        ? { onChannelOverflow }
+        : {}),
+    } satisfies RelayReceiver
+    await platformBridge.openUserEventsRelay(8, receiver)
+
+    const close = await closed.promise
+    expect(close.code).toBe(1006)
+    expect(close.reason).toMatch(/carries none/)
+    expect(onChannelOverflow).not.toHaveBeenCalled()
   })
 
   it('skips IPC when the attempt ends before the Tauri import settles', async () => {
@@ -3375,5 +3480,196 @@ describe('desktop interactive SSH authentication', () => {
       target: 'prod.example',
       action: 'bogus' as never,
     })).rejects.toThrow(/Invalid SSH sign-in action/)
+  })
+})
+
+// The desktop app shows a notification through its plugin. A click on it
+// reaches the listener of every window with the id that the notification was
+// shown under, and the shell brings the main window forward by itself.
+describe('platformBridge showNotification', () => {
+  let shown: Array<{ title: string, options: { body?: string, id?: number } }>
+  let clickListener: { onmessage: (payload: unknown) => void } | undefined
+  let registrations: number
+
+  beforeEach(() => {
+    resetDesktopBridgeStateForTests()
+    ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    shown = []
+    clickListener = undefined
+    registrations = 0
+    // The plugin shows a notification through `window.Notification`, which
+    // its init script replaces in the app.
+    class RecordedNotification {
+      static permission = 'granted'
+      constructor(title: string, options: { body?: string, id?: number }) {
+        shown.push({ title, options })
+      }
+    }
+    vi.stubGlobal('Notification', RecordedNotification)
+    mockIPC((cmd, args) => {
+      if (cmd === 'plugin:notification|register_listener') {
+        registrations++
+        clickListener = (args as { handler: { onmessage: (payload: unknown) => void } }).handler
+      }
+      return null
+    })
+  })
+
+  afterEach(() => {
+    clearMocks()
+    vi.unstubAllGlobals()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  function click(actionId: string, id: number | undefined) {
+    if (!clickListener)
+      throw new Error('The bridge registered no click listener.')
+    clickListener.onmessage({
+      actionId,
+      inputValue: null,
+      notification: id === undefined
+        ? null
+        : { id, title: 'Done', extra: {} },
+    })
+  }
+
+  it('shows a notification under an id, and a click on it opens what it is about', async () => {
+    const open = vi.fn()
+    await platformBridge.showNotification({ title: 'Done', body: 'All green', open })
+
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.title).toBe('Done')
+    expect(shown[0]!.options.body).toBe('All green')
+    const id = shown[0]!.options.id
+    expect(Number.isInteger(id)).toBe(true)
+    expect(id).toBeGreaterThanOrEqual(1)
+    expect(id).toBeLessThanOrEqual(0x7FFFFFFF)
+    expect(open).not.toHaveBeenCalled()
+
+    click('tap', id)
+    expect(open).toHaveBeenCalledOnce()
+  })
+
+  it('never draws a zero notification id when crypto returns 0 or 1', async () => {
+    const samples = [0, 1]
+    const spy = vi.spyOn(crypto, 'getRandomValues').mockImplementation((arr) => {
+      if (arr instanceof Uint32Array)
+        arr[0] = samples.shift() ?? 2
+      return arr
+    })
+    try {
+      await platformBridge.showNotification({
+        title: 'First',
+        body: '',
+        open: vi.fn(),
+      })
+      await platformBridge.showNotification({
+        title: 'Second',
+        body: '',
+        open: vi.fn(),
+      })
+      expect(shown).toHaveLength(2)
+      for (const entry of shown) {
+        expect(entry.options.id).toBeGreaterThanOrEqual(1)
+        expect(entry.options.id).toBeLessThanOrEqual(0x7FFFFFFF)
+      }
+      expect(shown[0]!.options.id).not.toBe(shown[1]!.options.id)
+    }
+    finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('listens once for every notification of the page', async () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    await platformBridge.showNotification({ title: 'One', body: '', open: first })
+    await platformBridge.showNotification({ title: 'Two', body: '', open: second })
+
+    expect(registrations).toBe(1)
+    click('tap', shown[1]!.options.id)
+    expect(second).toHaveBeenCalledOnce()
+    expect(first).not.toHaveBeenCalled()
+  })
+
+  it('shows a notification with nothing to open under no id, and registers no listener', async () => {
+    await platformBridge.showNotification({ title: 'Done', body: '' })
+
+    expect(shown).toHaveLength(1)
+    expect(shown[0]!.options.id).toBeUndefined()
+    expect(registrations).toBe(0)
+  })
+
+  it('shows nothing without the permission', async () => {
+    ;(globalThis.Notification as unknown as { permission: string }).permission = 'denied'
+    const open = vi.fn()
+
+    await expect(platformBridge.showNotification({ title: 'Done', body: '', open })).rejects.toThrow('notification permission denied')
+    expect(shown).toHaveLength(0)
+    expect(registrations).toBe(0)
+  })
+
+  // A browser shows its notifications through `showDesktopNotification`
+  // itself, so the bridge has nothing to show and nothing to listen for.
+  it('shows nothing outside the desktop app', async () => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+
+    await expect(platformBridge.showNotification({
+      title: 'Done',
+      body: '',
+      open: vi.fn(),
+    })).resolves.toBeUndefined()
+    expect(shown).toHaveLength(0)
+    expect(registrations).toBe(0)
+  })
+
+  // The notification still tells the user, and a click still brings the
+  // window forward; only the tab stays closed. The next notification tries
+  // to listen again.
+  it('shows a notification under no id while it cannot listen for clicks, and listens again for the next one', async () => {
+    const logs = captureLoggerOutput()
+    try {
+      let refusing = true
+      mockIPC((cmd, args) => {
+        // The core API retries a refused registration under the camelCase
+        // command name, so a refusal must cover both names.
+        if (cmd === 'plugin:notification|register_listener' || cmd === 'plugin:notification|registerListener') {
+          if (refusing)
+            throw new Error('the plugin refused the listener')
+          registrations++
+          clickListener = (args as { handler: { onmessage: (payload: unknown) => void } }).handler
+        }
+        return null
+      })
+      const first = vi.fn()
+      const second = vi.fn()
+
+      await platformBridge.showNotification({ title: 'One', body: '', open: first })
+      expect(shown).toHaveLength(1)
+      expect(shown[0]!.options.id).toBeUndefined()
+      expect(logs.messages('warn', 'desktop-notification-clicks')).toEqual(['cannot listen for clicks on desktop notifications'])
+
+      refusing = false
+      await platformBridge.showNotification({ title: 'Two', body: '', open: second })
+      expect(registrations).toBe(1)
+      const id = shown[1]!.options.id
+      expect(id).toBeTypeOf('number')
+      click('tap', id)
+      expect(second).toHaveBeenCalledOnce()
+      expect(first).not.toHaveBeenCalled()
+    }
+    finally {
+      logs.restore()
+    }
+  })
+
+  // The plugin reports a press on one of a notification's action buttons to
+  // the same listener; only a click on the notification itself opens it.
+  it('opens nothing for an action button of a notification', async () => {
+    const open = vi.fn()
+    await platformBridge.showNotification({ title: 'Done', body: '', open })
+
+    click('dismiss', shown[0]!.options.id)
+    expect(open).not.toHaveBeenCalled()
   })
 })

@@ -50,6 +50,7 @@ describe('FolderContextMenu', () => {
           onNewAgentAdvanced: vi.fn(),
           onNewTerminalWithShell: vi.fn(),
           onNewTerminalAdvanced: vi.fn(),
+          onNewBrowser: vi.fn(),
         }}
       />
     )))

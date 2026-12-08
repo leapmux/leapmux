@@ -143,7 +143,6 @@ enum Scope {
   // the hub's own security policy.
   SCOPE_ADMIN_APPS = 21;
   SCOPE_WORKER_SETUP = 22;
-
   // --- Artifact ------------------------------------------------------------
 
   // Read saved artifacts, revision history, and the Artifacts Library.
@@ -151,4 +150,20 @@ enum Scope {
   // Publish, revise, link, hide, or restore saved artifacts, and open or close
   // artifact viewer tabs.
   SCOPE_ARTIFACT_WRITE = 24;
+
+  // --- Browser ---------------------------------------------------------------
+
+  // Watch a Worker's browser tabs and read their pages: text, screenshots,
+  // console messages and network activity. It stands apart from
+  // SCOPE_FILE_READ, because a page can show a signed-in account.
+  SCOPE_BROWSER_READ = 25;
+  // Drive a Worker's browser tabs: navigate, click, type, upload, and run
+  // scripts in their pages. It is separate from reading, because acting in a
+  // signed-in page acts as that account.
+  //
+  // Uploading files from the Worker's filesystem (ActOnBrowser upload) also
+  // requires SCOPE_FILE_READ, and opening or driving a tab routed through
+  // another Worker's network (network_worker_id) also requires
+  // SCOPE_TUNNEL_OPEN.
+  SCOPE_BROWSER_WRITE = 26;
 }

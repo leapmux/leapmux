@@ -154,7 +154,7 @@ func (svc *Service) startArtifactDiscoveryTransfer(ctx context.Context, caller c
 		return nil, errArtifactAccess
 	}
 	if len(stages.stages) >= maxArtifactDiscoveryTransfers {
-		return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "too many discovery transfers"}
+		return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "too many discovery transfers"}
 	}
 	stage := &artifactDiscoveryTransfer{
 		id: id.Generate(), messageID: row.ID, owner: caller.UserID, lifetime: caller.ChannelLifetime,

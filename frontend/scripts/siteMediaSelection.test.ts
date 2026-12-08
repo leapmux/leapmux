@@ -79,6 +79,18 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(false)
   })
 
+  it('captures the Browser tab screenshots in a workspace of their own, with no SSH fixture and no video browser', () => {
+    const plan = parseMediaSelection(['browser-tab-agent-control', 'site/static/images/docs/browser-pick-popover-dark.png'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual(['browser-pick-popover', 'browser-tab-agent-control'])
+    expect([...plan.groups]).toEqual(['browser-tab'])
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(false)
+  })
+
   it('selects clips by canonical name, short key, or filename and preserves canonical order', () => {
     const plan = parseMediaSelection(['transcript-navigation-dark-2x.mp4', 'fleet'])
     expect(plan.mode).toBe('run')
@@ -89,6 +101,30 @@ describe('parseMediaSelection', () => {
     expect(plan.clips).toEqual(['fleet', 'navigation'])
     expect(plan.needsMainWorkspace).toBe(false)
     expect(plan.needsVideoBrowser).toBe(true)
+  })
+
+  it('selects the Browser tab clip without the main workspace or SSH fixture', () => {
+    const plan = parseMediaSelection(['browser', 'site/static/videos/docs/browser-tab-workflow-dark-2x.mp4'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.clips).toEqual(['browser'])
+    expect(plan.screenshots.size).toBe(0)
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(true)
+  })
+
+  it('records the Browser tab clip without building the main workspace or taking screenshots', () => {
+    const plan = parseMediaSelection(['browser', 'browser-tab-workflow-dark-2x.mp4'])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: ['browser'],
+      screenshots: new Set(),
+      needsMainWorkspace: false,
+      needsSshFixture: false,
+      needsVideoBrowser: true,
+    })
   })
 
   it('enables queue prep only when queue clip runs without the input-queue screenshot group', () => {

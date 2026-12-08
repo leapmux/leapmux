@@ -32,6 +32,9 @@ type sessionInfoCapturingWriter struct {
 
 func (m *sessionInfoCapturingWriter) SendResponse(_ *leapmuxv1.InnerRpcResponse) error { return nil }
 func (m *sessionInfoCapturingWriter) SendError(_ int32, _ string) error                { return nil }
+func (m *sessionInfoCapturingWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
+	return nil
+}
 func (m *sessionInfoCapturingWriter) SendStream(s *leapmuxv1.InnerStreamMessage) error {
 	resp := &leapmuxv1.WatchEventsResponse{}
 	if err := proto.Unmarshal(s.GetPayload(), resp); err != nil {

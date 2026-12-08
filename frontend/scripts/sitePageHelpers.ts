@@ -5,7 +5,7 @@
  */
 
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { BrowserContext, Locator, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import type { TabPresentationSchema } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { TranscriptNavStep } from './siteFleetScript'
@@ -23,6 +23,7 @@ import { assertNever } from '../src/lib/assertNever'
 import { deregisterWorkerViaAPI, getTestChannel, listWorkersViaAPI } from '../tests/e2e/helpers/api'
 import { RAIL, RAIL_DENSITY, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { compactionIndicator, compactionNoticeRows } from '../tests/e2e/helpers/compaction'
+import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { chatScrollContainer, composerEditor, interruptButton, queuePauseButton, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForSyntaxColors } from './syntaxColorWait'
 
@@ -453,6 +454,35 @@ export async function usePlainBusyText(context: BrowserContext): Promise<void> {
 /** Hide all tooltips on every page of a browser context so screenshots and clips never capture stray tooltips. */
 export async function hideSiteMediaTooltips(context: BrowserContext): Promise<void> {
   await injectContextStyle(context, HIDE_TOOLTIPS_STYLE)
+}
+
+/** Open an authenticated 2x browser context and page configured for site media capture. */
+export async function openSiteMediaPage(
+  browser: Browser,
+  hubUrl: string,
+  adminToken: string,
+  options: { theme: 'light' | 'dark', viewport: { width: number, height: number } },
+): Promise<{ ctx: BrowserContext, page: Page }> {
+  const adminCookie = parseSessionCookie(adminToken)
+  const ctx = await browser.newContext({
+    baseURL: hubUrl,
+    viewport: options.viewport,
+    deviceScaleFactor: 2,
+    colorScheme: options.theme,
+  })
+  await usePlainBusyText(ctx)
+  await hideSiteMediaTooltips(ctx)
+  await ctx.addCookies([
+    {
+      name: adminCookie.name,
+      value: adminCookie.value,
+      domain: E2E_BROWSER_HOST,
+      path: '/',
+      httpOnly: true,
+    },
+  ])
+  const page = await ctx.newPage()
+  return { ctx, page }
 }
 
 /**

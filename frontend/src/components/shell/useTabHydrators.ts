@@ -484,7 +484,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
         }
         return
       }
-      // Per-tab hydrators key the budget by tab id, so a tab entering the
+      // Per-tab hydrators key the budget by hydrationKey(tab), so a tab entering the
       // candidate set brings a fresh key with it and needs no explicit reset.
       for (const tab of candidates)
         void runFor(tab)
@@ -525,10 +525,10 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
               void runForBatch(wid, group)
             }
             else {
-              // Per-tab budgets are keyed by tab id, so each candidate on the
-              // returning worker needs its own reset.
+              // Per-tab budgets are keyed by hydrationKey(tab), so each candidate
+              // on the returning worker needs its own reset.
               for (const tab of group) {
-                retry.reset(tab.id)
+                retry.reset(hydrationKey(tab))
                 void runFor(tab)
               }
             }
@@ -585,8 +585,8 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
     })
   }
 
-  // FILE, IMAGE, and ARTIFACT all obtain their payload over the Worker E2EE
-  // channel. If a tab arrives before the private event stream supplies its
+  // FILE, IMAGE, ARTIFACT, and BROWSER all obtain their payload over the Worker
+  // E2EE channel. If a tab arrives before the private event stream supplies its
   // payload, GetTabPayload uses the same metadata mapping as the stream.
   //
   // `hydrated` ALONE, with no `!tab.filePath` clause and no second cache. The
@@ -618,8 +618,15 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       // build still could not decode, so leaving the tab un-hydrated would only
       // spin the retry loop forever.
       //
-      // An artifact tab shows its missing-reference state after this response.
-      // An unknown tab kind still falls back to the file view.
+      // What the tab then shows comes from its CRDT tab type, not from this
+      // early return. `tabView`'s assembly switches on that type and refuses
+      // one that this build does not know (`assertNever`), so a newer tab kind
+      // never renders as some other kind. A known kind whose payload did not
+      // decode or mismatches its tab type renders without its payload fields:
+      // a file viewer with no path, an image pane that holds "Loading image…",
+      // an artifact missing-reference state, or a browser pane with no URL.
+      // Do NOT restate this as "left un-hydrated on purpose" -- an earlier
+      // comment here claimed exactly that, and no such branch has ever existed.
       if (!payload || tabPayloadTypeForView(payload) !== tab.type)
         return
       // The patch is `tabPayloadMetadata`, shared with the private-event
@@ -630,14 +637,14 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       const fields = tabPayloadMetadata(payload)
       if (landed.title(tab.id))
         delete fields.title
-      opts.metadata.patch(tab.id, fields)
+      opts.metadata.patchPayload(tab.id, fields)
     },
   })
 
   // Both the payload RPC and the private stream can supply the working
   // directory. Resolve its checkout after either one, independently of the
   // repository that contains the file itself. Coalesce concurrent requests
-  // sharing (workerId, workingDir) so N FILE tabs in one repo send one RPC.
+  // sharing (workerId, workingDir) so N FILE/BROWSER tabs in one repo send one RPC.
   const fileCheckoutInFlight = new Map<string, Promise<string>>()
   const readSharedFileCheckoutRoot = (workerId: string, workingDir: string): Promise<string> => {
     const key = `${workerId}\0${workingDir}`
@@ -654,9 +661,10 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
 
   createTabHydration({
     kind: 'per-tab',
-    predicate: tab => tab.type === TabType.FILE && isHydrated(tab.id)
+    predicate: tab => (tab.type === TabType.FILE || tab.type === TabType.BROWSER)
+      && isHydrated(tab.id)
       && Boolean(tab.workerId && tab.workingDir)
-      && opts.metadata.get(tab.id)?.fileCheckoutRoot === undefined,
+      && opts.metadata.get(tab.id)?.checkoutRoot === undefined,
     fetch: async (tab) => {
       const { workerId, workingDir } = tab
       if (!workerId || !workingDir)
@@ -664,7 +672,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
       const root = await readSharedFileCheckoutRoot(workerId, workingDir)
       const current = resolveHydratable(tab)
       if (current?.workerId === workerId && current.workingDir === workingDir)
-        opts.metadata.patch(tab.id, { fileCheckoutRoot: root })
+        opts.metadata.patch(tab.id, { checkoutRoot: root })
     },
   })
 

@@ -15,6 +15,9 @@ enum TabType {
   TAB_TYPE_IMAGE = 4;
   TAB_TYPE_ARTIFACT = 5;
   TAB_TYPE_ARTIFACTS = 6;
+  // A browser session: one Chromium browser context that the Worker runs,
+  // with one or more pages. See BrowserTabPayload and WorkerBrowserService.
+  TAB_TYPE_BROWSER = 7;
 }
 
 // WorkspaceArchiveState identifies whether a workspace accepts mutations and

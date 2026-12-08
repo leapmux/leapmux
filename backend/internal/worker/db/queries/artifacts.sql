@@ -41,10 +41,13 @@ LIMIT 1;
 
 -- name: ListArtifactFamilies :many
 SELECT sqlc.embed(f), sqlc.embed(r),
-    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size
+    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
+    p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_families AS f
 JOIN artifact_revisions AS r ON r.id = f.latest_revision_id
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
+LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND (CAST(sqlc.arg(include_hidden) AS INTEGER) = 1 OR f.hidden_from_library_at IS NULL)
     AND (CAST(sqlc.arg(source_path) AS TEXT) = '' OR (f.source_path <> '' AND f.source_path = CAST(sqlc.arg(source_path) AS TEXT)))
@@ -96,6 +99,14 @@ INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, file_name,
     content_compression, uncompressed_size, markdown_preview, markdown_preview_compression, markdown_preview_size)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+-- name: CreateArtifactSnapshotProvenance :exec
+INSERT INTO artifact_snapshot_provenance (
+    snapshot_id, capture_kind, browser_tab_id, page_id, sanitized_url, page_title,
+    viewport_width, viewport_height, element_label, captured_at_unix_ms,
+    image_width, image_height
+)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
 -- name: AppendArtifactRevision :one
 INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, summary, created_at)
 VALUES (sqlc.arg(id), sqlc.arg(artifact_id),
@@ -104,19 +115,25 @@ VALUES (sqlc.arg(id), sqlc.arg(artifact_id),
 RETURNING *;
 
 -- name: GetArtifactRevision :one
-SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_snapshots), sqlc.embed(artifact_families)
+SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_snapshots), sqlc.embed(artifact_families),
+    p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
+LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
 WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 
 -- name: GetArtifactRevisionMetadata :one
 SELECT sqlc.embed(artifact_revisions), sqlc.embed(artifact_families), artifact_snapshots.kind,
     artifact_snapshots.schema_version, artifact_snapshots.media_type, artifact_snapshots.file_name,
-    artifact_snapshots.uncompressed_size
+    artifact_snapshots.uncompressed_size,
+    p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families ON artifact_families.id = artifact_revisions.artifact_id
+LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
 WHERE artifact_families.owner_user_id = ? AND artifact_revisions.id = ?;
 
 -- name: GetArtifactHead :one
@@ -151,10 +168,13 @@ WHERE artifact_tab_refs.user_id = sqlc.arg(user_id) AND f.owner_user_id = sqlc.a
 -- name: ListAccessibleArtifactRevisions :many
 SELECT sqlc.embed(artifact_revisions), artifact_snapshots.kind, artifact_snapshots.schema_version,
     artifact_snapshots.media_type, artifact_snapshots.file_name, artifact_snapshots.uncompressed_size,
-    f.derived_from_revision_id
+    f.derived_from_revision_id,
+    p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_revisions
 JOIN artifact_snapshots ON artifact_snapshots.id = artifact_revisions.snapshot_id
 JOIN artifact_families AS f ON f.id = artifact_revisions.artifact_id
+LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = artifact_snapshots.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id) AND f.id = sqlc.arg(artifact_id)
     AND (artifact_revisions.ordinal < sqlc.arg(before_ordinal) OR sqlc.arg(before_ordinal) = 0)
     AND (artifact_revisions.id = sqlc.arg(revision_id) OR sqlc.arg(revision_id) = '')
@@ -263,12 +283,15 @@ LIMIT 1;
 -- name: ListSavedMessageArtifacts :many
 SELECT ref.message_id, ref.block_locator, ref.observed_message_sha256,
     sqlc.embed(m), sqlc.embed(r), sqlc.embed(f),
-    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size
+    s.kind, s.schema_version, s.media_type, s.file_name, s.uncompressed_size,
+    p.capture_kind, p.browser_tab_id, p.page_id, p.sanitized_url, p.page_title,
+    p.viewport_width, p.viewport_height, p.element_label, p.captured_at_unix_ms, p.image_width, p.image_height
 FROM artifact_message_refs AS ref
 JOIN messages AS m ON m.id = ref.message_id
 JOIN artifact_revisions AS r ON r.id = ref.revision_id
 JOIN artifact_snapshots AS s ON s.id = r.snapshot_id
 JOIN artifact_families AS f ON f.id = r.artifact_id
+LEFT JOIN artifact_snapshot_provenance AS p ON p.snapshot_id = s.id
 WHERE f.owner_user_id = sqlc.arg(owner_user_id)
     AND ref.message_id IN (sqlc.slice('message_ids'))
 ORDER BY ref.message_id, ref.block_locator;

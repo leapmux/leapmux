@@ -80,6 +80,18 @@ type ownedTestResponseWriter struct {
 	owner *testStreamOwner
 }
 
+func (w *ownedTestResponseWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+	if scoped, ok := w.ResponseWriter.(interface {
+		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
+	}); ok {
+		return scoped.SendStreamContext(ctx, msg)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.SendStream(msg)
+}
+
 func (w *ownedTestResponseWriter) BindStream(controller channel.StreamController) (func(), bool) {
 	o := w.owner
 	o.mu.Lock()
@@ -190,6 +202,18 @@ func newTestProgressPublisher(t *testing.T, publish func(map[string]interface{})
 type submittedTestResponseWriter struct {
 	channel.ResponseWriter
 	ready func()
+}
+
+func (w *submittedTestResponseWriter) SendStreamContext(ctx context.Context, msg *leapmuxv1.InnerStreamMessage) error {
+	if scoped, ok := w.ResponseWriter.(interface {
+		SendStreamContext(context.Context, *leapmuxv1.InnerStreamMessage) error
+	}); ok {
+		return scoped.SendStreamContext(ctx, msg)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return w.SendStream(msg)
 }
 
 func (w *submittedTestResponseWriter) BindStream(controller channel.StreamController) (func(), bool) {

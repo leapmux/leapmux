@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test'
+import { SESSION_COOKIE_NAME } from '../../src/generated/contracts/headers'
 import { test } from './fixtures'
 import { deleteStorageDatabase } from './helpers/storage'
 import { loginViaUI, logoutViaUI } from './helpers/ui'
@@ -9,7 +10,7 @@ test.describe('authentication storage independence', () => {
   test('keeps an HttpOnly session after browser storage is cleared', async ({ page }) => {
     await loginViaUI(page)
     await expect(page).toHaveURL(/\/$/)
-    const session = (await page.context().cookies()).find(cookie => cookie.name === 'leapmux-session')
+    const session = (await page.context().cookies()).find(cookie => cookie.name === SESSION_COOKIE_NAME)
     expect(session).toBeDefined()
     expect(session!.httpOnly).toBe(true)
 

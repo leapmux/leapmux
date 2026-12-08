@@ -1511,7 +1511,9 @@ func (ch *Channel) routeResponse(correlationID uint64, resp *leapmuxv1.InnerRpcR
 		return
 	}
 	if rpcErr := resp.GetError(); rpcErr != nil {
-		ch.deliverStream(correlationID, channelwire.NewStreamError(rpcErr.GetCode(), rpcErr.GetMessage()))
+		ch.deliverStream(correlationID, channelwire.NewStreamErrorWithDetails(
+			rpcErr.GetCode(), rpcErr.GetMessage(), rpcErr.GetDomain(), rpcErr.GetReason(),
+		))
 	}
 }
 

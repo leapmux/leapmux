@@ -52,13 +52,29 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
   }
   const label = elementLabel(exactElement)
   const elementId = exactElement?.getAttribute('data-artifact-element-id')
+  const rawOriginKind = scope.getAttribute('data-artifact-origin-kind')
+  const rawOriginUrl = scope.getAttribute('data-artifact-origin-url')
+  const originKind = rawOriginKind === 'browser'
+    ? 'browser' as const
+    : undefined
+  const originUrl = originKind === 'browser' && rawOriginUrl
+    ? rawOriginUrl
+    : undefined
   return {
     title,
     revision,
     element: label,
+    ...(originKind
+      ? { originKind }
+      : {}),
+    ...(originUrl
+      ? { originUrl }
+      : {}),
     isCurrent: () => scope.isConnected
       && scope.getAttribute('data-artifact-revision') === identity
       && scope.getAttribute('data-artifact-ordinal') === revision
+      && scope.getAttribute('data-artifact-origin-kind') === rawOriginKind
+      && scope.getAttribute('data-artifact-origin-url') === rawOriginUrl
       && [...sourceNodes].every(node => node.isConnected && nearestContext(node, 'data-artifact-revision') === scope)
       && (exactElement === undefined || (exactElement.isConnected
         && nearestContext(exactElement, 'data-artifact-revision') === scope

@@ -1,9 +1,11 @@
 import type { Component } from 'solid-js'
 import type { BranchGitState, GitPublication } from '~/generated/proto/leapmux/v1/git_pb'
 import type { PathFlavor } from '~/lib/paths'
+import type { Tab } from '~/stores/tab.types'
 import { Show } from 'solid-js'
 import { WorkingTreeRows } from '~/components/common/WorkingTree'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonFailure, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
 import { pluralize } from '~/lib/plural'
 import { diffStatsFromRepo } from '~/stores/repoGit.store'
@@ -34,25 +36,50 @@ export interface BranchSnapshot {
   gitState?: BranchGitState
 }
 
+export type AffectedTabCounts = Partial<Record<TabType, number>>
+
 export interface AffectedTabs {
-  agents: number
-  terminals: number
   /**
-   * File-tab count. FILE tabs hold no running process, so they never
-   * contribute to the "will be stopped / keep running" verb — they're
-   * listed alongside agents/terminals only when relevant (e.g. the
-   * delete-branch dialog enumerating the whole branch group, or the
-   * last-tab dialog where the closed tab is itself a FILE tab).
+   * Per-kind tab counts keyed by `TabType`. Process kinds (`AGENT`, `TERMINAL`)
+   * take the `willStop` verb; viewer kinds (`FILE`, `IMAGE`, `BROWSER`) hold no
+   * branch process and are always described as "will be closed".
    */
-  files: number
-  /**
-   * Image-tab count, counted separately from `files` rather than folded into
-   * it: an IMAGE tab shows an image the agent returned, not a file, and
-   * "1 file will be closed" would name something the user never opened.
-   */
-  images: number
+  counts: AffectedTabCounts
   /** True when these tabs will be stopped; false when they keep running. */
   willStop: boolean
+}
+
+const PROCESS_TAB_LABELS: ReadonlyArray<readonly [TabType, string]> = [
+  [TabType.AGENT, 'agent'],
+  [TabType.TERMINAL, 'terminal'],
+]
+
+const VIEWER_TAB_LABELS: ReadonlyArray<readonly [TabType, string]> = [
+  [TabType.FILE, 'file'],
+  [TabType.IMAGE, 'image'],
+  [TabType.BROWSER, 'browser'],
+]
+
+/** Tally tabs by `TabType` for `BranchStatusInfo`'s `affectedTabs`. */
+export function countAffectedTabs(tabs: readonly Tab[]): AffectedTabCounts {
+  const counts: AffectedTabCounts = {}
+  for (const tab of tabs)
+    counts[tab.type] = (counts[tab.type] ?? 0) + 1
+  return counts
+}
+
+function hasAnyAffectedTabs(t: AffectedTabs | undefined): boolean {
+  if (!t)
+    return false
+  for (const [type] of PROCESS_TAB_LABELS) {
+    if ((t.counts[type] ?? 0) > 0)
+      return true
+  }
+  for (const [type] of VIEWER_TAB_LABELS) {
+    if ((t.counts[type] ?? 0) > 0)
+      return true
+  }
+  return false
 }
 
 export interface BranchStatusInfoProps {
@@ -195,7 +222,7 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           )
         }}
       </Show>
-      <Show when={props.affectedTabs && (props.affectedTabs.agents > 0 || props.affectedTabs.terminals > 0 || props.affectedTabs.files > 0 || props.affectedTabs.images > 0)
+      <Show when={hasAnyAffectedTabs(props.affectedTabs)
         ? props.affectedTabs
         : undefined}
       >
@@ -211,22 +238,31 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
 // to avoid the misleading "will be stopped" verb.
 function formatAffectedTabs(t: AffectedTabs): string {
   const processParts: string[] = []
-  if (t.agents > 0)
-    processParts.push(pluralize(t.agents, 'agent'))
-  if (t.terminals > 0)
-    processParts.push(pluralize(t.terminals, 'terminal'))
+  for (const [type, label] of PROCESS_TAB_LABELS) {
+    const count = t.counts[type] ?? 0
+    if (count > 0)
+      processParts.push(pluralize(count, label))
+  }
   const viewerParts: string[] = []
-  if (t.files > 0)
-    viewerParts.push(pluralize(t.files, 'file'))
-  if (t.images > 0)
-    viewerParts.push(pluralize(t.images, 'image'))
-  const closed = viewerParts.join(' and ')
+  for (const [type, label] of VIEWER_TAB_LABELS) {
+    const count = t.counts[type] ?? 0
+    if (count > 0)
+      viewerParts.push(pluralize(count, label))
+  }
+  const closed = joinWithAnd(viewerParts)
   if (processParts.length > 0) {
     const verb = t.willStop ? 'will be stopped' : 'will keep running'
-    const head = `${processParts.join(' and ')} ${verb}`
+    const head = `${joinWithAnd(processParts)} ${verb}`
     if (closed)
       return `${head}, ${closed} will be closed.`
     return `${head}.`
   }
   return `${closed || pluralize(0, 'file')} will be closed.`
+}
+
+/** "a", "a and b", or "a, b and c". */
+function joinWithAnd(parts: readonly string[]): string {
+  if (parts.length <= 2)
+    return parts.join(' and ')
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 }
