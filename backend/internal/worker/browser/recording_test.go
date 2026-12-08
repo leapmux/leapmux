@@ -126,16 +126,23 @@ func requireIndexMatchesTheDisk(t *testing.T, f *sessionFixture) {
 	t.Helper()
 	var onDisk int64
 	root := filepath.Join(f.dataDir(), "browser", "recordings")
-	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
 			return nil
 		}
 		info, err := d.Info()
-		if err == nil {
-			onDisk += info.Size()
+		if err != nil {
+			return err
 		}
+		onDisk += info.Size()
 		return nil
 	})
+	if walkErr != nil && !errors.Is(walkErr, os.ErrNotExist) {
+		require.NoError(t, walkErr, "walk the recordings on disk")
+	}
 	r := f.m.recorder
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -124,7 +124,7 @@ func (a *Agent) buildInput(content string, attachments []*leapmuxv1.Attachment) 
 func (a *Agent) writeTextAttachments(texts []agent.ClassifiedAttachment) ([]string, error) {
 	root, ok := repopaths.Dir(a.opts.WorkingDir)
 	if !ok {
-		return nil, fmt.Errorf("prepare the attachment directory: the working directory %q does not exist", a.opts.WorkingDir)
+		return nil, fmt.Errorf("prepare the attachment directory: the working directory \"%s\" does not exist", a.opts.WorkingDir)
 	}
 	parent := filepath.Join(root, repopaths.CategoryUploads, a.AgentID())
 	if err := os.MkdirAll(parent, 0o700); err != nil {

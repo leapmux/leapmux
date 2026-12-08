@@ -43,7 +43,16 @@ const fakeBrowserExtraURL = "LC_LEAPMUX_TEST_EXTRA_BROWSER_URL"
 // mark that run. It answers the calls of a start over the CDP pipes, and its
 // product states whether the start passed --no-sandbox. ok is false for any
 // other run of the binary.
+//
+// A copy whose name starts with fail-chrome instead prints a loader error and
+// exits 127, as a browser without its libraries does. A .cmd file cannot carry
+// Chrome's arguments through cmd.exe, so the failing browser is this binary
+// under that name rather than a script.
 func runAsFakeBrowser(args []string) (code int, ok bool) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "fail-chrome") {
+		fmt.Fprintln(os.Stderr, "chrome: error while loading shared libraries: libnss3.so: cannot open shared object file")
+		return 127, true
+	}
 	if len(args) == 1 && args[0] == "--version" {
 		// Locate asks an explicit executable for its version.
 		fmt.Println("FakeChrome 158.0.0.1")
@@ -516,21 +525,24 @@ func TestWorkerBrowserCheckStartsTheBrowserOverThePipe(t *testing.T) {
 	assert.Equal(t, fakeBrowserProduct+" (no sandbox)\n", o.stdout)
 }
 
-// failingBrowser writes an executable that prints a loader error to stderr
-// and exits, as a browser without its libraries does.
+// failingBrowser returns this test binary under a name that makes
+// runAsFakeBrowser print a loader error and exit, as a browser without its
+// libraries does.
 func failingBrowser(t *testing.T) string {
 	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
 	dir := t.TempDir()
+	name := "fail-chrome"
 	if runtime.GOOS == "windows" {
-		path := filepath.Join(dir, "chrome.cmd")
-		// Redirect before echo, and LF only: `echo text 1>&2` plus a CR after
-		// the handle makes cmd.exe report "The syntax of the command is
-		// incorrect."
-		testutil.WriteExecutable(t, path, "@echo off\n1>&2 echo chrome: error while loading shared libraries: libnss3.so: cannot open shared object file\nexit /b 127\n")
-		return path
+		name += ".exe"
 	}
-	path := filepath.Join(dir, "chrome")
-	testutil.WriteExecutable(t, path, "#!/bin/sh\necho 'chrome: error while loading shared libraries: libnss3.so: cannot open shared object file' >&2\nexit 127\n")
+	path := filepath.Join(dir, name)
+	if err := os.Link(exe, path); err != nil {
+		data, readErr := os.ReadFile(exe)
+		require.NoError(t, readErr)
+		testutil.WriteExecutable(t, path, string(data))
+	}
 	return path
 }
 
