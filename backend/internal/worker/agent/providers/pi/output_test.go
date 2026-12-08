@@ -1820,8 +1820,8 @@ func TestHandlePiOutput_ThinkingLevelChanged_RefreshesTheEffortSetting(t *testin
 	assert.Empty(t, sink.Messages(), "the settings notification states the change; a raw row would repeat it")
 }
 
-// Pi has no Auto level, so it announces the level that Auto runs, clamped to the model.
-// That level is not a choice: the selection stays Auto, and nothing is published.
+// Pi has no Auto level, so it announces the level that Auto sends. That level is not a
+// choice: the selection stays Auto, and nothing is published or sent again.
 func TestHandlePiOutput_ThinkingLevelChanged_KeepsAuto(t *testing.T) {
 	t.Parallel()
 
@@ -1829,14 +1829,15 @@ func TestHandlePiOutput_ThinkingLevelChanged_KeepsAuto(t *testing.T) {
 	a := newPiAgentWithSink(agent.NewProviderServices(sink))
 	a.thinkingLevel = agent.EffortAuto
 
-	handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"thinking_level_changed","level":"off"}`)))
+	handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"thinking_level_changed","level":"medium"}`)))
 
 	a.Mu.Lock()
 	selected, running := a.thinkingLevel, a.effectiveThinkingLevel
 	a.Mu.Unlock()
 	assert.Equal(t, agent.EffortAuto, selected)
-	assert.Equal(t, ThinkingOff, running)
+	assert.Equal(t, DefaultThinkingLevel, running)
 	assert.Zero(t, sink.SettingsRefreshCount())
+	assert.True(t, a.autoRestate.Idle(), "Pi runs the level of Auto, so nothing is sent again")
 }
 
 // Pi sends a thinking event before set_model replies. The local model still holds

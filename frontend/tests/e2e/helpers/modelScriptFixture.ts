@@ -125,13 +125,25 @@ export interface ModelScriptLifecycle {
 }
 
 /**
+ * A new scenario ID: `test-` and a UUID whose last group of 12 hex digits is split in two groups of 6.
+ *
+ * No run of hex digits in the ID reaches 12. An agent can shorten such a run in the text that it sends to a model:
+ * omp keeps the first 7 digits of each run of 12 or more in the request of its judge (`tiny/message-preproc.ts` of
+ * omp 19.3.0). A marker that loses digits selects no scenario, so the mock answers no rule of the test.
+ */
+export function newScenarioID(): string {
+  const uuid = randomUUID()
+  return `test-${uuid.slice(0, -6)}-${uuid.slice(-6)}`
+}
+
+/**
  * Register one scenario and return it with its teardown.
  *
  * `fixtures.ts` wraps this as the `modelScript` fixture. It stays a plain
  * function so the helper's own unit test does not need a browser.
  */
 export async function startModelScript(serverURL: string, options: ModelScriptOptions = {}): Promise<ModelScriptLifecycle> {
-  const id = `test-${randomUUID()}`
+  const id = newScenarioID()
   // registerMockModelScenario adds housekeeping rules even when the ordered queue has no steps.
   // Later queue calls add those steps.
   await registerMockModelScenario(serverURL, id, { steps: [] })

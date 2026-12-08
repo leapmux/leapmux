@@ -62,7 +62,20 @@ func nativeThinkingLevel(selection string) string {
 // The requested pair goes in FIRST, so a failed state read still moves off the
 // prior model. set_model already succeeded, so the prior model is certainly
 // wrong and the requested one is the best answer left.
+//
+// The caller holds sessionMu and marks its settings change (beginSettingsChange).
 func (a *Agent) applyModel(modelID, providerID string, timeout time.Duration) error {
+	if err := a.stateModel(modelID, providerID, timeout); err != nil {
+		return err
+	}
+	a.refreshStateAfter(CommandSetModel, timeout)
+	return nil
+}
+
+// stateModel sends set_model and records the requested pair once Pi accepts it. An
+// empty providerID takes the provider of the model from the catalog. The caller reads
+// what Pi then runs.
+func (a *Agent) stateModel(modelID, providerID string, timeout time.Duration) error {
 	if providerID == "" {
 		providerID = a.providerForModel(modelID)
 	}
@@ -74,7 +87,6 @@ func (a *Agent) applyModel(modelID, providerID string, timeout time.Duration) er
 	a.model = modelID
 	a.provider = providerID
 	a.Mu.Unlock()
-	a.refreshStateAfter(CommandSetModel, timeout)
 	return nil
 }
 
@@ -85,6 +97,8 @@ func (a *Agent) applyModel(modelID, providerID string, timeout time.Duration) er
 // supports (xhigh becomes high on a model without xhigh), and set_thinking_level
 // answers no level. The catalog offers xhigh for every reasoning model, so a request
 // can name a level that Pi runs as another one.
+//
+// The caller holds sessionMu and marks its settings change (beginSettingsChange).
 func (a *Agent) applyThinkingLevel(selection string, timeout time.Duration) error {
 	if err := a.stateThinkingLevel(selection, timeout); err != nil {
 		return err
@@ -98,10 +112,8 @@ func (a *Agent) applyThinkingLevel(selection string, timeout time.Duration) erro
 // runs.
 //
 // The selection goes in BEFORE the command, so a failed state read still moves off the
-// prior selection. It must also precede the thinking_level_changed event, which Pi sends
-// before it answers: the event handler keeps a selected Auto, but it would publish the
-// level that Auto runs over a selection recorded later. A refused command restores the
-// prior selection, because Pi keeps the prior level.
+// prior selection. A refused command restores the prior selection, because Pi keeps the
+// prior level.
 func (a *Agent) stateThinkingLevel(selection string, timeout time.Duration) error {
 	a.Mu.Lock()
 	prior := a.thinkingLevel
@@ -122,7 +134,8 @@ func (a *Agent) stateThinkingLevel(selection string, timeout time.Duration) erro
 // refreshStateAfter reads Pi's state with get_state and folds the model, the
 // provider and the thinking level into the agent. A failed read keeps the values
 // that the caller recorded from its request, because the command that precedes the
-// read already succeeded, so the prior values are certainly wrong.
+// read already succeeded, so the prior values are certainly wrong. The caller holds
+// sessionMu.
 func (a *Agent) refreshStateAfter(command string, timeout time.Duration) {
 	stateRaw, err := a.sendPiCommand(CommandGetState, nil, timeout)
 	if err != nil {
@@ -130,10 +143,96 @@ func (a *Agent) refreshStateAfter(command string, timeout time.Duration) {
 			"agent_id", a.AgentID(), "after", command, "error", err)
 		return
 	}
-	a.sessionMu.Lock()
 	update := a.applyStateResponse(stateRaw)
 	update.publish(a.sink)
-	a.sessionMu.Unlock()
+}
+
+// beginSettingsChange marks the settings commands that LeapMux sends now, and
+// returns the function that ends the mark. Pi announces a level that one of them
+// moves, and the operation reads Pi's state back when it ends, so an announcement
+// in the mark is no change of Pi's own: the handlers neither publish it nor state
+// Auto again for it (see handlePiThinkingLevelChanged). The caller holds sessionMu,
+// which serializes the operations that set the mark.
+func (a *Agent) beginSettingsChange() func() {
+	a.Mu.Lock()
+	a.applyingSettings = true
+	a.Mu.Unlock()
+	return func() {
+		a.Mu.Lock()
+		a.applyingSettings = false
+		a.Mu.Unlock()
+	}
+}
+
+// piSettingsValues are the axes that the agent publishes: the model, its provider,
+// and the selected thinking level.
+type piSettingsValues struct {
+	model, provider, effort string
+}
+
+// settingsValuesLocked returns the axes that the agent holds now. The caller holds Mu.
+func (a *Agent) settingsValuesLocked() piSettingsValues {
+	return piSettingsValues{model: a.model, provider: a.provider, effort: a.thinkingLevel}
+}
+
+// publishSettingsSince publishes each axis that moved since prior, and nothing when
+// none moved.
+func (a *Agent) publishSettingsSince(prior piSettingsValues) {
+	a.publishPiSettings(func() map[string]string {
+		refresh := map[string]string{}
+		if a.model != prior.model {
+			refresh[agent.OptionIDModel] = a.model
+		}
+		if a.provider != prior.provider {
+			refresh[OptionProvider] = a.provider
+		}
+		if a.thinkingLevel != prior.effort {
+			refresh[agent.OptionIDEffort] = a.thinkingLevel
+		}
+		return refresh
+	})
+}
+
+// scheduleAutoRestate states Auto again, off the calling goroutine, after a change
+// that LeapMux did not make moved Pi off the level of Auto: an extension that
+// switches the model makes Pi take the level of its settings. The reader goroutine
+// calls this, and the work waits for sessionMu, which a settings operation holds
+// while it waits for a response that only the reader goroutine delivers. Requests
+// during a run coalesce into one more run.
+func (a *Agent) scheduleAutoRestate() {
+	a.autoRestate.Run("auto", a.restateAuto)
+}
+
+// restateAuto sends the level of Auto again while Auto is selected, reads Pi's
+// state, and publishes what moved: the model that the extension chose, or, when Pi
+// refuses the level, the level that Pi runs, because a selected Auto must not stay
+// on a session that does not run it. It holds sessionMu, so it runs between the
+// settings operations, and it re-reads the selection under that lock, so a level
+// that the user chose meanwhile stays.
+func (a *Agent) restateAuto() {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	a.Mu.Lock()
+	held := !a.StoppedLocked() && a.thinkingLevel == agent.EffortAuto
+	prior := a.settingsValuesLocked()
+	a.Mu.Unlock()
+	if !held {
+		return
+	}
+	end := a.beginSettingsChange()
+	timeout := a.APITimeout()
+	if err := a.stateThinkingLevel(agent.EffortAuto, timeout); err != nil {
+		slog.Warn("pi set_thinking_level for Auto after a native change failed; showing the level that Pi runs",
+			"agent_id", a.AgentID(), "error", err)
+		a.Mu.Lock()
+		if a.thinkingLevel == agent.EffortAuto {
+			a.thinkingLevel = ""
+		}
+		a.Mu.Unlock()
+	}
+	a.refreshStateAfter(CommandSetThinkingLevel, timeout)
+	end()
+	a.publishSettingsSince(prior)
 }
 
 // OptionGroups returns the model group and the thinking-level (effort) group
@@ -150,7 +249,14 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 
 // UpdateSettings applies model, thinking-level, and provider changes live so
 // the next prompt picks them up without a restart.
+//
+// It holds sessionMu for the whole update, so a restatement of Auto (restateAuto)
+// runs before or after it, never between its commands.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	end := a.beginSettingsChange()
+	defer end()
 	a.Mu.Lock()
 	curEffort := a.thinkingLevel
 	curModel := a.model

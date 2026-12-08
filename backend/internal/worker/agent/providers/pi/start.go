@@ -247,6 +247,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 // always stated, because no level that Pi reports tells Auto apart. The model goes
 // first, because set_model takes the level of the Pi settings.
 func (a *Agent) applyLaunchSettings(model, effort string, timeout time.Duration) {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	end := a.beginSettingsChange()
+	defer end()
 	a.Mu.Lock()
 	running := a.model
 	a.Mu.Unlock()

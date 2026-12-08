@@ -5,9 +5,9 @@ import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MOCK_MODEL_IDS } from './mockAgentEnvironment'
 import { MOCK_SESSION_TITLE, readScenarioStatus } from './mockModelScenario'
-import { MAX_SCENARIO_REQUEST_RECORDS } from './mockModelScript'
+import { MAX_SCENARIO_REQUEST_RECORDS, SCENARIO_ID_PATTERN, scenarioIDFromTexts } from './mockModelScript'
 import { createMockModelServer } from './mockModelServer'
-import { expectTurnEndedAfter, modelScriptFixtures, runModelScriptFixture, startModelScript } from './modelScriptFixture'
+import { expectTurnEndedAfter, modelScriptFixtures, newScenarioID, runModelScriptFixture, startModelScript } from './modelScriptFixture'
 import { currentTestDeadline, WAIT_REPORT_MARGIN_MS } from './testDeadline'
 
 const servers: MockModelServer[] = []
@@ -149,6 +149,30 @@ describe('expectTurnEndedAfter', () => {
     const read = vi.fn(async () => status(1))
     await expect(expectTurnEndedAfter({ status: read }, nextStep)).rejects.toThrow('one or more ordered steps')
     expect(read).not.toHaveBeenCalled()
+  })
+})
+
+describe('newScenarioID', () => {
+  // The rule of omp 19.3.0 that shortens a run of hex digits in the request of its judge.
+  const HEX_RUN_THAT_OMP_SHORTENS = /\b[0-9a-f]{12,}\b/i
+
+  it('holds no run of hex digits that an agent shortens', () => {
+    for (let index = 0; index < 1000; index++) {
+      const id = newScenarioID()
+      expect(id).toMatch(SCENARIO_ID_PATTERN)
+      expect(id).toMatch(/^test-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{6}-[0-9a-f]{6}$/)
+      expect(id).not.toMatch(HEX_RUN_THAT_OMP_SHORTENS)
+    }
+  })
+
+  it('gives a marker that selects its scenario after omp shortens the hex runs of the text', () => {
+    const id = newScenarioID()
+    const shortened = `State:\n<request>Run.\n\nLEAPMUXE2ESCENARIO:${id}</request>`.replace(/\b[0-9a-f]{12,}\b/gi, run => run.slice(0, 7))
+    expect(scenarioIDFromTexts([shortened])).toBe(id)
+  })
+
+  it('gives a new ID on each call', () => {
+    expect(newScenarioID()).not.toBe(newScenarioID())
   })
 })
 
