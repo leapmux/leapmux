@@ -892,16 +892,35 @@ func (s *Store) Move(ctx context.Context, agentID, inputID, beforeInputID string
 	if err != nil {
 		return Snapshot{}, err
 	}
-	items = prioritizedItems(items, q.now)
+	moved, err := q.moveWithinSegment(ctx, prioritizedItems(items, q.now), inputID, beforeInputID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if moved {
+		if err := q.bumpRevision(ctx); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	return q.commitSnapshot(ctx)
+}
+
+// moveWithinSegment writes the move that Move describes. items is one read of
+// the queue in effective order at q.now. It reports false when the item is its
+// own destination, which writes nothing. A refusal writes nothing either,
+// because every check runs before the first write.
+//
+// Move uses it, and so does promoteToHead, so a steer or a preemption moves an
+// item by exactly the rule that a user's Move follows.
+func (q *queueTx) moveWithinSegment(ctx context.Context, items []OrderingMetadata, inputID, beforeInputID string) (bool, error) {
 	from := indexOfItem(items, inputID)
 	if from < 0 {
-		return Snapshot{}, ErrNotFound
+		return false, ErrNotFound
 	}
 	if lockedInputState(items[from].State) {
-		return Snapshot{}, ErrConflict
+		return false, ErrConflict
 	}
 	if beforeInputID == inputID {
-		return q.commitSnapshot(ctx)
+		return false, nil
 	}
 	group := reorderGroup(items[from], q.now)
 	// The source's segment: the run of items that a move may traverse. The
@@ -915,18 +934,18 @@ func (s *Store) Move(ctx context.Context, agentID, inputID, beforeInputID string
 	if beforeInputID != "" {
 		to := indexOfItem(items, beforeInputID)
 		if to < 0 {
-			return Snapshot{}, ErrNotFound
+			return false, ErrNotFound
 		}
 		if lockedInputState(items[to].State) {
-			return Snapshot{}, ErrConflict
+			return false, ErrConflict
 		}
 		if reorderGroup(items[to], q.now) != group {
-			return Snapshot{}, ErrScheduleOrder
+			return false, ErrScheduleOrder
 		}
 		if segments[to] != segments[from] {
 			// The destination shares the group but a locked row separates it
 			// from the source, so no unlocked segment spans both.
-			return Snapshot{}, ErrConflict
+			return false, ErrConflict
 		}
 	}
 	// The segment's slots, in the ascending order one group's effective order
@@ -946,14 +965,11 @@ func (s *Store) Move(ctx context.Context, agentID, inputID, beforeInputID string
 	} else {
 		order = slices.Insert(order, slices.Index(order, beforeInputID), inputID)
 	}
-	if err := writeOrderSlots(ctx, q.tx, agentID, order, slots); err != nil {
-		return Snapshot{}, err
+	if err := writeOrderSlots(ctx, q.tx, q.agentID, order, slots); err != nil {
+		return false, err
 	}
 	q.staged.bypassBackgroundWorkInputID = ""
-	if err := q.bumpRevision(ctx); err != nil {
-		return Snapshot{}, err
-	}
-	return q.commitSnapshot(ctx)
+	return true, nil
 }
 
 func indexOfItem[T priorityItem](items []T, id string) int {
@@ -1199,38 +1215,45 @@ func (s *Store) PrepareRetry(ctx context.Context, agentID string) (*PreparedDisp
 	return s.prepare(ctx, agentID, "", dispatchRetry, false)
 }
 
+// PrepareSteer reserves inputID for a steer into the running turn. The input
+// may wait behind the head: the store then moves it to the head first (see
+// promoteToHead).
 func (s *Store) PrepareSteer(ctx context.Context, agentID, inputID string, rowAtEcho bool) (*PreparedDispatch, Snapshot, error) {
-	// Steering always addresses one item. An empty ID would skip the head test
-	// below and reserve whatever sits at the head, and the manager's recovery
-	// paths would then requeue by that same empty ID and match no row, so the
-	// item would stay DISPATCHING until the Worker restarts.
-	if !validateIdentity(inputID) {
-		return nil, Snapshot{}, ErrNotHead
-	}
-	return s.prepare(ctx, agentID, inputID, dispatchSteering, rowAtEcho)
+	return s.prepareAddressed(ctx, agentID, inputID, dispatchSteering, rowAtEcho)
 }
 
 func (s *Store) prepareBypass(ctx context.Context, agentID, inputID string, mode dispatchMode) (*PreparedDispatch, Snapshot, error) {
+	return s.prepareAddressed(ctx, agentID, inputID, mode, false)
+}
+
+// prepareAddressed prepares a dispatch of the one input that a caller
+// addressed. Such a dispatch always addresses one item: prepare reads an empty
+// ID as "the head", and the manager's recovery paths would then requeue by
+// that same empty ID and match no row, so the item would stay DISPATCHING
+// until the Worker restarts.
+func (s *Store) prepareAddressed(ctx context.Context, agentID, inputID string, mode dispatchMode, rowAtEcho bool) (*PreparedDispatch, Snapshot, error) {
 	if !validateIdentity(inputID) {
-		return nil, Snapshot{}, ErrNotHead
+		return nil, Snapshot{}, fmt.Errorf("%w: an input ID is required", ErrInvalidInput)
 	}
-	return s.prepare(ctx, agentID, inputID, mode, false)
+	return s.prepare(ctx, agentID, inputID, mode, rowAtEcho)
 }
 
 // PreparePreempt atomically checks preemption eligibility and either reserves
 // inputID for direct dispatch (when idle with active background work) or
-// records the preemption bypass on the active turn. On refusal it returns the
-// current snapshot alongside ErrPreemptionState or ErrNotHead.
+// records the preemption bypass on the active turn. The input may wait behind
+// the head: the store then moves it to the head first (see promoteToHead), so
+// the drain after the interrupt delivers it next. On refusal it returns the
+// current snapshot alongside ErrNotFound or ErrPreemptionState, or ErrScheduled
+// for an input whose scheduled time has not arrived.
 func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string) (*PreparedDispatch, Snapshot, error) {
+	if !validateIdentity(inputID) {
+		return nil, Snapshot{}, fmt.Errorf("%w: an input ID is required", ErrInvalidInput)
+	}
 	q, err := s.beginStateTx(ctx, agentID)
 	if err != nil {
 		return nil, Snapshot{}, err
 	}
 	defer q.rollback()
-	gate, item, ordering, err := readDispatchGate(ctx, q.tx, agentID, q.now, &q.staged, s.currentCreationScope())
-	if err != nil {
-		return nil, Snapshot{}, err
-	}
 	refusalSnapshot := func(cause error) (*PreparedDispatch, Snapshot, error) {
 		snap, snapErr := q.snapshot(ctx)
 		if snapErr != nil {
@@ -1238,14 +1261,25 @@ func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string) (*P
 		}
 		return nil, snap, cause
 	}
-	if !gate.HeadFound {
-		return refusalSnapshot(ErrPreemptionState)
+	gate, item, ordering, err := readAddressedDispatchGate(ctx, q.tx, agentID, inputID, q.now, &q.staged, s.currentCreationScope())
+	if errors.Is(err, ErrNotFound) {
+		return refusalSnapshot(err)
 	}
-	if !validateIdentity(inputID) || item.ID != inputID {
-		return refusalSnapshot(ErrNotHead)
+	if err != nil {
+		return nil, Snapshot{}, err
 	}
 	if !gate.canPreempt() {
+		if scheduledFuture(gate.Head, gate.Now) {
+			return refusalSnapshot(ErrScheduled)
+		}
 		return refusalSnapshot(ErrPreemptionState)
+	}
+	ordering, err = q.promoteToHead(ctx, ordering, inputID)
+	if errors.Is(err, errOutsideHeadSegment) {
+		return refusalSnapshot(ErrPreemptionState)
+	}
+	if err != nil {
+		return nil, Snapshot{}, err
 	}
 	if !gate.ActiveTurn && gate.ActiveBackgroundWork {
 		return q.reservePreparedItem(ctx, item, ordering, false, false)
@@ -1256,34 +1290,6 @@ func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string) (*P
 	}
 	snap, err := q.commitSnapshot(ctx)
 	return nil, snap, err
-}
-
-// RecordPreemptBypass records that Preempt interrupted an active turn for
-// inputID so the turn-end drain dispatches it even if background work continues.
-func (s *Store) RecordPreemptBypass(ctx context.Context, agentID, inputID string) (Snapshot, error) {
-	if !validateIdentity(inputID) {
-		return Snapshot{}, ErrNotHead
-	}
-	q, err := s.beginStateTx(ctx, agentID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	defer q.rollback()
-	gate, item, _, err := readDispatchGate(ctx, q.tx, agentID, q.now, &q.staged, s.currentCreationScope())
-	if err != nil {
-		return Snapshot{}, err
-	}
-	if !gate.HeadFound || item.ID != inputID {
-		return Snapshot{}, ErrNotHead
-	}
-	if !gate.ActiveTurn || !gate.canPreempt() {
-		return Snapshot{}, ErrPreemptionState
-	}
-	q.staged.bypassBackgroundWorkInputID = inputID
-	if err := q.bumpRevision(ctx); err != nil {
-		return Snapshot{}, err
-	}
-	return q.commitSnapshot(ctx)
 }
 
 // ClearPreemptBypass clears a recorded preemption bypass when its interrupt
@@ -1416,7 +1422,9 @@ type dispatchGate struct {
 	// Now is the instant this gate captured. A head scheduled after it is
 	// refused in every dispatch mode, so nothing -- automatic dispatch, retry,
 	// steer, preempt -- delivers early.
-	Now          time.Time
+	Now time.Time
+	// Head is the item that the gate judges as the head: the head itself, or
+	// an item that a steer or a preemption moves to the head (see judging).
 	Head         OrderingMetadata
 	HeadFound    bool
 	AwaitingEcho int
@@ -1470,10 +1478,11 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 	if !requireActive && g.AwaitingEcho > 0 {
 		return dispatchRefusedNotReady
 	}
-	// A restart in flight is what a pause dispensation must still respect: the old
-	// process is stopping, so a write reaches a closed pipe and fails the item
-	// permanently.
-	if allowPaused && g.Restarting {
+	// A restart in flight is what a pause dispensation, and a write into the
+	// running turn, must still respect: the old process is stopping, so a write
+	// reaches a closed pipe and fails the item permanently. Every other mode
+	// waits on the pause that the restart sets.
+	if (allowPaused || requireActive) && g.Restarting {
 		return dispatchRefusedPlannedRestart
 	}
 	if requireActive && g.ActiveTurn && (!steerableInputKind(g.Head.Kind) || !g.TurnSteerable) {
@@ -1516,6 +1525,29 @@ func (g dispatchGate) automaticModes() (allowPaused, requireActive bool) {
 	requireActive = g.ActiveTurn && g.TurnSteerable && automaticSteeringKind(g.Head.Kind)
 	allowPaused = requireActive && g.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
 	return allowPaused, requireActive
+}
+
+// canSteer reports whether a user's steer would deliver the head: through the
+// running turn (requireActive), or, between turns, past the background work
+// that holds the queue. A steer never goes through a pause (allowPaused is
+// false): the pause holds every input that the user did not release.
+func (g dispatchGate) canSteer() bool {
+	if g.admits(false, true) == dispatchAdmitted {
+		return true
+	}
+	bypassGate := g
+	bypassGate.ActiveBackgroundWork = false
+	return !g.ActiveTurn && g.ActiveBackgroundWork && bypassGate.admits(false, false) == dispatchAdmitted
+}
+
+// steersAnswerAutomatically reports whether the automatic drain steers the
+// head into the running turn now: a question answer for a turn that accepts
+// steering, which goes through a process-recovery pause because the agent
+// waits for that answer (see automaticModes). It is not a user's steer, which
+// no pause lets through (see canSteer).
+func (g dispatchGate) steersAnswerAutomatically() bool {
+	allowPaused, requireActive := g.automaticModes()
+	return requireActive && g.admits(allowPaused, requireActive) == dispatchAdmitted
 }
 
 // canPreempt reports whether preemption applies to this gate: the queue is
@@ -1659,9 +1691,19 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if !headFound {
 		return gate, nil
 	}
-	gate.Head, gate.HeadFound = head, true
+	return gate.judging(ctx, tx, agentID, head)
+}
+
+// judging returns a gate that judges candidate as the head: the queue state of
+// g, and the approval rows that claim candidate. The snapshot asks it for each
+// row that a steer or a preemption can move to the head, so the queue state is
+// read once and only the approval rows are read for each row.
+func (g dispatchGate) judging(ctx context.Context, tx db.DBTX, agentID string, candidate OrderingMetadata) (dispatchGate, error) {
+	gate := g
+	gate.Head, gate.HeadFound = candidate, true
+	gate.ApprovalSources, gate.ApprovalsComplete = 0, true
 	sources, err := db.New(tx).GetControlResponseSourcesForInput(ctx, db.GetControlResponseSourcesForInputParams{
-		AgentID: agentID, InputID: head.ID,
+		AgentID: agentID, InputID: candidate.ID,
 	})
 	if err != nil {
 		return dispatchGate{}, err
@@ -1700,13 +1742,26 @@ const (
 	dispatchBypassPreempt
 )
 
+// prepare reserves one input for a dispatch. An empty expectedInputID selects
+// the head, for the drain and for a retry. Any other ID addresses one input,
+// for a steer or a background-work bypass: the gate judges that input as the
+// head, and an admitted input moves to the head before the reservation (see
+// promoteToHead). Every refusal returns before the first write, so a refused
+// request leaves the order unchanged.
 func (s *Store) prepare(ctx context.Context, agentID, expectedInputID string, mode dispatchMode, rowAtEcho bool) (*PreparedDispatch, Snapshot, error) {
 	q, err := s.beginStateTx(ctx, agentID)
 	if err != nil {
 		return nil, Snapshot{}, err
 	}
 	defer q.rollback()
-	gate, item, ordering, err := readDispatchGate(ctx, q.tx, agentID, q.now, &q.staged, s.currentCreationScope())
+	var gate dispatchGate
+	var item StoredItem
+	var ordering queueOrdering
+	if expectedInputID == "" {
+		gate, item, ordering, err = readDispatchGate(ctx, q.tx, agentID, q.now, &q.staged, s.currentCreationScope())
+	} else {
+		gate, item, ordering, err = readAddressedDispatchGate(ctx, q.tx, agentID, expectedInputID, q.now, &q.staged, s.currentCreationScope())
+	}
 	if err != nil {
 		return nil, Snapshot{}, err
 	}
@@ -1723,10 +1778,11 @@ func (s *Store) prepare(ctx context.Context, agentID, expectedInputID string, mo
 	case dispatchAutomatic:
 		allowPaused, requireActive = gate.automaticModes()
 	case dispatchSteering:
-		allowPaused, requireActive = true, true
-	case dispatchRetry, dispatchBypassSteer:
+		// A user's steer never goes through a pause (see canSteer).
+		allowPaused, requireActive = false, true
+	case dispatchRetry:
 		allowPaused = true
-	case dispatchBypassPreempt:
+	case dispatchBypassSteer, dispatchBypassPreempt:
 		allowPaused = false
 	}
 	bypassActive := !gate.ActiveTurn && gate.ActiveBackgroundWork
@@ -1734,17 +1790,18 @@ func (s *Store) prepare(ctx context.Context, agentID, expectedInputID string, mo
 	if mode == dispatchRetry || (isBypassMode && bypassActive) {
 		gate.ActiveBackgroundWork = false
 	}
-	// ErrNotHead is about the CALLER's identity, not about the guard, so it stays here
-	// and the gate never sees expectedInputID.
-	if expectedInputID != "" && (!gate.HeadFound || item.ID != expectedInputID) {
-		return nil, Snapshot{}, ErrNotHead
-	}
 	refusal := gate.admits(allowPaused, requireActive)
 	if refusal == dispatchAdmitted && isBypassMode && !bypassActive {
 		refusal = dispatchRefusedNotReady
 	}
 	switch refusal {
 	case dispatchRefusedPlannedRestart:
+		// The drain waits for the end of the restart, as for every other
+		// refusal. A caller's own request states why it cannot proceed.
+		if mode == dispatchAutomatic {
+			snapshot, err := q.commitSnapshot(ctx)
+			return nil, snapshot, err
+		}
 		return nil, Snapshot{}, ErrPlannedRestart
 	case dispatchRefusedSteeringState:
 		return nil, Snapshot{}, ErrSteeringState
@@ -1771,6 +1828,18 @@ func (s *Store) prepare(ctx context.Context, agentID, expectedInputID string, mo
 		}
 	case dispatchAdmitted:
 		// Fall through to the dispatch below.
+	}
+	if expectedInputID != "" {
+		ordering, err = q.promoteToHead(ctx, ordering, item.ID)
+		if errors.Is(err, errOutsideHeadSegment) {
+			if mode == dispatchBypassPreempt {
+				return nil, Snapshot{}, ErrPreemptionState
+			}
+			return nil, Snapshot{}, ErrSteeringState
+		}
+		if err != nil {
+			return nil, Snapshot{}, err
+		}
 	}
 	return q.reservePreparedItem(ctx, item, ordering, requireActive, rowAtEcho)
 }
@@ -3588,39 +3657,60 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if head < 0 {
 		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot)
 	}
-	// Only the head can be steered or preempted, so only the head asks the
-	// gate. The snapshot already sorted it, so the gate reads no rows again.
+	// The snapshot already sorted the head, so the gate reads no rows again.
 	gate, err := readDispatchGateFor(ctx, tx, agentID, now, snapshot.Items[head].OrderingMetadata, true, ephem, scope)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	snapshot.ActiveBackgroundWork = gate.ActiveBackgroundWork
 	snapshot.BypassBackgroundWorkInputID = gate.BypassBackgroundWorkInputID
-	// Steering dispatches THROUGH the running turn (requireActive) or bypasses
-	// active background work when idle, and dispatches through a pause
-	// (allowPaused).
-	bypassGate := gate
-	bypassGate.ActiveBackgroundWork = false
-	snapshot.Items[head].CanSteer = gate.admits(true, true) == dispatchAdmitted ||
-		(!gate.ActiveTurn && gate.ActiveBackgroundWork && bypassGate.admits(true, false) == dispatchAdmitted)
-	// Preemption asks two questions of the SAME guard, which is why it needs no terms
-	// of its own. Would the drain deliver this head once the turn and background-work
-	// hold are cleared? And does it need the bypass at all -- a plan approval that
-	// REPLACES the turn or an already-admitted item dispatches without preemption.
-	//
-	// Preemption borrows no kind filter. Steering injects into the running turn, so it
-	// admits only a kind the model can take mid-turn; preemption injects nothing, and
-	// the drain dispatches every kind once the turn is over (or immediately when only
-	// background work holds it).
-	snapshot.Items[head].CanPreempt = gate.canPreempt()
+	judgeSteerAndPreempt(&snapshot.Items[head], gate)
+	snapshot.SteersAnswerAutomatically = gate.steersAnswerAutomatically()
 	// The head dispatches now when the Manager schedules the drain for this
 	// snapshot and the drain's own guard admits it. canDrainAutomatically reads
-	// CanSteer, so this line follows the one that sets it. A provider that refuses
-	// the steer of an admitted question answer requeues it, and the next
-	// snapshot states that.
+	// SteersAnswerAutomatically, so this line follows the one that sets it. A
+	// provider that refuses the steer of an admitted question answer requeues
+	// it, and the next snapshot states that.
 	snapshot.Items[head].DispatchesNow = gate.admits(gate.automaticModes()) == dispatchAdmitted &&
 		canDrainAutomatically(snapshot)
+	// A steer or a preemption of a row behind the head moves that row to the
+	// head first (see promoteToHead), so each row that can reach the head asks
+	// the same gate as if it were the head. Those rows are the rest of the
+	// head's reorder segment, a contiguous run. Both actions act on a running
+	// turn or on background work, so without either no row can take one, and
+	// the rows skip their approval reads.
+	if !gate.ActiveTurn && !gate.ActiveBackgroundWork {
+		return snapshot, nil
+	}
+	for i := head + 1; i < len(snapshot.Items) && sameReorderSegment(snapshot.Items[head].ReorderSegment, snapshot.Items[i].ReorderSegment); i++ {
+		rowGate, err := gate.judging(ctx, tx, agentID, snapshot.Items[i].OrderingMetadata)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		judgeSteerAndPreempt(&snapshot.Items[i], rowGate)
+	}
 	return snapshot, nil
+}
+
+// judgeSteerAndPreempt states on item what a steer and a preemption of it
+// would do, from the gate that judges it as the head.
+//
+// Steering dispatches THROUGH the running turn (requireActive) or bypasses
+// active background work when idle. Neither a steer nor a preemption goes
+// through a pause.
+//
+// Preemption asks two questions of the SAME guard, which is why it needs no terms
+// of its own. Would the drain deliver this item once the turn and background-work
+// hold are cleared? And does it need the bypass at all -- a plan approval that
+// REPLACES the turn or an already-admitted item dispatches without preemption.
+//
+// Preemption borrows no kind filter. Steering injects into the running turn, so it
+// admits only a kind the model can take mid-turn; preemption injects nothing, and
+// the drain dispatches every kind once the turn is over (or immediately when only
+// background work holds it).
+func judgeSteerAndPreempt(item *SnapshotItem, gate dispatchGate) {
+	item.CanSteer = gate.canSteer()
+	item.CanPreempt = gate.canPreempt()
 }
 
 // loadQueueAttachmentMetadata reads every attachment's metadata for one

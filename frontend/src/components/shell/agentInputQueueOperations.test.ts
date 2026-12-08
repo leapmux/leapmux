@@ -7,9 +7,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentChatMessageSchema,
   AgentInputKind,
+  AgentInputQueuePauseReason,
   AgentInputQueueSnapshotSchema,
+  AgentInputState,
   MessageSource,
   QueuedAgentInputSchema,
+  QueuedInputDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelError } from '~/lib/channelError'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
@@ -50,16 +53,20 @@ vi.mock('~/api/workerRpc', () => ({
 }))
 
 const showWarnToast = vi.hoisted(() => vi.fn())
-vi.mock('~/components/common/Toast', () => ({ showWarnToast }))
+const showInfoToast = vi.hoisted(() => vi.fn())
+vi.mock('~/components/common/Toast', () => ({ showWarnToast, showInfoToast }))
 
-/** A tab join that answers for the agents in `workerByAgent` and nothing else. */
-function stubView(workerByAgent: Record<string, string>): TabView {
+/**
+ * A tab join that answers for the agents in `workerByAgent` and nothing else.
+ * Each agent states `dispatch` as its queued input dispatch.
+ */
+function stubView(workerByAgent: Record<string, string>, dispatch?: QueuedInputDispatch): TabView {
   return {
     getAgentTab: (id: string): AgentTab | undefined => {
       const workerId = workerByAgent[id]
       return workerId === undefined
         ? undefined
-        : ({ id, workerId } as AgentTab)
+        : ({ id, workerId, queuedInputDispatch: dispatch } as AgentTab)
     },
   } as unknown as TabView
 }
@@ -95,6 +102,8 @@ interface SetupOptions {
   /** Agent ids mapped to the Worker that hosts them. */
   workerByAgent?: Record<string, string>
   focusedAgentId?: string | null
+  /** The queued input dispatch that every agent states. */
+  dispatch?: QueuedInputDispatch
 }
 
 function setup(options: SetupOptions = {}) {
@@ -102,7 +111,7 @@ function setup(options: SetupOptions = {}) {
   const chatStore = createChatStore()
   const forceScrollToBottom = vi.fn()
   const deps = {
-    view: stubView(options.workerByAgent ?? { 'agent-1': 'worker-1' }),
+    view: stubView(options.workerByAgent ?? { 'agent-1': 'worker-1' }, options.dispatch),
     store,
     chatStore,
     clientId: () => 'client-1',
@@ -531,6 +540,201 @@ describe('createAgentInputQueueOperations composer send', () => {
 // The schedule rides the same enqueue and update requests the text does. A
 // save that clears it sends an explicit empty string, and a save that keeps it
 // omits the field.
+describe('createAgentInputQueueOperations sendMessageNow', () => {
+  /** The input ID of the first enqueue. */
+  const sentInputId = (): string =>
+    (enqueueAgentInput.mock.calls[0]?.[1] as { inputId: string }).inputId
+
+  /**
+   * Answer the next enqueue with a queue that holds the sent input behind an
+   * earlier one, with the flags that the Worker states on the sent input.
+   */
+  function answerEnqueue(flags: { canSteer?: boolean, canPreempt?: boolean, dispatchesNow?: boolean, state?: AgentInputState }, pauseReason = AgentInputQueuePauseReason.UNSPECIFIED) {
+    enqueueAgentInput.mockImplementationOnce(async (_workerId: string, req: { inputId: string }) => ({
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 2n,
+        activeTurn: true,
+        pauseReason,
+        items: [
+          create(QueuedAgentInputSchema, { id: 'earlier', state: AgentInputState.QUEUED }),
+          create(QueuedAgentInputSchema, { id: req.inputId, state: AgentInputState.QUEUED, ...flags }),
+        ],
+      }),
+    }))
+  }
+
+  describe.each(['default', 'requested'] as const)('for a %s steer', (request) => {
+    it('steers the sent message for a provider that steers', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue({ canSteer: true })
+      steerQueuedAgentInput.mockResolvedValueOnce({ snapshot: undefined })
+
+      await ops.sendMessageNow('use library X instead', undefined, request)
+
+      expect(enqueueAgentInput).toHaveBeenCalledExactlyOnceWith('worker-1', expect.objectContaining({
+        agentId: 'agent-1',
+        kind: AgentInputKind.USER_MESSAGE,
+        text: 'use library X instead',
+        scheduledAt: '',
+      }))
+      expect(steerQueuedAgentInput).toHaveBeenCalledExactlyOnceWith('worker-1', {
+        agentId: 'agent-1',
+        inputId: sentInputId(),
+      })
+      expect(preemptQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).not.toHaveBeenCalled()
+    })
+
+    it('does nothing more when the agent took the message at once', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      enqueueAgentInput.mockResolvedValueOnce({
+        snapshot: snapshotOf(2n, []),
+      })
+
+      await ops.sendMessageNow('hello', undefined, request)
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      [
+        'the Worker delivers it now',
+        { dispatchesNow: true, canSteer: true },
+      ],
+      [
+        'it is already with the provider',
+        { state: AgentInputState.DISPATCHING, canSteer: true },
+      ],
+    ])('does nothing more when %s', async (_name, flags) => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue(flags)
+
+      await ops.sendMessageNow('hello', undefined, request)
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).not.toHaveBeenCalled()
+    })
+
+    it('rejects a failed enqueue, so the composer keeps the draft', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      enqueueAgentInput.mockRejectedValueOnce(new Error('answer lost'))
+
+      await expect(ops.sendMessageNow('hello', undefined, request)).rejects.toThrow('answer lost')
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+    })
+
+    it('sends nothing when no agent tab is focused', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER, focusedAgentId: null })
+
+      await ops.sendMessageNow('hello', undefined, request)
+
+      expect(enqueueAgentInput).not.toHaveBeenCalled()
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('a requested steer', () => {
+    it('preempts for the sent message for a provider that preempts', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.PREEMPT })
+      answerEnqueue({ canPreempt: true })
+      preemptQueuedAgentInput.mockResolvedValueOnce({ snapshot: undefined })
+
+      await ops.sendMessageNow('stop and read this', undefined, 'requested')
+
+      expect(preemptQueuedAgentInput).toHaveBeenCalledExactlyOnceWith('worker-1', {
+        agentId: 'agent-1',
+        inputId: sentInputId(),
+      })
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+    })
+
+    it('says that the message waits when the agent cannot take it now', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue({ canSteer: false })
+
+      await ops.sendMessageNow('hello', undefined, 'requested')
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('The agent cannot take the message now, so it waits in the queue.')
+    })
+
+    // A steer never goes through a pause, so the Worker offers none.
+    it('says that a paused queue holds the message', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue({ canSteer: false }, AgentInputQueuePauseReason.MANUAL)
+
+      await ops.sendMessageNow('hello', undefined, 'requested')
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('The queue is paused, so the message waits in it.')
+    })
+
+    it('says that the message waits for a provider that neither steers nor preempts', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.NONE })
+      answerEnqueue({ canSteer: true, canPreempt: true })
+
+      await ops.sendMessageNow('hello', undefined, 'requested')
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+      expect(preemptQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).toHaveBeenCalledOnce()
+    })
+
+    // The message is already queued, so a rejection would make the composer
+    // keep a draft that a second send would queue twice.
+    it('resolves after a failed steer, which states its own failure', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue({ canSteer: true })
+      const failure = new Error('active turn ended before steering')
+      steerQueuedAgentInput.mockRejectedValueOnce(failure)
+
+      await expect(ops.sendMessageNow('hello', undefined, 'requested')).resolves.toBeUndefined()
+
+      expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to steer queued input', failure)
+    })
+  })
+
+  // "Send and steer" sends this way for every message, so it never cancels
+  // the turn and never speaks up when the message just waits.
+  describe('a default steer', () => {
+    it('never preempts, for a provider that can only preempt', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.PREEMPT })
+      answerEnqueue({ canPreempt: true })
+
+      await ops.sendMessageNow('hello', undefined, 'default')
+
+      expect(preemptQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['the turn cannot take it', AgentInputQueuePauseReason.UNSPECIFIED],
+      ['the queue is paused', AgentInputQueuePauseReason.MANUAL],
+    ])('leaves the message queued in silence when %s', async (_name, pauseReason) => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue({ canSteer: false }, pauseReason)
+
+      await ops.sendMessageNow('hello', undefined, 'default')
+
+      expect(steerQueuedAgentInput).not.toHaveBeenCalled()
+      expect(showInfoToast).not.toHaveBeenCalled()
+    })
+
+    it('resolves in silence after a failed steer, which leaves the message queued', async () => {
+      const { ops } = setup({ dispatch: QueuedInputDispatch.STEER })
+      answerEnqueue({ canSteer: true })
+      steerQueuedAgentInput.mockRejectedValueOnce(new Error('active turn ended before steering'))
+
+      await expect(ops.sendMessageNow('hello', undefined, 'default')).resolves.toBeUndefined()
+
+      expect(steerQueuedAgentInput).toHaveBeenCalledOnce()
+      expect(showWarnToast).not.toHaveBeenCalled()
+    })
+  })
+})
+
 describe('agent input queue operations schedule', () => {
   it('sends the schedule on enqueue', async () => {
     const { ops } = setup({

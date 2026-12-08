@@ -16,6 +16,7 @@ import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~
 import { deferred } from '~/test-support/async'
 import { makeInspectResp } from '~/test-support/gitBranchFixtures'
 import { menuOptionValues, pickMenuValue } from '~/test-support/menu'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
 
 vi.mock('~/api/workerRpc', () => ({
@@ -135,20 +136,6 @@ async function clickDelete() {
   fireEvent.click(deleteButton())
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
   fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-}
-
-/**
- * The reason a disabled control carries, read the way a screen reader gets it.
- *
- * <Tooltip> leaves an offscreen description in `aria-describedby` for as long
- * as the control is disabled. It is NOT `title`: a reason long enough to be
- * worth reading becomes the control's accessible name on `title`, which is why
- * `title` on a DOM element is now a lint error.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
 }
 
 describe('DeleteBranchDialog', () => {

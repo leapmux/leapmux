@@ -381,6 +381,26 @@ describe('PreferencesContext — revealAfterDownload (default-on)', () => {
     const ctx = captureContext()
     expect(ctx.get().showComposerStatusBar()).toBe(false)
   })
+
+  it('defaults steerOnSend to true and round-trips it through browser prefs', () => {
+    const ctx = captureContext()
+    expect(ctx.get().steerOnSend()).toBe(true)
+
+    // Opting out stores `false`; opting back in removes the key.
+    ctx.get().setSteerOnSend(false)
+    expect(ctx.get().steerOnSend()).toBe(false)
+    expect(loadBrowserPrefs().steerOnSend).toBe(false)
+
+    ctx.get().setSteerOnSend(true)
+    expect(ctx.get().steerOnSend()).toBe(true)
+    expect('steerOnSend' in loadBrowserPrefs()).toBe(false)
+  })
+
+  it('hydrates a stored `false` for steerOnSend from storage', () => {
+    localStorageSet(KEY_BROWSER_PREFS, { steerOnSend: false })
+    const ctx = captureContext()
+    expect(ctx.get().steerOnSend()).toBe(false)
+  })
 })
 
 describe('PreferencesContext — reload from API', () => {

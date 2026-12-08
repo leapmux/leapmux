@@ -896,7 +896,7 @@ func New(cfg Config) *Service {
 		return svc.Output.snapshotSpanLines(agentID, "")
 	})
 	svc.InputQueue = inputqueue.NewManager(queueStore, queueAdapter, queueAdapter)
-	svc.Output.SetQueueHeadDispatchFunc(svc.queueHeadDispatch)
+	svc.Output.SetQueuedInputDispatchFunc(svc.queuedInputDispatch)
 	svc.Output.SetInputProcessStateFunc(func(agentID string) {
 		if _, err := svc.InputQueue.RefreshSnapshot(bgCtx(), agentID); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
 			slog.Warn("refresh agent input metadata after process state changed failed", "agent_id", agentID, "error", err)

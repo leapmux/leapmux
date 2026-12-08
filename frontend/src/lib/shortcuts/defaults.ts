@@ -104,8 +104,8 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
 
   // Chat input
   //
-  // On an empty composer this chord steers or preempts the head of the input
-  // queue, and resumes a paused queue in the same press (see
+  // On an empty composer this chord steers or preempts the first queued input
+  // that offers it, and resumes a paused queue in the same press (see
   // `AdvanceAgentInputQueue` and `advanceFocusedInputQueue`).
   //
   // Every conjunct earns its place. `activeTabType` scopes the action to an

@@ -174,7 +174,7 @@ The text is the second argument, "-" to read it from stdin, or `--file`. A messa
 
 The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue. Normally the queue holds new messages until the running turn ends and the queue can deliver them.
 
-`--steer` delivers the message into the running turn, and `--preempt` interrupts that turn so that the agent reads the message next. An idle agent accepts the message as an ordinary send. The command fails with conflict when a running turn cannot take the message, for example because the provider cannot steer the turn, or because another message waits ahead of the message. The message then stays in the queue until the queue can deliver it.
+`--steer` delivers the message into the running turn, and `--preempt` interrupts that turn so that the agent reads the message next. Either one moves the message ahead of the messages that wait for the turn to end, and those messages still follow when the turn ends. An idle agent accepts the message as an ordinary send. The command fails with conflict when a running turn cannot take the message, for example because the provider cannot steer the turn, because the queue is paused, or because the queue still delivers an earlier message. A paused queue holds the message: neither flag goes through a pause. The message then stays in the queue until the queue can deliver it.
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
 
@@ -728,7 +728,7 @@ leapmux agent queue steer <agent> [input] [flags]
 
 | Argument | Description |
 |---|---|
-| `[input]` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. When omitted, steers the head steerable input. |
+| `[input]` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. When omitted, steers the first steerable input. A steered input moves ahead of the inputs that wait for the turn to end. |
 
 _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -749,7 +749,7 @@ leapmux agent queue preempt <agent> [input] [flags]
 
 | Argument | Description |
 |---|---|
-| `[input]` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. When omitted, preempts with the head preemptable input. |
+| `[input]` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. When omitted, preempts with the first preemptable input. The input moves ahead of the other waiting inputs and dispatches next. |
 
 _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -760,7 +760,7 @@ leapmux agent queue preempt 87a19d5f 3kQ9xZ1b
 
 #### `leapmux agent queue advance`
 
-Run one queue advance step (steer, preempt, or resume as appropriate).
+Resume a paused queue, then steer or preempt with its first eligible input.
 
 _Mutates state._
 

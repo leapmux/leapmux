@@ -9,9 +9,9 @@ import {
   AgentInputState,
   AgentProvider,
   QueuedAgentInputSchema,
-  QueueHeadDispatch,
+  QueuedInputDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
-import { isDeliveryFailedState, isLockedInputState, mayHoldBackQueueRow, movableSegmentIds, queueHeadAction, queueHeadIndex, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { dispatchRowAction, isDeliveryFailedState, isLockedInputState, mayHoldBackQueueRow, movableSegmentIds, queueAdvanceAction, queueHeadIndex, queueRowAction, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 
 describe('queueHeadIndex', () => {
   it('skips awaiting-echo rows', () => {
@@ -25,75 +25,103 @@ describe('queueHeadIndex', () => {
   })
 })
 
-// The head row and the keyboard chord both read this, so a case here is a
-// case both of them follow.
-describe('queueHeadAction', () => {
-  it('offers Steer on a head that the worker lets steer, for a provider that steers', () => {
-    const head = item('head', { canSteer: true, canPreempt: true })
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [head])).toEqual({ action: 'steer', head })
+describe('dispatchRowAction', () => {
+  it('maps the dispatch of a provider to the action that it takes', () => {
+    expect(dispatchRowAction(QueuedInputDispatch.STEER)).toBe('steer')
+    expect(dispatchRowAction(QueuedInputDispatch.PREEMPT)).toBe('preempt')
+    expect(dispatchRowAction(QueuedInputDispatch.NONE)).toBeUndefined()
+    expect(dispatchRowAction(QueuedInputDispatch.UNSPECIFIED)).toBeUndefined()
+    expect(dispatchRowAction(undefined), 'a tab that has no dispatch yet').toBeUndefined()
+  })
+})
+
+// Every queue row reads this, so a case here is a case each row follows.
+describe('queueRowAction', () => {
+  it('offers Steer on a row that the worker lets steer, for a provider that steers', () => {
+    expect(queueRowAction(QueuedInputDispatch.STEER, item('row', { canSteer: true, canPreempt: true }))).toBe('steer')
   })
 
-  it('offers Preempt on a head that the worker lets preempt, for a provider that preempts', () => {
-    const head = item('head', { canSteer: true, canPreempt: true })
-    expect(queueHeadAction(QueueHeadDispatch.PREEMPT, [head])).toEqual({ action: 'preempt', head })
+  it('offers Preempt on a row that the worker lets preempt, for a provider that preempts', () => {
+    expect(queueRowAction(QueuedInputDispatch.PREEMPT, item('row', { canSteer: true, canPreempt: true }))).toBe('preempt')
   })
 
   it('offers nothing for a provider that neither steers nor preempts', () => {
-    const head = item('head', { canSteer: true, canPreempt: true })
-    expect(queueHeadAction(QueueHeadDispatch.NONE, [head])).toBeUndefined()
-    expect(queueHeadAction(QueueHeadDispatch.UNSPECIFIED, [head])).toBeUndefined()
-    expect(queueHeadAction(undefined, [head]), 'a tab that has no dispatch yet').toBeUndefined()
+    const row = item('row', { canSteer: true, canPreempt: true })
+    expect(queueRowAction(QueuedInputDispatch.NONE, row)).toBeUndefined()
+    expect(queueRowAction(QueuedInputDispatch.UNSPECIFIED, row)).toBeUndefined()
+    expect(queueRowAction(undefined, row), 'a tab that has no dispatch yet').toBeUndefined()
   })
 
   // A provider that steers never falls back to a preempt.
   it('offers nothing when the worker refuses the action that the provider takes', () => {
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [
-      item('head', { canPreempt: true }),
-    ])).toBeUndefined()
-    expect(queueHeadAction(QueueHeadDispatch.PREEMPT, [
-      item('head', { canSteer: true }),
-    ])).toBeUndefined()
+    expect(queueRowAction(QueuedInputDispatch.STEER, item('row', { canPreempt: true }))).toBeUndefined()
+    expect(queueRowAction(QueuedInputDispatch.PREEMPT, item('row', { canSteer: true }))).toBeUndefined()
   })
 
-  it('offers the action on the head behind an input that awaits its echo', () => {
-    const head = item('head', { canSteer: true })
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [
-      locked('pending', AgentInputState.AWAITING_ECHO),
-      head,
-    ])).toEqual({ action: 'steer', head })
-  })
-
-  it('offers Preempt on the head behind an input that awaits its echo', () => {
-    const head = item('head', { canPreempt: true })
-    expect(queueHeadAction(QueueHeadDispatch.PREEMPT, [
-      locked('pending', AgentInputState.AWAITING_ECHO),
-      head,
-    ])).toEqual({ action: 'preempt', head })
-  })
-
-  it('reads the head alone, although a later item reports the action', () => {
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [
-      item('head'),
-      item('later', { canSteer: true }),
-    ])).toBeUndefined()
-  })
-
-  // The Worker steers such a head by itself, so a Steer from the chord would race it.
-  it('offers nothing on a head that the Worker delivers now', () => {
+  // The Worker steers such a row by itself, so a Steer would race it.
+  it('offers nothing on a row that the Worker delivers now', () => {
     const answer = item('answer', {
       kind: AgentInputKind.QUESTION_ANSWER,
       canSteer: true,
       canPreempt: true,
       dispatchesNow: true,
     })
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [answer])).toBeUndefined()
-    expect(queueHeadAction(QueueHeadDispatch.PREEMPT, [answer])).toBeUndefined()
+    expect(queueRowAction(QueuedInputDispatch.STEER, answer)).toBeUndefined()
+    expect(queueRowAction(QueuedInputDispatch.PREEMPT, answer)).toBeUndefined()
+  })
+})
+
+// The keyboard chord reads this. The Worker's Advance acts on the same row.
+describe('queueAdvanceAction', () => {
+  it('acts on the head when the head offers the action', () => {
+    const head = item('head', { canSteer: true })
+    expect(queueAdvanceAction(QueuedInputDispatch.STEER, [
+      head,
+      item('later', { canSteer: true }),
+    ])).toEqual({ action: 'steer', item: head })
   })
 
-  it('offers nothing for an empty queue or one whose every input awaits its echo', () => {
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [])).toBeUndefined()
-    expect(queueHeadAction(QueueHeadDispatch.STEER, [
-      item('pending', { state: AgentInputState.AWAITING_ECHO, canSteer: true }),
+  // A row behind the head offers the action too, because the Worker moves it
+  // to the head first. A head that the model cannot take mid-turn, such as a
+  // /clear, no longer stops the chord.
+  it('acts on the first row that offers the action when the head offers none', () => {
+    const later = item('later', { canSteer: true })
+    expect(queueAdvanceAction(QueuedInputDispatch.STEER, [
+      item('clear', { kind: AgentInputKind.CLEAR_CONTEXT }),
+      later,
+    ])).toEqual({ action: 'steer', item: later })
+    const preemptable = item('later', { canPreempt: true })
+    expect(queueAdvanceAction(QueuedInputDispatch.PREEMPT, [
+      item('edited', { editOwnerClientId: 'other-tab' }),
+      preemptable,
+    ])).toEqual({ action: 'preempt', item: preemptable })
+  })
+
+  it('acts on the row behind an input that awaits its echo', () => {
+    const head = item('head', { canPreempt: true })
+    expect(queueAdvanceAction(QueuedInputDispatch.PREEMPT, [
+      locked('pending', AgentInputState.AWAITING_ECHO),
+      head,
+    ])).toEqual({ action: 'preempt', item: head })
+  })
+
+  // The Worker's Advance would act on that first row, which the Worker
+  // already delivers, so the chord takes no action rather than a different one.
+  it('takes no action when the Worker delivers the first row that the Worker admits now', () => {
+    expect(queueAdvanceAction(QueuedInputDispatch.STEER, [
+      item('answer', { kind: AgentInputKind.QUESTION_ANSWER, canSteer: true, dispatchesNow: true }),
+      item('later', { canSteer: true }),
+    ])).toBeUndefined()
+  })
+
+  it('takes no action for an empty queue, a provider without the action, or rows that offer none', () => {
+    expect(queueAdvanceAction(QueuedInputDispatch.STEER, [])).toBeUndefined()
+    expect(queueAdvanceAction(QueuedInputDispatch.NONE, [
+      item('row', { canSteer: true }),
+    ])).toBeUndefined()
+    expect(queueAdvanceAction(QueuedInputDispatch.STEER, [
+      item('a'),
+      item('b'),
     ])).toBeUndefined()
   })
 })

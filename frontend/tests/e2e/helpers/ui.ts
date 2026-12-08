@@ -16,7 +16,7 @@ import { accountStorageKey, getTtlForKey, KEY_BROWSER_PREFS, PREFIX_EDITOR_DRAFT
 import { isObject } from '../../../src/lib/jsonPick'
 import { markdownToPlainText } from '../../../src/lib/markdownPlainText'
 import { contrast, cssColor4ToSrgb } from '../../../src/styles/colorMath'
-import { callHub, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
+import { callHub, getUserId, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { solveCaptchaViaUI } from './captcha'
 import { cssAttributeValue } from './cssAttribute'
 import { E2E_BROWSER_HOST } from './hubTransport'
@@ -2370,6 +2370,22 @@ export async function sidebarLeafLabels(page: Page, workspaceId: string): Promis
 export async function sidebarLeafIds(page: Page, workspaceId: string): Promise<string[]> {
   return sidebarLeaves(page, workspaceId)
     .evaluateAll(leaves => leaves.map(leaf => leaf.getAttribute('data-tab-id') ?? ''))
+}
+
+/**
+ * Turn the composer's "Send and steer" off for the signed-in user before the
+ * app first loads in a test. The queue specs send a message during a running
+ * turn and expect it to wait in the queue, as a plain send does. A spec that
+ * covers "Send and steer" turns it on through the composer's `[+]` menu.
+ *
+ * Call it after `loginViaToken` and before the first navigation to the app. It
+ * opens a static file of the hub, which boots no app, to write the preference
+ * before the app reads it.
+ */
+export async function useQueuedSendByDefault(page: Page, server: { hubUrl: string, adminToken: string }): Promise<void> {
+  const userId = await getUserId(server.hubUrl, server.adminToken)
+  await page.goto('/manifest.webmanifest')
+  await setInitialBrowserPref(page, userId, 'steerOnSend', false)
 }
 
 /**

@@ -441,12 +441,11 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	// gives no recovery command. The stub does not answer a prompt that holds
 	// NEVER_REPLY, so the first wait ends by its timeout.
 	//
-	// --timeout also limits the SSH bootstrap of the temporary Hub
-	// (sshBootstrapTimeout), so it must exceed the bootstrap time as well as
-	// end the wait. The bootstrap takes about 2 seconds on an idle machine and
-	// took up to 10 seconds at a load average of 76. A timeout of 3 seconds
-	// failed the bootstrap with "the call timed out" before the wait began.
-	const neverReplyTimeout = "15s"
+	// --timeout limits only the wait. The SSH bootstrap of the temporary Hub
+	// keeps its own limit (sshBootstrapTimeout), so a wait shorter than the
+	// bootstrap still ends by its timeout. The bootstrap takes about 2 seconds
+	// on an idle machine and took up to 10 seconds at a load average of 76.
+	const neverReplyTimeout = "3s"
 	const ephemeralHubEnded = "this command started a temporary Hub and closes it when it exits, so no later command can check or replay this launch"
 	type standaloneReceipt struct {
 		RequestID    string `json:"request_id"`

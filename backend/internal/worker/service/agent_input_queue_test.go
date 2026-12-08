@@ -46,9 +46,9 @@ const inputQueueWait = 30 * time.Second
 // The three queue-head dispatch values, short enough to keep each assertion on
 // one line.
 const (
-	queueHeadNone    = leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE
-	queueHeadSteer   = leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_STEER
-	queueHeadPreempt = leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_PREEMPT
+	queueHeadNone    = leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE
+	queueHeadSteer   = leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_STEER
+	queueHeadPreempt = leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_PREEMPT
 )
 
 func TestQueueSnapshotFitsDefaultWireBudgetWithLargeTextItems(t *testing.T) {
@@ -274,9 +274,9 @@ func TestAgentInfoPublishesEffectiveSteeringCapability(t *testing.T) {
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
 
-	assert.Equal(t, queueHeadSteer, svc.agentToProto(&dbAgent, agentLiveness{running: true}, nil).GetQueueHeadDispatch())
-	assert.Equal(t, queueHeadSteer, svc.buildAgentActiveStatus(&dbAgent, nil).GetQueueHeadDispatch())
-	assert.Equal(t, queueHeadNone, svc.agentToProto(&dbAgent, agentLiveness{}, nil).GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadSteer, svc.agentToProto(&dbAgent, agentLiveness{running: true}, nil).GetQueuedInputDispatch())
+	assert.Equal(t, queueHeadSteer, svc.buildAgentActiveStatus(&dbAgent, nil).GetQueuedInputDispatch())
+	assert.Equal(t, queueHeadNone, svc.agentToProto(&dbAgent, agentLiveness{}, nil).GetQueuedInputDispatch(),
 		"an agent that is not running has no turn for the head to join")
 }
 
@@ -313,19 +313,19 @@ func TestAgentInfoPublishesEffectivePreemptionCapability(t *testing.T) {
 
 	steerable, err := svc.Queries.GetAgentByID(ctx, "steerable")
 	require.NoError(t, err)
-	assert.Equal(t, queueHeadSteer, svc.agentToProto(&steerable, agentLiveness{running: true}, nil).GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadSteer, svc.agentToProto(&steerable, agentLiveness{running: true}, nil).GetQueuedInputDispatch(),
 		"a provider that steers keeps Steer and does not offer Preempt")
 
 	interruptOnly, err := svc.Queries.GetAgentByID(ctx, "interrupt-only")
 	require.NoError(t, err)
-	assert.Equal(t, queueHeadPreempt, svc.agentToProto(&interruptOnly, agentLiveness{running: true}, nil).GetQueueHeadDispatch())
-	assert.Equal(t, queueHeadPreempt, svc.buildAgentActiveStatus(&interruptOnly, nil).GetQueueHeadDispatch())
+	assert.Equal(t, queueHeadPreempt, svc.agentToProto(&interruptOnly, agentLiveness{running: true}, nil).GetQueuedInputDispatch())
+	assert.Equal(t, queueHeadPreempt, svc.buildAgentActiveStatus(&interruptOnly, nil).GetQueuedInputDispatch())
 
 	cold, err := svc.Queries.GetAgentByID(ctx, "cold")
 	require.NoError(t, err)
-	assert.Equal(t, queueHeadNone, svc.agentToProto(&cold, agentLiveness{running: true}, nil).GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadNone, svc.agentToProto(&cold, agentLiveness{running: true}, nil).GetQueuedInputDispatch(),
 		"an agent that owns no process has nothing to interrupt with")
-	assert.Equal(t, queueHeadNone, svc.buildAgentActiveStatus(&cold, nil).GetQueueHeadDispatch())
+	assert.Equal(t, queueHeadNone, svc.buildAgentActiveStatus(&cold, nil).GetQueuedInputDispatch())
 }
 
 // The output handler passes the row it holds and whether its status says the
@@ -333,7 +333,7 @@ func TestAgentInfoPublishesEffectivePreemptionCapability(t *testing.T) {
 // whatever the status says: every full status change states one of the three
 // values, and UNSPECIFIED is reserved for a partial change, where it means "no
 // update".
-func TestQueueHeadDispatchAnswersNoneForAnAgentWithNoProcess(t *testing.T) {
+func TestQueuedInputDispatchAnswersNoneForAnAgentWithNoProcess(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
@@ -343,15 +343,15 @@ func TestQueueHeadDispatchAnswersNoneForAnAgentWithNoProcess(t *testing.T) {
 		"an unknown child": {ID: "no-such-child", ParentAgentID: sql.NullString{String: "no-such-root", Valid: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, queueHeadNone, svc.queueHeadDispatch(row, true), "a status that says the agent runs")
-			assert.Equal(t, queueHeadNone, svc.queueHeadDispatch(row, false), "a status that says the agent does not run")
+			assert.Equal(t, queueHeadNone, svc.queuedInputDispatch(row, true), "a status that says the agent runs")
+			assert.Equal(t, queueHeadNone, svc.queuedInputDispatch(row, false), "a status that says the agent does not run")
 		})
 	}
 }
 
 // TestLiveStatusChangePublishesPreemptionCapability covers the LIVE pushes for
 // the same reason the steering one does: the frontend applies
-// queue_head_dispatch from every full status change, so a status built without
+// queued_input_dispatch from every full status change, so a status built without
 // the field turns the Preempt action off mid-session for an agent that has it.
 func TestLiveStatusChangePublishesPreemptionCapability(t *testing.T) {
 	t.Parallel()
@@ -384,10 +384,10 @@ func TestLiveStatusChangePublishesPreemptionCapability(t *testing.T) {
 	coldSink.BroadcastStatusActive("session-cold")
 
 	preempt := requireOneStatusChange(t, preemptWatcher, preemptAgentID)
-	assert.Equal(t, queueHeadPreempt, preempt.GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadPreempt, preempt.GetQueuedInputDispatch(),
 		"a live status turned the Preempt action off for an interrupt-only agent")
 	cold := requireOneStatusChange(t, coldWatcher, coldAgentID)
-	assert.Equal(t, queueHeadNone, cold.GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadNone, cold.GetQueuedInputDispatch(),
 		"a live status offered Preempt for an agent that owns no process")
 }
 
@@ -562,7 +562,7 @@ func TestAdvanceAgentInputQueueRPCLeavesRecoveryPaused(t *testing.T) {
 // TestLiveStatusChangePublishesSteeringCapability covers the LIVE pushes. The
 // test above covers the initial read.
 //
-// The frontend applies queue_head_dispatch from EVERY full status change it
+// The frontend applies queued_input_dispatch from EVERY full status change it
 // receives. A status that the Worker builds without the field therefore reports
 // UNSPECIFIED, which the frontend reads as NONE, and the Steer action disappears in the middle of a session for an agent that
 // steers. buildStatusChange is the one builder every live ACTIVE push shares,
@@ -603,10 +603,10 @@ func TestLiveStatusChangePublishesSteeringCapability(t *testing.T) {
 	coldSink.BroadcastStatusActive("session-cold")
 
 	steering := requireOneStatusChange(t, steeringWatcher, steeringAgentID)
-	assert.Equal(t, queueHeadSteer, steering.GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadSteer, steering.GetQueuedInputDispatch(),
 		"a live status for a steering agent turned the Steer action off")
 	cold := requireOneStatusChange(t, coldWatcher, coldAgentID)
-	assert.Equal(t, queueHeadNone, cold.GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadNone, cold.GetQueuedInputDispatch(),
 		"a live status offered Steer for an agent that owns no process")
 }
 
@@ -2276,18 +2276,17 @@ func TestResolveControlInputStatesAStoreFaultAsItsPauseReason(t *testing.T) {
 		delivery.PauseReason)
 }
 
-// newRequeueFixture creates a Codewhale agent whose paused queue holds what a
-// provider hands back, so the test reads the queue before anything dispatches.
+// newRequeueFixture creates a Codewhale agent and the output sink through which
+// its provider hands an input back. The queue is not paused, because no steer
+// goes through a pause: a test that steers starts an active turn, which holds
+// each queued message until the test steers it.
 func newRequeueFixture(t *testing.T) (*Service, agent.ProviderServices) {
 	t.Helper()
-	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+	require.NoError(t, svc.Queries.CreateAgent(context.Background(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE,
 	}))
-	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
-	require.NoError(t, err)
 	return svc, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE)
 }
 

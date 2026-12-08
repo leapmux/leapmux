@@ -13,6 +13,7 @@ import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
 import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 
 vi.mock('~/api/workerRpc', () => ({
@@ -75,20 +76,6 @@ function renderDialog(
     />
   ))
   return { onDismiss, onStatusRefreshed }
-}
-
-/**
- * The reason a disabled control carries, read the way a screen reader gets it.
- *
- * <Tooltip> leaves an offscreen description in `aria-describedby` for as long
- * as the control is disabled. It is NOT `title`: a reason long enough to be
- * worth reading becomes the control's accessible name on `title`, which is why
- * `title` on a DOM element is now a lint error.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
 }
 
 describe('LastTabCloseDialog', () => {

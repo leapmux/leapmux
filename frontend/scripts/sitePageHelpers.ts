@@ -180,11 +180,25 @@ export async function snap(
 }
 
 export async function typeComposerAndSend(page: Page, text: string): Promise<void> {
+  await typeComposerAndPress(page, text, `${MOD_KEY}+Enter`)
+}
+
+/**
+ * Type `text` and send it to the agent's input queue with the queue chord: the
+ * send key with Alt (Option) added, which queues while "Send and steer" is on,
+ * its default. The plain send key steers a message into a running turn
+ * instead, so a scene that stacks queued rows during a turn sends this way.
+ */
+export async function typeComposerAndQueue(page: Page, text: string): Promise<void> {
+  await typeComposerAndPress(page, text, `${MOD_KEY}+Alt+Enter`)
+}
+
+async function typeComposerAndPress(page: Page, text: string, chord: string): Promise<void> {
   const editor = composer(page)
   await editor.waitFor({ state: 'visible', timeout: 20_000 })
   await editor.locator(':scope > :first-child').click()
   await page.keyboard.insertText(text)
-  await page.keyboard.press(`${MOD_KEY}+Enter`)
+  await page.keyboard.press(chord)
   await waitFor('composer cleared after send', async () => {
     const remaining = await editor.textContent().catch(() => '')
     return (remaining ?? '').trim() === ''
@@ -380,11 +394,11 @@ export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
   }, 15_000)
 
   // Queue two immediate follow-up messages while the turn is running.
-  await typeComposerAndSend(
+  await typeComposerAndQueue(
     page,
     'Use a deterministic PRNG seed in the unit tests so CI never flakes.',
   )
-  await typeComposerAndSend(
+  await typeComposerAndQueue(
     page,
     'Document the full-jitter backoff formula and maxBackoff cap in README.md.',
   )

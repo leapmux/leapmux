@@ -10,7 +10,7 @@ import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI } from '.
 import { withCleanup } from './cleanup'
 import { newProviderWorkingDir } from './providerWorkingDir'
 import { runTranscriptGuard } from './transcriptGuard'
-import { loginViaToken, openWorkspace } from './ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './ui'
 import { waitForAgentStartupViaAPI } from './workerTabs'
 
 export interface WorkspaceFixture {
@@ -187,6 +187,7 @@ export async function showWorkspaceWithAgents(
 ): Promise<WorkspaceWithAgents> {
   const created = await createWorkspaceWithAgentsViaAPI(server, title, options)
   await loginViaToken(page, server.adminToken)
+  await useQueuedSendByDefault(page, server)
   await openWorkspace(page, created.workspaceId)
   return created
 }
@@ -252,6 +253,7 @@ export function authenticatedAgentWorkspace(options: AuthenticatedAgentWorkspace
   return async ({ page, leapmuxServer, transcriptGuard }: AuthenticatedWorkspaceFixtures, use: (workspace: AgentWorkspace) => Promise<void>, testInfo: TestInfo): Promise<void> => {
     await withAgentWorkspace(leapmuxServer, options, async (workspace) => {
       await loginViaToken(page, leapmuxServer.adminToken)
+      await useQueuedSendByDefault(page, leapmuxServer)
       await openWorkspace(page, workspace.workspaceId)
       try {
         await use(workspace)

@@ -12,7 +12,7 @@ import {
   AgentMessageSenderSchema,
   AgentProvider,
   QueuedAgentInputSchema,
-  QueueHeadDispatch,
+  QueuedInputDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { flush } from '~/test-support/async'
@@ -56,7 +56,7 @@ function snapshotOf(items: ReturnType<typeof item>[], recovery = false) {
 
 function renderQueue(overrides: {
   items?: ReturnType<typeof item>[]
-  queueHeadDispatch?: QueueHeadDispatch
+  queuedInputDispatch?: QueuedInputDispatch
   activeEditInputId?: string
   recovery?: boolean
   tabTitle?: (tabId: string) => string | undefined
@@ -85,7 +85,7 @@ function renderQueue(overrides: {
       {...(overrides.activeEditInputId !== undefined
         ? { activeEditInputId: overrides.activeEditInputId }
         : {})}
-      queueHeadDispatch={overrides.queueHeadDispatch ?? QueueHeadDispatch.NONE}
+      queuedInputDispatch={overrides.queuedInputDispatch ?? QueuedInputDispatch.NONE}
       {...(overrides.tabTitle !== undefined
         ? { tabTitle: overrides.tabTitle }
         : {})}
@@ -149,7 +149,7 @@ describe('AgentInputQueue', () => {
 
   it('offers Steer on the first queued row behind an awaiting-echo row', async () => {
     const handlers = renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       items: [
         item('sent', { state: AgentInputState.AWAITING_ECHO }),
         item('next', { canSteer: true }),
@@ -515,26 +515,28 @@ describe('AgentInputQueue', () => {
 
   // The steering precondition lives in the Worker, which reports it per item as
   // `canSteer`. These cases pin that the browser only reads the flag; the
-  // precondition itself is covered by the store's own tests.
-  it('offers Steer for the head that the Worker marks steerable', async () => {
+  // precondition itself is covered by the store's own tests. A row behind the
+  // head can carry it, because the Worker moves that row to the head first.
+  it('offers Steer on every row that the Worker marks steerable', async () => {
     const handlers = renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       items: [
         item('one', { canSteer: true }),
         item('two', { canSteer: true }),
+        item('three', { canSteer: false }),
       ],
     })
-    expect(screen.getAllByRole('button', { name: 'Steer' })).toHaveLength(1)
-    expect(screen.getByTestId('queued-input-one')).toContainElement(screen.getByRole('button', { name: 'Steer' }))
+    expect(screen.getAllByRole('button', { name: 'Steer' })).toHaveLength(2)
+    expect(within(screen.getByTestId('queued-input-three')).queryByRole('button', { name: 'Steer' })).not.toBeInTheDocument()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Steer' }))
+    await fireEvent.click(within(screen.getByTestId('queued-input-two')).getByRole('button', { name: 'Steer' }))
 
-    expect(handlers.onSteer).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
+    expect(handlers.onSteer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'two' }))
   })
 
   it('does not offer Steer for a head that the Worker refuses to steer', () => {
     renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       items: [
         item('one', { canSteer: false }),
       ],
@@ -544,7 +546,7 @@ describe('AgentInputQueue', () => {
 
   it('does not offer Steer when the provider does not support steering', () => {
     renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.NONE,
+      queuedInputDispatch: QueuedInputDispatch.NONE,
       items: [
         item('one', { canSteer: true }),
       ],
@@ -555,26 +557,27 @@ describe('AgentInputQueue', () => {
   // Preemption's precondition is Worker-computed per item exactly like
   // `canSteer`, and the button takes Steer's place ONLY where steering is not
   // offered: a provider either injects into the turn or cancels it.
-  it('offers Preempt for a head the Worker marks preemptable when the provider cannot steer', async () => {
+  it('offers Preempt on every row the Worker marks preemptable when the provider cannot steer', async () => {
     const handlers = renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.PREEMPT,
+      queuedInputDispatch: QueuedInputDispatch.PREEMPT,
       items: [
         item('one', { canPreempt: true }),
         item('two', { canPreempt: true }),
+        item('three', { canPreempt: false }),
       ],
     })
-    expect(screen.getAllByRole('button', { name: 'Preempt' })).toHaveLength(1)
-    expect(screen.getByTestId('queued-input-one')).toContainElement(screen.getByRole('button', { name: 'Preempt' }))
+    expect(screen.getAllByRole('button', { name: 'Preempt' })).toHaveLength(2)
+    expect(within(screen.getByTestId('queued-input-three')).queryByRole('button', { name: 'Preempt' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Steer' })).not.toBeInTheDocument()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Preempt' }))
+    await fireEvent.click(within(screen.getByTestId('queued-input-two')).getByRole('button', { name: 'Preempt' }))
 
-    expect(handlers.onPreempt).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
+    expect(handlers.onPreempt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'two' }))
   })
 
   it('does not offer Preempt when the provider can steer', () => {
     renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       items: [
         item('one', { canPreempt: true, canSteer: true }),
       ],
@@ -587,7 +590,7 @@ describe('AgentInputQueue', () => {
   // offers no Steer, even for a head the Worker also marks steerable.
   it('does not offer Steer when the provider preempts', () => {
     renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.PREEMPT,
+      queuedInputDispatch: QueuedInputDispatch.PREEMPT,
       items: [
         item('one', { canPreempt: true, canSteer: true }),
       ],
@@ -598,7 +601,7 @@ describe('AgentInputQueue', () => {
 
   it('offers neither action when the Worker states no dispatch', () => {
     renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.UNSPECIFIED,
+      queuedInputDispatch: QueuedInputDispatch.UNSPECIFIED,
       items: [
         item('one', { canPreempt: true, canSteer: true }),
       ],
@@ -609,7 +612,7 @@ describe('AgentInputQueue', () => {
 
   it('does not offer Preempt for a head the Worker refuses to preempt', () => {
     renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.PREEMPT,
+      queuedInputDispatch: QueuedInputDispatch.PREEMPT,
       items: [
         item('one', { canPreempt: false }),
       ],
@@ -703,7 +706,7 @@ describe('AgentInputQueue', () => {
         item('one'),
         item('two'),
       ],
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
     })
     const first = screen.getByTestId('queued-input-one')
     for (const name of [
@@ -728,7 +731,7 @@ describe('AgentInputQueue', () => {
         item('one', { canSteer: true }),
         item('two'),
       ],
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
     })
     const first = screen.getByTestId('queued-input-one')
     const buttons = within(first).getAllByRole('button')
@@ -922,7 +925,7 @@ describe('AgentInputQueue a message from another agent', () => {
 
   it('keeps the other actions that manage the queue', async () => {
     const handlers = renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       items: [
         item('user'),
         fromAgent('agent'),
@@ -936,7 +939,7 @@ describe('AgentInputQueue a message from another agent', () => {
 
   it('offers Steer for an agent message that the Worker marks steerable', async () => {
     const handlers = renderQueue({
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       items: [
         fromAgent('agent', { canSteer: true }),
       ],
@@ -966,7 +969,7 @@ describe('AgentInputQueue held-back rows', () => {
       <AgentInputQueue
         snapshot={snapshot()}
         clientId="client-a"
-        queueHeadDispatch={QueueHeadDispatch.NONE}
+        queuedInputDispatch={QueuedInputDispatch.NONE}
         revealTimeOf={inputId => revealTimes.get(inputId)}
         onEdit={vi.fn()}
         onCancelEdit={vi.fn()}
@@ -1114,7 +1117,7 @@ describe('AgentInputQueue with the queue store', () => {
    * Render the panel of one agent from a real queue store. `apply` delivers the next snapshot, as the
    * Worker does: the watch of the agent replays the queue first, and every change sends a new snapshot.
    */
-  function renderFromStore(queueHeadDispatch = QueueHeadDispatch.NONE) {
+  function renderFromStore(queuedInputDispatch = QueuedInputDispatch.NONE) {
     const store = createAgentInputQueueStore()
     const handlers = {
       onRecover: vi.fn(),
@@ -1128,7 +1131,7 @@ describe('AgentInputQueue with the queue store', () => {
             }
           : {})}
         clientId="client-a"
-        queueHeadDispatch={queueHeadDispatch}
+        queuedInputDispatch={queuedInputDispatch}
         revealTimeOf={inputId => store.revealTime(AGENT, inputId)}
         onEdit={vi.fn()}
         onCancelEdit={vi.fn()}
@@ -1171,7 +1174,7 @@ describe('AgentInputQueue with the queue store', () => {
   // The Worker steers the answer into the turn that asked the question by itself. Its row would show
   // and leave the queue again within milliseconds, and a Steer from the row would race the Worker.
   it('holds back a question answer that the Worker steers into the running turn, and offers no Steer on it', () => {
-    const queue = renderFromStore(QueueHeadDispatch.STEER)
+    const queue = renderFromStore(QueuedInputDispatch.STEER)
     const turn = { activeTurn: true, activeTurnSteerable: true }
     queue.apply([], turn)
     queue.apply([
@@ -1183,7 +1186,7 @@ describe('AgentInputQueue with the queue store', () => {
   })
 
   it('shows at once a row that the Worker offers to steer, as it does for an agent that runs background work', () => {
-    const queue = renderFromStore(QueueHeadDispatch.STEER)
+    const queue = renderFromStore(QueuedInputDispatch.STEER)
     queue.apply([])
     queue.apply([
       item('sent', { canSteer: true }),
@@ -1192,7 +1195,7 @@ describe('AgentInputQueue with the queue store', () => {
   })
 
   it('shows at once a row that the Worker offers to preempt', () => {
-    const queue = renderFromStore(QueueHeadDispatch.PREEMPT)
+    const queue = renderFromStore(QueuedInputDispatch.PREEMPT)
     queue.apply([])
     queue.apply([
       item('sent', { canPreempt: true }),
@@ -1331,7 +1334,7 @@ describe('AgentInputQueue reveal clock', () => {
       <AgentInputQueue
         snapshot={store.get('agent-1')!}
         clientId="client-a"
-        queueHeadDispatch={QueueHeadDispatch.NONE}
+        queuedInputDispatch={QueuedInputDispatch.NONE}
         revealTimeOf={inputId => store.revealTime('agent-1', inputId)}
         onEdit={vi.fn()}
         onCancelEdit={vi.fn()}

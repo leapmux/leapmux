@@ -165,7 +165,7 @@ A detached LeapMux Worker automatically provisioned and started on a remote host
 
 ### Steering
 
-Delivering the **input queue**'s first waiting item into an agent's currently running turn rather than waiting for the turn to end. Trigger steering with the queue row's **Steer** button or by pressing `⌘Enter` / `Ctrl+Enter` on an empty composer while the provider supports mid-turn steering. See [Coding Agents](/docs/using/coding-agents/).
+Delivering an **input queue** item into an agent's currently running turn rather than waiting for the turn to end. The steered item moves ahead of the items that wait for the turn to end, and those items still follow when the turn ends. Trigger steering with a queue row's **Steer** button, with the send key while **Send and steer** is on (the default), or by pressing `⌘Enter` / `Ctrl+Enter` on an empty composer while the provider supports mid-turn steering. A paused queue holds every item: no steer goes through a pause. See [Coding Agents](/docs/using/coding-agents/).
 
 ### Step-up
 

@@ -7,6 +7,7 @@ import { WORKER_OFFLINE_BRANCH_REASON } from '~/components/workspace/branchActio
 import { popoverCard } from '~/styles/popover.css'
 import { stubBranchMenuActions } from '~/test-support/branchMenu'
 import { hoverForTooltip } from '~/test-support/clipStub'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { ComposerPlusMenu } from './ComposerPlusMenu'
 import '~/components/chat/providers'
 
@@ -58,8 +59,10 @@ function renderMenu(opts: {
   homeDir?: string
   branchStats?: { added: number, deleted: number, untracked: number }
   settingsDispatcher?: boolean
+  steerOnSend?: boolean
 } = {}) {
   const onSettingChange = vi.fn()
+  const onToggleSteerOnSend = vi.fn()
   const onAttachFile = vi.fn()
   const onToggleEnterMode = vi.fn()
   const onToggleStatusBar = vi.fn()
@@ -105,6 +108,8 @@ function renderMenu(opts: {
       onToggleEnterMode={onToggleEnterMode}
       showStatusBar={() => true}
       onToggleStatusBar={onToggleStatusBar}
+      steerOnSend={() => opts.steerOnSend ?? true}
+      onToggleSteerOnSend={onToggleSteerOnSend}
       {...(opts.agentInfo
         ? {
             agentInfo: () => <span data-testid="agent-info-rows" />,
@@ -115,6 +120,7 @@ function renderMenu(opts: {
   return {
     ...rendered,
     onSettingChange,
+    onToggleSteerOnSend,
     onAttachFile,
     onToggleEnterMode,
     onToggleStatusBar,
@@ -156,6 +162,8 @@ describe('ComposerPlusMenu structure freeze', () => {
         onToggleEnterMode={vi.fn()}
         showStatusBar={() => true}
         onToggleStatusBar={vi.fn()}
+        steerOnSend={() => true}
+        onToggleSteerOnSend={vi.fn()}
       />
     ))
   }
@@ -381,12 +389,6 @@ describe('ComposerPlusMenu structure freeze', () => {
  * worth reading becomes the control's accessible name on `title`, which is why
  * `title` on a DOM element is now a lint error.
  */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
-}
-
 describe('ComposerPlusMenu', () => {
   it('lists the settings submenus in backend order', () => {
     renderMenu({
@@ -584,6 +586,22 @@ describe('ComposerPlusMenu', () => {
 
     expect(screen.getByTestId('composer-smart-permissions')).toBeDisabled()
     expect(screen.getByTestId('composer-bypass-permissions')).toBeDisabled()
+  })
+
+  it.each([true, false])('checks Send and steer as the preference states (%s)', (steerOnSend) => {
+    renderMenu({ steerOnSend })
+
+    const item = screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true })
+    expect(item).toHaveAttribute('aria-checked', String(steerOnSend))
+  })
+
+  // A send-key preference, like "Send with ⌘↩", so a composer that takes no
+  // input still lets the user change it.
+  it('toggles Send and steer, also on a disabled composer', async () => {
+    const { onToggleSteerOnSend } = renderMenu({ disabledReason: 'This subagent doesn\'t accept messages.' })
+
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true }))
+    expect(onToggleSteerOnSend).toHaveBeenCalledOnce()
   })
 
   it('disables attach during a control request, and says why', () => {

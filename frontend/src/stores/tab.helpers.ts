@@ -5,7 +5,7 @@ import type { workerTerminal } from '~/api/workerRpc'
 import type { AgentInfo, AgentProvider, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { effectiveCurrent, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
-import { AgentStatus, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { assignDefined } from '~/lib/jsonPick'
@@ -193,7 +193,7 @@ export function protoToAgentTabFields(
     acceptsMessages: agent.acceptsMessages,
     acceptsInterrupt: agent.acceptsInterrupt,
     supportsFork: agent.supportsFork,
-    queueHeadDispatch: agent.queueHeadDispatch,
+    queuedInputDispatch: agent.queuedInputDispatch,
     permissionPresets: agent.permissionPresets,
     ...deriveOptionGroupTabFields(agent.optionGroups),
   }
@@ -221,7 +221,7 @@ export const LIVE_STATUS_FIELDS = [
   'agentStatus',
   'agentSessionId',
   'resumeHandle',
-  'queueHeadDispatch',
+  'queuedInputDispatch',
   'startupError',
   'startupMessage',
   'startupPrompt',
@@ -538,7 +538,7 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     parentAgentId: tab.parentAgentId ?? '',
     acceptsMessages: tab.acceptsMessages ?? false,
     acceptsInterrupt: tab.acceptsInterrupt ?? false,
-    queueHeadDispatch: tab.queueHeadDispatch ?? QueueHeadDispatch.NONE,
+    queuedInputDispatch: tab.queuedInputDispatch ?? QueuedInputDispatch.NONE,
     rootAgentId: tab.rootAgentId ?? '',
   } as AgentInfo
 }

@@ -14,7 +14,7 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -84,12 +84,15 @@ vi.mock('~/context/PreferencesContext', () => ({
     // The chat list holds both font families in the key of each row height.
     uiFontFamily: () => undefined,
     monoFontFamily: () => 'monospace',
-    // The composer reads these four. Its `[+]` menu offers both as toggles,
-    // and the editor reads the Enter mode on every keystroke.
+    // The composer reads these six. Its `[+]` menu offers all three as
+    // toggles, the editor reads the Enter mode on every keystroke, and a send
+    // reads Send and steer, which is on by default.
     enterKeyMode: () => 'cmd-enter-sends',
     setEnterKeyMode: () => {},
     showComposerStatusBar: () => false,
     setShowComposerStatusBar: () => {},
+    steerOnSend: () => true,
+    setSteerOnSend: () => {},
   }),
 }))
 
@@ -1941,7 +1944,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
   function setupAdvance(options: {
     archived?: () => boolean
     composerShown?: () => boolean
-    dispatch?: QueueHeadDispatch
+    dispatch?: QueuedInputDispatch
     readOnlySubagent?: boolean
     snapshot?: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>>
   } = {}) {
@@ -1949,7 +1952,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     const tileId = s.layoutStore.focusedTileId()!
     s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
     if (options.dispatch !== undefined)
-      s.metadata.patch('a1', { queueHeadDispatch: options.dispatch })
+      s.metadata.patch('a1', { queuedInputDispatch: options.dispatch })
     if (options.readOnlySubagent)
       s.metadata.patch('a1', { parentAgentId: 'root-1', acceptsMessages: false })
     const agentInputQueueStore = createAgentInputQueueStore()
@@ -1999,11 +2002,11 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
   it('calls advanceAgentInputQueue on a running queue with a steerable or preemptable head', async () => {
     for (const [dispatch, flag] of [
       [
-        QueueHeadDispatch.STEER,
+        QueuedInputDispatch.STEER,
         { canSteer: true },
       ],
       [
-        QueueHeadDispatch.PREEMPT,
+        QueuedInputDispatch.PREEMPT,
         { canPreempt: true },
       ],
     ] as const) {
@@ -2031,9 +2034,40 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     }
   })
 
+  // The Worker moves a row behind the head to the head before it steers, so a
+  // head that offers nothing no longer stops the chord.
+  it('calls advanceAgentInputQueue on a running queue when only a row behind the head offers Steer', async () => {
+    const { renderer } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        pauseReason: AgentInputQueuePauseReason.UNSPECIFIED,
+        items: [
+          {
+            id: 'clear',
+            text: '/clear',
+            kind: AgentInputKind.CLEAR_CONTEXT,
+            state: AgentInputState.QUEUED,
+          },
+          {
+            id: 'later',
+            text: 'go',
+            kind: AgentInputKind.USER_MESSAGE,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+
+    await renderer.advanceFocusedInputQueue()
+
+    expect(advanceAgentInputQueue).toHaveBeenCalledExactlyOnceWith('worker-1', { agentId: 'a1' })
+  })
+
   it('skips the RPC on a running queue with no offered head action, missing snapshot, archived workspace, or read-only subagent', async () => {
     const runningEmpty = setupAdvance({
-      dispatch: QueueHeadDispatch.STEER,
+      dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
         revision: 1n,
         pauseReason: AgentInputQueuePauseReason.UNSPECIFIED,
@@ -2041,7 +2075,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     })
     await runningEmpty.renderer.advanceFocusedInputQueue()
 
-    const noSnapshot = setupAdvance({ dispatch: QueueHeadDispatch.STEER })
+    const noSnapshot = setupAdvance({ dispatch: QueuedInputDispatch.STEER })
     await noSnapshot.renderer.advanceFocusedInputQueue()
 
     const archived = setupAdvance({
@@ -2068,7 +2102,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
   it('opens login recovery directly without an RPC when recovery blocks the queue', async () => {
     listAgentInputRecoveries.mockResolvedValue({ targets: [] })
     const { renderer } = setupAdvance({
-      dispatch: QueueHeadDispatch.STEER,
+      dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
         revision: 1n,
         pauseReason: AgentInputQueuePauseReason.UNSPECIFIED,
@@ -2098,7 +2132,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     const [composerShown, setComposerShown] = createSignal(true)
     const { renderer } = setupAdvance({
       composerShown,
-      dispatch: QueueHeadDispatch.STEER,
+      dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
         revision: 1n,
         pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
@@ -2137,7 +2171,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
     listAgentInputRecoveries.mockResolvedValue({ targets: [] })
     const { s, tileId, renderer } = setupAdvance({
-      dispatch: QueueHeadDispatch.STEER,
+      dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
         revision: 1n,
         pauseReason: AgentInputQueuePauseReason.MANUAL,
@@ -2177,7 +2211,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
       const [archived, setArchived] = createSignal(false)
       const { s, renderer } = setupAdvance({
         archived,
-        dispatch: QueueHeadDispatch.STEER,
+        dispatch: QueuedInputDispatch.STEER,
         snapshot: create(AgentInputQueueSnapshotSchema, {
           revision: 1n,
           pauseReason: AgentInputQueuePauseReason.MANUAL,

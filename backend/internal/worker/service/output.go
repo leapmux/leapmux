@@ -322,9 +322,9 @@ type OutputHandler struct {
 	cancelAutoRetry    func(agentID string, kind leapmuxv1.AgentInputKind, admission agent.AutoRetryAdmission)
 	cancelAllAutoRetry func(agentID string)
 
-	// queueHeadDispatch answers how a queued head reaches the agent while its
-	// turn runs (see Service.queueHeadDispatch). Set via
-	// SetQueueHeadDispatchFunc in service.New; nil in tests that build an
+	// queuedInputDispatch answers how a queued input reaches the agent while its
+	// turn runs (see Service.queuedInputDispatch). Set via
+	// SetQueuedInputDispatchFunc in service.New; nil in tests that build an
 	// OutputHandler directly, where the answer is NONE. buildStatusChange must
 	// carry it, because the frontend applies the field on every full status it
 	// receives -- a status built without it turns the tab's Steer or Preempt
@@ -333,7 +333,7 @@ type OutputHandler struct {
 	// It takes the row the caller already holds and whether the status it
 	// builds says the agent runs, so the answer cannot disagree with the status
 	// beside it and costs no second read of the row.
-	queueHeadDispatch func(row *db.Agent, running bool) leapmuxv1.QueueHeadDispatch
+	queuedInputDispatch func(row *db.Agent, running bool) leapmuxv1.QueuedInputDispatch
 
 	// agentStarting reports whether the agent is still in its startup window
 	// (registered in the AgentStartup registry). Set via SetAgentStartingFunc
@@ -524,10 +524,10 @@ func (h *OutputHandler) cancelAllAutoRetries(agentID string) {
 	h.cancelAllAutoRetry(agentID)
 }
 
-// SetQueueHeadDispatchFunc wires the queue-head dispatch answer that every
+// SetQueuedInputDispatchFunc wires the queue-head dispatch answer that every
 // full status change carries. Call before any agent output is processed.
-func (h *OutputHandler) SetQueueHeadDispatchFunc(fn func(row *db.Agent, running bool) leapmuxv1.QueueHeadDispatch) {
-	h.queueHeadDispatch = fn
+func (h *OutputHandler) SetQueuedInputDispatchFunc(fn func(row *db.Agent, running bool) leapmuxv1.QueuedInputDispatch) {
+	h.queuedInputDispatch = fn
 }
 
 // SetAgentStartingFunc wires the predicate PersistSettingsRefresh uses to detect
@@ -2385,7 +2385,7 @@ func (s *agentOutputSink) casPersistOptions(expected string, refresh map[string]
 // The frontend's statusChange handler treats events whose Status is
 // UNSPECIFIED as partial updates and applies only the populated fields,
 // so this avoids re-shipping the full catalog/settings payload that
-// BroadcastStatusActive carries. It also leaves queue_head_dispatch
+// BroadcastStatusActive carries. It also leaves queued_input_dispatch
 // UNSPECIFIED, which the frontend reads as "no update".
 func (s *agentOutputSink) BroadcastGitStatus() {
 	dbAgent, err := s.h.queries.GetAgentByID(bgCtx(), s.agentID)

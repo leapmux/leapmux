@@ -372,12 +372,12 @@ func TestSinkStatusIsNotActiveWhileACloseIsInProgress(t *testing.T) {
 		"a provider push reported ACTIVE for a closed tab")
 }
 
-// TestSinkStatusOfAClosingAgentOffersNoQueueHeadDispatch pins the queue-head
+// TestSinkStatusOfAClosingAgentOffersNoQueuedInputDispatch pins the queue-head
 // dispatch beside the status that the close downgrades. Inside the close window
 // the process still runs and can steer, but the status says INACTIVE, and an
 // agent that does not run answers NONE. A status that said INACTIVE and STEER
 // offered a Steer action that the next RPC refused.
-func TestSinkStatusOfAClosingAgentOffersNoQueueHeadDispatch(t *testing.T) {
+func TestSinkStatusOfAClosingAgentOffersNoQueuedInputDispatch(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	const agentID = "agent-sink-close-steer"
@@ -394,15 +394,15 @@ func TestSinkStatusOfAClosingAgentOffersNoQueueHeadDispatch(t *testing.T) {
 
 	open := sink.buildStatusChange(requireAgentRow(t, svc, agentID), leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, "")
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE.String(), open.GetStatus().String())
-	assert.Equal(t, leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_STEER.String(), open.GetQueueHeadDispatch().String(),
+	assert.Equal(t, leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_STEER.String(), open.GetQueuedInputDispatch().String(),
 		"fixture check: an open tab whose provider steers offers STEER")
 
 	finish := holdCloseBeforeTeardown(t, svc, agentID)
 	require.True(t, svc.Agents.SupportsSteering(agentID), "fixture check: the held close did not stop the process yet")
 	closing := sink.buildStatusChange(requireAgentRow(t, svc, agentID), leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, "")
 	assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE.String(), closing.GetStatus().String())
-	assert.Equal(t, leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE.String(), closing.GetQueueHeadDispatch().String(),
-		"an INACTIVE status must not offer a way to dispatch the queue head")
+	assert.Equal(t, leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE.String(), closing.GetQueuedInputDispatch().String(),
+		"an INACTIVE status must not offer a way to dispatch a queued input")
 	finish()
 }
 

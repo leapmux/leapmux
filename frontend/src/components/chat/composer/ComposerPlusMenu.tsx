@@ -74,6 +74,10 @@ export interface ComposerPlusMenuProps {
   enterKeyMode: () => EnterKeyMode
   /** Toggle Enter-key mode. */
   onToggleEnterMode: () => void
+  /** Whether the send key also steers the message into a running turn. */
+  steerOnSend: () => boolean
+  /** Toggle whether the send key also steers. */
+  onToggleSteerOnSend: () => void
   /**
    * The checkout the branch submenu identifies, resolved from {@link repoGitView}.
    * The submenu renders only when its `name` is set, matching the status-bar
@@ -188,8 +192,8 @@ function permissionActionsFor(
 
 /**
  * The composer's `[+]` menu: attach file, settings (one submenu per option
- * group + permission actions), send-mode toggle, and status-bar toggle. This is
- * the single comprehensive settings surface — the status-bar chips are
+ * group + permission actions), the two send-key toggles, and the status-bar
+ * toggle. This is the single comprehensive settings surface — the status-bar chips are
  * quick-access shortcuts to the same groups via the same `onSettingChange`.
  */
 export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
@@ -463,6 +467,13 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
         label={`Send with ${formatShortcut('$mod+Enter')}`}
         checked={props.enterKeyMode() === 'cmd-enter-sends'}
         onSelect={() => props.onToggleEnterMode()}
+      />
+
+      <DropdownMenuCheckableItem
+        kind="checkbox"
+        label="Send and steer"
+        checked={props.steerOnSend()}
+        onSelect={() => props.onToggleSteerOnSend()}
       />
 
       <DropdownMenuCheckableItem

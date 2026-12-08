@@ -14,6 +14,7 @@ import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { reasonOf } from '~/test-support/tooltipReason'
 import * as iconButtonStyles from '../common/IconButton.css'
 import { label as workingTreeLabel } from '../common/WorkingTree.css'
 import * as terminalStatusStyles from '../shell/terminalStatus.css'
@@ -131,20 +132,6 @@ function makeTab(type: TabType, id: string, title?: string): Tab {
     tileId: 'tile-1',
     position: '0|',
   } as Tab
-}
-
-/**
- * The reason a disabled control carries, read the way a screen reader gets it.
- *
- * <Tooltip> leaves an offscreen description in `aria-describedby` for as long
- * as the control is disabled. It is NOT `title`: a reason long enough to be
- * worth reading becomes the control's accessible name on `title`, which is why
- * `title` on a DOM element is now a lint error.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
 }
 
 describe('WorkspaceTabTree interactions', () => {

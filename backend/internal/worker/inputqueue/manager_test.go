@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,9 +233,7 @@ func TestManagerSteerOfASurvivorIsNotRequeuedWhenTheTurnEndsDuringTheCall(t *tes
 		dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{RowAtEcho: rowAtEcho, SurvivesTurnEnd: true}}
 		manager := NewManager(store, dispatcher, &recordingObserver{})
 		t.Cleanup(manager.StopAndWait)
-		_, err := manager.SetPaused(t.Context(), "agent-1", true)
-		require.NoError(t, err)
-		_, err = manager.TurnStarted(t.Context(), "agent-1", true)
+		_, err := manager.TurnStarted(t.Context(), "agent-1", true)
 		require.NoError(t, err)
 		_, err = store.Enqueue(t.Context(), NewItem{ID: "steer", AgentID: "agent-1", Text: "read this once", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
 		require.NoError(t, err)
@@ -261,9 +260,7 @@ func TestManagerSteerRetainsANativeAdmissionWhenTheTurnEndsDuringTheCall(t *test
 	observer := &recordingObserver{}
 	manager := NewManager(store, dispatcher, observer)
 	t.Cleanup(manager.StopAndWait)
-	_, err := manager.SetPaused(t.Context(), "agent-1", true)
-	require.NoError(t, err)
-	_, err = manager.TurnStarted(t.Context(), "agent-1", true)
+	_, err := manager.TurnStarted(t.Context(), "agent-1", true)
 	require.NoError(t, err)
 	_, err = store.Enqueue(t.Context(), NewItem{ID: "steer", AgentID: "agent-1", Text: "read this once", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
 	require.NoError(t, err)
@@ -381,9 +378,9 @@ func newEchoQueueFixture(t *testing.T, survives bool) echoQueueFixture {
 	observer := &recordingObserver{}
 	manager := NewManager(store, dispatcher, observer)
 	t.Cleanup(manager.StopAndWait)
-	_, err := manager.SetPaused(t.Context(), "agent-1", true)
-	require.NoError(t, err)
-	_, err = manager.TurnStarted(t.Context(), "agent-1", true)
+	// The running turn keeps the drain away from the queued messages. No pause
+	// may do it: a steer never goes through a pause.
+	_, err := manager.TurnStarted(t.Context(), "agent-1", true)
 	require.NoError(t, err)
 	return echoQueueFixture{store: store, manager: manager, dispatcher: dispatcher, observer: observer}
 }
@@ -515,6 +512,9 @@ func TestManagerTurnEndRequeuesUnechoedSteersOfANonSurvivor(t *testing.T) {
 	f := newEchoQueueFixture(t, false)
 	f.enqueue(t, "steer")
 	_, err := f.manager.Steer(t.Context(), "agent-1", "steer")
+	require.NoError(t, err)
+	// Pause so the drain after the turn end leaves the requeued input observable.
+	_, err = f.manager.SetPaused(t.Context(), "agent-1", true)
 	require.NoError(t, err)
 	snapshot, err := f.manager.TurnEnded(t.Context(), "agent-1")
 	require.NoError(t, err)
@@ -980,7 +980,7 @@ func TestManagerPreemptRefusesWithoutAnActiveTurn(t *testing.T) {
 	assert.Empty(t, dispatcher.interrupts())
 }
 
-func TestManagerPreemptRefusesANonHeadItem(t *testing.T) {
+func TestManagerPreemptRefusesARowBehindTheHeadOfAPausedQueue(t *testing.T) {
 	t.Parallel()
 
 	_, store := newStoreFixture(t)
@@ -997,14 +997,17 @@ func TestManagerPreemptRefusesANonHeadItem(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// A caller that addressed an item which is no longer the head asked for
-	// something different from one whose head cannot be pre-empted. ErrTurnEnded
-	// answered both, and its own text ("active turn ended before steering") is
-	// wrong for each: nothing steered, and no turn ended.
+	// A preemption of a row behind the head moves that row to the head first,
+	// but only when the preemption is admitted. A paused queue admits none, so
+	// the refusal states the preemption's own state and leaves the order as it
+	// was. ErrTurnEnded is wrong here: nothing steered, and no turn ended.
 	snapshot, err := manager.Preempt(ctx, "agent-1", "two")
-	assert.ErrorIs(t, err, ErrNotHead)
+	assert.ErrorIs(t, err, ErrPreemptionState)
 	assert.NotErrorIs(t, err, ErrTurnEnded)
-	require.Len(t, snapshot.Items, 2)
+	assertQueueOrder(t, snapshot.Snapshot, "one", "two")
+	stored, err := store.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	assertQueueOrder(t, stored, "one", "two")
 	assert.Empty(t, dispatcher.interrupts())
 }
 
@@ -2214,10 +2217,10 @@ func TestManagerAdvanceResumesAndDrainsAfterCleanTurnEndRequeue(t *testing.T) {
 	assert.Equal(t, []string{"h1"}, dispatcher.dispatches())
 }
 
-// When the process crashes under a preserved MANUAL pause during a steer,
-// pauseAndEndTurn preserves MANUAL. pauseEvents still advances, so Advance
-// must NOT resume or relaunch the crashed process.
-func TestManagerAdvanceDoesNotResumeAfterCrashUnderManualPause(t *testing.T) {
+// Advance resumes a paused queue before its steer, because no steer goes
+// through a pause. A crash during that steer pauses the queue again by its own
+// path, so Advance never relaunches the crashed process.
+func TestManagerAdvanceStaysPausedAfterACrashDuringItsSteer(t *testing.T) {
 	t.Parallel()
 	for _, surv := range []bool{false, true} {
 		t.Run(fmt.Sprintf("survives=%t", surv), func(t *testing.T) {
@@ -2246,18 +2249,22 @@ func TestManagerAdvanceDoesNotResumeAfterCrashUnderManualPause(t *testing.T) {
 			snapshot, err := manager.Advance(t.Context(), "agent-1", nil)
 			require.NoError(t, err)
 			assert.True(t, snapshot.Paused)
-			assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL, snapshot.PauseReason)
+			assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED, snapshot.PauseReason)
 			assert.Empty(t, dispatcher.dispatches())
 		})
 	}
 }
 
-func TestManagerAdvanceDoesNotResumeWhenEarlierEchoTurnsUncertainUnderManualPause(t *testing.T) {
+// An earlier echo that turns uncertain during the advance's steer pauses the
+// queue again, after the advance resumed it.
+func TestManagerAdvanceStaysPausedWhenAnEarlierEchoTurnsUncertainDuringItsSteer(t *testing.T) {
 	t.Parallel()
 	f := newEchoQueueFixture(t, true)
 	f.enqueue(t, "e0")
 	f.enqueue(t, "h1")
 	_, err := f.manager.Steer(t.Context(), "agent-1", "e0")
+	require.NoError(t, err)
+	_, err = f.manager.SetPaused(t.Context(), "agent-1", true)
 	require.NoError(t, err)
 
 	f.dispatcher.onSteer = func(DispatchItem) {
@@ -2268,12 +2275,14 @@ func TestManagerAdvanceDoesNotResumeWhenEarlierEchoTurnsUncertainUnderManualPaus
 	snapshot, err := f.manager.Advance(t.Context(), "agent-1", nil)
 	require.NoError(t, err)
 	assert.True(t, snapshot.Paused)
-	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL, snapshot.PauseReason)
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_DELIVERY_UNCERTAIN, snapshot.PauseReason)
 	require.NotEmpty(t, snapshot.Items)
 	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN, snapshot.Items[0].State)
 }
 
-func TestManagerAdvanceDoesNotResumeWhenSteerFailsOrNotReady(t *testing.T) {
+// Advance resumes a paused queue before its steer. A steer that fails, or that
+// finds the agent not ready, pauses the queue again for its own cause.
+func TestManagerAdvanceStaysPausedWhenItsSteerFailsOrIsNotReady(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name       string
@@ -2283,14 +2292,14 @@ func TestManagerAdvanceDoesNotResumeWhenSteerFailsOrNotReady(t *testing.T) {
 		wantReason leapmuxv1.AgentInputQueuePauseReason
 	}{
 		{
-			name:       "not ready preserves manual pause",
+			name:       "not ready pauses for the stopped agent",
 			initial:    leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL,
 			steerErr:   &DeliveryError{Err: errors.New("not ready"), Outcome: DispatchNotReady},
 			wantState:  leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
-			wantReason: leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL,
+			wantReason: leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED,
 		},
 		{
-			name:       "failed under delivery failed pause",
+			name:       "failed pauses for the failed delivery",
 			initial:    leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_DELIVERY_FAILED,
 			steerErr:   errors.New("write failed"),
 			wantState:  leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED,
@@ -2349,7 +2358,10 @@ func TestManagerAdvanceRespectsLoginRecovery(t *testing.T) {
 		dispatcher.mu.Unlock()
 	})
 
-	t.Run("steers question answer without resuming when recovery is required", func(t *testing.T) {
+	// A user's steer never goes through a pause, so the advance leaves the
+	// answer alone. The automatic drain still steers it through the
+	// process-recovery pause, because the agent waits for that answer.
+	t.Run("leaves a question answer to the automatic drain when recovery is required", func(t *testing.T) {
 		t.Parallel()
 		_, store := newStoreFixture(t)
 		dispatcher := &recordingDispatcher{steering: true}
@@ -2367,13 +2379,29 @@ func TestManagerAdvanceRespectsLoginRecovery(t *testing.T) {
 		snapshot, err := manager.Advance(t.Context(), "agent-1", func(string) bool { return true })
 		require.NoError(t, err)
 		assert.True(t, snapshot.Paused)
-		assert.Empty(t, snapshot.Items)
+		require.Len(t, snapshot.Items, 1)
+		assert.False(t, snapshot.Items[0].CanSteer, "no user steer goes through the pause")
+		assert.True(t, snapshot.SteersAnswerAutomatically)
 		dispatcher.mu.Lock()
-		assert.Equal(t, []string{"q1"}, dispatcher.steered)
+		assert.Empty(t, dispatcher.steered)
 		dispatcher.mu.Unlock()
+
+		manager.scheduleDrain("agent-1")
+		require.Eventually(t, func() bool {
+			dispatcher.mu.Lock()
+			defer dispatcher.mu.Unlock()
+			return slices.Equal(dispatcher.steered, []string{"q1"})
+		}, eventuallyWait, 10*time.Millisecond)
+		waitForDrainToSettle(t, manager, "agent-1")
+		after, err := store.Snapshot(t.Context(), "agent-1")
+		require.NoError(t, err)
+		assert.True(t, after.Paused, "the drain keeps the recovery pause")
+		assert.Empty(t, after.Items)
 	})
 
-	t.Run("does not resume when recovery appears during steer", func(t *testing.T) {
+	// The advance resumes before it steers, so a recovery proposal that appears
+	// during the steer stops nothing. The recovery's own path pauses the queue.
+	t.Run("resumes before a steer that a later recovery proposal does not stop", func(t *testing.T) {
 		t.Parallel()
 		_, store := newStoreFixture(t)
 		var recovery atomic.Bool
@@ -2393,8 +2421,11 @@ func TestManagerAdvanceRespectsLoginRecovery(t *testing.T) {
 
 		snapshot, err := manager.Advance(t.Context(), "agent-1", func(string) bool { return recovery.Load() })
 		require.NoError(t, err)
-		assert.True(t, snapshot.Paused)
+		assert.False(t, snapshot.Paused)
 		assert.Empty(t, snapshot.Items)
+		dispatcher.mu.Lock()
+		defer dispatcher.mu.Unlock()
+		assert.Equal(t, []string{"h1"}, dispatcher.steered)
 	})
 }
 
@@ -2493,11 +2524,14 @@ func TestManagerAdvanceIgnoresOverlappingAdvanceAndDispatchingHead(t *testing.T)
 	}()
 	<-started
 
-	// Overlapping Advance while the first steer is in flight must be a no-op
-	// and must not prematurely resume the paused queue.
+	// An overlapping Advance while the first steer is in flight is a no-op. The
+	// first Advance resumed the queue before its steer, because no steer goes
+	// through a pause.
 	overlap, err := manager.Advance(t.Context(), "agent-1", nil)
 	require.NoError(t, err)
-	assert.True(t, overlap.Paused)
+	assert.False(t, overlap.Paused)
+	require.Len(t, overlap.Items, 1)
+	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, overlap.Items[0].State)
 
 	close(release)
 	first := <-firstDone
@@ -2522,9 +2556,7 @@ func TestManagerAdvanceDoesNotResumeWhileExternalSteerIsDispatching(t *testing.T
 	manager := NewManager(store, dispatcher, &recordingObserver{})
 	t.Cleanup(manager.StopAndWait)
 
-	_, err := manager.SetPaused(t.Context(), "agent-1", true)
-	require.NoError(t, err)
-	_, err = manager.TurnStarted(t.Context(), "agent-1", true)
+	_, err := manager.TurnStarted(t.Context(), "agent-1", true)
 	require.NoError(t, err)
 	_, err = store.Enqueue(t.Context(), NewItem{ID: "h1", AgentID: "agent-1", Text: "first", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
 	require.NoError(t, err)
@@ -2535,6 +2567,10 @@ func TestManagerAdvanceDoesNotResumeWhileExternalSteerIsDispatching(t *testing.T
 		steerDone <- steerErr
 	}()
 	<-started
+	// The user pauses while the steer is in flight. The pause cannot come
+	// first, because no steer goes through a pause.
+	_, err = manager.SetPaused(t.Context(), "agent-1", true)
+	require.NoError(t, err)
 
 	snap, err := manager.Advance(t.Context(), "agent-1", nil)
 	require.NoError(t, err)
@@ -2633,7 +2669,9 @@ func TestManagerAdvanceRefusesStoppedManagerAndRetiredAgent(t *testing.T) {
 	})
 }
 
-func TestManagerAdvanceDoesNotResumeOnSteeringUnsupported(t *testing.T) {
+// Advance resumes the paused queue before its steer. A provider that turns out
+// not to support the steer leaves the input queued in the resumed queue.
+func TestManagerAdvanceResumesAndRequeuesOnSteeringUnsupported(t *testing.T) {
 	t.Parallel()
 	_, store := newStoreFixture(t)
 	dispatcher := &recordingDispatcher{steering: true, steerFail: ErrSteeringUnsupported}
@@ -2649,7 +2687,7 @@ func TestManagerAdvanceDoesNotResumeOnSteeringUnsupported(t *testing.T) {
 
 	snapshot, err := manager.Advance(t.Context(), "agent-1", nil)
 	assert.ErrorIs(t, err, ErrSteeringUnsupported)
-	assert.True(t, snapshot.Paused)
+	assert.False(t, snapshot.Paused)
 	require.Len(t, snapshot.Items, 1)
 	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, snapshot.Items[0].State)
 }
@@ -2662,6 +2700,9 @@ func TestManagerAdvanceRespectsAwaitingEchoHeadAndPlannedRestart(t *testing.T) {
 		f := newEchoQueueFixture(t, true)
 		f.enqueue(t, "e0")
 		_, err := f.manager.Steer(t.Context(), "agent-1", "e0")
+		require.NoError(t, err)
+		// The steer goes first, because no steer goes through a pause.
+		_, err = f.manager.SetPaused(t.Context(), "agent-1", true)
 		require.NoError(t, err)
 		f.dispatcher.mu.Lock()
 		f.dispatcher.steering = false
@@ -2683,6 +2724,9 @@ func TestManagerAdvanceRespectsAwaitingEchoHeadAndPlannedRestart(t *testing.T) {
 		f.enqueue(t, "h1")
 		_, err := f.manager.Steer(t.Context(), "agent-1", "e0")
 		require.NoError(t, err)
+		// The steer goes first, because no steer goes through a pause.
+		_, err = f.manager.SetPaused(t.Context(), "agent-1", true)
+		require.NoError(t, err)
 		f.dispatcher.mu.Lock()
 		f.dispatcher.steering = false
 		f.dispatcher.preemption = true
@@ -2703,6 +2747,9 @@ func TestManagerAdvanceRespectsAwaitingEchoHeadAndPlannedRestart(t *testing.T) {
 		f.enqueue(t, "e0")
 		f.enqueue(t, "h1")
 		_, err := f.manager.Steer(t.Context(), "agent-1", "e0")
+		require.NoError(t, err)
+		// The steer goes first, because no steer goes through a pause.
+		_, err = f.manager.SetPaused(t.Context(), "agent-1", true)
 		require.NoError(t, err)
 
 		snapshot, err := f.manager.Advance(t.Context(), "agent-1", nil)
@@ -2804,7 +2851,7 @@ func TestManagerBackgroundWorkBypassSteerPreemptAdvance(t *testing.T) {
 		assert.Empty(t, dispatcher.interrupts())
 	})
 
-	t.Run("paused queue: Steer stays paused, Preempt refuses, Advance checks hasRecovery outside lock and resumes", func(t *testing.T) {
+	t.Run("paused queue: Steer and Preempt refuse, Advance resumes first and checks hasRecovery outside the lock", func(t *testing.T) {
 		t.Parallel()
 		database, store := newStoreFixture(t)
 		insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
@@ -2820,21 +2867,15 @@ func TestManagerBackgroundWorkBypassSteerPreemptAdvance(t *testing.T) {
 		_, err = store.Enqueue(ctx, NewItem{ID: "h2", AgentID: "agent-1", Text: "second", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
 		require.NoError(t, err)
 
-		// Preempt refuses paused queue.
+		// Neither a preemption nor a steer goes through a pause.
 		_, err = manager.Preempt(ctx, "agent-1", "h1")
 		assert.ErrorIs(t, err, ErrPreemptionState)
+		_, err = manager.Steer(ctx, "agent-1", "h1")
+		assert.ErrorIs(t, err, ErrSteeringState)
+		assert.Empty(t, dispatcher.dispatches())
 
-		// Steer dispatches while staying paused.
-		snap, err := manager.Steer(ctx, "agent-1", "h1")
-		require.NoError(t, err)
-		assert.True(t, snap.Paused)
-		assert.Equal(t, []string{"h1"}, dispatcher.dispatches())
-
-		// End turn started by h1, then test Advance on h2 with hasRecovery lock check.
-		_, err = manager.TurnEnded(ctx, "agent-1")
-		require.NoError(t, err)
 		var recoveryCalls atomic.Int32
-		snap, err = manager.Advance(ctx, "agent-1", func(agentID string) bool {
+		snap, err := manager.Advance(ctx, "agent-1", func(agentID string) bool {
 			recoveryCalls.Add(1)
 			// Re-entering Manager proves this goroutine does not hold c.mu.
 			_, snapErr := manager.Snapshot(ctx, agentID)
@@ -2842,9 +2883,9 @@ func TestManagerBackgroundWorkBypassSteerPreemptAdvance(t *testing.T) {
 			return false
 		})
 		require.NoError(t, err)
-		assert.False(t, snap.Paused, "Advance must resume paused queue after successful background bypass")
-		assert.Equal(t, []string{"h1", "h2"}, dispatcher.dispatches())
-		assert.GreaterOrEqual(t, recoveryCalls.Load(), int32(2))
+		assert.False(t, snap.Paused, "Advance resumes the paused queue before its steer")
+		assert.Equal(t, []string{"h1"}, dispatcher.dispatches())
+		assert.Positive(t, recoveryCalls.Load())
 		dispatcher.mu.Lock()
 		assert.Empty(t, dispatcher.prepared, "Advance on idle+background work must not call PrepareSteer")
 		assert.Empty(t, dispatcher.steered)
@@ -2962,10 +3003,12 @@ func TestManagerBackgroundWorkBypassSteerPreemptAdvance(t *testing.T) {
 		assert.Equal(t, []string{"h2"}, queueSnapshotIDs(snap))
 	})
 
-	t.Run("Advance mid-turn steerTurnEnded keeps pause on bypass failure or post-bypass recovery", func(t *testing.T) {
+	// The advance resumed the queue before its steer, so a busy bypass after the
+	// turn ended during that steer leaves the queue open, holding both inputs.
+	t.Run("Advance mid-turn steerTurnEnded with a busy bypass leaves the resumed queue open", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("bypass DispatchBusy keeps queue paused", func(t *testing.T) {
+		t.Run("bypass DispatchBusy requeues the input", func(t *testing.T) {
 			t.Parallel()
 			database, store := newStoreFixture(t)
 			insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
@@ -3000,55 +3043,8 @@ func TestManagerBackgroundWorkBypassSteerPreemptAdvance(t *testing.T) {
 
 			snap, err := manager.Advance(ctx, "agent-1", func(string) bool { return false })
 			require.NoError(t, err)
-			assert.True(t, snap.Paused)
+			assert.False(t, snap.Paused)
 			assert.Equal(t, []string{"h1", "h2"}, queueSnapshotIDs(snap))
-		})
-
-		t.Run("hasRecovery becoming true after bypass dispatch keeps queue paused", func(t *testing.T) {
-			t.Parallel()
-			database, store := newStoreFixture(t)
-			insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
-				leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
-			dispatcher := &recordingDispatcher{
-				steering:  true,
-				steerFail: ErrTurnEnded,
-			}
-			manager := NewManager(store, dispatcher, &recordingObserver{})
-			t.Cleanup(manager.StopAndWait)
-
-			_, err := manager.SetPaused(ctx, "agent-1", true)
-			require.NoError(t, err)
-			_, err = manager.TurnStarted(ctx, "agent-1", true)
-			require.NoError(t, err)
-			c := manager.coordinator("agent-1")
-			require.Eventually(t, func() bool {
-				c.mu.Lock()
-				defer c.mu.Unlock()
-				return !c.draining
-			}, eventuallyWait, 10*time.Millisecond)
-			_, err = store.Enqueue(ctx, NewItem{ID: "h1", AgentID: "agent-1", Text: "first", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
-			require.NoError(t, err)
-			_, err = store.Enqueue(ctx, NewItem{ID: "h2", AgentID: "agent-1", Text: "second", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
-			require.NoError(t, err)
-
-			dispatcher.onSteer = func(DispatchItem) {
-				_, turnErr := manager.TurnEnded(ctx, "agent-1")
-				require.NoError(t, turnErr)
-			}
-
-			var sawPostBypass atomic.Bool
-			snap, err := manager.Advance(ctx, "agent-1", func(string) bool {
-				if len(dispatcher.dispatches()) > 0 {
-					sawPostBypass.Store(true)
-					return true
-				}
-				return false
-			})
-			require.NoError(t, err)
-			assert.True(t, sawPostBypass.Load())
-			assert.True(t, snap.Paused)
-			assert.Equal(t, []string{"h1"}, dispatcher.dispatches())
-			assert.Equal(t, []string{"h2"}, queueSnapshotIDs(snap))
 		})
 	})
 

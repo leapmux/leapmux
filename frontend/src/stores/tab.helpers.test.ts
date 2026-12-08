@@ -6,7 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
-import { AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, PermissionPresetKind, PermissionPresetSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalInfoSchema, TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearSettingsLabelCache, getCachedSettingsGroupLabel } from '~/lib/settingsLabelCache'
@@ -500,26 +500,26 @@ describe('agentTabToInfo subagent linkage', () => {
 // and the AgentInfo a tab rebuilds states NONE where the tab knows none.
 describe('queue-head dispatch on the agent tab', () => {
   it('carries the worker\'s dispatch onto the tab', () => {
-    for (const queueHeadDispatch of [
-      QueueHeadDispatch.NONE,
-      QueueHeadDispatch.STEER,
-      QueueHeadDispatch.PREEMPT,
+    for (const queuedInputDispatch of [
+      QueuedInputDispatch.NONE,
+      QueuedInputDispatch.STEER,
+      QueuedInputDispatch.PREEMPT,
     ]) {
       const fields = protoToAgentTabFields(createRepoGitStore(), 'wkr-1', create(AgentInfoSchema, {
         id: 'a1',
         agentProvider: AgentProvider.CLAUDE_CODE,
-        queueHeadDispatch,
+        queuedInputDispatch,
       }))
-      expect(fields.queueHeadDispatch, QueueHeadDispatch[queueHeadDispatch]).toBe(queueHeadDispatch)
+      expect(fields.queuedInputDispatch, QueuedInputDispatch[queuedInputDispatch]).toBe(queuedInputDispatch)
     }
   })
 
   it('passes the dispatch through to the AgentInfo it rebuilds', () => {
-    expect(agentTabToInfo(agent({ queueHeadDispatch: QueueHeadDispatch.PREEMPT }))?.queueHeadDispatch).toBe(QueueHeadDispatch.PREEMPT)
+    expect(agentTabToInfo(agent({ queuedInputDispatch: QueuedInputDispatch.PREEMPT }))?.queuedInputDispatch).toBe(QueuedInputDispatch.PREEMPT)
   })
 
   it('states NONE when the tab knows no dispatch', () => {
-    expect(agentTabToInfo(agent())?.queueHeadDispatch).toBe(QueueHeadDispatch.NONE)
+    expect(agentTabToInfo(agent())?.queuedInputDispatch).toBe(QueuedInputDispatch.NONE)
   })
 })
 
@@ -1563,7 +1563,7 @@ describe('withoutLiveStatusFields', () => {
     agentStatus: AgentStatus.STARTING,
     agentSessionId: 's1',
     resumeHandle: '/sessions/s1.jsonl',
-    queueHeadDispatch: QueueHeadDispatch.STEER,
+    queuedInputDispatch: QueuedInputDispatch.STEER,
     startupError: 'e',
     startupMessage: 'Starting Claude Code…',
     startupPrompt: create(AgentStartupPromptSchema, { promptId: 'p1', title: 'Keychain' }),
@@ -1602,7 +1602,7 @@ describe('withoutLiveStatusFields', () => {
       agentSessionId: 's1',
       resumeHandle: '/sessions/s1.jsonl',
       startupMessage: 'Starting Claude Code…',
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       title: 'Agent Liz',
     }))
     expect(Object.keys(fields)).toEqual(expect.arrayContaining([

@@ -430,9 +430,9 @@ func TestAgentSendOverIPC_SucceedsWhenNoRunningTurnHoldsTheMessageBack(t *testin
 }
 
 // A running turn that cannot take the message holds it back: the provider
-// cannot steer, or another message waits ahead of it. The command reports
-// the refusal, and says that the message stays in the queue, so that the
-// caller does not send it a second time.
+// cannot steer, or the queue still delivers an earlier message. The command
+// reports the refusal, and says that the message stays in the queue, so that
+// the caller does not send it a second time.
 func TestAgentSendOverIPC_ReportsARunningTurnThatHoldsTheMessageBack(t *testing.T) {
 	for _, delivery := range sendDeliveryCases {
 		flag := delivery.flag
@@ -547,6 +547,50 @@ func TestAgentSendOverIPC_DoesNotSilenceARefusalWhenTheInputDisappeared(t *testi
 			for _, hint := range failure.Hints {
 				assert.NotContains(t, hint, "the message stays in the queue")
 			}
+		})
+	}
+}
+
+// The Worker answers a steer or a preemption of a message that left its queue
+// with NotFound. The Worker's own delivery can take the message between the
+// enqueue and the steer, so the command reads the queue to judge the answer,
+// as it does for a refusal: a message that the agent accepted is a success, and
+// a message that the queue lost without an acceptance stays unknown.
+func TestAgentSendOverIPC_JudgesAMessageThatLeftTheQueueByItsReceipt(t *testing.T) {
+	for _, delivery := range sendDeliveryCases {
+		flag := delivery.flag
+		t.Run(flag+"/accepted", func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+			const requestID = "left-the-queue"
+			w.deliveryRefusal = &deliveryRefusal{
+				code: codes.NotFound, message: "queued agent input not found",
+				queue: func(string) *leapmuxv1.AgentInputQueueSnapshot {
+					return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}
+				},
+				acceptedInputID: requestScopedID(requestID, requestScopeAgentSend, id),
+			}
+			startAgentWorker(t, id, w)
+
+			data := sendTo(t, id, "Read this now.", flag, "--request-id", requestID).Data(t)
+			assert.Equal(t, id, data["id"])
+			assert.Contains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
+				"the command reads the queue to judge the answer")
+		})
+		t.Run(flag+"/lost", func(t *testing.T) {
+			id := fullTestID("ag-2")
+			w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+			w.deliveryRefusal = &deliveryRefusal{
+				code: codes.NotFound, message: "queued agent input not found",
+				queue: func(string) *leapmuxv1.AgentInputQueueSnapshot {
+					return &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}
+				},
+			}
+			startAgentWorker(t, id, w)
+
+			f := sendTo(t, id, "Read this now.", flag).requireFailure(t, cli.CodeNotFound)
+			assert.Contains(t, f.Message, "queued agent input not found")
+			assert.Contains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
 		})
 	}
 }

@@ -813,7 +813,10 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 			return nil
 		}
 		err = &unknownInputDeliveryError{cli.Newf(cli.CodeConflict, "the Worker could not confirm that the preempted input was accepted")}
-	} else if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	} else if code := connect.CodeOf(err); code != connect.CodeFailedPrecondition && code != connect.CodeNotFound {
+		// NotFound states that the input left the queue before the request
+		// reached it. The drain may have accepted it, so the receipt below
+		// decides.
 		return err
 	}
 	var queue leapmuxv1.ListAgentInputQueueResponse

@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { OptionGroupPopover } from './OptionGroupPopover'
 
 // A spy that passes each call through, so a case can count how often the popover resolves its current value.
@@ -75,20 +76,6 @@ function renderPopover(opts: {
 // plain role query even while open, because jsdom stubs the Popover API. Role
 // queries therefore pass `hidden: true`; the roles themselves are the point of
 // the assertions.
-/**
- * The reason a disabled control carries, read the way a screen reader gets it.
- *
- * <Tooltip> leaves an offscreen description in `aria-describedby` for as long
- * as the control is disabled. It is NOT `title`: a reason long enough to be
- * worth reading becomes the control's accessible name on `title`, which is why
- * `title` on a DOM element is now a lint error.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
-}
-
 describe('OptionGroupPopover', () => {
   it('shows the resolved current option in the trigger view', () => {
     const { trigger } = renderPopover()

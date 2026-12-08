@@ -339,7 +339,7 @@ func TestStoreReadsAndWritesSkipARemovedInput(t *testing.T) {
 			_, _, err := f.store.TurnStarted(t.Context(), "agent-1", true)
 			require.NoError(t, err)
 			_, _, err = f.store.PrepareSteer(t.Context(), "agent-1", "ghost", false)
-			assert.ErrorIs(t, err, ErrNotHead)
+			assert.ErrorIs(t, err, ErrNotFound)
 		}},
 		{"an automatic retry ignores a removed pending retry of its kind", func(t *testing.T, f removalFixture) {
 			serverError := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR
@@ -372,8 +372,8 @@ func TestStoreReadsAndWritesSkipARemovedInput(t *testing.T) {
 	}
 }
 
-// A preemption addresses the head of the queue, and a removed input is never
-// the head, so a preemption of one interrupts nothing.
+// A preemption addresses an input that the queue holds, and the queue does not
+// hold a removed input, so a preemption of one interrupts nothing.
 func TestManagerPreemptFindsNoRemovedInput(t *testing.T) {
 	t.Parallel()
 
@@ -385,7 +385,7 @@ func TestManagerPreemptFindsNoRemovedInput(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = manager.Preempt(t.Context(), "agent-1", "ghost")
-	require.ErrorIs(t, err, ErrNotHead)
+	require.ErrorIs(t, err, ErrNotFound)
 	assert.Empty(t, dispatcher.interrupts())
 }
 

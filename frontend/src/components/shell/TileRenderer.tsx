@@ -51,7 +51,7 @@ import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { BrowserPane } from '~/components/browser/BrowserPane'
 import { publishBrowserCaptureArtifact } from '~/components/browser/publishBrowserCaptureArtifact'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
-import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
+import { queueAdvanceAction } from '~/components/chat/agentInputQueuePolicy'
 import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
@@ -2256,6 +2256,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           tabTitle={agentTabTitle}
           repoGitStore={repoGitStore}
           onSendMessage={withReaderInput(queueOps.sendMessage)}
+          onSendMessageNow={withReaderInput(queueOps.sendMessageNow)}
           onRetryPendingSend={withReaderInput(queueOps.retryPendingMessage)}
           onBeginQueueEdit={queueOps.beginQueueEdit}
           onUpdateQueueItem={queueOps.updateQueueItem}
@@ -2346,8 +2347,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const state = opts.agentComposerActionStates.forAgent(agentId)
     if (state.advanceInFlight() || state.pauseInFlight())
       return
-    const offered = queueHeadAction(view.getAgentTab(agentId)?.queueHeadDispatch, snapshot.items)
-    // When login recovery blocks the queue and no head action (such as a
+    const offered = queueAdvanceAction(view.getAgentTab(agentId)?.queuedInputDispatch, snapshot.items)
+    // When login recovery blocks the queue and no row action (such as a
     // steerable QUESTION_ANSWER) can run first, open the approval dialog
     // directly with no Worker round trip.
     if (!offered && snapshot.processRecovery) {

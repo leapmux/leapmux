@@ -139,7 +139,8 @@ describe('MarkdownEditor send', () => {
     setHidden(false)
     expect(input).not.toHaveAttribute('hidden')
     await send?.()
-    expect(onSend).toHaveBeenCalledWith('saved message')
+    // The imperative send is the Send button, which sends the primary chord.
+    expect(onSend).toHaveBeenCalledWith('saved message', 'primary')
   })
 
   it('reports a failure of the post-send reset rather than rejecting', async () => {
@@ -395,7 +396,7 @@ describe('MarkdownEditor draft key swaps', () => {
     await waitFor(() => expect(view()).toHaveAttribute('contenteditable', 'true'))
     expect(ready).toHaveBeenLastCalledWith(KEY_B)
     await send?.()
-    expect(onSend).toHaveBeenCalledWith('the B document')
+    expect(onSend).toHaveBeenCalledWith('the B document', 'primary')
   })
 
   it('cancels an incoming read when the user returns to the displayed draft', async () => {
@@ -1132,7 +1133,7 @@ describe('MarkdownEditor surface', () => {
     const document = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
     await waitFor(() => expect(document).toHaveTextContent('http://localhost:5173'))
     await send?.()
-    expect(onSend).toHaveBeenCalledWith('Open http://localhost:5173 in the browser.')
+    expect(onSend).toHaveBeenCalledWith('Open http://localhost:5173 in the browser.', 'primary')
   })
 
   it('sends an identifier without the serializer escape', async () => {
@@ -1155,7 +1156,7 @@ describe('MarkdownEditor surface', () => {
     const document = getByTestId('composer-editor').querySelector('.ProseMirror') as HTMLElement
     await waitFor(() => expect(document).toHaveTextContent('COMMANDCODE_MODE_CONTEXT'))
     await send?.()
-    expect(onSend).toHaveBeenCalledWith('Keep COMMANDCODE_MODE_CONTEXT before the native process restarts.')
+    expect(onSend).toHaveBeenCalledWith('Keep COMMANDCODE_MODE_CONTEXT before the native process restarts.', 'primary')
   })
 
   /** A backslash inside a code span is the reader's own, so it survives the send. */

@@ -2618,10 +2618,14 @@ func TestQuestionAnswerRespectsAPausedActiveQueue(t *testing.T) {
 			assert.Empty(t, steered)
 			assert.Empty(t, sent)
 			if explicitSteer {
+				// No steer goes through a pause, the user's own included.
 				_, err = svc.InputQueue.Steer(t.Context(), row.ID, snapshot.Items[0].ID)
-			} else {
-				_, err = svc.InputQueue.SetPaused(t.Context(), row.ID, false)
+				require.ErrorIs(t, err, inputqueue.ErrSteeringState)
+				steered, sent = stub.deliveries()
+				assert.Empty(t, steered, "a refused steer delivers nothing")
+				assert.Empty(t, sent)
 			}
+			_, err = svc.InputQueue.SetPaused(t.Context(), row.ID, false)
 			require.NoError(t, err)
 			waitForMessageCount(t, svc, row.ID, 1)
 			steered, sent = stub.deliveries()

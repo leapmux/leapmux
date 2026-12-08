@@ -820,6 +820,41 @@ func TestGlobalSsh_ReviewRegressionTests(t *testing.T) {
 		assert.Equal(t, 1, gw.ensureCalls, "cached lazy SSH target must not re-run EnsureSshHost")
 		gw.mu.Unlock()
 	})
+
+	// --timeout limits the wait of a command, as its help states. The SSH
+	// bootstrap of the target comes before that wait and keeps its own
+	// limit, so a short wait cannot end the bootstrap with "the call timed
+	// out" before the wait begins.
+	t.Run("WRAPPERS-14 a --timeout that limits a wait leaves the SSH bootstrap its own limit", func(t *testing.T) {
+		gw := newDefaultGateway("gw-wait", "Wait GW", true)
+		gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
+			return &leapmuxv1.EnsureSshHostResponse{
+				Host: &leapmuxv1.SshHost{
+					Id:       "ssh-wait-1",
+					WorkerId: "wrk-wait-1",
+					Config:   req.GetConfig(),
+					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+				},
+			}, nil
+		}
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-wait-1", Online: true})
+
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"agent", "wait"})
+		require.NoError(t, err)
+		require.NoError(t, root.PersistentFlags().Set("hub", h.url))
+		// Far shorter than any bootstrap: the E2EE handshake alone takes longer.
+		require.NoError(t, cmd.Flags().Set("timeout", "1ms"))
+
+		inv := &cli.Invocation{Command: cmd, Context: t.Context()}
+		s, err := openSession(inv)
+		require.NoError(t, err)
+		defer s.Close()
+
+		wid, err := s.resolveSshWorker(s.ctx, "wait-box")
+		require.NoError(t, err, "the --timeout of the wait must not limit the SSH bootstrap")
+		assert.Equal(t, "wrk-wait-1", wid)
+	})
 }
 
 func TestResolveWorkerTargetCtx_PrecedenceAndTabIDFallback(t *testing.T) {

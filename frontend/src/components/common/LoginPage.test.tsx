@@ -11,6 +11,7 @@ import { settle } from '~/test-support/async'
 import { fireCaptchaUnavailable, resetCaptchaMocks, setMockCaptchaPayload } from '~/test-support/captchaMocks'
 import { mockLoadOAuthProviders, mockLoadSystemInfo, resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
 
+import { reasonOf } from '~/test-support/tooltipReason'
 import { LoginPage } from './LoginPage'
 import { SignInRecoveryGate } from './SignInRecoveryGate'
 
@@ -72,19 +73,6 @@ function renderLoginPage(initialPath = '/login') {
       <Route path="/verify-email" component={() => <div data-testid="verify-email-page" />} />
     </MemoryRouter>
   ))
-}
-
-/**
- * The reason a disabled control carries, read the way a screen reader gets it.
- *
- * <Tooltip> leaves an offscreen description in `aria-describedby` for as long
- * as the control is disabled. It is NOT `title`: a reason long enough to be
- * worth reading becomes the control's accessible name on `title`.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
 }
 
 describe('LoginPage', () => {

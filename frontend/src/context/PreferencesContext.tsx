@@ -171,6 +171,12 @@ export interface PreferencesState {
    */
   showComposerStatusBar: () => boolean
   setShowComposerStatusBar: (value: boolean) => void
+  /**
+   * Whether the composer's primary send chord also steers the message into a
+   * running turn ("Send and steer"). Default on.
+   */
+  steerOnSend: () => boolean
+  setSteerOnSend: (value: boolean) => void
   /** Custom keybinding overrides (account-level, stored in Hub DB). */
   customKeybindings: () => UserKeybindingOverride[]
   setCustomKeybindings: (value: UserKeybindingOverride[]) => Promise<void>
@@ -674,6 +680,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const [revealAfterDownload, setRevealAfterDownload] = createBrowserToggle('revealAfterDownload', true)
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
   const [showComposerStatusBar, setShowComposerStatusBar] = createBrowserToggle('showComposerStatusBar', true)
+  const [steerOnSend, setSteerOnSend] = createBrowserToggle('steerOnSend', true)
 
   // A stored value is UNTRUSTED. `localStorageGet` casts rather than
   // checks, and the document it reads is editable by hand and outlives the
@@ -1294,6 +1301,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setDesktopNotifications,
       showComposerStatusBar,
       setShowComposerStatusBar,
+      steerOnSend,
+      setSteerOnSend,
 
       accountCustomized,
       accountDescriptors,

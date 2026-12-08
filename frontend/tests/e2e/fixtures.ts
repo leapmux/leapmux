@@ -27,7 +27,7 @@ import { markSuiteServerLog, readSuiteServerLog } from './helpers/suiteServerLog
 import { startTestPageServer } from './helpers/testPages'
 import { attachToastLog, clearRecordedToasts, installToastRecorder } from './helpers/toast'
 import { createTranscriptGuard, runTranscriptGuard } from './helpers/transcriptGuard'
-import { loginViaToken, openWorkspace } from './helpers/ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './helpers/ui'
 import { agentWorkspaceFixture, withTestWorkspace } from './helpers/workspace'
 
 /** The shared hub of the run, as global setup started it. */
@@ -431,6 +431,7 @@ export const test = base.extend<
 
   authenticatedEmptyWorkspace: async ({ page, emptyWorkspace, leapmuxServer, transcriptGuard }, use, testInfo) => {
     await loginViaToken(page, leapmuxServer.adminToken)
+    await useQueuedSendByDefault(page, leapmuxServer)
     await openWorkspace(page, emptyWorkspace.workspaceId)
     await use(emptyWorkspace)
     await runTranscriptGuard(page, transcriptGuard, testInfo)
@@ -439,6 +440,7 @@ export const test = base.extend<
   // Sign in with the token and open the workspace.
   authenticatedWorkspace: async ({ page, workspace, leapmuxServer, transcriptGuard }, use, testInfo) => {
     await loginViaToken(page, leapmuxServer.adminToken)
+    await useQueuedSendByDefault(page, leapmuxServer)
     await openWorkspace(page, workspace.workspaceId)
 
     await use(workspace)

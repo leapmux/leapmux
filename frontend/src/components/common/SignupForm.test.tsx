@@ -7,6 +7,7 @@ import { settle } from '~/test-support/async'
 import { resetCaptchaMocks } from '~/test-support/captchaMocks'
 import { mockLoadSystemInfo, resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
 
+import { reasonOf } from '~/test-support/tooltipReason'
 import { SignupForm } from './SignupForm'
 
 const mockSignUp = vi.fn<(...args: unknown[]) => Promise<unknown>>()
@@ -62,17 +63,6 @@ function renderForm(overrides: Partial<Parameters<typeof SignupForm>[0]> = {}) {
       {...overrides}
     />
   ))
-}
-
-/**
- * Read the disabled control description through aria-describedby, as a screen reader does.
- * Tooltip keeps this description while the control stays disabled.
- * A native title would instead make a long explanation the accessible name.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
 }
 
 describe('signup form display-name mirror', () => {

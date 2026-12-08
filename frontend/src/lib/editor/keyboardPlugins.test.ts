@@ -4,7 +4,7 @@ import { commonmark } from '@milkdown/preset-commonmark'
 import { gfm } from '@milkdown/preset-gfm'
 import { AllSelection, TextSelection } from '@milkdown/prose/state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createPlaceholderPlugin, createSelectAllPlugin, createTabKeyPlugin } from './keyboardPlugins'
+import { createPlaceholderPlugin, createSelectAllPlugin, createSendOnEnterPlugin, createTabKeyPlugin } from './keyboardPlugins'
 
 /**
  * Unit tests for `createTabKeyPlugin` exercising every branch of the keyboard
@@ -493,5 +493,113 @@ describe('createPlaceholderPlugin disabled text', () => {
       disabled: false,
       disabledPlaceholder: 'This subagent doesn\'t accept messages.',
     })).toBe('Send a message...')
+  })
+})
+
+describe('createSendOnEnterPlugin', () => {
+  async function makeSendEditor(mode: 'enter-sends' | 'cmd-enter-sends', disabled = false) {
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    const onSend = vi.fn()
+    editor = await EditorImpl.make()
+      .config((ctx) => {
+        ctx.set(rootCtx, host!)
+        ctx.set(defaultValueCtx, 'hello')
+      })
+      .use(commonmark)
+      .use(createSendOnEnterPlugin({
+        getDisabled: () => disabled,
+        getEnterMode: () => mode,
+        onSend,
+      }))
+      .create()
+    return onSend
+  }
+
+  /** Press Enter with the modifiers, and report whether a plugin handled it. */
+  function pressEnter(modifiers: { altKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, shiftKey?: boolean } = {}): boolean {
+    let handled = false
+    editor?.action((ctx) => {
+      const view = ctx.get(editorViewCtx)
+      const event = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      })
+      handled = view.someProp('handleKeyDown', f => f(view, event)) ?? false
+    })
+    return handled
+  }
+
+  it.each([
+    ['Enter', {}, 'primary'],
+    [
+      'Alt+Enter',
+      { altKey: true },
+      'alternate',
+    ],
+  ] as const)('sends %s as the %s chord when Enter sends', async (_name, modifiers, chord) => {
+    const onSend = await makeSendEditor('enter-sends')
+    expect(pressEnter(modifiers)).toBe(true)
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(chord)
+  })
+
+  it.each([
+    [
+      'Cmd+Enter',
+      { metaKey: true },
+      'primary',
+    ],
+    [
+      'Ctrl+Enter',
+      { ctrlKey: true },
+      'primary',
+    ],
+    [
+      'Cmd+Alt+Enter',
+      { metaKey: true, altKey: true },
+      'alternate',
+    ],
+    [
+      'Ctrl+Alt+Enter',
+      { ctrlKey: true, altKey: true },
+      'alternate',
+    ],
+  ] as const)('sends %s as the %s chord when Cmd/Ctrl+Enter sends', async (_name, modifiers, chord) => {
+    const onSend = await makeSendEditor('cmd-enter-sends')
+    expect(pressEnter(modifiers)).toBe(true)
+    expect(onSend).toHaveBeenCalledExactlyOnceWith(chord)
+  })
+
+  it.each([
+    [
+      'enter-sends',
+      'Shift+Enter',
+      { shiftKey: true },
+    ],
+    [
+      'enter-sends',
+      'Cmd+Enter',
+      { metaKey: true },
+    ],
+    ['cmd-enter-sends', 'Enter', {}],
+    [
+      'cmd-enter-sends',
+      'Alt+Enter',
+      { altKey: true },
+    ],
+  ] as const)('leaves %s mode\'s %s to the editor', async (mode, _name, modifiers) => {
+    const onSend = await makeSendEditor(mode)
+    pressEnter(modifiers)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing while the editor is disabled', async () => {
+    const onSend = await makeSendEditor('enter-sends', true)
+    // The editor's own Enter keymap still splits the block, so whether a
+    // plugin handled the key says nothing here. Only the send spy does.
+    pressEnter()
+    expect(onSend).not.toHaveBeenCalled()
   })
 })

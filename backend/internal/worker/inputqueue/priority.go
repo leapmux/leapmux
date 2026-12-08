@@ -63,6 +63,13 @@ func reorderSegments[T priorityItem](items []T, now time.Time) []uint32 {
 	return segments
 }
 
+// sameReorderSegment reports whether two items sit in one reorder segment, so
+// a move between them is legal. A locked item carries segment 0, which matches
+// nothing.
+func sameReorderSegment(a, b uint32) bool {
+	return a != 0 && a == b
+}
+
 // compareItemPriority orders queue items for every read and move:
 //
 //  1. Immediate items (no schedule, or a deadline already passed) first.

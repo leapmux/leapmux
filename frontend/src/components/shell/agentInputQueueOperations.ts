@@ -1,4 +1,5 @@
 import type { AgentInputEnqueueAttempt } from './agentInputEnqueueRetry'
+import type { SteerRequest } from '~/components/chat/agentInputQueuePolicy'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
@@ -7,8 +8,9 @@ import type { TabView } from '~/stores/tabView'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { getOwner, onCleanup } from 'solid-js'
 import { workerAgentInput } from '~/api/workerRpc'
-import { showWarnToast } from '~/components/common/Toast'
-import { AgentInputKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { queueRowAction } from '~/components/chat/agentInputQueuePolicy'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { AgentInputKind, AgentInputQueuePauseReason, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelError } from '~/lib/channelError'
 import { createAgentInputEnqueueRetry } from './agentInputEnqueueRetry'
 
@@ -28,6 +30,12 @@ const ENQUEUE_REFUSAL_CODES = new Set([
 function isDefinitiveEnqueueRefusal(error: unknown): boolean {
   return ((error instanceof ChannelError && error.source === 'rpc') || error instanceof ConnectError)
     && ENQUEUE_REFUSAL_CODES.has(error.code)
+}
+
+/** The message that one composer send queued, and the agent that holds it. */
+interface QueuedComposerInput {
+  agentId: string
+  inputId: string
 }
 
 function queueAttachmentsOf(attachments: readonly FileAttachment[]) {
@@ -187,11 +195,14 @@ export function createAgentInputQueueOperations(deps: {
   }
   // The composer queues a user message. A control answer's typed reason reaches the
   // agent through AnswerControl, which the Worker queues itself.
-  const enqueueComposerInput = async (content: string, fileAttachments: FileAttachment[] = [], scheduledAt = '', requirePendingAttempt = false): Promise<boolean> => {
+  //
+  // It answers the agent and the input ID of the message that the Worker took,
+  // or undefined when nothing was sent.
+  const enqueueComposerInput = async (content: string, fileAttachments: FileAttachment[] = [], scheduledAt = '', requirePendingAttempt = false): Promise<QueuedComposerInput | undefined> => {
     // Capture the destination before the request can yield to a tab switch.
     const initialAgentID = deps.focusedAgentId()
     if (!initialAgentID)
-      return false
+      return undefined
     const payload = {
       agentId: initialAgentID,
       kind: AgentInputKind.USER_MESSAGE,
@@ -208,13 +219,17 @@ export function createAgentInputQueueOperations(deps: {
       ? await enqueueRetry.pendingAttemptFor(payload)
       : await enqueueRetry.attemptFor(payload)
     if (attempt === undefined)
-      return false
-    if (attempt.state === 'accepted')
-      return true
+      return undefined
     const { inputId } = attempt
+    const queued = { agentId: initialAgentID, inputId }
+    if (attempt.state === 'accepted')
+      return queued
     const existing = inFlightByInputId.get(inputId) ?? inFlightAtCall.get(inputId)
-    if (existing)
-      return existing.promise
+    if (existing) {
+      return await existing.promise
+        ? queued
+        : undefined
+    }
     // Scroll before the RPC so a reader above the tail sees the sent message.
     deps.forceScrollToBottom()
     const request = (async () => {
@@ -244,14 +259,63 @@ export function createAgentInputQueueOperations(deps: {
       }
     })()
     inFlightByInputId.set(inputId, { attempt, promise: request })
-    return request
+    return await request
+      ? queued
+      : undefined
   }
   const sendMessage = async (content: string, fileAttachments?: FileAttachment[], scheduledAt = '') => {
     await enqueueComposerInput(content, fileAttachments, scheduledAt)
   }
+  /**
+   * Queue a message and deliver it into the running turn at once, as the
+   * queued row's own button does (see `queueRowAction`). The Worker moves the
+   * message ahead of the messages that wait for the turn to end. An idle agent
+   * takes the message as an ordinary send.
+   *
+   * `request` states who asked (see `SteerRequest`). A default steer only
+   * steers, and says nothing when the agent cannot take the message, which
+   * then waits as an ordinary send does. A requested one also preempts for an
+   * agent that can only preempt, and says so when the message waits.
+   *
+   * A failed enqueue rejects, so the composer keeps the draft. A failed steer
+   * or preemption resolves: the message is already queued, and a rejection
+   * would keep a draft that a second send would queue twice.
+   */
+  const sendMessageNow = async (content: string, fileAttachments: FileAttachment[] | undefined, request: SteerRequest) => {
+    const queued = await enqueueComposerInput(content, fileAttachments)
+    if (!queued)
+      return
+    const { agentId, inputId } = queued
+    const snapshot = deps.store.get(agentId)
+    const item = snapshot?.items.find(candidate => candidate.id === inputId)
+    // The agent already took the message, or the Worker delivers it now.
+    if (!snapshot || !item || item.dispatchesNow || item.state !== AgentInputState.QUEUED)
+      return
+    const action = queueRowAction(deps.view.getAgentTab(agentId)?.queuedInputDispatch, item)
+    if (request === 'default') {
+      // A default steer stays silent: the message already waits as an
+      // ordinary send, so a refusal (a turn that just ended) changes nothing.
+      if (action === 'steer')
+        await applyQueueRpc(agentId, workerAgentInput.steerQueuedAgentInput, { inputId: item.id }).catch(() => undefined)
+      return
+    }
+    try {
+      if (action === 'steer')
+        await steerQueueItem(agentId, item)
+      else if (action === 'preempt')
+        await preemptQueueItem(agentId, item)
+      else if (snapshot.pauseReason !== AgentInputQueuePauseReason.UNSPECIFIED)
+        showInfoToast('The queue is paused, so the message waits in it.')
+      else
+        showInfoToast('The agent cannot take the message now, so it waits in the queue.')
+    }
+    catch {
+      // runQueueRpc already showed the failure, and the message stays queued.
+    }
+  }
   /** Retry only an exact unanswered payload, preserving its input ID and schedule. */
-  const retryPendingMessage = (content: string, fileAttachments?: FileAttachment[], scheduledAt = '') =>
-    enqueueComposerInput(content, fileAttachments, scheduledAt, true)
+  const retryPendingMessage = async (content: string, fileAttachments?: FileAttachment[], scheduledAt = '') =>
+    await enqueueComposerInput(content, fileAttachments, scheduledAt, true) !== undefined
 
   return {
     beginQueueEdit,
@@ -265,6 +329,7 @@ export function createAgentInputQueueOperations(deps: {
     setQueuePaused,
     advanceInputQueue,
     sendMessage,
+    sendMessageNow,
     retryPendingMessage,
   }
 }

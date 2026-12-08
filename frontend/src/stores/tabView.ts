@@ -439,7 +439,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           acceptsMessages: m.acceptsMessages,
           acceptsInterrupt: m.acceptsInterrupt,
           supportsFork: m.supportsFork,
-          queueHeadDispatch: m.queueHeadDispatch,
+          queuedInputDispatch: m.queuedInputDispatch,
           rootAgentId: m.rootAgentId,
         } satisfies Complete<AgentTab>
       case TabType.TERMINAL:

@@ -399,11 +399,11 @@ message RenameAgentResponse {
 
 // How a queued input reaches an agent whose turn is in progress. One field,
 // because the three states exclude each other by construction.
-enum QueueHeadDispatch {
-  QUEUE_HEAD_DISPATCH_UNSPECIFIED = 0; // Treated as NONE.
-  QUEUE_HEAD_DISPATCH_NONE = 1;        // The head waits for the turn to end.
-  QUEUE_HEAD_DISPATCH_STEER = 2;       // The head joins the running turn.
-  QUEUE_HEAD_DISPATCH_PREEMPT = 3;     // The head cancels the running turn first.
+enum QueuedInputDispatch {
+  QUEUED_INPUT_DISPATCH_UNSPECIFIED = 0; // Treated as NONE.
+  QUEUED_INPUT_DISPATCH_NONE = 1;        // A queued input waits for the turn to end.
+  QUEUED_INPUT_DISPATCH_STEER = 2;       // A steered input joins the running turn.
+  QUEUED_INPUT_DISPATCH_PREEMPT = 3;     // A preempting input cancels the running turn first.
 }
 
 message AgentInfo {
@@ -461,13 +461,13 @@ message AgentInfo {
   string root_agent_id = 18;
   // How a queued input reaches this agent while its turn is in progress. The
   // Worker computes it from the live provider capability:
-  //   - STEER when the running provider can add the queue head to an active
+  //   - STEER when the running provider can add a queued input to an active
   //     regular turn.
-  //   - PREEMPT when it cannot steer but can interrupt, so the head is sent by
-  //     cancelling the active turn first.
+  //   - PREEMPT when it cannot steer but can interrupt, so a queued input is
+  //     sent by cancelling the active turn first.
   //   - NONE otherwise, and always for an agent that does not run.
   // The client offers Steer or Preempt from it.
-  QueueHeadDispatch queue_head_dispatch = 19;
+  QueuedInputDispatch queued_input_dispatch = 19;
 
   // What the agent is doing, derived by the Worker from the provider's turn
   // bookkeeping, the background-task registry, the pending control requests and
@@ -721,11 +721,15 @@ message QueuedAgentInput {
   // computes it from the same predicate its steering guard applies, so a
   // client never offers a Steer that the Worker then refuses. A client that
   // derives this from the kind alone drifts the moment AgentInputKind grows.
+  // The head can carry it, and so can an item behind the head that a steer can
+  // move to the head. A paused queue gives it to no item: a steer never goes
+  // through a pause.
   bool can_steer = 12;
   // Preemption's counterpart of can_steer: true when PreemptQueuedAgentInput
-  // accepts this item right now (head, queued, editable, an active turn to
-  // cancel). The Worker computes it from the same predicate its preemption
-  // guard applies, for the same reason can_steer exists.
+  // accepts this item right now (queued, editable, an active turn to cancel,
+  // and the head or an item that a preemption can move to the head). The
+  // Worker computes it from the same predicate its preemption guard applies,
+  // for the same reason can_steer exists.
   bool can_preempt = 13;
   // Empty means immediate. Otherwise this is the canonical UTC send-not-before
   // timestamp. A timestamp at or before the Worker's current time is immediate.
@@ -918,6 +922,11 @@ message SetAgentInputQueuePausedRequest {
 }
 message SetAgentInputQueuePausedResponse { AgentInputQueueSnapshot snapshot = 1; }
 
+// SteerQueuedAgentInput delivers the specified queued item into the agent's
+// running turn. An item that waits behind the head moves to the head first, by
+// the rule of MoveQueuedAgentInput, so it goes ahead of the items that wait for
+// the turn to end, and those items still follow when the turn ends. A paused
+// queue refuses the steer: no steer goes through a pause.
 message SteerQueuedAgentInputRequest {
   string agent_id = 1;
   string input_id = 2;
@@ -926,8 +935,10 @@ message SteerQueuedAgentInputResponse { AgentInputQueueSnapshot snapshot = 1; }
 
 // PreemptQueuedAgentInput cancels the agent's active turn and leaves the specified
 // queued item to dispatch through the ordinary turn-end drain, so the message
-// is sent as soon as the cancelled turn reports its end. Offered for providers
-// that cannot steer (no mid-turn injection) but can interrupt.
+// is sent as soon as the cancelled turn reports its end. An item that waits
+// behind the head moves to the head first, by the rule of
+// MoveQueuedAgentInput, so it dispatches next. Offered for providers that
+// cannot steer (no mid-turn injection) but can interrupt.
 message PreemptQueuedAgentInputRequest {
   string agent_id = 1;
   string input_id = 2;
@@ -942,14 +953,13 @@ message PreemptQueuedAgentInputResponse {
 // AdvanceAgentInputQueue performs one keyboard advance step against an agent's
 // input queue.
 //
-// - When the head can steer, the Worker steers it and then resumes a paused
-//   queue if no new pause, failure, or login-recovery proposal appeared.
-// - When the queue is running and the head can preempt, the Worker interrupts
-//   the active turn.
-// - When the queue is paused and no steer runs, the Worker resumes it and
-//   atomically preempts the original head if the resume made it preemptable.
+// - A steer and a preemption never go through a pause, so the Worker first
+//   resumes a paused queue.
 // - When login recovery blocks the queue, the Worker returns the current
 //   snapshot without resuming so the client can open the approval dialog.
+// - When an item can steer, the Worker steers the first such item.
+// - Otherwise, when an item can preempt, the Worker preempts for the first
+//   such item: it interrupts the active turn.
 message AdvanceAgentInputQueueRequest {
   string agent_id = 1;
 }
@@ -1055,8 +1065,8 @@ message AgentStatusChange {
 
   // Git.
   GitRepoStatus git_status = 7; // Git status for the agent's working directory
-  // See AgentInfo.queue_head_dispatch.
-  QueueHeadDispatch queue_head_dispatch = 8;
+  // See AgentInfo.queued_input_dispatch.
+  QueuedInputDispatch queued_input_dispatch = 8;
   // Populated while status=AGENT_STATUS_STARTING and the provider waits for
   // user confirmation. Unset clears any previously displayed prompt.
   AgentStartupPrompt startup_prompt = 9;

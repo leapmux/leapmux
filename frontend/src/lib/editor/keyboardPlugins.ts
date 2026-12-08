@@ -7,6 +7,14 @@ import { $prose } from '@milkdown/utils'
 const CODE_FENCE_RE = /^```\w*$/
 const HR_DASHES_RE = /^---$/
 
+/**
+ * Which of the two send chords the user pressed. The primary chord is Enter, or
+ * Cmd/Ctrl+Enter in the alt mode; the alternate chord adds Alt (Option) to it.
+ * The host decides what each one does: the chat composer gives one of them a
+ * steer (see `steerOnSend`), and every other editor sends on both.
+ */
+export type SendChord = 'primary' | 'alternate'
+
 /** Shared refs accessed by plugins via getter functions (closures over mutable refs). */
 export interface PluginRefs {
   getDisabled: () => boolean
@@ -21,11 +29,12 @@ export interface PluginRefs {
    */
   getDisabledPlaceholder: () => string
   /**
-   * Commit the composer's content. The handler awaits an RPC, so it answers a
-   * promise. A key handler must answer ProseMirror synchronously, so each call
-   * site discards that promise on purpose with `void`.
+   * Commit the composer's content, for the chord that the user pressed. The
+   * handler awaits an RPC, so it answers a promise. A key handler must answer
+   * ProseMirror synchronously, so each call site discards that promise on
+   * purpose with `void`.
    */
-  onSend: () => void | Promise<void>
+  onSend: (chord: SendChord) => void | Promise<void>
 }
 
 /** Shows placeholder text when the editor is empty. */
@@ -53,7 +62,10 @@ export function createPlaceholderPlugin(refs: Pick<PluginRefs, 'getDisabled' | '
   })
 }
 
-/** Sends message on Enter (default mode) or Cmd/Ctrl+Enter (alt mode). */
+/**
+ * Sends message on Enter (default mode) or Cmd/Ctrl+Enter (alt mode), and
+ * reports Alt (Option) on either chord as the alternate chord.
+ */
 export function createSendOnEnterPlugin(refs: Pick<PluginRefs, 'getDisabled' | 'getEnterMode' | 'onSend'>) {
   return $prose(() => {
     return new Plugin({
@@ -74,14 +86,14 @@ export function createSendOnEnterPlugin(refs: Pick<PluginRefs, 'getDisabled' | '
                 return false
               }
               event.preventDefault()
-              void refs.onSend()
+              void refs.onSend(chordOf(event))
               return true
             }
           }
           else {
             if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
               event.preventDefault()
-              void refs.onSend()
+              void refs.onSend(chordOf(event))
               return true
             }
           }
@@ -90,6 +102,13 @@ export function createSendOnEnterPlugin(refs: Pick<PluginRefs, 'getDisabled' | '
       },
     })
   })
+}
+
+/** The chord of a send key press: Alt (Option) makes it the alternate one. */
+function chordOf(event: KeyboardEvent): SendChord {
+  return event.altKey
+    ? 'alternate'
+    : 'primary'
 }
 
 /** Handles Backspace at the start of a blockquote to lift content out, or converts empty code_block to paragraph. */

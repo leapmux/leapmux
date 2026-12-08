@@ -453,6 +453,17 @@ export const browserSettings: BrowserSettingDecl[] = [
     resetBrowser: prefs => prefs.setEnterKeyMode(null),
   },
   {
+    id: 'chat.steerOnSend',
+    category: 'chat',
+    label: 'Send and steer',
+    help: 'Whether the send key also steers the message into a running turn. Add Alt (Option) to the send key for the other one.',
+    scope: 'browser',
+    control: { kind: 'toggle' },
+    sentinel: 'default-on',
+    bind: prefs => browserToggle(prefs.steerOnSend, prefs.setSteerOnSend),
+    resetBrowser: prefs => prefs.setSteerOnSend(true),
+  },
+  {
     id: 'devtools.setup',
     category: 'devtools',
     label: 'Developer tools',
