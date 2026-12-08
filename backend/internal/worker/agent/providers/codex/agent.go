@@ -247,7 +247,9 @@ type codexLifecyclePolicy uint8
 const (
 	codexLifecycleIgnored codexLifecyclePolicy = iota
 	codexLifecycleAuthoritative
-	codexLifecycleWhenAutomatic
+	// codexLifecycleWhenAbsent: the response sets the axis only while the agent holds no
+	// value for it.
+	codexLifecycleWhenAbsent
 )
 
 func (a *Agent) applyThreadResult(result codexThreadResult) {
@@ -257,11 +259,8 @@ func (a *Agent) applyThreadResult(result codexThreadResult) {
 		if !present || axis.lifecyclePolicy == codexLifecycleIgnored {
 			continue
 		}
-		if axis.lifecyclePolicy == codexLifecycleWhenAutomatic {
-			current := axis.get(a)
-			if current != "" && current != agent.EffortAuto {
-				continue
-			}
+		if axis.lifecyclePolicy == codexLifecycleWhenAbsent && axis.get(a) != "" {
+			continue
 		}
 		if value == nil {
 			if axis.lifecycleDefault != "" {
@@ -985,8 +984,10 @@ func codexCollaborationModeObject(mode, model, effort string) map[string]interfa
 	default:
 		return nil
 	}
-	// EffortAuto (and empty) send null so the CLI applies whatever default its
-	// version supports; a concrete tier is passed through.
+	// EffortAuto and an absent effort send null. Codex replaces the thread's whole
+	// selection with this object, so the null clears the selected effort, and Codex
+	// runs the model's default level, whatever the config TOML sets. A concrete tier
+	// is passed through.
 	reasoningEffort := interface{}(nil)
 	if e, ok := codexEffortValue(effort); ok {
 		reasoningEffort = e
@@ -1008,10 +1009,11 @@ func codexCollaborationModeObject(mode, model, effort string) map[string]interfa
 }
 
 // codexEffortValue normalizes a stored effort for the Codex wire. EffortAuto (and
-// empty) mean "let Codex pick its own default effort", so they map to ("", false)
-// -- the caller omits the field / sends null; a concrete tier maps to (tier, true).
-// Single source of the auto-means-omit rule for both turn/start's top-level effort
-// and the nested collaborationMode reasoning_effort.
+// empty) mean "run the model's default effort", so they map to ("", false) -- the
+// caller omits the top-level field, which cannot clear a level, and sends a null
+// reasoning_effort in the collaboration mode, which does; a concrete tier maps to
+// (tier, true). Single source of the auto-means-omit rule for both turn/start's
+// top-level effort and the nested collaborationMode reasoning_effort.
 func codexEffortValue(effort string) (string, bool) {
 	if effort == "" || effort == agent.EffortAuto {
 		return "", false

@@ -60,7 +60,9 @@ type codexAxis struct {
 	// permission logic default.
 	defaultValue string
 	// lifecyclePolicy states whether thread/start and thread/resume own this axis.
-	// Effort is authoritative only while its requested value is automatic.
+	// They own the effort only while the agent holds none: thread/start takes no
+	// effort, so its response reports the level of the config TOML, which a held level
+	// and a held Auto both replace in the first turn/start.
 	lifecyclePolicy  codexLifecyclePolicy
 	lifecycleDefault string
 	projectGroup     func(*leapmuxv1.AvailableOptionGroup, string, codexPermissionCatalog) *leapmuxv1.AvailableOptionGroup
@@ -68,7 +70,7 @@ type codexAxis struct {
 
 var codexAxes = []codexAxis{
 	{id: agent.OptionIDModel, get: func(a *Agent) string { return a.model }, set: func(a *Agent, v string) { a.model = v }, lifecyclePolicy: codexLifecycleAuthoritative},
-	{id: agent.OptionIDEffort, get: func(a *Agent) string { return a.effort }, set: func(a *Agent, v string) { a.effort = v }, refreshFallback: codexEffortRefreshFallback, lifecyclePolicy: codexLifecycleWhenAutomatic, lifecycleDefault: agent.EffortAuto},
+	{id: agent.OptionIDEffort, get: func(a *Agent) string { return a.effort }, set: func(a *Agent, v string) { a.effort = v }, refreshFallback: codexEffortRefreshFallback, lifecyclePolicy: codexLifecycleWhenAbsent},
 	{id: agent.OptionIDPermissionMode, get: func(a *Agent) string { return a.permissionMode }, set: func(a *Agent, v string) { a.permissionMode = v }, lifecyclePolicy: codexLifecycleAuthoritative,
 		projectGroup: func(group *leapmuxv1.AvailableOptionGroup, current string, catalog codexPermissionCatalog) *leapmuxv1.AvailableOptionGroup {
 			return codexPermissionModeGroup(group, catalog.refusedModes, current)
@@ -91,15 +93,26 @@ func codexAxisByID(id string) *codexAxis {
 	return nil
 }
 
-// codexEffortRefreshFallback mirrors the model preset's implicit effort default.
-// It applies only while the requested value is automatic. Caller holds a.Mu.
+// codexEffortRefreshFallback fills an absent effort with the model's default level
+// from the live catalog, so the menu shows the level that Codex runs. An absent effort
+// sends a null effort, which runs that same default, so the fill changes nothing that
+// Codex runs. Without a catalog default the effort stays absent. A held Auto stays: it
+// is the user's choice to run that default, and the agent keeps reporting the choice.
+// Caller holds a.Mu.
 func codexEffortRefreshFallback(a *Agent) {
-	if a.effort != agent.EffortAuto {
+	if a.effort != "" {
 		return
 	}
 	if m := agent.FindAvailableModel(a.availableModels, a.model); m != nil && m.DefaultEffort != "" {
 		a.effort = m.DefaultEffort
 	}
+}
+
+// codexModelOffersEffortLocked reports whether the live catalog describes model and
+// lists effort among its levels. Caller holds a.Mu.
+func (a *Agent) codexModelOffersEffortLocked(model, effort string) bool {
+	m := agent.FindAvailableModel(a.availableModels, model)
+	return m != nil && slices.ContainsFunc(m.SupportedEfforts, func(e *agent.EffortInfo) bool { return e.GetId() == effort })
 }
 
 // codexAxisValuesLocked snapshots every axis's live value into an id->value map. Caller
@@ -317,21 +330,14 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.turnDispatchMu.Lock()
 	defer a.turnDispatchMu.Unlock()
 	a.Mu.Lock()
-	curEffort := a.effort
 	curModel := a.model
-	// Switching to EffortAuto can't be done live: Codex's session config
-	// remembers the last reasoning_effort across turns, so simply
-	// omitting the field on the next turn keeps the prior effort
-	// applied. A restart is the only way to hand control back to the
-	// CLI's own default.
-	if agent.IsEffortAutoTransition(options[agent.OptionIDEffort], curEffort) {
-		a.Mu.Unlock()
-		return agent.RestartRequiredSettings(options)
-	}
-	// Switching to the account default can't be done live either, and for the same
-	// shape of reason as the effort sentinel above. thread/start resolves an omitted
-	// model, but turn/start sends the stored string as it is, and Codex rejects the
-	// literal id "default" ("The 'default' model is not supported"). A relaunch runs
+	// Auto needs no restart. Every turn/start carries a complete collaboration mode, and
+	// Codex replaces the thread's selection with it, so its null reasoning_effort runs the
+	// model's default from the next turn on (codexCollaborationModeObject).
+	//
+	// Switching to the account default can't be done live. thread/start resolves an
+	// omitted model, but turn/start sends the stored string as it is, and Codex rejects
+	// the literal id "default" ("The 'default' model is not supported"). A relaunch runs
 	// codexThreadParams again, which omits the model and lets Codex resolve it.
 	// Test the sentinel EXACTLY, not UsesAccountDefaultModel: in this map an empty
 	// value means "not supplied" (see the axis loop below), so the wider test would
@@ -357,19 +363,29 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		}
 	}
 	// Table-driven so every axis applies the same "non-empty value overwrites" rule and
-	// a newly-added axis can't be forgotten here. The effort-auto guard above stays out
-	// of the loop -- it vetoes the whole update, which a per-axis setter can't express.
+	// a newly-added axis can't be forgotten here. The account-default guard above stays
+	// out of the loop -- it vetoes the whole update, which a per-axis setter can't express.
 	//
 	// Skipping an empty value does NOT violate the optionmap empty-deletes wire contract: that
 	// contract is honored UPSTREAM, at the persistence/merge boundary (mergeOptions drops a cleared
-	// key, resolveProviderDefaults refills the axis default), so every map that reaches UpdateSettings
-	// is already a fully-resolved snapshot with no empties to clear -- the edit path also rejects an
-	// empty value before it gets here (acceptExposedOptions). An empty here is therefore a phantom
-	// "unset", and keeping the prior value is the correct response, not a missed clear.
+	// key, resolveProviderDefaults refills the axis default), and the edit path rejects an empty
+	// value before it gets here (acceptExposedOptions). A plan passes only its own axes
+	// (applyPlanOptionsLocked), so a missing key means "not supplied", and keeping the prior value
+	// is the correct response. The one exception is the effort on a model switch, below.
 	for _, ax := range codexAxes {
 		if v := options[ax.id]; v != "" {
 			ax.set(a, v)
 		}
+	}
+	// On a model switch, the Worker clears a held effort that the new model does not
+	// offer (clearEffortUnsupportedByModel), so the request carries no effort. Stop
+	// stating that effort. An absent effort runs the new model's default level, not the
+	// level of the config TOML, because the collaboration mode of the next turn/start
+	// replaces the thread's whole selection. publishSettings reports that default from
+	// the live catalog. The test mirrors the Worker's, so an effort that the catalog
+	// shows the new model offering stays.
+	if a.model != curModel && options[agent.OptionIDEffort] == "" && a.effort != "" && !a.codexModelOffersEffortLocked(a.model, a.effort) {
+		a.effort = ""
 	}
 	// A permission value that the live catalog does not offer keeps the prior value. The
 	// requirements refuse the mode, or config.toml no longer defines the profile, so Codex

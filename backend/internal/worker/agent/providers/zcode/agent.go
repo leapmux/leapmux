@@ -108,9 +108,18 @@ type Agent struct {
 	// from the last runtime state observed. session/goal sends it as
 	// expectedRevision so a goal write that races a change the agent just made
 	// is refused rather than silently overwriting it.
-	stateRevision        int64
-	model                string // the composite catalog id, providerId/modelId
-	thoughtLevel         string
+	stateRevision int64
+	model         string // the composite catalog id, providerId/modelId
+	// thoughtLevel is the level that the session runs: the snapshot's
+	// `thoughtLevel.current`, or the level of the last request until a snapshot
+	// states one. Empty when no level runs or none is known.
+	thoughtLevel string
+	// autoThoughtLevel records that LeapMux asked the session to run the model's
+	// default level: the user chose Auto. ZCode reports that level as a concrete
+	// one, so while the record holds, the effort axis reports Auto and every
+	// snapshot updates thoughtLevel alone. A request for a concrete level clears
+	// it. See thoughtLevelAxisLocked.
+	autoThoughtLevel     bool
 	modelObserved        bool
 	thoughtLevelObserved bool
 	// mode is the session's native mode, `settings.mode.current`: build, edit, yolo or

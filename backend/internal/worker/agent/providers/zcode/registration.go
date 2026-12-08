@@ -46,12 +46,13 @@ func Registration() agent.Registration {
 	}
 }
 
-// zcodeAutoEffort is LeapMux's sentinel for "send no thought level at all", which
-// leaves the app-server on whatever default it resolved for the model.
+// zcodeAutoEffort is LeapMux's Auto: run the model's own default thought level. ZCode
+// requires a level in every request, so Auto sends the default that the model list
+// states (applyZCodeThoughtLevelAxis), whatever level the ZCode configuration selects.
 var zcodeAutoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use ZCode's default thought level for the model",
+	Description: "Use the model's default thought level, not the level in your ZCode configuration",
 }
 
 // zcodeEffortsWithAuto orders a model's thought levels for the menu: Auto first,
@@ -65,7 +66,7 @@ var zcodeAutoEffort = &agent.EffortInfo{
 // moment the first snapshot landed.
 //
 // It also discharges providerkit.SortEffortsDescending's one caller obligation. Auto is not
-// a strength -- it means "send no level at all" -- so it must not reach the
+// a strength -- it means "the model's own default level" -- so it must not reach the
 // sort, and putting it back afterwards is the step a caller can forget.
 func zcodeEffortsWithAuto(levels []*agent.EffortInfo) []*agent.EffortInfo {
 	providerkit.SortEffortsDescending(levels)

@@ -228,12 +228,16 @@ func (a *Agent) openSessionState(resumeID string, timeout time.Duration) (zcodeS
 
 // applyStartupSettings pins the model, thought level and mode the launch asked
 // for. Each step is best-effort and reports what the app-server settled on.
+//
+// A stored Auto is stated through the model selection, which carries the model's
+// default level. When no request states it, the session runs a level that ZCode
+// chose, so the agent stops holding Auto and reports that level.
 func (a *Agent) applyStartupSettings(req zcodeSettingsRequest, timeout time.Duration) {
 	// Opening a session reports its own settings. The request remains local until
 	// a setter succeeds, so a refused request cannot replace those observations.
 	a.Mu.Lock()
 	observedMode, observedBoth := a.permissionModeLocked(), a.modeObserved && a.planObserved
-	model, level, mode := a.model, a.thoughtLevel, req.Mode
+	model, level, mode := a.model, a.thoughtLevelAxisLocked(), req.Mode
 	if req.Model != "" {
 		model = req.Model
 	}
@@ -241,9 +245,16 @@ func (a *Agent) applyStartupSettings(req zcodeSettingsRequest, timeout time.Dura
 		level = req.ThoughtLevel
 	}
 	a.Mu.Unlock()
-	applyLevel := level != "" && level != agent.EffortAuto
+	auto := level == agent.EffortAuto
+	autoStated := false
+	applyLevel := level != ""
 	if model != "" {
-		res, err := a.applyZCodeModel(model, level, timeout)
+		var res zcodeModelApplyResult
+		err := a.recordAutoThoughtLevel(auto, func() error {
+			var err error
+			res, err = a.applyZCodeModel(model, level, timeout)
+			return err
+		})
 		if err != nil {
 			slog.Warn("zcode setModel on startup failed", "agent_id", a.AgentID(), "model", model, "error", err)
 			// The ladder rejected the level the launch asked for. The separate
@@ -251,21 +262,26 @@ func (a *Agent) applyStartupSettings(req zcodeSettingsRequest, timeout time.Dura
 			if zcodeIsReasoningLevelRejection(err) {
 				applyLevel = false
 			}
-		} else if res.Recovered || res.ThoughtLevel == level {
-			// The switch settled on the requested level, or the ladder recovered a
-			// different one. Either way the level needs no second request.
+		} else if res.Recovered || auto || res.ThoughtLevel == level {
+			// The switch settled on the requested level, stated Auto through the
+			// model's default, or the ladder recovered a different level. Either way
+			// the level needs no second request.
 			applyLevel = false
+			autoStated = auto && !res.Recovered
 		}
 	}
-	// EffortAuto is LeapMux's sentinel for "send no thought level at all", so the
-	// app-server keeps whatever default it resolved for the model.
 	a.Mu.Lock()
 	unavailable := a.zcodeCurrentModelUnavailableLocked()
 	a.Mu.Unlock()
 	if applyLevel && !unavailable {
-		if err := a.applyZCodeThoughtLevel(level, timeout); err != nil {
+		stated, err := a.applyZCodeThoughtLevelAxis(level, timeout)
+		if err != nil {
 			slog.Warn("zcode setThoughtLevel on startup failed", "agent_id", a.AgentID(), "level", level, "error", err)
 		}
+		autoStated = auto && stated
+	}
+	if auto && !autoStated {
+		a.dropAutoThoughtLevel()
 	}
 	// session/create HONORS its mode parameter, and openSession sends it, so the
 	// session usually already runs in the requested mode and the setter is one
@@ -578,7 +594,7 @@ func (a *Agent) ClearContext() (string, error) {
 	// Reading them AFTER openSession would read the new session's defaults instead, and
 	// a context clear would silently drop the level and the model back to them. The
 	// mode is the axis value, so a session in plan mode is replaced by one in plan mode.
-	current := zcodeSettingsRequest{Model: a.model, ThoughtLevel: a.thoughtLevel, Mode: a.permissionModeLocked()}
+	current := zcodeSettingsRequest{Model: a.model, ThoughtLevel: a.thoughtLevelAxisLocked(), Mode: a.permissionModeLocked()}
 	oldSessionID := a.sessionID
 	a.Mu.Unlock()
 

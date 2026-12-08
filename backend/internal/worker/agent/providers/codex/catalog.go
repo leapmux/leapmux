@@ -561,12 +561,14 @@ func codexEffortsDownFrom(top string) []*agent.EffortInfo {
 
 // codexAutoEffort is the LeapMux-side "auto" sentinel. The CLI never reports it,
 // so both the live catalog and the static fallback prepend this one value rather
-// than spelling the label and the description out twice.
+// than spelling the label and the description out twice. Auto sends a null effort,
+// which runs the model's own default level and ignores model_reasoning_effort in
+// the config TOML (codexCollaborationModeObject).
 func codexAutoEffort() *agent.EffortInfo {
 	return &agent.EffortInfo{
 		Id:          agent.EffortAuto,
 		Name:        providerkit.EffortLabel(agent.EffortAuto),
-		Description: "Let Codex decide the appropriate effort",
+		Description: "Use the model's default effort, not the level in your Codex configuration",
 	}
 }
 

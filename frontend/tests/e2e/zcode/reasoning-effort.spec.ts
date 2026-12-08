@@ -1,8 +1,9 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
 import { MOCK_MODELS, MOCK_PROVIDER_IDS, ZCODE_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
-import { exerciseAutomaticEffort, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption } from '../helpers/nativeSettings'
-import { expectSettingsChip } from '../helpers/ui'
+import { sendNativeAnswer } from '../helpers/nativeConversation'
+import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { zcodeTest } from '../zcode-fixtures'
 
 /** The default model of the ZCode fixture. */
@@ -53,9 +54,17 @@ zcodeTest('settles a defined effort after a round trip through a model without t
   })
 })
 
-// Auto relaunches the session with no thought level (`zcode/settings.go`, `IsEffortAutoTransition`), and ZCode reports
-// the level that it then runs. The menu shows that level in place of Auto. ZCode starts each mock model at Max, so a
-// model switch from an automatic session cannot tell a kept level from the default of the new model.
-zcodeTest('shows the level that ZCode runs for an automatic effort', async ({ native }) => {
-  await exerciseAutomaticEffort(native, { effortGroupId: 'effort', runs: 'max', nativeProof: expectFlashAtMax })
+// Auto runs the default level of the model, which ZCode states as `reasoning.defaultLevel` in its model list. The agent
+// sends that level live through session/setThoughtLevel (`zcode/settings.go`, `applyZCodeThoughtLevelAxis`), and the menu
+// keeps Auto, although ZCode reports the level that runs. The fixture pins High, and each mock model defaults to Max.
+zcodeTest('choosing Auto runs the default level of the model and stays selected', async ({ native }) => {
+  const { page } = native
+  await waitForNativeSettingsHydrated(page)
+  await chooseSettingsOption(page, 'effort-auto')
+  await waitForSettingsIdle(page)
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+  await expectSettingsOptionChosen(page, 'effort-auto')
+  const live = await sendNativeAnswer(native, 'Reply once at the automatic effort.', 'ZCode answered at the automatic effort.')
+  expectFlashAtMax(live)
+  await exerciseRestoredNativeOption(native, { groupId: 'effort', value: 'auto', nativeProof: expectFlashAtMax })
 })

@@ -528,8 +528,7 @@ func zcodeModelInfo(composite, providerLabel, modelID string, model zcodeConfigM
 		for _, v := range r.Variants {
 			efforts = append(efforts, zcodeEffortTier(v, "", ""))
 		}
-		// Auto first -- LeapMux's sentinel for "do not send setThoughtLevel at
-		// all", so a user can keep whatever default the app-server resolves --
+		// Auto first -- LeapMux's choice of the model's own default level --
 		// then the variants strongest first, because `config.json` states them in
 		// no order at all: ZCode ships GLM-5.3 as `["low", "max", "high"]`, and a
 		// menu built in that order led with the weakest level.
@@ -601,10 +600,13 @@ func (c zcodeCatalog) launchModel(requested string) string {
 // defaultThoughtLevel returns the thought level ZCode's configuration declares for a
 // model, or "" when it declares none.
 //
-// It is what LeapMux's Auto sentinel resolves to. Auto cannot mean "send nothing":
-// a session that is told no level runs on the app-server's own fallback, which is
-// the LOWEST level rather than the model's default -- so "Use ZCode's default
-// thought level for the model" would silently deliver the weakest one.
+// It is what LeapMux's Auto sentinel resolves to before the app-server reports its
+// live model list. Auto cannot mean "send nothing": ZCode 3.18.2 refuses a model
+// selection that carries no level ("Reasoning level is required"), and
+// session/setThoughtLevel requires a level too. A session that ZCode opens with no
+// configured selection takes the LAST level that the model's registry entry lists,
+// which is also the reasoning.defaultLevel of the model list; the shipped registry
+// lists the levels weakest first, so that level is the strongest one.
 func (c zcodeCatalog) defaultThoughtLevel(modelID string) string {
 	modelID = normalizeZCodeModelID(modelID)
 	for _, m := range c.Models {
