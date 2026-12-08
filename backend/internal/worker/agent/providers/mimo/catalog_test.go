@@ -235,4 +235,14 @@ func TestMiMoEfforts(t *testing.T) {
 		ids = append(ids, effort.GetId())
 	}
 	assert.Equal(t, []string{agent.EffortAuto, "high", "medium", "minimal"}, ids)
+
+	// A native variant named `auto` would give LeapMux's Auto option a second meaning.
+	withAuto := mimoEfforts(map[string]json.RawMessage{"auto": nil, "high": nil})
+	ids = ids[:0]
+	for _, effort := range withAuto {
+		ids = append(ids, effort.GetId())
+	}
+	assert.Equal(t, []string{agent.EffortAuto, "high"}, ids, "the native auto variant is not listed beside Auto")
+	assert.Same(t, mimoAutoEffort, withAuto[0], "the one auto option is LeapMux's Auto")
+	assert.Nil(t, mimoEfforts(map[string]json.RawMessage{"auto": nil}), "a native auto variant alone is no effort axis")
 }

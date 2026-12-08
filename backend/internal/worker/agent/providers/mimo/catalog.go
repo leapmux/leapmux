@@ -196,8 +196,9 @@ func mimoEfforts(variants map[string]json.RawMessage) []*agent.EffortInfo {
 	for key := range variants {
 		// `default` names the model's own request options, which is the variant
 		// that Auto sends, so it would be the same entry twice. MiMo's ACP mode
-		// drops it for the same reason.
-		if key == "" || key == mimoDefaultVariant {
+		// drops it for the same reason. A variant named `auto` would give
+		// LeapMux's Auto option a second meaning, so it is not listed either.
+		if key == "" || key == mimoDefaultVariant || key == agent.EffortAuto {
 			continue
 		}
 		keys = append(keys, key)
