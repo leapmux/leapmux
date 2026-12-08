@@ -131,32 +131,64 @@ func TestOpenAgentExplicitPermissionOptionsOverrideSafeDefaults(t *testing.T) {
 		"the explicit request wins over the safe default")
 }
 
+// openAgentWithoutEffort opens an agent of provider with no effort in the request and
+// no operator default, and returns the effort that the launch received and the effort
+// that the agent row stores.
+func openAgentWithoutEffort(t *testing.T, provider leapmuxv1.AgentProvider) (launched, stored string) {
+	t.Helper()
+	ctx := context.Background()
+	svc, w, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
+		WorkingDir:    t.TempDir(),
+		AgentProvider: provider,
+	})
+	require.Len(t, w.responses, 1)
+
+	var resp leapmuxv1.OpenAgentResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	require.NotNil(t, resp.GetAgent())
+	dbAgent, err := svc.Queries.GetAgentByID(ctx, resp.GetAgent().GetId())
+	require.NoError(t, err)
+	return captured.Effort(), loadOptions(testRegistry, dbAgent.Options, dbAgent.AgentProvider)[agent.OptionIDEffort]
+}
+
 // TestOpenAgent_DefaultsEffortToAuto verifies that when the OpenAgent
 // request omits the effort, the backend fills it in with the "auto"
 // sentinel so the agent binary picks its own default (rather than pinning
 // LeapMux to a specific effort name that older CLIs may not recognize).
 func TestOpenAgent_DefaultsEffortToAuto(t *testing.T) {
-	ctx := context.Background()
-	svc, w, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
+
+	launched, stored := openAgentWithoutEffort(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+
+	assert.Equal(t, agent.EffortAuto, launched, "the launch takes the \"auto\" sentinel (the CLI picks its own default)")
+	// The sentinel is persisted, so a relaunch reproduces it.
+	assert.Equal(t, agent.EffortAuto, stored, "the agent's effort defaults to the \"auto\" sentinel")
+}
+
+// TestOpenAgent_ClaudeKeepsAnUnchosenEffortAbsent verifies that a Claude Code agent
+// that nobody chose an effort for stores none. Claude Code's EffortAuto is an
+// explicit choice of its built-in automatic effort, while an absent effort lets the
+// CLI run the effortLevel of its settings files.
+func TestOpenAgent_ClaudeKeepsAnUnchosenEffortAbsent(t *testing.T) {
+	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "")
+
+	launched, stored := openAgentWithoutEffort(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+
+	assert.Empty(t, launched, "the launch carries no effort")
+	assert.Empty(t, stored, "the row stores no effort, also after a reload with provider defaults")
+}
+
+// TestOpenAgent_ClaudeKeepsAnExplicitAutoEffort verifies that an explicit EffortAuto
+// survives the defaults, so the Claude Code launch selects the built-in automatic effort.
+func TestOpenAgent_ClaudeKeepsAnExplicitAutoEffort(t *testing.T) {
+	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "high")
+
+	_, _, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
 		WorkingDir:    t.TempDir(),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Options:       map[string]string{agent.OptionIDEffort: agent.EffortAuto},
 	})
-	require.Len(t, w.responses, 1)
-
-	assert.Equal(t, "auto", captured.Effort(),
-		"agent.Options.Effort should default to \"auto\" (CLI picks its own default)")
-
-	var resp leapmuxv1.OpenAgentResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-	require.NotNil(t, resp.GetAgent())
-
-	// The "auto" sentinel is persisted as the effort option. (It is not surfaced
-	// as a standalone effort option group because the account-default model has no
-	// concrete effort tiers, but it is recorded so the launch reproduces it.)
-	dbAgent, err := svc.Queries.GetAgentByID(ctx, resp.GetAgent().GetId())
-	require.NoError(t, err)
-	assert.Equal(t, "auto", loadOptions(testRegistry, dbAgent.Options, dbAgent.AgentProvider)[agent.OptionIDEffort],
-		"the agent's effort should default to the \"auto\" sentinel")
+	assert.Equal(t, agent.EffortAuto, captured.Effort(), "an explicit Auto wins over the operator default")
 }
 
 // TestOpenAgent_RespectsEnvOverride verifies that when

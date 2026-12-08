@@ -305,6 +305,8 @@ func TestUpdateAgentSettings_RunningModelSwitchRelaunchCarriesTheKeptEffort(t *t
 // so the worker resets the effort to auto, and the provider needs a relaunch to drop a held
 // effort. The relaunch carries the new model and effort auto, never the old tier. The relaunched
 // provider reports no effort, so the row, the response, and the provider agree that the axis is gone.
+// A load of the row fills the absent effort with the provider's default: EffortAuto, or nothing for
+// a provider whose EffortAuto is an explicit choice (Registry.DefaultsEffortToAuto).
 func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWithAuto(t *testing.T) {
 	t.Parallel()
 
@@ -323,7 +325,11 @@ func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWi
 
 			stored := storedOptions(t, svc, provider)
 			assert.Equal(t, fixtureModelPlain, stored[agent.OptionIDModel])
-			assert.Equal(t, agent.EffortAuto, stored[agent.OptionIDEffort], "the row holds no concrete tier")
+			wantStored := ""
+			if svc.Agents.Registry().DefaultsEffortToAuto(provider) {
+				wantStored = agent.EffortAuto
+			}
+			assert.Equal(t, wantStored, stored[agent.OptionIDEffort], "the row holds no concrete tier")
 			assert.Empty(t, starter.process().effort)
 
 			effort := lastSettlements(t, w)[agent.OptionIDEffort]

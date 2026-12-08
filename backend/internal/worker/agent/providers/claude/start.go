@@ -372,10 +372,12 @@ func (a *Agent) runStartupHandshake(ctx context.Context, opts agent.Options) err
 		}
 	}
 	// Refresh from the CLI once startup completes so the persisted effort
-	// reflects the value the CLI actually picked (e.g. when we launched
-	// with --effort omitted because LeapMux resolved the effort option to
-	// "auto"). Run even if apply_flag_settings failed so the DB mirrors
-	// the CLI's actual state rather than what we tried to set.
+	// reflects the value the CLI actually picked (e.g. the effortLevel of
+	// its settings files when nobody chose an effort, so the launch omitted
+	// --effort). Run even if apply_flag_settings failed so the DB mirrors
+	// the CLI's actual state rather than what we tried to set: a refused
+	// EffortAuto leaves the session at the settings level, and the readback
+	// stores that level.
 	observedSettings := a.refreshSettingsFromAgent(timeout)
 	for _, id := range claudeFlagOptionIDs {
 		if _, observed := observedSettings[id]; !observed {

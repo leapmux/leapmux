@@ -54,6 +54,23 @@ func TestProviderManagesEffort(t *testing.T) {
 	}
 }
 
+// TestProviderDefaultsEffortToAuto pins which providers give EffortAuto to an agent that
+// nobody chose an effort for: every provider that manages its effort, except Claude Code.
+// Claude Code's EffortAuto selects its built-in automatic effort, while an absent effort
+// lets the CLI run the effortLevel of its settings files, so the two must stay apart.
+func TestProviderDefaultsEffortToAuto(t *testing.T) {
+	t.Parallel()
+
+	registry := Registry()
+	explicitAuto := map[leapmuxv1.AgentProvider]bool{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE: true,
+	}
+	for _, p := range agentlabels.AllProviders() {
+		want := registry.ManagesEffort(p) && !explicitAuto[p]
+		assert.Equalf(t, want, registry.DefaultsEffortToAuto(p), "%v", p)
+	}
+}
+
 // Permission-mode validation asks its OWN question, not the effort predicate's.
 //
 // The two agreed only by coincidence, and the moment native Copilot declared a

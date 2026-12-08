@@ -17,7 +17,7 @@ export const OPTION_ID_PERMISSION_MODE = 'permissionMode' as const
 /*
  * The two worker-vocab sentinels this module reasons about --
  * EFFORT_AUTO ("let the CLI pick its own default reasoning effort"; the backend
- * omits --effort when an agent carries it, so older CLIs that don't recognize
+ * sends no effort level when an agent carries it, so older CLIs that don't recognize
  * newer effort names still work) and ACCOUNT_DEFAULT_MODEL (the only model value
  * a relaunch resolves to a DIFFERENT concrete model) -- are imported where they
  * are used, from ~/generated/contracts/worker-vocab. The Go twins are

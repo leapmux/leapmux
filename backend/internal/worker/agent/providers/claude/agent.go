@@ -88,6 +88,12 @@ type Agent struct {
 	fastMode              string // "on" / "off"
 	alwaysThinking        string // "on" / "off"
 	autoModeAvailable     bool
+	// builtInAutoEffort records that the CLI runs its built-in automatic effort:
+	// the last effortLevel that the CLI accepted was null (see
+	// builtInAutoFlagSettings). get_settings reports that effort as a concrete
+	// level, so refreshSettingsFromAgent reads this field to keep EffortAuto.
+	// sendApplyFlagSettings writes it. Guarded by a.Mu.
+	builtInAutoEffort bool
 
 	// availableModels is the model catalog discovered from the initialize
 	// response. It is written only during Start's pre-registration

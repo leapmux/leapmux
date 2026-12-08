@@ -82,7 +82,7 @@ Run `cline auth` on the Worker host to regenerate `providers.json`, then reopen 
 Changing model, effort, or permission mode from a composer chip or the **[+]** menu restarts the agent subprocess.
 
 **Cause**
-Most settings apply **live**, while settings that map to process launch flags require restarting the provider subprocess. Which settings require a restart depends on the provider — for example, Claude Code restarts when switching effort to **Auto** (removing its `--effort` flag), and providers such as Reasonix fix their model or mode at launch. Changing to a model that does not support the current effort also resets effort to **Auto**.
+Most settings apply **live**, while settings that map to process launch flags require restarting the provider subprocess. Which settings require a restart depends on the provider — for example, Codex restarts when switching effort to **Auto** (removing its effort setting), and providers such as Reasonix fix their model or mode at launch. Changing to a model that does not support the current effort also resets effort to **Auto**.
 
 **Fix**
 Wait for the agent to finish restarting and reattaching to its session. If the restart fails, follow [Agent fails to start](#agent-fails-to-start).

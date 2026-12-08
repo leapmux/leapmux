@@ -290,6 +290,25 @@ func TestRegistryManagesEffortReadsTheCatalog(t *testing.T) {
 	assert.False(t, r.ManagesEffort(withoutTiers.Provider))
 }
 
+// DefaultsEffortToAuto gives EffortAuto to a provider that manages its effort, except
+// where EffortAuto is an explicit choice. A provider that manages no effort takes none.
+func TestRegistryDefaultsEffortToAuto(t *testing.T) {
+	t.Parallel()
+
+	managed := testRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	managed.ManagesEffort = true
+	explicit := testRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	explicit.ManagesEffort = true
+	explicit.AutoEffortIsExplicit = true
+	unmanaged := testRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE)
+	r := agenttest.MustNewRegistry(managed, explicit, unmanaged)
+
+	assert.True(t, r.DefaultsEffortToAuto(managed.Provider))
+	assert.False(t, r.DefaultsEffortToAuto(explicit.Provider), "an explicit Auto is never a default")
+	assert.False(t, r.DefaultsEffortToAuto(unmanaged.Provider), "a provider without an effort axis takes no effort")
+	assert.False(t, r.DefaultsEffortToAuto(leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED), "an unknown provider takes no effort")
+}
+
 // PermissionModeOrDefault replaces an empty mode with the fallback. It replaces
 // the stored sentinel "default" only when the provider falls back to some other
 // real mode.

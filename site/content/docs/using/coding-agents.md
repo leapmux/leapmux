@@ -163,6 +163,7 @@ Most setting changes apply live; when a change requires a different CLI launch f
   - **Check a preset change.** For `agent set`, `permission_preset_status` reports whether the provider confirmed the preset as a whole. A stopped agent keeps the selection pending. Its next start validates the preset before accepting input.
   - **Antigravity Auto.** Startup checks the account and terminal sandbox before opening the working conversation. Native permission changes apply to new inputs. To stop work already running under Auto, interrupt the turn.
 - **Reasoning effort:** Defaults to **Auto**, omitting explicit effort flags so the provider's CLI picks its default tier.
+  - **Claude Code notes:** A new agent runs the `effortLevel` from the Claude Code settings files, such as `~/.claude/settings.json`, and the effort menu shows that level. **Auto** runs the model's own default effort and ignores that setting. Switching to **Auto** applies live, and the agent keeps it when it restarts.
 - **Plan mode:** Press `Shift+Tab` inside the composer to toggle plan mode on supported providers.
 
 {{< callout type="warning" >}}

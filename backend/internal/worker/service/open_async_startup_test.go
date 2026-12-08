@@ -645,8 +645,12 @@ func TestPersistConfirmedAgentSettingsAppliesConfirmedModelDespiteOtherAxisChang
 // so a recomputed expectation would never match the column -- the options CASE would silently take
 // ELSE and the entire confirmed blob (including the sentinel->concrete model resolution) would be
 // discarded. Guarding on the column's canonical form makes the model resolution land.
+//
+// The agent is a Codex agent because Codex re-fills an absent effort with EffortAuto. Claude Code
+// keeps an absent effort absent (Registration.AutoEffortIsExplicit), so its column without an
+// effort is a fixed point and cannot reproduce the divergence.
 func TestPersistConfirmedAgentSettings_AppliesConfirmedModelWhenColumnLacksDefaultAxis(t *testing.T) {
-	t.Parallel()
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
 
 	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
@@ -654,15 +658,14 @@ func TestPersistConfirmedAgentSettings_AppliesConfirmedModelWhenColumnLacksDefau
 
 	agentID := "agent-cleared-default-axis"
 	// The stored column is MISSING the effort axis (a refresh cleared it). It is NOT a fixed point
-	// of resolveProviderDefaults, which would re-fill effort=auto for a Claude agent.
+	// of resolveProviderDefaults, which would re-fill effort=auto for a Codex agent.
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
 		ID: agentID, WorkingDir: t.TempDir(),
 		Title: "cleared default axis",
 		Options: marshalOptions(map[string]string{
-			agent.OptionIDModel:          agent.DefaultModelSentinel,
-			agent.OptionIDPermissionMode: contracts.ClaudeModeDefault,
+			agent.OptionIDModel: agent.DefaultModelSentinel,
 		}),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
 
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
@@ -680,16 +683,16 @@ func TestPersistConfirmedAgentSettings_AppliesConfirmedModelWhenColumnLacksDefau
 		agentID,
 		row.Options,
 		latest,
-		map[string]string{agent.OptionIDModel: "claude-opus"},
+		map[string]string{agent.OptionIDModel: "gpt-5.5"},
 		row.OptionGroups,
 	)
 	require.NoError(t, err)
-	assert.Equal(t, "claude-opus", loadOptions(testRegistry, activeRow.Options, activeRow.AgentProvider)[agent.OptionIDModel],
+	assert.Equal(t, "gpt-5.5", loadOptions(testRegistry, activeRow.Options, activeRow.AgentProvider)[agent.OptionIDModel],
 		"the confirmed model resolution must persist despite the column lacking a default-valued axis")
 
 	stored, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
-	assert.Equal(t, "claude-opus", loadOptions(testRegistry, stored.Options, stored.AgentProvider)[agent.OptionIDModel])
+	assert.Equal(t, "gpt-5.5", loadOptions(testRegistry, stored.Options, stored.AgentProvider)[agent.OptionIDModel])
 }
 
 // TestPersistConfirmedAgentSettings_DoesNotClobberConcurrentCatalog is the regression guard for

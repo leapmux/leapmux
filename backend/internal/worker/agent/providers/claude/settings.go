@@ -164,19 +164,11 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	reqModel := normalizeClaudeCodeModel(options[agent.OptionIDModel])
 	reqEffort := options[agent.OptionIDEffort]
 
-	// Switching to EffortAuto can't be done live: the CLI doesn't accept
-	// effortLevel="auto" for apply_flag_settings, and the only way to go
-	// back to "let Claude pick" is to re-launch without --effort. Signal
-	// the caller to restart instead.
-	if agent.IsEffortAutoTransition(reqEffort, curEffort) {
-		return agent.RestartRequiredSettings(options)
-	}
-
-	// Switching to the account-default sentinel can't be done live either:
+	// Switching to the account-default sentinel can't be done live:
 	// apply_flag_settings stores the model string verbatim (it does NOT resolve
 	// "default" the way set_model and the --model-omitted launch path do), so it
 	// would strand the session on a bogus "default" model. Re-launch so startup
-	// resolves it to the concrete model, mirroring the EffortAuto restart above.
+	// resolves it to the concrete model.
 	if reqModel == agent.DefaultModelSentinel && reqModel != curModel {
 		return agent.RestartRequiredSettings(options)
 	}
@@ -202,10 +194,11 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	effortSettings := resolver.updateFlagSettings(targetModel, reqEffort, curEffort)
 	// The worker keeps a held effort across a model switch when the new model offers it, so
 	// reqEffort then equals curEffort and the delta above is empty. A session that launched
-	// without --effort holds no pinned level, and the CLI would run the new model's own
-	// default instead of the held effort. Pin the held effort in the same request. A session
-	// that hides the model and effort controls takes no effort push (see
-	// reconcileStartupEffortFlags).
+	// without --effort holds no pinned level, and the CLI would resolve the new model's
+	// effort from its settings files instead of keeping the held effort. Pin the held effort
+	// in the same request. pinFlagSettings pins nothing for EffortAuto, which follows the
+	// model by itself. A session that hides the model and effort controls takes no effort
+	// push (see reconcileStartupEffortFlags).
 	if len(effortSettings) == 0 && modelChanged && !a.hidesModelEffortUI() {
 		effortSettings = resolver.pinFlagSettings(targetModel, reqEffort)
 	}
@@ -461,8 +454,17 @@ func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struc
 	// gate inside effortFromApplied sees the model the CLI actually applied.
 	// effortResolver reads a.availableModels lock-free, so it is safe to call here
 	// while a.Mu is held.
+	//
+	// get_settings reports the built-in automatic effort as the concrete level that
+	// it resolves to for the current model, and Claude Code 2.1.334 sends no field
+	// that tells it apart from a pinned level. The record of the request that
+	// selected it (see sendApplyFlagSettings) keeps EffortAuto instead.
 	if _, effortObserved := observed[agent.OptionIDEffort]; effortObserved {
-		a.effort = a.effortResolver().effortFromApplied(settings.Applied.Effort, settings.Applied.Ultracode, a.effort, a.model)
+		if a.builtInAutoEffort {
+			a.effort = agent.EffortAuto
+		} else {
+			a.effort = a.effortResolver().effortFromApplied(settings.Applied.Effort, settings.Applied.Ultracode, a.effort, a.model)
+		}
 	}
 	if settings.Effective != nil && settings.Effective.OutputStyle != "" {
 		a.outputStyle = settings.Effective.OutputStyle

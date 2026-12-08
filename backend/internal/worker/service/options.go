@@ -51,13 +51,15 @@ func resolveProviderDefaults(registry *agent.Registry, options OptionMap, provid
 	// native Copilot -- see Registry.ManagesEffort) pins it as the launch effort, while
 	// an ACP provider (Kilo/OpenCode) has it re-pushed to the server's "effort" config
 	// option by applyStartupOptions.
-	// Only the blanket EffortAuto fallback is gated to catalog-effort providers -- an
+	// Only the blanket EffortAuto fallback is limited to catalog-effort providers -- an
 	// unset override must NOT stamp a default that would shadow a server-driven axis
-	// or leave an inert "effort" key on a provider with no effort axis at all.
+	// or leave an inert "effort" key on a provider with no effort axis at all. A
+	// provider whose EffortAuto is an explicit choice (Claude Code) also keeps an
+	// absent effort absent, so a stored EffortAuto always means that someone chose it.
 	if out[agent.OptionIDEffort] == "" {
 		if env := registry.EffortEnvOverride(provider); env != "" {
 			out[agent.OptionIDEffort] = env
-		} else if registry.ManagesEffort(provider) {
+		} else if registry.DefaultsEffortToAuto(provider) {
 			out[agent.OptionIDEffort] = agent.EffortAuto
 		}
 	}

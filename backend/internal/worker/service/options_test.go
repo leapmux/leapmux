@@ -52,15 +52,16 @@ func TestOptionMap_Marshal(t *testing.T) {
 // TestResolveProviderDefaults fills the model/effort defaults without mutating the input,
 // and leaves an explicit value untouched.
 func TestResolveProviderDefaults(t *testing.T) {
-	t.Parallel()
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
 
-	claude := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	codex := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
 	src := OptionMap{}
-	got := resolveProviderDefaults(testRegistry, src, claude)
+	got := resolveProviderDefaults(testRegistry, src, codex)
 	assert.NotEmpty(t, got[agent.OptionIDModel], "a missing model is filled with the provider default")
 	assert.Equal(t, agent.EffortAuto, got[agent.OptionIDEffort], "a catalog-effort provider gets EffortAuto")
 	assert.Empty(t, src, "resolveProviderDefaults must not mutate the input")
 
+	claude := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	kept := resolveProviderDefaults(testRegistry, OptionMap{agent.OptionIDModel: "sonnet"}, claude)
 	assert.Equal(t, "sonnet", kept[agent.OptionIDModel], "an explicit value is left untouched")
 }

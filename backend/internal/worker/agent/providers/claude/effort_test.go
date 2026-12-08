@@ -454,9 +454,27 @@ func TestClaudeEffortFlagSettings(t *testing.T) {
 			expected:  nil,
 		},
 		{
-			name:      "auto transition is handled elsewhere (no flag settings)",
+			name:      "auto from a level selects the built-in automatic effort",
+			newEffort: "auto",
+			curEffort: "high",
+			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
+		},
+		{
+			name:      "auto from ultracode also clears the ultracode flag",
 			newEffort: "auto",
 			curEffort: "ultracode",
+			expected:  map[string]interface{}{"effortLevel": nil, "ultracode": false},
+		},
+		{
+			name:      "a level from auto pins the level",
+			newEffort: "low",
+			curEffort: "auto",
+			expected:  map[string]interface{}{"effortLevel": "low"},
+		},
+		{
+			name:      "auto unchanged is a no-op",
+			newEffort: "auto",
+			curEffort: "auto",
 			expected:  nil,
 		},
 		{

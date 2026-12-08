@@ -111,8 +111,9 @@ func TestOverlayOptionGroupCurrents_SkipsOutOfListValue(t *testing.T) {
 // filling defaults must not mutate the caller's map (which may alias launch / DB
 // options still in use elsewhere).
 func TestResolveProviderDefaults_DoesNotMutateInput(t *testing.T) {
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
 	input := map[string]string{}
-	out := resolveProviderDefaults(testRegistry, input, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	out := resolveProviderDefaults(testRegistry, input, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
 
 	assert.Empty(t, input, "the input map must not be mutated")
 	assert.NotEmpty(t, out[agent.OptionIDModel], "the returned copy carries the model default")
@@ -122,10 +123,19 @@ func TestResolveProviderDefaults_DoesNotMutateInput(t *testing.T) {
 // TestResolveProviderDefaults_StampsEffortOnlyForNativeEffortProviders verifies the
 // effort default is stamped only for providers that own a model-dependent effort
 // catalog; an ACP provider (whose effort is a server-driven config option) gets the
-// model default but no inert effort key.
+// model default but no inert effort key. Claude Code owns such a catalog, but its
+// EffortAuto is an explicit choice, so it keeps an absent effort absent.
 func TestResolveProviderDefaults_StampsEffortOnlyForNativeEffortProviders(t *testing.T) {
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "")
+	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "")
+	codex := resolveProviderDefaults(testRegistry, map[string]string{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	assert.Equal(t, agent.EffortAuto, codex[agent.OptionIDEffort], "Codex owns an effort catalog -> default stamped")
+
 	claude := resolveProviderDefaults(testRegistry, map[string]string{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	assert.NotEmpty(t, claude[agent.OptionIDEffort], "Claude owns an effort catalog -> default stamped")
+	assert.Empty(t, claude[agent.OptionIDEffort], "Claude Code's Auto is an explicit choice -> no stamped default")
+	assert.NotEmpty(t, claude[agent.OptionIDModel], "but the model default is still stamped")
+	explicit := resolveProviderDefaults(testRegistry, map[string]string{agent.OptionIDEffort: agent.EffortAuto}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	assert.Equal(t, agent.EffortAuto, explicit[agent.OptionIDEffort], "an explicit Auto stays")
 
 	// Cursor is an ACP provider WITH a static model catalog but no effort tiers: the
 	// model default is still stamped, the effort default is not.

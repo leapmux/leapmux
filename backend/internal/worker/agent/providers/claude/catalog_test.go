@@ -1123,10 +1123,31 @@ func TestBuildStartupFlagSettings_AppliesEffortWhenDynamicAddsEfforts(t *testing
 	_, hasUltra := fs["ultracode"]
 	assert.False(t, hasUltra, "no ultracode for a non-xhigh model")
 
-	// EffortAuto on the same model still keeps the CLI default (nothing to apply).
+	// EffortAuto on the same model selects the built-in automatic effort, as on any model.
 	autoAgent := &Agent{model: "haiku", effort: agent.EffortAuto, availableModels: dynamic}
-	_, hasLevel := autoAgent.buildStartupFlagSettings(nil)["effortLevel"]
-	assert.False(t, hasLevel, "auto effort keeps the CLI default even when dynamic offers efforts")
+	assert.Equal(t, builtInAutoFlagSettings(), autoAgent.buildStartupFlagSettings(nil))
+
+	// An effort that nobody chose keeps the effortLevel of the settings files (nothing to apply).
+	unsetAgent := &Agent{model: "haiku", availableModels: dynamic}
+	assert.Empty(t, unsetAgent.buildStartupFlagSettings(nil))
+}
+
+// TestBuildStartupFlagSettings_AutoSelectsTheBuiltInAutomaticEffort pins the startup
+// payload of a stored EffortAuto. The launch omits --effort for it, so the CLI runs
+// the effortLevel of its settings files until the handshake selects the built-in
+// automatic effort. Every launch shape needs the same payload: a known model, the
+// account-default placeholder, and a model that neither catalog lists.
+func TestBuildStartupFlagSettings_AutoSelectsTheBuiltInAutomaticEffort(t *testing.T) {
+	for _, model := range []string{"opus[1m]", "sonnet", agent.DefaultModelSentinel, "claude-future-preview"} {
+		t.Run(model, func(t *testing.T) {
+			a := &Agent{model: model, effort: agent.EffortAuto}
+			assert.Equal(t, map[string]interface{}{"effortLevel": nil, "ultracode": false}, a.buildStartupFlagSettings(nil))
+		})
+	}
+
+	// A session that hides the model and effort controls takes no effort push.
+	thirdParty := &Agent{model: "opus[1m]", effort: agent.EffortAuto, thirdPartyFromSettings: true}
+	assert.Empty(t, thirdParty.buildStartupFlagSettings(nil))
 }
 
 // TestModelGroupDefault_ClaudeDefaultSentinel verifies the default badge tracks the

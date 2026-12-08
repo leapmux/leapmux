@@ -16,8 +16,10 @@ import (
 // catalog) and compare it against r (dynamic, with the static fallback that still
 // recognizes a model the live CLI filtered out):
 //
-//   - Omitted: launch sent no --effort, so the CLI is at its own default. Usually
-//     nothing to do -- except the S9 case handled by reconcileOmittedLaunch.
+//   - Omitted: launch sent no --effort, so the CLI runs the effortLevel of its
+//     settings files, or its model's default when no file sets one. Usually nothing
+//     to do -- except a stored EffortAuto and the S9 case, which
+//     reconcileOmittedLaunch handles.
 //   - Ultracode: the resolver confirms ultracode for the model, so complete the
 //     combo (re-pin effortLevel:xhigh + ultracode:true) whether launch sent the
 //     xhigh base (re-pin) or a lower one (upgrade). The launch path deferred the
@@ -80,15 +82,26 @@ func (r effortResolver) reconciledEffortFlags(model, effort, skipLevel string) m
 }
 
 // reconcileOmittedLaunch handles the launch-omitted-effort case. Launch sends no
-// --effort for the sentinel, EffortAuto/"" (the CLI keeps its own default -- nothing
-// to reconcile), and a model the STATIC catalog considers effort-less. The last is
-// the only omit that leaves a CONCRETE stored effort on a real model, so it is the
-// only one that can disagree with the dynamic catalog: if the live CLI actually
-// offers efforts for that model (S9 -- a model effort-less in the static catalog but
-// effort-bearing in the dynamic one), apply the dynamic-resolved effort so the live
-// selector and the running session agree instead of silently running the CLI default.
+// --effort for the sentinel, EffortAuto, "", and a model the STATIC catalog considers
+// effort-less. Without --effort the CLI runs the effortLevel of its settings files.
+//
+//   - "" is an effort that nobody chose, so the settings files decide it: nothing to
+//     reconcile.
+//   - EffortAuto is the CLI's built-in automatic effort, which --effort cannot
+//     express. Select it here (see builtInAutoFlagSettings), or the session would
+//     run the settings level that the readback then stores in place of the choice.
+//   - The sentinel keeps the CLI's own resolution, as buildModelEffortArgs states.
+//   - A static-effort-less model is the only omit that leaves a CONCRETE stored
+//     effort on a real model, so it is the only one that can disagree with the
+//     dynamic catalog: if the live CLI actually offers efforts for that model (S9 --
+//     a model effort-less in the static catalog but effort-bearing in the dynamic
+//     one), apply the dynamic-resolved effort so the live selector and the running
+//     session agree instead of silently running the CLI default.
 func (r effortResolver) reconcileOmittedLaunch(model, effort string) map[string]interface{} {
-	if effort == "" || effort == agent.EffortAuto || model == agent.DefaultModelSentinel {
+	if effort == agent.EffortAuto {
+		return builtInAutoFlagSettings()
+	}
+	if effort == "" || model == agent.DefaultModelSentinel {
 		return nil
 	}
 	efforts, known := r.definedEfforts(model)
@@ -109,12 +122,16 @@ func (r effortResolver) reconcileOmittedLaunch(model, effort string) map[string]
 // the catalog knows has no effort axis.
 //
 // A session that launched without --effort holds no pinned level. The CLI then reports the
-// default effort of its CURRENT model, so the level that LeapMux holds for such a session
-// is the level that the CLI reported, and it does not follow a model switch. Verified
-// against Claude Code 2.1.289 with an isolated-HOME probe: an unpinned Opus session that
-// reports xhigh reports Sonnet's own default after apply_flag_settings {model:"sonnet"},
-// and xhigh after {model:"sonnet", effortLevel:"xhigh"}. A pinned level survives the
-// switch, and the CLI clamps it at resolution when the new model lacks it.
+// effort that its settings files give for its CURRENT model, or that model's own default
+// when no file sets one. The level that LeapMux holds for such a session is the level that
+// the CLI reported, and it does not follow a model switch. Verified against Claude Code
+// 2.1.289 with an isolated-HOME probe: an unpinned Opus session that reports xhigh reports
+// Sonnet's own default after apply_flag_settings {model:"sonnet"}, and xhigh after
+// {model:"sonnet", effortLevel:"xhigh"}. A pinned level survives the switch, and the CLI
+// clamps it at resolution when the new model lacks it.
+//
+// The built-in automatic effort (EffortAuto) needs no pin: it is the default of whichever
+// model runs, so it follows the switch (verified against Claude Code 2.1.334).
 //
 // UpdateSettings calls this on a model switch that carries an effort equal to the held
 // one, because updateFlagSettings then has no delta to send.
@@ -136,15 +153,38 @@ func ultracodeFlagSettings() map[string]interface{} {
 	return map[string]interface{}{"effortLevel": agent.EffortXHigh, "ultracode": true}
 }
 
+// builtInAutoFlagSettings is the apply_flag_settings payload that selects the CLI's
+// built-in automatic effort (EffortAuto): the default effort of the running model.
+// The session then ignores the effortLevel of the settings files, also after a model
+// switch. The --effort launch flag has no value for it, and the CLI drops an
+// effortLevel of "auto" without an error. An effortLevel of null is the request that
+// selects it. Verified against Claude Code 2.1.334: with a user settings.json that
+// sets effortLevel:"xhigh", a launch without --effort reports xhigh, and {effortLevel:
+// null} then reports the model's own default. The payload also clears the ultracode
+// boolean, which the CLI keeps apart from effortLevel. Returns a fresh map each call
+// so callers can mutate it freely.
+//
+// A nil value marshals to an explicit null. Sending it changes the CLI's effort to the
+// automatic one, but get_settings reports that effort as the concrete level that it
+// resolves to. sendApplyFlagSettings therefore records the request, and
+// refreshSettingsFromAgent keeps EffortAuto from the record.
+func builtInAutoFlagSettings() map[string]interface{} {
+	return map[string]interface{}{"effortLevel": nil, "ultracode": false}
+}
+
 // claudeEffortFlagSettings returns the effortLevel/ultracode keys to merge into an
 // apply_flag_settings payload to move curEffort -> newEffort. nil = no change.
 //
 // Selecting ultracode sends {effortLevel:"xhigh", ultracode:true} (see
-// ultracodeFlagSettings); switching away from it sends the new level plus an
-// explicit ultracode:false so the boolean is cleared.
+// ultracodeFlagSettings), and selecting EffortAuto sends {effortLevel:null,
+// ultracode:false} (see builtInAutoFlagSettings). Switching from ultracode to a level
+// sends the new level plus an explicit ultracode:false so the boolean is cleared.
 func claudeEffortFlagSettings(newEffort, curEffort string) map[string]interface{} {
-	if newEffort == "" || newEffort == agent.EffortAuto || newEffort == curEffort {
+	if newEffort == "" || newEffort == curEffort {
 		return nil
+	}
+	if newEffort == agent.EffortAuto {
+		return builtInAutoFlagSettings()
 	}
 	if newEffort == EffortUltracode {
 		return ultracodeFlagSettings()
@@ -189,10 +229,9 @@ func claudeEffortFlagSettings(newEffort, curEffort string) map[string]interface{
 // The worker keeps a held effort that the new model offers, so the UI sends the model
 // together with that effort, and UpdateSettings pins it through pinFlagSettings when
 // this method has no delta to send. The worker resets an effort that the new model does
-// not offer to auto and restarts (IsEffortAutoTransition short-circuits UpdateSettings
-// before this runs). So the model-only branch above matters for non-UI/raw callers that
-// state no effort; it is defensive so such a caller can't strand an unsupported
-// effortLevel on the live session.
+// not offer to EffortAuto, which this method sends as the built-in automatic effort. So
+// the model-only branch above matters for non-UI/raw callers that state no effort; it is
+// defensive so such a caller can't strand an unsupported effortLevel on the live session.
 func (r effortResolver) updateFlagSettings(targetModel, newEffort, curEffort string) map[string]interface{} {
 	if targetModel == agent.DefaultModelSentinel {
 		// A session stuck on the unresolved account-default sentinel (the degraded path
@@ -308,7 +347,7 @@ func (r effortResolver) trustCLIUltracodeReport(model string, known bool) bool {
 // that points to it. OptionGroups()'s model projection returns these without
 // copying, so the read-only contract extends to its callers.
 var (
-	effortTierAuto      = &agent.EffortInfo{Id: agent.EffortAuto, Name: providerkit.EffortLabel(agent.EffortAuto), Description: "Let Claude decide the appropriate effort"}
+	effortTierAuto      = &agent.EffortInfo{Id: agent.EffortAuto, Name: providerkit.EffortLabel(agent.EffortAuto), Description: "Use the model's default effort, not the level in your Claude Code settings"}
 	effortTierUltracode = &agent.EffortInfo{Id: "ultracode", Name: providerkit.EffortLabel("ultracode"), Description: "xhigh effort plus standing dynamic-workflow orchestration"}
 	effortTierMax       = &agent.EffortInfo{Id: "max", Name: providerkit.EffortLabel("max"), Description: "Maximum capability with deepest reasoning"}
 	effortTierXHigh     = &agent.EffortInfo{Id: agent.EffortXHigh, Name: providerkit.EffortLabel(agent.EffortXHigh), Description: "Deeper reasoning than high, just below maximum"}
@@ -480,7 +519,7 @@ func (a *Agent) effortResolver() effortResolver {
 // against the DYNAMIC catalog, buildModelEffortArgs against the static one), so there
 // is no captured boolean to fall out of sync with the level.
 type launchEffortPlan struct {
-	omitted bool   // launch sent no --effort (CLI stays at its own default)
+	omitted bool   // launch sent no --effort (the CLI runs the effortLevel of its settings files)
 	level   string // the --effort value sent ("" when omitted; "xhigh" for the ultracode base)
 }
 
@@ -500,14 +539,16 @@ func (r effortResolver) planLaunch(model, effort string) launchEffortPlan {
 
 // buildModelEffortArgs constructs the --model and --effort CLI arguments for
 // Claude Code. The DefaultModelSentinel (and the empty model) omits BOTH --model
-// and --effort so the CLI resolves the account's own default model AND that model's
-// own default effort (get_settings then reports the concrete model/effort, which
-// refreshSettingsFromAgent stores -- the model-side analogue of EffortAuto for
-// effort). Forwarding a concrete --effort here would be resolved against the
-// sentinel's empty effort menu and could push an unsupported level onto whatever the
-// default resolves to (e.g. --effort on a Haiku account default). Haiku does not
-// support --effort at all. EffortAuto also omits --effort so the CLI picks its own
-// default. A consequence: a LEAPMUX_CLAUDE_DEFAULT_EFFORT set without a concrete
+// and --effort so the CLI resolves the account's own default model AND the effort
+// that its settings files give for that model (get_settings then reports the concrete
+// model/effort, which refreshSettingsFromAgent stores). Forwarding a concrete --effort
+// here would be resolved against the sentinel's empty effort menu and could push an
+// unsupported level onto whatever the default resolves to (e.g. --effort on a Haiku
+// account default). Haiku does not support --effort at all. An effort that nobody
+// chose ("") omits --effort, so the settings files decide it. EffortAuto omits it too,
+// because the flag has no value for the built-in automatic effort; the startup
+// handshake selects that effort instead (see reconcileOmittedLaunch). A consequence: a
+// LEAPMUX_CLAUDE_DEFAULT_EFFORT set without a concrete
 // LEAPMUX_CLAUDE_DEFAULT_MODEL is not applied to a sentinel-default agent (see
 // effortOrDefault). Other models each expose a subset of effort levels in the catalog;
 // any effort not in the subset is downgraded to "high" as a universal safe fallback.
@@ -619,7 +660,8 @@ func (r effortResolver) launchRunsUltracode(model, effort string) bool {
 }
 
 // launchOmitsEffort reports whether launching model+effort sends no --effort flag,
-// leaving the CLI at its own resolved default for the model. The account-default
+// leaving the CLI at the effortLevel of its settings files, or at the model's default
+// when no file sets one. The account-default
 // sentinel (and an empty model, which likewise sends no --model so the CLI picks
 // the account default) and EffortAuto/"" always omit it; a model the catalog KNOWS
 // has no effort support (Haiku) also omits it -- expressed via the catalog rather
