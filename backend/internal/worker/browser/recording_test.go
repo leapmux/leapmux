@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -125,6 +126,7 @@ func holdCount(m *Manager) int {
 func requireIndexMatchesTheDisk(t *testing.T, f *sessionFixture) {
 	t.Helper()
 	var onDisk int64
+	var seen []string
 	root := filepath.Join(f.dataDir(), "browser", "recordings")
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -138,6 +140,7 @@ func requireIndexMatchesTheDisk(t *testing.T, f *sessionFixture) {
 			return err
 		}
 		onDisk += info.Size()
+		seen = append(seen, fmt.Sprintf("%s=%d", path, info.Size()))
 		return nil
 	})
 	if walkErr != nil && !errors.Is(walkErr, os.ErrNotExist) {
@@ -155,7 +158,7 @@ func requireIndexMatchesTheDisk(t *testing.T, f *sessionFixture) {
 			}
 		}
 	}
-	assert.Equal(t, onDisk+running, r.total, "the quota's index matches the disk")
+	assert.Equal(t, onDisk+running, r.total, "the quota's index matches the disk; walk saw %v", seen)
 }
 
 func TestRecordingFrameFormatAndFiles(t *testing.T) {
