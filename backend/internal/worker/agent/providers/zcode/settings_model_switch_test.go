@@ -504,6 +504,46 @@ func TestApplyStartupSettings_KeepsModelObservationAfterRequestFailure(t *testin
 
 // --- the reasoning-level ladder ---
 
+// Every rung of the ladder carries a level. ZCode 3.18.2 refuses a model selection
+// object without options.reasoningLevel ("Reasoning level is required"): the
+// session/setModel handler hands the object to the app's setModel, whose registry
+// check allows a missing level only for a model given as a string, and the request
+// schema accepts only an object. A rung without a level would always cost one refused
+// request. Only a switch that knows no level at all sends one selection without a
+// level, because it has nothing else to state.
+func TestZCodeModelLevelCandidates(t *testing.T) {
+	t.Parallel()
+
+	tiers := func(ids ...string) []*agent.EffortInfo {
+		out := make([]*agent.EffortInfo, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, &agent.EffortInfo{Id: id})
+		}
+		return out
+	}
+	for name, test := range map[string]struct {
+		selected string
+		offered  []*agent.EffortInfo
+		want     []string
+	}{
+		"the selected level, then the other offered levels": {selected: "low", offered: tiers(agent.EffortAuto, "high", "low"), want: []string{"low", "high"}},
+		"no selected level starts with the offered levels":  {selected: "", offered: tiers(agent.EffortAuto, "high", "low"), want: []string{"high", "low"}},
+		"a model with no known levels keeps the selection":  {selected: "high", want: []string{"high"}},
+		"a switch that knows no level sends no level":       {selected: "", want: []string{""}},
+		"auto alone states no level":                        {selected: "", offered: tiers(agent.EffortAuto), want: []string{""}},
+		"five rungs at most, without a duplicate": {
+			selected: "low",
+			offered:  tiers(agent.EffortAuto, "ultra", "mega", "max", "high", "medium", "low"),
+			want:     []string{"low", "ultra", "mega", "max", "high"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, test.want, zcodeModelLevelCandidates(test.selected, test.offered))
+		})
+	}
+}
+
 // zcodeSetModelAttempt is one session/setModel request as it sits on the wire.
 type zcodeSetModelAttempt struct {
 	ProviderID                 string
@@ -667,11 +707,11 @@ func zcodeAwaitNthRequest(stdin *zcodeRecordedStdin, method string, n int) (zcod
 }
 
 // A model switch must carry a thought level the new model runs, and a level the
-// app-server refuses must not end the switch. ZCode 0.16.9 refuses a selection
-// whose reasoningLevel the model does not list, with
-// data.code "invalid_model_request". The ladder then tries no level at all, and
-// that selection settles the switch.
-func TestZCodeUpdateSettings_ARejectedLevelRecoversWithNoLevel(t *testing.T) {
+// app-server refuses must not end the switch. ZCode refuses a selection whose
+// reasoningLevel the model does not list, with data.code "invalid_model_request".
+// The ladder then tries the next level that the new model offers, and that
+// selection settles the switch.
+func TestZCodeUpdateSettings_ARejectedLevelRecoversWithAnOfferedLevel(t *testing.T) {
 	t.Parallel()
 
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
@@ -685,9 +725,9 @@ func TestZCodeUpdateSettings_ARejectedLevelRecoversWithNoLevel(t *testing.T) {
 	result := receiveZCodeResult(t, done)
 
 	attempts := zcodeSetModelAttempts(t, stdin)
-	require.Len(t, attempts, 2, "the rejected level is followed by one request that carries no level")
+	require.Len(t, attempts, 2, "the rejected level is followed by one request for the next offered level")
 	assert.Equal(t, "low", attempts[0].ReasoningLevel)
-	assert.False(t, attempts[1].HasReasoningLevel, "the recovery candidate carries no options.reasoningLevel")
+	assert.Equal(t, "high", attempts[1].ReasoningLevel, "the recovery candidate is a level that the model offers")
 	for _, attempt := range attempts {
 		assert.Equal(t, "account:p", attempt.ProviderID)
 		assert.Equal(t, "narrow", attempt.ModelID)
@@ -706,16 +746,15 @@ func TestZCodeUpdateSettings_ARejectedLevelRecoversWithNoLevel(t *testing.T) {
 }
 
 // A combined model/effort edit whose level the app-server refuses must never
-// resend that level. The ladder tries the selection the user asked for, then no
-// level, then the remaining levels of the live model record, and the original
-// request stays unresolved instead of restarting into the rejected pair.
+// resend that level. The ladder tries the selection the user asked for, then the
+// remaining levels of the live model record, and the original request stays
+// unresolved instead of restarting into the rejected pair.
 func TestZCodeUpdateSettings_ACombinedEditRecoversAndNeverResendsTheRejectedLevel(t *testing.T) {
 	t.Parallel()
 
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
 	runZCodeSetModelScript(a, stdin,
 		zcodeSetModelRejectLevel("account:p/narrow"),
-		zcodeSetModelRejectMissingLevel("account:p/narrow"),
 		zcodeSetModelAccept(`{"settings":{
       "model":{"current":{"providerId":"account:p","modelId":"narrow"}},
       "thoughtLevel":{"enabled":true,"current":"high","available":[{"value":"low"},{"value":"high"}]}}}`),
@@ -724,10 +763,9 @@ func TestZCodeUpdateSettings_ACombinedEditRecoversAndNeverResendsTheRejectedLeve
 	result := receiveZCodeResult(t, done)
 
 	attempts := zcodeSetModelAttempts(t, stdin)
-	require.Len(t, attempts, 3, "the selected level, no level, then the remaining levels")
+	require.Len(t, attempts, 2, "the selected level, then the remaining levels")
 	assert.Equal(t, "low", attempts[0].ReasoningLevel)
-	assert.False(t, attempts[1].HasReasoningLevel)
-	assert.Equal(t, "high", attempts[2].ReasoningLevel)
+	assert.Equal(t, "high", attempts[1].ReasoningLevel)
 	requireNoZCodeThoughtLevelRequest(t, stdin, "the rejected level is never resent")
 
 	assert.True(t, result.AppliedLive, "the recovered switch returns the observed settings without a restart")
@@ -821,10 +859,10 @@ func receiveZCodeModelSwitch(t *testing.T, done <-chan zcodeModelSwitchOutcome) 
 	}
 }
 
-// The ladder recovers from a rejected level with the selection that carries no
-// level, and reports the observed level of the successful snapshot together with
+// The ladder recovers from a rejected level with the next level that the model
+// offers, and reports the observed level of the successful snapshot together with
 // the fact that a different candidate settled the switch.
-func TestApplyZCodeModel_TheLadderRecoversWithTheOmittedLevel(t *testing.T) {
+func TestApplyZCodeModel_TheLadderRecoversWithTheNextOfferedLevel(t *testing.T) {
 	t.Parallel()
 
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
@@ -843,58 +881,45 @@ func TestApplyZCodeModel_TheLadderRecoversWithTheOmittedLevel(t *testing.T) {
 	attempts := zcodeSetModelAttempts(t, stdin)
 	require.Len(t, attempts, 2)
 	assert.Equal(t, "low", attempts[0].ReasoningLevel)
-	assert.False(t, attempts[1].HasReasoningLevel)
+	assert.Equal(t, "high", attempts[1].ReasoningLevel)
 	for _, attempt := range attempts {
 		require.NotNil(t, attempt.PersistAsWorkspaceLastUsed)
 		assert.False(t, *attempt.PersistAsWorkspaceLastUsed)
 	}
 }
 
-// A selection that carries no level can draw the "required" rejection. The ladder
-// then moves on to the remaining levels of the live model record.
-func TestApplyZCodeModel_TheLadderRecoversAfterARequiredLevelError(t *testing.T) {
+// A switch that knows no level for the new model sends its one selection without a
+// level. ZCode answers it with the "required" rejection, which ends the switch and
+// states why.
+func TestApplyZCodeModel_ASwitchThatKnowsNoLevelEndsOnTheRequiredLevelError(t *testing.T) {
 	t.Parallel()
 
-	a, stdin := zcodeAgentOnTheWideModel(t, "max")
-	runZCodeSetModelScript(a, stdin,
-		zcodeSetModelRejectLevel("account:p/narrow"),
-		zcodeSetModelRejectMissingLevel("account:p/narrow"),
-		zcodeSetModelAccept(`{"settings":{
-      "model":{"current":{"providerId":"account:p","modelId":"narrow"}},
-      "thoughtLevel":{"enabled":true,"current":"high","available":[{"value":"low"},{"value":"high"}]}}}`),
-	)
-	outcome := receiveZCodeModelSwitch(t, runZCodeModelSwitch(a, "account:p/narrow", "low"))
+	a, stdin := zcodeAgentOnSnapshot(t, zcodeLevellessModelSnapshot, "high")
+	runZCodeSetModelScript(a, stdin, zcodeSetModelRejectMissingLevel("account:p/plain"))
+	outcome := receiveZCodeModelSwitch(t, runZCodeModelSwitch(a, "account:p/plain", ""))
 
-	require.NoError(t, outcome.err)
-	assert.True(t, outcome.res.Recovered)
-	assert.Equal(t, "high", outcome.res.ThoughtLevel)
-
+	require.Error(t, outcome.err)
+	assert.True(t, zcodeIsReasoningLevelRejection(outcome.err))
 	attempts := zcodeSetModelAttempts(t, stdin)
-	require.Len(t, attempts, 3)
-	assert.Equal(t, "low", attempts[0].ReasoningLevel)
-	assert.False(t, attempts[1].HasReasoningLevel)
-	assert.Equal(t, "high", attempts[2].ReasoningLevel, "the remaining levels of the live record follow")
+	require.Len(t, attempts, 1, "a switch that knows no level has one selection")
+	assert.False(t, attempts[0].HasReasoningLevel)
 }
 
 // A live model that explicitly declares no levels supplies no alternate levels,
-// so the ladder gives up after the selected level and the omission.
+// so the ladder gives up after the selected level.
 func TestApplyZCodeModel_ALevellessModelSuppliesNoAlternateLevels(t *testing.T) {
 	t.Parallel()
 
 	a, stdin := zcodeAgentOnSnapshot(t, zcodeLevellessModelSnapshot, "high")
-	runZCodeSetModelScript(a, stdin,
-		zcodeSetModelRejectLevel("account:p/plain"),
-		zcodeSetModelRejectMissingLevel("account:p/plain"),
-	)
+	runZCodeSetModelScript(a, stdin, zcodeSetModelRejectLevel("account:p/plain"))
 	outcome := receiveZCodeModelSwitch(t, runZCodeModelSwitch(a, "account:p/plain", "low"))
 
 	require.Error(t, outcome.err)
 	assert.True(t, zcodeIsReasoningLevelRejection(outcome.err), "the ladder reports the rejection that exhausted it")
 	assert.Empty(t, outcome.res.ThoughtLevel)
 	attempts := zcodeSetModelAttempts(t, stdin)
-	require.Len(t, attempts, 2, "a model with no levels offers no third selection")
+	require.Len(t, attempts, 1, "a model with no levels offers no second selection")
 	assert.Equal(t, "low", attempts[0].ReasoningLevel)
-	assert.False(t, attempts[1].HasReasoningLevel)
 }
 
 // The ladder deduplicates its selections and stops at five attempts even when
@@ -905,7 +930,7 @@ func TestApplyZCodeModel_TheLadderDeduplicatesAndStopsAtFiveSelections(t *testin
 	a, stdin := zcodeAgentOnSnapshot(t, zcodeManyLevelsSnapshot, "high")
 	runZCodeSetModelScript(a, stdin,
 		zcodeSetModelRejectLevel("account:p/huge"),
-		zcodeSetModelRejectMissingLevel("account:p/huge"),
+		zcodeSetModelRejectLevel("account:p/huge"),
 		zcodeSetModelRejectLevel("account:p/huge"),
 		zcodeSetModelRejectLevel("account:p/huge"),
 		zcodeSetModelRejectLevel("account:p/huge"),
@@ -916,10 +941,9 @@ func TestApplyZCodeModel_TheLadderDeduplicatesAndStopsAtFiveSelections(t *testin
 	attempts := zcodeSetModelAttempts(t, stdin)
 	require.Len(t, attempts, 5, "the ladder tries at most five selections")
 	assert.Equal(t, "low", attempts[0].ReasoningLevel, "the selected level goes first")
-	assert.False(t, attempts[1].HasReasoningLevel, "the selection without a level goes second")
 	seen := map[string]bool{"low": true}
-	for _, attempt := range attempts[2:] {
-		assert.True(t, attempt.HasReasoningLevel, "the remaining selections carry levels")
+	for _, attempt := range attempts[1:] {
+		assert.True(t, attempt.HasReasoningLevel, "every selection carries a level")
 		assert.False(t, seen[attempt.ReasoningLevel], "the ladder never repeats a selection")
 		seen[attempt.ReasoningLevel] = true
 	}

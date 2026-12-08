@@ -231,11 +231,14 @@ type zcodeSettingsSnapshot struct {
 		Available []zcodeAvailableModel `json:"available"`
 		LastUsed  *zcodeModelRef        `json:"lastUsed"`
 	} `json:"model"`
+	// ThoughtLevel omits the snapshot's `defaultLevel` on purpose. ZCode fills it
+	// with the level of a selection (the session's own, or the default selection
+	// that it owns), not with the model's default, which is reasoning.defaultLevel of
+	// the model list.
 	ThoughtLevel *struct {
-		Enabled      bool                      `json:"enabled"`
-		Current      string                    `json:"current"`
-		DefaultLevel string                    `json:"defaultLevel"`
-		Available    []zcodeThoughtLevelOption `json:"available"`
+		Enabled   bool                      `json:"enabled"`
+		Current   string                    `json:"current"`
+		Available []zcodeThoughtLevelOption `json:"available"`
 	} `json:"thoughtLevel"`
 }
 
@@ -244,7 +247,6 @@ func (a *Agent) setZCodeModelLocked(modelID string, observed bool) {
 	if a.model != modelID {
 		a.thoughtLevelObserved = false
 		a.observedThoughtLevels = nil
-		a.observedThoughtDefault = ""
 	}
 	a.model = modelID
 	a.modelObserved = observed
@@ -298,7 +300,6 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 		// non-empty values, which only the loop knows.
 		offAxis := func() {
 			a.observedThoughtLevels = []*agent.EffortInfo{zcodeAutoEffort}
-			a.observedThoughtDefault = agent.EffortAuto
 			a.thoughtLevel = ""
 		}
 		if !tl.Enabled {
@@ -326,10 +327,6 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 		// order this replaces -- so without the same sort the menu reordered
 		// itself the moment the agent reported its first snapshot.
 		a.observedThoughtLevels = zcodeEffortsWithAuto(levels)
-		a.observedThoughtDefault = tl.DefaultLevel
-		if a.observedThoughtDefault == "" {
-			a.observedThoughtDefault = agent.EffortAuto
-		}
 		switch {
 		case tl.Current != "" && available[tl.Current]:
 			a.thoughtLevel = tl.Current
@@ -634,7 +631,7 @@ func (a *Agent) zcodeThoughtLevelsLocked(modelID string) []*agent.EffortInfo {
 func (a *Agent) zcodeModelsForUI() ([]*agent.ModelInfo, string, string) {
 	a.Mu.Lock()
 	current, level := a.model, a.thoughtLevelAxisLocked()
-	observed, observedDefault := a.observedThoughtLevels, a.observedThoughtDefault
+	observed := a.observedThoughtLevels
 	models := a.zcodeSelectableModelsLocked()
 	a.Mu.Unlock()
 
@@ -651,12 +648,11 @@ func (a *Agent) zcodeModelsForUI() ([]*agent.ModelInfo, string, string) {
 			continue
 		}
 		// A shallow copy: the catalog entry is shared with every other reader, so the
-		// live override must not mutate it.
+		// live override must not mutate it. The default stays the one that the model
+		// declares: the snapshot's thoughtLevel.defaultLevel restates the level that
+		// the session runs, which is not the model's default.
 		clone := *m
 		clone.SupportedEfforts = observed
-		if observedDefault != "" {
-			clone.DefaultEffort = observedDefault
-		}
 		out = append(out, &clone)
 	}
 	return out, current, level
@@ -749,32 +745,37 @@ func zcodeIsReasoningLevelRejection(err error) bool {
 const zcodeModelLevelAttempts = 5
 
 // zcodeModelLevelCandidates builds the reasoning-level ladder of one model
-// switch: the selected or live-default level first, then the selection that
-// carries no level at all, then the remaining levels the authoritative live
-// model record offers. A duplicate collapses into its earlier entry, and the
-// ladder stops at five selections. A model that declares no levels therefore
-// supplies no alternate level.
+// switch: the selected or live-default level first, then the remaining levels
+// the authoritative live model record offers. A duplicate collapses into its
+// earlier entry, and the ladder stops at five selections. A model that declares
+// no levels therefore supplies no alternate level.
+//
+// Every rung carries a level. ZCode 3.18.2 refuses a model selection object
+// without options.reasoningLevel ("Reasoning level is required"): session/setModel
+// accepts only an object, and the app's setModel allows a missing level only for a
+// model given as a string. The one selection without a level belongs to a switch
+// that knows no level at all, which has nothing else to state.
 func zcodeModelLevelCandidates(selected string, offered []*agent.EffortInfo) []string {
 	candidates := make([]string, 0, zcodeModelLevelAttempts)
 	seen := make(map[string]bool, zcodeModelLevelAttempts)
 	add := func(level string) {
-		if seen[level] || len(candidates) >= zcodeModelLevelAttempts {
+		if level == "" || seen[level] || len(candidates) >= zcodeModelLevelAttempts {
 			return
 		}
 		seen[level] = true
 		candidates = append(candidates, level)
 	}
 	add(selected)
-	// The selection with no options.reasoningLevel: the app-server keeps whatever
-	// level the session already had.
-	add("")
 	for _, tier := range offered {
 		if tier == nil {
 			continue
 		}
-		if id := tier.GetId(); id != "" && id != agent.EffortAuto {
+		if id := tier.GetId(); id != agent.EffortAuto {
 			add(id)
 		}
+	}
+	if len(candidates) == 0 {
+		return []string{""}
 	}
 	return candidates
 }

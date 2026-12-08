@@ -248,8 +248,7 @@ type Agent struct {
 	// observedThoughtLevels is the thought-level list the app-server reports for
 	// the CURRENT model (settings.thoughtLevel.available). It is authoritative and
 	// model-dependent, so it overrides the catalog's variants for the running model.
-	observedThoughtLevels  []*agent.EffortInfo
-	observedThoughtDefault string
+	observedThoughtLevels []*agent.EffortInfo
 	// liveModels is the one normalized record per model id. liveModelOrder keeps
 	// the app-server's order without copying each record's metadata into parallel
 	// maps that can drift.

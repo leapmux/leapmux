@@ -522,7 +522,6 @@ func (a *Agent) resetZCodeSessionCountersLocked() {
 	a.modelObserved = false
 	a.thoughtLevelObserved = false
 	a.observedThoughtLevels = nil
-	a.observedThoughtDefault = ""
 	a.lastSeq = 0
 	a.stateRevision = 0
 	a.modeObserved = false

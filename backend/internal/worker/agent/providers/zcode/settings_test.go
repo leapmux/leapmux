@@ -78,7 +78,6 @@ func TestApplySettingsSnapshot_ReadsTheAuthoritativeCurrentFields(t *testing.T) 
 	assert.Equal(t, contracts.ZCodeModePlan, a.mode)
 	assert.Equal(t, "builtin:zai/GLM-5.3", a.model)
 	assert.Equal(t, "high", a.thoughtLevel)
-	assert.Equal(t, "low", a.observedThoughtDefault)
 
 	ids := agenttest.OptionIDs(a.observedThoughtLevels)
 	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, ids,
@@ -307,7 +306,6 @@ func TestApplySettingsSnapshot_AModelWithNoThoughtLevelsReportsNoLevel(t *testin
 			defer a.Mu.Unlock()
 			assert.Empty(t, a.thoughtLevel)
 			assert.Empty(t, a.thoughtLevelAxisLocked())
-			assert.Equal(t, agent.EffortAuto, a.observedThoughtDefault)
 			require.Len(t, a.observedThoughtLevels, 1)
 			assert.Equal(t, agent.EffortAuto, a.observedThoughtLevels[0].GetId())
 		})
@@ -424,6 +422,7 @@ func TestZCodeOptionGroups_ExposesModelThoughtLevelAndMode(t *testing.T) {
 
 // The configured variants are the base list because they cover every model; the live
 // `thoughtLevel.available` covers only the running model and is authoritative for it.
+// The default stays the one that the configuration declares.
 func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 	t.Parallel()
 
@@ -432,7 +431,6 @@ func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 	a.Mu.Lock()
 	a.model = "builtin:zai/GLM-5.3"
 	a.observedThoughtLevels = []*agent.EffortInfo{zcodeAutoEffort, {Id: "turbo", Name: "Turbo"}}
-	a.observedThoughtDefault = "turbo"
 	a.Mu.Unlock()
 
 	models, current, _ := a.zcodeModelsForUI()
@@ -447,7 +445,8 @@ func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 	require.NotNil(t, live)
 	liveIDs := agenttest.OptionIDs(live.SupportedEfforts)
 	assert.Equal(t, []string{agent.EffortAuto, "turbo"}, liveIDs)
-	assert.Equal(t, "turbo", live.DefaultEffort)
+	assert.Equal(t, agent.FindAvailableModel(a.catalog.Models, "builtin:zai/GLM-5.3").DefaultEffort, live.DefaultEffort,
+		"the live levels replace the list, never the declared default")
 
 	other := byID["acme/acme-1"]
 	require.NotNil(t, other)
@@ -463,6 +462,43 @@ func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 				"the shared catalog entry must not be mutated")
 		}
 	}
+}
+
+// The default of the effort group is the default that the model declares: the
+// reasoning.defaultLevel of the model list. The snapshot's thoughtLevel.defaultLevel
+// restates the level that the session runs, so it is not the model's default, and a
+// model that declares none has no default. Auto is a choice, never a default.
+func TestZCodeOptionGroups_TheEffortDefaultIsTheModelsDeclaredDefault(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		snapshotDefault string
+		want            string
+	}{
+		"the snapshot restates the running level": {snapshotDefault: "low", want: "high"},
+		"the snapshot states no default":          {want: "high"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, _ := zcodeAgentOnTheWideModel(t, "low")
+			zcodeApplySettings(t, a, fmt.Sprintf(`{"thoughtLevel":{"enabled":true,"current":"low","defaultLevel":%q,
+              "available":[{"value":"low"},{"value":"high"},{"value":"max"}]}}`, test.snapshotDefault))
+
+			group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, group)
+			assert.Equal(t, test.want, group.GetDefaultValue())
+		})
+	}
+
+	t.Run("a model with no thought levels has no default", func(t *testing.T) {
+		t.Parallel()
+		a, _ := zcodeAgentOnTheWideModel(t, "low")
+		zcodeApplySettings(t, a, `{"thoughtLevel":{"enabled":false}}`)
+
+		group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group)
+		assert.NotEqual(t, agent.EffortAuto, group.GetDefaultValue())
+	})
 }
 
 func TestZCodeModelsForUI_WithNoObservedLevelsReturnsTheCatalogUnchanged(t *testing.T) {
@@ -988,13 +1024,12 @@ func TestZCodeUpdateSettings_LadderExhaustionKeepsTheObservedSettingsWithoutARes
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
 	runZCodeSetModelScript(a, stdin,
 		zcodeSetModelRejectLevel("account:p/narrow"),
-		zcodeSetModelRejectMissingLevel("account:p/narrow"),
 		zcodeSetModelRejectLevel("account:p/narrow"),
 	)
 	done := updateZCodeSettings(a, map[string]string{agent.OptionIDModel: "account:p/narrow", agent.OptionIDEffort: "low"})
 	result := receiveZCodeResult(t, done)
 
-	require.Len(t, zcodeSetModelAttempts(t, stdin), 3, "the whole ladder runs before the switch gives up")
+	require.Len(t, zcodeSetModelAttempts(t, stdin), 2, "the whole ladder runs before the switch gives up")
 	requireNoZCodeThoughtLevelRequest(t, stdin, "the unattempted effort is never sent")
 
 	assert.True(t, result.AppliedLive, "exhaustion returns the observed settings instead of a restart")
