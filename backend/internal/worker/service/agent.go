@@ -2262,8 +2262,8 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 
 // relaunchForStartupSettingsChange restarts the agent with opts after a settings
 // change that landed during the startup window required a relaunch (the live
-// update could not apply it -- e.g. a model switch to a model that lacks the effort
-// resets it to auto, which the CLI only honors on a fresh launch). Without this
+// update could not apply it -- e.g. Claude Code's switch to the account's default
+// model, which only a fresh launch applies). Without this
 // the change is written to the DB but never applied to the running process,
 // leaving the agent on its launch settings. Returns the refreshed db row, or
 // fallback when the relaunch or its persistence fails, plus whether a process

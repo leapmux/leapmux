@@ -258,36 +258,6 @@ export async function exerciseModelSwitchKeepsOption(
 }
 
 /**
- * Choose Auto and require the level that the agent reports, on screen and in the next native request.
- * Auto sends no level, so the agent chooses one.
- * A provider that reports that level replaces Auto in the menu and stores the level in the Worker row.
- * `runs` specifies that level, and the proof checks it in the next request.
- */
-export async function exerciseAutomaticEffort(
-  context: ManagedNativeScenarioContext,
-  options: {
-    /** The effort group of the provider, such as `effort` or `reasoning_effort`. */
-    effortGroupId: string
-    /** The level that the agent chooses for the automatic effort. */
-    runs: string
-    /** Check that the next native request runs at `runs`. */
-    nativeProof: (request: MockModelRequestRecord) => void | Promise<void>
-  },
-): Promise<void> {
-  if (options.runs === 'auto')
-    throw new Error('An automatic effort check needs the concrete level that the agent runs.')
-  const { page } = context
-  const group = options.effortGroupId
-  await waitForNativeSettingsHydrated(page)
-  await chooseSettingsOption(page, `${group}-auto`)
-  await waitForSettingsIdle(page)
-  await waitForNativeOptionApplied(context, group, options.runs)
-  await expectSettingsOptionChosen(page, `${group}-${options.runs}`)
-  const request = await sendNativeAnswer(context, 'Reply once at the automatic effort.', `The automatic effort reached the next turn: ${uniqueMarker('AUTOMATIC')}.`)
-  await options.nativeProof(request)
-}
-
-/**
  * How one step of {@link exerciseNativeOptionSequence} reaches its value:
  * - `default`: the session starts with the value, so the step changes nothing.
  * - `choose`: the step chooses the value in the settings menu.

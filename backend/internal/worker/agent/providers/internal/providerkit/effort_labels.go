@@ -39,9 +39,10 @@ type effortRung []effortLevel
 // providers each spelled it out and the Cursor provider special-cased it to
 // "XHigh", so the four could disagree and did.
 //
-// `EffortAuto` is deliberately absent. It is not a strength -- it means "send no
-// level at all" -- so it must never sort, and each caller that offers it puts it
-// first by hand. effortLabels carries its label separately.
+// `EffortAuto` is deliberately absent. It is not a strength -- it means "run the
+// model's own default effort", which each provider states in its native way -- so it
+// must never sort, and each caller that offers it puts it first by hand. effortLabels
+// carries its label separately.
 var effortLadder = []effortRung{
 	{{ID: "ultracode", Label: "Ultracode"}},
 	{{ID: "ultra", Label: "Ultra"}},
@@ -142,8 +143,8 @@ func EffortTier(id string) *agent.EffortInfo {
 // act as a barrier that leaves the ranked pair out of order.
 //
 // `EffortAuto` is not on the ladder and must not be passed here. It is not a
-// strength -- it means "send no level at all" -- and every caller puts it first
-// by hand, ahead of whatever this returns.
+// strength -- it means "run the model's own default effort" -- and every caller puts
+// it first by hand, ahead of whatever this returns.
 func SortEffortsDescending[T interface{ GetId() string }](items []T) {
 	sort.SliceStable(items, func(i, j int) bool {
 		left, leftOK := EffortRankOf(items[i].GetId())

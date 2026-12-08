@@ -176,11 +176,3 @@ func FindAvailableModel(models []*ModelInfo, id string) *ModelInfo {
 	}
 	return nil
 }
-
-// IsEffortAutoTransition reports whether a settings update is switching
-// effort from a concrete value to EffortAuto. A provider whose apply-in-place
-// path does not accept "auto" as a live effort value handles this in its
-// UpdateSettings by requesting a restart.
-func IsEffortAutoTransition(newEffort, curEffort string) bool {
-	return newEffort == EffortAuto && curEffort != EffortAuto
-}

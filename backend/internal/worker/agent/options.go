@@ -60,7 +60,7 @@ const (
 // The model is matched by NORMALIZED id (the catalog stores canonical alias ids, but a
 // caller -- notably the remote CLI -- may pass a re-spelled alias like the fully-qualified
 // "claude-opus-4-8[1m]" for catalog id "opus[1m]"). Matching raw would miss the alias and
-// wrongly report the model's own efforts as unsupported, resetting a valid effort to auto.
+// wrongly report the model's own efforts as unsupported, clearing a valid effort.
 // This mirrors the normalized comparison sanitizeIncomingOptions uses to detect a real
 // model switch.
 func (r *Registry) EffortSupportedByModel(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider, model, effort string) bool {
@@ -81,8 +81,8 @@ func (r *Registry) EffortSupportedByModel(groups []*leapmuxv1.AvailableOptionGro
 	// carries no per-model sub_groups. The catalog's top-level effort group is nonetheless
 	// built for that current model (providerkit.ModelAndEffortGroups resolves it via FindAvailableModel,
 	// which does NOT filter Hidden), so when the requested model IS the current one, validate
-	// against that group rather than wrongly reporting every tier unsupported and resetting a
-	// valid effort to auto.
+	// against that group rather than wrongly reporting every tier unsupported and clearing a
+	// valid effort.
 	if r.NormalizeModelID(provider, mg.GetCurrentValue()) == want {
 		return effortListed(optionids.GroupByID(groups, OptionIDEffort), effort)
 	}

@@ -3,7 +3,7 @@ import type { MockModelRequestRecord } from './mockModelScript'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { exerciseAutomaticEffort, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence, exerciseNativePlanWithEffort, expectEffortHiddenForModel, expectSettingsOptionsOffered } from './nativeSettings'
+import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence, exerciseNativePlanWithEffort, expectEffortHiddenForModel, expectSettingsOptionsOffered } from './nativeSettings'
 
 /**
  * The page, menu, and turn events of one scenario, in order, and the answers of its turns. `applied` holds the value
@@ -17,7 +17,6 @@ const browser = vi.hoisted(() => ({
   mutable: true,
   modelLevels: {} as Record<string, string[] | null>,
   modelSettlements: {} as Record<string, string>,
-  autoLevel: undefined as string | undefined,
   workerStates: [] as Record<string, string>[],
   modelMenu: undefined as string[] | undefined,
   chipCount: undefined as number | undefined,
@@ -38,9 +37,7 @@ vi.mock('./ui', () => ({
     const separator = testId.indexOf('-')
     const group = testId.slice(0, separator)
     const value = testId.slice(separator + 1)
-    browser.applied[group] = group === 'effort' && value === 'auto'
-      ? browser.autoLevel ?? value
-      : value
+    browser.applied[group] = value
     if (group === 'model' && browser.modelSettlements[value] !== undefined)
       browser.applied.effort = browser.modelSettlements[value]!
   },
@@ -137,7 +134,6 @@ beforeEach(() => {
   browser.mutable = true
   browser.modelLevels = {}
   browser.modelSettlements = {}
-  browser.autoLevel = undefined
   browser.workerStates = []
   browser.modelMenu = undefined
   browser.chipCount = undefined
@@ -568,37 +564,6 @@ describe('exerciseEffortModelRoundTrip', () => {
       ...options,
       viaEfforts: ['high', 'off'],
     })).rejects.toThrow('lack the chosen level high')
-    expect(browser.events).toEqual([])
-  })
-})
-
-describe('exerciseAutomaticEffort', () => {
-  it('requires the runtime level and proves the next request', async () => {
-    browser.autoLevel = 'medium'
-    const proof = vi.fn()
-    await exerciseAutomaticEffort(context, { effortGroupId: 'effort', runs: 'medium', nativeProof: proof })
-    expect(browser.events).toContain('chosen effort-medium')
-    expect(browser.workerStates).toEqual([
-      { effort: 'medium' },
-    ])
-    expect(proof).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stepIndex: 0 }))
-  })
-
-  it('rejects a runtime that keeps Auto instead of the required level', async () => {
-    await expect(exerciseAutomaticEffort(context, {
-      effortGroupId: 'effort',
-      runs: 'medium',
-      nativeProof: () => {},
-    })).rejects.toThrow('Worker applied effort=medium')
-    expect(browser.answers).toEqual([])
-  })
-
-  it('rejects Auto as the level of the runtime proof', async () => {
-    await expect(exerciseAutomaticEffort(context, {
-      effortGroupId: 'effort',
-      runs: 'auto',
-      nativeProof: () => {},
-    })).rejects.toThrow('level that the agent runs')
     expect(browser.events).toEqual([])
   })
 })

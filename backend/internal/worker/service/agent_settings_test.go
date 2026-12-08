@@ -348,9 +348,9 @@ func TestUpdateAgentSettings_BroadcastsGenericExtraSettingChanges(t *testing.T) 
 
 // TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange reproduces the spurious
 // "effort (auto)" notification: switching the model on a Cursor agent (an ACP provider
-// with no effort axis) must NOT stamp effort=auto and therefore must not surface an
-// effort change. Only providers with a model-dependent effort catalog
-// (Registry.ManagesEffort) ever reset effort on a model switch.
+// whose effort the Worker does not manage) must NOT write an effort and therefore must not
+// surface an effort change. Only providers with a model-dependent effort catalog
+// (Registry.ManagesEffort) ever clear an effort on a model switch.
 func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
 	t.Parallel()
 
@@ -797,9 +797,9 @@ func TestCASPersistAgentOptions_TrueNoOpAgainstLiveRow(t *testing.T) {
 // TestUpdateAgentSettings_RespelledModelKeepsEffort guards the effort-reset comparison: a
 // model re-spelled into the SAME normalized id (a CLI alias, a case difference, or the
 // account-default sentinel resolving to its concrete id) is NOT a real model switch, so the
-// user's effort must survive rather than resetting to auto. The comparison used a raw string
-// !=, so "OPUS[1M]" against the stored "opus[1m]" wrongly reset xhigh -> auto on an edit that
-// didn't change the model at all; the normalized comparison fixes it.
+// user's effort must survive rather than be cleared. A raw string != would treat "OPUS[1M]"
+// against the stored "opus[1m]" as a model switch and clear xhigh on an edit that didn't change
+// the model at all; the normalized comparison prevents it.
 func TestUpdateAgentSettings_RespelledModelKeepsEffort(t *testing.T) {
 	t.Parallel()
 
@@ -854,7 +854,7 @@ func TestUpdateAgentSettings_AliasedModelKeepsExplicitEffort(t *testing.T) {
 
 	// Fully-qualified alias for the SAME model, plus an explicit "max" -- a tier opus[1m]
 	// supports. The alias normalizes to the stored "opus[1m]", so this is not a switch, and
-	// "max" is valid for the model, so it must persist rather than reset to auto.
+	// "max" is valid for the model, so it must persist rather than be cleared.
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
 		AgentId: "agent-1",
 		Settings: &leapmuxv1.AgentSettings{
@@ -867,7 +867,7 @@ func TestUpdateAgentSettings_AliasedModelKeepsExplicitEffort(t *testing.T) {
 	require.NoError(t, err)
 	opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	assert.Equal(t, "max", opts[agent.OptionIDEffort],
-		"an explicit effort the model supports must survive an aliased-model edit, not reset to auto")
+		"an explicit effort the model supports must survive an aliased-model edit, not be cleared")
 }
 
 // TestUpdateAgentSettings_OfflineEffortLabelUsesNewModelCatalog is the regression guard for

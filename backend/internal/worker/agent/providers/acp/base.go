@@ -3243,9 +3243,10 @@ func (b *Base) syncConfigOptionPrimaryAgentLocked(options []ConfigOption) (strin
 
 // acpRefreshMap builds the PersistSettingsRefresh delta for the ACP providers. model and mode
 // are OMITTED when empty so the stored value is preserved (an ACP agent can't report a mode it
-// doesn't track, or a model the server never advertised, and ACP providers never track effort).
-// The option values (nil when nothing is surfaced) are overlaid verbatim, carrying cleared
-// options as explicit "" entries -- the optionmap.Map merge contract then deletes them.
+// doesn't track, or a model the server never advertised). An effort axis is a config option, so
+// it is one of the option values. The option values (nil when nothing is surfaced) are overlaid
+// verbatim, carrying cleared options as explicit "" entries -- the optionmap.Map merge contract
+// then deletes them.
 func acpRefreshMap(model, mode string, optionValues optionmap.Map) optionmap.Map {
 	refresh := make(optionmap.Map, len(optionValues)+2)
 	for k, v := range optionValues {

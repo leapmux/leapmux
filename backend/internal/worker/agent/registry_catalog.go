@@ -158,11 +158,13 @@ func ensureModelGroup(groups []*leapmuxv1.AvailableOptionGroup, currentModel str
 // agent relaunches. The caller then overlays the persisted currents.
 //
 // Providers WITHOUT model-dependent groups -- the ACP permission-mode / primary-agent
-// providers, whose effort/reasoning axes ARE model-independent server-driven config options
-// living only in the cache -- always keep serving the cache across a model edit (the caller
-// overlays the new model as current); falling through to their degenerate static fallback
-// would silently drop those option groups from the popover until relaunch. An unknown
-// requested model (currentModel == "") is also trusted as-is for everyone.
+// providers, whose effort/reasoning axes are server-driven config options living only in the
+// cache, which the server reports again after a model switch even where their option list
+// depends on the model (Qwen Code, Grok Build, Kiro) -- always keep serving the cache across a
+// model edit (the caller overlays the new model as current); falling through to their
+// degenerate static fallback would silently drop those option groups from the popover until
+// relaunch. An unknown requested model (currentModel == "") is also trusted as-is for
+// everyone.
 func (r *Registry) cachedCatalogUsable(cached cachedCatalog, currentModel string, provider leapmuxv1.AgentProvider) bool {
 	return len(cached.groups) > 0 &&
 		(currentModel == "" || cached.model == currentModel || !r.providerHasModelDependentGroups(provider))
@@ -175,10 +177,10 @@ func (r *Registry) cachedCatalogUsable(cached cachedCatalog, currentModel string
 // (Claude/Codex/Pi, and native Copilot, whose account decides both the models and each
 // model's effort tiers). The ACP permission-mode / primary-agent providers do NOT:
 // although every provider shares the default EffortSubGroups builder, it produces nothing
-// for a model with no SupportedEfforts, and their effort/reasoning axes are
-// model-independent server-driven config options -- so a model change doesn't invalidate
-// any cached group, and falling through to the static fallback would needlessly drop
-// those config options.
+// for a model with no SupportedEfforts, and their effort/reasoning axes are server-driven
+// config options that the server reports again after a model switch -- so a model change
+// doesn't invalidate any cached group, and falling through to the static fallback would
+// needlessly drop those config options.
 func (r *Registry) providerHasModelDependentGroups(provider leapmuxv1.AgentProvider) bool {
 	return r.ManagesEffort(provider)
 }
