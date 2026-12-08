@@ -223,9 +223,9 @@ func TestMuseResumeUsesTheExactNativeSessionAndRejectsInvalidHandlesBeforeWritin
 		assert.NotEmpty(t, params["commandId"])
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"` + id + `","modelId":null,"activeTurnId":null},"viewCursor":"native-cursor","history":{"mode":"inline","items":[],"snapshot":null}}`)}
 	}})
-	require.Error(t, a.openSession("../invalid", time.Second))
+	require.Error(t, a.openSession("../invalid", sessionStart{}, time.Second))
 	assert.Zero(t, calls)
-	require.NoError(t, a.openSession(id, time.Second))
+	require.NoError(t, a.openSession(id, sessionStart{}, time.Second))
 	assert.Equal(t, 1, calls)
 	assert.Equal(t, id, a.sessionID)
 }
@@ -334,7 +334,7 @@ func TestMuseResumeRestoresChildRoutesWithoutReplayingParentConversation(t *test
 					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 				}
 			}})
-			require.NoError(t, a.openSession("session", time.Second))
+			require.NoError(t, a.openSession("session", sessionStart{}, time.Second))
 			child := a.sessions["native-child"]
 			require.NotNil(t, child, "the actual native child route must survive owner-process replacement")
 			assert.Equal(t, "session", child.parentSessionID)
@@ -357,7 +357,7 @@ func TestMuseResumeRejectsAForeignNativeSessionBeforeChangingState(t *testing.T)
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"foreign"},"viewCursor":"head","history":{"mode":"inline","items":[],"snapshot":null}}`)}
 	}})
-	require.Error(t, a.openSession("session", time.Second))
+	require.Error(t, a.openSession("session", sessionStart{}, time.Second))
 	assert.Equal(t, "session", a.sessionID)
 	assert.NotContains(t, a.sessions, "foreign")
 }
@@ -371,7 +371,7 @@ func TestMuseResumeKeepsNewerLiveChildMetadata(t *testing.T) {
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","snapshot":null,"items":[{"itemId":"spawn","kind":"subagent","revision":4,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"An older stored assignment"}]}}`)}
 	}})
-	require.NoError(t, a.openSession("session", time.Second))
+	require.NoError(t, a.openSession("session", sessionStart{}, time.Second))
 	assert.Equal(t, int64(5), a.sessions["session"].items["spawn"].params.Item.Revision)
 	row, ok := sink.BackgroundTask(museChildRowKey("session", "sub"))
 	require.True(t, ok)
@@ -388,7 +388,7 @@ func TestMuseResumeReportsAnUnavailableChildHistoryPage(t *testing.T) {
 		require.Equal(t, methodViewPage, method)
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"the native child history is unavailable"}`)}
 	}})
-	require.ErrorContains(t, a.openSession("session", time.Second), "the native child history is unavailable")
+	require.ErrorContains(t, a.openSession("session", sessionStart{}, time.Second), "the native child history is unavailable")
 	assert.Len(t, a.sessions, 1)
 }
 
@@ -410,7 +410,7 @@ func TestMuseResumeReportsAChildCreationFailure(t *testing.T) {
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","snapshot":null,"items":[{"itemId":"spawn","kind":"subagent","revision":1,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"A child"}]}}`)}
 	}})
-	require.ErrorIs(t, a.openSession("session", time.Second), failure)
+	require.ErrorIs(t, a.openSession("session", sessionStart{}, time.Second), failure)
 	assert.NotContains(t, a.sessions, "native-child")
 }
 
@@ -465,7 +465,7 @@ func TestMuseResumeKeepsAQueuedPromptAndReportsAHardPromptFailure(t *testing.T) 
 				require.Equal(t, methodSessionResume, method)
 				return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","snapshot":null,"items":[{"itemId":"spawn","kind":"subagent","revision":1,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"A retained child assignment"}]}}`)}
 			}})
-			err := a.openSession("session", time.Second)
+			err := a.openSession("session", sessionStart{}, time.Second)
 			if retained {
 				require.NoError(t, err)
 			} else {
@@ -536,4 +536,84 @@ func TestHardChildOpeningPromptFailureBlocksViewUntilOneExplicitRetry(t *testing
 	rows := base.Child(state.childID).Messages()
 	require.Len(t, rows, 1)
 	assert.JSONEq(t, `{"content":"Original assignment"}`, string(rows[0].Content))
+}
+
+// A context clear replaces the session, not the settings: the replacement starts on the model and
+// the approval mode that the agent runs, not on the values of the launch.
+func TestMuseClearContextKeepsTheRunningModelAndApprovalMode(t *testing.T) {
+	a, _ := testAgent(t)
+	a.opts = agent.Options{Options: map[string]string{agent.OptionIDModel: "launch-model", agent.OptionIDPermissionMode: contracts.MuseApprovalModeOnRequest}}
+	a.settings[agent.OptionIDModel] = "running-model"
+	a.settings[agent.OptionIDPermissionMode] = contracts.MuseApprovalModeAllowAll
+	var start map[string]any
+	a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+		if method == methodSessionStart {
+			require.NoError(t, json.Unmarshal(raw, &start))
+			return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"replacement","modelId":"running-model","activeTurnId":null,"approvalMode":{"mode":"allowAll"}},"viewCursor":"replacement-cursor"}`)}
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	}})
+
+	_, err := a.ClearContext()
+
+	require.NoError(t, err)
+	require.NotNil(t, start)
+	assert.Equal(t, "running-model", start["modelId"])
+	assert.Equal(t, contracts.MuseApprovalModeAllowAll, start["approvalMode"])
+}
+
+// A context clear opens a session without a standing effort default, which would run the configured
+// level. The agent states the effort that it held, so a held Auto or level stays.
+func TestMuseClearContextStatesTheHeldEffortAgain(t *testing.T) {
+	for _, held := range []string{agent.EffortAuto, "low", ""} {
+		t.Run("held "+held, func(t *testing.T) {
+			a, _ := testAgent(t)
+			useMuseCatalog(t, a, museNativeRow)
+			a.stateMu.Lock()
+			a.effortChoice = held
+			switch held {
+			case agent.EffortAuto:
+				a.settings[agent.OptionIDEffort] = "high"
+			case "":
+				// An earlier D1 switch left a standing level that nobody chose.
+				a.settings[agent.OptionIDEffort] = "medium"
+			default:
+				a.settings[agent.OptionIDEffort] = held
+			}
+			a.stateMu.Unlock()
+			var levels []string
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+				var params map[string]any
+				require.NoError(t, json.Unmarshal(raw, &params))
+				switch method {
+				case methodSessionStart:
+					return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"replacement","modelId":"native","activeTurnId":null},"viewCursor":"replacement-cursor"}`)}
+				case methodSetEffort:
+					assert.Equal(t, "replacement", params["sessionId"])
+					level, _ := params["reasoningEffort"].(string)
+					levels = append(levels, level)
+					feed(t, a, methodSessionEffortChanged, map[string]any{"sessionId": "replacement", "reasoningEffort": level, "source": "user"})
+					return agenttest.RPCReply{Result: museJSON(t, map[string]any{"commandId": params["commandId"], "status": "accepted"})}
+				case methodSessionRead:
+					return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"replacement","modelId":"native"},"history":{"mode":"inline","items":[]}}`)}
+				}
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			}})
+
+			id, err := a.ClearContext()
+
+			require.NoError(t, err)
+			assert.Equal(t, "replacement", id)
+			switch held {
+			case agent.EffortAuto:
+				assert.Equal(t, []string{"high"}, levels, "Auto states the catalog default again")
+			case "":
+				assert.Empty(t, levels, "an absent effort states nothing")
+				assert.Empty(t, museEffortGroup(t, a).ObservedValue, "the new session runs the configured level again, which Muse does not report")
+			default:
+				assert.Equal(t, []string{held}, levels)
+			}
+			assert.Equal(t, held, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+		})
+	}
 }

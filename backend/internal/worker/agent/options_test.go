@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -66,6 +67,10 @@ func TestOptionGroupSetEqualExact(t *testing.T) {
 			c[1].Mutable = true
 			return c
 		}),
+		"another observed value": changed(func(c []*leapmuxv1.AvailableOptionGroup) []*leapmuxv1.AvailableOptionGroup {
+			c[1].ObservedValue = "off"
+			return c
+		}),
 	} {
 		assert.Falsef(t, OptionGroupSetEqualExact(catalog(), other), "%s is a change", name)
 	}
@@ -74,4 +79,43 @@ func TestOptionGroupSetEqualExact(t *testing.T) {
 	unsorted := group("tools", "on", "on", "off")
 	OptionGroupSetEqualExact([]*leapmuxv1.AvailableOptionGroup{unsorted}, []*leapmuxv1.AvailableOptionGroup{group("tools", "on", "off", "on")})
 	assert.Equal(t, "on", unsorted.GetOptions()[0].GetId(), "the caller's option list keeps its order")
+}
+
+func TestWithObservedValue(t *testing.T) {
+	t.Parallel()
+
+	effort := func(current string) *leapmuxv1.AvailableOptionGroup {
+		return &leapmuxv1.AvailableOptionGroup{Id: OptionIDEffort, CurrentValue: current, Options: []*leapmuxv1.AvailableOption{{Id: "low"}, {Id: "high"}}}
+	}
+	model := &leapmuxv1.AvailableOptionGroup{Id: OptionIDModel, CurrentValue: "m"}
+
+	t.Run("sets the value that runs on a group that holds no choice", func(t *testing.T) {
+		t.Parallel()
+		unset := effort("")
+		groups := []*leapmuxv1.AvailableOptionGroup{model, unset}
+		out := WithObservedValue(groups, OptionIDEffort, "low")
+		assert.Equal(t, "low", out[1].GetObservedValue())
+		assert.Empty(t, out[1].GetCurrentValue(), "the observed value is no choice")
+		assert.Same(t, model, out[0], "an unchanged group is shared")
+		assert.Empty(t, unset.GetObservedValue(), "the input group is not changed")
+		assert.Same(t, unset, groups[1], "the input slice is not changed")
+	})
+	t.Run("an observed value is never confirmed, so the Worker never stores it", func(t *testing.T) {
+		t.Parallel()
+		out := WithObservedValue([]*leapmuxv1.AvailableOptionGroup{model, effort("")}, OptionIDEffort, "low")
+		assert.Equal(t, map[string]string{OptionIDModel: "m"}, CurrentOptions(out))
+		assert.Equal(t, optionmap.Map{OptionIDModel: "m"}, ConfirmedSettings(CurrentOptions(out)).ConfirmedOptions())
+	})
+	t.Run("sets nothing beside a choice", func(t *testing.T) {
+		t.Parallel()
+		out := WithObservedValue([]*leapmuxv1.AvailableOptionGroup{effort(EffortAuto)}, OptionIDEffort, "low")
+		assert.Empty(t, out[0].GetObservedValue())
+	})
+	t.Run("sets nothing for an empty value or an absent group", func(t *testing.T) {
+		t.Parallel()
+		groups := []*leapmuxv1.AvailableOptionGroup{model, effort("")}
+		assert.Equal(t, groups, WithObservedValue(groups, OptionIDEffort, ""))
+		assert.Equal(t, groups, WithObservedValue(groups, "absent", "low"))
+		assert.Empty(t, WithObservedValue(nil, OptionIDEffort, "low"))
+	})
 }

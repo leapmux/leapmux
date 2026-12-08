@@ -22,6 +22,28 @@ export interface MuseEnvironmentOptions {
   searchPath?: string
 }
 
+/**
+ * The reasoning effort of the Muse configuration (`reasoning_effort` of `settings.json`). A session that LeapMux
+ * states no effort for runs it. It differs from the catalog default of each model, so a request shows which of the
+ * two runs.
+ */
+export const MUSE_CONFIGURED_EFFORT = 'minimal'
+
+/**
+ * The effort tiers of each catalog row, and the default that Muse 1.4.25 derives from them: `high` for a row that
+ * offers it, and `medium` for a row whose strongest tier is `medium`. The configuration states no default.
+ */
+export const MUSE_MODEL_EFFORTS = {
+  primary: {
+    tiers: ['minimal', 'low', 'medium', 'high'],
+    catalogDefault: 'high',
+  },
+  alternate: {
+    tiers: ['minimal', 'low', 'medium'],
+    catalogDefault: 'medium',
+  },
+} as const
+
 /** Muse's private settings pin the bearer endpoint for parent and child requests. */
 function museSettings(options: MuseEnvironmentOptions): Record<string, unknown> {
   const endpoint = requireLoopbackHttpURL(options.baseURL, 'Muse model endpoint')
@@ -36,7 +58,9 @@ function museSettings(options: MuseEnvironmentOptions): Record<string, unknown> 
   // model/list serves the pinned model alone. Ordinary turns stay below the
   // thresholds. Compaction specs report provider usage above the soft threshold
   // and below the hard threshold to exercise an explicit native summary.
-  const catalogRow = (model_id: string, is_default: boolean) => ({
+  // Muse reads the tiers of a row from `reasoning_effort_variants`. It ignores a
+  // `variants` key, and then offers its own tiers.
+  const catalogRow = (model_id: string, is_default: boolean, tiers: readonly string[]) => ({
     model_id,
     display_label: model_id,
     provider_id: 'meta',
@@ -48,18 +72,18 @@ function museSettings(options: MuseEnvironmentOptions): Record<string, unknown> 
     release_date: null,
     is_active: false,
     is_default,
-    default_reasoning_effort: 'low',
-    variants: ['minimal', 'low', 'medium', 'high'],
+    reasoning_effort_variants: tiers.map(tier => ({ tier })),
   })
   return {
     schema_version: 1,
     provider: 'meta',
     model: options.modelID,
+    reasoning_effort: MUSE_CONFIGURED_EFFORT,
     model_catalog: [
-      catalogRow(options.modelID, true),
+      catalogRow(options.modelID, true, MUSE_MODEL_EFFORTS.primary.tiers),
       ...(options.alternateModelID
         ? [
-            catalogRow(options.alternateModelID, false),
+            catalogRow(options.alternateModelID, false, MUSE_MODEL_EFFORTS.alternate.tiers),
           ]
         : []),
     ],

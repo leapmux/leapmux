@@ -123,10 +123,13 @@ func (e *EffortInfo) equal(o *EffortInfo) bool {
 	return e.Id == o.Id && e.Name == o.Name && e.Description == o.Description
 }
 
-// EffortAuto is the LeapMux-side sentinel meaning "let the CLI pick its own
-// default reasoning effort". When an agent's Effort is this value, the
-// provider layer omits the CLI flag / wire field entirely so older CLIs
-// that don't recognize newer effort names (e.g. "xhigh") still work.
+// EffortAuto is the effort that a user chooses to run the model's own default
+// reasoning effort, instead of the level that the CLI's configuration sets. It is
+// always a choice: an agent that nobody chose an effort for has no effort, and its
+// CLI runs the level of its own configuration (see resolveProviderDefaults). Each
+// provider states EffortAuto in its native way, such as a null effort, the CLI's own
+// automatic value, or the model's default level from the catalog, and keeps
+// reporting EffortAuto while the CLI runs it.
 const EffortAuto = contracts.EffortAuto
 
 // DefaultModelSentinel is the model id that means "let the agent select the
@@ -172,12 +175,4 @@ func FindAvailableModel(models []*ModelInfo, id string) *ModelInfo {
 		}
 	}
 	return nil
-}
-
-// IsEffortAutoTransition reports whether a settings update is switching
-// effort from a concrete value to EffortAuto. Both providers' UpdateSettings
-// must handle this by requesting a restart, since apply-in-place paths do
-// not accept "auto" as a live effortLevel / reasoning_effort value.
-func IsEffortAutoTransition(newEffort, curEffort string) bool {
-	return newEffort == EffortAuto && curEffort != EffortAuto
 }

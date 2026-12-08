@@ -145,16 +145,16 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}, &zcodeToolTranscriptPolicy{canFinalizeRoot: a.canFinalizeZCodeTools, canFinalizeChild: a.canFinalizeZCodeChildTools})
 	a.sink = a.toolTranscript
 	a.model = catalog.launchModel(opts.Model())
-	a.thoughtLevel = opts.Effort()
-	// No goroutine reads the agent yet. The lock is the contract of the two helpers.
+	// No goroutine reads the agent yet. The lock is the contract of the three helpers.
 	a.Mu.Lock()
+	a.setThoughtLevelAxisLocked(opts.Effort())
 	if mode := opts.PermissionMode(); mode != "" {
 		a.pinPermissionModeLocked(mode)
 	}
 	// Capture the launch request BEFORE the session exists. Opening one folds the
 	// app-server's own settings over these fields, so this is the last point at which
 	// what the USER asked for is still readable. applyStartupSettings takes it back.
-	launchRequest := zcodeSettingsRequest{Model: a.model, ThoughtLevel: a.thoughtLevel, Mode: a.permissionModeLocked()}
+	launchRequest := zcodeSettingsRequest{Model: a.model, ThoughtLevel: a.thoughtLevelAxisLocked(), Mode: a.permissionModeLocked()}
 	a.Mu.Unlock()
 
 	if err := a.StartCmd(); err != nil {

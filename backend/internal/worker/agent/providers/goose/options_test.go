@@ -52,9 +52,9 @@ func TestBuildOptionGroup_EffortSortedByKnownIDWithoutCategory(t *testing.T) {
 		}
 		return order
 	}
-	assert.Equal(t, []string{"high", "medium", "low"}, ids(acp.BuildOptionGroupForTest(option, "high", contracts.GooseConfigThinkingEffort)),
+	assert.Equal(t, []string{"high", "medium", "low"}, ids(acp.BuildOptionGroupForTest(option, "high", contracts.GooseConfigThinkingEffort, "")),
 		"effort options are reordered strongest-first by id even without a thought_level category")
-	assert.Equal(t, []string{"low", "medium", "high"}, ids(acp.BuildOptionGroupForTest(option, "high", "")),
+	assert.Equal(t, []string{"low", "medium", "high"}, ids(acp.BuildOptionGroupForTest(option, "high", "", "")),
 		"an undeclared convention id keeps the server's order")
 }
 

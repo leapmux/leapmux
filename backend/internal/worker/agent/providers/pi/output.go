@@ -1104,6 +1104,16 @@ func (a *Agent) persistIncompletePiTools(completion agent.MessageCompletion) {
 // setModel calls setThinkingLevel, which lowers an unsupported level and announces the new value.
 // A native model switch can therefore change the level without a LeapMux request.
 // Keeping the old thinkingLevel would show a value that the active model no longer uses.
+// An empty selection stays empty: nobody chose the announced level, so the agent observes
+// it (OptionGroups) and publishes a refresh with no axis, which makes the Worker
+// broadcast the observed level. An empty effort would delete a level that the Worker
+// stored for a request before it called the agent.
+// A selected Auto stays: Pi announces the level that Auto runs, which nobody chose. A
+// level other than Auto's means that a change LeapMux did not make, such as an
+// extension's model switch, moved Pi off Auto, so Auto is stated again
+// (scheduleAutoRestate). An announcement during LeapMux's own settings change is its
+// echo: it moves a chosen level without a publish and restates nothing, because that
+// operation publishes what runs when it ends (beginSettingsChange).
 //
 // The row itself stays out of the transcript. `PersistSettingsRefresh` announces the
 // change through the same settings pipeline every other axis uses, and a raw event row
@@ -1116,25 +1126,46 @@ func (a *Agent) handlePiThinkingLevelChanged(raw []byte) {
 		slog.Warn("The Pi thinking_level_changed event is invalid.", "agent_id", a.AgentID(), "error", err)
 		return
 	}
+	restateAuto := false
 	a.publishPiSettings(func() map[string]string {
-		if a.thinkingLevel == env.Level {
+		moved := a.effectiveThinkingLevel != env.Level
+		a.effectiveThinkingLevel = env.Level
+		switch a.thinkingLevel {
+		case agent.EffortAuto:
+			restateAuto = !a.applyingSettings && env.Level != nativeThinkingLevel(agent.EffortAuto)
+			return nil
+		case "":
+			if !moved || a.applyingSettings {
+				return nil
+			}
+			return map[string]string{}
+		case env.Level:
 			return nil
 		}
 		a.thinkingLevel = env.Level
+		if a.applyingSettings {
+			return nil
+		}
 		return map[string]string{agent.OptionIDEffort: env.Level}
 	})
+	if restateAuto {
+		a.scheduleAutoRestate()
+	}
 }
 
 // publishPiSettings applies one event and publishes only the axes that the event confirms.
-// The settings pipeline preserves each absent axis.
+// The settings pipeline merges the refresh as a delta: it preserves each absent axis, and
+// an empty value deletes the stored one.
 // Pi can send a thinking event before set_model replies, while the local model still holds
 // the previous model. A complete local snapshot would overwrite the requested model during startup.
-// apply runs under Mu and returns nil when the event changes nothing.
+// apply runs under Mu. It returns nil when the event changes nothing, and an empty map when
+// only the catalog changed, such as the observed level of an unset effort: the Worker then
+// broadcasts the changed catalog and stores nothing.
 func (a *Agent) publishPiSettings(apply func() map[string]string) {
 	a.Mu.Lock()
 	refresh := apply()
 	a.Mu.Unlock()
-	if len(refresh) == 0 {
+	if refresh == nil {
 		return
 	}
 	a.sink.PersistSettingsRefresh(refresh)
@@ -1234,14 +1265,18 @@ func (a *Agent) handlePiEntryAppended(raw []byte) {
 // handlePiModelChangeEntry copies Pi's confirmed model into the settings.
 //
 // applyModel also reads get_state after set_model replies, because a build can omit the model-change event.
+// Pi 1.7.0 omits it for every switch: an extension's switch announces only the level that moved.
 // handlePiThinkingLevelChanged reads the separate thinking-level event.
-// Both handlers accept native changes that LeapMux did not request.
+// Both handlers accept native changes that LeapMux did not request, and both state a selected Auto again
+// after one, because set_model takes the level of the Pi settings. An entry during LeapMux's own settings
+// change is its echo, which that operation reads back itself (beginSettingsChange).
 func (a *Agent) handlePiModelChangeEntry(provider, modelID string) {
 	if modelID == "" {
 		return
 	}
+	restateAuto := false
 	a.publishPiSettings(func() map[string]string {
-		if a.model == modelID && (provider == "" || a.provider == provider) {
+		if a.applyingSettings || (a.model == modelID && (provider == "" || a.provider == provider)) {
 			return nil
 		}
 		a.model = modelID
@@ -1250,8 +1285,12 @@ func (a *Agent) handlePiModelChangeEntry(provider, modelID string) {
 			a.provider = provider
 			refresh[OptionProvider] = provider
 		}
+		restateAuto = a.thinkingLevel == agent.EffortAuto
 		return refresh
 	})
+	if restateAuto {
+		a.scheduleAutoRestate()
+	}
 }
 
 // withdrawTimedOutPiDialog withdraws the card of a dialog that Pi answered itself

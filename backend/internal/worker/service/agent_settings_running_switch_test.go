@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,19 +14,20 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
-// switchingAgent is a running provider that follows the rule that Claude Code, Codex, and Command
-// Code share. It always holds an effort when its model offers an effort axis: the requested tier
-// when the model offers it, else the default tier of the model. It holds none for a model with no
-// effort axis. Effort auto over a held tier needs a relaunch, because no native setter accepts
-// auto. A launch with effort auto reports the default tier of the model, as the native CLI does.
-// It reports every change through the real snapshot shape, and it records each request that it
-// receives.
+// switchingAgent is a running provider that follows the rule that every provider which manages its
+// effort shares. Its effort is the selection: the requested tier while the model offers it, else
+// none, and it never turns a level that runs into the selection (D7). While it holds no selection,
+// it reports the model's default tier as the observed value, the level that the CLI's own
+// configuration runs. Auto is a tier like any other: a model that lists it holds it live, after a
+// model switch and at a launch, because the provider keeps a record of the choice. It reports every
+// change through the real snapshot shape, and it records each request that it receives.
 type switchingAgent struct {
 	agenttest.IdleAgent
 
@@ -76,11 +78,11 @@ func (a *switchingAgent) offersEffortLocked(effort string) bool {
 	return false
 }
 
-// settleEffortLocked keeps the held tier when the model offers it, and otherwise takes the
-// default tier of the model. A model with no effort axis has no default tier, so it holds none.
+// settleEffortLocked keeps the held tier when the model offers it, and otherwise holds none, so
+// the configuration decides the level that runs.
 func (a *switchingAgent) settleEffortLocked() {
 	if !a.offersEffortLocked(a.effort) {
-		a.effort = modelInfo(a.models, a.model).DefaultEffort
+		a.effort = ""
 	}
 }
 
@@ -95,6 +97,7 @@ func (a *switchingAgent) optionGroupsLocked() []*leapmuxv1.AvailableOptionGroup 
 	if effort := agent.EffortGroupForModel(agent.FindAvailableModel(a.models, a.model), a.effort, agent.EffortGroupLabel); effort != nil {
 		groups = append(groups, effort)
 	}
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, modelInfo(a.models, a.model).DefaultEffort)
 	if a.permission != "" {
 		groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 			Id: agent.OptionIDPermissionMode, CurrentValue: a.permission, Mutable: true,
@@ -114,17 +117,13 @@ func (a *switchingAgent) UpdateSettings(options optionmap.Map) agent.SettingsApp
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.updates = append(a.updates, maps.Clone(options))
-	effort := options[agent.OptionIDEffort]
-	if effort == agent.EffortAuto && a.effort != "" && a.effort != agent.EffortAuto {
-		return agent.RestartRequiredSettings(options)
-	}
 	if model := options[agent.OptionIDModel]; a.relaunchOnModel && model != "" && model != a.model {
 		return agent.RestartRequiredSettings(options)
 	}
 	if model := options[agent.OptionIDModel]; model != "" {
 		a.model = model
 	}
-	if effort != "" && effort != agent.EffortAuto {
+	if effort := options[agent.OptionIDEffort]; effort != "" {
 		a.effort = effort
 	}
 	a.settleEffortLocked()
@@ -154,9 +153,6 @@ func (s *switchingStarter) start(_ context.Context, opts agent.Options, _ agent.
 
 		relaunchOnModel: s.relaunchOnModel,
 	}
-	if a.effort == agent.EffortAuto {
-		a.effort = ""
-	}
 	a.settleEffortLocked()
 	s.mu.Lock()
 	s.launches = append(s.launches, opts)
@@ -177,16 +173,46 @@ func (s *switchingStarter) process() *switchingAgent {
 	return s.current
 }
 
-// runningSwitchFixture starts a service with a running switchingAgent on fixtureModelA at the
-// effort "low", for the provider under test. The agent row holds the same options. It returns the
-// service, the response writer, a function that sends one model-only UpdateAgentSettings, and the
-// starter that records each relaunch. relaunchOnModel makes every model change need a relaunch.
-func runningSwitchFixture(t *testing.T, provider leapmuxv1.AgentProvider, relaunchOnModel bool) (*Service, *testResponseWriter, func(model string), *switchingStarter) {
+// runningSwitchSetup configures runningSwitchFixture.
+type runningSwitchSetup struct {
+	// effort is the stored and running effort. The zero value is "low".
+	effort string
+	// models is the catalog of the provider. The zero value is fixtureModels.
+	models []*agent.ModelInfo
+	// relaunchOnModel makes every model change need a relaunch.
+	relaunchOnModel bool
+}
+
+// fixtureModelsWithAuto returns fixtureModels with Auto listed first for each model that has an
+// effort axis, as a provider lists it.
+func fixtureModelsWithAuto() []*agent.ModelInfo {
+	models := fixtureModels()
+	for _, model := range models {
+		if len(model.SupportedEfforts) > 0 {
+			model.SupportedEfforts = append([]*agent.EffortInfo{{Id: agent.EffortAuto, Name: "Auto"}}, model.SupportedEfforts...)
+		}
+	}
+	return models
+}
+
+// runningSwitchFixture starts a service with a running switchingAgent on fixtureModelA, for the
+// provider under test. The agent row holds the same options. It returns the service, the response
+// writer, a function that sends one model-only UpdateAgentSettings, and the starter that records
+// each relaunch.
+func runningSwitchFixture(t *testing.T, provider leapmuxv1.AgentProvider, setup runningSwitchSetup) (*Service, *testResponseWriter, func(model string), *switchingStarter) {
 	t.Helper()
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
-	starter := &switchingStarter{models: fixtureModels(), relaunchOnModel: relaunchOnModel}
-	options := map[string]string{agent.OptionIDModel: fixtureModelA, agent.OptionIDEffort: "low"}
+	models := setup.models
+	if models == nil {
+		models = fixtureModels()
+	}
+	effort := setup.effort
+	if effort == "" {
+		effort = "low"
+	}
+	starter := &switchingStarter{models: models, relaunchOnModel: setup.relaunchOnModel}
+	options := map[string]string{agent.OptionIDModel: fixtureModelA, agent.OptionIDEffort: effort}
 	if mode := testRegistry.PermissionModeOrDefault(provider, ""); mode != "" {
 		options[agent.OptionIDPermissionMode] = mode
 	}
@@ -244,7 +270,7 @@ func TestUpdateAgentSettings_RunningModelSwitchKeepsTheEffortWithoutARestart(t *
 		t.Run(provider.String(), func(t *testing.T) {
 			t.Parallel()
 
-			svc, w, switchTo, starter := runningSwitchFixture(t, provider, false)
+			svc, w, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{})
 
 			switchTo(fixtureModelB)
 
@@ -281,7 +307,7 @@ func TestUpdateAgentSettings_RunningModelSwitchRelaunchCarriesTheKeptEffort(t *t
 		t.Run(provider.String(), func(t *testing.T) {
 			t.Parallel()
 
-			svc, w, switchTo, starter := runningSwitchFixture(t, provider, true)
+			svc, w, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{relaunchOnModel: true})
 
 			switchTo(fixtureModelB)
 
@@ -300,30 +326,75 @@ func TestUpdateAgentSettings_RunningModelSwitchRelaunchCarriesTheKeptEffort(t *t
 	}
 }
 
-// TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWithAuto pins the
-// restart path for every provider that manages its effort. The new model offers no effort axis,
-// so the worker resets the effort to auto, and the provider needs a relaunch to drop a held
-// effort. The relaunch carries the new model and effort auto, never the old tier. The relaunched
-// provider reports no effort, so the row, the response, and the provider agree that the axis is gone.
-func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWithAuto(t *testing.T) {
+// TestUpdateAgentSettings_RunningModelSwitchKeepsAuto pins that a chosen Auto stays over a model
+// switch for every provider that manages its effort, live and through a relaunch. The client sends
+// the model alone. The new model lists Auto, so the Worker keeps it: the provider receives Auto with
+// the model, or the relaunch carries Auto, and the row still holds Auto.
+func TestUpdateAgentSettings_RunningModelSwitchKeepsAuto(t *testing.T) {
+	t.Parallel()
+
+	for _, provider := range effortManagingProviders(t) {
+		for _, relaunch := range []bool{false, true} {
+			name := provider.String() + "/live"
+			if relaunch {
+				name = provider.String() + "/relaunch"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				svc, w, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{
+					effort:          agent.EffortAuto,
+					models:          fixtureModelsWithAuto(),
+					relaunchOnModel: relaunch,
+				})
+
+				switchTo(fixtureModelB)
+
+				if relaunch {
+					launches := starter.launched()
+					require.Len(t, launches, 1, "the provider asked for one relaunch")
+					assert.Equal(t, agent.EffortAuto, launches[0].Effort(), "the relaunch carries Auto")
+				} else {
+					assert.Empty(t, starter.launched(), "the switch needs no relaunch")
+					updates := starter.process().updates
+					require.Len(t, updates, 1, "one live update")
+					assert.Equal(t, agent.EffortAuto, updates[0][agent.OptionIDEffort], "the update carries Auto")
+				}
+
+				stored := storedOptions(t, svc, provider)
+				assert.Equal(t, fixtureModelB, stored[agent.OptionIDModel])
+				assert.Equal(t, agent.EffortAuto, stored[agent.OptionIDEffort], "the row keeps Auto")
+				assert.Equal(t, agent.EffortAuto, starter.process().effort, "the provider holds Auto")
+				assert.NotContains(t, lastSettlements(t, w), agent.OptionIDEffort, "the effort did not change")
+			})
+		}
+	}
+}
+
+// TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortDropsTheEffort pins the live
+// path for every provider that manages its effort, when the new model offers no effort axis. The
+// worker clears the held tier instead of storing an Auto that nobody chose, so the request carries
+// no effort, and the provider drops its held tier without a relaunch. The provider reports no
+// effort, so the row, the response, and the provider agree that the axis is gone.
+func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortDropsTheEffort(t *testing.T) {
 	t.Parallel()
 
 	for _, provider := range effortManagingProviders(t) {
 		t.Run(provider.String(), func(t *testing.T) {
 			t.Parallel()
 
-			svc, w, switchTo, starter := runningSwitchFixture(t, provider, false)
+			svc, w, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{})
 
 			switchTo(fixtureModelPlain)
 
-			launches := starter.launched()
-			require.Len(t, launches, 1, "the provider asked for one relaunch")
-			assert.Equal(t, fixtureModelPlain, launches[0].Model())
-			assert.Equal(t, agent.EffortAuto, launches[0].Effort(), "the relaunch must not carry the old tier")
+			assert.Empty(t, starter.launched(), "the switch needs no relaunch")
+			updates := starter.process().updates
+			require.NotEmpty(t, updates)
+			assert.NotContains(t, updates[len(updates)-1], agent.OptionIDEffort, "the request states no effort")
 
 			stored := storedOptions(t, svc, provider)
 			assert.Equal(t, fixtureModelPlain, stored[agent.OptionIDModel])
-			assert.Equal(t, agent.EffortAuto, stored[agent.OptionIDEffort], "the row holds no concrete tier")
+			assert.Empty(t, stored[agent.OptionIDEffort], "the row holds no tier")
 			assert.Empty(t, starter.process().effort)
 
 			effort := lastSettlements(t, w)[agent.OptionIDEffort]
@@ -334,10 +405,39 @@ func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortRelaunchesWi
 	}
 }
 
+// TestUpdateAgentSettings_RunningModelSwitchKeepsAClearedEffortUnderAnOperatorDefault pins that the
+// operator's default effort (LEAPMUX_*_DEFAULT_EFFORT) applies to a new agent only. A model switch
+// clears the held tier that the new model lacks, and the operator default must not fill it back: the
+// provider would receive a tier that the new model does not offer, and the row would hold a tier that
+// nobody chose for that model. It cannot run in parallel, because it sets the environment.
+func TestUpdateAgentSettings_RunningModelSwitchKeepsAClearedEffortUnderAnOperatorDefault(t *testing.T) {
+	for _, provider := range effortManagingProviders(t) {
+		registration, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		if registration.EnvEffortKey == "" {
+			continue
+		}
+		t.Run(provider.String(), func(t *testing.T) {
+			t.Setenv(registration.EnvEffortKey, "low")
+
+			svc, _, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{})
+
+			switchTo(fixtureModelPlain)
+
+			updates := starter.process().updates
+			require.NotEmpty(t, updates)
+			assert.NotContains(t, updates[len(updates)-1], agent.OptionIDEffort, "the provider receives no effort")
+			assert.Empty(t, storedOptions(t, svc, provider)[agent.OptionIDEffort], "the loaded row holds no effort")
+			assert.Empty(t, starter.process().effort)
+		})
+	}
+}
+
 // TestUpdateAgentSettings_RunningModelSwitchesInARow pins two switches in a row. The first switch
 // drops the effort, because the model offers none. The second switch returns to a model that offers
-// tiers, and the client again sends the model alone. The row holds no tier any more, so the
-// provider reports the default tier of the model. The first tier does not come back.
+// tiers, and the client again sends the model alone. Nobody chose a tier any more, so the row and
+// the provider hold none, and the provider reports the default tier of the model as the observed
+// value only. The first tier does not come back, and no tier that nobody chose is stored (D7).
 func TestUpdateAgentSettings_RunningModelSwitchesInARow(t *testing.T) {
 	t.Parallel()
 
@@ -345,7 +445,7 @@ func TestUpdateAgentSettings_RunningModelSwitchesInARow(t *testing.T) {
 		t.Run(provider.String(), func(t *testing.T) {
 			t.Parallel()
 
-			svc, _, switchTo, starter := runningSwitchFixture(t, provider, false)
+			svc, _, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{})
 
 			switchTo(fixtureModelB)
 			assert.Equal(t, "low", storedOptions(t, svc, provider)[agent.OptionIDEffort])
@@ -354,9 +454,47 @@ func TestUpdateAgentSettings_RunningModelSwitchesInARow(t *testing.T) {
 
 			stored := storedOptions(t, svc, provider)
 			assert.Equal(t, fixtureModelA, stored[agent.OptionIDModel])
-			assert.Equal(t, "high", stored[agent.OptionIDEffort], "the default tier of the model, as the provider reports it")
-			assert.Equal(t, stored[agent.OptionIDEffort], starter.process().effort, "the row and the provider agree")
+			assert.Empty(t, stored[agent.OptionIDEffort], "nobody chose a tier for the model")
+			assert.Empty(t, starter.process().effort, "the row and the provider agree")
 			assert.Equal(t, fixtureModelA, starter.process().model)
+			effort := optionids.GroupByID(starter.process().OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, effort)
+			assert.Equal(t, "high", effort.GetObservedValue(), "the default tier of the model runs, as an observed value")
+		})
+	}
+}
+
+// TestUpdateAgentSettings_RunningModelSwitchBroadcastsTheObservedEffort pins that a live update
+// publishes the live catalog when only an observed value moved. The switch back to a model with
+// tiers stores no effort and changes no stored option beside the model, but the level that runs
+// moves, and the browser shows it only from a broadcast catalog. The row's catalog holds it too, so
+// a stopped agent shows the level that ran last.
+func TestUpdateAgentSettings_RunningModelSwitchBroadcastsTheObservedEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, provider := range effortManagingProviders(t) {
+		t.Run(provider.String(), func(t *testing.T) {
+			t.Parallel()
+
+			svc, w, switchTo, _ := runningSwitchFixture(t, provider, runningSwitchSetup{})
+
+			switchTo(fixtureModelPlain)
+			switchTo(fixtureModelA)
+
+			observed := func(groups []*leapmuxv1.AvailableOptionGroup) string {
+				return optionids.GroupByID(groups, agent.OptionIDEffort).GetObservedValue()
+			}
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				changes := agentStatusChanges(t, w, "agent-1")
+				if !assert.NotEmpty(c, changes) {
+					return
+				}
+				assert.Equal(c, "high", observed(changes[len(changes)-1].GetOptionGroups()), "the broadcast catalog carries the level that runs")
+			}, 30*time.Second, 10*time.Millisecond)
+			row, err := svc.Queries.GetAgentByID(context.Background(), "agent-1")
+			require.NoError(t, err)
+			assert.Equal(t, "high", observed(parseOptionGroups(row.OptionGroups)), "the row's catalog holds the level that runs")
+			assert.Empty(t, parseOptions(row.Options)[agent.OptionIDEffort], "the row stores no effort that nobody chose")
 		})
 	}
 }

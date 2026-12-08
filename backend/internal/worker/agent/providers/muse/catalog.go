@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 func decodeCatalog(raw []byte) ([]*agent.ModelInfo, error) {
@@ -68,11 +69,28 @@ func decodeCatalog(raw []byte) ([]*agent.ModelInfo, error) {
 		if model.DefaultEffort != "" && !seen[model.DefaultEffort] {
 			return nil, fmt.Errorf("the Muse default effort is outside its catalog")
 		}
+		if model.DefaultEffort != "" {
+			// Auto sends this default (applyEffort). A row without one has no level that Auto could send.
+			model.SupportedEfforts = append([]*agent.EffortInfo{museAutoEffort()}, model.SupportedEfforts...)
+		}
 		models = append(models, model)
 	}
 	return models, nil
 }
 
+// museAutoEffort is LeapMux's Auto: run the model's own default effort. Muse has no request that
+// asks for that default, so Auto sends the catalog default of the model (defaultReasoningEffort) as
+// the standing default of the session, which overrides the level of the Muse configuration.
+func museAutoEffort() *agent.EffortInfo {
+	return &agent.EffortInfo{
+		Id:          agent.EffortAuto,
+		Name:        providerkit.EffortLabel(agent.EffortAuto),
+		Description: "Use the model's default effort, not the level in your Muse configuration",
+	}
+}
+
+// validEffort reports whether Muse admits value as a tier. Auto is no tier: applyEffort turns it into
+// the catalog default of the model first.
 func validEffort(value string) bool {
 	switch value {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":

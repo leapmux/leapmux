@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -3720,6 +3721,40 @@ func TestHandleCodexOutput_ThreadSettingsUpdatedRefreshesTheSettings(t *testing.
 	assert.Equal(t, "plan", refresh.Options[contracts.CodexOptionCollaborationMode])
 	// The frame is a settings fact, never a transcript row.
 	assert.Equal(t, 0, sink.MessageCount())
+}
+
+// While nobody chose an effort, an echoed level is the level that runs: the configured
+// level, or Codex's clamp of it for the model. It is observed and never becomes the
+// selection, so the refresh carries no effort. An echo of a chosen level confirms it,
+// and an echo that differs from a chosen level is Codex's clamp of the choice, which
+// the selection follows.
+func TestHandleCodexOutput_ThreadSettingsUpdatedObservesTheLevelOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name          string
+		selection     string
+		wantSelection string
+		wantObserved  string
+	}{
+		{name: "an unset effort observes the echo", wantObserved: "high"},
+		{name: "a chosen level that the echo confirms", selection: "high", wantSelection: "high"},
+		{name: "a chosen level that Codex clamped", selection: "max", wantSelection: "high"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+			a.model, a.effort = "gpt-5.4", test.selection
+			a.availableModels = codexDefaultModels
+
+			handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"thread/settings/updated","params":{"threadId":"main-thread","threadSettings":{"model":"gpt-5.4","effort":"high"}}}`)))
+
+			assert.Equal(t, test.wantSelection, a.effort)
+			assert.Equal(t, test.wantSelection, sink.LastSettingsRefresh().Effort)
+			assert.Equal(t, test.wantObserved, optionids.GroupByID(a.OptionGroups(), agentapi.OptionIDEffort).GetObservedValue())
+		})
+	}
 }
 
 // An axis the frame omits keeps the value the reader chose. Writing "" for it

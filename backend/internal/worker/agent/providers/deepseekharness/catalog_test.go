@@ -65,11 +65,40 @@ func TestModelSelectionUsesNativeDefaultsAndExactEffort(t *testing.T) {
 	}
 }
 
-// The Worker service resets the effort of a model switch to agent.EffortAuto for a provider that
-// manages a model-dependent effort catalog, unless the catalog shows that the new model offers the
-// stored effort. Auto is valid for every model. The provider must read Auto as "the effort that the
-// selected model declares as its default".
+// Two reasoning models with different defaults, and a model without reasoning. A request can
+// carry agent.EffortAuto, for example `leapmux agent set --effort auto`, although the menu does
+// not offer it. The provider reads Auto as "the effort that the selected model declares as its
+// default", which is the level that dsh runs for a selection without an effort.
 const twoReasoningModelsFixture = `{"default":{"provider":"deepseek-official","model":"deepseek-flash"},"groups":[{"id":"deepseek-official","name":"DeepSeek","models":[{"id":"deepseek-flash","name":"Flash","reasoning":{"defaultEffort":"high","efforts":[{"id":"off"},{"id":"high"},{"id":"max"}]}},{"id":"deepseek-pro","name":"Pro","reasoning":{"defaultEffort":"off","efforts":[{"id":"off"},{"id":"low"}]}},{"id":"plain","name":"Plain"}]}]}`
+
+// profileDefaultFixture is twoReasoningModelsFixture with a native default selection that states
+// its own effort: the profile's `agent-default-model` selects Flash at max, while the route of
+// Flash defaults to high.
+const profileDefaultFixture = `{"default":{"provider":"deepseek-official","model":"deepseek-flash","reasoningEffort":"max"},"groups":[{"id":"deepseek-official","name":"DeepSeek","models":[{"id":"deepseek-flash","name":"Flash","reasoning":{"defaultEffort":"high","efforts":[{"id":"off"},{"id":"high"},{"id":"max"}]}},{"id":"deepseek-pro","name":"Pro","reasoning":{"defaultEffort":"off","efforts":[{"id":"off"},{"id":"low"}]}},{"id":"plain","name":"Plain"}]}]}`
+
+// A new agent states no effort, so the profile's own configuration decides: Start begins from the
+// native default selection, which carries the level of the profile's `agent-default-model`. A
+// stated model that is the same model keeps that level. Another model has no configured level,
+// so it runs the default of its route, as dsh does for a selection without an effort.
+func TestModelSelectionOfANewAgentKeepsTheEffortOfTheNativeDefault(t *testing.T) {
+	c, err := convertModelCatalog(decodeNativeCatalog(t, profileDefaultFixture))
+	require.NoError(t, err)
+	require.Equal(t, "max", c.defaultSelection.Effort)
+	for _, tc := range []struct {
+		name, model, want string
+	}{
+		{"no stored model", "", "max"},
+		{"the model of the native default", "deepseek-official/deepseek-flash", "max"},
+		{"another model", "deepseek-official/deepseek-pro", "off"},
+		{"a model without reasoning", "deepseek-official/plain", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			selection, err := c.resolve(c.defaultSelection, tc.model, "")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, selection.Effort)
+		})
+	}
+}
 
 func TestModelSelectionReadsEffortAutoAsTheDefaultOfTheSelectedModel(t *testing.T) {
 	c, err := convertModelCatalog(decodeNativeCatalog(t, twoReasoningModelsFixture))

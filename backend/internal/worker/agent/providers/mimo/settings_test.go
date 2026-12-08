@@ -63,8 +63,11 @@ func TestResolveSettings(t *testing.T) {
 		{name: "an effort the model offers",
 			options: optionmap.Map{agent.OptionIDEffort: "low"},
 			want:    mimoSettings{model: "mock/alpha", effort: "low", mode: "build", permissionPolicy: "ask"}},
-		{name: "an effort the model lacks falls back to Auto",
+		{name: "an effort the model lacks settles to no effort",
 			options: optionmap.Map{agent.OptionIDEffort: "extreme"},
+			want:    mimoSettings{model: "mock/alpha", effort: "", mode: "build", permissionPolicy: "ask"}},
+		{name: "Auto",
+			options: optionmap.Map{agent.OptionIDEffort: agent.EffortAuto},
 			want:    mimoSettings{model: "mock/alpha", effort: agent.EffortAuto, mode: "build", permissionPolicy: "ask"}},
 		{name: "a mode the server offers",
 			options: optionmap.Map{agent.OptionIDPermissionMode: "max"},
@@ -82,6 +85,19 @@ func TestResolveSettings(t *testing.T) {
 			assert.Equal(t, tc.want, resolveSettings(catalog, current, tc.options))
 		})
 	}
+}
+
+// An effort that nobody chose stays absent on a model with variants, so the
+// prompt states none and MiMo's configuration decides. Nothing turns it into
+// Auto.
+func TestResolveSettingsKeepsAnAbsentEffortAbsent(t *testing.T) {
+	t.Parallel()
+	catalog := testCatalog(t)
+	current := mimoSettings{model: "mock/beta", effort: "", mode: "build", permissionPolicy: "ask"}
+
+	assert.Empty(t, resolveSettings(catalog, current, optionmap.Map{agent.OptionIDModel: "mock/alpha"}).effort)
+	current.model = "mock/alpha"
+	assert.Empty(t, resolveSettings(catalog, current, optionmap.Map{}).effort)
 }
 
 // The model, the effort and the mode are LeapMux's own state: MiMo takes them
@@ -201,6 +217,36 @@ func TestApplyStartupSettings(t *testing.T) {
 		assert.JSONEq(t, `{"enabled":false}`, string(approveDelete[0].Body))
 	})
 
+	t.Run("no effort on a model with variants stays absent", func(t *testing.T) {
+		t.Parallel()
+		a, _ := newTestAgent(t, nil)
+		a.applyStartupSettings(a.Context(), agent.Options{Options: optionmap.Map{agent.OptionIDModel: "mock/alpha"}})
+		assert.Equal(t, mimoSettings{model: "mock/alpha", effort: "", mode: "build", permissionPolicy: "ask"}, a.settingsLocked(),
+			"a new agent states no effort, so MiMo's configuration decides")
+	})
+
+	t.Run("no effort observes the configured agent variant and stores none", func(t *testing.T) {
+		t.Parallel()
+		a, _ := newTestAgent(t, nil)
+		a.catalog = variantsCatalog(mimoAgentInfo{Name: contracts.MiMoModeBuild, Mode: agentModePrimary, Model: &mimoModelRef{ProviderID: "mock", ModelID: "alpha"}, Variant: "low"})
+		a.applyStartupSettings(a.Context(), agent.Options{Options: optionmap.Map{agent.OptionIDModel: "mock/alpha"}})
+		assert.Empty(t, a.effort)
+		assertMiMoEffort(t, a, "", "low")
+		_, surfaced := a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort]
+		assert.False(t, surfaced, "the startup snapshot reports no effort")
+	})
+
+	t.Run("a stored Auto", func(t *testing.T) {
+		t.Parallel()
+		a, server := newTestAgent(t, nil)
+		a.applyStartupSettings(a.Context(), agent.Options{Options: optionmap.Map{agent.OptionIDModel: "mock/alpha", agent.OptionIDEffort: agent.EffortAuto}})
+		assert.Equal(t, agent.EffortAuto, a.effort)
+		assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+		require.NoError(t, agenttest.SendInput(a, "after the restart", nil))
+		body := decodeBody(t, server.requestsTo("POST /session/ses_test/prompt_async")[0])
+		assert.Equal(t, mimoDefaultVariant, body["variant"], "the first prompt states Auto")
+	})
+
 	t.Run("Ask that the server refuses stays on Ask", func(t *testing.T) {
 		t.Parallel()
 		a, server := newTestAgent(t, nil)
@@ -252,6 +298,64 @@ func (s *modeRecordingSink) reportedModes() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.modes...)
+}
+
+// refreshRecordingSink is a recording sink that keeps each settings refresh as
+// the provider sent it. agenttest.Sink reads an absent effort and an empty one
+// alike, but the merge keeps an absent key and deletes an empty one.
+type refreshRecordingSink struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (s *refreshRecordingSink) PersistSettingsRefresh(refresh optionmap.Map) {
+	s.mu.Lock()
+	s.refreshes = append(s.refreshes, refresh.Clone())
+	s.mu.Unlock()
+	s.Sink.PersistSettingsRefresh(refresh)
+}
+
+func (s *refreshRecordingSink) lastRefresh(t *testing.T) optionmap.Map {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	require.NotEmpty(t, s.refreshes, "the agent sent a settings refresh")
+	return s.refreshes[len(s.refreshes)-1]
+}
+
+// A settings change refreshes only what it states. With no chosen effort, the
+// refresh omits the effort, because an empty value would delete an effort that
+// the Worker stored meanwhile. The Worker's settlement already deletes an effort
+// that the change no longer reports, as after D1. A chosen effort is refreshed.
+func TestUpdateSettingsRefreshesNoEmptyEffort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		held    string
+		model   string
+		options optionmap.Map
+		effort  string
+	}{
+		{name: "no chosen effort", model: "mock/alpha", options: optionmap.Map{agent.OptionIDPermissionMode: contracts.MiMoModePlan}},
+		{name: "a level that the new model lacks", held: "max", model: "mock/gamma", options: optionmap.Map{agent.OptionIDModel: "mock/alpha"}},
+		{name: "a chosen level", model: "mock/alpha", options: optionmap.Map{agent.OptionIDEffort: "low"}, effort: "low"},
+		{name: "a chosen Auto", model: "mock/alpha", options: optionmap.Map{agent.OptionIDEffort: agent.EffortAuto}, effort: agent.EffortAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &refreshRecordingSink{Sink: &agenttest.Sink{}}
+			a, _ := newTestAgent(t, agent.NewProviderServices(sink))
+			a.catalog = variantsCatalog()
+			a.model, a.effort = tc.model, tc.held
+
+			a.UpdateSettings(tc.options)
+
+			effort, refreshed := sink.lastRefresh(t)[agent.OptionIDEffort]
+			assert.Equal(t, tc.effort != "", refreshed, "the refresh states only a chosen effort")
+			assert.Equal(t, tc.effort, effort)
+		})
+	}
 }
 
 func TestAdoptMode(t *testing.T) {
@@ -317,4 +421,179 @@ func TestPlanExitThatSwitchedAdoptsBuild(t *testing.T) {
 		Output: "User approved switching to build agent.", Metadata: map[string]any{"switched": true}}))
 	assert.Equal(t, contracts.MiMoModeBuild, a.mode)
 	assert.Equal(t, contracts.MiMoModeBuild, sink.PermissionMode())
+}
+
+// variantsCatalog is a catalog of two models with variants: `mock/alpha` offers
+// high and low, and `mock/gamma` offers high and max. agents is GET /agent.
+func variantsCatalog(agents ...mimoAgentInfo) mimoCatalog {
+	return buildMiMoCatalog(mimoConfigProviders{Providers: []mimoProviderInfo{{
+		ID: "mock", Name: "Mock", Models: map[string]mimoModelInfo{
+			"alpha": {ID: "alpha", Name: "Alpha", Variants: map[string]json.RawMessage{"high": {}, "low": {}}},
+			"gamma": {ID: "gamma", Name: "Gamma", Variants: map[string]json.RawMessage{"high": {}, "max": {}}},
+		},
+	}}}, mimoConfig{Model: "mock/alpha"}, agents)
+}
+
+// promptVariant sends one prompt and returns the variant that it states, or
+// nil when it states none.
+func promptVariant(t *testing.T, a *Agent, server *fakeServer) any {
+	t.Helper()
+	before := len(server.requestsTo("POST /session/ses_test/prompt_async"))
+	require.NoError(t, agenttest.SendInput(a, "next", nil))
+	requests := server.requestsTo("POST /session/ses_test/prompt_async")
+	require.Len(t, requests, before+1)
+	return decodeBody(t, requests[before])["variant"]
+}
+
+// Auto applies at the next prompt, with no request and no restart. The prompt
+// states the default variant, so MiMo runs the model's own options and not the
+// agent variant of its configuration, and the readback keeps Auto.
+func TestUpdateSettingsAppliesAutoAtTheNextPrompt(t *testing.T) {
+	t.Parallel()
+	a, sink, server := newSinkTestAgent(t)
+	a.effort = "high"
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
+
+	assert.True(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+	assert.Empty(t, server.allRequests(), "the next prompt states the effort")
+	assert.Equal(t, mimoDefaultVariant, promptVariant(t, a, server))
+}
+
+// A model switch keeps a held Auto, whether or not the request repeats it.
+func TestUpdateSettingsKeepsAutoAcrossAModelSwitch(t *testing.T) {
+	t.Parallel()
+	for name, options := range map[string]optionmap.Map{
+		"the model alone":    {agent.OptionIDModel: "mock/gamma"},
+		"the model and Auto": {agent.OptionIDModel: "mock/gamma", agent.OptionIDEffort: agent.EffortAuto},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, _, server := newSinkTestAgent(t)
+			a.catalog = variantsCatalog()
+			a.effort = agent.EffortAuto
+
+			result := a.UpdateSettings(options)
+
+			assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+			assert.Equal(t, mimoDefaultVariant, promptVariant(t, a, server))
+			body := decodeBody(t, server.requestsTo("POST /session/ses_test/prompt_async")[0])
+			assert.Equal(t, map[string]any{"providerID": "mock", "modelID": "gamma"}, body["model"])
+		})
+	}
+}
+
+// A level after Auto is stated at the next prompt and reported.
+func TestUpdateSettingsALevelAfterAuto(t *testing.T) {
+	t.Parallel()
+	a, sink, server := newSinkTestAgent(t)
+	a.effort = agent.EffortAuto
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "low"})
+
+	assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, "low", sink.LastSettingsRefresh().Effort)
+	assert.Equal(t, "low", promptVariant(t, a, server))
+}
+
+// D1: the Worker clears a held level that the new model lacks, so the switch
+// carries no effort. The agent stops stating the level, and MiMo's
+// configuration decides. The readback states no effort, never Auto.
+func TestUpdateSettingsAModelSwitchDropsAnUnofferedLevel(t *testing.T) {
+	t.Parallel()
+	a, sink, server := newSinkTestAgent(t)
+	a.catalog = variantsCatalog(mimoAgentInfo{Name: contracts.MiMoModeBuild, Mode: agentModePrimary, Model: &mimoModelRef{ProviderID: "mock", ModelID: "alpha"}, Variant: "low"})
+	a.model, a.effort = "mock/gamma", "max"
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "mock/alpha"})
+
+	assert.Equal(t, "mock/alpha", result.ConfirmedOptions()[agent.OptionIDModel])
+	_, surfaced := result.SurfacedOptions[agent.OptionIDEffort]
+	assert.False(t, surfaced, "the readback states no effort")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort)
+	assert.Empty(t, a.effort)
+	assertMiMoEffort(t, a, "", "low")
+	assert.Nil(t, promptVariant(t, a, server), "MiMo applies the configured agent variant itself")
+}
+
+// An effort that nobody chose has no current value. The group observes the
+// agent variant of MiMo's configuration when MiMo applies it: the agent of the
+// mode is configured with the current model, and the model offers the variant.
+// Otherwise it observes nothing, and the browser shows that the configuration
+// decides. The prompt states no variant either way, so MiMo applies its
+// configuration itself. A chosen level or Auto is the current value, and
+// nothing is observed beside it.
+func TestOptionGroupsObserveTheConfiguredAgentVariant(t *testing.T) {
+	t.Parallel()
+	alpha := &mimoModelRef{ProviderID: "mock", ModelID: "alpha"}
+	for _, tc := range []struct {
+		name     string
+		agent    mimoAgentInfo
+		model    string
+		effort   string
+		observed string
+	}{
+		{name: "the configured model", agent: mimoAgentInfo{Model: alpha, Variant: "low"}, model: "mock/alpha", observed: "low"},
+		{name: "another model", agent: mimoAgentInfo{Model: alpha, Variant: "low"}, model: "mock/gamma"},
+		{name: "a variant the model lacks", agent: mimoAgentInfo{Model: alpha, Variant: "max"}, model: "mock/alpha"},
+		{name: "the default variant", agent: mimoAgentInfo{Model: alpha, Variant: mimoDefaultVariant}, model: "mock/alpha"},
+		{name: "a model group", agent: mimoAgentInfo{Model: alpha, ModelRef: "standard", Variant: "low"}, model: "mock/alpha"},
+		{name: "no configured model", agent: mimoAgentInfo{Variant: "low"}, model: "mock/alpha"},
+		{name: "no variant", agent: mimoAgentInfo{Model: alpha}, model: "mock/alpha"},
+		{name: "a chosen level", agent: mimoAgentInfo{Model: alpha, Variant: "low"}, model: "mock/alpha", effort: "high"},
+		{name: "a chosen Auto", agent: mimoAgentInfo{Model: alpha, Variant: "low"}, model: "mock/alpha", effort: agent.EffortAuto},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, server := newTestAgent(t, nil)
+			configured := tc.agent
+			configured.Name, configured.Mode = contracts.MiMoModeBuild, agentModePrimary
+			a.catalog = variantsCatalog(configured, mimoAgentInfo{Name: contracts.MiMoModePlan, Mode: agentModePrimary})
+			a.model, a.effort = tc.model, tc.effort
+
+			assertMiMoEffort(t, a, tc.effort, tc.observed)
+			_, surfaced := a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort]
+			assert.Equal(t, tc.effort != "", surfaced, "the snapshot reports only a chosen effort")
+			if tc.effort == "" {
+				assert.Nil(t, promptVariant(t, a, server), "the prompt leaves the variant to MiMo")
+			}
+
+			a.mode = contracts.MiMoModePlan
+			if tc.effort == "" {
+				assertMiMoEffort(t, a, "", "")
+			}
+		})
+	}
+}
+
+// D7: a model switch with no effort follows the configured agent variant of
+// the new model as an observed value. The snapshot and the refresh of the
+// change report no effort, so the Worker stores none.
+func TestUpdateSettingsObservesTheConfiguredAgentVariant(t *testing.T) {
+	t.Parallel()
+	a, sink, server := newSinkTestAgent(t)
+	a.catalog = variantsCatalog(mimoAgentInfo{Name: contracts.MiMoModeBuild, Mode: agentModePrimary, Model: &mimoModelRef{ProviderID: "mock", ModelID: "alpha"}, Variant: "low"})
+	a.model, a.effort = "mock/gamma", ""
+	assertMiMoEffort(t, a, "", "")
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "mock/alpha"})
+
+	_, surfaced := result.SurfacedOptions[agent.OptionIDEffort]
+	assert.False(t, surfaced, "the result reports no effort")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh stores no effort")
+	assert.Empty(t, a.effort, "the agent still states no effort")
+	assertMiMoEffort(t, a, "", "low")
+	assert.Nil(t, promptVariant(t, a, server))
+}
+
+// assertMiMoEffort requires the effort group to state current as the effort
+// that someone chose, and observed as the level that runs while nobody chose one.
+func assertMiMoEffort(t *testing.T, a *Agent, current, observed string) {
+	t.Helper()
+	group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group, "the model offers an effort")
+	assert.Equal(t, current, group.GetCurrentValue(), "the current effort")
+	assert.Equal(t, observed, group.GetObservedValue(), "the observed effort")
 }

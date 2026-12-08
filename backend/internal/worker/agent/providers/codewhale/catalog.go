@@ -25,12 +25,16 @@ const (
 // value onto what the model's route supports, so every one is safe to send.
 var codewhaleEffortVocabulary = []string{"off", "low", "medium", "high", "xhigh", "ultra", "max"}
 
-// codewhaleAutoEffort is LeapMux's sentinel for "send no effort", which leaves
-// the runtime on its own default for the model.
+// codewhaleAutoEffort is Codewhale's own `auto` tier, which a turn states as
+// `reasoning_effort: "auto"`. The runtime accepts it for every model, and runs
+// its declared automatic tier, normalized to the route. The turn value outranks
+// the `reasoning_effort` of the configuration. An effort that nobody chose is
+// not Auto: the turn states none, and the thread default, then the
+// configuration, decides.
 var codewhaleAutoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use Codewhale's default reasoning effort for the model",
+	Description: "Use Codewhale's automatic effort tier, not the level in your Codewhale configuration",
 }
 
 // codewhaleModelInfo converts one catalog entry.
@@ -38,6 +42,9 @@ var codewhaleAutoEffort = &agent.EffortInfo{
 // A model whose effort capability is `unsupported` gets no effort axis. A model
 // that lists its levels gets those. Any other model -- the runtime reports
 // `unknown` for most routes -- gets the documented vocabulary.
+//
+// The entry marks no level as the default: without a choice, the configuration
+// decides, and the runtime reports no level.
 func codewhaleModelInfo(model providerModel, defaultModel string) *agent.ModelInfo {
 	info := &agent.ModelInfo{
 		Id:          model.ID,
@@ -63,7 +70,6 @@ func codewhaleModelInfo(model providerModel, defaultModel string) *agent.ModelIn
 	}
 	providerkit.SortEffortsDescending(efforts)
 	info.SupportedEfforts = append([]*agent.EffortInfo{codewhaleAutoEffort}, efforts...)
-	info.DefaultEffort = agent.EffortAuto
 	return info
 }
 

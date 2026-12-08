@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { MOCK_MODELS, QODER_ALTERNATE_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsOptionChosen, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForSettingsIdle } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
 
 /** The Extended Thinking group of the Qoder provider, and its values. */
@@ -14,9 +14,9 @@ const THINKING_STATE = { [THINKING_VALUE.auto]: 'auto', [THINKING_VALUE.off]: 'o
 /**
  * Require Qoder 1.1.86's native request fields for the declared thinking-capable model.
  * Off disables thinking explicitly. On selects adaptive thinking. Auto keeps the model's adaptive default.
- * The native OpenAI-compatible adapter represents adaptive thinking through its default Medium effort.
+ * The agent holds no effort, and the Qoder settings prefer none for this model, so it runs its default Medium effort.
  */
-function expectNativeThinkingAtAutomaticEffort(request: MockModelRequestRecord, thinking: 'auto' | 'off' | 'on'): void {
+function expectNativeThinkingAtModelDefaultEffort(request: MockModelRequestRecord, thinking: 'auto' | 'off' | 'on'): void {
   if (thinking === 'off') {
     expect(request.body).toMatchObject({ enable_thinking: false, reasoning_effort: 'none' })
     return
@@ -27,9 +27,9 @@ function expectNativeThinkingAtAutomaticEffort(request: MockModelRequestRecord, 
 
 qoderTest.describe('Qoder CLI extended thinking', () => {
   qoderTest('turns native thinking off and on before and after reload', async ({ native }) => {
-    // The native session takes a launch flag after its first turn, as the effort spec states.
+    // The native session takes a launch flag after its first turn.
     await sendNativeAnswer(native, 'Reply once before the thinking setting changes.', 'The first turn answered.')
-    await expectSettingsOptionChosen(native.page, 'effort-auto')
+    await expectUnsetEffortChip(native.page)
     await exerciseNativeOptionSequence(native, {
       groupId: THINKING,
       steps: [
@@ -40,7 +40,7 @@ qoderTest.describe('Qoder CLI extended thinking', () => {
         { value: THINKING_VALUE.auto, via: 'choose' },
       ],
       nativeProof: (request, step) => {
-        expectNativeThinkingAtAutomaticEffort(request, THINKING_STATE[step.value as keyof typeof THINKING_STATE])
+        expectNativeThinkingAtModelDefaultEffort(request, THINKING_STATE[step.value as keyof typeof THINKING_STATE])
       },
     })
   })
@@ -49,7 +49,7 @@ qoderTest.describe('Qoder CLI extended thinking', () => {
   qoderTest('keeps thinking Off when the effort changes, and sends the effort again when thinking returns', async ({ native }) => {
     const { page } = native
     const effortChip = page.locator('[data-testid="composer-effort-trigger"]:visible')
-    // The native session takes a launch flag after its first turn, as the effort spec states.
+    // The native session takes a launch flag after its first turn.
     await sendNativeAnswer(native, 'Reply once before the reasoning settings change.', 'The first turn answered.')
     await chooseSettingsOption(page, `${THINKING}-${THINKING_VALUE.off}`)
     await waitForSettingsIdle(page)
@@ -71,7 +71,7 @@ qoderTest.describe('Qoder CLI extended thinking', () => {
 
   qoderTest('keeps thinking Off after a model switch and a reload', async ({ native }) => {
     await exerciseModelSwitchKeepsOption(native, {
-      // The native session takes a launch flag after its first turn, as the effort spec states.
+      // The native session takes a launch flag after its first turn.
       prepare: async () => {
         await sendNativeAnswer(native, 'Reply once before thinking changes.', 'The first turn answered.')
       },

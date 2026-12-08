@@ -1,6 +1,5 @@
 import type { AvailableOption, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { equals } from '@bufbuild/protobuf'
-import { EFFORT_AUTO } from '~/generated/contracts/worker-vocab'
 import { AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 
 // Pure, render-free helpers over the generic option-group catalog. Kept in a `.ts`
@@ -15,14 +14,31 @@ export const OPTION_ID_EFFORT = 'effort' as const
 export const OPTION_ID_PERMISSION_MODE = 'permissionMode' as const
 
 /*
- * The two worker-vocab sentinels this module reasons about --
- * EFFORT_AUTO ("let the CLI pick its own default reasoning effort"; the backend
- * omits --effort when an agent carries it, so older CLIs that don't recognize
- * newer effort names still work) and ACCOUNT_DEFAULT_MODEL (the only model value
- * a relaunch resolves to a DIFFERENT concrete model) -- are imported where they
- * are used, from ~/generated/contracts/worker-vocab. The Go twins are
- * agent.EffortAuto and agent.DefaultModelSentinel in the same contract.
+ * The worker-vocab sentinel ACCOUNT_DEFAULT_MODEL (the only model value a relaunch
+ * resolves to a DIFFERENT concrete model) is imported where it is used, from
+ * ~/generated/contracts/worker-vocab. Its Go twin is agent.DefaultModelSentinel in
+ * the same contract. EFFORT_AUTO is an ordinary option here: a user chooses it, and
+ * nothing in this module selects it on the user's behalf.
  */
+
+/**
+ * The label of an effort that nobody chose. The agent's own configuration then
+ * decides the level, and no option of the effort group is selected.
+ */
+export const UNSET_EFFORT_LABEL = 'Configured'
+
+/**
+ * The trigger label of an effort that nobody chose. The agent reports the level that
+ * its configuration runs as the group's `observedValue`, which reads "Low (configured)".
+ * Without one, the label is {@link UNSET_EFFORT_LABEL}.
+ */
+export function unsetEffortLabel(group: AvailableOptionGroup | undefined): string {
+  const observed = group?.observedValue ?? ''
+  if (observed === '')
+    return UNSET_EFFORT_LABEL
+  const name = group?.options.find(o => o.id === observed)?.name || observed
+  return `${name} (${UNSET_EFFORT_LABEL.toLowerCase()})`
+}
 
 /** Threshold above which an option group renders as a searchable list instead of radios. */
 export const OPTION_GROUP_SEARCHABLE_THRESHOLD = 7
@@ -188,20 +204,17 @@ export function valueValidForGroup(optionGroups: AvailableOptionGroup[] | undefi
 
 /**
  * The current value if the group still offers it, else the group's default.
- * Guards a select from rendering with no selection during an optimistic model
- * switch, where the effort can briefly be a tier the new model doesn't offer
- * (e.g. "ultracode" left over from Opus after switching to a model that lacks it).
- * The backend keeps a tier that the new model offers, so only a tier that the new
- * model lacks reaches this fallback. The group's default is the new model's default
- * tier, which is also what the backend settles on for that case (it resets effort to
- * auto, and the session resolves auto to that default) -- so this fallback matches
- * the settled value, no flash.
  *
- * When the group reports no concrete default (a transient empty default on the
- * first handshake for a model), the effort group falls back to EFFORT_AUTO -- the
- * always-safe "let the model pick" tier the backend settles on -- rather than
- * rendering unselected, but only when the group actually offers it (some ACP
- * effort axes have no 'auto' level). The MODEL group falls back to its first option:
+ * The EFFORT group never falls back: an effort that is empty, or that the group no
+ * longer offers, resolves to "" (no selection). An empty effort is one that nobody
+ * chose, and the agent's own configuration decides its level, so neither Auto nor the
+ * group's default may look selected -- Auto would then look already chosen, and the
+ * user could not choose it. An effort the group no longer offers is a tier left over
+ * from an optimistic model switch (e.g. "ultracode" from Opus after a switch to a
+ * model that lacks it). The backend clears such a tier, so no selection also matches
+ * the settled value until the agent reports the level that it runs.
+ *
+ * The MODEL group falls back to its first option:
  * a dynamic-model ACP provider (Copilot/OpenCode/Goose) can report a model list before
  * any current/default model resolves, and unlike effort/thought tiers (sorted
  * strongest-first, where guessing options[0] would preselect the most aggressive tier)
@@ -212,11 +225,11 @@ export function valueValidForGroup(optionGroups: AvailableOptionGroup[] | undefi
 export function currentValueOrDefault(optionGroups: AvailableOptionGroup[] | undefined, id: string, value: string): string {
   if (valueValidForGroup(optionGroups, id, value))
     return value
+  if (id === OPTION_ID_EFFORT)
+    return ''
   const def = optionGroupDefaultValue(optionGroups, id)
   if (def)
     return def
-  if (id === OPTION_ID_EFFORT && valueValidForGroup(optionGroups, id, EFFORT_AUTO))
-    return EFFORT_AUTO
   if (id === OPTION_ID_MODEL)
     return optionGroup(optionGroups, id)?.options[0]?.id ?? ''
   return ''

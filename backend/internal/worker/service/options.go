@@ -37,29 +37,20 @@ func marshalOptions(options OptionMap) string { return options.Marshal() }
 func mergeOptions(current, incoming OptionMap) OptionMap { return current.Merge(incoming) }
 
 // resolveProviderDefaults returns a clone of options with missing well-known and provider-
-// specific values filled: the model and effort defaults, plus the provider's seed defaults
-// (e.g. Codex's permission profile, collaboration mode and service tier). options is left untouched.
+// specific values filled: the model default, plus the provider's seed defaults (e.g. Codex's
+// permission profile, collaboration mode and service tier). options is left untouched.
 // It lives here, not on optionmap.Map, because filling defaults needs the worker/agent
 // provider registry, which the leaf option-map package deliberately does not depend on.
+//
+// It never fills the effort: an absent effort is one that nobody chose, and the agent runs the
+// level of its own configuration. The operator's default effort applies to a new agent only
+// (resolveLaunchOptions), so it cannot refill an effort that the Worker cleared on a model
+// switch (clearEffortUnsupportedByModel), and a stored EffortAuto always means that someone
+// chose Auto.
 func resolveProviderDefaults(registry *agent.Registry, options OptionMap, provider leapmuxv1.AgentProvider) OptionMap {
 	out := options.Clone()
 	if out[agent.OptionIDModel] == "" {
 		out[agent.OptionIDModel] = registry.DefaultModel(provider)
-	}
-	// An explicit operator effort override (LEAPMUX_*_DEFAULT_EFFORT) is honored for
-	// any provider that registers one: a catalog-effort provider (Claude/Codex/Pi and
-	// native Copilot -- see Registry.ManagesEffort) pins it as the launch effort, while
-	// an ACP provider (Kilo/OpenCode) has it re-pushed to the server's "effort" config
-	// option by applyStartupOptions.
-	// Only the blanket EffortAuto fallback is gated to catalog-effort providers -- an
-	// unset override must NOT stamp a default that would shadow a server-driven axis
-	// or leave an inert "effort" key on a provider with no effort axis at all.
-	if out[agent.OptionIDEffort] == "" {
-		if env := registry.EffortEnvOverride(provider); env != "" {
-			out[agent.OptionIDEffort] = env
-		} else if registry.ManagesEffort(provider) {
-			out[agent.OptionIDEffort] = agent.EffortAuto
-		}
 	}
 	// Provider-specific seed defaults, declared in the provider's registry entry so this layer
 	// carries no per-provider branch.
@@ -83,13 +74,25 @@ type launchOptions struct {
 	DefaultedIDs map[string]bool
 }
 
-// resolveLaunchOptions fills every launch default and settles the provider's option
-// conflicts. An explicit request value always beats a safe default, and a safe default
-// applies only to a session opened without a resume handle.
+// resolveLaunchOptions fills every default of a new agent and settles the provider's option
+// conflicts. An explicit request value always beats a default, and a safe default applies only
+// to a session opened without a resume handle.
+//
+// The operator's default effort (LEAPMUX_*_DEFAULT_EFFORT) fills an absent effort here, for
+// any provider that registers one, and the agent row stores it like a chosen effort: a
+// provider that manages its effort (Claude Code, Codex, Pi, native Copilot -- see
+// Registry.ManagesEffort) launches with it, an ACP provider (Kilo) has it written to the
+// server's "effort" config option by applyStartupOptions, and OpenCode states it when it opens
+// or resumes the session. Only a new agent takes it (see resolveProviderDefaults).
 func resolveLaunchOptions(registry *agent.Registry, options OptionMap, provider leapmuxv1.AgentProvider, resumed bool) launchOptions {
 	safeDefaults := registry.NewAgentOptionDefaults(provider)
 	defaulted := map[string]bool{}
 	resolved := options.Clone()
+	if resolved[agent.OptionIDEffort] == "" {
+		if env := registry.EffortEnvOverride(provider); env != "" {
+			resolved[agent.OptionIDEffort] = env
+		}
+	}
 	if !resumed {
 		for id, value := range safeDefaults {
 			if options[id] == "" {

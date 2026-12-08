@@ -74,17 +74,23 @@ type sessionState struct {
 		ID       string `json:"id"`
 		Provider string `json:"provider"`
 	} `json:"model"`
-	ThinkingLevel   string `json:"thinkingLevel"`
-	FastModeEnabled *bool  `json:"fastModeEnabled"`
-	SessionID       string `json:"sessionId"`
-	SessionFile     string `json:"sessionFile"`
+	ThinkingLevel string `json:"thinkingLevel"`
+	// ConfiguredThinkingLevel is the level that omp is configured to: "auto" while
+	// it runs its own auto, else the level that it runs.
+	ConfiguredThinkingLevel string `json:"configuredThinkingLevel"`
+	FastModeEnabled         *bool  `json:"fastModeEnabled"`
+	SessionID               string `json:"sessionId"`
+	SessionFile             string `json:"sessionFile"`
 }
 
 // applyState records the native model, thinking level, fast-mode state, and session identity.
 //
-// A reader's thinking level of Auto stays Auto: omp reports the level it
-// resolved, and the reader chose omp's own default rather than that level. omp
-// states no level for a model that does not reason, which runs "off".
+// A chosen effort follows the level that omp is configured to, so a chosen Auto reads
+// as Auto while omp runs its own auto, and a chosen level reads as omp's clamp of it.
+// An effort that nobody chose stays unset: the configured level, omp's own auto
+// included, is observed only (configuredThinking). omp states no level for a model
+// that does not reason, which runs "off". A state that states no configured level
+// cannot tell omp's auto apart from a level, so a held or configured Auto stays.
 func (a *Agent) applyState(raw json.RawMessage) sessionIdentityUpdate {
 	if len(raw) == 0 {
 		return sessionIdentityUpdate{}
@@ -109,11 +115,27 @@ func (a *Agent) applyState(raw json.RawMessage) sessionIdentityUpdate {
 	}
 	if level != "" {
 		a.effectiveThinking = level
-		if a.thinkingLevel != agent.EffortAuto {
-			a.thinkingLevel = level
+		configured := state.ConfiguredThinkingLevel
+		if configured == "" {
+			configured = a.configuredWithoutReportLocked(level)
+		}
+		a.configuredThinking = configured
+		if a.thinkingLevel != "" {
+			a.thinkingLevel = configured
 		}
 	}
 	return a.applySessionIdentityLocked(state.SessionID, state.SessionFile)
+}
+
+// configuredWithoutReportLocked returns the level that omp is configured to, from a
+// report that states only the level that runs (level). Such a report cannot tell omp's
+// own auto apart from a level, so a selected Auto, or omp's auto that its configuration
+// selected for an unset effort, stays auto. The caller holds a.Mu.
+func (a *Agent) configuredWithoutReportLocked(level string) string {
+	if a.thinkingLevel == agent.EffortAuto || (a.thinkingLevel == "" && a.configuredThinking == agent.EffortAuto) {
+		return agent.EffortAuto
+	}
+	return level
 }
 
 // applySessionIdentityLocked records the session id and file. The caller holds

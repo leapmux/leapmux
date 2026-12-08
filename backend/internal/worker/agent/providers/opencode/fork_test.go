@@ -114,7 +114,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 			}
 		})
 		a := &Agent{rpc: rpc}
-		info, err := a.openRootSession(context.Background(), agent.Options{
+		info, _, err := a.openRootSession(context.Background(), agent.Options{
 			WorkingDir: "/work/",
 			Session:    agent.ForkSession("ses_orig", ""),
 		})
@@ -188,7 +188,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 		}
 		done := make(chan openResult, 1)
 		go func() {
-			info, err := a.openRootSession(ctx, agent.Options{
+			info, _, err := a.openRootSession(ctx, agent.Options{
 				WorkingDir:     targetDir + string(filepath.Separator),
 				Session:        agent.ForkSession("ses_orig", sourceDir),
 				StartupTimeout: 10 * time.Second,
@@ -238,7 +238,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 			}
 		})
 		a := &Agent{rpc: rpc}
-		_, err := a.openRootSession(context.Background(), agent.Options{
+		_, _, err := a.openRootSession(context.Background(), agent.Options{
 			WorkingDir: "/missing",
 			Session:    agent.ForkSession("ses_orig", "/source/repo"),
 		})
@@ -281,7 +281,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 		var gotErr error
 		go func() {
 			defer close(done)
-			_, gotErr = a.openRootSession(ctx, agent.Options{
+			_, _, gotErr = a.openRootSession(ctx, agent.Options{
 				WorkingDir:     "/target/worktree",
 				Session:        agent.ForkSession("ses_orig", "/source/repo"),
 				StartupTimeout: moveTimeout,
@@ -298,7 +298,7 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 	t.Run("openRootSession rejects invalid SessionInit", func(t *testing.T) {
 		t.Parallel()
 		a := &Agent{}
-		_, err := a.openRootSession(context.Background(), agent.Options{
+		_, _, err := a.openRootSession(context.Background(), agent.Options{
 			Session: agent.SessionInit{
 				Kind:             agent.SessionInitResume,
 				SessionID:        "ses_a",

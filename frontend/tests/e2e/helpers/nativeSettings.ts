@@ -3,12 +3,13 @@ import type { AgentInfo } from '../../../src/generated/proto/leapmux/v1/agent_pb
 import type { MockModelRequestRecord } from './mockModelScript'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { expect } from '@playwright/test'
+import { OPTION_ID_EFFORT } from '../../../src/components/chat/settingsGroups'
 import { AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { sendNativeAnswer } from './nativeConversation'
 import { currentNativeAgent, expectNativeOptionValue, nativeAgentById, nativeOptionGroup, nativeOptionValue } from './nativeScenario'
 import { retryUntilPass } from './retryUntilPass'
 import { uniqueMarker } from './shellArguments'
-import { chooseSettingsOption, closeComposerMenus, expectSettingsOptionChosen, offeredSettingsOptions, openPlusMenu, settingsGroupTrigger, waitForNativeSettingsHydrated, waitForSettingsIdle } from './ui'
+import { chooseSettingsOption, closeComposerMenus, expectNoSettingsOptionChosen, expectSettingsChip, expectSettingsOptionChosen, offeredSettingsOptions, openPlusMenu, settingsGroupTrigger, waitForNativeSettingsHydrated, waitForSettingsIdle } from './ui'
 
 interface NativeOptionProof {
   groupId: string
@@ -42,6 +43,32 @@ async function waitForNativeAgentState(context: Pick<ManagedNativeScenarioContex
 export async function waitForNativeOptionApplied(context: Pick<ManagedNativeScenarioContext, 'page' | 'leapmuxServer'>, groupId: string, value: string): Promise<AgentInfo> {
   return waitForNativeAgentState(context, (agent) => {
     expect(nativeOptionValue(agent, groupId), `the Worker applied ${groupId}=${value}`).toBe(value)
+  })
+}
+
+/**
+ * Wait for the Worker to report an effort that nobody chose on its active agent, then return that agent.
+ * `groupId` is the effort group of the provider: `effort`, unless an ACP server gives its own, such as Kiro's
+ * `effortLevel`.
+ * - The group holds no current value. The catalog overlays the stored options on the live groups, so an empty current
+ *   value also proves that the Worker stores no level of the group.
+ * - Its observed value, the level that the agent runs, matches `observed`: a string exactly, and a RegExp by a match.
+ *   An empty string requires that the agent reports no level.
+ */
+export async function waitForUnsetEffort(
+  context: Pick<ManagedNativeScenarioContext, 'page' | 'leapmuxServer'>,
+  observed: string | RegExp,
+  groupId: string = OPTION_ID_EFFORT,
+): Promise<AgentInfo> {
+  return waitForNativeAgentState(context, (agent) => {
+    const effort = nativeOptionGroup(agent, groupId)
+    if (!effort)
+      throw new Error(`The live catalog of the native agent ${agent.id} has no ${groupId} group.`)
+    expect(effort.currentValue, `the Worker stores no ${groupId} that nobody chose`).toBe('')
+    if (typeof observed === 'string')
+      expect(effort.observedValue, `the Worker observes the ${groupId} level that runs`).toBe(observed)
+    else
+      expect(effort.observedValue, `the Worker observes the ${groupId} level that runs`).toMatch(observed)
   })
 }
 
@@ -93,14 +120,30 @@ export async function expectEffortHiddenForModel(
 }
 
 /**
+ * The outcome of an effort round trip that leaves no selection. The trip dropped the chosen level, because the
+ * Worker drops a held level that a model does not offer, so nobody has chosen an effort when `model` returns. The
+ * agent runs the level that its own configuration decides, the Worker stores no effort, and the catalog reports that
+ * level as the observed value of the group.
+ */
+export interface ObservedEffortOutcome {
+  /** The level that the agent runs, as the catalog reports it in `observedValue`. */
+  observed: string
+  /**
+   * The text of the effort chip, such as "Low (configured)". Omit it for a provider whose chip cannot name the
+   * observed level.
+   */
+  chip?: string
+}
+
+/**
  * Prove the settled effort after a trip through a model that lacks the selected level.
  * Choose `chosen` on `model`, switch to `via`, then return to `model`.
  * Wait for the Worker after each step, and require these states:
  * - On `via`, either both effort controls hide, or the menu offers exactly `viaEfforts`.
  * - Back on `model`, both catalogs offer the same levels as before the trip.
  *   A difference between the static fallback and the live catalog fails this check.
- * - Back on `model`, the selection equals `settled`, which states the provider's outcome.
- *   The next native request must use that level.
+ * - Back on `model`, the state equals `settled`, which states the provider's outcome: either a selection, or no
+ *   selection with an observed level. The next native request must use that level.
  */
 export async function exerciseEffortModelRoundTrip(
   context: ManagedNativeScenarioContext,
@@ -115,9 +158,12 @@ export async function exerciseEffortModelRoundTrip(
     via: string
     /** `hidden` for a model that offers no level, or the exact levels of the menu of `via`, in any order. */
     viaEfforts: 'hidden' | readonly string[]
-    /** The level that `model` holds after the trip. */
-    settled: string
-    /** Check that the next native request runs on `model` at `settled`. */
+    /**
+     * What `model` holds after the trip: the selected level, or no selection with the level that the agent runs
+     * (see {@link ObservedEffortOutcome}).
+     */
+    settled: string | ObservedEffortOutcome
+    /** Check that the next native request runs on `model` at the settled level. */
     nativeProof: (request: MockModelRequestRecord) => void | Promise<void>
     /** Runs on the live catalog, before the trip. See {@link prepareOnLiveCatalog}. */
     prepare?: () => Promise<void>
@@ -125,10 +171,15 @@ export async function exerciseEffortModelRoundTrip(
 ): Promise<void> {
   const { page } = context
   const group = options.effortGroupId
+  const { settled } = options
   if (options.model === options.via)
     throw new Error('An effort round trip needs a second model.')
   if (options.viaEfforts !== 'hidden' && options.viaEfforts.includes(options.chosen))
     throw new Error(`The model of an effort round trip must lack the chosen level ${options.chosen}.`)
+  if (settled === '')
+    throw new Error('A selection that an effort round trip settles on needs a level. State an effort that nobody chose as { observed }.')
+  if (typeof settled !== 'string' && settled.observed === '')
+    throw new Error('An observed outcome of an effort round trip needs the level that the agent runs.')
   const levelsOf = (agent: AgentInfo): string[] => nativeOptionGroup(agent, group)?.options.map(option => option.id) ?? []
   const sorted = (levels: readonly string[]): string[] => [...levels].sort()
   await prepareOnLiveCatalog(page, options.prepare)
@@ -160,14 +211,23 @@ export async function exerciseEffortModelRoundTrip(
   }
 
   await chooseNativeModel(context, options.model)
-  const after = await waitForNativeAgentState(context, (agent) => {
-    expect(nativeOptionValue(agent, group), `the Worker settles ${group} on ${options.model} after the trip`).toBe(options.settled)
-  })
+  const after = typeof settled === 'string'
+    ? await waitForNativeAgentState(context, (agent) => {
+        expect(nativeOptionValue(agent, group), `the Worker settles ${group} on ${options.model} after the trip`).toBe(settled)
+      })
+    : await waitForUnsetEffort(context, settled.observed, group)
   expect(levelsOf(after), `the live catalog offers the ${group} levels of ${options.model} again`).toEqual(before)
   await retryUntilPass(async () => {
     expect(await offeredSettingsOptions(page, group), `the ${group} menu of ${options.model} after the trip`).toEqual(menu)
   })
-  await expectSettingsOptionChosen(page, `${group}-${options.settled}`)
+  if (typeof settled === 'string') {
+    await expectSettingsOptionChosen(page, `${group}-${settled}`)
+  }
+  else {
+    await expectNoSettingsOptionChosen(page, group)
+    if (settled.chip !== undefined)
+      await expectSettingsChip(page, settled.chip)
+  }
   const request = await sendNativeAnswer(context, 'Reply once after the model round trip.', `The settled effort reached the next turn: ${uniqueMarker('ROUNDTRIP')}.`)
   await options.nativeProof(request)
 }
@@ -255,36 +315,6 @@ export async function exerciseModelSwitchKeepsOption(
   const first = await sendNativeAnswer(context, 'Reply once after the model switch.', `The kept setting reached the new model: ${uniqueMarker('KEPT')}.`)
   await options.nativeProof(first)
   await exerciseRestoredNativeOption(context, { groupId: options.kept.groupId, value: options.kept.value, nativeProof: options.nativeProof })
-}
-
-/**
- * Choose Auto and require the level that the agent reports, on screen and in the next native request.
- * Auto sends no level, so the agent chooses one.
- * A provider that reports that level replaces Auto in the menu and stores the level in the Worker row.
- * `runs` specifies that level, and the proof checks it in the next request.
- */
-export async function exerciseAutomaticEffort(
-  context: ManagedNativeScenarioContext,
-  options: {
-    /** The effort group of the provider, such as `effort` or `reasoning_effort`. */
-    effortGroupId: string
-    /** The level that the agent chooses for the automatic effort. */
-    runs: string
-    /** Check that the next native request runs at `runs`. */
-    nativeProof: (request: MockModelRequestRecord) => void | Promise<void>
-  },
-): Promise<void> {
-  if (options.runs === 'auto')
-    throw new Error('An automatic effort check needs the concrete level that the agent runs.')
-  const { page } = context
-  const group = options.effortGroupId
-  await waitForNativeSettingsHydrated(page)
-  await chooseSettingsOption(page, `${group}-auto`)
-  await waitForSettingsIdle(page)
-  await waitForNativeOptionApplied(context, group, options.runs)
-  await expectSettingsOptionChosen(page, `${group}-${options.runs}`)
-  const request = await sendNativeAnswer(context, 'Reply once at the automatic effort.', `The automatic effort reached the next turn: ${uniqueMarker('AUTOMATIC')}.`)
-  await options.nativeProof(request)
 }
 
 /**

@@ -129,11 +129,53 @@ var errAgentStopped = errors.New("the Factory Droid process has stopped")
 
 // droidSettings is the live configuration of the session.
 type droidSettings struct {
-	model           string
+	model string
+	// reasoningEffort is the level that Droid reports, or "" when it reports none.
 	reasoningEffort string
+	// effortChoice records who decides the effort. Only a choice is the effort
+	// that the agent reports; the level of an effort that nobody chose is only
+	// observed.
+	effortChoice    droidEffortChoice
 	interactionMode string
 	autonomyLevel   string
 	permissionMode  string
+}
+
+// droidEffortChoice states who decides the effort of a session.
+type droidEffortChoice int
+
+const (
+	// droidEffortUnchosen: nobody chose an effort. The user's Droid settings
+	// decide, and the level that Droid reports is only observed, never stored.
+	droidEffortUnchosen droidEffortChoice = iota
+	// droidEffortLevel: someone chose a level. The level that Droid reports is
+	// the effort, also when Droid clamps the choice on a model switch.
+	droidEffortLevel
+	// droidEffortAuto: someone chose Auto, and Droid accepted the model's default
+	// that LeapMux stated for it. Droid reports that default as a concrete level,
+	// so this record keeps the effort at Auto until another choice.
+	droidEffortAuto
+)
+
+// selection is the effort that someone chose: Auto, the level that Droid runs
+// for a chosen level, or "" when nobody chose.
+func (s droidSettings) selection() string {
+	switch s.effortChoice {
+	case droidEffortAuto:
+		return agent.EffortAuto
+	case droidEffortLevel:
+		return s.reasoningEffort
+	default:
+		return ""
+	}
+}
+
+// observed is the level that Droid runs while nobody chose an effort, or "".
+func (s droidSettings) observed() string {
+	if s.effortChoice != droidEffortUnchosen {
+		return ""
+	}
+	return s.reasoningEffort
 }
 
 // droidCatalog is the model list the session reported.
@@ -146,7 +188,10 @@ type droidModel struct {
 	id          string
 	displayName string
 	efforts     []string
-	supportsPDF bool
+	// defaultEffort is the model's own default level, or "" when the model
+	// states none. Auto states it.
+	defaultEffort string
+	supportsPDF   bool
 }
 
 // droidTool is one open tool call.

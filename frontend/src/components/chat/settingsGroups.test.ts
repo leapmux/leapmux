@@ -1,6 +1,6 @@
 import type { AvailableOption, AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import { describe, expect, it } from 'vitest'
-import { groupHasOptions, hasOptions, optionSideEffectText } from './settingsGroups'
+import { groupHasOptions, hasOptions, optionSideEffectText, unsetEffortLabel } from './settingsGroups'
 
 function group(id: string, optionIds: string[]): AvailableOptionGroup {
   return {
@@ -101,5 +101,39 @@ describe('optionSideEffectText', () => {
       { groupId: 'allow_all', value: 'unknown' },
     ])))
       .toBe('Also sets Allow All to unknown.')
+  })
+})
+
+describe('unsetEffortLabel', () => {
+  const effort = (observedValue: string, options: { id: string, name?: string }[]) =>
+    ({
+      id: 'effort',
+      label: 'Effort',
+      currentValue: '',
+      observedValue,
+      options,
+    }) as unknown as AvailableOptionGroup
+
+  it('names the level that the configuration runs', () => {
+    expect(unsetEffortLabel(effort('low', [
+      { id: 'auto', name: 'Auto' },
+      { id: 'low', name: 'Low' },
+    ]))).toBe('Low (configured)')
+  })
+
+  it('falls back to the raw level when the group does not list it', () => {
+    expect(unsetEffortLabel(effort('turbo', [
+      { id: 'low', name: 'Low' },
+    ]))).toBe('turbo (configured)')
+    expect(unsetEffortLabel(effort('low', [
+      { id: 'low' },
+    ]))).toBe('low (configured)')
+  })
+
+  it('says that the configuration decides when the agent reports no level', () => {
+    expect(unsetEffortLabel(effort('', [
+      { id: 'low', name: 'Low' },
+    ]))).toBe('Configured')
+    expect(unsetEffortLabel(undefined)).toBe('Configured')
   })
 })

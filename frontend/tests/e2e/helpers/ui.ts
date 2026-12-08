@@ -7,7 +7,7 @@ import process from 'node:process'
 import { fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { permissionPresetAvailable, permissionPresetsFromProto } from '../../../src/components/chat/providerSettings'
-import { hasOptions } from '../../../src/components/chat/settingsGroups'
+import { hasOptions, UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
 import { AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
@@ -15,6 +15,7 @@ import { LocateTabResponseSchema } from '../../../src/generated/proto/leapmux/v1
 import { accountStorageKey, getTtlForKey, KEY_BROWSER_PREFS, PREFIX_EDITOR_DRAFT, PREFIX_FILES_SORT_ORDER, storageAccountFor } from '../../../src/lib/browserStorage'
 import { isObject } from '../../../src/lib/jsonPick'
 import { markdownToPlainText } from '../../../src/lib/markdownPlainText'
+import { escapeRegExp } from '../../../src/lib/regexp'
 import { contrast, cssColor4ToSrgb } from '../../../src/styles/colorMath'
 import { callHub, getUserId, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { solveCaptchaViaUI } from './captcha'
@@ -1548,6 +1549,24 @@ export async function expectSettingsChip(page: Page, text: string | RegExp) {
   await expect(settingsChips(page).filter({ hasText: text })).not.toHaveCount(0)
 }
 
+/**
+ * The whole text of the effort chip of an effort that nobody chose. With `observed`, the chip names the level that the
+ * agent's configuration runs: "<observed> (configured)". Without it, the agent reports no level, and the chip reads
+ * exactly "Configured". A string filter is a case-insensitive substring match, which cannot tell "Configured" from
+ * "Low (configured)", so the pattern matches the whole text.
+ */
+export function unsetEffortChipText(observed?: string): RegExp {
+  const label = observed === undefined
+    ? UNSET_EFFORT_LABEL
+    : `${observed} (${UNSET_EFFORT_LABEL.toLowerCase()})`
+  return new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`)
+}
+
+/** Assert the effort chip of an effort that nobody chose (see {@link unsetEffortChipText}). */
+export async function expectUnsetEffortChip(page: Page, observed?: string) {
+  await expectSettingsChip(page, unsetEffortChipText(observed))
+}
+
 /** Assert that NO status-bar chip displays `text`. */
 export async function expectNoSettingsChip(page: Page, text: string | RegExp) {
   await expect(settingsChips(page).filter({ hasText: text })).toHaveCount(0)
@@ -1851,14 +1870,19 @@ export async function chooseSettingsOption(page: Page, testId: string) {
 }
 
 /**
+ * The option rows of an open settings menu. The menu draws up to seven options as radio items and a longer list as a
+ * filterable list box. Both carry the test ID `<groupId>-<value>`. A row's label element and the filter box carry test
+ * IDs with the same prefix, so the selector reads the rows by their role alone.
+ */
+const SETTINGS_OPTION_ROWS = '[role="menuitemradio"], [role="option"]'
+
+/**
  * Return the values that the settings menu offers for one option group, in menu order.
- * The menu draws up to seven options as radio items and a longer list as a filterable list box. Both carry the test
- * ID `<groupId>-<value>`. The function reads the option rows by their role, so a row's label element and the filter
- * box, which carry test IDs with the same prefix, stay out of the list. It closes the menus before it returns.
+ * The function reads the rows of {@link SETTINGS_OPTION_ROWS}. It closes the menus before it returns.
  */
 export async function offeredSettingsOptions(page: Page, groupId: string): Promise<string[]> {
   const menu = await openSettingsMenu(page, groupId)
-  const testIds = await menu.locator('[role="menuitemradio"], [role="option"]')
+  const testIds = await menu.locator(SETTINGS_OPTION_ROWS)
     .evaluateAll(rows => rows.map(row => row.getAttribute('data-testid') ?? ''))
   await closeComposerMenus(page)
   const prefix = `${groupId}-`
@@ -1885,6 +1909,19 @@ export async function expectSettingsOptionChosen(page: Page, testId: string) {
       ? 'aria-selected'
       : 'aria-checked'
     await expect(option).toHaveAttribute(selectedAttribute, 'true')
+  }).toPass()
+  await closeComposerMenus(page)
+}
+
+/**
+ * Require that the settings menu of `groupId` offers options and selects none of them, as it shows an effort that
+ * nobody chose. The options must be present first, because a menu that has not rendered them selects none either.
+ */
+export async function expectNoSettingsOptionChosen(page: Page, groupId: string) {
+  await expect(async () => {
+    const menu = await openSettingsMenu(page, groupId)
+    await expect(menu.locator(SETTINGS_OPTION_ROWS)).not.toHaveCount(0)
+    await expect(menu.locator('[role="menuitemradio"][aria-checked="true"], [role="option"][aria-selected="true"]')).toHaveCount(0)
   }).toPass()
   await closeComposerMenus(page)
 }

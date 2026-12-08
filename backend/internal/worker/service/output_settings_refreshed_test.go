@@ -111,11 +111,11 @@ func TestPersistSettingsRefresh_WritesAndBroadcastsOnChange(t *testing.T) {
 
 	f := newRefreshTestFixture(t, settingsSeed{
 		Model:          "opus",
-		Effort:         "auto",
+		Effort:         "low",
 		PermissionMode: "default",
 	})
 
-	// CLI resolves "auto" → "high" and reports it back.
+	// The CLI reports another level, as after a change in its own UI.
 	f.sink.PersistSettingsRefresh(map[string]string{
 		agent.OptionIDModel:          "opus",
 		agent.OptionIDEffort:         "high",
@@ -411,11 +411,11 @@ func TestPersistSettingsRefresh_PreservesExtrasWhenUnreported(t *testing.T) {
 		"nil extras preserves the stored value rather than clearing it")
 }
 
-// An empty effort means "unreported": it must leave the stored effort intact,
-// even when another field (the model) changes and forces a write. The ACP
-// providers never track effort and always pass ""; without this, a runtime
-// model switch would clobber a stored effort (e.g. "auto", set by a prior
-// UpdateAgentSettings model change) down to "".
+// An absent effort means "unreported": it must leave the stored effort intact,
+// even when another field (the model) changes and forces a write. A provider
+// that holds no chosen effort omits the key (an explicit "" would delete the
+// stored value); without this, a runtime model switch would clobber a stored
+// effort (e.g. an Auto that the user chose).
 func TestPersistSettingsRefresh_PreservesEffortWhenUnreported(t *testing.T) {
 	t.Parallel()
 
@@ -594,7 +594,7 @@ func TestPersistSettingsRefresh_PersistsGrownCatalog(t *testing.T) {
 	t.Parallel()
 
 	const ag = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
-	f := newRefreshTestFixture(t, settingsSeed{Model: "opus", Effort: "auto", PermissionMode: "default"})
+	f := newRefreshTestFixture(t, settingsSeed{Model: "opus", Effort: "low", PermissionMode: "default"})
 	ctx := context.Background()
 
 	// Seed the row with a NARROW catalog (just a model group) -- what the startup handoff would
@@ -621,7 +621,7 @@ func TestPersistSettingsRefresh_PersistsGrownCatalog(t *testing.T) {
 	require.NotNil(t, optionids.GroupByID(f.svc.Agents.OptionGroups("agent-1", ag, "opus"), claude.OptionFastMode),
 		"precondition: the running catalog is richer than the persisted seed")
 
-	// A refresh that changes a VALUE (effort auto -> high) -- the case that routes here rather
+	// A refresh that changes a VALUE (effort low -> high) -- the case that routes here rather
 	// than through BroadcastStatusActive.
 	f.sink.PersistSettingsRefresh(map[string]string{
 		agent.OptionIDModel:          "opus",

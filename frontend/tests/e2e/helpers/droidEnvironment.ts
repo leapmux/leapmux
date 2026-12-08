@@ -2,6 +2,14 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { writePrivateJSON } from './privateConfigFile'
 
+/**
+ * The reasoning effort of the isolated Droid settings (`sessionDefaultSettings.reasoningEffort`): the level of an agent
+ * that states none. It differs from High, the default that Droid gives each custom model here (its own
+ * `reasoningEffort`) and each built-in model of the effort specs, so a spec can tell the configured level from Auto.
+ * An agent that states a level overrides it.
+ */
+export const DROID_CONFIGURED_REASONING_EFFORT = 'low'
+
 /** A native custom-model API supported by the isolated model server. */
 export type DroidModelProvider = 'anthropic' | 'openai' | 'generic-chat-completion-api'
 
@@ -83,7 +91,7 @@ function droidSettings(options: DroidEnvironmentOptions): Record<string, unknown
     ],
     sessionDefaultSettings: {
       model: options.primary.handle,
-      reasoningEffort: 'none',
+      reasoningEffort: DROID_CONFIGURED_REASONING_EFFORT,
       autonomyMode: 'normal',
     },
   }

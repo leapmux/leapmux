@@ -248,10 +248,10 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	request := startTurnRequest{Prompt: prompt, Images: images}
-	if effort != "" && effort != agent.EffortAuto {
-		request.ReasoningEffort = effort
-	}
+	// Auto states Codewhale's own `auto` tier, which overrides the configuration.
+	// An effort that nobody chose states none, so the thread default, then the
+	// configuration, decides.
+	request := startTurnRequest{Prompt: prompt, Images: images, ReasoningEffort: effort}
 	var receipt agent.NativeInputReceipt
 	a.beginCodewhaleReplyStart()
 	defer func() { a.finishCodewhaleReplyStart(receipt) }()

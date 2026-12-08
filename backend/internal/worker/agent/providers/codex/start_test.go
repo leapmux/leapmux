@@ -13,6 +13,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -86,6 +87,63 @@ func TestCodexStartupRequiresTheExplicitPermissionPreset(t *testing.T) {
 	}
 }
 
+// TestCodexStartReadsBackTheEffort runs the startup handshake against a fake app
+// server. thread/start never states an effort, so its response reports the level that
+// the config TOML selects, or null when no configuration sets one. That level is the
+// configured level, never the selection, so nothing stores it.
+//   - An agent that holds no effort reports no current effort. It reports the level
+//     that runs as the observed value: the configured level, else the model's default
+//     from the live catalog, else none.
+//   - A held Auto or a held level stays the current value, with no observed value.
+func TestCodexStartReadsBackTheEffort(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		held         string
+		reported     string
+		emptyCatalog bool
+		wantCurrent  string
+		wantObserved string
+	}{
+		{name: "no effort observes the config level", reported: "low", wantObserved: "low"},
+		{name: "no effort and no config level observe the model default", reported: "null", wantObserved: "high"},
+		{name: "no effort, no config level and no catalog observe nothing", reported: "null", emptyCatalog: true},
+		{name: "a held auto ignores the config level", held: agent.EffortAuto, reported: "low", wantCurrent: agent.EffortAuto},
+		{name: "a held auto ignores a null report", held: agent.EffortAuto, reported: "null", wantCurrent: agent.EffortAuto},
+		{name: "a held level ignores the config level", held: "medium", reported: "low", wantCurrent: "medium"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// The fake CLI changes PATH, so this test cannot run in parallel.
+			agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+				Binary: "codex", HelperRun: "TestHelperCodexConcurrentStartup", WantEnv: "LEAPMUX_TEST_CODEX_STARTUP",
+				Env: []string{
+					"LEAPMUX_TEST_CODEX_THREAD_EFFORT=" + test.reported,
+					fmt.Sprintf("LEAPMUX_TEST_CODEX_EMPTY_CATALOG=%t", test.emptyCatalog),
+				},
+			})
+			options := optionmap.Map{}
+			if test.held != "" {
+				options[agent.OptionIDEffort] = test.held
+			}
+			sink := &agenttest.Sink{}
+			started, err := Start(t.Context(), agent.Options{
+				AgentID: "effort-startup", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), StartupTimeout: 30 * time.Second,
+				Options: options,
+			}, agent.NewProviderServices(sink))
+			require.NoError(t, err)
+			t.Cleanup(func() { started.Stop(); _ = started.Wait() })
+
+			a := started.(*Agent)
+			snapshot := a.SettingsSnapshot()
+			effort, surfaced := snapshot.SurfacedOptions[agent.OptionIDEffort]
+			assert.Equal(t, test.wantCurrent, effort)
+			assert.Equal(t, test.wantCurrent != "", surfaced, "an effort that nobody chose is never reported for storage")
+			assert.Equal(t, test.wantObserved, optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue())
+			require.Positive(t, sink.SettingsRefreshCount())
+			assert.Equal(t, test.wantCurrent, sink.LastSettingsRefresh().Effort, "the startup refresh carries the selection only")
+		})
+	}
+}
+
 func TestHelperCodexConcurrentStartup(t *testing.T) {
 	if os.Getenv("LEAPMUX_TEST_CODEX_STARTUP") != "1" {
 		return
@@ -94,13 +152,28 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 		_, err := fmt.Fprintf(os.Stdout, "{\"jsonrpc\":\"2.0\",\"id\":%s,\"%s\":%s}\n", id, field, body)
 		require.NoError(t, err)
 	}
+	// The effort that thread/start reports: absent when the variable is unset, else
+	// the JSON null or the given level.
+	threadEffort := ""
+	switch reported := os.Getenv("LEAPMUX_TEST_CODEX_THREAD_EFFORT"); reported {
+	case "":
+	case "null":
+		threadEffort = `,"reasoningEffort":null`
+	default:
+		threadEffort = fmt.Sprintf(`,"reasoningEffort":%q`, reported)
+	}
+	catalog := `{"data":[{"id":"account-model","model":"account-model","defaultReasoningEffort":"high"}],"nextCursor":null}`
+	if os.Getenv("LEAPMUX_TEST_CODEX_EMPTY_CATALOG") == "true" {
+		catalog = `{"data":[],"nextCursor":null}`
+	}
 	var modelID, profileID json.RawMessage
 	marker := os.Getenv("LEAPMUX_TEST_CODEX_THREAD_MARKER")
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
+			ID     json.RawMessage            `json:"id"`
+			Method string                     `json:"method"`
+			Params map[string]json.RawMessage `json:"params"`
 		}
 		require.NoError(t, json.Unmarshal(scanner.Bytes(), &request))
 		switch request.Method {
@@ -126,9 +199,13 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 				send(modelID, "result", `{"data":[],"nextCursor":null}`)
 			} else if os.Getenv("LEAPMUX_TEST_CODEX_THREAD_REFUSED") == "true" {
 				send(request.ID, "error", `{"code":-32000,"message":"thread refused"}`)
+			} else if _, stated := request.Params["effort"]; stated {
+				// thread/start has no effort field. A launch states the effort in its
+				// first turn/start.
+				send(request.ID, "error", `{"code":-32602,"message":"thread/start stated an effort"}`)
 			} else {
-				send(request.ID, "result", `{"thread":{"id":"thread-1"},"model":"account-model"}`)
-				send(modelID, "result", `{"data":[{"id":"account-model","model":"account-model","defaultReasoningEffort":"high"}],"nextCursor":null}`)
+				send(request.ID, "result", `{"thread":{"id":"thread-1"},"model":"account-model"`+threadEffort+`}`)
+				send(modelID, "result", catalog)
 			}
 		default:
 			send(request.ID, "result", `{}`)

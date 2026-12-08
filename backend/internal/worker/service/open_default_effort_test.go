@@ -131,37 +131,76 @@ func TestOpenAgentExplicitPermissionOptionsOverrideSafeDefaults(t *testing.T) {
 		"the explicit request wins over the safe default")
 }
 
-// TestOpenAgent_DefaultsEffortToAuto verifies that when the OpenAgent
-// request omits the effort, the backend fills it in with the "auto"
-// sentinel so the agent binary picks its own default (rather than pinning
-// LeapMux to a specific effort name that older CLIs may not recognize).
-func TestOpenAgent_DefaultsEffortToAuto(t *testing.T) {
+// openAgentWithoutEffort opens an agent of provider with no effort in the request and
+// no operator default, and returns the effort that the launch received and the effort
+// that the agent row stores.
+func openAgentWithoutEffort(t *testing.T, provider leapmuxv1.AgentProvider) (launched, stored string) {
+	t.Helper()
 	ctx := context.Background()
 	svc, w, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
 		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		AgentProvider: provider,
 	})
 	require.Len(t, w.responses, 1)
-
-	assert.Equal(t, "auto", captured.Effort(),
-		"agent.Options.Effort should default to \"auto\" (CLI picks its own default)")
 
 	var resp leapmuxv1.OpenAgentResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
 	require.NotNil(t, resp.GetAgent())
-
-	// The "auto" sentinel is persisted as the effort option. (It is not surfaced
-	// as a standalone effort option group because the account-default model has no
-	// concrete effort tiers, but it is recorded so the launch reproduces it.)
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, resp.GetAgent().GetId())
 	require.NoError(t, err)
-	assert.Equal(t, "auto", loadOptions(testRegistry, dbAgent.Options, dbAgent.AgentProvider)[agent.OptionIDEffort],
-		"the agent's effort should default to the \"auto\" sentinel")
+	return captured.Effort(), loadOptions(testRegistry, dbAgent.Options, dbAgent.AgentProvider)[agent.OptionIDEffort]
+}
+
+// effortManagingOpenCases lists a provider of each kind that manages its effort, with
+// the variable of its operator default: a static catalog (Claude Code, Codex, Pi) and
+// a catalog that the session reports (native Copilot).
+var effortManagingOpenCases = []struct {
+	provider leapmuxv1.AgentProvider
+	envKey   string
+}{
+	{leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "LEAPMUX_CLAUDE_DEFAULT_EFFORT"},
+	{leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "LEAPMUX_CODEX_DEFAULT_EFFORT"},
+	{leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, "LEAPMUX_PI_DEFAULT_EFFORT"},
+	{leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, "LEAPMUX_COPILOT_DEFAULT_EFFORT"},
+}
+
+// TestOpenAgent_KeepsAnUnchosenEffortAbsent verifies that an agent that nobody chose
+// an effort for stores none, also for a provider that manages its effort. The CLI then
+// runs the level of its own configuration, and a stored EffortAuto always means that
+// someone chose Auto.
+func TestOpenAgent_KeepsAnUnchosenEffortAbsent(t *testing.T) {
+	for _, tc := range effortManagingOpenCases {
+		t.Run(tc.provider.String(), func(t *testing.T) {
+			t.Setenv(tc.envKey, "")
+
+			launched, stored := openAgentWithoutEffort(t, tc.provider)
+
+			assert.Empty(t, launched, "the launch carries no effort")
+			assert.Empty(t, stored, "the row stores no effort, also after a reload with provider defaults")
+		})
+	}
+}
+
+// TestOpenAgent_KeepsAnExplicitAutoEffort verifies that an explicit EffortAuto
+// survives the defaults, so the launch runs the model's own default effort.
+func TestOpenAgent_KeepsAnExplicitAutoEffort(t *testing.T) {
+	for _, tc := range effortManagingOpenCases {
+		t.Run(tc.provider.String(), func(t *testing.T) {
+			t.Setenv(tc.envKey, "high")
+
+			_, _, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
+				WorkingDir:    t.TempDir(),
+				AgentProvider: tc.provider,
+				Options:       map[string]string{agent.OptionIDEffort: agent.EffortAuto},
+			})
+			assert.Equal(t, agent.EffortAuto, captured.Effort(), "an explicit Auto wins over the operator default")
+		})
+	}
 }
 
 // TestOpenAgent_RespectsEnvOverride verifies that when
 // LEAPMUX_CLAUDE_DEFAULT_EFFORT is set, the backend injects that value
-// instead of the "auto" sentinel. This is the documented escape hatch for
+// instead of leaving the effort absent. This is the documented escape hatch for
 // users who want to pin a specific effort across workspaces.
 func TestOpenAgent_RespectsEnvOverride(t *testing.T) {
 	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "high")
@@ -171,7 +210,7 @@ func TestOpenAgent_RespectsEnvOverride(t *testing.T) {
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	})
 	assert.Equal(t, "high", captured.Effort(),
-		"env var LEAPMUX_CLAUDE_DEFAULT_EFFORT should override the \"auto\" default")
+		"env var LEAPMUX_CLAUDE_DEFAULT_EFFORT should fill the absent effort")
 }
 
 // TestOpenAgent_PreservesExplicitEffort verifies that an effort specified

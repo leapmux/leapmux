@@ -68,6 +68,8 @@ func TestACPModelSwitchKeepsTheThoughtLevelThatTheServerKept(t *testing.T) {
 	assert.Equal(t, "high", *result.Settlements[testThinkingEffort].Value)
 }
 
+// The new model lacks the stored level, so the choice ends (D1): the server runs its own level,
+// which the group reports as observed and no settlement confirms.
 func TestACPModelSwitchSkipsAThoughtLevelThatTheNewModelDoesNotOffer(t *testing.T) {
 	server := switchServer("low", "medium")
 	ag, _, requests := newSwitchAgent(t, server, false)
@@ -77,9 +79,9 @@ func TestACPModelSwitchSkipsAThoughtLevelThatTheNewModelDoesNotOffer(t *testing.
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, []string{"model=model-b"}, acptest.ConfigWrites(requests()),
 		"the base never pushes a level that the new model dropped")
-	require.NotNil(t, result.Settlements[testThinkingEffort].Value)
-	assert.Equal(t, "low", *result.Settlements[testThinkingEffort].Value,
-		"the settled value is the level that the server runs")
+	assert.NotContains(t, result.Settlements, testThinkingEffort, "no level is the choice after the switch")
+	assert.Equal(t, "low", optionids.GroupByID(ag.OptionGroups(), testThinkingEffort).GetObservedValue(),
+		"the group reports the level that the server runs")
 }
 
 // A model with no thought-level axis makes the server drop the option. The base

@@ -123,6 +123,39 @@ func TestKiloNativePromptPreservesThePreparedBlocksAndSession(t *testing.T) {
 	}
 }
 
+// Kilo's own ACP prompt states the variant that its session holds, so the native
+// prompt states the same variant, also while nobody chose the effort and the
+// effort group reports the variant as observed.
+func TestKiloNativePromptStatesTheVariantThatTheSessionHolds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		stored map[string]string
+	}{
+		{name: "an effort that nobody chose"},
+		{name: "a chosen effort", stored: map[string]string{agent.OptionIDEffort: "low"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, _ := newKiloAgentForRPC(t)
+			a.SetAvailableModelsForTest([]*agent.ModelInfo{{Id: "openai/gpt-5"}})
+			a.SetModelForTest("openai/gpt-5")
+			a.Mu.Lock()
+			a.ApplyOptionGroupsLockedForTest([]acp.ConfigOption{{
+				ID: agent.OptionIDEffort, Category: "thought_level", CurrentValue: "low",
+				Options: []acp.ConfigOptionValue{{Value: "low"}, {Value: "high"}},
+			}})
+			a.Mu.Unlock()
+			a.ApplyStartupOptionsForTest(agent.Options{Options: tc.stored})
+
+			settings := a.rootPromptSettings()
+
+			assert.Equal(t, "openai/gpt-5", settings.modelID)
+			assert.Equal(t, "low", settings.variant)
+		})
+	}
+}
+
 func TestKiloPermissionResolvesOnlyOneTrackedToolOwner(t *testing.T) {
 	t.Parallel()
 	var replies kiloNativeReplies

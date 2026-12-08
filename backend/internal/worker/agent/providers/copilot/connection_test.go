@@ -4,6 +4,7 @@ package copilot
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -104,7 +105,18 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 		_, err = os.Stdout.Write(raw)
 		require.NoError(t, err)
 	}
+	// effort is the session's effort override, as Copilot stores it. The runtime holds
+	// none until a session states one, and session.model.switchTo with a null
+	// reasoningEffort clears it.
 	var sessionID, model, effort string
+	// LEAPMUX_TEST_COPILOT_DEFAULT_EFFORT is the level that session.model.getCurrent
+	// reports while the session holds no override. Unset, getCurrent reports no level.
+	// Copilot 1.0.105 states that getCurrent reports "the level currently applied, when
+	// one is set", and a test covers both readings.
+	defaultEffort := os.Getenv("LEAPMUX_TEST_COPILOT_DEFAULT_EFFORT")
+	// LEAPMUX_TEST_COPILOT_SECOND_MODEL_DEFAULT_EFFORT is that level for the second model,
+	// so a test can tell the default of one model from the default of the other.
+	secondDefaultEffort := os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL_DEFAULT_EFFORT")
 	var delayedSendID json.RawMessage
 	sendCount := 0
 	createCount := 0
@@ -237,6 +249,11 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 			require.NotEmpty(t, params.SessionID)
 			openedSessions++
 			sessionID, model, effort = params.SessionID, params.Model, params.ReasoningEffort
+			// LEAPMUX_TEST_COPILOT_RESUMED_EFFORT is the override that a resumed session's
+			// journal restores when the resume states no effort.
+			if resumed := os.Getenv("LEAPMUX_TEST_COPILOT_RESUMED_EFFORT"); request.Method == "session.resume" && effort == "" {
+				effort = resumed
+			}
 			approvalFlag = params.FeatureFlags["AUTO_APPROVAL"]
 			mode, permissionMode = "interactive", initialPermissionMode
 			if replacement := os.Getenv("LEAPMUX_TEST_COPILOT_SESSION_RETURN_ID"); replacement != "" {
@@ -253,6 +270,23 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 		} else if request.Method == "probe.lastControlValue" {
 			result, err = json.Marshal(map[string]any{"value": string(lastControlValue)})
 			require.NoError(t, err)
+		} else if request.Method == "probe.externalModelChange" {
+			// A `/model` command in the composer: the runtime pins the level and reports
+			// the change with its own source, not `sdk`.
+			var params struct {
+				Effort string `json:"effort"`
+			}
+			require.NoError(t, json.Unmarshal(request.Params, &params))
+			effort = params.Effort
+			event, marshalErr := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session.event", "params": map[string]any{
+				"sessionId": sessionID,
+				"event": map[string]any{"type": "session.model_change", "data": map[string]any{
+					"newModel": model, "reasoningEffort": effort, "source": "model_command",
+				}},
+			}})
+			require.NoError(t, marshalErr)
+			send(event)
+			result = json.RawMessage(`{}`)
 		} else if request.Method == "models.list" {
 			result = json.RawMessage(`{"models":[{"id":"probe-model","name":"Probe model","supportedReasoningEfforts":["low","medium","high"]}]}`)
 		} else if request.Method == "session.options.update" && os.Getenv("LEAPMUX_TEST_COPILOT_REJECT_REASONING_SUMMARIES") != "" {
@@ -280,20 +314,52 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 					"id": "probe-model", "name": "Probe model",
 					"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": []string{"low", "medium", "high"}}},
 				}}
-				// A test that switches the model names a second model that offers the same tiers.
+				// A test that switches the model gives a second model. It offers the same tiers,
+				// or the ones that LEAPMUX_TEST_COPILOT_SECOND_MODEL_EFFORTS lists, separated by
+				// commas. An empty list offers no tier.
 				if second := os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL"); second != "" {
+					secondEfforts := []string{"low", "medium", "high"}
+					if listed, set := os.LookupEnv("LEAPMUX_TEST_COPILOT_SECOND_MODEL_EFFORTS"); set {
+						secondEfforts = slices.DeleteFunc(strings.Split(listed, ","), func(effort string) bool { return effort == "" })
+					}
 					models = append(models, map[string]any{
 						"id": second, "name": "Second model",
-						"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": []string{"low", "medium", "high"}}},
+						"capabilities": map[string]any{"supports": map[string]any{"reasoning_effort": secondEfforts}},
 					})
 				}
 				value = map[string]any{"list": models}
 			case "session.model.getCurrent":
-				value = map[string]any{"modelId": model, "reasoningEffort": effort}
+				current := map[string]any{"modelId": model}
+				unpinned := defaultEffort
+				if model != "" && model == os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL") {
+					unpinned = cmp.Or(secondDefaultEffort, defaultEffort)
+				}
+				if reported := cmp.Or(effort, unpinned); reported != "" {
+					current["reasoningEffort"] = reported
+				}
+				value = current
 			case "session.model.switchTo":
 				if params.RequireAvailable && params.ModelID == "missing-model" {
 					value = map[string]any{"status": "cancelled", "deferred": false, "modelId": model}
 					break
+				}
+				// An absent reasoningEffort keeps the override, a null clears it, and a
+				// string sets it.
+				var fields map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(request.Params, &fields))
+				requestedEffort, statesEffort := fields["reasoningEffort"]
+				clearsEffort := statesEffort && string(requestedEffort) == "null"
+				// LEAPMUX_TEST_COPILOT_REFUSE_EFFORT_CLEAR=1 cancels a switch that clears the
+				// override, and the session keeps its model and its override.
+				if clearsEffort && os.Getenv("LEAPMUX_TEST_COPILOT_REFUSE_EFFORT_CLEAR") == "1" {
+					value = map[string]any{"status": "cancelled", "deferred": false, "modelId": model}
+					break
+				}
+				switch {
+				case clearsEffort:
+					effort = ""
+				case statesEffort:
+					effort = params.ReasoningEffort
 				}
 				model = params.ModelID
 				value = map[string]any{"status": "applied", "deferred": false}

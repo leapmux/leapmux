@@ -363,7 +363,7 @@ func TestRegistryMetadataRetriesIndependentlyOfAHardOpeningPromptFailure(t *test
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"head","history":{"mode":"inline","items":[{"itemId":"spawn","kind":"subagent","revision":1,"status":"completed","subagentId":"sub","childSessionId":"native-child","objective":"Original immutable assignment"}]}}`)}
 	}})
-	err := h.agent.openSession("session", h.agent.APITimeout())
+	err := h.agent.openSession("session", sessionStart{}, h.agent.APITimeout())
 	require.ErrorIs(t, err, errRegistryPromptRefused)
 	require.True(t, h.queue.HasPending())
 	child := h.agent.sessions["native-child"]

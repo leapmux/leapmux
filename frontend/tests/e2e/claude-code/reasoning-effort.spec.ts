@@ -1,8 +1,11 @@
 import { expect } from '@playwright/test'
 import { claudeProcessTest as test } from '../claude-fixtures'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { exerciseModelSwitchKeepsOption, exerciseNativeOption } from '../helpers/nativeSettings'
+import { exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, offeredSettingsOptions, openPlusMenu, settingsBar, settingsGroupTrigger, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { restartWorker, stopWorker } from '../process-control-fixtures'
+import { writeClaudeProjectSettings } from './scenarios'
 import { claudeUltracodeEnabled } from './ultracodeRequest'
 
 test.describe('Agent Settings', () => {
@@ -149,32 +152,43 @@ test.describe('Agent Settings', () => {
     })
   })
 
-  // A new session pins no effort: the CLI chooses the level of its model. The menu shows that level, and a
-  // model switch must keep it. The CLI would otherwise choose the default of the new model, and the user
-  // would see the effort change although only the model changed.
-  test('a model switch keeps the level that the CLI chose for an automatic session', async ({ native, page }) => {
-    const trigger = settingsBar(page)
-    await expect(trigger).toBeVisible()
+  // Auto runs the default effort of the model and ignores the effortLevel of the settings files. The menu
+  // keeps Auto, also after a Worker restart: the relaunch omits --effort, so the CLI would run the settings
+  // level again until the startup handshake selects the automatic effort. Every model of the installed CLI
+  // runs Medium by default, so the test keeps every other source apart from it: the user pins Xhigh before
+  // Auto, and the settings file states Low.
+  test('choosing Auto runs the default effort of the model, and a restart keeps it', async ({ native, page, authenticatedWorkspace, separateHubWorker }) => {
+    const workingDir = authenticatedWorkspace.workingDir
+    if (workingDir === undefined)
+      throw new Error('The Claude Code agent of this test needs a known working directory for its settings file.')
+    writeClaudeProjectSettings(workingDir, { effortLevel: 'low' })
+    await expect(settingsBar(page)).toBeVisible()
+    await waitForSettingsHydrated(page)
 
-    await chooseSettingsOption(page, 'model-sonnet')
-    await expectSettingsChip(page, 'Sonnet')
+    await chooseSettingsOption(page, 'effort-xhigh')
     await waitForSettingsIdle(page)
-    // Auto restarts the agent without --effort. Sonnet then runs at its own default, Medium.
+    await waitForNativeOptionApplied(native, 'effort', 'xhigh')
     await chooseSettingsOption(page, 'effort-auto')
     await waitForSettingsIdle(page)
-    await expectSettingsOptionChosen(page, 'effort-medium')
-
-    // Fable defaults to High, so a switch that keeps Medium differs from a switch that takes the default.
-    // The effort menu chooses one level, so Medium also proves that High is not chosen.
-    await chooseSettingsOption(page, 'model-fable[1m]')
-    await expectSettingsChip(page, 'Fable')
-    await waitForSettingsIdle(page)
-    await expectSettingsOptionChosen(page, 'effort-medium')
-
-    const request = await sendNativeAnswer(native, 'Reply once after the switch to Fable.', 'Claude answered on Fable.')
-    expect(request.body).toMatchObject({
-      model: expect.stringMatching(/^claude-fable-/),
+    await waitForNativeOptionApplied(native, 'effort', 'auto')
+    await expectSettingsOptionChosen(page, 'effort-auto')
+    const live = await sendNativeAnswer(native, 'Reply once at the automatic effort.', 'Claude answered at the automatic effort.')
+    expect(live.body).toMatchObject({
+      model: expect.stringMatching(/^claude-sonnet-/),
       output_config: { effort: 'medium' },
     })
+
+    await stopWorker(separateHubWorker)
+    await waitForWorkerConnection(page, false)
+    await restartWorker(separateHubWorker)
+    await waitForWorkerConnection(page, true)
+    await expectSettingsOptionChosen(page, 'effort-auto')
+
+    const relaunched = await sendNativeAnswer(native, 'Reply once after the restart.', 'Claude answered after the restart.')
+    expect(relaunched.body).toMatchObject({
+      model: expect.stringMatching(/^claude-sonnet-/),
+      output_config: { effort: 'medium' },
+    })
+    await expectSettingsOptionChosen(page, 'effort-auto')
   })
 })

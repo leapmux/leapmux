@@ -12,14 +12,24 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
+// OptionGroups returns the live configuration axes. The effort group holds the
+// effort that someone chose, and the effort of a selection that nobody chose as
+// its observed value.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
-	catalog, selection, mode, permissions, autoReview := a.catalog, a.selection, a.mode, a.permissions, a.autoReview
+	catalog, selection, chosen, mode, permissions, autoReview := a.catalog, a.selection, a.effortChosen, a.mode, a.permissions, a.autoReview
 	a.Mu.Unlock()
-	groups := providerkit.ModelAndEffortGroups(catalog.models, selection.id(), selection.Effort, agent.EffortGroupLabel, nil)
+	effort, observed := selection.Effort, ""
+	if !chosen {
+		effort, observed = "", selection.Effort
+	}
+	groups := providerkit.ModelAndEffortGroups(catalog.models, selection.id(), effort, agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, observed)
 	return append(groups, modeGroup(mode), permissionGroup(permissions, autoReview))
 }
 
+// SettingsSnapshot reports the current values only, so no readback stores the
+// observed effort of a selection that nobody chose.
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	return agent.ConfirmedSettings(agent.CurrentOptions(a.OptionGroups()))
 }
@@ -28,7 +38,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.opMu.Lock()
 	defer func() { a.opMu.Unlock(); a.queuePermissionApprovals() }()
 	a.Mu.Lock()
-	catalog, current, mode, permissions, sessionID := a.catalog, a.selection, a.mode, a.permissions, a.sessionID
+	catalog, current, chosen, mode, permissions, sessionID := a.catalog, a.selection, a.effortChosen, a.mode, a.permissions, a.sessionID
 	a.Mu.Unlock()
 	next, err := catalog.resolve(current, options[agent.OptionIDModel], options[agent.OptionIDEffort])
 	if err != nil {
@@ -55,10 +65,22 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		return a.SettingsSnapshot()
 	}
 	a.Mu.Lock()
-	a.selection, a.mode, a.permissions = next, mode, permissions
+	a.selection, a.effortChosen, a.mode, a.permissions = next, effortChosenAfter(chosen, current, next, options[agent.OptionIDEffort]), mode, permissions
 	a.Mu.Unlock()
 	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
 	return a.SettingsSnapshot()
+}
+
+// effortChosenAfter reports whether someone chose the effort of next. A stated
+// effort is a choice. With no effort stated, a choice stays while the model
+// stays, and a model switch leaves the effort unchosen: the Worker cleared a
+// tier that the new model lacks (clearEffortUnsupportedByModel), or nobody had
+// chosen one, and the route default of the new model runs.
+func effortChosenAfter(chosen bool, current, next modelSelection, effort string) bool {
+	if effort != "" {
+		return true
+	}
+	return chosen && next.id() == current.id()
 }
 
 func (a *Agent) applySessionSettings(sessionID string, selection modelSelection, mode, permissions string) error {

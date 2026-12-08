@@ -63,9 +63,9 @@ func (info openCodeAgentInfo) selectableAsPrimary() bool {
 // The stream greeting can arrive before the location's plugins finish activating.
 // OpenCode stops waiting after five seconds and reports that specific condition.
 // Keep waiting during startup so the catalog includes every enabled plugin.
-// A 200 {"data": null} response from /api/model/default is retried only within
-// openCodeDefaultModelWarmupBudget so unconfigured setups fail fast instead of
-// waiting out the full startup timeout. When an explicit requestedModel is not
+// A default model that is not ready yet (openCodeDefaultModelPendingError) is retried
+// only within openCodeDefaultModelWarmupBudget so unconfigured setups fail fast
+// instead of waiting out the full startup timeout. When an explicit requestedModel is not
 // yet present in a freshly booted catalog (OpenCode v2.4+ briefly serves built-in
 // models before custom config providers finish loading), keep polling within
 // openCodeRequestedModelWarmupBudget before returning the catalog as-is.
@@ -110,7 +110,8 @@ func awaitOpenCodeCatalogWithModel(ctx context.Context, rpc openCodeRPC, clock q
 			delay = min(delay*2, openCodeCatalogActivationMaxBackoff)
 			continue
 		}
-		isDefaultModelPending := errors.Is(err, errOpenCodeDefaultModelPending)
+		var pending *openCodeDefaultModelPendingError
+		isDefaultModelPending := errors.As(err, &pending)
 		if !isDefaultModelPending && !openCodePluginActivationPending(err) {
 			return openCodeCatalog{}, err
 		}
@@ -122,7 +123,7 @@ func awaitOpenCodeCatalogWithModel(ctx context.Context, rpc openCodeRPC, clock q
 			}
 			remaining := defaultModelDeadline.Sub(now)
 			if remaining <= 0 {
-				return openCodeCatalog{}, errOpenCodeNoDefaultModel
+				return openCodeCatalog{}, pending.settled
 			}
 			wait = min(wait, remaining)
 		}
@@ -143,9 +144,25 @@ func awaitOpenCodeCatalogWithModel(ctx context.Context, rpc openCodeRPC, clock q
 }
 
 var (
-	errOpenCodeDefaultModelPending = errors.New("default model not ready yet")
-	errOpenCodeNoDefaultModel      = errors.New("OpenCode reported no default model configured")
+	errOpenCodeNoDefaultModel       = errors.New("OpenCode reported no default model configured")
+	errOpenCodeDefaultModelUnlisted = errors.New("the OpenCode default model is absent or disabled in its catalog")
 )
+
+// openCodeDefaultModelPendingError reports a catalog read whose default model is not ready
+// yet: /api/model/default replies with no data, or the model list still lacks the
+// default model or still disables it. awaitOpenCodeCatalogWithModel polls such a read
+// within openCodeDefaultModelWarmupBudget, and then returns settled: the error that
+// states the condition once the budget ends.
+type openCodeDefaultModelPendingError struct {
+	read    error
+	settled error
+}
+
+func (e *openCodeDefaultModelPendingError) Error() string {
+	return "default model not ready yet: " + e.read.Error()
+}
+
+func (e *openCodeDefaultModelPendingError) Unwrap() error { return e.read }
 
 func openCodePluginActivationPending(err error) bool {
 	var status *providerkit.HTTPStatusError
@@ -169,7 +186,8 @@ func loadOpenCodeCatalog(ctx context.Context, rpc openCodeRPC) (openCodeCatalog,
 	model, err := openCodeData[openCodeModelInfo](ctx, rpc, http.MethodGet, "/api/model/default", nil)
 	if err != nil {
 		if errors.Is(err, errOpenCodeNoData) {
-			return openCodeCatalog{}, fmt.Errorf("read the OpenCode default model: %w: %w", errOpenCodeDefaultModelPending, err)
+			return openCodeCatalog{}, fmt.Errorf("read the OpenCode default model: %w",
+				&openCodeDefaultModelPendingError{read: err, settled: errOpenCodeNoDefaultModel})
 		}
 		return openCodeCatalog{}, fmt.Errorf("read the OpenCode default model: %w", err)
 	}
@@ -196,6 +214,13 @@ func loadOpenCodeCatalog(ctx context.Context, rpc openCodeRPC) (openCodeCatalog,
 		}
 	}
 	if err := catalog.validate(); err != nil {
+		if errors.Is(err, errOpenCodeDefaultModelUnlisted) {
+			// The model list is a snapshot that may precede the settlement of OpenCode's
+			// plugins (GET /api/model in OpenCode 2.4.3), and a custom config provider
+			// loads after the built-in ones. A freshly started server can therefore name
+			// a default model that its list still lacks or still disables.
+			return openCodeCatalog{}, &openCodeDefaultModelPendingError{read: err, settled: err}
+		}
 		return openCodeCatalog{}, err
 	}
 	return catalog, nil
@@ -231,7 +256,7 @@ func (c openCodeCatalog) validate() error {
 		}
 	}
 	if c.findModel(openCodeModelKey(c.defaultModel)) == nil {
-		return errors.New("the OpenCode default model is absent or disabled in its catalog")
+		return errOpenCodeDefaultModelUnlisted
 	}
 	agentIDs := make(map[string]struct{}, len(c.agents))
 	for _, entry := range c.agents {
@@ -319,8 +344,13 @@ func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {
 			for _, effort := range efforts {
 				effort.Id = openCodeVariantOption(effort.Id)
 			}
-			info.DefaultEffort = agent.EffortAuto
-			info.SupportedEfforts = append([]*agent.EffortInfo{{Id: agent.EffortAuto, Name: "Model default"}}, efforts...)
+			// Auto selects the model without a variant (openCodeAutoEffortModel). It is a
+			// choice, not the default of the model, so the model declares no default.
+			auto := &agent.EffortInfo{
+				Id: agent.EffortAuto, Name: "Model default",
+				Description: "Use the model's own settings, not the variant that your OpenCode agent configuration sets",
+			}
+			info.SupportedEfforts = append([]*agent.EffortInfo{auto}, efforts...)
 		}
 		models = append(models, info)
 	}
@@ -330,11 +360,35 @@ func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {
 // Native variant IDs share no namespace with the app's default-effort option.
 const openCodeVariantOptionPrefix = "variant:"
 
+// openCodeVariantOption returns the effort option of a native variant. A
+// session without a variant has no such option; see openCodeRunningEffort.
 func openCodeVariantOption(nativeID string) string {
-	if nativeID == "" {
-		return agent.EffortAuto
-	}
 	return openCodeVariantOptionPrefix + nativeID
+}
+
+// openCodeRunsVariant reports whether a selection runs a variant. OpenCode
+// maps the variant `default` to none (`x7` in OpenCode 2.4.3).
+func openCodeRunsVariant(ref openCodeModelRef) bool {
+	return ref.Variant != "" && ref.Variant != "default"
+}
+
+// openCodeRunningEffort returns the level that a model selection runs, as an
+// effort option: its variant, or "" for none. A session reports it as the
+// observed effort while nobody chose one, so the Worker never stores it.
+func openCodeRunningEffort(ref openCodeModelRef) string {
+	if !openCodeRunsVariant(ref) {
+		return ""
+	}
+	return openCodeVariantOption(ref.Variant)
+}
+
+// openCodeAutoEffortModel returns the selection that runs ref at the model's
+// own default: ref without its variant. It reports whether ref ran a variant,
+// which only a pin of that selection removes.
+func openCodeAutoEffortModel(ref openCodeModelRef) (openCodeModelRef, bool) {
+	runs := openCodeRunsVariant(ref)
+	ref.Variant = ""
+	return ref, runs
 }
 
 func openCodeVariantFromOption(value string) (string, bool) {
@@ -350,7 +404,7 @@ func (c openCodeCatalog) settleVariant(ref openCodeModelRef) (openCodeModelRef, 
 	if model == nil {
 		return openCodeModelRef{}, fmt.Errorf("OpenCode model %q is absent or disabled", openCodeModelKey(ref))
 	}
-	if ref.Variant == "" || ref.Variant == "default" {
+	if !openCodeRunsVariant(ref) {
 		ref.Variant = ""
 		return ref, nil
 	}
@@ -361,6 +415,15 @@ func (c openCodeCatalog) settleVariant(ref openCodeModelRef) (openCodeModelRef, 
 	}
 	ref.Variant = ""
 	return ref, nil
+}
+
+// inheritsModel reports whether a session of primaryAgent that states no model
+// runs ref: the agent's configured model, or the default model for an agent
+// that configures none (`SessionRunnerModel.select` in OpenCode 2.4.3). It
+// compares the models, not their variants.
+func (c openCodeCatalog) inheritsModel(primaryAgent string, ref openCodeModelRef) bool {
+	inherited, err := c.effectiveModel(nil, primaryAgent)
+	return err == nil && openCodeModelKey(inherited) == openCodeModelKey(ref)
 }
 
 func (c openCodeCatalog) effectiveModel(selected *openCodeModelRef, primaryAgent string) (openCodeModelRef, error) {

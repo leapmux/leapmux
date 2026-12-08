@@ -322,7 +322,6 @@ func TestCodexThreadResultAppliesConfirmedSettings(t *testing.T) {
 
 	a := &Agent{
 		model:             "gpt-5.6-luna",
-		effort:            agent.EffortAuto,
 		serviceTier:       contracts.CodexOptionDefaultServiceTier,
 		permissionMode:    ModeNever,
 		permissionProfile: ProfileReadOnly,
@@ -330,7 +329,8 @@ func TestCodexThreadResultAppliesConfirmedSettings(t *testing.T) {
 	a.applyThreadResult(result)
 
 	assert.Equal(t, "gpt-5.6-sol", a.model)
-	assert.Equal(t, "medium", a.effort)
+	assert.Empty(t, a.effort, "the reported level is the configured level, never the selection")
+	assert.Equal(t, "medium", a.configuredEffort)
 	assert.Equal(t, ServiceTierFast, a.serviceTier)
 	assert.Equal(t, ModeAskForApproval, a.permissionMode)
 	assert.Equal(t, ProfileWorkspace, a.permissionProfile)
@@ -439,6 +439,48 @@ func TestCodexThreadResultNullSettingsUseProviderDefaults(t *testing.T) {
 	assert.Equal(t, contracts.CodexOptionDefaultServiceTier, a.serviceTier)
 	assert.Equal(t, "", a.permissionMode, "a null policy keeps the unset mode, which has no lifecycle default")
 	assert.Equal(t, "", a.permissionProfile)
+
+	absent := &Agent{configuredEffort: "low"}
+	absent.applyThreadResult(result)
+	assert.Equal(t, "", absent.effort,
+		"a null effort means that no config sets one; Auto is a choice, so nothing stores it for an agent that holds no effort")
+	assert.Equal(t, "", absent.configuredEffort, "the new thread's null replaces the configured level of the earlier one")
+}
+
+// Auto is the user's choice to run the model's default. thread/start, thread/resume,
+// thread/fork and a context clear report the level of the config TOML, which Auto
+// ignores, so no lifecycle response may replace it. The first turn/start states Auto.
+func TestCodexThreadResultKeepsAHeldAuto(t *testing.T) {
+	t.Parallel()
+
+	for _, reported := range []json.RawMessage{json.RawMessage(`"medium"`), json.RawMessage(`null`)} {
+		t.Run(string(reported), func(t *testing.T) {
+			t.Parallel()
+			result, err := newCodexThreadResult(testCodexThreadResponse("thread-1", "gpt-5.6-sol", reported, nil, nil, nil, nil))
+			require.NoError(t, err)
+			a := &Agent{effort: agent.EffortAuto}
+			a.applyThreadResult(result)
+			assert.Equal(t, agent.EffortAuto, a.effort)
+		})
+	}
+}
+
+// A lifecycle response reports the configured level for every selection: thread/start
+// states no effort, and a resume applies the configuration again. The agent keeps the
+// level apart from the selection, and the new thread forgets the level that the old
+// thread echoed.
+func TestCodexThreadResultStoresTheConfiguredLevelApart(t *testing.T) {
+	t.Parallel()
+
+	result, err := newCodexThreadResult(testCodexThreadResponse("thread-1", "gpt-5.6-sol", json.RawMessage(`"high"`), nil, nil, nil, nil))
+	require.NoError(t, err)
+	for _, selection := range []string{"", agent.EffortAuto, "low"} {
+		a := &Agent{effort: selection, echoedEffort: "xhigh"}
+		a.applyThreadResult(result)
+		assert.Equal(t, selection, a.effort, "selection %q", selection)
+		assert.Equal(t, "high", a.configuredEffort, "selection %q", selection)
+		assert.Empty(t, a.echoedEffort, "selection %q", selection)
+	}
 }
 
 func TestCodexThreadResultDistinguishesWhitespaceAndNull(t *testing.T) {

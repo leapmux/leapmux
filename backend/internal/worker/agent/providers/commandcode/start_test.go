@@ -30,6 +30,27 @@ func TestLaunchArgsPreserveNativeModelEffortAndResume(t *testing.T) {
 	assert.Contains(t, args, "--yolo")
 }
 
+// A new agent stores no effort, so the launch states none and the host's configuration decides.
+// `auto` is no native tier, so it states none either: neither `--effort` nor the confirmation
+// through `session/set_effort` (launchEffort) carries it.
+func TestLaunchArgsStateNoEffortForANewAgentOrAuto(t *testing.T) {
+	for name, effort := range map[string]string{"no effort": "", "auto": agent.EffortAuto} {
+		t.Run(name, func(t *testing.T) {
+			options := optionmap.Map{agent.OptionIDModel: "native/model"}
+			if effort != "" {
+				options[agent.OptionIDEffort] = effort
+			}
+			opts := agent.Options{Options: options}
+			assert.Empty(t, launchEffort(opts))
+			args, err := launchArgs(opts, t.TempDir())
+			require.NoError(t, err)
+			assert.Contains(t, args, "native/model")
+			assert.NotContains(t, args, "--effort")
+			assert.NotContains(t, args, agent.EffortAuto)
+		})
+	}
+}
+
 func TestLaunchArgsRejectAnUnknownModeAndUnsafeResume(t *testing.T) {
 	_, err := launchArgs(agent.Options{Options: optionmap.Map{agent.OptionIDPermissionMode: "unknown"}}, t.TempDir())
 	require.Error(t, err)

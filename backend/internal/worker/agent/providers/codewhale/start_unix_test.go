@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -132,6 +133,33 @@ func TestStartOpensAThreadOnAFreshStore(t *testing.T) {
 
 	require.NoError(t, agenttest.SendInput(a, "Say hello.", nil))
 	awaitReply(t, sink)
+}
+
+// A new agent states no effort, and the runtime reports none, so the start
+// reports and persists none: Auto is a choice, and nobody made it.
+func TestStartReportsNoEffortForANewAgent(t *testing.T) {
+	installFakeCodewhale(t, "")
+	a, sink := startAgent(t, startOptions(t, startHome(t), optionmap.Map{}))
+
+	assert.Empty(t, a.settings.effort)
+	assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+	require.Positive(t, sink.SettingsRefreshCount())
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the start persists no effort")
+	effort := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, effort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Empty(t, effort.GetObservedValue(), "the runtime reports no level that runs")
+}
+
+// A start with Auto stored keeps it: the next turn states it, and nothing
+// replaces it with a level.
+func TestStartKeepsAStoredAuto(t *testing.T) {
+	installFakeCodewhale(t, "")
+	a, sink := startAgent(t, startOptions(t, startHome(t), optionmap.Map{agent.OptionIDEffort: agent.EffortAuto}))
+
+	assert.Equal(t, agent.EffortAuto, a.settings.effort, "the next turn states Auto")
+	assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
 }
 
 func TestStartRecordsTheNativeListenerBehindAProfileFunction(t *testing.T) {

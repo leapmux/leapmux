@@ -87,10 +87,41 @@ var errAgentStopped = errors.New("the Letta Code server stopped")
 
 // lettaSettings is the live configuration of the conversation.
 type lettaSettings struct {
-	model          string
-	modelProvider  string
+	model         string
+	modelProvider string
+	// reasoningLevel is the concrete level that the native record reports, or ""
+	// when its effort fields are null, empty or absent.
 	reasoningLevel string
+	// selection is the effort that LeapMux chose: a level, Auto, or "" when nobody
+	// chose one. Only LeapMux's own Auto request makes a record with no level read
+	// as Auto: a server default can hold nulls too, and nobody chose it. A concrete
+	// level that a later readback reports replaces a selected Auto, because the
+	// request no longer holds. A record never makes its level a selection.
+	selection      string
 	permissionMode string
+}
+
+// effort is the value of the effort axis, which only a choice gives: "" while
+// nobody chose one, Auto while LeapMux's own Auto request holds, and for a chosen
+// level the level that the record runs.
+func (s lettaSettings) effort() string {
+	switch s.selection {
+	case "":
+		return ""
+	case agent.EffortAuto:
+		return agent.EffortAuto
+	default:
+		return s.reasoningLevel
+	}
+}
+
+// observed is the level that the record runs while nobody chose an effort, or "".
+// It is reported beside the effort axis and never stored.
+func (s lettaSettings) observed() string {
+	if s.selection != "" {
+		return ""
+	}
+	return s.reasoningLevel
 }
 
 // lettaCatalog is the model list the server reported.

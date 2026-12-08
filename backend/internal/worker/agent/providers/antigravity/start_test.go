@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -261,4 +263,66 @@ func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
 		assert.NotContains(t, filepath.SplitList(captured.Values["PATH"]), parentCLIDir,
 			"the parent Worker's CLI directory must be removed from PATH")
 	})
+}
+
+// agy sets its default model override, the variant that the Antigravity settings
+// select, while it opens the ACP session of the Auto probe. A catalog read before
+// that session reports the language server's initial override instead, and a new
+// agent would run a level that the settings do not select. The fake states the
+// initial override, Carbon Low, until the probe's session/new.
+func TestAntigravityStartupReadsTheCatalogAfterTheAutoProbe(t *testing.T) {
+	a, _ := testAgent(t)
+	a.homeDir = t.TempDir()
+	a.model, a.effort = "gemini-4-neon", ""
+	var overrideSet, readBeforeOverride atomic.Bool
+	a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case languageServerService + "GetServerConfiguration":
+			_, _ = w.Write([]byte(`{"config":{"sandboxAvailable":true,"appDataDir":"antigravity-cli"}}`))
+		case languageServerService + "GetCascadeModelConfigData":
+			override := "CARBON_LOW"
+			if overrideSet.Load() {
+				override = "NEON_HIGH"
+			} else {
+				readBeforeOverride.Store(true)
+			}
+			_, _ = fmt.Fprintf(w, `{"clientModelConfigs":%s,"defaultOverrideModelConfig":{"modelOrAlias":{"model":%q}}}`, neonCarbonConfigs, override)
+		case languageServerService + "DeleteCascadeTrajectory":
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Errorf("unexpected native RPC %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	a.SetStdinForTest(agenttest.NopStdin(antigravityACPTestWriter(func(data []byte) (int, error) {
+		var request struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+		}
+		if err := json.Unmarshal(data, &request); err != nil {
+			return 0, err
+		}
+		response := agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+		switch request.Method {
+		case "session/new":
+			overrideSet.Store(true)
+			response.Result = json.RawMessage(`{"sessionId":"capability-session","modes":{"availableModes":[{"id":"default"},{"id":"auto"}]}}`)
+		case "session/set_mode", "session/close":
+		default:
+			return 0, fmt.Errorf("unexpected ACP request %s", request.Method)
+		}
+		if !a.Deliver(request.ID, agenttest.JSONRPCResponse(request.ID, response)) {
+			return 0, fmt.Errorf("no request waits for the ACP reply to %s", request.Method)
+		}
+		return len(data), nil
+	})))
+
+	capability, err := a.probeAutoAndLoadCatalog(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, capability.err)
+	assert.Equal(t, filepath.Join(a.homeDir, ".gemini", "antigravity-cli", "settings.json"), capability.path)
+	assert.False(t, readBeforeOverride.Load(), "the catalog was read before agy set its default override")
+	assert.Equal(t, "gemini-4-neon", a.catalog.defaultModel)
+	assert.Empty(t, a.effort, "nobody chose a level")
+	requireEffortReport(t, a, "", "high")
 }

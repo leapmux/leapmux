@@ -59,7 +59,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
 		runtimeDir:     directory, bridgeSecret: secret, outputDone: make(chan struct{}),
 		workingDir: opts.WorkingDir, homeDir: opts.HomeDir, clock: quartz.NewReal(),
-		permissionMode: opts.PermissionMode(), children: make(map[string]*childState),
+		permissionMode: opts.PermissionMode(), effortChosen: launchEffort(opts) != "", children: make(map[string]*childState),
 		replyProcessID: id.Generate(),
 	}
 	a.replies = providerkit.NativeReplyLedger{
@@ -84,7 +84,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		err = a.applyState(reply)
 	}
 	if err == nil {
-		err = a.confirmLaunchEffort(opts.Effort(), opts.EffectiveStartupTimeout())
+		err = a.confirmLaunchEffort(launchEffort(opts), opts.EffectiveStartupTimeout())
 	}
 	if err != nil {
 		a.Stop()
@@ -115,7 +115,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	a.sink.UpdateSessionID(id)
 	a.sink.BroadcastStatusActive(id)
-	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
+	// ConfirmedOptions leaves out an empty value. PersistSettingsRefresh deletes a
+	// key that carries one, so an unchosen effort would delete an effort that the
+	// Worker stored while the agent started.
+	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().ConfirmedOptions())
 	return a, nil
 }
 
@@ -131,7 +134,7 @@ func launchArgs(opts agent.Options, directory string) ([]string, error) {
 	if model := opts.Model(); model != "" && model != agent.DefaultModelSentinel {
 		args = append(args, "--model", model)
 	}
-	if effort := opts.Effort(); effort != "" && effort != agent.EffortAuto {
+	if effort := launchEffort(opts); effort != "" {
 		args = append(args, "--effort", effort)
 	}
 	switch opts.PermissionMode() {
@@ -147,19 +150,46 @@ func launchArgs(opts agent.Options, directory string) ([]string, error) {
 	return args, nil
 }
 
+// launchEffort is the level that the launch states: a stored level, or "" for
+// an agent that stores none or `auto`, which is no native tier. With no level,
+// the host's configuration decides.
+func launchEffort(opts agent.Options) string {
+	if effort := opts.Effort(); effort != agent.EffortAuto {
+		return effort
+	}
+	return ""
+}
+
+// applyState adopts the host's session state, at startup and after every
+// update. The host's level is the effort only while someone chose one
+// (effortChosen); otherwise it is only observed.
 func (a *Agent) applyState(raw json.RawMessage) error {
-	var state stateResponse
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return fmt.Errorf("decode the Command Code session: %w", err)
-	}
-	if state.ProtocolVersion != protocolVersion || state.Session.ID == "" || state.Session.Model == "" {
-		return fmt.Errorf("the Command Code host returned an invalid session or protocol version")
-	}
-	if mode := state.Session.PermissionMode; mode != contracts.CommandCodePermissionModeDefault && mode != contracts.CommandCodePermissionModePlan && mode != contracts.CommandCodePermissionModeBypass {
-		return fmt.Errorf("the Command Code host reported unsupported permission mode %q", mode)
+	state, err := decodeState(raw)
+	if err != nil {
+		return err
 	}
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
+	return a.adoptStateLocked(state)
+}
+
+// decodeState decodes and validates one `initialize` or `session/state` reply.
+func decodeState(raw json.RawMessage) (stateResponse, error) {
+	var state stateResponse
+	if err := json.Unmarshal(raw, &state); err != nil {
+		return stateResponse{}, fmt.Errorf("decode the Command Code session: %w", err)
+	}
+	if state.ProtocolVersion != protocolVersion || state.Session.ID == "" || state.Session.Model == "" {
+		return stateResponse{}, fmt.Errorf("the Command Code host returned an invalid session or protocol version")
+	}
+	if mode := state.Session.PermissionMode; mode != contracts.CommandCodePermissionModeDefault && mode != contracts.CommandCodePermissionModePlan && mode != contracts.CommandCodePermissionModeBypass {
+		return stateResponse{}, fmt.Errorf("the Command Code host reported unsupported permission mode %q", mode)
+	}
+	return state, nil
+}
+
+// adoptStateLocked stores a decoded host state. The caller holds a.Mu.
+func (a *Agent) adoptStateLocked(state stateResponse) error {
 	if a.sessionID != "" && state.Session.ID != a.sessionID {
 		return fmt.Errorf("the Command Code settings reply replaced session %q with %q", a.sessionID, state.Session.ID)
 	}
@@ -190,18 +220,18 @@ func (a *Agent) Wait() error {
 
 // confirmLaunchEffort makes the host hold the effort that the launch requested.
 //
-// The host applies `--effort` as a read-modify-write of its user configuration, and the first
-// state that it reports after a relaunch can still hold the previous effort, or none. Command
-// Code 1.74.1 reported effort `high` for a relaunch with `--effort low`. The state of the host is
-// the answer that LeapMux surfaces, so the user would see a tier that they did not choose, and
-// the next turn would run on it. When the state differs, this asks for the effort through
-// `session/set_effort` and reads the state again.
+// Command Code 1.93.5 applies `--effort` as an in-memory override for the model of the flag. A
+// relaunch with `--resume` then restores the last effort change of the session, so the first
+// state that the host reports can hold that level instead of the requested one. The state of the
+// host is the answer that LeapMux surfaces, so the user would see a tier that they did not
+// choose, and the next turn would run on it. When the state differs, this asks for the effort
+// through `session/set_effort` and reads the state again.
 //
-// Effort `auto` and an empty effort request no tier, so nothing is sent. A refusal keeps the state
-// that the host reported: the model can offer no such tier, and a refusal must not fail a startup
-// that the host completed.
+// An empty level requests no tier, so nothing is sent, and the host's own level decides. A
+// refusal keeps the state that the host reported: the model can offer no such tier, and a refusal
+// must not fail a startup that the host completed.
 func (a *Agent) confirmLaunchEffort(want string, timeout time.Duration) error {
-	if want == "" || want == agent.EffortAuto {
+	if want == "" {
 		return nil
 	}
 	a.Mu.Lock()

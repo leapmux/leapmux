@@ -148,8 +148,8 @@ func TestCloneOptionGroupTemplate_CopiesEveryField(t *testing.T) {
 
 // TestReadOnlyModelAndEffortGroups verifies the hidden-UI read-only projection: the model
 // group surfaces the HUMANIZED display name (not the raw id) while keeping the raw id as
-// the option value, the groups are non-mutable, and a concrete effort is surfaced while an
-// auto/empty effort is suppressed.
+// the option value, the groups are non-mutable, and every chosen effort, Auto included, is
+// surfaced with its label while an empty effort is suppressed.
 func TestReadOnlyModelAndEffortGroups(t *testing.T) {
 	t.Parallel()
 
@@ -161,11 +161,18 @@ func TestReadOnlyModelAndEffortGroups(t *testing.T) {
 	assert.Equal(t, "Opus (1M context)", mg.GetOptions()[0].GetName(),
 		"the humanized display name is surfaced, not the raw bracketed id")
 	assert.False(t, mg.GetMutable(), "the read-only model group is non-mutable")
-	assert.NotNil(t, optionids.GroupByID(groups, agent.OptionIDEffort), "a concrete effort is surfaced")
+	effort := optionids.GroupByID(groups, agent.OptionIDEffort)
+	require.NotNil(t, effort, "a concrete effort is surfaced")
+	assert.Equal(t, "high", effort.GetCurrentValue())
+	assert.Equal(t, "High", effort.GetOptions()[0].GetName(), "the effort shows its label")
+	assert.False(t, effort.GetMutable(), "the read-only effort group is non-mutable")
 
-	// An auto/empty effort is suppressed (only a concrete effort is surfaced).
-	autoGroups := ReadOnlyModelAndEffortGroups("opus[1m]", "Opus", agent.EffortAuto)
-	assert.Nil(t, optionids.GroupByID(autoGroups, agent.OptionIDEffort), "an auto effort is not surfaced read-only")
+	// Auto is a choice, so it is surfaced too: a snapshot without it would let the Worker drop
+	// the stored Auto as an axis that the session no longer surfaces.
+	auto := optionids.GroupByID(ReadOnlyModelAndEffortGroups("opus[1m]", "Opus", agent.EffortAuto), agent.OptionIDEffort)
+	require.NotNil(t, auto, "a chosen Auto is surfaced read-only")
+	assert.Equal(t, agent.EffortAuto, auto.GetCurrentValue())
+	assert.Equal(t, EffortLabel(agent.EffortAuto), auto.GetOptions()[0].GetName())
 	assert.Nil(t, optionids.GroupByID(ReadOnlyModelAndEffortGroups("opus[1m]", "Opus", ""), agent.OptionIDEffort),
 		"an empty effort is not surfaced read-only")
 

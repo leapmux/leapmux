@@ -97,13 +97,21 @@ func kiloPreparedParts(prepared acp.PreparedPrompt, sessionID string) ([]kiloPro
 }
 
 func (a *Agent) prepareNativePrompt(receipt agent.NativeInputReceipt, prepared acp.PreparedPrompt) (func(func(json.RawMessage, error)) error, error) {
-	options := a.SettingsSnapshot().ConfirmedOptions()
 	return a.prepareNativePromptFor(kiloReplyTarget{
 		receipt: receipt, rootSessionID: receipt.SessionID, transcript: a.Sink(),
 		flush: func(ids map[string]bool) { a.FlushNativeReplyOutput(receipt.SessionID, ids) },
-	}, prepared, kiloPromptSettings{
-		modelID: options[agent.OptionIDModel], primaryAgent: options[agent.OptionIDPrimaryAgent], variant: options[agent.OptionIDEffort],
-	})
+	}, prepared, a.rootPromptSettings())
+}
+
+// rootPromptSettings returns the settings of the root ACP session that a native
+// prompt states. The variant is the one that the session holds, whether or not
+// someone chose it: Kilo's own ACP prompt states the session's variant, and the
+// effort group reports that variant as observed while nobody chose one.
+func (a *Agent) rootPromptSettings() kiloPromptSettings {
+	options := a.SettingsSnapshot().ConfirmedOptions()
+	return kiloPromptSettings{
+		modelID: options[agent.OptionIDModel], primaryAgent: options[agent.OptionIDPrimaryAgent], variant: a.SessionOptionValue(agent.OptionIDEffort),
+	}
 }
 
 func (a *Agent) prepareNativePromptFor(target kiloReplyTarget, prepared acp.PreparedPrompt, settings kiloPromptSettings) (func(func(json.RawMessage, error)) error, error) {

@@ -32,9 +32,22 @@ type Agent struct {
 	sessionMu sync.RWMutex
 	stateMu   sync.Mutex
 	sessionID string
-	options   optionmap.Map
-	models    []*agent.ModelInfo
-	active    bool
+	// options holds the settings that the session runs. Its effort is the effort that
+	// someone chose through LeapMux, "" when nobody chose one:
+	//   - A level, once session.create, session.resume or setNativeEffortLevel states it.
+	//     The readback then follows the level that the runtime runs for that choice.
+	//   - EffortAuto, once the runtime takes a session.model.switchTo with a null
+	//     reasoningEffort (switchNativeModel). session.model.getCurrent cannot tell the
+	//     model's default apart from a pinned level, so no readback replaces Auto.
+	// No readback, model switch or session replacement puts a level that nobody chose
+	// into it, so no settings report stores one.
+	options optionmap.Map
+	// observedEffort is the level that the runtime reports while nobody chose an effort.
+	// The agent reports it as the observed value of the effort group, which the Worker
+	// never stores.
+	observedEffort string
+	models         []*agent.ModelInfo
+	active         bool
 	// A compaction holds a queue turn but does not accept steering. Its request
 	// revision also keeps a late reply from clearing a replacement session.
 	compactingRevision uint64

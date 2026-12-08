@@ -149,13 +149,27 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	case <-startup.Done():
 		return fail("Session stream", startup.Err())
 	}
+	if err := a.applyStartupSettings(sessionID, opts, autoReview); err != nil {
+		return fail("settings", err)
+	}
+	a.sink.UpdateSessionID(sessionID)
+	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
+	a.sink.BroadcastStatusActive(sessionID)
+	return a, nil
+}
+
+// applyStartupSettings selects the stored model, effort, mode and permissions in the opened
+// session. It starts from the native default selection, so a new agent keeps the profile's
+// `agent-default-model`. A stored effort is a choice. With none, the profile's level or the route
+// default runs, and its effort is only observed (effortChosen), so no startup persist stores it.
+func (a *Agent) applyStartupSettings(sessionID string, opts agent.Options, autoReview bool) error {
 	a.Mu.Lock()
 	current := a.selection
 	mode, permissions := a.mode, a.permissions
 	a.Mu.Unlock()
 	selection, err := a.catalog.resolve(current, opts.Model(), opts.Effort())
 	if err != nil {
-		return fail("settings", err)
+		return err
 	}
 	if value := opts.PermissionMode(); value != "" {
 		mode = value
@@ -165,13 +179,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	permissions = startupPermissions(a.AgentID(), permissions, autoReview)
 	if err := a.applySessionSettings(sessionID, selection, mode, permissions); err != nil {
-		return fail("settings", err)
+		return err
 	}
 	a.Mu.Lock()
-	a.selection, a.mode, a.permissions = selection, mode, permissions
+	a.selection, a.effortChosen, a.mode, a.permissions = selection, opts.Effort() != "", mode, permissions
 	a.Mu.Unlock()
-	a.sink.UpdateSessionID(sessionID)
-	a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
-	a.sink.BroadcastStatusActive(sessionID)
-	return a, nil
+	return nil
 }

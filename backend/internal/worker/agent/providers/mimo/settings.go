@@ -33,11 +33,17 @@ func (a *Agent) settingsLocked() mimoSettings {
 
 // OptionGroups returns the model, the model's effort, the mode and the
 // permission policy.
+//
+// The current effort is the effort that someone chose. While nobody chose one,
+// the effort group observes the agent variant that MiMo's configuration
+// applies (mimoCatalog.configuredEffort), which the Worker never stores, so
+// every prompt keeps stating no variant and the configuration keeps deciding.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, current := a.catalog, a.settingsLocked()
 	a.Mu.Unlock()
 	groups := providerkit.ModelAndEffortGroups(catalog.models, current.model, current.effort, agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, catalog.configuredEffort(current.mode, current.model))
 	modes := catalog.modes
 	if len(modes) == 0 {
 		modes = mimoStaticModes
@@ -80,18 +86,26 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.Mu.Lock()
 	a.model, a.effort, a.mode, a.permissionPolicy = next.model, next.effort, next.mode, next.permissionPolicy
 	a.Mu.Unlock()
-	a.sink.PersistSettingsRefresh(optionmap.Map{
+	refresh := optionmap.Map{
 		agent.OptionIDModel:                  next.model,
-		agent.OptionIDEffort:                 next.effort,
 		agent.OptionIDPermissionMode:         next.mode,
 		contracts.MiMoOptionPermissionPolicy: next.permissionPolicy,
-	})
+	}
+	// The refresh merges into the stored options, and an empty value deletes its
+	// key, also a choice that the Worker stored meanwhile. An effort that nobody
+	// chose therefore stays out of the refresh. The Worker's settlement of this
+	// change deletes a stored effort that the snapshot no longer reports.
+	if next.effort != "" {
+		refresh[agent.OptionIDEffort] = next.effort
+	}
+	a.sink.PersistSettingsRefresh(refresh)
 	return a.SettingsSnapshot()
 }
 
 // resolveSettings folds the requested options over current, keeping each axis
 // whose request the catalog cannot serve. An effort the settled model does not
-// offer falls back to Auto, the model's own default.
+// offer settles to no effort, so the prompt states none and MiMo's
+// configuration decides.
 func resolveSettings(catalog mimoCatalog, current mimoSettings, options optionmap.Map) mimoSettings {
 	next := current
 	if requested := options[agent.OptionIDModel]; requested != "" {
@@ -112,19 +126,15 @@ func resolveSettings(catalog mimoCatalog, current mimoSettings, options optionma
 	return next
 }
 
-// settleEffort returns effort when model offers it, else Auto for a model with
-// variants and "" for a model without.
+// settleEffort returns effort when model offers it, else "". An absent effort
+// stays absent. Auto is never the fallback, because Auto is a choice. A level
+// that the model lacks settles to no effort, as the Worker clears such a level
+// on a model switch, so that MiMo's configuration decides.
 func settleEffort(catalog mimoCatalog, model, effort string) string {
-	info := agent.FindAvailableModel(catalog.models, model)
-	if info == nil || len(info.SupportedEfforts) == 0 {
+	if !catalog.offersEffort(model, effort) {
 		return ""
 	}
-	for _, level := range info.SupportedEfforts {
-		if level.GetId() == effort {
-			return effort
-		}
-	}
-	return agent.EffortAuto
+	return effort
 }
 
 func catalogOffersMode(catalog mimoCatalog, mode string) bool {

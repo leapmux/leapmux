@@ -109,22 +109,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err := a.discoverLSPort(ctx, opts.EffectiveStartupTimeout()); err != nil {
 		return cleanup("language server", err)
 	}
-	type autoCapability struct {
-		path string
-		err  error
-	}
-	probeCtx, cancelProbe := context.WithCancel(ctx)
-	probeDone := make(chan autoCapability, 1)
-	go func() {
-		path, err := a.discoverAutoSettingsPath(probeCtx)
-		probeDone <- autoCapability{path: path, err: err}
-	}()
-	catalogErr := a.loadCatalog()
-	if catalogErr != nil {
-		cancelProbe()
-	}
-	capability := <-probeDone
-	cancelProbe()
+	capability, catalogErr := a.probeAutoAndLoadCatalog(ctx)
 	if catalogErr != nil {
 		return cleanup("model catalog", catalogErr)
 	}
@@ -171,6 +156,25 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.BroadcastStatusActive(sessionID)
 	a.PublishTurnActive()
 	return a, nil
+}
+
+// autoCapability is the result of the Auto permission probe: the path of the
+// Antigravity settings, or why Auto is unavailable.
+type autoCapability struct {
+	path string
+	err  error
+}
+
+// probeAutoAndLoadCatalog runs the Auto permission probe, then reads the model
+// catalog. The order matters: agy sets its default model override, the variant
+// that the Antigravity settings select, while it opens the probe's ACP session,
+// and a new agent settles its level from that override (loadCatalog). A catalog
+// read that overlaps the probe can report the language server's initial override
+// instead. A probe that finds no sandbox opens no session, and the catalog then
+// reports the initial override.
+func (a *Agent) probeAutoAndLoadCatalog(ctx context.Context) (autoCapability, error) {
+	path, err := a.discoverAutoSettingsPath(ctx)
+	return autoCapability{path: path, err: err}, a.loadCatalog()
 }
 
 func (a *Agent) seedStepCount(ctx context.Context, root *cascadeState) error {

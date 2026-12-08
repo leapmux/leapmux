@@ -39,7 +39,7 @@ func TestBuildMiMoCatalog(t *testing.T) {
 	assert.Equal(t, int64(128000), alpha.ContextWindow)
 	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, effortIDs(alpha),
 		"Auto comes first, the strongest variant next, and the `default` variant is Auto already")
-	assert.Equal(t, agent.EffortAuto, alpha.DefaultEffort)
+	assert.Empty(t, alpha.DefaultEffort, "Auto is a choice, not the default of a model")
 	assert.False(t, alpha.Hidden)
 
 	beta := agent.FindAvailableModel(catalog.models, "mock/beta")
@@ -191,7 +191,8 @@ func TestMiMoCatalogResolve(t *testing.T) {
 	assert.Empty(t, catalog.resolveModel(agent.DefaultModelSentinel), "the account default names no model of the catalog")
 
 	assert.Equal(t, "high", catalog.resolveEffort("mock/alpha", "high"))
-	assert.Empty(t, catalog.resolveEffort("mock/alpha", agent.EffortAuto), "Auto sends no variant")
+	assert.Equal(t, mimoDefaultVariant, catalog.resolveEffort("mock/alpha", agent.EffortAuto), "Auto sends the default variant")
+	assert.Empty(t, catalog.resolveEffort("mock/beta", agent.EffortAuto), "a model with no variant offers no Auto")
 	assert.Empty(t, catalog.resolveEffort("mock/alpha", "extreme"), "a variant the model lacks sends none")
 	assert.Empty(t, catalog.resolveEffort("mock/beta", "high"))
 	assert.Empty(t, catalog.resolveEffort("mock/gone", "high"))
@@ -204,6 +205,26 @@ func TestMiMoCatalogResolve(t *testing.T) {
 	assert.False(t, catalog.hasMode("general"), "a subagent cannot run a prompt")
 }
 
+// GET /agent states each agent's configured model as MiMo 0.1.18's Agent
+// schema does: `model` for a `provider/model` string, `modelRef` for a model
+// group, and the configured `variant`.
+func TestMiMoAgentInfoReadsTheConfiguredModel(t *testing.T) {
+	t.Parallel()
+	var agents []mimoAgentInfo
+	require.NoError(t, json.Unmarshal([]byte(`[
+  {"name":"build","mode":"primary","model":{"modelID":"alpha","providerID":"mock"},"variant":"low","options":{}},
+  {"name":"plan","mode":"primary","modelRef":"standard","variant":"high"},
+  {"name":"general","mode":"subagent"}
+]`), &agents))
+	require.Len(t, agents, 3)
+	assert.Equal(t, &mimoModelRef{ProviderID: "mock", ModelID: "alpha"}, agents[0].Model)
+	assert.Equal(t, "low", agents[0].Variant)
+	assert.Equal(t, "standard", agents[1].ModelRef)
+	assert.Nil(t, agents[1].Model)
+	assert.Nil(t, agents[2].Model)
+	assert.Empty(t, agents[2].Variant)
+}
+
 func TestMiMoEfforts(t *testing.T) {
 	t.Parallel()
 	assert.Nil(t, mimoEfforts(nil))
@@ -214,4 +235,14 @@ func TestMiMoEfforts(t *testing.T) {
 		ids = append(ids, effort.GetId())
 	}
 	assert.Equal(t, []string{agent.EffortAuto, "high", "medium", "minimal"}, ids)
+
+	// A native variant named `auto` would give LeapMux's Auto option a second meaning.
+	withAuto := mimoEfforts(map[string]json.RawMessage{"auto": nil, "high": nil})
+	ids = ids[:0]
+	for _, effort := range withAuto {
+		ids = append(ids, effort.GetId())
+	}
+	assert.Equal(t, []string{agent.EffortAuto, "high"}, ids, "the native auto variant is not listed beside Auto")
+	assert.Same(t, mimoAutoEffort, withAuto[0], "the one auto option is LeapMux's Auto")
+	assert.Nil(t, mimoEfforts(map[string]json.RawMessage{"auto": nil}), "a native auto variant alone is no effort axis")
 }

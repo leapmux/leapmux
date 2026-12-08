@@ -108,9 +108,18 @@ type Agent struct {
 	// from the last runtime state observed. session/goal sends it as
 	// expectedRevision so a goal write that races a change the agent just made
 	// is refused rather than silently overwriting it.
-	stateRevision        int64
-	model                string // the composite catalog id, providerId/modelId
-	thoughtLevel         string
+	stateRevision int64
+	model         string // the composite catalog id, providerId/modelId
+	// thoughtLevel is the level that the session runs: the snapshot's
+	// `thoughtLevel.current`, or the level of the last request until a snapshot
+	// states one. Empty when no level runs or none is known.
+	thoughtLevel string
+	// selectedThoughtLevel is the selection: the thought level that someone chose, a
+	// level or Auto, from the launch options or an UpdateSettings request. "" when
+	// nobody chose one. No snapshot writes it, so a level that ZCode reports never
+	// becomes the selection, and the Worker never stores one. See
+	// thoughtLevelAxisLocked.
+	selectedThoughtLevel string
 	modelObserved        bool
 	thoughtLevelObserved bool
 	// mode is the session's native mode, `settings.mode.current`: build, edit, yolo or
@@ -239,8 +248,7 @@ type Agent struct {
 	// observedThoughtLevels is the thought-level list the app-server reports for
 	// the CURRENT model (settings.thoughtLevel.available). It is authoritative and
 	// model-dependent, so it overrides the catalog's variants for the running model.
-	observedThoughtLevels  []*agent.EffortInfo
-	observedThoughtDefault string
+	observedThoughtLevels []*agent.EffortInfo
 	// liveModels is the one normalized record per model id. liveModelOrder keeps
 	// the app-server's order without copying each record's metadata into parallel
 	// maps that can drift.

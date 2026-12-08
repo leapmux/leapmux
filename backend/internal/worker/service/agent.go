@@ -929,7 +929,8 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			applyResult := unresolvedSettingsResult(newOptions)
 			if live {
 				// Try a live update first; fall back to a full restart for changes the
-				// provider can't apply in place (e.g. Claude Code switching effort to auto).
+				// provider can't apply in place (e.g. Claude Code switching to the account's
+				// default model, which only a relaunch resolves).
 				if settled, result := svc.applySettingsLive(dbAgent, newOptions, storedOptions, preset); result.AppliedLive {
 					settledOptions = settled
 					applyResult = result
@@ -2194,9 +2195,9 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	// this means set_permission_mode is sent after the initialize/startup
 	// sequence has fully settled, while the ACTIVE broadcast still carries
 	// the preserved DB value. A change the provider can't apply live (e.g. a
-	// model switch made during startup to a model that lacks the effort, which
-	// resets the effort to auto and so needs a relaunch) returns false; we
-	// relaunch below so the switch takes effect rather than being silently dropped.
+	// switch made during startup to Claude Code's account-default model, which only
+	// a relaunch resolves) returns false; we relaunch below so the switch takes
+	// effect rather than being silently dropped.
 	relaunch := false
 	if !unchangedOptions {
 		if !svc.Agents.UpdateSettings(agentID, latestOpts.Options).AppliedLive {
@@ -2261,8 +2262,8 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 
 // relaunchForStartupSettingsChange restarts the agent with opts after a settings
 // change that landed during the startup window required a relaunch (the live
-// update could not apply it -- e.g. a model switch to a model that lacks the effort
-// resets it to auto, which the CLI only honors on a fresh launch). Without this
+// update could not apply it -- e.g. Claude Code's switch to the account's default
+// model, which only a fresh launch applies). Without this
 // the change is written to the DB but never applied to the running process,
 // leaving the agent on its launch settings. Returns the refreshed db row, or
 // fallback when the relaunch or its persistence fails, plus whether a process
@@ -2943,10 +2944,10 @@ func (svc *Service) acceptExposedOptions(agentID string, provider leapmuxv1.Agen
 	return accepted
 }
 
-// resetEffortToAutoIfUnsupported resets newOptions' effort to EffortAuto, in place, when it
-// wouldn't be valid for the model the edit settles on -- for a provider that owns a model-dependent
-// effort catalog, which Registry.ManagesEffort states (Claude/Codex/Pi from their static catalogs,
-// and native Copilot, whose account decides both the models and their tiers):
+// clearEffortUnsupportedByModel clears newOptions' effort, in place, when it wouldn't be valid
+// for the model the edit settles on -- for a provider that owns a model-dependent effort catalog,
+// which Registry.ManagesEffort states (Claude/Codex/Pi from their static catalogs, and native
+// Copilot, whose account decides both the models and their tiers):
 //   - whether or not the model switched, when the settled model is one the catalog describes and
 //     the effort that WOULD persist -- whether explicitly sent (CLI `--effort xhigh`) OR inherited
 //     from the stored row -- is not a tier that model offers. Validating the MERGED value (not just
@@ -2958,34 +2959,38 @@ func (svc *Service) acceptExposedOptions(agentID string, provider leapmuxv1.Agen
 //     the new model AND offers the inherited tier. The client sends only the axis that the user
 //     changed, so such a switch carries the model alone, and the user expects the tier to stay
 //     (Opus at xhigh, then Sonnet, stays at xhigh). When the catalog cannot show that the new model
-//     accepts the tier, the new model picks its own default instead. The catalog cannot show it
+//     accepts the tier, the agent's own configuration decides instead. The catalog cannot show it
 //     for a model that it omits or for the account-default placeholder, and a stale tier there can
 //     stop a native process at startup.
 //
-// EffortAuto is offered by every model, so resetting to it is always valid. An ACP provider's
-// effort is a server-driven axis independent of the model (or it has none, like Cursor), so this is
-// a no-op for them. Compares NORMALIZED model ids, not the raw strings: a model merely re-spelled
-// into the same normalized id (a CLI alias, or the account-default sentinel resolving to its
-// concrete id) is not a real switch and must not reset the user's effort -- mirroring
+// It clears the tier rather than storing EffortAuto: Auto is a choice, and the user chose
+// neither Auto nor the new model's default. With no effort, the agent's CLI runs the level of its
+// own configuration, and the provider reports what it runs. A provider handles the cleared tier
+// on the model switch itself: the request states no effort, so the provider stops stating a held
+// tier that the new model does not offer. An effort that nobody chose stays absent, because there
+// is nothing to validate. An ACP provider's effort is an axis its server owns (or it has none),
+// so this is a no-op for them. Compares NORMALIZED model ids, not the raw strings: a model merely
+// re-spelled into the same normalized id (a CLI alias, or the account-default sentinel resolving
+// to its concrete id) is not a real switch and must not clear the user's effort -- mirroring
 // reportModelChange's normalized comparison used for the settings_changed notification.
-func resetEffortToAutoIfUnsupported(registry *agent.Registry, provider leapmuxv1.AgentProvider, newOptions OptionMap, catalog []*leapmuxv1.AvailableOptionGroup, oldModel, newModel, explicitEffort string) {
-	if !registry.ManagesEffort(provider) {
+func clearEffortUnsupportedByModel(registry *agent.Registry, provider leapmuxv1.AgentProvider, newOptions OptionMap, catalog []*leapmuxv1.AvailableOptionGroup, oldModel, newModel, explicitEffort string) {
+	merged := newOptions[agent.OptionIDEffort]
+	if merged == "" || !registry.ManagesEffort(provider) {
 		return
 	}
 	switched := registry.NormalizeModelID(provider, newOptions[agent.OptionIDModel]) != registry.NormalizeModelID(provider, oldModel)
-	merged := newOptions[agent.OptionIDEffort]
 	// An effort can only be judged against a model whose effort set is known (ModelEffortKnown).
 	// A model ABSENT from the catalog -- e.g. a tier valid in the running provider's live catalog
 	// but missing from a stopped agent's static seed -- is left for the running session to
 	// validate, so a CLI `agent set --model <new> --effort xhigh` on a stopped agent doesn't
-	// silently clobber a valid effort to auto. Mirrors ValidateLaunchOptions's deliberate
-	// non-validation of model/effort against the seed.
+	// silently clear a valid effort. Mirrors ValidateLaunchOptions's deliberate non-validation of
+	// model/effort against the seed.
 	known := registry.ModelEffortKnown(catalog, provider, newModel)
-	offered := merged != "" && known && registry.EffortSupportedByModel(catalog, provider, newModel, merged)
-	unsupported := merged != "" && known && !offered
+	offered := known && registry.EffortSupportedByModel(catalog, provider, newModel, merged)
+	unsupported := known && !offered
 	switchedWithoutEffort := switched && explicitEffort == ""
 	if unsupported || (switchedWithoutEffort && !offered) {
-		newOptions[agent.OptionIDEffort] = agent.EffortAuto
+		delete(newOptions, agent.OptionIDEffort)
 	}
 }
 
@@ -3006,8 +3011,8 @@ func (svc *Service) editCatalog(dbAgent *db.Agent, model string) []*leapmuxv1.Av
 
 // sanitizeIncomingOptions turns a raw UpdateAgentSettings options map into the full,
 // validated option set to persist and apply: it drops axes the provider can't apply,
-// merges the rest over the agent's current options, resets an effort that the settled model
-// does not offer for catalog-effort providers (see resetEffortToAutoIfUnsupported), and fills
+// merges the rest over the agent's current options, clears an effort that the settled model
+// does not offer for catalog-effort providers (see clearEffortUnsupportedByModel), and fills
 // the provider's permission-mode and other defaults.
 func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incoming OptionMap, preset *leapmuxv1.PermissionPreset) (OptionMap, error) {
 	agentID, provider := dbAgent.ID, dbAgent.AgentProvider
@@ -3029,7 +3034,7 @@ func (svc *Service) sanitizeIncomingOptions(dbAgent *db.Agent, oldOptions, incom
 
 	accepted := svc.acceptExposedOptions(agentID, provider, incoming, catalog)
 	newOptions := svc.Agents.Registry().Plugin(provider).ResolveOptionConflicts(oldOptions, accepted)
-	resetEffortToAutoIfUnsupported(svc.Agents.Registry(), provider, newOptions, catalog, oldModel, newModel, accepted[agent.OptionIDEffort])
+	clearEffortUnsupportedByModel(svc.Agents.Registry(), provider, newOptions, catalog, oldModel, newModel, accepted[agent.OptionIDEffort])
 
 	// Stamp the provider's default permission mode only when it actually has one.
 	// Providers with no permission-mode axis (OpenCode/Kilo primary-agent, Reasonix
@@ -3076,7 +3081,7 @@ func (svc *Service) applySettingsToRunningAgent(agentID string, applied OptionMa
 // Providers apply what they can without a restart (Codex applies to the next turn; Claude
 // Code applies model/effort/permission changes via apply_flag_settings) and return true;
 // they return false only for changes they can't apply live -- e.g. Claude Code switching
-// effort back to auto, which needs a relaunch without --effort -- and the caller then
+// to the account's default model, which only a relaunch resolves -- and the caller then
 // restarts. Returns the settled options (the request overlaid with what the provider
 // confirmed) and whether the change was applied live.
 func (svc *Service) applySettingsLive(dbAgent db.Agent, newOptions, storedOptions OptionMap, preset *leapmuxv1.PermissionPreset) (OptionMap, agent.SettingsApplyResult) {
@@ -3114,6 +3119,13 @@ func (svc *Service) applySettingsLive(dbAgent db.Agent, newOptions, storedOption
 		if err != nil {
 			slog.Warn("failed to persist settled options after live update", "agent_id", agentID, "error", err)
 		}
+	}
+	// A live update can change the catalog without changing a stored option: the level that
+	// an effort that nobody chose runs (its observed value) moves with the model. The response
+	// carries option values only, so persist the live catalog and broadcast it when it changed,
+	// as a provider's own settings refresh does. The restart path broadcasts its catalog itself.
+	if sink := svc.Output.sinkForAgent(agentID); sink != nil {
+		sink.broadcastChangedCatalog()
 	}
 	return settledOptions, result
 }

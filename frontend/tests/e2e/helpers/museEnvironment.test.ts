@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createMuseEnvironment } from './museEnvironment'
+import { createMuseEnvironment, MUSE_CONFIGURED_EFFORT, MUSE_MODEL_EFFORTS } from './museEnvironment'
 import { writeNodeLauncher } from './nodeLauncher'
 import { privateFileMode } from './privateConfigFile'
 
@@ -43,6 +43,26 @@ describe('createMuseEnvironment', () => {
     expect(settings).not.toHaveProperty('compaction_strategy')
     expect(settings).not.toHaveProperty('context_compaction_soft_threshold')
     expect(settings).not.toHaveProperty('context_compaction_hard_threshold')
+  })
+
+  it('writes the effort tiers under the key that Muse reads, and a configured effort outside each default', () => {
+    createMuseEnvironment({
+      ...options(),
+      alternateModelID: 'muse-spark-fixture-alt',
+    })
+    const settings = JSON.parse(readFileSync(join(home, '.config/muse/settings.json'), 'utf8'))
+    const tiers = (model: { reasoning_effort_variants: { tier: string }[] }) => model.reasoning_effort_variants.map(variant => variant.tier)
+    expect(settings.model_catalog.map(tiers)).toEqual([
+      [...MUSE_MODEL_EFFORTS.primary.tiers],
+      [...MUSE_MODEL_EFFORTS.alternate.tiers],
+    ])
+    for (const model of settings.model_catalog) {
+      expect(model).not.toHaveProperty('variants')
+      expect(model).not.toHaveProperty('default_reasoning_effort')
+    }
+    expect(settings.reasoning_effort).toBe(MUSE_CONFIGURED_EFFORT)
+    expect([MUSE_MODEL_EFFORTS.primary.catalogDefault, MUSE_MODEL_EFFORTS.alternate.catalogDefault]).not.toContain(MUSE_CONFIGURED_EFFORT)
+    expect(MUSE_MODEL_EFFORTS.alternate.tiers).not.toContain(MUSE_MODEL_EFFORTS.primary.catalogDefault)
   })
 
   it.each([

@@ -63,11 +63,7 @@ func (a *Agent) childConnection(childKey, childAgentID string) (*Agent, error) {
 	childLaunch.onTurnEnd = func(status bgtask.Status) {
 		a.closeBoundChildTurn(childKey, status)
 	}
-	started, startErr := startProcess(a.Context(), childOpts, childSink, childLaunch)
-	var child *Agent
-	if startErr == nil {
-		child = started.(*Agent)
-	}
+	child, startErr := startProcess(a.Context(), childOpts, childSink, childLaunch)
 	a.childConnMu.Lock()
 	if a.childClosing && child != nil {
 		startErr = errAgentStopped

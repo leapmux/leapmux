@@ -1,8 +1,9 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
 import { MOCK_MODELS, MOCK_PROVIDER_IDS, ZCODE_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
-import { exerciseAutomaticEffort, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption } from '../helpers/nativeSettings'
-import { expectSettingsChip } from '../helpers/ui'
+import { sendNativeAnswer } from '../helpers/nativeConversation'
+import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { zcodeTest } from '../zcode-fixtures'
 
 /** The default model of the ZCode fixture. */
@@ -39,23 +40,33 @@ zcodeTest('keeps the chosen effort after a model switch and a reload', async ({ 
 
 // The plain model turns its reasoning off. ZCode (app 3.14.4) still reports a thought-level axis for it, with the
 // levels Enabled and Disabled, so the effort control stays and a model without levels cannot hide it here. The round trip
-// passes through a model that lacks Low. ZCode's snapshot then reports the level that the default model runs, Max
-// (`zcode/settings.go`, `applySettingsSnapshotLocked`), and the next request carries it.
-zcodeTest('settles a defined effort after a round trip through a model without the chosen level', async ({ native }) => {
+// passes through a model that lacks Low, so the Worker clears the choice, and nothing is stored from then on. ZCode
+// refuses a model selection without a level, so each switch states the level that runs when the new model offers it,
+// else the new model's declared default: Max for the flash model. The menu shows that level as configured, and the next
+// request carries it.
+zcodeTest('stores no effort after a round trip through a model without the chosen level', async ({ native }) => {
   await exerciseEffortModelRoundTrip(native, {
     effortGroupId: 'effort',
     model: FLASH_MODEL_ID,
     chosen: 'low',
     via: ZCODE_PLAIN_MODEL_ID,
-    viaEfforts: ['auto', 'enabled', 'disabled'],
-    settled: 'max',
+    viaEfforts: ['auto', 'disabled', 'enabled'],
+    settled: { observed: 'max', chip: 'Max (configured)' },
     nativeProof: expectFlashAtMax,
   })
 })
 
-// Auto relaunches the session with no thought level (`zcode/settings.go`, `IsEffortAutoTransition`), and ZCode reports
-// the level that it then runs. The menu shows that level in place of Auto. ZCode starts each mock model at Max, so a
-// model switch from an automatic session cannot tell a kept level from the default of the new model.
-zcodeTest('shows the level that ZCode runs for an automatic effort', async ({ native }) => {
-  await exerciseAutomaticEffort(native, { effortGroupId: 'effort', runs: 'max', nativeProof: expectFlashAtMax })
+// Auto runs the default level of the model, which ZCode states as `reasoning.defaultLevel` in its model list. The agent
+// sends that level live through session/setThoughtLevel (`zcode/settings.go`, `applyZCodeThoughtLevelAxis`), and the menu
+// keeps Auto, although ZCode reports the level that runs. The fixture pins High, and each mock model defaults to Max.
+zcodeTest('choosing Auto runs the default level of the model and stays selected', async ({ native }) => {
+  const { page } = native
+  await waitForNativeSettingsHydrated(page)
+  await chooseSettingsOption(page, 'effort-auto')
+  await waitForSettingsIdle(page)
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+  await expectSettingsOptionChosen(page, 'effort-auto')
+  const live = await sendNativeAnswer(native, 'Reply once at the automatic effort.', 'ZCode answered at the automatic effort.')
+  expectFlashAtMax(live)
+  await exerciseRestoredNativeOption(native, { groupId: 'effort', value: 'auto', nativeProof: expectFlashAtMax })
 })

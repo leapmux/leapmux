@@ -1,13 +1,17 @@
 package cline
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -29,7 +33,7 @@ func TestOptionGroupsStateEveryAxis(t *testing.T) {
 	r := newRig(t)
 	current := agent.CurrentOptions(r.agent.OptionGroups())
 	assert.Equal(t, testModel, current[agent.OptionIDModel])
-	assert.Equal(t, agent.EffortAuto, current[agent.OptionIDEffort])
+	assert.NotContains(t, current, agent.OptionIDEffort, "a new agent states no effort, and Cline reports none")
 	assert.Equal(t, contracts.ClinePermissionModeAct, current[agent.OptionIDPermissionMode])
 	assert.Equal(t, "true", current["agentTeams"])
 	snapshot := r.agent.SettingsSnapshot()
@@ -56,7 +60,7 @@ func TestLaunchSettingsFallBack(t *testing.T) {
 	})
 	settings := r.agent.settings
 	assert.Equal(t, testModel, settings.model, "an unknown model runs the configured one")
-	assert.Equal(t, agent.EffortAuto, settings.effort)
+	assert.Empty(t, settings.effort, "an unknown effort leaves the level to the Cline settings")
 	assert.Equal(t, contracts.ClinePermissionModeAct, settings.permissionMode)
 
 	r = newRig(t, func(c *rigConfig) {
@@ -121,23 +125,188 @@ func TestAnEffortChangeAppliesAtOnce(t *testing.T) {
 	}, updates(t, r.hub))
 }
 
-func TestAReturnToAutoEffortRebuildsTheSession(t *testing.T) {
+// A new agent states no effort, so the level of the user's Cline settings runs. Cline's hub
+// reports no level, so the agent reports no effort, and never Auto.
+func TestANewAgentStatesNoEffort(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, "high") })
-	r.hub.store(r.sessionID(), []any{map[string]any{"role": "user", "content": "Hi."}})
-	result := r.agent.UpdateSettings(options(agent.OptionIDEffort, agent.EffortAuto))
-	assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)
-	require.Len(t, r.hub.commandsNamed(commandSessionDetach), 1)
-	creates := r.hub.commandsNamed(commandSessionCreate)
-	require.Len(t, creates, 2)
-	var runtime map[string]any
-	require.True(t, creates[1].field("runtimeOptions", &runtime))
-	assert.NotContains(t, runtime, "reasoningEffort", "Auto sends no reasoning setting")
-	assert.NotContains(t, runtime, "thinking")
+	r := newRig(t)
 	var config map[string]any
-	require.True(t, creates[1].field("sessionConfig", &config))
+	require.True(t, r.hub.commandsNamed(commandSessionCreate)[0].field("sessionConfig", &config))
 	assert.NotContains(t, config, "reasoningEffort")
 	assert.NotContains(t, config, "thinking")
+	assert.Empty(t, updates(t, r.hub), "nothing clears the configured level")
+	assert.NotContains(t, r.agent.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+}
+
+// An effort that nobody chose stays unset through a mode rebuild, a model switch and a
+// context clear. Cline's hub reports no effective level, so the agent has no observed level
+// either, and no settings report carries an effort.
+func TestAnUnsetEffortHasNoCurrentAndNoObservedValue(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	requireUnset := func(step string) {
+		t.Helper()
+		group := optionids.GroupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group, step)
+		assert.Empty(t, group.GetCurrentValue(), step)
+		assert.Empty(t, group.GetObservedValue(), step)
+		assert.NotContains(t, r.agent.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort, step)
+		r.agent.Mu.Lock()
+		effort := r.agent.settings.effort
+		r.agent.Mu.Unlock()
+		assert.Empty(t, effort, step)
+	}
+	requireUnset("a new agent")
+	r.hub.store(r.sessionID(), []any{})
+	r.agent.UpdateSettings(options(agent.OptionIDPermissionMode, contracts.ClinePermissionModePlan))
+	require.Len(t, r.hub.commandsNamed(commandSessionCreate), 2, "the mode rebuilds the session")
+	requireUnset("a mode rebuild")
+	r.agent.UpdateSettings(options(agent.OptionIDModel, "gpt-5.5"))
+	requireUnset("a model switch")
+	assert.Empty(t, r.sink.LastSettingsRefresh().Effort, "no settings refresh stores an effort")
+	sessionID, err := r.agent.ClearContext()
+	require.NoError(t, err)
+	t.Cleanup(func() { releaseSession(sessionID, r.agent.AgentID()) })
+	requireUnset("a context clear")
+	for _, create := range r.hub.commandsNamed(commandSessionCreate) {
+		var config map[string]any
+		require.True(t, create.field("sessionConfig", &config))
+		assert.NotContains(t, config, "reasoningEffort", "no create states an effort")
+	}
+	for _, u := range updates(t, r.hub) {
+		assert.NotContains(t, u, "reasoningEffort", "no update states an effort")
+	}
+}
+
+// Auto runs the model's default reasoning. A null effort clears the level of the user's
+// Cline settings, live, in the session that runs.
+func TestAutoEffortAppliesLive(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, "high") })
+	result := r.agent.UpdateSettings(options(agent.OptionIDEffort, agent.EffortAuto))
+	settlement := result.Settlements[agent.OptionIDEffort]
+	require.Equal(t, agent.OptionSettlementConfirmed, settlement.State)
+	require.NotNil(t, settlement.Value)
+	assert.Equal(t, agent.EffortAuto, *settlement.Value)
+	assert.Equal(t, []map[string]any{{"thinking": true, "reasoningEffort": nil}}, updates(t, r.hub))
+	assert.Empty(t, r.hub.commandsNamed(commandSessionDetach), "no rebuild")
+	assert.Len(t, r.hub.commandsNamed(commandSessionCreate), 1)
+	assert.Equal(t, agent.EffortAuto, r.agent.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+}
+
+// lastNullUpdate returns the session of the last session.update_connection, and whether
+// that update cleared the effort and nothing else.
+func lastNullUpdate(t *testing.T, hub *fakeHub) (string, bool) {
+	t.Helper()
+	commands := hub.commandsNamed(commandUpdateConnection)
+	if len(commands) == 0 {
+		return "", false
+	}
+	last := commands[len(commands)-1]
+	var u map[string]any
+	require.True(t, last.field("updates", &u))
+	value, present := u["reasoningEffort"]
+	return last.str("sessionId"), len(u) == 1 && present && value == nil
+}
+
+// session.create cannot carry the null that clears the configured level: Cline reads
+// `reasoningEffort ?? <configured level>` when it builds a session. So a session that opens
+// on Auto receives the null right after the create, new or resumed.
+func TestAStartupOnAutoClearsTheConfiguredEffort(t *testing.T) {
+	t.Parallel()
+	for _, resume := range []bool{false, true} {
+		t.Run(fmt.Sprintf("resume=%v", resume), func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, func(c *rigConfig) {
+				c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto)
+				c.noSession = true
+			})
+			resumeID := ""
+			if resume {
+				resumeID = "stored-auto-" + strconv.FormatInt(fakeSessionSeq.Add(1), 10)
+				r.hub.store(resumeID, []any{})
+			}
+			sessionID, err := r.agent.openSession(context.Background(), r.agent.settings, resumeID)
+			require.NoError(t, err)
+			t.Cleanup(func() { releaseSession(sessionID, r.agent.AgentID()) })
+			var config map[string]any
+			require.True(t, r.hub.commandsNamed(commandSessionCreate)[0].field("sessionConfig", &config))
+			assert.Equal(t, true, config["thinking"])
+			assert.NotContains(t, config, "reasoningEffort", "session.create cannot carry the null")
+			target, cleared := lastNullUpdate(t, r.hub)
+			assert.True(t, cleared, "the null follows the create")
+			assert.Equal(t, sessionID, target)
+			assert.Equal(t, agent.EffortAuto, r.agent.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+		})
+	}
+}
+
+// A rebuild creates the session again, so it states the null again.
+func TestARebuildOnAutoClearsTheConfiguredEffortAgain(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto) })
+	r.hub.store(r.sessionID(), []any{})
+	result := r.agent.UpdateSettings(options(agent.OptionIDPermissionMode, contracts.ClinePermissionModePlan))
+	require.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDPermissionMode].State)
+	require.Len(t, r.hub.commandsNamed(commandSessionCreate), 2)
+	assert.Len(t, r.hub.commandsNamed(commandUpdateConnection), 2, "the startup and the rebuild each state the null")
+	target, cleared := lastNullUpdate(t, r.hub)
+	assert.True(t, cleared)
+	assert.Equal(t, r.sessionID(), target)
+	assert.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort])
+}
+
+// A context clear creates a new session, so it states the null on that session.
+func TestAContextClearOnAutoClearsTheConfiguredEffort(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto) })
+	sessionID, err := r.agent.ClearContext()
+	require.NoError(t, err)
+	t.Cleanup(func() { releaseSession(sessionID, r.agent.AgentID()) })
+	target, cleared := lastNullUpdate(t, r.hub)
+	assert.True(t, cleared)
+	assert.Equal(t, sessionID, target)
+	assert.Equal(t, agent.EffortAuto, r.agent.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+}
+
+// Cline merges each field of an update alone, so a model switch keeps the cleared level,
+// and Auto follows the new model with no second field.
+func TestAModelSwitchKeepsAuto(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto) })
+	before := len(r.hub.commandsNamed(commandUpdateConnection))
+	result := r.agent.UpdateSettings(options(agent.OptionIDModel, "gpt-5.5", agent.OptionIDEffort, agent.EffortAuto))
+	assert.Equal(t, []map[string]any{{"modelId": "gpt-5.5"}}, updates(t, r.hub)[before:])
+	assert.Empty(t, r.hub.commandsNamed(commandSessionDetach))
+	for key, want := range map[string]string{agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: agent.EffortAuto} {
+		settlement := result.Settlements[key]
+		assert.Equal(t, agent.OptionSettlementConfirmed, settlement.State, key)
+		require.NotNil(t, settlement.Value, key)
+		assert.Equal(t, want, *settlement.Value, key)
+	}
+}
+
+// A level after Auto states that level.
+func TestALevelAfterAutoIsStated(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, agent.EffortAuto) })
+	before := len(r.hub.commandsNamed(commandUpdateConnection))
+	result := r.agent.UpdateSettings(options(agent.OptionIDEffort, "high"))
+	assert.Equal(t, []map[string]any{{"thinking": true, "reasoningEffort": "high"}}, updates(t, r.hub)[before:])
+	assert.Equal(t, "high", result.SurfacedOptions[agent.OptionIDEffort])
+}
+
+// A refused Auto leaves the settlement unresolved, and the agent reports the level that the
+// session still runs.
+func TestARefusedAutoStaysUnresolved(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) { c.opts.Options = options(agent.OptionIDEffort, "high") })
+	r.hub.handle(commandUpdateConnection, func(fakeCommand) fakeReply {
+		return fakeReply{Code: "invalid_config", Message: "The update was refused."}
+	})
+	result := r.agent.UpdateSettings(options(agent.OptionIDEffort, agent.EffortAuto))
+	assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDEffort].State)
+	assert.Equal(t, "high", result.SurfacedOptions[agent.OptionIDEffort])
 }
 
 func TestAModeChangeRebuildsTheSessionWithItsConversation(t *testing.T) {
@@ -287,16 +456,39 @@ func TestAnInvalidValueChangesNothing(t *testing.T) {
 	assert.Equal(t, testModel, r.sink.LastSettingsRefresh().Model, "the stored value is corrected to the one that runs")
 }
 
-func TestAnEffortTheNewModelLacksFallsBackToAuto(t *testing.T) {
+// The Worker clears a held level that the new model does not offer, so the update states
+// the model with no effort. The session then stops stating the level: an update can only
+// state or clear a field, so the session is built again, which reloads the level of the
+// user's Cline settings. Cline reports no level, so the agent reports no effort.
+func TestAnEffortTheNewModelLacksIsCleared(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, func(c *rigConfig) {
-		c.selection = providerSelection{Provider: "anthropic", Model: "claude-opus-5"}
-		c.opts.Options = options(agent.OptionIDEffort, "xhigh")
-	})
-	r.hub.store(r.sessionID(), []any{})
-	r.agent.UpdateSettings(options(agent.OptionIDModel, "claude-haiku-4-5"))
-	assert.Equal(t, agent.EffortAuto, r.agent.settings.effort)
-	assert.Equal(t, "claude-haiku-4-5", r.agent.settings.model)
+	for _, tc := range []struct {
+		name, provider, configured, held, model string
+	}{
+		{name: "a model without levels", provider: "anthropic", configured: "claude-opus-5", held: "xhigh", model: "claude-haiku-4-5"},
+		{name: "a model whose levels lack the held one", provider: "openai-native", configured: "gpt-5.6", held: "max", model: "gpt-5.5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, func(c *rigConfig) {
+				c.selection = providerSelection{Provider: tc.provider, Model: tc.configured}
+				c.opts.Options = options(agent.OptionIDEffort, tc.held)
+			})
+			r.hub.store(r.sessionID(), []any{})
+			result := r.agent.UpdateSettings(options(agent.OptionIDModel, tc.model))
+			assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDModel].State)
+			assert.Empty(t, r.agent.settings.effort)
+			assert.Equal(t, tc.model, r.agent.settings.model)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			creates := r.hub.commandsNamed(commandSessionCreate)
+			require.Len(t, creates, 2, "the session is built again with the configured level")
+			var config map[string]any
+			require.True(t, creates[1].field("sessionConfig", &config))
+			assert.Equal(t, tc.model, config["modelId"])
+			assert.NotContains(t, config, "reasoningEffort")
+			assert.NotContains(t, config, "thinking")
+		})
+	}
 }
 
 // A model switch that keeps the effort sends the model alone. The worker sends the model and the
@@ -340,7 +532,14 @@ func TestNeedsRebuild(t *testing.T) {
 	assert.True(t, act.needsRebuild(auto, act.configExtensions()), "Auto-approve loads other extensions")
 	assert.True(t, auto.needsRebuild(act, auto.configExtensions()))
 	assert.False(t, act.needsRebuild(high, act.configExtensions()))
-	assert.True(t, high.needsRebuild(act, high.configExtensions()))
+	assert.False(t, high.needsRebuild(act, high.configExtensions()), "Auto applies live")
+	// Only a build reloads the level of the Cline settings, so a move to no effort rebuilds.
+	unset := act
+	unset.effort = ""
+	assert.True(t, high.needsRebuild(unset, high.configExtensions()))
+	assert.True(t, act.needsRebuild(unset, act.configExtensions()))
+	assert.False(t, unset.needsRebuild(high, unset.configExtensions()))
+	assert.False(t, unset.needsRebuild(act, unset.configExtensions()))
 
 	// A move between Act and Auto-approve during a turn applies the policy at
 	// once, and the runtime keeps the extensions of the mode that built it.
@@ -467,7 +666,7 @@ func TestAChangeThatClineRefusesKeepsTheValueThatRuns(t *testing.T) {
 	assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDModel].State)
 	assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDEffort].State)
 	assert.Equal(t, testModel, r.agent.settings.model)
-	assert.Equal(t, agent.EffortAuto, r.agent.settings.effort)
+	assert.Empty(t, r.agent.settings.effort, "the effort that nobody chose stays unset")
 	assert.Equal(t, testModel, r.sink.LastSettingsRefresh().Model)
 }
 

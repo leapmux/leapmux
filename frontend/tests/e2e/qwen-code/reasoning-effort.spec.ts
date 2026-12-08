@@ -26,15 +26,17 @@ qwenTest('keeps the chosen effort after a model switch and a reload', async ({ n
 })
 
 // Qwen Code 0.24.7 states no `reasoning_effort` option for a model without a reasoning capability, so the control
-// hides. When the reasoning model returns, Qwen starts it at its `defaultEffort`, High, and the ACP base shows it.
-qwenTest('hides the effort for a model without reasoning and settles a defined effort after the round trip', async ({ native }) => {
+// hides, and the Worker drops the chosen level. When the reasoning model returns, Qwen starts it at its
+// `defaultEffort`, High. Nobody chose that level, so the ACP base reports it as observed and the Worker stores no
+// effort. The chip cannot name an observed level of a group whose id is not `effort`, so the spec checks none.
+qwenTest('hides the effort for a model without reasoning and observes the default effort after the round trip', async ({ native }) => {
   await exerciseEffortModelRoundTrip(native, {
     effortGroupId: 'reasoning_effort',
     model: QWEN_MODEL_ID,
     chosen: 'low',
     via: QWEN_PLAIN_MODEL_ID,
     viaEfforts: 'hidden',
-    settled: 'high',
+    settled: { observed: 'high' },
     nativeProof: request => expect(request.body).toMatchObject({ model: MOCK_MODELS.qwen, reasoning_effort: 'high' }),
   })
 })

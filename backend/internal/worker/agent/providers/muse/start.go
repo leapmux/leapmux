@@ -37,11 +37,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		return nil, err
 	}
 	resumeID := opts.Session.ResumeID()
-	if err = a.openSession(resumeID, opts.EffectiveStartupTimeout()); err == nil {
+	if err = a.openSession(resumeID, sessionStart{model: opts.Model(), approvalMode: opts.PermissionMode()}, opts.EffectiveStartupTimeout()); err == nil {
 		err = a.refreshCatalog(opts.EffectiveStartupTimeout())
 	}
-	if err == nil && opts.Effort() != "" && opts.Effort() != agent.EffortAuto {
-		err = a.applyOption(agent.OptionIDEffort, opts.Effort(), opts.EffectiveStartupTimeout())
+	if err == nil {
+		err = a.applyEffortToNewSession(opts.Effort(), opts.EffectiveStartupTimeout())
 	}
 	if err != nil {
 		err = errors.Join(err, c.close())

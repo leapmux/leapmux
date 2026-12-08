@@ -922,7 +922,11 @@ func TestZCodeClearContext_PreservesOutputFromTheReplacementDuringSettings(t *te
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	// A chosen level, which the setter of the replacement session states again.
+	a.Mu.Lock()
 	a.thoughtLevel = "high"
+	a.setThoughtLevelAxisLocked("high")
+	a.Mu.Unlock()
 	zcodeRespondToRequestsForTest(t, a, func(request zcodeSentRequest) json.RawMessage {
 		switch request.Method {
 		case MethodSessionCreate:
@@ -995,7 +999,6 @@ func TestApplyStartupSettings_TheModelLadderNeverReappliesTheRejectedLevel(t *te
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
 	runZCodeSetModelScript(a, stdin,
 		zcodeSetModelRejectLevel("account:p/narrow"),
-		zcodeSetModelRejectMissingLevel("account:p/narrow"),
 		zcodeSetModelAccept(`{"settings":{
       "model":{"current":{"providerId":"account:p","modelId":"narrow"}},
       "thoughtLevel":{"enabled":true,"current":"high","available":[{"value":"low"},{"value":"high"}]}}}`),
@@ -1013,7 +1016,7 @@ func TestApplyStartupSettings_TheModelLadderNeverReappliesTheRejectedLevel(t *te
 
 	requireNoZCodeThoughtLevelRequest(t, stdin, "startup never reapplies the level the ladder just rejected")
 	attempts := zcodeSetModelAttempts(t, stdin)
-	require.Len(t, attempts, 3)
+	require.Len(t, attempts, 2)
 	assert.Equal(t, "low", attempts[0].ReasoningLevel)
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -1029,7 +1032,6 @@ func TestApplyStartupSettings_AnExhaustedLadderDoesNotResendTheRejectedLevel(t *
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
 	runZCodeSetModelScript(a, stdin,
 		zcodeSetModelRejectLevel("account:p/narrow"),
-		zcodeSetModelRejectMissingLevel("account:p/narrow"),
 		zcodeSetModelRejectLevel("account:p/narrow"),
 	)
 	done := make(chan struct{})

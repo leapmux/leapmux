@@ -89,7 +89,7 @@ func (a *Agent) createSession(ctx context.Context, settings kimiSettings) (strin
 	if err := kimiCheckID("session", created.ID); err != nil {
 		return "", err
 	}
-	if err := a.postProfile(ctx, created.ID, a.profileConfig(settings, nil)); err != nil {
+	if err := a.postSettingsProfile(ctx, created.ID, settings.effort, a.profileConfig(settings, nil)); err != nil {
 		return "", fmt.Errorf("configure the Kimi Code session: %w", err)
 	}
 	a.dispatchMu.Lock()
@@ -113,6 +113,9 @@ func (a *Agent) createSession(ctx context.Context, settings kimiSettings) (strin
 // resumeSession loads a stored session and subscribes to it. The session keeps
 // its own model and history; only the axes the launch states differently are
 // written to its profile.
+//
+// The stored session reports a concrete level, never Auto, so a launch on Auto
+// always states Auto again: the level can be one that the user chose before.
 func (a *Agent) resumeSession(ctx context.Context, sessionID string, wanted kimiSettings) (kimiStatus, error) {
 	if err := kimiCheckID("session", sessionID); err != nil {
 		return kimiStatus{}, err
@@ -128,9 +131,11 @@ func (a *Agent) resumeSession(ctx context.Context, sessionID string, wanted kimi
 	config := a.profileConfig(wanted, &stored)
 	// A launch that states no model keeps the model of the stored session, so only a stated
 	// model that differs moves it. The stored level then belongs to the old model.
-	a.restateAutoThinking(config, wanted, false, wanted.model != "" && wanted.model != stored.model)
+	if wanted.model != "" && wanted.model != stored.model {
+		a.restateThinkingOnModelSwitch(config, wanted)
+	}
 	if len(config) > 0 {
-		if err := a.postProfile(ctx, sessionID, config); err != nil {
+		if err := a.postSettingsProfile(ctx, sessionID, wanted.effort, config); err != nil {
 			return kimiStatus{}, fmt.Errorf("configure the resumed Kimi Code session: %w", err)
 		}
 		if status, err = a.confirmProfileStatus(ctx, sessionID, config); err != nil {

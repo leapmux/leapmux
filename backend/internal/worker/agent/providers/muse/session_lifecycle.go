@@ -14,7 +14,15 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-func (a *Agent) openSession(resume string, timeout time.Duration) error {
+// sessionStart holds the model and the approval mode that a new session starts on. A resumed
+// session keeps its own, so a resume ignores it.
+type sessionStart struct {
+	model        string
+	approvalMode string
+}
+
+// openSession starts a new session on start, or resumes the stored session resume.
+func (a *Agent) openSession(resume string, start sessionStart, timeout time.Duration) error {
 	params := map[string]any{}
 	method := methodSessionStart
 	if resume != "" {
@@ -28,11 +36,11 @@ func (a *Agent) openSession(resume string, timeout time.Duration) error {
 		method = methodSessionResume
 	} else {
 		params["workspaceRoot"] = a.opts.WorkingDir
-		if !agent.UsesAccountDefaultModel(a.opts.Model()) {
-			params["modelId"] = a.opts.Model()
+		if !agent.UsesAccountDefaultModel(start.model) {
+			params["modelId"] = start.model
 		}
-		if a.opts.PermissionMode() != "" {
-			params["approvalMode"] = a.opts.PermissionMode()
+		if start.approvalMode != "" {
+			params["approvalMode"] = start.approvalMode
 		}
 	}
 	payload, _, err := commandParams(params)
@@ -70,7 +78,12 @@ func (a *Agent) openSession(resume string, timeout time.Duration) error {
 			a.retireSessionTreeLocked(a.sessionID)
 		}
 		a.sessionID = response.Session.ID
+		// A new session holds no standing effort default. A resumed one keeps the default of
+		// its last host, which neither session/resume nor session/read reports. Either way the
+		// agent knows no standing level, and holds no choice, until it states the stored
+		// effort (applyEffortToNewSession).
 		a.settings = make(optionmap.Map)
+		a.effortChoice = ""
 		if response.Session.ModelID != nil && *response.Session.ModelID != "" {
 			a.settings[agent.OptionIDModel] = *response.Session.ModelID
 		}
@@ -146,12 +159,23 @@ func (a *Agent) ClearContext() (string, error) {
 	old := a.sessionID
 	state := a.sessions[old]
 	busy := state != nil && state.turnID != ""
+	// The replacement starts on the model and the approval mode that the agent runs, not on the
+	// launch values, and on the effort that someone chose.
+	start := sessionStart{model: a.settings[agent.OptionIDModel], approvalMode: a.settings[agent.OptionIDPermissionMode]}
+	effort := a.effortChoice
 	a.stateMu.Unlock()
 	if busy {
 		return "", agent.ErrAgentBusy
 	}
-	if err := a.openSession("", a.APITimeout()); err != nil {
+	if err := a.openSession("", start, a.APITimeout()); err != nil {
 		return "", err
+	}
+	// The replacement holds no standing effort default, so it runs the configured level. State the
+	// effort that someone chose, so a chosen Auto or level stays. An effort that nobody chose states
+	// nothing, so the Muse configuration decides again. A refusal cannot undo the replacement, so the
+	// agent keeps it.
+	if err := a.applyEffortToNewSession(effort, a.APITimeout()); err != nil {
+		slog.Warn("state the Muse effort after a context clear", "error", err)
 	}
 	a.dispatcher.mu.Lock()
 	a.stateMu.Lock()

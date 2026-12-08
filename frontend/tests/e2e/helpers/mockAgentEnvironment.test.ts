@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentSearchPathEnv, exeExtensionOnPath, findBinary } from './binaryOnPath'
 import { KIMI_CODE_SERVICE_PATH } from './kimiCodeSurface'
 import { KIMI_ACCOUNT_PROVIDER, kimiAccountCredentialKey } from './kimiEnvironment'
-import { CLINE_PROVIDER_ID, CODEBUDDY_ALT_MODEL_ID, CODEBUDDY_ALT_MODEL_WIRE_ID, CODEBUDDY_MODEL_ID, CODEWHALE_VISION_MODEL_ID, COMMAND_CODE_ALT_MODEL_ID, COMMAND_CODE_MODEL_ID, COMMAND_CODE_REASONING_MODEL_ID, createMockAgentEnvironment, DROID_MOCK_MODEL_IDS, GROK_ALT_MODEL_ID, GROK_REASONING_MODEL_ID, JUNIE_MOCK_MODEL, JUNIE_NATIVE_EFFORT_MODEL, JUNIE_PROXY_PROVIDER, JUNIE_RESPONSES_MODEL, KIMI_MOCK_MODELS, KIRO_E2E_API_KEY, LETTA_MODEL_ID, LETTA_REASONING_MODEL_ID, LETTA_VISION_MODEL_ID, MOCK_IDENTITY_TOKEN, MOCK_MODEL_IDS, MOCK_MODELS, MOCK_PROVIDER_IDS, OH_MY_PI_ALT_MODEL_ID, OH_MY_PI_ALT_MODEL_WIRE_ID, OH_MY_PI_PROFILE, OPENCODE_FAMILY_PLAIN_MODEL_ID, OPENCODE_FAMILY_PLAIN_MODEL_WIRE_ID, PI_PLAIN_MODEL_ID, QODER_ALTERNATE_MODEL_ID, QODER_MODEL_ID, QWEN_ALT_MODEL_ID, QWEN_ALT_MODEL_WIRE_ID, QWEN_MODEL_ID, QWEN_PLAIN_MODEL_ID, QWEN_PLAIN_MODEL_WIRE_ID, REASONIX_ALT_MODEL_ID, REASONIX_ALT_PROVIDER_ID, REASONIX_PLAIN_MODEL_ID, REASONIX_PLAIN_PROVIDER_ID, ZCODE_PLAIN_MODEL_WIRE_ID } from './mockAgentEnvironment'
+import { CLINE_PROVIDER_ID, CODEBUDDY_ALT_MODEL_ID, CODEBUDDY_ALT_MODEL_WIRE_ID, CODEBUDDY_MODEL_ID, CODEWHALE_VISION_MODEL_ID, COMMAND_CODE_ALT_MODEL_ID, COMMAND_CODE_MODEL_ID, COMMAND_CODE_REASONING_MODEL_ID, createMockAgentEnvironment, DROID_MOCK_MODEL_IDS, GROK_ALT_MODEL_ID, GROK_REASONING_MODEL_ID, JUNIE_MOCK_MODEL, JUNIE_NATIVE_EFFORT_MODEL, JUNIE_PROXY_PROVIDER, JUNIE_RESPONSES_MODEL, KIMI_MOCK_MODELS, KIRO_E2E_API_KEY, LETTA_MODEL_ID, LETTA_REASONING_MODEL_ID, LETTA_VISION_MODEL_ID, MOCK_IDENTITY_TOKEN, MOCK_MODEL_IDS, MOCK_MODELS, MOCK_PROVIDER_IDS, OH_MY_PI_ALT_MODEL_ID, OH_MY_PI_ALT_MODEL_WIRE_ID, OH_MY_PI_PROFILE, OPENCODE_FAMILY_PLAIN_MODEL_ID, OPENCODE_FAMILY_PLAIN_MODEL_WIRE_ID, PI_PLAIN_MODEL_ID, QODER_ALTERNATE_MODEL_ID, QODER_MODEL_ID, QODER_REASONING_MODEL_ID, QWEN_ALT_MODEL_ID, QWEN_ALT_MODEL_WIRE_ID, QWEN_MODEL_ID, QWEN_PLAIN_MODEL_ID, QWEN_PLAIN_MODEL_WIRE_ID, REASONIX_ALT_MODEL_ID, REASONIX_ALT_PROVIDER_ID, REASONIX_PLAIN_MODEL_ID, REASONIX_PLAIN_PROVIDER_ID, ZCODE_PLAIN_MODEL_WIRE_ID } from './mockAgentEnvironment'
 import { privateDirectoryMode, privateFileMode } from './privateConfigFile'
 
 const setupBoundary = vi.hoisted(() => {
@@ -1161,6 +1161,7 @@ describe('createMockAgentEnvironment', () => {
     expect(CODEBUDDY_ALT_MODEL_ID).toBe(`custom-local:${CODEBUDDY_ALT_MODEL_WIRE_ID}`)
     expect(QODER_MODEL_ID).toBe(`mockprov/${MOCK_MODELS.deepseek}`)
     expect(QODER_ALTERNATE_MODEL_ID).toBe(`mockprov/${MOCK_MODELS.qoder}`)
+    expect(QODER_REASONING_MODEL_ID).toBe(`mockprov/${MOCK_MODELS.qoderReasoning}`)
     expect(LETTA_MODEL_ID).toBe(`openai-compatible/${MOCK_MODELS.letta}`)
     expect(LETTA_VISION_MODEL_ID).toBe('openai/gpt-4o')
     expect(LETTA_REASONING_MODEL_ID).toBe('openai/gpt-5.4')
@@ -1194,30 +1195,36 @@ describe('createMockAgentEnvironment', () => {
     // and the model call escapes to the real API.
     const settings = JSON.parse(readFileSync(join(qoderHome, 'settings.json'), 'utf8'))
     expect(Object.keys(settings.providers)).toEqual(['mockprov'])
+    const reasoningCapabilities = {
+      vision: true,
+      thinking: {
+        modes: ['adaptive', 'enabled'],
+        preferredMode: 'adaptive',
+        supportsEffort: true,
+        supportedEffortLevels: [
+          'low',
+          'medium',
+          'high',
+          'xhigh',
+          'max',
+        ],
+      },
+    }
     expect(settings.providers.mockprov.models).toEqual([
       {
         model: MOCK_MODELS.deepseek,
         displayName: 'Mock Model',
-        capabilities: {
-          vision: true,
-          thinking: {
-            modes: ['adaptive', 'enabled'],
-            preferredMode: 'adaptive',
-            supportsEffort: true,
-            supportedEffortLevels: [
-              'low',
-              'medium',
-              'high',
-              'xhigh',
-              'max',
-            ],
-          },
-        },
+        capabilities: reasoningCapabilities,
       },
       {
         model: MOCK_MODELS.qoder,
         displayName: 'Alternate Mock Model',
         capabilities: { vision: true },
+      },
+      {
+        model: MOCK_MODELS.qoderReasoning,
+        displayName: 'Reasoning Mock Model',
+        capabilities: reasoningCapabilities,
       },
     ])
     expect(settings.mcpServers.form_probe).toEqual({

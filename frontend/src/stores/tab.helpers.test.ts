@@ -453,14 +453,15 @@ describe('agentTabToInfo model-dependent option groups', () => {
     expect(resolvedCurrent(groups, { model: 'sonnet', effort: 'xhigh' }, 'effort')).toBe('xhigh')
   })
 
-  it('shows the default tier of the new model when it lacks the carried-over effort', () => {
-    // The worker stores auto here, and the new model resolves auto to its default tier.
+  it('shows no tier when the new model lacks the carried-over effort', () => {
+    // The worker clears the tier here, so the agent's own configuration decides, and
+    // the menu shows no level until the agent reports one.
     const groups = infoGroups({
       optionValues: { model: 'sonnet', effort: 'xhigh' },
       optionGroups: catalogFor('opus[1m]'),
     })
 
-    expect(resolvedCurrent(groups, { model: 'sonnet', effort: 'xhigh' }, 'effort')).toBe('high')
+    expect(resolvedCurrent(groups, { model: 'sonnet', effort: 'xhigh' }, 'effort')).toBe('')
   })
 
   it('keeps existing dependent groups when the optimistic model is not a listed option', () => {

@@ -111,6 +111,46 @@ func TestRunAgentGet_SeparatesCurrentSettingsFromTheCatalog(t *testing.T) {
 	}
 }
 
+// An effort that nobody chose has no current value. The level that the agent's own
+// configuration runs is reported apart from it, as the configured effort.
+func TestRunAgentGet_ReportsTheConfiguredEffortOfAnUnsetEffort(t *testing.T) {
+	id := fullTestID("agent-configured-effort")
+	agent := &leapmuxv1.AgentInfo{
+		Id: id, Title: "Configured effort", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		OptionGroups: []*leapmuxv1.AvailableOptionGroup{
+			{Id: optionids.Model, CurrentValue: "m", Options: []*leapmuxv1.AvailableOption{{Id: "m"}}},
+			{
+				Id: optionids.Effort, Label: "Effort", ObservedValue: "low", Mutable: true,
+				Options: []*leapmuxv1.AvailableOption{{Id: "low", Name: "Low"}, {Id: "high", Name: "High"}},
+			},
+		},
+	}
+	startAgentWorker(t, id, &tabMetadataDispatcher{agents: []*leapmuxv1.AgentInfo{agent}})
+
+	var envelope struct {
+		Data struct {
+			Effort           string `json:"effort"`
+			ConfiguredEffort string `json:"configured_effort"`
+			Options          []struct {
+				ID       string `json:"id"`
+				Current  string `json:"current"`
+				Observed string `json:"observed"`
+			} `json:"options"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(runControl(t, "agent", "get", id, "--options").ok(t), &envelope))
+	assert.Empty(t, envelope.Data.Effort, "nobody chose an effort")
+	assert.Equal(t, "low", envelope.Data.ConfiguredEffort)
+	require.Len(t, envelope.Data.Options, 2)
+	assert.Empty(t, envelope.Data.Options[1].Current)
+	assert.Equal(t, "low", envelope.Data.Options[1].Observed)
+
+	text := runControlText(t, "agent", "get", id, "--options")
+	require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
+	assert.Contains(t, text.Stdout, "configured: low")
+	assert.NotContains(t, text.Stdout, "* low", "the configured level is no choice, so no option is marked")
+}
+
 func TestRunAgentGet_FailsFastOutsideTabWithoutTarget(t *testing.T) {
 	clearRemoteEnv(t)
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())

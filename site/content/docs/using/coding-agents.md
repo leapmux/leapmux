@@ -154,7 +154,7 @@ LeapMux deduplicates prompts across reconnects and discards stale answers if the
 
 The status bar beneath the composer displays chips for the current git branch, model, reasoning effort, and mode. Click any chip — or open the **[+]** menu — to change settings, inspect context usage and rate limits under **Agent info**, or toggle **Show status bar**. Pickers with more than seven options switch to a searchable list automatically.
 
-Most setting changes apply live; when a change requires a different CLI launch flag (such as changing permission mode or switching to a model that does not support the current effort level), LeapMux restarts the provider cleanly in place.
+Most setting changes apply live. When a change requires a different CLI launch flag, such as a permission-mode change for some providers, LeapMux restarts the provider cleanly in place.
 
 - **Permission shortcuts:** Where supported, **Smart permissions** enables the provider's safety-assisted reviewer (logging automated decisions in the transcript, with an **Approve** override for denied main-agent calls), and **Bypass permissions** disables prompts for trusted directories.
   - **Codex notes:** Clicking **Approve** on a Codex Smart-permissions denial records authorization in the thread's original context without executing the action or enforcing a one-use limit. Enabling **Bypass permissions** in Codex also retroactively approves pending requests queued before the switch and records the approved count in the transcript.
@@ -162,7 +162,14 @@ Most setting changes apply live; when a change requires a different CLI launch f
   - **Choose a preset from the CLI.** Pass `--permissions smart` or `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` when the preset is required. On `leapmux agent open`, `--prefer-permissions smart` uses the ordinary launch settings if the provider cannot apply the complete Smart preset.
   - **Check a preset change.** For `agent set`, `permission_preset_status` reports whether the provider confirmed the preset as a whole. A stopped agent keeps the selection pending. Its next start validates the preset before accepting input.
   - **Antigravity Auto.** Startup checks the account and terminal sandbox before opening the working conversation. Native permission changes apply to new inputs. To stop work already running under Auto, interrupt the turn.
-- **Reasoning effort:** Defaults to **Auto**, omitting explicit effort flags so the provider's CLI picks its default tier.
+- **Reasoning effort:** A new agent runs the effort level that the provider's own configuration sets. The Effort chip shows that level, such as **Low (configured)**, or **Configured** when the provider reports no level. LeapMux stores no level until you choose one, so the agent follows later changes of that configuration.
+  - **Auto** runs the model's own default effort and ignores the level in the provider's configuration. It applies live where the provider allows it, and it stays selected after a model switch and after a restart.
+  - A switch to a model that does not offer the chosen level clears the choice, and the provider's configuration decides the level again.
+  - Some providers give **Auto** their own meaning:
+    - Pi runs its built-in level, Medium.
+    - Oh My Pi runs its own `auto` level, which chooses a level for each prompt.
+    - Codewhale runs its own `auto` tier.
+  - **Claude Code notes:** A new agent runs the `effortLevel` from the Claude Code settings files, such as `~/.claude/settings.json`.
 - **Plan mode:** Press `Shift+Tab` inside the composer to toggle plan mode on supported providers.
 
 {{< callout type="warning" >}}

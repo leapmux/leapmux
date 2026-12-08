@@ -100,13 +100,26 @@ var errControlTimeout = errors.New("timeout waiting for agent to respond")
 // control request and sends it, returning the control error (if any). The
 // envelope shape lives here so the startup path (Start) and the live
 // path (UpdateSettings) don't each hand-roll the same JSON literal.
+//
+// When the CLI accepts a request that carries effortLevel, this records whether
+// the session now runs the built-in automatic effort (a null effortLevel, see
+// builtInAutoFlagSettings) or a pinned level. Every effortLevel reaches the CLI
+// through this one function, so no caller can change the effort and leave the
+// record stale. A failed request leaves the record unchanged.
 func (a *Agent) sendApplyFlagSettings(ctx context.Context, flagSettings map[string]interface{}, timeout time.Duration) error {
 	body, _ := json.Marshal(map[string]interface{}{
 		"subtype":  "apply_flag_settings",
 		"settings": flagSettings,
 	})
-	_, err := a.sendControlAndWait(ctx, string(body), timeout)
-	return err
+	if _, err := a.sendControlAndWait(ctx, string(body), timeout); err != nil {
+		return err
+	}
+	if level, ok := flagSettings["effortLevel"]; ok {
+		a.Mu.Lock()
+		a.builtInAutoEffort = level == nil
+		a.Mu.Unlock()
+	}
+	return nil
 }
 
 // sendSetMaxThinkingTokens sends set_max_thinking_tokens, the control request

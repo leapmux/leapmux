@@ -42,10 +42,13 @@ type agentRow struct {
 	State string `json:"state,omitempty" table:"STATE,state"`
 	// Status is the lifecycle of the agent's process: "active",
 	// "inactive", "starting" or "startup_failed".
-	Status         string `json:"status" table:"STATUS,state"`
-	Model          string `json:"model,omitempty" table:"MODEL"`
-	Effort         string `json:"effort,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
+	Status string `json:"status" table:"STATUS,state"`
+	Model  string `json:"model,omitempty" table:"MODEL"`
+	Effort string `json:"effort,omitempty"`
+	// ConfiguredEffort is the level that the agent runs while nobody chose an
+	// effort (Effort is empty): the level of the agent's own configuration.
+	ConfiguredEffort string `json:"configured_effort,omitempty"`
+	PermissionMode   string `json:"permission_mode,omitempty"`
 
 	// PermissionPresets lists the provider's standard presets. The session
 	// determines which of them can currently apply.
@@ -92,14 +95,15 @@ func agentRowOf(a *leapmuxv1.AgentInfo, withOptions bool) agentRow {
 		branch = git.Branch
 	}
 	row := agentRow{
-		ID:             a.GetId(),
-		Title:          a.GetTitle(),
-		Provider:       agentlabels.CLIAlias(a.GetAgentProvider()),
-		State:          enumToken(a.GetActivityState()),
-		Status:         enumToken(a.GetStatus()),
-		Model:          optionids.CurrentValue(groups, optionids.Model),
-		Effort:         optionids.CurrentValue(groups, optionids.Effort),
-		PermissionMode: optionids.CurrentValue(groups, optionids.PermissionMode),
+		ID:               a.GetId(),
+		Title:            a.GetTitle(),
+		Provider:         agentlabels.CLIAlias(a.GetAgentProvider()),
+		State:            enumToken(a.GetActivityState()),
+		Status:           enumToken(a.GetStatus()),
+		Model:            optionids.CurrentValue(groups, optionids.Model),
+		Effort:           optionids.CurrentValue(groups, optionids.Effort),
+		ConfiguredEffort: optionids.GroupByID(groups, optionids.Effort).GetObservedValue(),
+		PermissionMode:   optionids.CurrentValue(groups, optionids.PermissionMode),
 
 		PermissionPresets:       presetNames,
 		PendingPermissionPreset: enumToken(a.GetPendingPermissionPreset()),

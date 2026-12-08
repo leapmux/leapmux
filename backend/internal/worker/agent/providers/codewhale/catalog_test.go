@@ -31,7 +31,7 @@ func TestCodewhaleModelInfo(t *testing.T) {
 	listed := codewhaleModelInfo(providerModel{ID: "deepseek-flash", ReasoningEffort: capabilitySupported, ReasoningEffortLevels: []string{"low", " high ", "", "low", agent.EffortAuto}}, "deepseek-flash")
 	assert.Equal(t, "deepseek-flash", listed.Id)
 	assert.True(t, listed.IsDefault)
-	assert.Equal(t, agent.EffortAuto, listed.DefaultEffort)
+	assert.Empty(t, listed.DefaultEffort, "the configuration decides what runs without a choice, and the runtime does not report it")
 	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, effortIDs(listed), "auto first, then the model's own levels, highest first, each once")
 
 	unlisted := codewhaleModelInfo(providerModel{ID: "custom", ReasoningEffort: "unknown"}, "")

@@ -95,9 +95,9 @@ func serveNativeSettings(t *testing.T, a *Agent) *nativeCalls {
 	return calls
 }
 
-// Source: the Worker service (resetEffortToAutoIfUnsupported) sends effort "auto" with a model
-// switch of a provider that manages effort, when the catalog does not show that the new model offers
-// the stored effort. The native model catalog of the E2E profile declares effort "high" for the first
+// Source: a request that carries effort "auto" with a model switch, such as
+// `leapmux agent set --model <id> --effort auto`. The Worker service clears an unsupported
+// stored effort instead (clearEffortUnsupportedByModel), so only an explicit choice sends "auto". The native model catalog of the E2E profile declares effort "high" for the first
 // model and "low" for the second.
 func TestUpdateSettingsSwitchesTheModelWhenTheServiceSendsEffortAuto(t *testing.T) {
 	t.Parallel()

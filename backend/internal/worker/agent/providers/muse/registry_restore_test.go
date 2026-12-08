@@ -34,7 +34,7 @@ func TestMuseResumeRequiresAnExplicitNativeHeadCursor(t *testing.T) {
 				require.Equal(t, methodSessionResume, method)
 				return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"history":{"mode":"inline","items":[]}` + field + `}`)}
 			}})
-			require.Error(t, a.openSession("session", a.APITimeout()))
+			require.Error(t, a.openSession("session", sessionStart{}, a.APITimeout()))
 		})
 	}
 }
@@ -192,7 +192,7 @@ func TestMuseResumeAcceptsAnExplicitEmptyNativeHead(t *testing.T) {
 		require.Equal(t, methodSessionResume, method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"session"},"viewCursor":"","history":{"mode":"inline","items":[]}}`)}
 	}})
-	require.NoError(t, a.openSession("session", a.APITimeout()))
+	require.NoError(t, a.openSession("session", sessionStart{}, a.APITimeout()))
 }
 
 func TestRetirementPreservesFinishedOutcomesAndClosesRestoredRowsDuringClear(t *testing.T) {

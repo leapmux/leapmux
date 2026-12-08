@@ -49,6 +49,44 @@ func (a *Agent) catalogModel(id string) lettaModel {
 	return lettaModel{id: id, displayName: id}
 }
 
+// switchNativeModel moves the conversation to model. It states the requested
+// effort, else the held one when model offers it: a plan passes only its own axes,
+// so a missing effort is no choice. A held effort that model does not offer is
+// dropped, and Letta Code applies the handle's own entry. With no stated effort,
+// nobody chose a level for the new model, so the level of the reply is observed.
+//
+// update_model applies a preset, which can carry a level, and the native store
+// replaces the conversation's settings on a model change. So the nulls of Auto do
+// not survive the switch, and Auto clears every effort field again for the new
+// model.
+func (a *Agent) switchNativeModel(model, requested, held string) error {
+	effort := requested
+	if effort == "" && lettaModelOffersEffort(a.catalogModel(model), held) {
+		effort = held
+	}
+	if err := a.applyNativeModel(model, effort); err != nil {
+		return err
+	}
+	if effort == agent.EffortAuto {
+		return a.applyNativeEffort(agent.EffortAuto)
+	}
+	a.Mu.Lock()
+	a.settings.selection = effort
+	a.Mu.Unlock()
+	return nil
+}
+
+// lettaModelOffersEffort reports whether model offers effort. A model offers Auto
+// when it has a preset with a level (lettaModelInfo), and no model offers "".
+func lettaModelOffersEffort(model lettaModel, effort string) bool {
+	if effort == "" {
+		return false
+	}
+	return slices.ContainsFunc(model.variants, func(variant lettaModelVariant) bool {
+		return variant.effort != "" && (effort == agent.EffortAuto || variant.effort == effort)
+	})
+}
+
 func (a *Agent) applyNativeModel(model, effort string) error {
 	scope := a.runtime()
 	if scope.AgentID == "" || scope.ConversationID == "" {
@@ -131,7 +169,12 @@ func lettaReasoningSettings(raw json.RawMessage) (map[string]json.RawMessage, er
 }
 
 // lettaReportedEffort follows the native nested, effort, then flat precedence.
-// A null field lets the next native representation supply the value.
+// A null field lets the next native representation supply the value. It reports
+// only a concrete level: a record whose effort fields are null, empty or absent
+// runs the model's default, and reports "". An empty string ends the lookup, as
+// Letta Code's `typeof value === "string"` test ends it, and names no level. A
+// server default can hold nulls too, so only LeapMux's own Auto request reads as
+// Auto (lettaSettings.selection). present reports whether an effort field exists.
 func lettaReportedEffort(settings map[string]json.RawMessage) (string, bool, error) {
 	reasoning, err := lettaReasoningSettings(settings["reasoning"])
 	if err != nil {
@@ -151,12 +194,9 @@ func lettaReportedEffort(settings map[string]json.RawMessage) (string, bool, err
 		if value == nil {
 			continue
 		}
-		if *value == "" {
-			return agent.EffortAuto, true, nil
-		}
 		return *value, true, nil
 	}
-	return agent.EffortAuto, present, nil
+	return "", present, nil
 }
 
 // recordNativeModelSettings applies the native shallow merge of model_settings.
@@ -203,6 +243,12 @@ func (a *Agent) recordNativeModelSettings(base, conversation *lettaSettingsRecor
 		a.settings.modelProvider = provider
 	}
 	a.settings.reasoningLevel = effort
+	if effort != "" && a.settings.selection == agent.EffortAuto {
+		// A concrete level runs now, so LeapMux's Auto request no longer holds. A
+		// choice existed, so the level stays the effort, as a level that the native
+		// store settles on does.
+		a.settings.selection = effort
+	}
 	a.Mu.Unlock()
 	return nil
 }
@@ -436,8 +482,21 @@ func (a *Agent) applyNativeEffort(effort string) error {
 	if _, present, err := lettaReportedEffort(lettaRecordSettings(confirmed)); err != nil || !present {
 		return errors.Join(errors.New("the Letta settings update contains no valid effort"), err)
 	}
+	inherited := base.Agent
 	if conversation == nil {
-		return a.recordNativeModelSettings(confirmed, nil)
+		inherited, confirmed = confirmed, nil
 	}
-	return a.recordNativeModelSettings(base.Agent, confirmed)
+	if err := a.recordNativeModelSettings(inherited, confirmed); err != nil {
+		return err
+	}
+	// The write is LeapMux's choice. For Auto, only this selection tells the
+	// confirmed nulls from a server default with the same nulls; a record that still
+	// runs a level shows that the request did not hold.
+	a.Mu.Lock()
+	a.settings.selection = effort
+	if effort == agent.EffortAuto && a.settings.reasoningLevel != "" {
+		a.settings.selection = a.settings.reasoningLevel
+	}
+	a.Mu.Unlock()
+	return nil
 }

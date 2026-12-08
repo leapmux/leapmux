@@ -60,7 +60,7 @@ const (
 // The model is matched by NORMALIZED id (the catalog stores canonical alias ids, but a
 // caller -- notably the remote CLI -- may pass a re-spelled alias like the fully-qualified
 // "claude-opus-4-8[1m]" for catalog id "opus[1m]"). Matching raw would miss the alias and
-// wrongly report the model's own efforts as unsupported, resetting a valid effort to auto.
+// wrongly report the model's own efforts as unsupported, clearing a valid effort.
 // This mirrors the normalized comparison sanitizeIncomingOptions uses to detect a real
 // model switch.
 func (r *Registry) EffortSupportedByModel(groups []*leapmuxv1.AvailableOptionGroup, provider leapmuxv1.AgentProvider, model, effort string) bool {
@@ -81,8 +81,8 @@ func (r *Registry) EffortSupportedByModel(groups []*leapmuxv1.AvailableOptionGro
 	// carries no per-model sub_groups. The catalog's top-level effort group is nonetheless
 	// built for that current model (providerkit.ModelAndEffortGroups resolves it via FindAvailableModel,
 	// which does NOT filter Hidden), so when the requested model IS the current one, validate
-	// against that group rather than wrongly reporting every tier unsupported and resetting a
-	// valid effort to auto.
+	// against that group rather than wrongly reporting every tier unsupported and clearing a
+	// valid effort.
 	if r.NormalizeModelID(provider, mg.GetCurrentValue()) == want {
 		return effortListed(optionids.GroupByID(groups, OptionIDEffort), effort)
 	}
@@ -102,8 +102,8 @@ func (r *Registry) ModelEffortKnown(groups []*leapmuxv1.AvailableOptionGroup, pr
 	// The account default is a placeholder, not a concrete model. Its catalog entry
 	// carries no efforts on purpose, so an empty effort sub-group here means "not yet
 	// resolved" and never "this model offers no tier". Report it as unknown, so the
-	// running session validates the effort and resetEffortToAutoIfUnsupported keeps
-	// the user's choice instead of clamping it against an empty list. The Claude
+	// running session validates the effort and clearEffortUnsupportedByModel keeps
+	// the user's choice instead of clearing it against an empty list. The Claude
 	// provider's definedEfforts already answers the same way for the same input.
 	if UsesAccountDefaultModel(model) {
 		return false
@@ -369,6 +369,29 @@ func EffortGroupForModel(m *ModelInfo, currentEffort, label string) *leapmuxv1.A
 		return nil
 	}
 	return SelectGroup(OptionIDEffort, label, OptionOrderEffort, currentEffort, defs)
+}
+
+// WithObservedValue returns groups with the observed value of the group with id set to
+// observed: the value that the agent runs while nobody chose one, such as the effort
+// level of the CLI's own configuration. The Worker never stores an observed value, so
+// the next launch states nothing and the configuration decides again.
+//
+// It sets nothing for an empty observed value, for an absent group, and for a group that
+// holds a current value, because an observed value never stands beside a choice. It
+// clones the group that it changes, so a cached group is never changed in place.
+func WithObservedValue(groups []*leapmuxv1.AvailableOptionGroup, id, observed string) []*leapmuxv1.AvailableOptionGroup {
+	if observed == "" {
+		return groups
+	}
+	index := slices.IndexFunc(groups, func(g *leapmuxv1.AvailableOptionGroup) bool { return g.GetId() == id })
+	if index < 0 || groups[index].GetCurrentValue() != "" {
+		return groups
+	}
+	observedGroup := proto.Clone(groups[index]).(*leapmuxv1.AvailableOptionGroup)
+	observedGroup.ObservedValue = observed
+	out := slices.Clone(groups)
+	out[index] = observedGroup
+	return out
 }
 
 // ReadOnlyValueGroup builds a single-option, non-mutable group that surfaces a value

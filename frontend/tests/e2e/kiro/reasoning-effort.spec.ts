@@ -32,17 +32,19 @@ kiroTest('keeps the chosen effort after a model switch and a reload', async ({ n
   })
 })
 
-// Kiro offers its effort option only for a model whose schema lists effort levels, and the lite model lists none.
-// A Kiro model write starts the effort at the default of the model, so the default model returns at High
-// (`helpers/kiroSurface.ts`), and the ACP base shows the level that Kiro reports.
-kiroTest('hides the effort for a model without levels and settles a defined effort after the round trip', async ({ native }) => {
+// Kiro offers its effort option only for a model whose schema lists effort levels, and the lite model lists none, so
+// the Worker drops the chosen level. A Kiro model write starts the effort at the default of the model, so the default
+// model returns at High (`helpers/kiroSurface.ts`). Nobody chose that level, so the ACP base reports it as observed and
+// the Worker stores no effort. The chip cannot name an observed level of a group whose id is not `effort`, so the spec
+// checks none.
+kiroTest('hides the effort for a model without levels and observes the default effort after the round trip', async ({ native }) => {
   await exerciseEffortModelRoundTrip(native, {
     effortGroupId: 'effortLevel',
     model: KIRO_DEFAULT_MOCK_MODEL.modelId,
     chosen: 'low',
     via: KIRO_LITE_MODEL,
     viaEfforts: 'hidden',
-    settled: 'high',
+    settled: { observed: 'high' },
     nativeProof: request => expectModelAtEffort(request, KIRO_DEFAULT_MOCK_MODEL.modelId, 'high'),
   })
 })

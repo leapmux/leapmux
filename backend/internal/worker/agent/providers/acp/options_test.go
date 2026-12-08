@@ -27,7 +27,7 @@ func TestOptionStateApply_AuthoritativeDropsStaleOutOfListValue(t *testing.T) {
 		ID: "reasoning_effort", Category: "thought_level", Name: "Reasoning Effort",
 		CurrentValue: "medium",
 		Options:      []ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	require.Equal(t, "medium", g.values["reasoning_effort"], "the prior value is surfaced")
 
 	// A later authoritative payload reports an empty current and a list that no longer offers
@@ -36,7 +36,7 @@ func TestOptionStateApply_AuthoritativeDropsStaleOutOfListValue(t *testing.T) {
 		ID: "reasoning_effort", Category: "thought_level", Name: "Reasoning Effort",
 		CurrentValue: "",
 		Options:      []ConfigOptionValue{{Value: "low"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	assert.Nil(t, optionids.GroupByID(g.groups, "reasoning_effort"),
 		"a stale out-of-list value is dropped, not surfaced as a current absent from its own options")
@@ -48,7 +48,7 @@ func TestOptionStateApply_AuthoritativeDropsStaleOutOfListValue(t *testing.T) {
 		ID: "reasoning_effort", Category: "thought_level", Name: "Reasoning Effort",
 		CurrentValue: "high",
 		Options:      []ConfigOptionValue{{Value: "low"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	grp := optionids.GroupByID(g.groups, "reasoning_effort")
 	require.NotNil(t, grp, "a concrete in-list current surfaces the option again")
 	assert.Equal(t, "high", grp.GetCurrentValue())
@@ -71,7 +71,7 @@ func TestOptionStateApply_AuthoritativeOutOfListCurrentIsInjected(t *testing.T) 
 		ID: "verbosity", Name: "Verbosity",
 		CurrentValue: "extreme",
 		Options:      []ConfigOptionValue{{Value: "low"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	grp := optionids.GroupByID(g.groups, "verbosity")
 	require.NotNil(t, grp, "the server's authoritative current surfaces the group")
@@ -102,10 +102,10 @@ func TestOptionStateApply_ReorderOnlyResendIsNotAListChange(t *testing.T) {
 		ID: "allow_all", Name: "Allow All", CurrentValue: "off",
 		Options: []ConfigOptionValue{{Value: "off"}, {Value: "on"}},
 	}
-	g.apply([]ConfigOption{effort, allow}, authoritativePayload, ModeChannelUnmapped, "")
+	g.apply([]ConfigOption{effort, allow}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	// Same two options, same values, REVERSED order.
-	valueChanged, listChanged := g.apply([]ConfigOption{allow, effort}, authoritativePayload, ModeChannelUnmapped, "")
+	valueChanged, listChanged := g.apply([]ConfigOption{allow, effort}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.False(t, valueChanged, "no value changed on a reorder")
 	assert.False(t, listChanged, "a reorder-only re-send is not a list change")
 
@@ -114,13 +114,13 @@ func TestOptionStateApply_ReorderOnlyResendIsNotAListChange(t *testing.T) {
 		ID: "verbosity", Name: "Verbosity", CurrentValue: "med",
 		Options: []ConfigOptionValue{{Value: "low"}, {Value: "med"}},
 	}
-	_, listChanged = g.apply([]ConfigOption{allow, effort, verbosity}, authoritativePayload, ModeChannelUnmapped, "")
+	_, listChanged = g.apply([]ConfigOption{allow, effort, verbosity}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.True(t, listChanged, "adding an option is a real list change")
 
 	// A value change on an existing option IS still reported.
 	effortLow := effort
 	effortLow.CurrentValue = "low"
-	valueChanged, _ = g.apply([]ConfigOption{allow, effortLow, verbosity}, authoritativePayload, ModeChannelUnmapped, "")
+	valueChanged, _ = g.apply([]ConfigOption{allow, effortLow, verbosity}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.True(t, valueChanged, "a changed current value is still detected")
 }
 
@@ -137,19 +137,19 @@ func TestOptionStateApply_IntraGroupOptionReorderIsNotAListChange(t *testing.T) 
 		return ConfigOption{ID: "allow_all", Name: "Allow All", CurrentValue: "off", Options: opts}
 	}
 	g.apply([]ConfigOption{allow(ConfigOptionValue{Value: "off"}, ConfigOptionValue{Value: "on"})},
-		authoritativePayload, ModeChannelUnmapped, "")
+		authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	// Same option, same current, the OPTION list reordered (off,on -> on,off).
 	valueChanged, listChanged := g.apply(
 		[]ConfigOption{allow(ConfigOptionValue{Value: "on"}, ConfigOptionValue{Value: "off"})},
-		authoritativePayload, ModeChannelUnmapped, "")
+		authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.False(t, valueChanged, "no value changed on an intra-group option reorder")
 	assert.False(t, listChanged, "reordering the options within a group is not a list change")
 
 	// Adding a new option to the group IS a real list change.
 	_, listChanged = g.apply(
 		[]ConfigOption{allow(ConfigOptionValue{Value: "off"}, ConfigOptionValue{Value: "on"}, ConfigOptionValue{Value: "ask"})},
-		authoritativePayload, ModeChannelUnmapped, "")
+		authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.True(t, listChanged, "adding an option within a group is a real list change")
 }
 
@@ -183,7 +183,7 @@ func TestOptionStateApply_DuplicateIDResolvesContentSmallest(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			g := &optionState{}
-			g.apply(tc.order, authoritativePayload, ModeChannelUnmapped, "")
+			g.apply(tc.order, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 			count := 0
 			for _, grp := range g.groups {
 				if grp.GetId() == "allow_all" {
@@ -202,8 +202,8 @@ func TestOptionStateApply_DuplicateIDResolvesContentSmallest(t *testing.T) {
 	// stable, so no redundant broadcast/catalog write fires. (First-sighting dedup would flip the
 	// value off<->on between these two payloads.)
 	g := &optionState{}
-	g.apply([]ConfigOption{dupOff, dupOn}, authoritativePayload, ModeChannelUnmapped, "")
-	valueChanged, listChanged := g.apply([]ConfigOption{dupOn, dupOff}, authoritativePayload, ModeChannelUnmapped, "")
+	g.apply([]ConfigOption{dupOff, dupOn}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
+	valueChanged, listChanged := g.apply([]ConfigOption{dupOn, dupOff}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.False(t, valueChanged, "the duplicate winner is stable across payload orders")
 	assert.False(t, listChanged, "reordering duplicates is not a list change")
 }
@@ -223,13 +223,13 @@ func TestRecordOptimistic_SynthesizesGroupForKnownButUnsurfacedID(t *testing.T) 
 		ID: "reasoning_effort", Category: "thought_level", Name: "Reasoning Effort",
 		CurrentValue: "",
 		Options:      []ConfigOptionValue{{Value: "low"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	require.Nil(t, optionids.GroupByID(g.groups, "reasoning_effort"),
 		"an option advertised with an empty current is known but not yet surfaced")
 
 	// The server accepts a write but echoes no configOptions (off-spec): recordOptimistic must
 	// surface the value.
-	g.recordOptimistic("reasoning_effort", "high", "")
+	g.recordOptimistic("reasoning_effort", "high", effortAxis{})
 
 	grp := optionids.GroupByID(g.groups, "reasoning_effort")
 	require.NotNil(t, grp, "the accepted value is surfaced as a synthesized group")
@@ -254,10 +254,10 @@ func TestRecordOptimistic_OffListValueIsSelectable(t *testing.T) {
 		ID: "reasoning_effort", Category: "thought_level", Name: "Reasoning Effort",
 		CurrentValue: "",
 		Options:      []ConfigOptionValue{{Value: "low"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	// The server accepts an off-list value ("ultracode") and echoes nothing.
-	g.recordOptimistic("reasoning_effort", "ultracode", "")
+	g.recordOptimistic("reasoning_effort", "ultracode", effortAxis{})
 
 	grp := optionids.GroupByID(g.groups, "reasoning_effort")
 	require.NotNil(t, grp)
@@ -284,7 +284,7 @@ func TestOptionState_OffersValue(t *testing.T) {
 	g.apply([]ConfigOption{{
 		ID: "reasoning_effort", Category: "thought_level", CurrentValue: "high",
 		Options: []ConfigOptionValue{{Value: "low"}, {Value: "medium"}, {Value: "high"}},
-	}}, authoritativePayload, ModeChannelUnmapped, "")
+	}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	assert.True(t, g.offersValue("reasoning_effort", "low"), "an offered value is pushable")
 	assert.False(t, g.offersValue("reasoning_effort", "xhigh"), "a value the current list does not offer is skipped")
@@ -322,17 +322,17 @@ func TestOptionSessionStart_TheRecordKeepsTheGroupsOfTheSwap(t *testing.T) {
 		}}
 	}
 	g := &optionState{}
-	g.apply(effort("low"), authoritativePayload, ModeChannelUnmapped, "")
+	g.apply(effort("low"), authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	g.markSessionStart()
 	assert.False(t, g.foldedSinceSessionStart())
 	assert.False(t, g.groupsChangedSinceSessionStart())
 
-	g.recordOptimistic("reasoning_effort", "high", "")
-	g.apply(nil, authoritativePayload, ModeChannelUnmapped, "")
+	g.recordOptimistic("reasoning_effort", "high", effortAxis{})
+	g.apply(nil, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.False(t, g.foldedSinceSessionStart(), "neither an optimistic record nor an empty payload folds")
 	assert.True(t, g.groupsChangedSinceSessionStart(), "the record keeps the group that the reader saw")
 
-	g.apply(effort("low"), authoritativePayload, ModeChannelUnmapped, "")
+	g.apply(effort("low"), authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.True(t, g.foldedSinceSessionStart())
 	assert.False(t, g.groupsChangedSinceSessionStart(), "a payload that restores the groups of the swap changes nothing")
 }
@@ -347,19 +347,19 @@ func TestOptionStateApply_ACompletePayloadForgetsAnOptionThatItOmits(t *testing.
 	g := &optionState{}
 	g.apply([]ConfigOption{
 		{ID: "reasoning_effort", Category: "thought_level", CurrentValue: "high", Options: []ConfigOptionValue{{Value: "low"}, {Value: "high"}}},
-	}, authoritativePayload, ModeChannelUnmapped, "")
+	}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	require.True(t, g.known.has("reasoning_effort"))
 
 	// The next payload drops reasoning_effort and advertises autopilot with no current value.
 	g.apply([]ConfigOption{
 		{ID: "autopilot", Options: []ConfigOptionValue{{Value: "on"}, {Value: "off"}}},
-	}, authoritativePayload, ModeChannelUnmapped, "")
+	}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 
 	assert.False(t, g.known.has("reasoning_effort"), "an omitted option is no longer advertised")
 	assert.NotContains(t, g.templates, "reasoning_effort", "the template goes with the id")
 	assert.True(t, g.known.has("autopilot"), "an option advertised with an empty current stays writable")
 	assert.Contains(t, g.templates, "autopilot")
-	assert.Equal(t, optionmap.Map{"reasoning_effort": ""}, g.mergeOptionValues(nil),
+	assert.Equal(t, optionmap.Map{"reasoning_effort": ""}, g.mergeOptionValues(nil, effortAxis{}),
 		"the stored value of the omitted option is still deleted")
 }
 
@@ -387,7 +387,7 @@ func TestTypedBooleanConfigOptionsSurfaceAndReconcile(t *testing.T) {
 		t.Run(category, func(t *testing.T) {
 			g := &optionState{}
 			option := ConfigOption{ID: "feature_flag", Name: "Feature", Type: "boolean", Category: category, CurrentValue: "false"}
-			g.apply([]ConfigOption{option}, authoritativePayload, ModeChannelPermissionMode, "")
+			g.apply([]ConfigOption{option}, authoritativePayload, ModeChannelPermissionMode, effortAxis{})
 			group := optionids.GroupByID(g.groups, option.ID)
 			require.NotNil(t, group)
 			assert.Equal(t, "false", group.CurrentValue)
@@ -401,12 +401,12 @@ func TestTypedBooleanConfigOptionsSurfaceAndReconcile(t *testing.T) {
 			assert.True(t, g.offersValue(option.ID, "true"))
 			assert.False(t, g.offersValue(option.ID, "enabled"))
 			option.CurrentValue = "true"
-			g.apply([]ConfigOption{option}, authoritativePayload, ModeChannelPermissionMode, "")
+			g.apply([]ConfigOption{option}, authoritativePayload, ModeChannelPermissionMode, effortAxis{})
 			assert.Equal(t, "true", g.values[option.ID])
 			option.CurrentValue = "false"
-			g.apply([]ConfigOption{option}, preferStoredValue, ModeChannelPermissionMode, "")
+			g.apply([]ConfigOption{option}, preferStoredValue, ModeChannelPermissionMode, effortAxis{})
 			assert.Equal(t, "true", g.values[option.ID], "a stale context-clear snapshot cannot revert the applied choice")
-			g.apply([]ConfigOption{{ID: "other", Type: "text"}}, authoritativePayload, ModeChannelPermissionMode, "")
+			g.apply([]ConfigOption{{ID: "other", Type: "text"}}, authoritativePayload, ModeChannelPermissionMode, effortAxis{})
 			assert.Empty(t, g.groups)
 			assert.False(t, g.known.has(option.ID))
 		})
@@ -417,10 +417,10 @@ func TestTypedBooleanConfigOptionsKeepAbsentValuesUnknown(t *testing.T) {
 	t.Parallel()
 	g := &optionState{}
 	option := ConfigOption{ID: "feature_flag", Type: "boolean"}
-	g.apply([]ConfigOption{option}, authoritativePayload, ModeChannelUnmapped, "")
+	g.apply([]ConfigOption{option}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 	assert.Empty(t, g.groups)
 	assert.True(t, g.known.has(option.ID), "startup may apply a stored preference before the first concrete native value")
-	g.recordOptimistic(option.ID, "false", "")
+	g.recordOptimistic(option.ID, "false", effortAxis{})
 	group := optionids.GroupByID(g.groups, option.ID)
 	require.NotNil(t, group)
 	assert.Equal(t, "false", group.CurrentValue)
@@ -431,7 +431,7 @@ func TestTypedBooleanConfigOptionsRefuseMalformedValues(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"0", "1", "-1", "99999999999999999999999999", "null", "[]", "{}", "TRUE", "enabled"} {
 		g := &optionState{}
-		g.apply([]ConfigOption{{ID: "feature_flag", Type: "boolean", CurrentValue: value}}, authoritativePayload, ModeChannelUnmapped, "")
+		g.apply([]ConfigOption{{ID: "feature_flag", Type: "boolean", CurrentValue: value}}, authoritativePayload, ModeChannelUnmapped, effortAxis{})
 		assert.Empty(t, g.groups, value)
 		assert.False(t, g.known.has("feature_flag"), value)
 	}

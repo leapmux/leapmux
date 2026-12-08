@@ -10,6 +10,26 @@ import { writePrivateJSON } from './privateConfigFile'
  */
 export const QODER_PROBE_OUTPUT_STYLE = { name: 'LeapMux Probe', marker: 'LEAPMUX_OUTPUT_STYLE_PROBE' } as const
 
+/**
+ * The levels of the two reasoning models. Qoder states no default effort for a model of a custom provider, so each one
+ * runs `medium`, the level that Qoder falls back to, unless a preference or a request states a level.
+ */
+export const QODER_REASONING_EFFORTS = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+export const QODER_MODEL_DEFAULT_EFFORT = 'medium'
+
+/**
+ * The effort that the user's Qoder settings prefer for the second reasoning model
+ * (`model.preferences[<provider>/<model>].reasoning.effort`). The first model has no preference, so a new agent on it
+ * runs the model default. Auto ignores the preference.
+ */
+export const QODER_CONFIGURED_EFFORT = 'high'
+
 export interface QoderEnvironmentOptions {
   /** The isolated HOME of the run. */
   homeDir: string
@@ -24,8 +44,10 @@ export interface QoderEnvironmentOptions {
   identityToken: string
   /** The default model of the custom provider. */
   modelID: string
-  /** A second model, so a spec can switch models. */
+  /** A second model, so a spec can switch models. It declares no reasoning. */
   alternateModelID: string
+  /** A second reasoning model, with a configured effort, so a spec can switch between two reasoning models. */
+  reasoningModelID: string
 }
 
 /**
@@ -93,11 +115,29 @@ export function createQoderEnvironment(options: QoderEnvironmentOptions): Record
  * A modelConfigs.customModels entry for the same key registers it twice.
  * Qoder then rejects the provider with "model key ... conflicts with an existing catalog model".
  * The next model call would reach the real Qoder API, so this fixture uses providers alone.
+ *
+ * Qoder reads a per-model effort preference from `model.preferences`, under the key `<provider>/<model>`.
  */
 function qoderSettings(options: QoderEnvironmentOptions, formServer: McpProbeServer): Record<string, unknown> {
+  const reasoningCapabilities = {
+    vision: true,
+    thinking: {
+      modes: ['adaptive', 'enabled'],
+      preferredMode: 'adaptive',
+      supportsEffort: true,
+      supportedEffortLevels: [...QODER_REASONING_EFFORTS],
+    },
+  }
   return {
     // The native LLM classifier uses the configured model endpoint. The default Jev classifier uses a separate service.
     autoMode: { classifier: 'llm' },
+    model: {
+      preferences: {
+        [`mockprov/${options.reasoningModelID}`]: {
+          reasoning: { effort: QODER_CONFIGURED_EFFORT },
+        },
+      },
+    },
     mcpServers: {
       [formServer.name]: {
         command: formServer.command,
@@ -117,26 +157,17 @@ function qoderSettings(options: QoderEnvironmentOptions, formServer: McpProbeSer
           {
             model: options.modelID,
             displayName: 'Mock Model',
-            capabilities: {
-              vision: true,
-              thinking: {
-                modes: ['adaptive', 'enabled'],
-                preferredMode: 'adaptive',
-                supportsEffort: true,
-                supportedEffortLevels: [
-                  'low',
-                  'medium',
-                  'high',
-                  'xhigh',
-                  'max',
-                ],
-              },
-            },
+            capabilities: reasoningCapabilities,
           },
           {
             model: options.alternateModelID,
             displayName: 'Alternate Mock Model',
             capabilities: { vision: true },
+          },
+          {
+            model: options.reasoningModelID,
+            displayName: 'Reasoning Mock Model',
+            capabilities: reasoningCapabilities,
           },
         ],
       },

@@ -33,6 +33,7 @@ type Agent struct {
 	subscriptionWork       providerkit.CoalescingWork
 	sessionID              string
 	settings               optionmap.Map
+	effortChoice           string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
 	models                 []*agent.ModelInfo
 	sessions               map[string]*sessionState
 	steerLedger            providerkit.IdentifiedSteerLedger

@@ -603,6 +603,11 @@ message AvailableOptionGroup {
   // for a mutable group, and for a read-only group whose reason is only that the
   // agent controls it.
   string read_only_reason = 8;
+  // The value that the agent runs while nobody chose one, as the agent reports
+  // it: for the effort, the level that the agent's own configuration selects.
+  // It is set only while current_value is empty. The Worker never stores it, so
+  // the next launch states nothing and the configuration decides again.
+  string observed_value = 9;
 }
 
 // PermissionPresetKind identifies a standard permission preset. Each provider

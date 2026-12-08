@@ -348,9 +348,9 @@ func TestUpdateAgentSettings_BroadcastsGenericExtraSettingChanges(t *testing.T) 
 
 // TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange reproduces the spurious
 // "effort (auto)" notification: switching the model on a Cursor agent (an ACP provider
-// with no effort axis) must NOT stamp effort=auto and therefore must not surface an
-// effort change. Only providers with a model-dependent effort catalog
-// (Registry.ManagesEffort) ever reset effort on a model switch.
+// whose effort the Worker does not manage) must NOT write an effort and therefore must not
+// surface an effort change. Only providers with a model-dependent effort catalog
+// (Registry.ManagesEffort) ever clear an effort on a model switch.
 func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
 	t.Parallel()
 
@@ -392,7 +392,7 @@ func TestUpdateAgentSettings_CursorModelSwitchOmitsEffortChange(t *testing.T) {
 
 // TestUpdateAgentSettings_ModelSwitchEffortBySupport is the regression guard for [A10]:
 // on a model switch for a catalog-effort provider, an effort the NEW model doesn't offer is
-// reset to auto, while an effort the new model DOES offer is kept. A CLI `agent set --model
+// cleared, while an effort the new model DOES offer is kept. A CLI `agent set --model
 // sonnet --effort xhigh` (xhigh exists on opus, not sonnet) would otherwise persist xhigh
 // against sonnet and surface it until a relaunch clamps it.
 // retiredEffort stands for an effort tier the catalog does not offer -- the
@@ -411,7 +411,7 @@ func TestUpdateAgentSettings_ModelSwitchEffortBySupport(t *testing.T) {
 		sentEffort string
 		wantEffort string
 	}{
-		{"unsupported effort resets to auto", retiredEffort, agent.EffortAuto},
+		{"unsupported effort is cleared", retiredEffort, ""},
 		{"supported effort survives", "high", "high"},
 	}
 	for _, tc := range cases {
@@ -438,8 +438,8 @@ func TestUpdateAgentSettings_ModelSwitchEffortBySupport(t *testing.T) {
 
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-			assert.Equal(t, tc.wantEffort, opts[agent.OptionIDEffort],
+			// The effort that the row stores.
+			assert.Equal(t, tc.wantEffort, parseOptions(dbAgent.Options)[agent.OptionIDEffort],
 				"effort persisted after the model switch")
 		})
 	}
@@ -458,7 +458,7 @@ func TestUpdateAgentSettings_ModelSwitchKeepsSupportedInheritedEffort(t *testing
 		wantEffort string
 	}{
 		{"the new model offers the tier", "sonnet", "xhigh"},
-		{"the new model has no effort axis", "haiku", agent.EffortAuto},
+		{"the new model has no effort axis", "haiku", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -484,7 +484,7 @@ func TestUpdateAgentSettings_ModelSwitchKeepsSupportedInheritedEffort(t *testing
 
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+			opts := parseOptions(dbAgent.Options)
 			assert.Equal(t, tc.newModel, opts[agent.OptionIDModel])
 			assert.Equal(t, tc.wantEffort, opts[agent.OptionIDEffort], "effort persisted after the model switch")
 		})
@@ -541,10 +541,10 @@ func TestUpdateAgentSettings_StoppedAgentModelSwitchKeepsTheEffortTheLiveCatalog
 
 // TestUpdateAgentSettings_UnknownModelKeepsExplicitEffort guards that a CLI `agent set --model <new>
 // --effort xhigh` against a STOPPED agent, where <new> is absent from the provider's static catalog
-// seed (a model only the running session's live catalog would list), does NOT silently reset the
-// effort to auto. The effort can't be judged against an incomplete seed, so it is left for the
+// seed (a model only the running session's live catalog would list), does NOT silently clear the
+// effort. The effort can't be judged against an incomplete seed, so it is left for the
 // running session to validate -- mirroring ValidateLaunchOptions's deliberate non-validation of
-// model/effort against the seed. (A model the seed DOES list still resets an unsupported tier; see
+// model/effort against the seed. (A model the seed DOES list still clears an unsupported tier; see
 // TestUpdateAgentSettings_ModelSwitchEffortBySupport.)
 func TestUpdateAgentSettings_UnknownModelKeepsExplicitEffort(t *testing.T) {
 	t.Parallel()
@@ -574,13 +574,13 @@ func TestUpdateAgentSettings_UnknownModelKeepsExplicitEffort(t *testing.T) {
 	require.NoError(t, err)
 	got := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	assert.Equal(t, "xhigh", got[agent.OptionIDEffort],
-		"an explicit effort for a model absent from the static seed must survive, not reset to auto")
+		"an explicit effort for a model absent from the static seed must survive, not be cleared")
 	assert.Equal(t, "claude-opus-99-unreleased", got[agent.OptionIDModel], "the requested model is persisted")
 }
 
 // TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch is the regression guard for the
 // no-model-switch effort validation: an explicitly-sent effort the CURRENT model doesn't offer
-// (e.g. xhigh against sonnet) must reset to auto rather than persist an unsupported tier and
+// (e.g. xhigh against sonnet) must be cleared rather than persist an unsupported tier and
 // surface a misleading effort until a relaunch clamps it. A supported effort sent without a
 // model switch must survive untouched. Previously effort was only validated on a model switch.
 func TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch(t *testing.T) {
@@ -591,7 +591,7 @@ func TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch(t *testing.T) {
 		sentEffort string
 		wantEffort string
 	}{
-		{"unsupported effort resets to auto", retiredEffort, agent.EffortAuto},
+		{"unsupported effort is cleared", retiredEffort, ""},
 		{"supported effort survives", "high", "high"},
 	}
 	for _, tc := range cases {
@@ -616,20 +616,19 @@ func TestUpdateAgentSettings_UnsupportedEffortWithoutModelSwitch(t *testing.T) {
 			require.Empty(t, w.errors)
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			assert.Equal(t, tc.wantEffort,
-				loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)[agent.OptionIDEffort],
+			assert.Equal(t, tc.wantEffort, parseOptions(dbAgent.Options)[agent.OptionIDEffort],
 				"effort validated against the current model even without a model switch")
 		})
 	}
 }
 
-// TestUpdateAgentSettings_InheritedUnsupportedEffortResets is the regression guard for the
+// TestUpdateAgentSettings_InheritedUnsupportedEffortIsCleared is the regression guard for the
 // merged-effort validation: an edit that touches NEITHER model nor effort (e.g. only permission
-// mode) must still reset a STORED effort the unchanged model no longer offers, because the
+// mode) must still clear a STORED effort the unchanged model no longer offers, because the
 // validation now keys on the merged (inherited) effort rather than only the explicitly-sent one.
 // Without this a stale unsupported tier would survive on the row and surface a misleading effort
 // until a relaunch clamped it.
-func TestUpdateAgentSettings_InheritedUnsupportedEffortResets(t *testing.T) {
+func TestUpdateAgentSettings_InheritedUnsupportedEffortIsCleared(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -659,9 +658,9 @@ func TestUpdateAgentSettings_InheritedUnsupportedEffortResets(t *testing.T) {
 	require.Empty(t, w.errors)
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
-	got := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	assert.Equal(t, agent.EffortAuto, got[agent.OptionIDEffort],
-		"an inherited effort the unchanged model no longer offers resets to auto")
+	got := parseOptions(dbAgent.Options)
+	assert.NotContains(t, got, agent.OptionIDEffort,
+		"an inherited effort the unchanged model no longer offers is cleared")
 	assert.Equal(t, contracts.ClaudeModePlan, got[agent.OptionIDPermissionMode],
 		"the actual edit (permission mode) still applies")
 	assert.Equal(t, "sonnet", got[agent.OptionIDModel], "the model is unchanged")
@@ -798,9 +797,9 @@ func TestCASPersistAgentOptions_TrueNoOpAgainstLiveRow(t *testing.T) {
 // TestUpdateAgentSettings_RespelledModelKeepsEffort guards the effort-reset comparison: a
 // model re-spelled into the SAME normalized id (a CLI alias, a case difference, or the
 // account-default sentinel resolving to its concrete id) is NOT a real model switch, so the
-// user's effort must survive rather than resetting to auto. The comparison used a raw string
-// !=, so "OPUS[1M]" against the stored "opus[1m]" wrongly reset xhigh -> auto on an edit that
-// didn't change the model at all; the normalized comparison fixes it.
+// user's effort must survive rather than be cleared. A raw string != would treat "OPUS[1M]"
+// against the stored "opus[1m]" as a model switch and clear xhigh on an edit that didn't change
+// the model at all; the normalized comparison prevents it.
 func TestUpdateAgentSettings_RespelledModelKeepsEffort(t *testing.T) {
 	t.Parallel()
 
@@ -855,7 +854,7 @@ func TestUpdateAgentSettings_AliasedModelKeepsExplicitEffort(t *testing.T) {
 
 	// Fully-qualified alias for the SAME model, plus an explicit "max" -- a tier opus[1m]
 	// supports. The alias normalizes to the stored "opus[1m]", so this is not a switch, and
-	// "max" is valid for the model, so it must persist rather than reset to auto.
+	// "max" is valid for the model, so it must persist rather than be cleared.
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
 		AgentId: "agent-1",
 		Settings: &leapmuxv1.AgentSettings{
@@ -868,7 +867,7 @@ func TestUpdateAgentSettings_AliasedModelKeepsExplicitEffort(t *testing.T) {
 	require.NoError(t, err)
 	opts := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	assert.Equal(t, "max", opts[agent.OptionIDEffort],
-		"an explicit effort the model supports must survive an aliased-model edit, not reset to auto")
+		"an explicit effort the model supports must survive an aliased-model edit, not be cleared")
 }
 
 // TestUpdateAgentSettings_OfflineEffortLabelUsesNewModelCatalog is the regression guard for

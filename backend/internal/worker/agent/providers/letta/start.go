@@ -154,7 +154,8 @@ func (a *Agent) openConversation(opts agent.Options) error {
 	a.runtimeReady = waiter
 	a.settings.permissionMode = mode
 	a.settings.model = opts.Model()
-	a.settings.reasoningLevel = opts.Effort()
+	// The runtime's record supplies the level (adoptRuntime), and a stored effort is
+	// stated after the catalog loads.
 	a.Mu.Unlock()
 
 	cmd := newLettaCommand("runtime_start", "rs-1")
@@ -203,14 +204,37 @@ func (a *Agent) openConversation(opts agent.Options) error {
 	if err := a.loadModelCatalog(opts.EffectiveStartupTimeout()); err != nil {
 		return err
 	}
-	// Auto keeps the native choice, including the effort of a resumed conversation.
-	if effort := opts.Effort(); effort != "" && effort != agent.EffortAuto {
-		if err := a.applyNativeEffort(effort); err != nil {
-			return err
-		}
+	if err := a.restoreChosenEffort(opts.Effort()); err != nil {
+		return err
 	}
 	a.requestQuotaRefresh()
 	return nil
+}
+
+// restoreChosenEffort states the stored effort at startup. An effort that nobody
+// chose keeps the record's own, including that of a resumed conversation, and its
+// level stays observed: the selection stays empty.
+//
+// A stored Auto is a choice, and the record can hold another level, set while the
+// agent was stopped. A record whose effort fields are null, empty or absent already
+// runs the model's default, so Auto then needs no write: it only selects LeapMux's
+// own Auto request again, which the record cannot tell from a server default.
+func (a *Agent) restoreChosenEffort(effort string) error {
+	if effort == "" {
+		return nil
+	}
+	if effort == agent.EffortAuto {
+		a.Mu.Lock()
+		runsDefault := a.settings.reasoningLevel == ""
+		if runsDefault {
+			a.settings.selection = agent.EffortAuto
+		}
+		a.Mu.Unlock()
+		if runsDefault {
+			return nil
+		}
+	}
+	return a.applyNativeEffort(effort)
 }
 
 // lettaModeFor maps LeapMux's permission mode onto runtime_start.mode.

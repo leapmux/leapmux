@@ -43,11 +43,10 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	if currentModel == "" {
 		currentModel = models[0].id
 	}
-	effort := settings.reasoningLevel
-	if effort == "" {
-		effort = agent.EffortAuto
-	}
-	groups := providerkit.ModelAndEffortGroups(infos, currentModel, effort, agent.EffortGroupLabel, nil)
+	// The effort axis holds only a choice. While nobody chose one, the level that
+	// the record runs is observed, which LeapMux never stores.
+	groups := providerkit.ModelAndEffortGroups(infos, currentModel, settings.effort(), agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, settings.observed())
 	groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 		Id:           agent.OptionIDPermissionMode,
 		Label:        PermissionModeLabel,
@@ -72,7 +71,8 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 }
 
 // UpdateSettings applies model, effort and permission changes to the native runtime.
-// An empty effort restores the native default.
+// An empty effort is no request: nothing turns an effort that nobody chose into
+// Auto, which the null patch of every effort field states.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
@@ -95,17 +95,15 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		a.Mu.Unlock()
 	}
 	model, modelPresent := options[agent.OptionIDModel]
-	effort, effortPresent := options[agent.OptionIDEffort]
-	if effort == "" {
-		effort = agent.EffortAuto
-	}
-	if !modelPresent && !effortPresent {
+	effort := options[agent.OptionIDEffort]
+	effortRequested := effort != ""
+	if !modelPresent && !effortRequested {
 		if modeRequested {
 			return agent.ConfirmedSettings(map[string]string{agent.OptionIDPermissionMode: previous.permissionMode})
 		}
 		return agent.ConfirmedSettings(nil)
 	}
-	if modelPresent && model == "" && !effortPresent {
+	if modelPresent && model == "" && !effortRequested {
 		confirmed := map[string]string{agent.OptionIDModel: previous.model}
 		if modeRequested {
 			confirmed[agent.OptionIDPermissionMode] = previous.permissionMode
@@ -123,8 +121,14 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	defer a.sendMu.Unlock()
 	var err error
 	if model != previous.model {
-		err = a.applyNativeModel(model, effort)
-	} else if effortPresent && effort != previous.reasoningLevel {
+		// A level that the old model did not offer, such as the reply of a model with
+		// no presets, is no choice to keep.
+		held := previous.effort()
+		if !lettaModelOffersEffort(a.catalogModel(previous.model), held) {
+			held = ""
+		}
+		err = a.switchNativeModel(model, effort, held)
+	} else if effortRequested && effort != previous.effort() {
 		err = a.applyNativeEffort(effort)
 	}
 	if err != nil {
@@ -139,6 +143,8 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	if modelChanged {
 		a.requestQuotaRefresh()
 	}
+	// The Worker publishes the live option groups after a live update, so an observed
+	// level that moved needs no refresh of its own here.
 	return a.SettingsSnapshot()
 }
 

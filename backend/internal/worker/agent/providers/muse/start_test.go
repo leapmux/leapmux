@@ -39,7 +39,7 @@ func TestOpenSessionAcceptsAnUnselectedNativeModel(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"unselected","modelId":null,"activeTurnId":null,"approvalMode":{"mode":"onRequest"}},"viewCursor":"v:unselected:0"}`)}
 	}}
 	a.SetStdinForTest(peer)
-	require.NoError(t, a.openSession("", time.Second))
+	require.NoError(t, a.openSession("", sessionStart{}, time.Second))
 	assert.Equal(t, "unselected", a.sessionID)
 	assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDModel)
 }

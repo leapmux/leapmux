@@ -13,12 +13,13 @@ import (
 // every model, including one that does not reason.
 const thinkingOff = "off"
 
-// autoEffort is LeapMux's sentinel for "send no thinking level": omp then keeps the
-// level its own configuration sets, which can be omp's own per-prompt `auto`.
+// autoEffort is omp's own `auto` thinking level: before each user prompt, omp asks
+// a judge model how hard the request is and runs the level that it chooses. It
+// ignores the level that omp's configuration sets.
 var autoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use the thinking level that Oh My Pi's configuration sets",
+	Description: "Let Oh My Pi choose the level for each prompt",
 }
 
 // joinModelID spells one omp model the way `--model` and the model option group
@@ -83,7 +84,6 @@ func modelInfos(raw json.RawMessage) ([]*agent.ModelInfo, error) {
 			Id:               id,
 			DisplayName:      display,
 			Description:      id,
-			DefaultEffort:    agent.EffortAuto,
 			SupportedEfforts: modelEfforts(m),
 			ContextWindow:    m.ContextWindow,
 		})

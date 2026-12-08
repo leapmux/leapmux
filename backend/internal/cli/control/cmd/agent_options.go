@@ -35,9 +35,12 @@ type optionCatalog []optionGroup
 
 // optionGroup is one configuration axis with its choices.
 type optionGroup struct {
-	ID             string   `json:"id"`
-	Label          string   `json:"label"`
-	Current        string   `json:"current"`
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Current string `json:"current"`
+	// Observed is the value that the agent runs while Current is empty, such as the
+	// effort level of the agent's own configuration. Nobody chose it.
+	Observed       string   `json:"observed,omitempty"`
 	Default        string   `json:"default,omitempty"`
 	Mutable        bool     `json:"mutable"`
 	Order          int32    `json:"order,omitempty"`
@@ -83,6 +86,7 @@ func optionGroupsOf(groups []*leapmuxv1.AvailableOptionGroup) optionCatalog {
 			ID:             group.GetId(),
 			Label:          group.GetLabel(),
 			Current:        group.GetCurrentValue(),
+			Observed:       group.GetObservedValue(),
 			Default:        group.GetDefaultValue(),
 			Mutable:        group.GetMutable(),
 			Order:          group.GetOrder(),
@@ -112,6 +116,9 @@ func (catalog optionCatalog) appendText(out *strings.Builder, indent string) {
 		var meta []string
 		if group.Current != "" {
 			meta = append(meta, "current: "+group.Current)
+		}
+		if group.Observed != "" {
+			meta = append(meta, "configured: "+group.Observed)
 		}
 		if group.Default != "" && group.Default != group.Current {
 			meta = append(meta, "default: "+group.Default)

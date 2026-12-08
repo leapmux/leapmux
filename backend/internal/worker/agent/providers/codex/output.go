@@ -335,6 +335,8 @@ func (a *Agent) attachCodexTurnStartLocked(pending *codexPendingTurnStart, turnI
 		a.mainTurn.model = pending.settings.model
 	}
 	if pending.retry != nil {
+		// The user accepted the retry, so its model and its effort are the user's
+		// choice, also when nobody chose an effort before.
 		if !pending.modelObserved && a.codexStartOwnsSettingLocked(pending, agent.OptionIDModel) {
 			a.model = pending.settings.model
 		}

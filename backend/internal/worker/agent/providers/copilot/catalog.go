@@ -9,6 +9,16 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
+// copilotAutoEffortTier is the effort tier that runs the model's own default effort. The
+// runtime has no word for it: LeapMux clears the session's effort override instead (see
+// switchNativeModel). Every model that has tiers offers it first. It is shared by every
+// model of every catalog, so no caller may change it.
+var copilotAutoEffortTier = &agent.EffortInfo{
+	Id:          agent.EffortAuto,
+	Name:        providerkit.EffortLabel(agent.EffortAuto),
+	Description: "Use the model's default effort",
+}
+
 // parseCopilotModels reads the catalogue for the native session's account and custom providers.
 func parseCopilotModels(raw json.RawMessage) ([]*agent.ModelInfo, error) {
 	var response struct {
@@ -47,7 +57,9 @@ func parseCopilotModels(raw json.RawMessage) ([]*agent.ModelInfo, error) {
 		}
 		efforts := make(map[string]struct{}, len(entry.Capabilities.Supports.ReasoningEfforts))
 		for _, effort := range entry.Capabilities.Supports.ReasoningEfforts {
-			if effort == "" {
+			// `auto` is LeapMux's own tier (copilotAutoEffortTier), so a runtime level of
+			// that name would give one option two meanings.
+			if effort == "" || effort == agent.EffortAuto {
 				continue
 			}
 			if _, exists := efforts[effort]; exists {
@@ -56,7 +68,10 @@ func parseCopilotModels(raw json.RawMessage) ([]*agent.ModelInfo, error) {
 			efforts[effort] = struct{}{}
 			model.SupportedEfforts = append(model.SupportedEfforts, providerkit.EffortTier(effort))
 		}
-		providerkit.SortEffortsDescending(model.SupportedEfforts)
+		if len(model.SupportedEfforts) > 0 {
+			providerkit.SortEffortsDescending(model.SupportedEfforts)
+			model.SupportedEfforts = append([]*agent.EffortInfo{copilotAutoEffortTier}, model.SupportedEfforts...)
+		}
 		models = append(models, model)
 	}
 	return models, nil

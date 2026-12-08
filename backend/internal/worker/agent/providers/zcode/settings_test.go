@@ -2,6 +2,7 @@ package zcode
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -77,11 +78,10 @@ func TestApplySettingsSnapshot_ReadsTheAuthoritativeCurrentFields(t *testing.T) 
 	assert.Equal(t, contracts.ZCodeModePlan, a.mode)
 	assert.Equal(t, "builtin:zai/GLM-5.3", a.model)
 	assert.Equal(t, "high", a.thoughtLevel)
-	assert.Equal(t, "low", a.observedThoughtDefault)
 
 	ids := agenttest.OptionIDs(a.observedThoughtLevels)
 	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, ids,
-		"auto leads the list as the send-nothing sentinel, then the levels strongest first -- the same order the configured catalog uses, so the menu does not reorder itself when the first snapshot lands")
+		"auto leads the list, then the levels strongest first -- the same order the configured catalog uses, so the menu does not reorder itself when the first snapshot lands")
 }
 
 func TestApplySettingsSnapshot_BuildsTheCurrentProtocolModelCatalog(t *testing.T) {
@@ -116,7 +116,8 @@ func TestApplySettingsSnapshot_BuildsTheCurrentProtocolModelCatalog(t *testing.T
 	models, current, effort := a.zcodeModelsForUI()
 	require.Len(t, models, 2)
 	assert.Equal(t, "account:zai-individual-coding-plan/GLM-5.3", current)
-	assert.Equal(t, "max", effort)
+	assert.Empty(t, effort, "the level that the session runs is no selection")
+	assert.Equal(t, "max", optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue())
 	assert.Equal(t, "GLM-5.3 (Z.AI Individual Coding Plan)", models[0].DisplayName)
 	assert.Equal(t, []string{agent.EffortAuto, "max", "low"}, agenttest.OptionIDs(models[0].SupportedEfforts))
 	assert.Equal(t, int64(200000), models[0].ContextWindow)
@@ -282,8 +283,9 @@ func TestApplySettingsSnapshot_LastUsedFillsOnlyAnUnsetModel(t *testing.T) {
 }
 
 // A model that offers no thought level leaves the axis selectable-but-inert rather
-// than showing a level the app-server would refuse.
-func TestApplySettingsSnapshot_AModelWithNoThoughtLevelsClampsToAuto(t *testing.T) {
+// than showing a level the app-server would refuse. No level runs, so the agent
+// reports none. Auto is a choice, and nobody chose it here.
+func TestApplySettingsSnapshot_AModelWithNoThoughtLevelsReportsNoLevel(t *testing.T) {
 	t.Parallel()
 
 	for name, settings := range map[string]string{
@@ -303,18 +305,19 @@ func TestApplySettingsSnapshot_AModelWithNoThoughtLevelsClampsToAuto(t *testing.
 
 			a.Mu.Lock()
 			defer a.Mu.Unlock()
-			assert.Equal(t, agent.EffortAuto, a.thoughtLevel)
-			assert.Equal(t, agent.EffortAuto, a.observedThoughtDefault)
+			assert.Empty(t, a.thoughtLevel)
+			assert.Empty(t, a.thoughtLevelAxisLocked())
 			require.Len(t, a.observedThoughtLevels, 1)
 			assert.Equal(t, agent.EffortAuto, a.observedThoughtLevels[0].GetId())
 		})
 	}
 }
 
-// A level set for a DIFFERENT model, which this one does not offer, must be reported
-// as auto: no level is pinned, and claiming the old one would be a lie about the next
-// turn.
-func TestApplySettingsSnapshot_ALevelTheNewModelDoesNotOfferClampsToAuto(t *testing.T) {
+// A level set for a DIFFERENT model, which this one does not offer, must not be
+// reported: claiming the old one would be a lie about the next turn. The snapshot
+// states no current level, so the agent reports none. Auto is a choice, and nobody
+// chose it here.
+func TestApplySettingsSnapshot_ALevelTheNewModelDoesNotOfferReportsNoLevel(t *testing.T) {
 	t.Parallel()
 
 	a := newZCodeTestAgent(t, agent.NewProviderServices(&agenttest.ControlSink{}))
@@ -327,7 +330,8 @@ func TestApplySettingsSnapshot_ALevelTheNewModelDoesNotOfferClampsToAuto(t *test
 
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	assert.Equal(t, agent.EffortAuto, a.thoughtLevel)
+	assert.Empty(t, a.thoughtLevel)
+	assert.Empty(t, a.thoughtLevelAxisLocked())
 }
 
 // A level the new model DOES offer survives, and the app-server's own `current` wins
@@ -361,16 +365,17 @@ func TestApplySettingsSnapshot_CurrentLevelWinsAndAnOfferedLevelSurvives(t *test
 		assert.Equal(t, "low", a.thoughtLevel)
 	})
 
-	t.Run("auto survives, because it produces no RPC at all", func(t *testing.T) {
+	t.Run("a held auto survives a current level", func(t *testing.T) {
 		t.Parallel()
 		a := newZCodeTestAgent(t, agent.NewProviderServices(&agenttest.ControlSink{}))
 		a.Mu.Lock()
-		a.thoughtLevel = agent.EffortAuto
+		a.setThoughtLevelAxisLocked(agent.EffortAuto)
 		a.Mu.Unlock()
-		zcodeApplySettings(t, a, `{"thoughtLevel": {"enabled": true, "available": [{"value":"low"}]}}`)
+		zcodeApplySettings(t, a, `{"thoughtLevel": {"enabled": true, "current": "low", "available": [{"value":"low"}]}}`)
 		a.Mu.Lock()
 		defer a.Mu.Unlock()
-		assert.Equal(t, agent.EffortAuto, a.thoughtLevel)
+		assert.Equal(t, agent.EffortAuto, a.thoughtLevelAxisLocked())
+		assert.Equal(t, "low", a.thoughtLevel, "the snapshot states the level that the session runs")
 	})
 }
 
@@ -393,7 +398,8 @@ func TestZCodeOptionGroups_ExposesModelThoughtLevelAndMode(t *testing.T) {
 	a := newZCodeTestAgent(t, agent.NewProviderServices(&agenttest.ControlSink{}))
 	a.catalog = zcodeTestCatalog(t, zcodeTwoProviderConfig)
 	a.Mu.Lock()
-	a.model, a.thoughtLevel, a.mode = "builtin:zai/GLM-5.3", "high", contracts.ZCodeModePlan
+	a.model, a.mode = "builtin:zai/GLM-5.3", contracts.ZCodeModePlan
+	a.setThoughtLevelAxisLocked("high")
 	a.Mu.Unlock()
 
 	groups := a.OptionGroups()
@@ -418,6 +424,7 @@ func TestZCodeOptionGroups_ExposesModelThoughtLevelAndMode(t *testing.T) {
 
 // The configured variants are the base list because they cover every model; the live
 // `thoughtLevel.available` covers only the running model and is authoritative for it.
+// The default stays the one that the configuration declares.
 func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 	t.Parallel()
 
@@ -426,7 +433,6 @@ func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 	a.Mu.Lock()
 	a.model = "builtin:zai/GLM-5.3"
 	a.observedThoughtLevels = []*agent.EffortInfo{zcodeAutoEffort, {Id: "turbo", Name: "Turbo"}}
-	a.observedThoughtDefault = "turbo"
 	a.Mu.Unlock()
 
 	models, current, _ := a.zcodeModelsForUI()
@@ -441,7 +447,8 @@ func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 	require.NotNil(t, live)
 	liveIDs := agenttest.OptionIDs(live.SupportedEfforts)
 	assert.Equal(t, []string{agent.EffortAuto, "turbo"}, liveIDs)
-	assert.Equal(t, "turbo", live.DefaultEffort)
+	assert.Equal(t, agent.FindAvailableModel(a.catalog.Models, "builtin:zai/GLM-5.3").DefaultEffort, live.DefaultEffort,
+		"the live levels replace the list, never the declared default")
 
 	other := byID["acme/acme-1"]
 	require.NotNil(t, other)
@@ -457,6 +464,43 @@ func TestZCodeModelsForUI_OverridesOnlyTheCurrentModelsEfforts(t *testing.T) {
 				"the shared catalog entry must not be mutated")
 		}
 	}
+}
+
+// The default of the effort group is the default that the model declares: the
+// reasoning.defaultLevel of the model list. The snapshot's thoughtLevel.defaultLevel
+// restates the level that the session runs, so it is not the model's default, and a
+// model that declares none has no default. Auto is a choice, never a default.
+func TestZCodeOptionGroups_TheEffortDefaultIsTheModelsDeclaredDefault(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		snapshotDefault string
+		want            string
+	}{
+		"the snapshot restates the running level": {snapshotDefault: "low", want: "high"},
+		"the snapshot states no default":          {want: "high"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, _ := zcodeAgentOnTheWideModel(t, "low")
+			zcodeApplySettings(t, a, fmt.Sprintf(`{"thoughtLevel":{"enabled":true,"current":"low","defaultLevel":%q,
+              "available":[{"value":"low"},{"value":"high"},{"value":"max"}]}}`, test.snapshotDefault))
+
+			group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, group)
+			assert.Equal(t, test.want, group.GetDefaultValue())
+		})
+	}
+
+	t.Run("a model with no thought levels has no default", func(t *testing.T) {
+		t.Parallel()
+		a, _ := zcodeAgentOnTheWideModel(t, "low")
+		zcodeApplySettings(t, a, `{"thoughtLevel":{"enabled":false}}`)
+
+		group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group)
+		assert.NotEqual(t, agent.EffortAuto, group.GetDefaultValue())
+	})
 }
 
 func TestZCodeModelsForUI_WithNoObservedLevelsReturnsTheCatalogUnchanged(t *testing.T) {
@@ -691,10 +735,10 @@ func TestApplyZCodeModel_RefusesAnUnknownModelWithoutAnRPC(t *testing.T) {
 
 // The model selection carries the thought level so a model switch preserves it.
 //
-// Auto resolves to the MODEL's own declared default rather than to nothing: a
-// session told no level runs on the app-server's fallback, which is the lowest
-// level, so "send nothing" would deliver the weakest thinking under a label that
-// promises the model's default.
+// Auto resolves to the MODEL's own declared default rather than to nothing: ZCode
+// 3.18.2 refuses a model selection that carries no level ("Reasoning level is
+// required"), and a level that ZCode chose for the session would not be the default
+// that the label promises.
 func TestApplyZCodeModel_SelectionCarriesTheLevelAndAutoResolvesTheDefault(t *testing.T) {
 	t.Parallel()
 	for level, want := range map[string]string{"high": "high", "low": "low", agent.EffortAuto: "high", "": "high"} {
@@ -766,7 +810,7 @@ func TestApplyZCodeModel_AccountConfigOmitsTheLegacyRuntimeModel(t *testing.T) {
 // one the model would refuse.
 func TestApplyZCodeModel_SelectionOmitsTheLevelWhenTheModelDeclaresNoDefault(t *testing.T) {
 	t.Parallel()
-	a, stdin := zcodeAgentOnSnapshot(t, `{"model":{"current":{"providerId":"account:p","modelId":"plain"},"available":[{"ref":{"providerId":"account:p","modelId":"plain"},"properties":{"inputFormat":{"supportsText":true}}}]},"thoughtLevel":{"enabled":false,"current":%q}}`, agent.EffortAuto)
+	a, stdin := zcodeAgentOnSnapshot(t, `{"model":{"current":{"providerId":"account:p","modelId":"plain"},"available":[{"ref":{"providerId":"account:p","modelId":"plain"},"properties":{"inputFormat":{"supportsText":true}}}]},"thoughtLevel":{"enabled":false,"current":%q}}`, "")
 	zcodeRecordRequestRepliesWithoutState(t, a, stdin)
 	_, _ = a.applyZCodeModel("account:p/plain", "", 0)
 	requests := stdin.Requests(t)
@@ -824,19 +868,75 @@ func TestApplyZCodeMode_SendsTheModeAndAppliesNoLocalValue(t *testing.T) {
 
 // --- UpdateSettings ---
 
-// Switching effort to Auto means "let the app-server pick", which the wire cannot
-// express: setThoughtLevel requires a level. Only a restart re-resolves the default.
-func TestZCodeUpdateSettings_EffortToAutoAsksForARestart(t *testing.T) {
+// Auto runs the model's own default level. The model list states it as
+// reasoning.defaultLevel, and session/setThoughtLevel applies a level live, so Auto
+// needs no restart. The snapshot's own thoughtLevel.defaultLevel restates the current
+// level, which is not the model's default. The reply reports the concrete level, and
+// the agent keeps reporting Auto, which the user chose.
+func TestZCodeUpdateSettings_EffortToAutoSendsTheModelDefault(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.ControlSink{}
+	stdin := &zcodeRecordedStdin{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
+	zcodeApplySettings(t, a, fmt.Sprintf(zcodeWideAndNarrowSnapshot, "low"))
+	answerZCodeSettersLikeZCode(t, a, stdin)
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+	require.True(t, result.AppliedLive, "Auto applies without a restart")
+	requests := zcodeRequestsFor(t, stdin, MethodSetThoughtLevel)
+	require.Len(t, requests, 1)
+	var params map[string]any
+	require.NoError(t, json.Unmarshal(requests[0].Params, &params))
+	assert.Equal(t, "high", params["thoughtLevel"], "the wide model's reasoning.defaultLevel")
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, zcodeEffortAxis(t, a))
+	assert.Equal(t, "high", zcodeRunningThoughtLevel(a))
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort, "the refresh never reports the level in place of Auto")
+}
+
+// A refused Auto request leaves the session on its level. The edit asks for a restart,
+// whose startup states Auto again, and until then the agent reports the level that
+// runs, never a false Auto.
+func TestZCodeUpdateSettings_ARefusedAutoRequestAsksForARestart(t *testing.T) {
 	t.Parallel()
 
 	stdin := &zcodeRecordedStdin{}
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
-	a.Mu.Lock()
-	a.thoughtLevel = "high"
-	a.Mu.Unlock()
+	zcodeApplySettings(t, a, fmt.Sprintf(zcodeWideAndNarrowSnapshot, "low"))
+	answerZCodeSettersLikeZCode(t, a, stdin, MethodSetThoughtLevel)
 
-	assert.False(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto}).AppliedLive)
-	assert.Empty(t, stdin.Frames(), "nothing is attempted when a restart is the only route")
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+	assert.False(t, result.AppliedLive)
+	assert.Len(t, zcodeRequestsFor(t, stdin, MethodSetThoughtLevel), 1, "the edit tried the live request first")
+	assert.Empty(t, zcodeEffortAxis(t, a), "the prior selection stays: nobody chose a level")
+	assert.Equal(t, "low", zcodeEffortGroup(t, a).GetObservedValue())
+}
+
+// A level chosen after Auto replaces it, even when the session already runs that level
+// as the model's default: the request states the level, and the agent reports it.
+func TestZCodeUpdateSettings_ALevelAfterAutoIsStated(t *testing.T) {
+	t.Parallel()
+
+	for _, level := range []string{"high", "max"} {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			a, stdin := zcodeAgentHoldingAuto(t)
+
+			result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: level})
+
+			require.True(t, result.AppliedLive)
+			requests := zcodeRequestsFor(t, stdin, MethodSetThoughtLevel)
+			require.Len(t, requests, 1)
+			var params map[string]any
+			require.NoError(t, json.Unmarshal(requests[0].Params, &params))
+			assert.Equal(t, level, params["thoughtLevel"])
+			assert.Equal(t, level, result.ConfirmedOptions()[agent.OptionIDEffort])
+			assert.Equal(t, level, zcodeEffortAxis(t, a))
+		})
+	}
 }
 
 // Nothing to change means nothing to send, and the refresh still records the trio so
@@ -849,6 +949,7 @@ func TestZCodeUpdateSettings_NoChangeSendsNothingAndSucceeds(t *testing.T) {
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
 	a.Mu.Lock()
 	a.model, a.thoughtLevel, a.mode = "p/m", "high", contracts.ZCodeModeBuild
+	a.setThoughtLevelAxisLocked("high")
 	a.modelObserved, a.modeObserved, a.planObserved = true, true, true
 	a.unresolvedSettings = map[string]struct{}{agent.OptionIDEffort: {}}
 	a.Mu.Unlock()
@@ -927,13 +1028,12 @@ func TestZCodeUpdateSettings_LadderExhaustionKeepsTheObservedSettingsWithoutARes
 	a, stdin := zcodeAgentOnTheWideModel(t, "max")
 	runZCodeSetModelScript(a, stdin,
 		zcodeSetModelRejectLevel("account:p/narrow"),
-		zcodeSetModelRejectMissingLevel("account:p/narrow"),
 		zcodeSetModelRejectLevel("account:p/narrow"),
 	)
 	done := updateZCodeSettings(a, map[string]string{agent.OptionIDModel: "account:p/narrow", agent.OptionIDEffort: "low"})
 	result := receiveZCodeResult(t, done)
 
-	require.Len(t, zcodeSetModelAttempts(t, stdin), 3, "the whole ladder runs before the switch gives up")
+	require.Len(t, zcodeSetModelAttempts(t, stdin), 2, "the whole ladder runs before the switch gives up")
 	requireNoZCodeThoughtLevelRequest(t, stdin, "the unattempted effort is never sent")
 
 	assert.True(t, result.AppliedLive, "exhaustion returns the observed settings instead of a restart")
@@ -998,7 +1098,6 @@ func TestApplyStartupSettings_SkipsTheModeSetterWhenTheSessionRunsInThatMode(t *
 	a.Mu.Lock()
 	a.sessionID = ""
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModePlan // the launch request
 	a.Mu.Unlock()
 	answerZCodeRequest(t, a, stdin, MethodSessionCreate,
@@ -1036,7 +1135,6 @@ func TestApplyStartupSettings_PinsTheModeOnAResumedSession(t *testing.T) {
 	require.NoError(t, a.openSession("sess-existing", zcodeTestRPCTimeout))
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.Mu.Unlock()
 	// The native refusal leaves the observed settings unchanged.
 	zcodeRecordRequestRepliesWithoutState(t, a, stdin)
@@ -1061,7 +1159,6 @@ func TestApplyStartupSettings_PinsTheModeWhenTheSessionReportedNone(t *testing.T
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModePlan // the launch request, echoed into the field, not an observation
 	a.Mu.Unlock()
 	zcodeRecordRequestRepliesWithoutState(t, a, stdin)
@@ -1083,7 +1180,6 @@ func TestApplyStartupSettings_SkipsTheModeSetterWhenTheLaunchAsksForNoMode(t *te
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModeYolo
 	a.Mu.Unlock()
 
@@ -1104,7 +1200,6 @@ func TestApplyStartupSettings_SendsTheModeSetterWhenTheSessionRunsInAnotherMode(
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModeYolo
 	a.Mu.Unlock()
 	// The reply omits settings; this test inspects the outgoing request.
@@ -1197,9 +1292,10 @@ func TestZCodeOptionGroups_LabelsTheLiveAndConfiguredLevelsAlike(t *testing.T) {
 // --- the launch request survives the snapshot fold ---
 
 // Opening a session folds the app-server's own settings over the agent's mirror, and
-// its `thoughtLevel.current` is its FALLBACK -- the lowest level, not the default the
-// model declares. Reading the fields back after that fold compares the observed level
-// against itself, so a launch that asked for `max` sent no setter at all.
+// its `thoughtLevel.current` is the level of ZCode's configured default selection or
+// of its fallback selection, not the level that the launch asked for. Reading the
+// fields back after that fold compares the observed level against itself, so a launch
+// that asked for `max` sent no setter at all.
 func TestApplyStartupSettings_TheRequestedLevelWinsOverTheFoldedOne(t *testing.T) {
 	t.Parallel()
 
@@ -1633,7 +1729,6 @@ func TestApplyStartupSettings_ALaunchInPlanOpensTheSessionInPlan(t *testing.T) {
 	a.Mu.Lock()
 	a.sessionID = ""
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.pinPermissionModeLocked(contracts.ZCodeModePlan) // what Start does with the launch request
 	request := zcodeSettingsRequest{Mode: a.permissionModeLocked()}
 	a.Mu.Unlock()

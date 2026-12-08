@@ -18,12 +18,18 @@ import (
 //
 //   - The model, within the provider that the user's Cline settings select.
 //     session.update_connection changes it between two model calls.
-//   - The reasoning effort. Concrete levels change through
-//     session.update_connection. Auto reloads the user's configured defaults
-//     through a rebuild; a null update removes fields without reloading them.
+//   - The reasoning effort. An effort that nobody chose ("") states nothing, so
+//     the level of the user's Cline settings runs. A level and Auto change through
+//     session.update_connection. Auto is a null effort, which clears the configured
+//     level so the model's default runs. A null update removes a field without
+//     reloading the configured value, and session.create cannot carry the null
+//     (createSession sends it after each create). A move back to no effort reloads
+//     the configured level through a rebuild. Cline reports no effective level, so
+//     an effort that nobody chose reports none.
 //   - Extended thinking. Off preserves the chosen effort locally while the
-//     native runtime clears it. On restores a concrete effort live, or reloads
-//     configured defaults when effort is Auto. Auto thinking also rebuilds.
+//     native runtime clears it. On restores a level or Auto live, or reloads the
+//     configured level through a rebuild when no effort was chosen. Auto thinking
+//     also rebuilds.
 //   - Agent teams. A change rebuilds the session to change the coordination
 //     tools of future turns without cancelling existing teammate work.
 //   - The mode, on LeapMux's permission-mode axis. Plan and Act are Cline's own
@@ -96,7 +102,8 @@ func validPermissionMode(mode string) bool {
 type clineSettings struct {
 	// model is Cline's model id within the session's provider.
 	model string
-	// effort is the selected level or EffortAuto, retained while thinking is Off.
+	// effort is the selected level, EffortAuto, or "" when nobody chose one, retained
+	// while thinking is Off.
 	effort string
 	// thinking is the independent Auto, Off or On preference.
 	thinking string
@@ -144,14 +151,24 @@ func (s clineSettings) needsRebuild(next clineSettings, loaded []string) bool {
 		s.needsReasoningRebuild(next)
 }
 
-// A reset reloads configured defaults. Clearing native fields does not reload them.
+// needsReasoningRebuild reports whether the move needs a value of the user's Cline
+// settings back. Cline reads those values only when it builds a session, and an update
+// can only state or clear a field, so such a move rebuilds:
+//
+//   - Thinking moves to Auto, the configured thinking.
+//   - Thinking moves to On with no chosen effort: a session built with thinking off
+//     dropped the configured level, so only a build restores it.
+//   - The effort moves to none, the configured level, while thinking stays on. Thinking
+//     Off clears the effort natively, so there is nothing to restore then.
+//
+// Auto needs no configured value: its null applies live.
 func (s clineSettings) needsReasoningRebuild(next clineSettings) bool {
-	if next.effort == agent.EffortAuto && s.effort != agent.EffortAuto {
+	currentThinking, nextThinking := thinkingValue(s.thinking), thinkingValue(next.thinking)
+	if currentThinking != nextThinking &&
+		(nextThinking == thinkingAuto || (nextThinking == thinkingOn && next.effort == "")) {
 		return true
 	}
-	currentThinking, nextThinking := thinkingValue(s.thinking), thinkingValue(next.thinking)
-	return currentThinking != nextThinking &&
-		(nextThinking == thinkingAuto || (nextThinking == thinkingOn && next.effort == agent.EffortAuto))
+	return next.effort == "" && s.effort != "" && nextThinking != thinkingOff
 }
 
 // connectionUpdates is the session.update_connection change from s to next,
@@ -171,18 +188,26 @@ func (s clineSettings) connectionUpdates(next clineSettings) map[string]any {
 }
 
 // reasoningFields builds native configuration from the two local preferences.
-// All values are comparable booleans or strings, as connectionUpdates requires.
+// All values are comparable booleans, strings or nil, as connectionUpdates
+// requires.
+//
+// A chosen effort, a level or Auto, turns thinking on unless thinking is Off. Auto is
+// a nil reasoningEffort: the update's null clears the level of the user's Cline
+// settings, and the model runs its own default. session.create cannot carry the
+// null, so createPayload drops it and createSession sends it after the create.
 func reasoningFields(settings clineSettings) map[string]any {
-	if thinkingValue(settings.thinking) == thinkingOff {
+	switch {
+	case thinkingValue(settings.thinking) == thinkingOff:
 		return map[string]any{"thinking": false}
-	}
-	if settings.effort != "" && settings.effort != agent.EffortAuto {
+	case settings.effort == agent.EffortAuto:
+		return map[string]any{"thinking": true, "reasoningEffort": nil}
+	case settings.effort != "":
 		return map[string]any{"thinking": true, "reasoningEffort": settings.effort}
-	}
-	if thinkingValue(settings.thinking) == thinkingOn {
+	case thinkingValue(settings.thinking) == thinkingOn:
 		return map[string]any{"thinking": true}
+	default:
+		return nil
 	}
-	return nil
 }
 
 // configuredModel is the model that the user's Cline settings select for the
@@ -223,9 +248,11 @@ func (a *Agent) contextWindow() int64 {
 	return 0
 }
 
-// modelTakesEffort reports whether model offers effort. Auto fits every model.
+// modelTakesEffort reports whether model offers effort. No effort fits every model,
+// because it states nothing. Auto fits a model that offers levels: the catalog lists it
+// first for each such model (modelEfforts).
 func (a *Agent) modelTakesEffort(model, effort string) bool {
-	if effort == agent.EffortAuto {
+	if effort == "" {
 		return true
 	}
 	info := a.modelInfo(model)
@@ -248,8 +275,10 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 
 // settingsFromOptions reads LeapMux's option values into the settings. An axis
 // the options leave empty, or state a value the session cannot take for,
-// keeps its value in base. An effort the new model does not offer falls back
-// to Auto.
+// keeps its value in base. An effort the new model does not offer is dropped,
+// so the level of the user's Cline settings runs: the Worker clears such an
+// effort on a model switch (clearEffortUnsupportedByModel), and the update then
+// states the model alone.
 func (a *Agent) settingsFromOptions(base clineSettings, options optionmap.Map) clineSettings {
 	out := base
 	if model := options.Get(agent.OptionIDModel); model != "" && !agent.UsesAccountDefaultModel(model) && a.modelInfo(model) != nil {
@@ -259,7 +288,7 @@ func (a *Agent) settingsFromOptions(base clineSettings, options optionmap.Map) c
 		out.effort = effort
 	}
 	if !a.modelTakesEffort(out.model, out.effort) {
-		out.effort = agent.EffortAuto
+		out.effort = ""
 	}
 	if mode := options.Get(agent.OptionIDPermissionMode); validPermissionMode(mode) {
 		out.permissionMode = mode

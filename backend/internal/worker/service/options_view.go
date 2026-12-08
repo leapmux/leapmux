@@ -21,6 +21,9 @@ func overlayOptionGroupCurrents(groups []*leapmuxv1.AvailableOptionGroup, curren
 		if v, ok := current[g.GetId()]; ok && v != g.GetCurrentValue() && optionValueInGroup(g, v) {
 			c := proto.Clone(g).(*leapmuxv1.AvailableOptionGroup)
 			c.CurrentValue = v
+			// An observed value is the level that runs while nobody chose one, so it never
+			// stands beside a stored choice.
+			c.ObservedValue = ""
 			out[i] = c
 		} else {
 			out[i] = g

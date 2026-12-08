@@ -85,10 +85,11 @@ qoderTest('shows the native account quota windows, keeps them after reload, and 
     await expectRateLimitWindow(page, { type: 'user_quota', status: 'allowed', utilization: 0.42 })
     await expectRateLimitWindow(page, { type: 'add_on_quota', status: 'allowed_warning', utilization: 0.85 })
 
-    // Qoder caches the quota for 15 seconds, so the next value comes from a new process: an effort change restarts it.
+    // Qoder caches the quota for 15 seconds, so the next value comes from a new process. An Output Style change
+    // restarts it, because Qoder takes the style at launch. An effort change applies live and starts no process.
     await configureQuota(modelScript.id, quotaResponse(100, 100, true))
     await closeComposerMenus(page)
-    await chooseSettingsOption(page, 'effort-low')
+    await chooseSettingsOption(page, 'outputStyle-Explanatory')
     await waitForSettingsIdle(page)
     await sendNativeAnswer(context, 'Complete the turn after the quota ran out.', 'The turn after the quota ran out completed.')
     // An exceeded window states its status alone.

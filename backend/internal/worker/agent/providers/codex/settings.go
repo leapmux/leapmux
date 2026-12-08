@@ -52,15 +52,14 @@ type codexAxis struct {
 	// writes too, so a new axis can't be silently dropped from UpdateSettings while still
 	// appearing in the picker via get.
 	set func(*Agent, string)
-	// refreshFallback derives a value that Codex computes implicitly. Call under a.Mu.
-	refreshFallback func(*Agent)
 	// defaultValue is the Codex-specific default resolveProviderDefaults stamps for a
 	// provider option axis (permission profile, collaboration mode, service tier). Empty
 	// for model, effort, and permission mode, which the shared model, effort, and
 	// permission logic default.
 	defaultValue string
-	// lifecyclePolicy states whether thread/start and thread/resume own this axis.
-	// Effort is authoritative only while its requested value is automatic.
+	// lifecyclePolicy states whether thread/start and thread/resume own this axis. They
+	// never own the effort: their response reports the configured level, which
+	// applyThreadResult keeps apart from the selection.
 	lifecyclePolicy  codexLifecyclePolicy
 	lifecycleDefault string
 	projectGroup     func(*leapmuxv1.AvailableOptionGroup, string, codexPermissionCatalog) *leapmuxv1.AvailableOptionGroup
@@ -68,7 +67,7 @@ type codexAxis struct {
 
 var codexAxes = []codexAxis{
 	{id: agent.OptionIDModel, get: func(a *Agent) string { return a.model }, set: func(a *Agent, v string) { a.model = v }, lifecyclePolicy: codexLifecycleAuthoritative},
-	{id: agent.OptionIDEffort, get: func(a *Agent) string { return a.effort }, set: func(a *Agent, v string) { a.effort = v }, refreshFallback: codexEffortRefreshFallback, lifecyclePolicy: codexLifecycleWhenAutomatic, lifecycleDefault: agent.EffortAuto},
+	{id: agent.OptionIDEffort, get: func(a *Agent) string { return a.effort }, set: func(a *Agent, v string) { a.effort = v }},
 	{id: agent.OptionIDPermissionMode, get: func(a *Agent) string { return a.permissionMode }, set: func(a *Agent, v string) { a.permissionMode = v }, lifecyclePolicy: codexLifecycleAuthoritative,
 		projectGroup: func(group *leapmuxv1.AvailableOptionGroup, current string, catalog codexPermissionCatalog) *leapmuxv1.AvailableOptionGroup {
 			return codexPermissionModeGroup(group, catalog.refusedModes, current)
@@ -91,15 +90,32 @@ func codexAxisByID(id string) *codexAxis {
 	return nil
 }
 
-// codexEffortRefreshFallback mirrors the model preset's implicit effort default.
-// It applies only while the requested value is automatic. Caller holds a.Mu.
-func codexEffortRefreshFallback(a *Agent) {
-	if a.effort != agent.EffortAuto {
-		return
+// unsetEffortLevelLocked returns the level that runs while nobody chose an effort, which
+// the effort group reports as observed:
+//   - the level that thread/settings/updated last echoed, which is Codex's clamp of the
+//     configured level for the model;
+//   - else the configured level, which the next turn states;
+//   - else the model's default from the live catalog, which a null effort runs.
+//
+// "" when nothing states one. Caller holds a.Mu.
+func (a *Agent) unsetEffortLevelLocked() string {
+	switch {
+	case a.echoedEffort != "":
+		return a.echoedEffort
+	case a.configuredEffort != "":
+		return a.configuredEffort
 	}
-	if m := agent.FindAvailableModel(a.availableModels, a.model); m != nil && m.DefaultEffort != "" {
-		a.effort = m.DefaultEffort
+	if m := agent.FindAvailableModel(a.availableModels, a.model); m != nil {
+		return m.DefaultEffort
 	}
+	return ""
+}
+
+// codexModelOffersEffortLocked reports whether the live catalog describes model and
+// lists effort among its levels. Caller holds a.Mu.
+func (a *Agent) codexModelOffersEffortLocked(model, effort string) bool {
+	m := agent.FindAvailableModel(a.availableModels, model)
+	return m != nil && slices.ContainsFunc(m.SupportedEfforts, func(e *agent.EffortInfo) bool { return e.GetId() == effort })
 }
 
 // codexAxisValuesLocked snapshots every axis's live value into an id->value map. Caller
@@ -115,10 +131,23 @@ func (a *Agent) codexAxisValuesLocked() map[string]string {
 // settingsRefreshLocked includes permission values only after Codex accepts
 // them. The Worker keeps the stored values for axes absent from this refresh.
 // Caller holds a.Mu.
+//
+// The Worker merges a refresh as a delta: an empty value DELETES the stored key, and
+// an absent key keeps it. So the refresh omits each axis that the agent holds no value
+// for, which in practice is the effort while nobody chose one. publishSettings and
+// thread/settings/updated send their refresh asynchronously, so an empty value could
+// delete a choice that the Worker stored a moment earlier. A live update that drops
+// an axis needs no empty value either: settleAppliedSettings deletes an axis that the
+// update no longer surfaces.
 func (a *Agent) settingsRefreshLocked() map[string]string {
 	values := a.codexAxisValuesLocked()
 	if !a.permissionsAcknowledged {
 		for _, id := range codexPermissionOptionIDs {
+			delete(values, id)
+		}
+	}
+	for id, value := range values {
+		if value == "" {
 			delete(values, id)
 		}
 	}
@@ -265,12 +294,17 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 func (a *Agent) optionGroupSnapshot() ([]*leapmuxv1.AvailableOptionGroup, bool) {
 	a.Mu.Lock()
 	vals := a.codexAxisValuesLocked()
+	observedEffort := a.unsetEffortLevelLocked()
 	models := a.availableModels
 	catalog := codexPermissionCatalog{profiles: a.permissionProfiles, refusedModes: a.refusedModes}
 	permissionsAcknowledged := a.permissionsAcknowledged
 	a.Mu.Unlock()
 
-	groups := providerkit.ModelAndEffortGroups(models, vals[agent.OptionIDModel], vals[agent.OptionIDEffort], agent.EffortGroupLabel, nil)
+	// The effort group's current value is the selection. While nobody chose one, the
+	// group also reports the level that runs, which the Worker never stores.
+	groups := agent.WithObservedValue(
+		providerkit.ModelAndEffortGroups(models, vals[agent.OptionIDModel], vals[agent.OptionIDEffort], agent.EffortGroupLabel, nil),
+		agent.OptionIDEffort, observedEffort)
 
 	// Current values are sourced per-axis from the snapshot; the display order is
 	// carried on each registered template (so a newly-registered group can't lose its
@@ -317,21 +351,14 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.turnDispatchMu.Lock()
 	defer a.turnDispatchMu.Unlock()
 	a.Mu.Lock()
-	curEffort := a.effort
 	curModel := a.model
-	// Switching to EffortAuto can't be done live: Codex's session config
-	// remembers the last reasoning_effort across turns, so simply
-	// omitting the field on the next turn keeps the prior effort
-	// applied. A restart is the only way to hand control back to the
-	// CLI's own default.
-	if agent.IsEffortAutoTransition(options[agent.OptionIDEffort], curEffort) {
-		a.Mu.Unlock()
-		return agent.RestartRequiredSettings(options)
-	}
-	// Switching to the account default can't be done live either, and for the same
-	// shape of reason as the effort sentinel above. thread/start resolves an omitted
-	// model, but turn/start sends the stored string as it is, and Codex rejects the
-	// literal id "default" ("The 'default' model is not supported"). A relaunch runs
+	// Auto needs no restart. Every turn/start carries a complete collaboration mode, and
+	// Codex replaces the thread's selection with it, so its null reasoning_effort runs the
+	// model's default from the next turn on (codexCollaborationModeObject).
+	//
+	// Switching to the account default can't be done live. thread/start resolves an
+	// omitted model, but turn/start sends the stored string as it is, and Codex rejects
+	// the literal id "default" ("The 'default' model is not supported"). A relaunch runs
 	// codexThreadParams again, which omits the model and lets Codex resolve it.
 	// Test the sentinel EXACTLY, not UsesAccountDefaultModel: in this map an empty
 	// value means "not supplied" (see the axis loop below), so the wider test would
@@ -357,19 +384,34 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		}
 	}
 	// Table-driven so every axis applies the same "non-empty value overwrites" rule and
-	// a newly-added axis can't be forgotten here. The effort-auto guard above stays out
-	// of the loop -- it vetoes the whole update, which a per-axis setter can't express.
+	// a newly-added axis can't be forgotten here. The account-default guard above stays
+	// out of the loop -- it vetoes the whole update, which a per-axis setter can't express.
 	//
 	// Skipping an empty value does NOT violate the optionmap empty-deletes wire contract: that
 	// contract is honored UPSTREAM, at the persistence/merge boundary (mergeOptions drops a cleared
-	// key, resolveProviderDefaults refills the axis default), so every map that reaches UpdateSettings
-	// is already a fully-resolved snapshot with no empties to clear -- the edit path also rejects an
-	// empty value before it gets here (acceptExposedOptions). An empty here is therefore a phantom
-	// "unset", and keeping the prior value is the correct response, not a missed clear.
+	// key, resolveProviderDefaults refills the axis default), and the edit path rejects an empty
+	// value before it gets here (acceptExposedOptions). A plan passes only its own axes
+	// (applyPlanOptionsLocked), so a missing key means "not supplied", and keeping the prior value
+	// is the correct response. The one exception is the effort on a model switch, below.
 	for _, ax := range codexAxes {
 		if v := options[ax.id]; v != "" {
 			ax.set(a, v)
 		}
+	}
+	// On a model switch, the Worker clears a held effort that the new model does not
+	// offer (clearEffortUnsupportedByModel), so the request carries no effort. Drop it
+	// from the selection, so the configuration of Codex decides again: the next turn
+	// states the configured level, which Codex clamps for the new model, or a null
+	// effort, which runs the new model's default. The agent reports that level as
+	// observed and stores nothing. The test mirrors the Worker's, so an effort that the
+	// catalog shows the new model offering stays.
+	if a.model != curModel && options[agent.OptionIDEffort] == "" && a.effort != "" && !a.codexModelOffersEffortLocked(a.model, a.effort) {
+		a.effort = ""
+	}
+	// A level that Codex echoed belongs to the model and the selection it was echoed
+	// for.
+	if a.model != curModel || a.effort != priorValues[agent.OptionIDEffort] {
+		a.echoedEffort = ""
 	}
 	// A permission value that the live catalog does not offer keeps the prior value. The
 	// requirements refuse the mode, or config.toml no longer defines the profile, so Codex
@@ -548,14 +590,10 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 }
 
 // publishSettings broadcasts the active thread and turn settings. config/read
-// reports global layers and cannot confirm active overrides.
+// reports global layers and cannot confirm active overrides. The effort is the
+// selection, so an effort that nobody chose is never published for storage.
 func (a *Agent) publishSettings() {
 	a.Mu.Lock()
-	for _, ax := range codexAxes {
-		if ax.refreshFallback != nil {
-			ax.refreshFallback(a)
-		}
-	}
 	vals := a.settingsRefreshLocked()
 	a.Mu.Unlock()
 

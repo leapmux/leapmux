@@ -14,6 +14,8 @@ import (
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -230,14 +232,17 @@ func TestCodexUpdateSettingsPreservesRequestedThreadSettings(t *testing.T) {
 	assert.Empty(t, requests())
 }
 
-func TestCodexPublishSettings_AutoFallsBackToModelDefault(t *testing.T) {
+// Auto is the user's choice to run the model's default, and the next turn/start states
+// it as a null effort. The refresh must keep reporting Auto, never the level that the
+// default resolves to.
+func TestCodexPublishSettings_KeepsAHeldAuto(t *testing.T) {
 	t.Parallel()
 
 	a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 
-	a.effort = "auto"
+	a.effort = agent.EffortAuto
 	a.model = "gpt-5.4"
 	a.availableModels = []*agent.ModelInfo{
 		{Id: "gpt-5.4", DefaultEffort: "high"},
@@ -246,12 +251,146 @@ func TestCodexPublishSettings_AutoFallsBackToModelDefault(t *testing.T) {
 
 	a.publishSettings()
 
-	assert.Equal(t, "high", a.effort,
-		"auto should fall back to the current model's default from the catalog")
-
+	assert.Equal(t, agent.EffortAuto, a.effort)
 	require.Equal(t, 1, sink.SettingsRefreshCount())
-	assert.Equal(t, "high", sink.LastSettingsRefresh().Effort,
-		"broadcast should carry the resolved effort so the UI updates")
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+}
+
+// codexObservedEffort is the level that the effort group reports as running while
+// nobody chose an effort. The browser shows it as "<Level> (configured)".
+func codexObservedEffort(a *Agent) string {
+	return optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue()
+}
+
+// An agent that holds no effort reports no current effort, and the refresh carries
+// none, so nothing stores a level that nobody chose. The effort group reports the level
+// that runs as observed:
+//   - the level that the last thread/settings/updated echoed (Codex's clamp);
+//   - else the configured level, which the next turn states;
+//   - else the model's default from the live catalog, which a null effort runs;
+//   - else none.
+//
+// It never reports Auto, which nobody chose.
+func TestCodexPublishSettings_AnUnsetEffortReportsTheLevelThatRunsAsObserved(t *testing.T) {
+	t.Parallel()
+
+	levels := []*agent.EffortInfo{{Id: agent.EffortAuto}, {Id: "xhigh"}, {Id: "high"}, {Id: "low"}}
+	for _, test := range []struct {
+		name       string
+		models     []*agent.ModelInfo
+		configured string
+		echoed     string
+		want       string
+	}{
+		{name: "the echo states the level", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high", SupportedEfforts: levels}}, configured: "max", echoed: "xhigh", want: "xhigh"},
+		{name: "the configuration states the level", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high", SupportedEfforts: levels}}, configured: "low", want: "low"},
+		{name: "the catalog states the default", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high", SupportedEfforts: levels}}, want: "high"},
+		{name: "the model states no default", models: []*agent.ModelInfo{{Id: "gpt-5.4", SupportedEfforts: levels}}, want: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			})
+			a.effort = ""
+			a.model = "gpt-5.4"
+			a.availableModels = test.models
+			a.configuredEffort = test.configured
+			a.echoedEffort = test.echoed
+
+			a.publishSettings()
+
+			assert.Empty(t, a.effort, "no reported level becomes the selection")
+			assert.Empty(t, sink.LastSettingsRefresh().Effort)
+			assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+			assert.Equal(t, test.want, codexObservedEffort(a))
+		})
+	}
+}
+
+// A chosen level and a chosen Auto are the current value, and the group reports no
+// observed value beside them.
+func TestCodexOptionGroups_AChosenEffortHasNoObservedValue(t *testing.T) {
+	t.Parallel()
+
+	for _, selection := range []string{agent.EffortAuto, "low"} {
+		a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+		})
+		a.effort = selection
+		a.configuredEffort = "high"
+		a.availableModels = codexDefaultModels
+		group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group)
+		assert.Equal(t, selection, group.GetCurrentValue())
+		assert.Empty(t, group.GetObservedValue(), "selection %q", selection)
+	}
+}
+
+// codexRefreshRecorder keeps each settings refresh map as Codex sent it. The Worker
+// merges a refresh as a delta: an empty value deletes the stored key, and an absent
+// key keeps it. The test sink reads an absent key and an empty value alike.
+type codexRefreshRecorder struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (r *codexRefreshRecorder) PersistSettingsRefresh(refresh optionmap.Map) {
+	r.mu.Lock()
+	r.refreshes = append(r.refreshes, refresh.Clone())
+	r.mu.Unlock()
+	r.Sink.PersistSettingsRefresh(refresh)
+}
+
+func (r *codexRefreshRecorder) last(t *testing.T) optionmap.Map {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.NotEmpty(t, r.refreshes)
+	return r.refreshes[len(r.refreshes)-1]
+}
+
+// A refresh is a delta that the Worker merges, and an empty value DELETES the stored
+// key. publishSettings and thread/settings/updated send their refresh
+// asynchronously, so an empty effort could delete a choice that the Worker stored a
+// moment earlier. While nobody chose an effort, the refresh omits it. A chosen
+// effort is sent.
+func TestCodexSettingsRefreshOmitsAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name      string
+		selection string
+	}{
+		{name: "an unset effort"},
+		{name: "a chosen level", selection: "low"},
+		{name: "a chosen auto", selection: agent.EffortAuto},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			})
+			recorder := &codexRefreshRecorder{Sink: sink}
+			a.sink = agent.NewProviderServices(recorder)
+			a.threadID = "thread-1"
+			a.effort = test.selection
+			a.availableModels = codexDefaultModels
+
+			a.publishSettings()
+			published, present := recorder.last(t)[agent.OptionIDEffort]
+			assert.Equal(t, test.selection != "", present, "publishSettings")
+			assert.Equal(t, test.selection, published)
+
+			a.handleThreadSettingsUpdated(json.RawMessage(`{"threadId":"thread-1","threadSettings":{"model":"gpt-5.4","effort":"high"}}`))
+			echoed, present := recorder.last(t)[agent.OptionIDEffort]
+			assert.Equal(t, test.selection != "", present, "thread/settings/updated")
+			if test.selection == "" {
+				assert.Empty(t, echoed)
+			}
+		})
+	}
 }
 
 func TestCodexSettingsRefreshWaitsForPermissionAcknowledgment(t *testing.T) {
@@ -361,25 +500,117 @@ func TestCodexOptionGroups_OrderAndCurrentsFromTemplates(t *testing.T) {
 	}
 }
 
-// TestCodexUpdateSettings_AutoRequiresRestart verifies that switching
-// effort to "auto" mid-session signals the caller to restart the agent
-// (returns false) rather than writing "auto" into Codex's live session
-// config. Codex has no way to clear reasoning_effort at runtime, so a
-// fresh process is the only path back to CLI-default behavior.
-func TestCodexUpdateSettings_AutoRequiresRestart(t *testing.T) {
-	t.Parallel()
-
-	ag, _, requests := newCodexAgentForRPC(t, func(_ string) agenttest.RPCReply {
+// newCodexTurnAgent builds a Codex agent on a running thread whose fake app server
+// starts each requested turn, so a test can read the turn/start that a turn sends.
+func newCodexTurnAgent(t *testing.T) (*Agent, func() []codexRecordedRequest) {
+	t.Helper()
+	var a *Agent
+	var requests func() []codexRecordedRequest
+	a, _, requests = newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
+		if method == "turn/start" {
+			feedCodexLines(a, fmt.Sprintf(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-%d"}}}`, len(requests())))
+		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
+	a.threadID = "thread-1"
+	// The static catalog describes the fixture's model, so the snapshot reports the effort.
+	a.availableModels = codexDefaultModels
+	return a, requests
+}
 
-	require.Equal(t, "high", ag.effort, "precondition")
+// sendCodexTurn sends one input and returns the turn/start that carried it.
+func sendCodexTurn(t *testing.T, a *Agent, requests func() []codexRecordedRequest) codexRecordedRequest {
+	t.Helper()
+	before := len(requests())
+	require.NoError(t, agenttest.SendInput(a, "hi", nil))
+	require.Eventually(t, func() bool { return len(requests()) == before+1 }, 30*time.Second, time.Millisecond)
+	sent := requests()[before]
+	require.Equal(t, "turn/start", sent.Method)
+	return sent
+}
 
-	updated := ag.UpdateSettings(map[string]string{agent.OptionIDEffort: "auto"})
-	require.False(t, updated.AppliedLive, "switching to \"auto\" should request a restart")
+// codexStatedEffort returns the effort that a turn/start or thread/settings/update
+// states twice: the top-level field, and the reasoning_effort of the collaboration
+// mode, which Codex applies over the top-level field.
+func codexStatedEffort(t *testing.T, params map[string]interface{}) (topLevel interface{}, topLevelPresent bool, collaboration interface{}) {
+	t.Helper()
+	topLevel, topLevelPresent = params["effort"]
+	mode, ok := params["collaborationMode"].(map[string]interface{})
+	require.True(t, ok, "the request carries a collaboration mode")
+	settings, ok := mode["settings"].(map[string]interface{})
+	require.True(t, ok)
+	collaboration, ok = settings["reasoning_effort"]
+	require.True(t, ok, "the collaboration mode always states reasoning_effort")
+	return topLevel, topLevelPresent, collaboration
+}
 
-	assert.Equal(t, "high", ag.effort, "live effort must stay untouched until restart")
-	assert.Empty(t, requests(), "a rejected update must not publish an RPC")
+// Codex 0.172.0 replaces the thread's selection with the collaboration mode of each
+// turn/start, and a null reasoning_effort there runs the model's default level and
+// ignores the config TOML. So Auto applies live: the edit sends nothing, and the next
+// turn states the null.
+func TestCodexUpdateSettings_AutoAppliesLive(t *testing.T) {
+	t.Parallel()
+
+	a, requests := newCodexTurnAgent(t)
+	require.Equal(t, "high", a.effort, "precondition")
+
+	updated := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+	require.True(t, updated.AppliedLive, "Auto applies without a restart")
+	assert.Empty(t, requests(), "the next turn/start states the effort")
+	assert.Equal(t, agent.EffortAuto, a.effort)
+	assert.Empty(t, codexObservedEffort(a), "a chosen Auto has no observed value")
+	require.NotNil(t, updated.Settlements[agent.OptionIDEffort].Value)
+	assert.Equal(t, agent.EffortAuto, *updated.Settlements[agent.OptionIDEffort].Value)
+
+	topLevel, present, collaboration := codexStatedEffort(t, sendCodexTurn(t, a, requests).Params)
+	assert.False(t, present, "the top-level effort cannot clear a level, so Auto omits it: %v", topLevel)
+	assert.Nil(t, collaboration, "a null reasoning_effort runs the model's default")
+	assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort], "the turn keeps Auto")
+}
+
+// A permission change goes to the running thread at once, and its
+// thread/settings/update carries every turn setting. Auto in the same edit must reach
+// the thread as the same null, or the echo would restate the old level.
+func TestCodexUpdateSettings_AutoAndAPermissionChangeClearTheEffortOnTheThread(t *testing.T) {
+	t.Parallel()
+
+	a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.threadID = "thread-1"
+	a.permissionsAcknowledged = true
+
+	updated := a.UpdateSettings(map[string]string{
+		agent.OptionIDEffort:         agent.EffortAuto,
+		agent.OptionIDPermissionMode: ModeNever,
+	})
+
+	require.True(t, updated.AppliedLive)
+	sent := requests()
+	require.Len(t, sent, 1)
+	assert.Equal(t, codexMethodThreadSettingsUpdate, sent[0].Method)
+	_, present, collaboration := codexStatedEffort(t, sent[0].Params)
+	assert.False(t, present)
+	assert.Nil(t, collaboration)
+	assert.Equal(t, agent.EffortAuto, a.effort)
+}
+
+// A level chosen after Auto replaces it, and the next turn states the level.
+func TestCodexUpdateSettings_ALevelAfterAutoIsStatedAndReported(t *testing.T) {
+	t.Parallel()
+
+	a, requests := newCodexTurnAgent(t)
+	a.effort = agent.EffortAuto
+
+	updated := a.UpdateSettings(map[string]string{agent.OptionIDEffort: "low"})
+
+	require.True(t, updated.AppliedLive)
+	assert.Equal(t, "low", a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+	topLevel, present, collaboration := codexStatedEffort(t, sendCodexTurn(t, a, requests).Params)
+	assert.True(t, present)
+	assert.Equal(t, "low", topLevel)
+	assert.Equal(t, "low", collaboration)
 }
 
 // TestCodexUpdateSettings_AutoNoOpWhenAlreadyAuto verifies that when the
@@ -640,8 +871,8 @@ func TestCodexOffersUltraEffort(t *testing.T) {
 	assert.Greater(t, ultraRank, maxRank, "\"ultra\" is stronger than \"max\"")
 }
 
-// TestCodexUpdateSettings_AccountDefaultRequiresRestart pins the model twin of the
-// effort-auto guard. turn/start sends the stored model string as it is, and Codex
+// TestCodexUpdateSettings_AccountDefaultRequiresRestart pins the one setting that
+// needs a relaunch. turn/start sends the stored model string as it is, and Codex
 // rejects the literal id "default" ("The 'default' model is not supported"), so a
 // live switch to the account default must ask for a relaunch instead of writing
 // the sentinel into a.model where the next turn would forward it.
@@ -733,6 +964,166 @@ func TestCodexModelSwitchCarriesTheHeldAxesIntoTheNextTurn(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "gpt-5.6-luna", settings["model"])
 	assert.Equal(t, "xhigh", settings["reasoning_effort"])
+}
+
+// The Worker keeps a held Auto across a model switch, because every Codex model offers
+// it. The next turn states the new model with a null effort, so Codex runs the new
+// model's default, and the agent keeps reporting Auto.
+func TestCodexModelSwitchKeepsAHeldAuto(t *testing.T) {
+	t.Parallel()
+
+	a, requests := newCodexTurnAgent(t)
+	a.model = "gpt-5.6-sol"
+	a.effort = agent.EffortAuto
+
+	updated := a.UpdateSettings(map[string]string{
+		agent.OptionIDModel:  "gpt-5.6-luna",
+		agent.OptionIDEffort: agent.EffortAuto,
+	})
+
+	require.True(t, updated.AppliedLive)
+	assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+	sent := sendCodexTurn(t, a, requests)
+	assert.Equal(t, "gpt-5.6-luna", sent.Params["model"])
+	_, present, collaboration := codexStatedEffort(t, sent.Params)
+	assert.False(t, present)
+	assert.Nil(t, collaboration)
+	assert.Equal(t, agent.EffortAuto, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+}
+
+// On a model switch, the Worker clears a held tier that the new model does not offer,
+// so the request carries the model and no effort. The agent drops the tier from its
+// selection, so nothing stores a level, and the configuration of Codex decides again:
+// the next turn states the configured level, which Codex clamps for the model as it
+// does by itself, or a null effort, which runs the new model's default. The agent
+// reports the level that runs as observed. A held tier that the new model offers stays.
+func TestCodexModelSwitchStopsStatingATierTheNewModelLacks(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name         string
+		held         string
+		configured   string
+		model        string
+		wantCurrent  string
+		wantObserved string
+		wantStated   interface{}
+	}{
+		{name: "a lacked tier with no configured level runs the model default", held: "max", model: "gpt-5.5", wantObserved: "medium"},
+		{name: "a lacked tier runs the configured level", held: "max", configured: "low", model: "gpt-5.5", wantObserved: "low", wantStated: "low"},
+		{name: "a tier that the new model offers stays", held: agent.EffortXHigh, configured: "low", model: "gpt-5.5", wantCurrent: agent.EffortXHigh, wantStated: agent.EffortXHigh},
+		{name: "a model that the catalog does not describe", held: "max", model: "gpt-unlisted"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, requests := newCodexTurnAgent(t)
+			a.model = "gpt-5.6-sol"
+			a.effort = test.held
+			a.configuredEffort = test.configured
+
+			updated := a.UpdateSettings(map[string]string{agent.OptionIDModel: test.model})
+
+			require.True(t, updated.AppliedLive)
+			assert.Equal(t, test.wantCurrent, updated.SurfacedOptions[agent.OptionIDEffort])
+			assert.Equal(t, test.wantObserved, codexObservedEffort(a))
+			sent := sendCodexTurn(t, a, requests)
+			assert.Equal(t, test.model, sent.Params["model"])
+			topLevel, present, collaboration := codexStatedEffort(t, sent.Params)
+			assert.Equal(t, test.wantStated != nil, present)
+			if test.wantStated != nil {
+				assert.Equal(t, test.wantStated, topLevel)
+			}
+			assert.Equal(t, test.wantStated, collaboration)
+		})
+	}
+}
+
+// A turn states the selection when one exists: a level, or a null effort for Auto. With
+// no selection, it states the configured level, so Codex runs what its configuration
+// decides, or a null effort when no configuration sets a level.
+func TestCodexTurnStatesTheConfiguredLevelForAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name       string
+		selection  string
+		configured string
+		want       interface{}
+	}{
+		{name: "the configured level", configured: "low", want: "low"},
+		{name: "no configured level", want: nil},
+		{name: "a chosen level wins", selection: "high", configured: "low", want: "high"},
+		{name: "a chosen auto wins", selection: agent.EffortAuto, configured: "low", want: nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, requests := newCodexTurnAgent(t)
+			a.effort = test.selection
+			a.configuredEffort = test.configured
+
+			topLevel, present, collaboration := codexStatedEffort(t, sendCodexTurn(t, a, requests).Params)
+
+			assert.Equal(t, test.want != nil, present)
+			if test.want != nil {
+				assert.Equal(t, test.want, topLevel)
+			}
+			assert.Equal(t, test.want, collaboration)
+			assert.Equal(t, test.selection, a.effort, "a turn never changes the selection")
+		})
+	}
+}
+
+// With no selection, a model switch keeps stating the configured level, also when the
+// new model lacks it: Codex clamps it for the model, as it does by itself, and echoes
+// the clamped level. The echo is the level that runs, so the agent observes it, and
+// the selection stays empty.
+func TestCodexModelSwitchWithAnUnsetEffortFollowsTheConfiguration(t *testing.T) {
+	t.Parallel()
+
+	var a *Agent
+	var sink *agenttest.Sink
+	var requests func() []codexRecordedRequest
+	a, sink, requests = newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
+		if method == "turn/start" {
+			feedCodexLines(a,
+				`{"method":"thread/settings/updated","params":{"threadId":"thread-1","threadSettings":{"model":"gpt-5.5","effort":"xhigh"}}}`,
+				fmt.Sprintf(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-%d"}}}`, len(requests())))
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.threadID = "thread-1"
+	a.availableModels = codexDefaultModels
+	a.model = "gpt-5.6-sol"
+	a.effort = ""
+	a.configuredEffort = "max"
+
+	updated := a.UpdateSettings(map[string]string{agent.OptionIDModel: "gpt-5.5"})
+	require.True(t, updated.AppliedLive)
+	assert.NotContains(t, updated.SurfacedOptions, agent.OptionIDEffort)
+
+	topLevel, _, collaboration := codexStatedEffort(t, sendCodexTurn(t, a, requests).Params)
+	assert.Equal(t, "max", topLevel, "the turn states the configured level, and Codex clamps it")
+	assert.Equal(t, "max", collaboration)
+	require.Eventually(t, func() bool { return codexObservedEffort(a) == "xhigh" }, 30*time.Second, time.Millisecond,
+		"the echoed clamp is the level that runs")
+	assert.Empty(t, a.effort, "the echo never becomes the selection")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort)
+}
+
+// A plan or another partial edit carries only its own axes. With no model switch, a
+// missing effort is "not supplied", so the held tier stays.
+func TestCodexUpdateSettings_AnEditWithoutTheEffortKeepsTheHeldTier(t *testing.T) {
+	t.Parallel()
+
+	a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.model = "gpt-5.5"
+	a.effort = "max"
+	a.availableModels = codexDefaultModels
+
+	require.True(t, a.UpdateSettings(map[string]string{contracts.CodexOptionCollaborationMode: CollaborationPlan}).AppliedLive)
+	assert.Equal(t, "max", a.effort)
 }
 
 // TestCodexSendTurnStartOmitsAccountDefaultModel covers the wire shape directly:

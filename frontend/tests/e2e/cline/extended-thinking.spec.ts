@@ -17,12 +17,12 @@ import { currentNativeAgent, expectSameNativeSession, nativeOptionValue } from '
 import { exerciseNativeOptionSequence } from '../helpers/nativeSettings'
 import { withPrivateNativeWorkspace } from '../helpers/privateNativeWorkspace'
 import { queuedInputRow } from '../helpers/steer'
-import { chooseSettingsOption, inputQueue, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectUnsetEffortChip, inputQueue, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
 import { CLINE_AGENT, nativeContext } from './scenarios'
 
 async function withThinkingWorkspace(
   fixtures: { page: Page, leapmuxServer: ServerInfo, modelScript: ModelScript },
-  options: { thinking: 'auto' | 'false' | 'true', effort: 'auto' | 'low' | 'high', profileEffort?: 'low' },
+  options: { thinking: 'auto' | 'false' | 'true', effort: '' | 'auto' | 'low' | 'high' | 'max', profileEffort?: 'low' },
   use: (native: ManagedNativeScenarioContext, assertProfileUnchanged: () => void) => Promise<void>,
 ): Promise<void> {
   const { page, leapmuxServer, modelScript } = fixtures
@@ -74,7 +74,13 @@ async function withThinkingWorkspace(
   })
 }
 
-function expectNativeThinking(request: MockModelRequestRecord, thinking: 'off' | 'low' | 'high', model: string = 'deepseek-v4-pro'): void {
+/**
+ * The effort that Cline 3.0.76 sends for deepseek-v4-pro with thinking on and no effort stated: the model's own default,
+ * which Auto runs. The tests below that expect it never choose it, and their Cline settings state Low.
+ */
+const DEEPSEEK_DEFAULT_EFFORT = 'high'
+
+function expectNativeThinking(request: MockModelRequestRecord, thinking: 'off' | 'low' | 'high' | 'max', model: string = 'deepseek-v4-pro'): void {
   expect(request.protocol).toBe('openai-chat-completions')
   expect(request.body).toHaveProperty('model', model)
   if (thinking === 'off') {
@@ -126,36 +132,40 @@ clineTest('starts with thinking Off and retains the chosen effort through live c
   })
 })
 
-clineTest('restores configured effort for On and Auto without losing the session or conversation', async ({ page, leapmuxServer, modelScript }) => {
-  await withThinkingWorkspace({ page, leapmuxServer, modelScript }, { thinking: 'auto', effort: 'auto', profileEffort: 'low' }, async (native, assertProfileUnchanged) => {
+// A new agent states no effort, so the level of the Cline settings runs, and Cline reports none: the chip shows
+// "Configured". Auto clears that level live, so the model runs its own default in the same session, through every
+// thinking change. Thinking Auto still builds the session again to restore the configured thinking. No step chooses
+// High, so a request at High shows the model's default, not a level that stayed.
+clineTest('runs the configured effort for a new agent, and Auto drops it without losing the session', async ({ page, leapmuxServer, modelScript }) => {
+  await withThinkingWorkspace({ page, leapmuxServer, modelScript }, { thinking: 'auto', effort: '', profileEffort: 'low' }, async (native, assertProfileUnchanged) => {
     const contextMarker = 'CLINE_THINKING_PROFILE_CONTEXT'
-    expectNativeThinking(await sendNativeAnswer(native, 'Remember this before changing thinking.', contextMarker), 'low')
+    expectNativeThinking(await sendNativeAnswer(native, 'Remember this before changing the effort.', contextMarker), 'low')
     const before = await currentNativeAgent(native)
-    await chooseSettingsOption(page, 'effort-high')
-    await waitForSettingsIdle(page)
-    expectNativeThinking(await sendNativeAnswer(native, 'Reply with the selected high effort.', 'High effort is selected.'), 'high')
-    await chooseSettingsOption(page, 'thinking-false')
-    await waitForSettingsIdle(page)
-    expectNativeThinking(await sendNativeAnswer(native, 'Reply with thinking disabled.', 'Thinking is disabled.'), 'off')
+    expect(nativeOptionValue(before, 'effort') ?? '', 'a new agent reports no effort').toBe('')
+    await expectUnsetEffortChip(page)
     await chooseSettingsOption(page, 'effort-auto')
     await waitForSettingsIdle(page)
-    expectNativeThinking(await sendNativeAnswer(native, 'Keep thinking disabled with configured effort.', 'The configured effort remains disabled.'), 'off')
     await exerciseNativeOptionSequence(native, {
       groupId: 'thinking',
       steps: [
+        { value: 'auto', via: 'default' },
+        { value: 'false', via: 'choose' },
         { value: 'true', via: 'choose' },
         { value: 'auto', via: 'choose' },
         { value: 'auto', via: 'reload' },
       ],
-      nativeProof: async (request) => {
-        expectNativeThinking(request, 'low')
+      nativeProof: async (request, step) => {
+        expectNativeThinking(request, step.value === 'false'
+          ? 'off'
+          : DEEPSEEK_DEFAULT_EFFORT)
         expect(JSON.stringify(request.body)).toContain(contextMarker)
         const current = await currentNativeAgent(native)
-        expectSameNativeSession(before, current, 'Restoring the configured reasoning defaults')
+        expectSameNativeSession(before, current, 'Choosing Auto and changing the thinking preference')
         expect(nativeOptionValue(current, 'effort')).toBe('auto')
         assertProfileUnchanged()
       },
     })
+    await expectSettingsChip(page, 'Auto')
   })
 })
 
@@ -197,17 +207,19 @@ clineTest('preserves explicit thinking and effort through native mode rebuilds a
   })
 })
 
+// Thinking Auto restores the configured thinking, which only a new build of the session reads, so it waits for the turn.
+// Auto keeps the model's default through that build: neither the chosen Max nor the configured Low returns.
 clineTest('keeps queued input behind a pending reasoning reset until the active turn finishes', async ({ page, leapmuxServer, modelScript }) => {
-  await withThinkingWorkspace({ page, leapmuxServer, modelScript }, { thinking: 'true', effort: 'high', profileEffort: 'low' }, async (native, assertProfileUnchanged) => {
+  await withThinkingWorkspace({ page, leapmuxServer, modelScript }, { thinking: 'true', effort: 'max', profileEffort: 'low' }, async (native, assertProfileUnchanged) => {
     const before = await currentNativeAgent(native)
     const gate = 'cline-thinking-active-answer'
     const firstAnswer = 'CLINE_THINKING_HELD_CONTEXT'
-    const nextPrompt = 'Reply after restoring the configured reasoning defaults.'
-    const start = await modelScript.queue({ text: firstAnswer, gate }, { text: 'The queued answer used the configured defaults.' })
+    const nextPrompt = 'Reply after restoring the configured thinking.'
+    const start = await modelScript.queue({ text: firstAnswer, gate }, { text: 'The queued answer used the model default.' })
     await withCleanup(async () => {
       await sendMessage(page, modelScript.prompt('Reply using the current explicit reasoning settings.'))
       await modelScript.waitForGate(gate)
-      expectNativeThinking(await modelScript.requestAt(start), 'high')
+      expectNativeThinking(await modelScript.requestAt(start), 'max')
       await chooseSettingsOption(page, 'effort-auto')
       await chooseSettingsOption(page, 'thinking-auto')
       await expect(page.locator('[data-testid="settings-loading-spinner"]')).toBeVisible()
@@ -222,7 +234,7 @@ clineTest('keeps queued input behind a pending reasoning reset until the active 
     await waitForSettingsIdle(page)
     await expect(inputQueue(page)).toHaveCount(0)
     const next = await modelScript.requestAt(start + 1)
-    expectNativeThinking(next, 'low')
+    expectNativeThinking(next, DEEPSEEK_DEFAULT_EFFORT)
     expect(JSON.stringify(next.body)).toContain(firstAnswer)
     const current = await currentNativeAgent(native)
     expectSameNativeSession(before, current, 'Applying the deferred reasoning reset')

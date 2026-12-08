@@ -416,6 +416,9 @@ func (a *Agent) handleNativeEvent(raw []byte, event copilotEvent) {
 		// switch back keeps both and appends a notice that Plan ended. The runtime refuses
 		// a call to a kept tool outside its mode. session.tools.initializeAndValidate
 		// rebuilds the session's tool list, not the tool list of the model request.
+		if event.Type == contracts.CopilotEventSessionModelChange && event.AgentID == "" {
+			a.noteNativeModelChange(event.Data)
+		}
 		a.refreshNativeSettingsInBackground()
 	case contracts.CopilotEventSessionAutopilotObjectiveChanged:
 		a.refreshNativeGoalInBackground()

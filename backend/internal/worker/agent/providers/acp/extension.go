@@ -108,7 +108,7 @@ type Hooks struct {
 	// EffortConfigID is the daemon config-option id that this provider drives its
 	// reasoning-effort axis through, when that id is a provider CONVENTION and not
 	// the well-known "effort" (Goose "thinking_effort"). isEffortConfigOption also
-	// reads it, so the strongest-first sort and the none/off raise recognize an
+	// reads it, so the strongest-first sort and the effort selection recognize an
 	// uncategorized axis under this id and under no convention id of another
 	// provider.
 	//
@@ -125,6 +125,13 @@ type Hooks struct {
 	// that the spec defines, is still discovered without it; see
 	// startupEffortConfigID.
 	EffortConfigID string
+	// EffortAutoValue is the server's own value of the effort axis that runs the
+	// model's own default effort and ignores the level that the user's CLI
+	// configuration sets (Reasonix "auto", Qwen Code "default"). The effort menu lists
+	// it first, under the label Auto, as LeapMux lists its own Auto for every other
+	// provider; the effort ladder does not rank it, so the strongest-first sort alone
+	// would put it last. It is "" for a provider whose server offers no such value.
+	EffortAutoValue string
 	// PrimaryAgentHiddenFilter, when set, marks the primary-agent ids that the
 	// provider treats as internal pseudo-agents to hide from the picker
 	// (OpenCode's compaction, title and summary). Each site that builds the

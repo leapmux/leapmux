@@ -45,6 +45,9 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 		if !valid {
 			return
 		}
+		// An effort event states the level that runs. It never changes the choice, so the
+		// snapshot below reports a chosen Auto as Auto, and an effort that nobody chose as
+		// none (settingsViewLocked).
 		a.stateMu.Lock()
 		a.settings[optionID] = value
 		a.stateMu.Unlock()

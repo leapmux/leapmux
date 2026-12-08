@@ -20,7 +20,7 @@ import (
 // dynamicCatalogProviders are the providers that read the model list, and the effort tiers of
 // each model, from the running session or the server. Static entries supply at most
 // placeholder models without effort tiers. Each provider sets
-// Registration.ManagesEffort, so a model switch passes through resetEffortToAutoIfUnsupported.
+// Registration.ManagesEffort, so a model switch passes through clearEffortUnsupportedByModel.
 var dynamicCatalogProviders = []struct {
 	name     string
 	provider leapmuxv1.AgentProvider
@@ -79,8 +79,8 @@ func storedEffortAfterModelSwitch(t *testing.T, provider leapmuxv1.AgentProvider
 }
 
 // storedEffortAfterEdit sends the options in sent as an edit of a stopped agent that holds the model
-// from and the effort, then reads the stored effort back. The flags persisted and warm have the
-// meaning that storedEffortAfterModelSwitch gives them.
+// from and the effort, then reads the stored effort back from the row itself. The flags
+// persisted and warm have the meaning that storedEffortAfterModelSwitch gives them.
 func storedEffortAfterEdit(t *testing.T, provider leapmuxv1.AgentProvider, persisted, warm bool, from, effort string, sent map[string]string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -111,7 +111,7 @@ func storedEffortAfterEdit(t *testing.T, provider leapmuxv1.AgentProvider, persi
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 	assert.Equal(t, sent[agent.OptionIDModel], parseOptions(row.Options)[agent.OptionIDModel], "the edit stores the new model")
-	return loadOptions(testRegistry, row.Options, provider)[agent.OptionIDEffort]
+	return parseOptions(row.Options)[agent.OptionIDEffort]
 }
 
 // TestUpdateAgentSettings_ModelSwitchKeepsEffortOnAStoppedDynamicCatalogAgent pins the stopped-agent
@@ -139,9 +139,10 @@ func TestUpdateAgentSettings_ModelSwitchKeepsEffortOnAStoppedDynamicCatalogAgent
 	}
 }
 
-// TestUpdateAgentSettings_ModelSwitchResetsAnUnofferedEffortOnAStoppedDynamicCatalogAgent is the
-// counterpart: the tier stays only when the new model offers it.
-func TestUpdateAgentSettings_ModelSwitchResetsAnUnofferedEffortOnAStoppedDynamicCatalogAgent(t *testing.T) {
+// TestUpdateAgentSettings_ModelSwitchClearsAnUnofferedEffortOnAStoppedDynamicCatalogAgent is the
+// counterpart: the tier stays only when the new model offers it. Otherwise the worker clears it,
+// so the agent's own configuration decides, and no Auto that nobody chose is stored.
+func TestUpdateAgentSettings_ModelSwitchClearsAnUnofferedEffortOnAStoppedDynamicCatalogAgent(t *testing.T) {
 	t.Parallel()
 
 	for _, p := range dynamicCatalogProviders {
@@ -153,8 +154,8 @@ func TestUpdateAgentSettings_ModelSwitchResetsAnUnofferedEffortOnAStoppedDynamic
 				}
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
-					assert.Equal(t, agent.EffortAuto, storedEffortAfterModelSwitch(t, p.provider, true, warm, "alpha", target, "high"),
-						"the new model does not offer high, so the effort returns to auto")
+					assert.Empty(t, storedEffortAfterModelSwitch(t, p.provider, true, warm, "alpha", target, "high"),
+						"the new model does not offer high, so the switch clears the effort")
 				})
 			}
 		}
@@ -239,7 +240,10 @@ func TestOptionGroupsForRow_OfflineModelEditShowsTheDynamicCatalogEffortTiersOfT
 
 // liveCatalogAgent is a running agent that reports the dynamic catalog of the model that it runs, and
 // records the options that the worker sends to it. After an update it runs the new model and keeps
-// the effort, as a provider that confirms what it received does.
+// the effort, as a provider that confirms what it received does. On a model switch whose request
+// carries no effort, it stops stating a held tier that the new model does not offer, as every
+// provider that manages its effort does: the worker clears such a tier, and the request then states
+// none.
 type liveCatalogAgent struct {
 	agenttest.IdleAgent
 	stopOnce sync.Once
@@ -284,14 +288,32 @@ func (a *liveCatalogAgent) SettingsSnapshot() agent.SettingsApplyResult {
 func (a *liveCatalogAgent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.mu.Lock()
 	a.received = append(a.received, options.Clone())
-	if model := options[agent.OptionIDModel]; model != "" {
+	effort := options[agent.OptionIDEffort]
+	if model := options[agent.OptionIDModel]; model != "" && model != a.model {
 		a.model = model
+		if effort == "" && !dynamicCatalogOffers(a.model, a.effort) {
+			a.effort = ""
+		}
 	}
-	if effort := options[agent.OptionIDEffort]; effort != "" {
+	if effort != "" {
 		a.effort = effort
 	}
 	a.mu.Unlock()
 	return agent.ConfirmedSettings(agent.CurrentOptions(a.OptionGroups()))
+}
+
+// dynamicCatalogOffers reports whether model offers the effort tier in dynamicCatalogModels.
+func dynamicCatalogOffers(model, effort string) bool {
+	info := agent.FindAvailableModel(dynamicCatalogModels(), model)
+	if info == nil {
+		return false
+	}
+	for _, tier := range info.SupportedEfforts {
+		if tier.GetId() == effort {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *liveCatalogAgent) receivedUpdates() []optionmap.Map {
@@ -303,7 +325,8 @@ func (a *liveCatalogAgent) receivedUpdates() []optionmap.Map {
 // TestUpdateAgentSettings_ModelSwitchOnARunningDynamicCatalogAgentSendsTheKeptEffort pins the running
 // path. The browser sends the model alone. The live catalog describes the new model, so the provider
 // receives the model with the kept effort, in one update, and the row keeps the effort. A model that
-// does not offer the tier makes the worker send auto.
+// does not offer the tier makes the worker clear it: the provider receives no effort, stops stating
+// the tier, and the row holds none.
 func TestUpdateAgentSettings_ModelSwitchOnARunningDynamicCatalogAgentSendsTheKeptEffort(t *testing.T) {
 	t.Parallel()
 
@@ -313,8 +336,8 @@ func TestUpdateAgentSettings_ModelSwitchOnARunningDynamicCatalogAgentSendsTheKep
 			want   string
 		}{
 			{target: "beta", want: "high"},
-			{target: "gamma", want: agent.EffortAuto},
-			{target: "plain", want: agent.EffortAuto},
+			{target: "gamma", want: ""},
+			{target: "plain", want: ""},
 		} {
 			t.Run(p.name+"/"+test.target, func(t *testing.T) {
 				t.Parallel()
@@ -347,7 +370,7 @@ func TestUpdateAgentSettings_ModelSwitchOnARunningDynamicCatalogAgentSendsTheKep
 				assert.Equal(t, test.want, updates[0][agent.OptionIDEffort], "the effort that the provider receives with the model")
 				row, err := svc.Queries.GetAgentByID(ctx, agentID)
 				require.NoError(t, err)
-				assert.Equal(t, test.want, loadOptions(testRegistry, row.Options, p.provider)[agent.OptionIDEffort])
+				assert.Equal(t, test.want, parseOptions(row.Options)[agent.OptionIDEffort])
 			})
 		}
 	}

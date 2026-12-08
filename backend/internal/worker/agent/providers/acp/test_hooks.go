@@ -371,9 +371,9 @@ func BuildConfigOptionSelectForTest(options []ConfigOption, hiddenFilter func(st
 }
 
 // BuildOptionGroupForTest builds the option group of one server-driven config
-// option.
-func BuildOptionGroupForTest(option ConfigOption, current, effortConfigID string) *leapmuxv1.AvailableOptionGroup {
-	return buildOptionGroup(option, current, effortConfigID)
+// option, for a provider whose hooks declare effortConfigID and effortAutoValue.
+func BuildOptionGroupForTest(option ConfigOption, current, effortConfigID, effortAutoValue string) *leapmuxv1.AvailableOptionGroup {
+	return buildOptionGroup(option, current, effortAxis{configID: effortConfigID, autoValue: effortAutoValue})
 }
 
 // BuildOptionValuesForTest builds the option list of one config option.

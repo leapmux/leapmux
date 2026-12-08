@@ -8,6 +8,13 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
+// reasonixEffortAuto is the value of Reasonix's effort config option that clears the
+// session's effort override, so the session runs the provider entry's default_effort and
+// ignores the `effort` that the user's Reasonix configuration sets. Reasonix lists it
+// first and reports it back while no override applies. The ACP base lists it first in
+// the effort menu under the label Auto (acp.Hooks.EffortAutoValue).
+const reasonixEffortAuto = "auto"
+
 // setReasonixMode makes settings changes invalidate the same goal confirmations as goal commands.
 func (a *Agent) setReasonixMode(mode string, acknowledged func(string)) error {
 	return a.WithSessionID(func(sessionID string) error {

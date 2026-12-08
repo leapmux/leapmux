@@ -13,8 +13,8 @@ import (
 )
 
 // TestProviderManagesEffort distinguishes providers whose effort tiers belong to the
-// MODEL (effort default stamped by resolveProviderDefaults) from every other provider,
-// whose effort, if any, is server-driven and model-independent.
+// MODEL and whose effort LeapMux holds (a model switch clears a held tier that the new
+// model lacks) from every other provider, whose effort, if any, its server owns.
 //
 // Claude, Codex and Pi state their tiers in a static catalog. Dynamic providers
 // set Registration.ManagesEffort instead, so a model switch rebuilds their tiers.
@@ -24,7 +24,7 @@ import (
 // provider that starts carrying static effort tiers fails here until it is declared.
 // ZCode is on the false side although it has real per-model thought levels, because its
 // static catalog is empty by design -- every level comes from the user's own
-// configuration, so there is no default for LeapMux to stamp at launch.
+// configuration, and the ZCode session settles the level on a model switch.
 func TestProviderManagesEffort(t *testing.T) {
 	t.Parallel()
 

@@ -71,7 +71,7 @@ func TestModelInfoStatesTheWindow(t *testing.T) {
 	info := catalogEntry{provider: "p", id: "m", name: "", contextWindow: 42, efforts: []string{"high"}}.modelInfo()
 	assert.Equal(t, "m", info.DisplayName, "a nameless model shows its id")
 	assert.EqualValues(t, 42, info.ContextWindow)
-	assert.Equal(t, agent.EffortAuto, info.DefaultEffort)
+	assert.Empty(t, info.DefaultEffort, "Auto is a choice, not the default of a model")
 }
 
 // A session whose settings state no model offers the table's models, and none

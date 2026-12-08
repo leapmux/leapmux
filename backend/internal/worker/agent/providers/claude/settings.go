@@ -46,9 +46,14 @@ const (
 // extended thinking, and the permission mode group (with "auto" filtered when
 // the startup probe rejected it). Each group carries its confirmed current
 // value; the manager re-derives the model group's default badge.
+//
+// The current value of the effort group is the chosen effort only. While nobody
+// chose one, the level that the CLI reports is the group's observed value, which
+// the Worker never stores, so every launch states no effort and the settings files
+// of Claude Code decide the level again.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
-	model, effort, mode := a.model, a.effort, a.permissionModeLocked()
+	model, chosenEffort, reportedEffort, mode := a.model, a.chosenEffort, a.reportedEffort, a.permissionModeLocked()
 	outputStyle, fastMode, thinking := a.outputStyle, a.fastMode, a.alwaysThinking
 	availStyles := a.availableOutputStyles
 	autoAvail := a.autoModeAvailable
@@ -58,18 +63,22 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 
 	if catalog := a.availableModelCatalog(); len(catalog) > 0 {
 		// Each model carries effort and thinking groups from the native catalog.
-		groups = append(groups, providerkit.ModelAndEffortGroups(catalog, model, effort, agent.EffortGroupLabel, a.modelSubGroups)...)
+		groups = append(groups, providerkit.ModelAndEffortGroups(catalog, model, chosenEffort, agent.EffortGroupLabel, a.modelSubGroups)...)
 	} else if model != "" {
 		// Hidden model/effort UI (a third-party session, or can_change_model_and_effort
 		// =false): there is no selectable catalog, but the session is running a concrete
-		// model. Surface it (and a concrete effort, when set) as READ-ONLY groups so
+		// model. Surface it (and its chosen effort, Auto included) as READ-ONLY groups so
 		// `remote agent get`/list and the UI show what's running instead of a blank --
 		// the model isn't user-changeable here, so the groups are non-mutable. The model
 		// name is humanized (claudeFallbackDisplayName) so the readout shows the
 		// friendly name of the static catalog row, or a derived name for a model
 		// with no row, rather than the raw bracketed id.
-		groups = append(groups, providerkit.ReadOnlyModelAndEffortGroups(model, claudeFallbackDisplayName(model), effort)...)
+		groups = append(groups, providerkit.ReadOnlyModelAndEffortGroups(model, claudeFallbackDisplayName(model), chosenEffort)...)
+		if chosenEffort == "" && reportedEffort != "" {
+			groups = append(groups, readOnlyUnchosenEffortGroup(reportedEffort))
+		}
 	}
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, reportedEffort)
 
 	if len(availStyles) > 0 {
 		defs := make([]agent.OptionDef, 0, len(availStyles))
@@ -91,6 +100,17 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	}
 
 	return groups
+}
+
+// readOnlyUnchosenEffortGroup builds the read-only effort group of a session that
+// hides its model and effort controls while nobody chose an effort. It offers the
+// level that runs and selects none, so OptionGroups reports that level as the
+// observed value only. A chosen effort takes ReadOnlyModelAndEffortGroups' group,
+// which selects it.
+func readOnlyUnchosenEffortGroup(level string) *leapmuxv1.AvailableOptionGroup {
+	group := agent.ReadOnlyValueGroup(agent.OptionIDEffort, agent.EffortGroupLabel, agent.OptionOrderEffort, level, providerkit.EffortLabel(level))
+	group.CurrentValue, group.DefaultValue = "", ""
+	return group
 }
 
 // thinkingGroupForModel builds the fallback thinking options for a model.
@@ -148,7 +168,7 @@ func livePermissionModeGroup(static *leapmuxv1.AvailableOptionGroup, current str
 // The result identifies values that need a restart or a later readback.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.Mu.Lock()
-	curModel, curEffort := a.model, a.effort
+	curModel, held := a.model, a.heldEffortLocked()
 	curPermissionMode := a.permissionModeLocked()
 	_, permissionUnresolved := a.unresolvedSettings[agent.OptionIDPermissionMode]
 	curOutputStyle, curFastMode, curThinking := a.outputStyle, a.fastMode, a.alwaysThinking
@@ -164,19 +184,11 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	reqModel := normalizeClaudeCodeModel(options[agent.OptionIDModel])
 	reqEffort := options[agent.OptionIDEffort]
 
-	// Switching to EffortAuto can't be done live: the CLI doesn't accept
-	// effortLevel="auto" for apply_flag_settings, and the only way to go
-	// back to "let Claude pick" is to re-launch without --effort. Signal
-	// the caller to restart instead.
-	if agent.IsEffortAutoTransition(reqEffort, curEffort) {
-		return agent.RestartRequiredSettings(options)
-	}
-
-	// Switching to the account-default sentinel can't be done live either:
+	// Switching to the account-default sentinel can't be done live:
 	// apply_flag_settings stores the model string verbatim (it does NOT resolve
 	// "default" the way set_model and the --model-omitted launch path do), so it
 	// would strand the session on a bogus "default" model. Re-launch so startup
-	// resolves it to the concrete model, mirroring the EffortAuto restart above.
+	// resolves it to the concrete model.
 	if reqModel == agent.DefaultModelSentinel && reqModel != curModel {
 		return agent.RestartRequiredSettings(options)
 	}
@@ -199,19 +211,40 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		targetModel = reqModel
 	}
 	resolver := a.effortResolver()
-	effortSettings := resolver.updateFlagSettings(targetModel, reqEffort, curEffort)
-	// The worker keeps a held effort across a model switch when the new model offers it, so
-	// reqEffort then equals curEffort and the delta above is empty. A session that launched
-	// without --effort holds no pinned level, and the CLI would run the new model's own
-	// default instead of the held effort. Pin the held effort in the same request. A session
-	// that hides the model and effort controls takes no effort push (see
-	// reconcileStartupEffortFlags).
+	effortSettings := resolver.updateFlagSettings(targetModel, reqEffort, held)
+	// The worker keeps a chosen effort across a model switch when the new model offers it,
+	// so reqEffort then equals the choice and the delta above is empty. A choice that the
+	// session does not pin follows the settings files of the new model instead (see
+	// pinFlagSettings), so pin it in the same request. pinFlagSettings pins nothing for
+	// EffortAuto, which follows the model by itself, and nothing for an effort that nobody
+	// chose, whose level the settings files of the new model decide. A session that hides
+	// the model and effort controls takes no effort push (see reconcileStartupEffortFlags).
 	if len(effortSettings) == 0 && modelChanged && !a.hidesModelEffortUI() {
 		effortSettings = resolver.pinFlagSettings(targetModel, reqEffort)
 	}
 	if len(effortSettings) > 0 {
 		maps.Copy(flagSettings, effortSettings)
 		changedFlagOptionIDs = append(changedFlagOptionIDs, agent.OptionIDEffort)
+	}
+	// The choice after this request:
+	//   - A requested effort that this request states becomes the choice, resolved against
+	//     the model that it runs under, as the request states it. A request that states no
+	//     effort, such as one for a session stuck on the account-default placeholder (see
+	//     updateFlagSettings), leaves the choice as it is.
+	//   - A model switch without an effort ends a choice that the new model does not offer
+	//     (D1): the worker cleared it from the request, LeapMux states no level of its own,
+	//     and the readback reports the level that then runs as the observed value.
+	//   - Any other request without an effort keeps the choice, because a missing effort
+	//     does not mean a cleared one: a plan carries only its own options
+	//     (applyPlanOptionsLocked).
+	chosenEffort := held.chosen
+	switch {
+	case reqEffort == "":
+		if modelChanged && held.chosen != "" && !resolver.supports(targetModel, held.chosen) {
+			chosenEffort = ""
+		}
+	case len(effortSettings) > 0:
+		chosenEffort = resolver.resolveEffort(targetModel, reqEffort)
 	}
 
 	if v := options[OptionOutputStyle]; v != "" && v != curOutputStyle {
@@ -261,9 +294,15 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	// Read back, persist, and broadcast the flag-settings result ONLY after every live apply has
 	// landed -- NOT right after sendApplyFlagSettings above. This keeps a combined change
 	// all-or-nothing: if the permission-mode apply fails and returns false for a restart, no
-	// half-applied model/effort is broadcast (or folded into a.model/a.effort) first. The flag
+	// half-applied model/effort is broadcast (or folded into a.model/a.chosenEffort) first. The flag
 	// settings were already pushed to the CLI; deferring only their read-back/broadcast leaves the
 	// in-memory state consistent on the failure path, and the restart supersedes the live apply.
+	// The choice lands before the readback, which persists it and confirms it against the CLI.
+	if chosenEffort != held.chosen {
+		a.Mu.Lock()
+		a.chosenEffort = chosenEffort
+		a.Mu.Unlock()
+	}
 	var observedSettings map[string]struct{}
 	if len(flagSettings) > 0 {
 		observedSettings = a.refreshSettingsFromAgent(a.APITimeout())
@@ -459,10 +498,8 @@ func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struc
 	}
 	// a.model is updated just above from applied.model, so the ultracode/model
 	// gate inside effortFromApplied sees the model the CLI actually applied.
-	// effortResolver reads a.availableModels lock-free, so it is safe to call here
-	// while a.Mu is held.
 	if _, effortObserved := observed[agent.OptionIDEffort]; effortObserved {
-		a.effort = a.effortResolver().effortFromApplied(settings.Applied.Effort, settings.Applied.Ultracode, a.effort, a.model)
+		a.applyReportedEffortLocked(settings.Applied.Effort, settings.Applied.Ultracode)
 	}
 	if settings.Effective != nil && settings.Effective.OutputStyle != "" {
 		a.outputStyle = settings.Effective.OutputStyle
@@ -491,14 +528,15 @@ func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struc
 	if !a.supportsThinkingOffLocked(a.model) {
 		a.alwaysThinking = AlwaysThinkingOn
 	}
-	model, effort := a.model, a.effort
+	model, chosenEffort, reportedEffort := a.model, a.chosenEffort, a.reportedEffort
 	outputStyle, fastMode, thinking := a.outputStyle, a.fastMode, a.alwaysThinking
 	a.Mu.Unlock()
 
 	slog.Info("agent settings refreshed",
 		"agent_id", a.AgentID(),
 		"model", model,
-		"effort", effort,
+		"effort", chosenEffort,
+		"reportedEffort", reportedEffort,
 		"outputStyle", outputStyle,
 		"fastMode", fastMode,
 		"alwaysThinking", thinking,
@@ -507,15 +545,62 @@ func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struc
 	// get_settings does not report permission mode, so OMIT it from the refresh
 	// map: an absent key preserves the stored DB value, including startup-time raw
 	// set_permission_mode changes that are applied again after startup. model/
-	// effort/outputStyle/fastMode/thinking are all concrete here, so they upsert.
-	a.sink.PersistSettingsRefresh(map[string]string{
+	// outputStyle/fastMode/thinking are all concrete here, so they upsert. The effort
+	// is persisted only when someone chose it: the level that runs for an effort that
+	// nobody chose is never stored, and the stored value is then empty as well.
+	refresh := optionmap.Map{
 		agent.OptionIDModel:  model,
-		agent.OptionIDEffort: effort,
 		OptionOutputStyle:    outputStyle,
 		OptionFastMode:       fastMode,
 		OptionAlwaysThinking: thinking,
-	})
+	}
+	if chosenEffort != "" {
+		refresh[agent.OptionIDEffort] = chosenEffort
+	}
+	a.sink.PersistSettingsRefresh(refresh)
 	return observed
+}
+
+// applyReportedEffortLocked folds the effort that get_settings reported into the
+// agent. The report always becomes reportedEffort. It replaces the choice only while
+// a choice exists, so no readback turns a level that nobody chose into a choice. The
+// caller holds a.Mu. effortResolver reads a.availableModels lock-free, so it is safe
+// to call here.
+func (a *Agent) applyReportedEffortLocked(appliedEffort *string, ultracode *bool) {
+	reported := a.effortResolver().effortFromApplied(appliedEffort, ultracode, a.runningEffortLocked(), a.model)
+	a.reportedEffort = reported
+	switch {
+	case a.chosenEffort == "":
+		// Nobody chose an effort: the report is the observed value only.
+	case a.chosenEffort == agent.EffortAuto && a.builtInAutoEffort:
+		// The CLI runs LeapMux's own Auto request. get_settings reports the built-in
+		// automatic effort as the concrete level that it resolves to for the current
+		// model, and Claude Code 2.1.334 sends no field that tells it apart from a
+		// pinned level. The record of the request that selected it (see
+		// sendApplyFlagSettings) keeps EffortAuto instead.
+	case reported != "":
+		// Any other choice takes the level that the CLI runs: a level that the CLI
+		// clamped for a model that lacks it, or the settings level of a startup whose
+		// Auto request the CLI refused.
+		a.chosenEffort = reported
+	}
+}
+
+// runningEffortLocked returns the effort that the session runs as far as LeapMux
+// knows: the effort that get_settings reported last, else the choice before the
+// first report. It is never EffortAuto, because the CLI runs a concrete level for
+// it. The caller holds a.Mu.
+func (a *Agent) runningEffortLocked() string {
+	if a.reportedEffort != "" || a.chosenEffort == agent.EffortAuto {
+		return a.reportedEffort
+	}
+	return a.chosenEffort
+}
+
+// heldEffortLocked returns the effort that a live change starts from. The caller
+// holds a.Mu.
+func (a *Agent) heldEffortLocked() heldEffort {
+	return heldEffort{chosen: a.chosenEffort, running: a.runningEffortLocked()}
 }
 
 // flagSettingOnOff maps an "on"/"off" string to a boolean flag setting value

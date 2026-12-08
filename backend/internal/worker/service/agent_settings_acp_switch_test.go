@@ -16,7 +16,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
-// An ACP provider owns no model-dependent effort catalog, so resetEffortToAutoIfUnsupported
+// An ACP provider owns no model-dependent effort catalog, so clearEffortUnsupportedByModel
 // leaves its effort alone. The browser sends only the model when the user changes only the
 // model. The running provider must still receive the effort that the row stores, because
 // a server can reset its own effort when it changes the model, and the provider writes the

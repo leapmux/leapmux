@@ -59,11 +59,19 @@ describe('currentValueOrDefault', () => {
     expect(currentValueOrDefault(groups, 'effort', 'high')).toBe('high')
   })
 
-  it('falls back to the group default when the effort is not offered', () => {
+  it('resolves an effort that the group does not offer to no selection', () => {
     // The exact optimistic-switch case: "ultracode"/"xhigh" left over from a
-    // previous model must not stay selected in the menu items.
-    expect(currentValueOrDefault(groups, 'effort', 'ultracode')).toBe('auto')
-    expect(currentValueOrDefault(groups, 'effort', 'xhigh')).toBe('auto')
+    // previous model must not stay selected in the menu items. The worker clears
+    // such a tier, so no level is selected, and the group's default is not shown
+    // in its place.
+    expect(currentValueOrDefault(groups, 'effort', 'ultracode')).toBe('')
+    expect(currentValueOrDefault(groups, 'effort', 'xhigh')).toBe('')
+  })
+
+  it('resolves an effort that nobody chose to no selection', () => {
+    // The agent's own configuration decides an absent effort, so neither Auto nor the
+    // group's default may look selected.
+    expect(currentValueOrDefault(groups, 'effort', '')).toBe('')
   })
 
   it('falls back to the default for an unknown group or empty list', () => {
@@ -72,13 +80,12 @@ describe('currentValueOrDefault', () => {
     expect(currentValueOrDefault([], 'effort', 'high')).toBe('')
   })
 
-  // S6: a transient empty default on the effort group falls back to EFFORT_AUTO so the select
-  // never renders blank during a first-handshake catalog -- but only when the group offers auto.
-  it('falls back to EFFORT_AUTO when the effort default is empty but auto is offered', () => {
+  it('never falls back to auto for an effort, even when the group offers it', () => {
     const g = [
       effortGroup(['auto', 'high', 'low'], ''),
     ] // empty default (transient handshake)
-    expect(currentValueOrDefault(g, 'effort', 'xhigh')).toBe('auto')
+    expect(currentValueOrDefault(g, 'effort', 'xhigh')).toBe('')
+    expect(currentValueOrDefault(g, 'effort', '')).toBe('')
   })
 
   it('returns empty for an effort group with an empty default that does NOT offer auto', () => {
@@ -298,11 +305,25 @@ describe('resolvedCurrent', () => {
     expect(resolvedCurrent(groups, {}, 'effort')).toBe('low')
   })
 
-  it('clamps a value the group no longer offers to the group default', () => {
+  it('resolves an effort the group no longer offers to no selection', () => {
     // The optimistic-switch case: "xhigh" left over from the previous model.
     // The chip label, the checked radio, and an action's already-applied test
     // all read this, so they cannot disagree about the selection.
-    expect(resolvedCurrent(catalog, { effort: 'xhigh' }, 'effort')).toBe('high')
+    expect(resolvedCurrent(catalog, { effort: 'xhigh' }, 'effort')).toBe('')
+  })
+
+  it('clamps a value that another group no longer offers to the group default', () => {
+    const modes = [
+      {
+        id: 'permissionMode',
+        options: [
+          { id: 'default' },
+          { id: 'plan' },
+        ],
+        defaultValue: 'default',
+      } as unknown as AvailableOptionGroup,
+    ]
+    expect(resolvedCurrent(modes, { permissionMode: 'retired' }, 'permissionMode')).toBe('default')
   })
 
   it('returns an empty string for an unknown group', () => {

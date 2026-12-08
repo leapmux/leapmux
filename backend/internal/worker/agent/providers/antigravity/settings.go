@@ -37,6 +37,9 @@ func antigravityModeGroup(current string, autoAvailable bool) *leapmuxv1.Availab
 	return agent.SelectGroup(agent.OptionIDPermissionMode, "Permissions", agent.OptionOrderPermissionMode, current, modes)
 }
 
+// OptionGroups reports every axis. The effort's current value is the selection.
+// While the selection is empty, the level that runs is the observed value, which
+// the Worker never stores.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	catalog, model, effort, mode := a.catalog, a.model, a.effort, a.mode
@@ -44,6 +47,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Unlock()
 	_, autoErr := readAutoPermissionSettings(autoSettingsPath)
 	groups := providerkit.ModelAndEffortGroups(catalog.models, model, effort, agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, catalog.observedEffort(model, effort))
 	return append(groups, antigravityModeGroup(mode, autoErr == nil))
 }
 
@@ -51,6 +55,15 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	return agent.ConfirmedSettings(agent.CurrentOptions(a.OptionGroups()))
 }
 
+// UpdateSettings settles the model, the effort and the permission mode, and
+// applies them to the next request, which names the variant of the model and the
+// effort. Every change therefore applies live.
+//
+// A model switch whose request carries no effort keeps a held effort that the
+// new model offers: a plan passes only its own axes, so a missing effort is no
+// choice. A held level that the new model lacks is dropped, so the new model
+// runs the level that nobody chose (settleAntigravityEffort), as the worker's
+// own clear of that level intends.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsMu.Lock()
 	defer a.settingsMu.Unlock()
@@ -71,20 +84,39 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	}
 	if requested := options[agent.OptionIDEffort]; requested != "" {
 		effort = requested
+	} else if model != a.model && !catalog.offersEffort(model, effort) {
+		effort = ""
 	}
 	if validAntigravityMode(requestedMode) && (requestedMode != contracts.AntigravityModeAuto || autoAllowed) {
 		mode = requestedMode
 	} else if requestedMode == contracts.AntigravityModeAuto && mode == contracts.AntigravityModeAuto {
 		mode = contracts.AntigravityModeDefault
 	}
+	previousEffort := a.effort
 	model, settledEffort := catalog.settleSelection(model, effort)
 	a.model, a.effort, a.mode = model, settledEffort, mode
 	a.Mu.Unlock()
-	a.sink.PersistSettingsRefresh(optionmap.Map{
-		agent.OptionIDModel: model, agent.OptionIDEffort: settledEffort, agent.OptionIDPermissionMode: mode,
-	})
+	a.sink.PersistSettingsRefresh(withEffortSelection(optionmap.Map{
+		agent.OptionIDModel: model, agent.OptionIDPermissionMode: mode,
+	}, previousEffort, settledEffort))
 	a.queuePermissionApprovals()
 	return a.SettingsSnapshot()
+}
+
+// withEffortSelection adds the effort selection to a settings delta and returns
+// the delta. The delta merges into the stored options, where an empty value
+// deletes the key and an absent key keeps the stored value.
+//
+//   - A held selection is sent as it is.
+//   - A selection that this change dropped is sent as "", which deletes the
+//     stored effort.
+//   - A selection that was empty before and after is left out, so the delta
+//     keeps a choice that the Worker stored meanwhile.
+func withEffortSelection(delta optionmap.Map, previous, selection string) optionmap.Map {
+	if selection != "" || previous != "" {
+		delta[agent.OptionIDEffort] = selection
+	}
+	return delta
 }
 
 // lockCascadePolicy reads current Auto rules without holding the agent lock

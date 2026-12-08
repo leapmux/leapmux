@@ -114,7 +114,7 @@ func permissionOffersAlways(line *providerkit.ParsedLine) bool {
 
 func (s *openCodeSessionRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	s.mu.Lock()
-	selectedAgentID, selectedModel, catalog := s.selectedAgentID, s.selectedModel, s.catalog
+	selectedAgentID, selectedModel, selection, catalog := s.selectedAgentID, s.selectedModel, s.effortSelection, s.catalog
 	s.mu.Unlock()
 	primary := selectedAgentID
 	if primary == "" {
@@ -124,14 +124,14 @@ func (s *openCodeSessionRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGrou
 	if err != nil && selectedModel != nil {
 		model = *selectedModel
 	}
-	effort := agent.EffortAuto
-	if model.Variant != "default" {
-		effort = openCodeVariantOption(model.Variant)
+	// The current effort is the selection. While nobody chose one, the group
+	// observes the variant that runs, such as the variant that the agent's
+	// configuration gives a session that inherits the agent's model.
+	groups := providerkit.ModelAndEffortGroups(catalog.modelOptions(), openCodeModelKey(model), selection, agent.EffortGroupLabel, nil)
+	if err != nil && selectedModel != nil && selection != "" {
+		groups = append(groups, agent.ReadOnlyValueGroup(agent.OptionIDEffort, agent.EffortGroupLabel, agent.OptionOrderEffort, selection, ""))
 	}
-	groups := providerkit.ModelAndEffortGroups(catalog.modelOptions(), openCodeModelKey(model), effort, agent.EffortGroupLabel, nil)
-	if err != nil && selectedModel != nil {
-		groups = append(groups, agent.ReadOnlyValueGroup(agent.OptionIDEffort, agent.EffortGroupLabel, agent.OptionOrderEffort, effort, ""))
-	}
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, openCodeRunningEffort(model))
 
 	primaryGroup := agent.SelectGroup(agent.OptionIDPrimaryAgent, "Agent", agent.OptionOrderPrimaryAgent, catalog.defaultAgent, catalog.primaryAgents())
 	return append(groups, providerkit.LiveGroup(primaryGroup, primary))
@@ -158,6 +158,17 @@ func (s *openCodeSessionRuntime) applySettingsChange(send func() error, apply fu
 	return nil
 }
 
+// UpdateSettings applies the requested agent, model and effort to the session.
+//
+// A chosen level is the variant of the session's model selection. Auto selects
+// the model without a variant, and only when the session would otherwise run
+// one, so a session that inherits its agent's model keeps that inheritance while
+// it can. A held effort applies to each new selection: an agent switch must not
+// let the new agent's configured variant replace a chosen Auto. An effort that
+// nobody chose states no variant, so the agent's configuration decides, and the
+// readback only observes what runs. The model request goes before the agent
+// request, so the echo of an agent switch never reads back the new agent's
+// variant while the pin that removes it is still pending.
 func (s *openCodeSessionRuntime) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	s.operations.Lock()
 	defer s.operations.Unlock()
@@ -165,7 +176,7 @@ func (s *openCodeSessionRuntime) UpdateSettings(options optionmap.Map) agent.Set
 		return agent.RestartRequiredSettings(options)
 	}
 	s.mu.Lock()
-	selectedAgentID, selectedModel, catalog := s.selectedAgentID, s.selectedModel, s.catalog
+	selectedAgentID, selectedModel, heldSelection, catalog := s.selectedAgentID, s.selectedModel, s.effortSelection, s.catalog
 	s.mu.Unlock()
 	currentAgent := selectedAgentID
 	if currentAgent == "" {
@@ -183,10 +194,16 @@ func (s *openCodeSessionRuntime) UpdateSettings(options optionmap.Map) agent.Set
 			return agent.RestartRequiredSettings(options)
 		}
 	}
-	requestedEffort := options[agent.OptionIDEffort]
+	effort := options[agent.OptionIDEffort]
+	restored := false
 	previousModel, previousModelError := catalog.effectiveModel(selectedModel, currentAgent)
+	// A switch away from a model without variants restores the variant that the
+	// session last ran on the new model. LeapMux pins a variant only for a choice,
+	// so the history holds the level that the user chose there, and the restored
+	// variant is the selection again. A request that states an effort, Auto
+	// included, is a newer choice, and no history replaces it.
 	if requestedModelAvailable && previousModelError == nil && openCodeModelKey(previousModel) != openCodeModelKey(model) &&
-		!catalog.offersEffortOption(openCodeModelKey(previousModel), agent.EffortAuto) && (requestedEffort == "" || requestedEffort == agent.EffortAuto) {
+		!catalog.offersEffortOption(openCodeModelKey(previousModel), agent.EffortAuto) && effort == "" {
 		variant, found, err := s.rpc.modelVariantPreference(s.ctx, s.id, model)
 		if err != nil {
 			slog.Warn("OpenCode could not read the model effort preference", "session_id", s.id, "error", err)
@@ -198,31 +215,46 @@ func (s *openCodeSessionRuntime) UpdateSettings(options optionmap.Map) agent.Set
 			if err != nil {
 				return agent.RestartRequiredSettings(options)
 			}
-			requestedEffort = ""
+			restored = true
 		}
 	}
+	if effort == "" && !restored {
+		effort = heldSelection
+	}
 	modelChanged := requestedModelAvailable && (selectedModel == nil || *selectedModel != model)
-
-	if requested := requestedEffort; requested != "" {
-		if catalog.offersEffortOption(openCodeModelKey(model), requested) {
-			variant, valid := openCodeVariantFromOption(requested)
-			if valid {
-				model.Variant = variant
-				modelChanged = selectedModel == nil || *selectedModel != model
-			}
+	// A selection that the target model does not offer becomes empty (D1), and
+	// the model's configuration decides again.
+	nextSelection := ""
+	if restored {
+		nextSelection = openCodeRunningEffort(model)
+	}
+	if effort != "" && catalog.offersEffortOption(openCodeModelKey(model), effort) {
+		if effort == agent.EffortAuto {
+			nextSelection = effort
+			var ranVariant bool
+			model, ranVariant = openCodeAutoEffortModel(model)
+			modelChanged = modelChanged || ranVariant
+		} else if variant, valid := openCodeVariantFromOption(effort); valid {
+			nextSelection = effort
+			model.Variant = variant
+			modelChanged = selectedModel == nil || *selectedModel != model
+		}
+	}
+	// The selection changes before the request, so the echo of the request reads
+	// the effort that it states. A refused model request restores it.
+	s.setEffortSelection(nextSelection)
+	if modelChanged {
+		err := s.applySettingsChange(func() error { return s.rpc.switchModel(s.ctx, s.id, model) }, func() { s.selectedModel = copyOpenCodeModelRef(&model) })
+		if err != nil {
+			s.setEffortSelection(heldSelection)
+			slog.Warn("OpenCode could not change the session model", "session_id", s.id, "error", err)
+			return agent.RestartRequiredSettings(options)
 		}
 	}
 	if nextAgent != currentAgent {
 		err := s.applySettingsChange(func() error { return s.rpc.switchAgent(s.ctx, s.id, nextAgent) }, func() { s.selectedAgentID = nextAgent })
 		if err != nil {
 			slog.Warn("OpenCode could not change the session agent", "session_id", s.id, "error", err)
-			return agent.RestartRequiredSettings(options)
-		}
-	}
-	if modelChanged {
-		err := s.applySettingsChange(func() error { return s.rpc.switchModel(s.ctx, s.id, model) }, func() { s.selectedModel = copyOpenCodeModelRef(&model) })
-		if err != nil {
-			slog.Warn("OpenCode could not change the session model", "session_id", s.id, "error", err)
 			return agent.RestartRequiredSettings(options)
 		}
 	}

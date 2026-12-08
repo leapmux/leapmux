@@ -33,12 +33,26 @@ func TestSendInputStatesTheSettings(t *testing.T) {
 	assert.JSONEq(t, `{"parts":[{"type":"text","text":"hello"}],"agent":"build","model":{"providerID":"mock","modelID":"alpha"},"variant":"high"}`,
 		string(requests[0].Body))
 
+	a.effort = agent.EffortAuto
+	require.NoError(t, agenttest.SendInput(a, "auto", nil))
+	requests = server.requestsTo("POST /session/ses_test/prompt_async")
+	require.Len(t, requests, 2)
+	assert.JSONEq(t, `{"parts":[{"type":"text","text":"auto"}],"agent":"build","model":{"providerID":"mock","modelID":"alpha"},"variant":"default"}`,
+		string(requests[1].Body), "Auto states the default variant, so MiMo applies no agent variant of its configuration")
+
+	a.effort = ""
+	require.NoError(t, agenttest.SendInput(a, "configured", nil))
+	requests = server.requestsTo("POST /session/ses_test/prompt_async")
+	require.Len(t, requests, 3)
+	assert.JSONEq(t, `{"parts":[{"type":"text","text":"configured"}],"agent":"build","model":{"providerID":"mock","modelID":"alpha"}}`,
+		string(requests[2].Body), "no effort sends no variant, so MiMo's configuration decides")
+
 	a.model, a.effort, a.mode = "mock/beta", agent.EffortAuto, contracts.MiMoModePlan
 	require.NoError(t, agenttest.SendInput(a, "again", nil))
 	requests = server.requestsTo("POST /session/ses_test/prompt_async")
-	require.Len(t, requests, 2)
+	require.Len(t, requests, 4)
 	assert.JSONEq(t, `{"parts":[{"type":"text","text":"again"}],"agent":"plan","model":{"providerID":"mock","modelID":"beta"}}`,
-		string(requests[1].Body), "Auto and a model with no variant send no variant")
+		string(requests[3].Body), "a model with no variant sends no variant")
 }
 
 func TestAudioInputRequiresTheExactRequestModelBeforeAnyHTTPWrite(t *testing.T) {

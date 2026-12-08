@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -157,7 +158,8 @@ func TestApplyStartupPermissionMode_SafeDefaultDegradesWhenUnavailable(t *testin
 }
 
 // seedThinkingEffort surfaces a thinking_effort config option, as a
-// handshake would, returning the agent ready for a settings write.
+// handshake would, returning the agent ready for a settings write. Nobody chose
+// the level, so the agent reports it as observed.
 func seedThinkingEffort(agent *testAgent, current string) {
 	agent.Mu.Lock()
 	agent.applyOptionGroupsLocked([]ConfigOption{{
@@ -172,38 +174,12 @@ func seedThinkingEffort(agent *testAgent, current string) {
 	agent.Mu.Unlock()
 }
 
-// TestSetConfigOptionGuarded_PreconditionGatesWrite is the [S2] guard for the tightened
-// raiseEffortOffNone race window: the optional precondition is evaluated under the WRITE's own
-// b.Mu acquisition (the latest point before the send), so a write predicated on stale state can be
-// skipped without holding the lock across the RPC. A false precondition must NOT send a
-// session/set_config_option RPC (no-op success); a true one must.
-func TestSetConfigOptionGuarded_PreconditionGatesWrite(t *testing.T) {
-	ag, requests := newTestAgentForRPCWithResponder(t, func(method string) agenttest.RPCReply {
-		if method == MethodSessionSetConfigOption {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"configOptions":[{"id":"thinking_effort","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}]}`)}
-		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-	})
-	ag.sink = agent.NewProviderServices(&agenttest.Sink{})
-	seedThinkingEffort(ag, "high") // marks thinking_effort known + offered (low/medium/high)
-
-	effortWrites := func() int {
-		n := 0
-		for _, r := range requests() {
-			if r.Method == MethodSessionSetConfigOption && r.Params["configId"] == testThinkingEffort {
-				n++
-			}
-		}
-		return n
-	}
-
-	// A false precondition skips the write entirely.
-	require.NoError(t, ag.setConfigOptionGuarded(testThinkingEffort, "low", func() bool { return false }))
-	assert.Equal(t, 0, effortWrites(), "a write predicated on a false precondition is skipped")
-
-	// A true precondition lets the write through.
-	require.NoError(t, ag.setConfigOptionGuarded(testThinkingEffort, "low", func() bool { return true }))
-	assert.Equal(t, 1, effortWrites(), "a write predicated on a true precondition is sent")
+// seedChosenThinkingEffort is seedThinkingEffort for a level that the user
+// chose: the launch of an agent whose row stores current states it, and the
+// server runs it already, so no write follows.
+func seedChosenThinkingEffort(ag *testAgent, current string) {
+	seedThinkingEffort(ag, current)
+	ag.applyStartupOptions(agent.Options{Options: map[string]string{testThinkingEffort: current}})
 }
 
 // TestACPConfigOption_MutableUpdateRoundTrips verifies a config option
@@ -222,11 +198,12 @@ func TestACPConfigOption_MutableUpdateRoundTrips(t *testing.T) {
 	ag.sink = agent.NewProviderServices(sink)
 	seedThinkingEffort(ag, "medium")
 
-	// Surfaced mutable, at its server-reported current.
+	// Surfaced mutable, at its server-reported level. Nobody chose it, so it is observed.
 	g := optionids.GroupByID(ag.OptionGroups(), testThinkingEffort)
 	require.NotNil(t, g)
 	assert.True(t, g.GetMutable(), "a config option is now writable")
-	assert.Equal(t, "medium", g.GetCurrentValue())
+	assert.Empty(t, g.GetCurrentValue())
+	assert.Equal(t, "medium", g.GetObservedValue())
 
 	// Changing it routes through session/set_config_option and adopts the response value.
 	ok := ag.UpdateSettings(map[string]string{testThinkingEffort: "high"})
@@ -263,8 +240,8 @@ func TestACPConfigOption_SkipsUnofferedValue(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	ag.sink = agent.NewProviderServices(&agenttest.Sink{})
-	// The current model offers only low/medium/high.
-	seedThinkingEffort(ag, "medium")
+	// The current model offers only low/medium/high, and the user chose medium.
+	seedChosenThinkingEffort(ag, "medium")
 
 	// A change to "xhigh" -- a tier the current list does not offer.
 	ok := ag.UpdateSettings(map[string]string{testThinkingEffort: "xhigh"})
@@ -276,7 +253,7 @@ func TestACPConfigOption_SkipsUnofferedValue(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "medium", optionids.GroupByID(ag.OptionGroups(), testThinkingEffort).GetCurrentValue(),
-		"the running session keeps its actual value when an unoffered write is skipped")
+		"the running session keeps its actual value, which stays the choice, when an unoffered write is skipped")
 }
 
 // TestACPModelChangeSurfacesReasoningEffort is the thinking_effort parity for
@@ -321,12 +298,14 @@ func TestACPModelChangeSurfacesReasoningEffort(t *testing.T) {
 	assert.Equal(t, ConfigOptionIDModel, setReq.Params["configId"])
 	assert.Equal(t, "gpt-5.4", setReq.Params["value"])
 
-	// The refreshed configOptions surfaced thinking_effort at its server-reported current.
+	// The refreshed configOptions surfaced thinking_effort at its server-reported level. Nobody
+	// chose it, so it is observed and no current value of the settings.
 	groups := ag.OptionGroups()
 	effort := optionids.GroupByID(groups, testThinkingEffort)
 	require.NotNil(t, effort, "thinking_effort must surface after switching to a reasoning-capable model")
 	require.Len(t, effort.GetOptions(), 3)
-	assert.Equal(t, "medium", agent.CurrentOptions(groups)[testThinkingEffort])
+	assert.Equal(t, "medium", effort.GetObservedValue())
+	assert.NotContains(t, agent.CurrentOptions(groups), testThinkingEffort)
 
 	// The option-group set changed, so a status refresh must broadcast the new catalog -- the
 	// settings panel rebuilds its option groups only from statusChange events.
@@ -373,6 +352,58 @@ func TestACPConfigOption_EffortSortedStrongestFirst(t *testing.T) {
 		ids = append(ids, o.GetId())
 	}
 	assert.Equal(t, []string{"xhigh", "high", "medium", "low", "none"}, ids)
+}
+
+// TestACPConfigOption_EffortAutoValueLeadsTheMenu verifies that the server's own automatic
+// effort value (Hooks.EffortAutoValue) leads the effort menu under the label Auto, as LeapMux's
+// Auto does for every other provider. The ladder does not rank it, so the strongest-first sort
+// alone would put it last. The server's own description stays.
+func TestACPConfigOption_EffortAutoValueLeadsTheMenu(t *testing.T) {
+	agent, _ := newTestAgentForRPCWithResponder(t, func(string) agenttest.RPCReply { return agenttest.RPCReply{Result: json.RawMessage(`{}`)} })
+	agent.hooks.EffortAutoValue = "default"
+	agent.Mu.Lock()
+	agent.applyOptionGroupsLocked([]ConfigOption{{
+		ID: "thinking_effort", Category: "thought_level", Name: "Reasoning Effort", CurrentValue: "default",
+		Options: []ConfigOptionValue{
+			{Value: "low"}, {Value: "default", Name: "Default", Description: "Use the model or provider default"}, {Value: "high"},
+		},
+	}})
+	agent.Mu.Unlock()
+
+	g := optionids.GroupByID(agent.OptionGroups(), testThinkingEffort)
+	require.NotNil(t, g)
+	var ids []string
+	for _, o := range g.GetOptions() {
+		ids = append(ids, o.GetId())
+	}
+	assert.Equal(t, []string{"default", "high", "low"}, ids, "the automatic value leads, then the ladder strongest-first")
+	assert.Equal(t, "Auto", g.GetOptions()[0].GetName())
+	assert.Equal(t, "Use the model or provider default", g.GetOptions()[0].GetDescription())
+	assert.Equal(t, "default", g.GetObservedValue(), "the server's value stays the value that the group reports")
+}
+
+// TestBuildOptionGroup_EffortAutoValueAppliesOnlyToTheEffortAxis verifies that the automatic
+// value moves nothing when the effort axis does not offer it, when the provider declares none,
+// and in a config option that is not the effort axis.
+func TestBuildOptionGroup_EffortAutoValueAppliesOnlyToTheEffortAxis(t *testing.T) {
+	ids := func(g *leapmuxv1.AvailableOptionGroup) []string {
+		out := make([]string, 0, len(g.GetOptions()))
+		for _, o := range g.GetOptions() {
+			out = append(out, o.GetId())
+		}
+		return out
+	}
+	effort := ConfigOption{ID: "effort", Options: []ConfigOptionValue{{Value: "low"}, {Value: "auto"}, {Value: "high"}}}
+
+	assert.Equal(t, []string{"high", "low", "auto"}, ids(buildOptionGroup(effort, "low", effortAxis{})),
+		"a provider that declares no automatic value keeps it last")
+	assert.Equal(t, []string{"high", "low", "auto"}, ids(buildOptionGroup(effort, "low", effortAxis{autoValue: "default"})),
+		"a value the axis does not offer moves nothing")
+	assert.Equal(t, []string{"auto", "high", "low"}, ids(buildOptionGroup(effort, "low", effortAxis{autoValue: "auto"})))
+
+	other := ConfigOption{ID: "verbosity", Options: []ConfigOptionValue{{Value: "low"}, {Value: "auto"}, {Value: "high"}}}
+	assert.Equal(t, []string{"low", "auto", "high"}, ids(buildOptionGroup(other, "low", effortAxis{autoValue: "auto"})),
+		"another config option keeps the server's order and labels")
 }
 
 // TestSortEffortOptionsDescending_RanksUnrankedLast guards the degenerate path: a
@@ -435,41 +466,6 @@ func TestSortEffortOptionsDescending_KnownSynonyms(t *testing.T) {
 		"synonyms (very_high~xhigh, moderate~medium) rank by intensity, not as unknowns")
 }
 
-// TestChooseDefaultEffort covers the value installed in place of a daemon's "none" default:
-// "high" when offered, otherwise the offered level CLOSEST TO high with ties broken toward the
-// stronger level. none/off and unranked provider-specific values are never chosen.
-func TestChooseDefaultEffort(t *testing.T) {
-	option := func(values ...string) ConfigOption {
-		o := ConfigOption{Category: acpConfigOptionCategoryThoughtLevel}
-		for _, v := range values {
-			o.Options = append(o.Options, ConfigOptionValue{Value: v})
-		}
-		return o
-	}
-	cases := []struct {
-		name   string
-		option ConfigOption
-		want   string
-	}{
-		{"high offered wins outright", option("low", "medium", "high"), "high"},
-		{"no high: medium is closest", option("low", "medium"), "medium"},
-		{"no high/medium: low is closest", option("minimal", "low"), "low"},
-		{"none and off are never chosen", option("none", "off", "low", "medium", "high"), "high"},
-		{"closest-to-high beats a farther level", option("low", "xhigh"), "xhigh"},                // low d2, xhigh d1
-		{"equidistant ties toward the stronger level", option("low", "max"), "max"},               // both d2 -> higher
-		{"synonyms rank like their canonical name", option("moderate", "very-high"), "very-high"}, // d1 each -> stronger
-		{"only none/off yields no choice", option("none", "off"), ""},
-		{"only unranked values yields no choice", option("default", "custom"), ""},
-		{"empty option list yields no choice", option(), ""},
-		{"case-insensitive", option("Low", "High"), "High"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, chooseDefaultEffort(tc.option))
-		})
-	}
-}
-
 // TestACPConfigOption_DedupsDuplicateIDs verifies a (non-conforming) server that
 // reports the same config-option id twice surfaces a SINGLE group, not two sharing a key
 // -- two groups with the same id corrupt the frontend's id-keyed <For> reconciliation.
@@ -499,27 +495,28 @@ func TestACPConfigOption_DedupsDuplicateIDs(t *testing.T) {
 // yet but IS recorded as known, so re-pushing its persisted preference via
 // set_config_option is accepted (not rejected as "unknown config option") and surfaces it.
 func TestACPConfigOption_EmptyCurrentRecoverable(t *testing.T) {
-	agent, _ := newTestAgentForRPCWithResponder(t, func(method string) agenttest.RPCReply {
+	ag, requests := newTestAgentForRPCWithResponder(t, func(method string) agenttest.RPCReply {
 		if method == MethodSessionSetConfigOption {
 			return agenttest.RPCReply{Result: json.RawMessage(`{"configOptions":[{"id":"thinking_effort","category":"thought_level","name":"Reasoning Effort","currentValue":"high","options":[{"value":"low","name":"low"},{"value":"high","name":"high"}]}]}`)}
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
 	// Handshake reports thinking_effort with an empty current and nothing stored.
-	agent.Mu.Lock()
-	agent.applyOptionGroupsLocked([]ConfigOption{{
+	ag.Mu.Lock()
+	ag.applyOptionGroupsLocked([]ConfigOption{{
 		ID: "thinking_effort", Category: "thought_level", Name: "Reasoning Effort", CurrentValue: "",
 		Options: []ConfigOptionValue{{Value: "low"}, {Value: "high"}},
 	}})
-	agent.Mu.Unlock()
+	ag.Mu.Unlock()
 
-	assert.Nil(t, optionids.GroupByID(agent.OptionGroups(), testThinkingEffort),
+	assert.Nil(t, optionids.GroupByID(ag.OptionGroups(), testThinkingEffort),
 		"an option with an empty current is not surfaced until a concrete value is known")
 
-	// Re-pushing the persisted preference is accepted (recorded as known) and surfaces it.
-	require.NoError(t, agent.setConfigOption("thinking_effort", "high"),
+	// Re-pushing the persisted preference at launch is accepted (recorded as known) and surfaces it.
+	ag.applyStartupOptions(agent.Options{Options: map[string]string{testThinkingEffort: "high"}})
+	assert.Equal(t, []string{"thinking_effort=high"}, acptest.ConfigWrites(requests()),
 		"an empty-current option must be pushable so its persisted preference can be recovered")
-	assert.Equal(t, "high", optionids.GroupByID(agent.OptionGroups(), testThinkingEffort).GetCurrentValue())
+	assert.Equal(t, "high", optionids.GroupByID(ag.OptionGroups(), testThinkingEffort).GetCurrentValue())
 }
 
 // TestStaticSecondaryGroup_CarriesDefault verifies the static fallback secondary group
@@ -578,7 +575,7 @@ func TestACPConfigOption_PreservesValueOnTransientEmptyCurrent(t *testing.T) {
 	agent, _ := newTestAgentForRPCWithResponder(t, func(string) agenttest.RPCReply {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	})
-	seedThinkingEffort(agent, "high")
+	seedChosenThinkingEffort(agent, "high")
 
 	agent.Mu.Lock()
 	// The server re-reports the same option with an empty current value.
@@ -602,10 +599,11 @@ func TestACPConfigOption_PreservesValueOnTransientEmptyCurrent(t *testing.T) {
 func TestACPConfigOption_ClearContextReconcilesStoredValueNotInList(t *testing.T) {
 	agent, _ := newTestAgentForRPCWithResponder(t, func(string) agenttest.RPCReply { return agenttest.RPCReply{Result: json.RawMessage(`{}`)} })
 	agent.Mu.Lock()
-	// A prior session stored "xhigh"; a re-push the new session rejected left it lingering.
+	// The user chose "xhigh" in a prior session; a re-push the new session rejected left it lingering.
 	agent.options.values = map[string]string{testThinkingEffort: "xhigh"}
 	agent.options.markKnown(ConfigOption{ID: "thinking_effort"})
 	agent.options.markSurfaced("thinking_effort")
+	agent.options.chooseEffort(testThinkingEffort)
 	// ClearContext refresh: the new session offers only [low, high] and reports low as current.
 	agent.applyOptionGroupsKeepingStoredLocked([]ConfigOption{{
 		ID: "thinking_effort", Category: "thought_level", Name: "Reasoning Effort", CurrentValue: "low",

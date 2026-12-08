@@ -342,6 +342,7 @@ describe('createQoderSurface quota service', () => {
         identityToken: MOCK_IDENTITY_TOKEN,
         modelID: 'qoder-quota-test',
         alternateModelID: 'qoder-alternate',
+        reasoningModelID: 'qoder-reasoning',
       }
       const environment = createQoderEnvironment(options)
       const credential = JSON.parse(environment.QODER_JOB_TOKEN!)

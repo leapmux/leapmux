@@ -27,7 +27,7 @@ func TestResolveZCodeThoughtLevel(t *testing.T) {
 		"a level that the model does not offer, no default": {level: "max", defaultLevel: "", offered: tiers("high"), want: ""},
 		"auto takes the default":                            {level: agent.EffortAuto, defaultLevel: "high", offered: tiers("high"), want: "high"},
 		"an empty level takes the default":                  {level: "", defaultLevel: "high", offered: tiers("high"), want: "high"},
-		"the sentinel is no default":                        {level: agent.EffortAuto, defaultLevel: agent.EffortAuto, offered: tiers(agent.EffortAuto, "high"), want: ""},
+		"auto with no declared default":                     {level: agent.EffortAuto, defaultLevel: "", offered: tiers(agent.EffortAuto, "high"), want: ""},
 		"an unknown level list refuses nothing":             {level: "max", defaultLevel: "high", offered: nil, want: "max"},
 		"a list of the sentinel alone refuses nothing":      {level: "max", defaultLevel: "high", offered: tiers(agent.EffortAuto), want: "max"},
 		"a nil entry is skipped":                            {level: "low", defaultLevel: "high", offered: []*agent.EffortInfo{nil, {Id: "low"}}, want: "low"},

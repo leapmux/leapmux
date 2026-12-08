@@ -166,10 +166,14 @@ func newFakeKapState() *fakeKap {
 		sessions:  make(map[string]*fakeKapSession),
 		version:   "2.4.0",
 		features:  []map[string]string{{"name": kimiFeatureGoal, "state": "active"}},
+		// The default model's own default level, High, differs from the level that
+		// the `[thinking]` table configures, Medium, so a test can tell Auto from
+		// the configuration.
 		models: []map[string]any{
 			{
 				"model": "kimi-k2", "display_name": "Kimi K2", "max_context_size": 262144,
 				"capabilities": []string{"thinking", "image_in"}, "support_efforts": []string{"low", "medium", "high"},
+				"default_effort": "high",
 			},
 			{"model": "kimi-text", "display_name": "Kimi Text", "max_context_size": 131072, "capabilities": []string{}},
 		},
@@ -539,11 +543,19 @@ func (f *fakeKap) defaultReply(request fakeKapRequest) any {
 			Config map[string]any `json:"agent_config"`
 		}
 		_ = json.Unmarshal(request.Body, &body)
+		// The server applies the model first, then the thinking word.
 		if model, ok := body.Config[kimiConfigModel].(string); ok {
+			// The first model binds the session, and the bind reads the level from
+			// the configuration. A later switch keeps the level and resolves it again.
+			carried := session.Thinking
+			if session.Model == "" {
+				carried = ""
+			}
 			session.Model = model
+			session.Thinking = f.resolveThinkingLocked(model, carried)
 		}
 		if thinking, ok := body.Config[kimiConfigThinking].(string); ok {
-			session.Thinking = thinking
+			session.Thinking = f.resolveThinkingLocked(session.Model, thinking)
 		}
 		if permission, ok := body.Config[kimiConfigPermissionMode].(string); ok {
 			session.Permission = permission
@@ -554,7 +566,13 @@ func (f *fakeKap) defaultReply(request fakeKapRequest) any {
 		if swarm, ok := body.Config[kimiConfigSwarmMode].(bool); ok {
 			session.SwarmMode = swarm
 		}
-		return map[string]any{}
+		// The server replies with the main agent's state after the write, as
+		// `readAgentState` reads it: no level while the session has no model.
+		state := map[string]any{"model": session.Model, "permission_mode": session.Permission, "plan_mode": session.PlanMode, "swarm_mode": session.SwarmMode}
+		if session.Model != "" {
+			state["thinking"] = session.Thinking
+		}
+		return map[string]any{"agent": state}
 	case request.Method == http.MethodPost && rest == "prompts":
 		f.nextPrompt++
 		status := "running"
@@ -571,6 +589,76 @@ func (f *fakeKap) defaultReply(request fakeKapRequest) any {
 		return map[string]any{"prompt_id": body.PromptID, "status": status}
 	}
 	return map[string]any{}
+}
+
+// resolveThinkingLocked returns the level that a session runs on model when it
+// asks for requested, as Kimi Code 2.8 resolves it for its own providers, which
+// validate strictly (`resolveThinkingEffortForModel` and
+// `normalizeThinkingEffortForModel` in its main.mjs). The server stores the
+// resolved level, so the status reports it, never `on`:
+//   - An empty request takes the `[thinking]` table: `off` when it disables
+//     thinking, else its `effort`, else the model's default.
+//   - `on`, and a level that the model lacks, take the model's default: its
+//     `default_effort` when the ladder holds it, else the middle of the ladder.
+//   - A model that cannot think runs `off`. A model that thinks with no ladder
+//     runs `on`.
+//
+// The caller holds f.mu.
+func (f *fakeKap) resolveThinkingLocked(model, requested string) string {
+	var item map[string]any
+	for _, candidate := range f.models {
+		if candidate["model"] == model {
+			item = candidate
+			break
+		}
+	}
+	capabilities := fakeKapStrings(item["capabilities"])
+	always := slices.Contains(capabilities, kimiCapabilityAlwaysThinking)
+	if !always && !slices.Contains(capabilities, kimiCapabilityThinking) {
+		return kimiThinkingOff
+	}
+	level := requested
+	if level == "" {
+		thinking, _ := f.config["thinking"].(map[string]any)
+		configured, _ := thinking["effort"].(string)
+		if enabled, stated := thinking["enabled"].(bool); stated && !enabled {
+			level = kimiThinkingOff
+		} else {
+			level = configured
+		}
+	}
+	if level == kimiThinkingOff && !always {
+		return kimiThinkingOff
+	}
+	efforts := fakeKapStrings(item["support_efforts"])
+	if len(efforts) == 0 {
+		return kimiThinkingOn
+	}
+	if slices.Contains(efforts, level) {
+		return level
+	}
+	if declared, _ := item["default_effort"].(string); slices.Contains(efforts, declared) {
+		return declared
+	}
+	return efforts[len(efforts)/2]
+}
+
+// fakeKapStrings reads a string list of a model entry, which a test writes as
+// []string and the helper process decodes as []any.
+func fakeKapStrings(value any) []string {
+	switch list := value.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if text, ok := item.(string); ok {
+				out = append(out, text)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 func writeFakeKapEnvelope(w http.ResponseWriter, status, code int, msg string, data any) {

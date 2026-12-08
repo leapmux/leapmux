@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -18,7 +19,45 @@ import (
 func testAgent(t *testing.T) (*Agent, *agenttest.Sink) {
 	t.Helper()
 	sink := &agenttest.Sink{Plugin: Registration().Plugin}
-	a := newAgentState(agent.NewProviderServices(sink), antigravityRPC{}, t.TempDir(), nil)
+	return testAgentOn(t, sink), sink
+}
+
+// refreshRecorder keeps each settings refresh as the agent sent it, so a test
+// can tell an absent key, which keeps the stored value, from an empty one, which
+// deletes it. agenttest.Sink reads both as "".
+type refreshRecorder struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (r *refreshRecorder) PersistSettingsRefresh(refresh optionmap.Map) {
+	r.mu.Lock()
+	r.refreshes = append(r.refreshes, refresh.Clone())
+	r.mu.Unlock()
+	r.Sink.PersistSettingsRefresh(refresh)
+}
+
+// last returns the last refresh that the agent sent.
+func (r *refreshRecorder) last(t *testing.T) optionmap.Map {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.NotEmpty(t, r.refreshes)
+	return r.refreshes[len(r.refreshes)-1]
+}
+
+// testAgentRecordingRefreshes is testAgent with a refreshRecorder.
+func testAgentRecordingRefreshes(t *testing.T) (*Agent, *refreshRecorder) {
+	t.Helper()
+	recorder := &refreshRecorder{Sink: &agenttest.Sink{Plugin: Registration().Plugin}}
+	return testAgentOn(t, recorder), recorder
+}
+
+// testAgentOn builds the agent of testAgent on services.
+func testAgentOn(t *testing.T, services agent.ServiceFacets) *Agent {
+	t.Helper()
+	a := newAgentState(agent.NewProviderServices(services), antigravityRPC{}, t.TempDir(), nil)
 	t.Cleanup(a.streamCancel)
 	a.catalog = buildAntigravityCatalog(antigravityCatalogReply{ClientModelConfigs: []antigravityModelConfig{{
 		ModelID: "gemini-test-high", Label: "Gemini Test",
@@ -31,7 +70,7 @@ func testAgent(t *testing.T) (*Agent, *agenttest.Sink) {
 	a.Mu.Lock()
 	a.installRoot("cascade", false)
 	a.Mu.Unlock()
-	return a, sink
+	return a
 }
 
 func feedUpdate(t *testing.T, a *Agent, update agentStateUpdate) {

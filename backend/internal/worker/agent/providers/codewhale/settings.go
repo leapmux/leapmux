@@ -19,7 +19,9 @@ import (
 //     thread update route sets it.
 //   - effort: the reasoning effort. The runtime takes it PER TURN only -- its
 //     thread update has no effort field -- so LeapMux holds the value and sends
-//     it with each turn. EffortAuto sends none, and the runtime uses its own.
+//     it with each turn. EffortAuto sends Codewhale's own `auto` tier. An effort
+//     that nobody chose sends none, and the runtime uses the thread default, then
+//     the `reasoning_effort` of the configuration.
 //   - codewhale_mode: agent, plan or operate. Plan mode refuses mutating calls.
 //     Operate directs goals, workflows and parallel agents toward verified completion.
 //   - permissionMode: the thread's permission posture.
@@ -123,12 +125,10 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	return a.optionGroupsLocked()
 }
 
+// optionGroupsLocked reports an effort that nobody chose as none: the runtime
+// reports no level, and Auto is a choice of its own. The caller holds Mu.
 func (a *Agent) optionGroupsLocked() []*leapmuxv1.AvailableOptionGroup {
-	effort := a.settings.effort
-	if effort == "" {
-		effort = agent.EffortAuto
-	}
-	groups := providerkit.ModelAndEffortGroups(a.models, a.settings.model, effort, agent.EffortGroupLabel, nil)
+	groups := providerkit.ModelAndEffortGroups(a.models, a.settings.model, a.settings.effort, agent.EffortGroupLabel, nil)
 	return append(groups,
 		providerkit.LiveGroup(codewhaleModeGroup, a.settings.mode),
 		providerkit.LiveGroup(codewhalePostureGroup, a.settings.posture),
@@ -146,6 +146,12 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 // The model, the mode and the posture ride ONE thread update, and the reply
 // states the values the runtime settled on. The effort is LeapMux's own and
 // takes effect at the next turn.
+//
+// A model switch whose request carries no effort keeps a held effort that the
+// new model offers: a plan passes only its own axes, so a missing effort is no
+// choice. A held effort that the new model does not offer is dropped, so the
+// configuration decides again, as the worker's own clear of that effort
+// intends.
 func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResult {
 	result := agent.SettingsApplyResult{AppliedLive: true, Settlements: make(agent.OptionSettlements)}
 	if value := requested[OptionOutputStyle]; value != "" {
@@ -163,6 +169,9 @@ func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResul
 		}
 	}
 	defer a.approvePendingPermissions()
+	a.Mu.Lock()
+	previousModel := a.settings.model
+	a.Mu.Unlock()
 	var update updateThreadRequest
 	patched := false
 	for key, value := range requested {
@@ -219,6 +228,13 @@ func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResul
 			}
 		}
 	}
+	if requested[agent.OptionIDEffort] == "" {
+		a.Mu.Lock()
+		if a.settings.model != previousModel {
+			a.dropUnofferedEffortLocked()
+		}
+		a.Mu.Unlock()
+	}
 
 	result.SurfacedOptions = agent.CurrentOptions(a.OptionGroups())
 	for key, settlement := range result.Settlements {
@@ -231,6 +247,23 @@ func (a *Agent) UpdateSettings(requested optionmap.Map) agent.SettingsApplyResul
 	}
 	a.sink.PersistSettingsRefresh(result.SurfacedOptions)
 	return result
+}
+
+// dropUnofferedEffortLocked stops stating a held effort that the current model
+// does not offer. A model with the `unsupported` effort capability offers none,
+// Auto included. A model that the catalog does not list keeps the effort,
+// because nothing states what it offers. The caller holds Mu.
+func (a *Agent) dropUnofferedEffortLocked() {
+	model := agent.FindAvailableModel(a.models, a.settings.model)
+	if a.settings.effort == "" || model == nil {
+		return
+	}
+	offered := slices.ContainsFunc(model.SupportedEfforts, func(effort *agent.EffortInfo) bool {
+		return effort.Id == a.settings.effort
+	})
+	if !offered {
+		a.settings.effort = ""
+	}
 }
 
 func resolveOutputStyle(value string) (string, error) {

@@ -1,10 +1,14 @@
+import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
 import { copilotTest } from '../copilot-fixtures'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
+import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { currentNativeAgent, nativeOptionValue } from '../helpers/nativeScenario'
-import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsOptionChosen, waitForSettingsIdle } from '../helpers/ui'
+import { chooseNativeModel, exerciseModelSwitchKeepsOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { withUnsetEffortWorker } from '../helpers/unsetEffortWorker'
+import { nativeContext } from './scenarios'
 import { exerciseCopilotPlanAndEffort } from './settingsScenario'
 
 copilotTest('keeps Plan mode and low effort after a turn and reload', async ({ native }) => {
@@ -26,41 +30,97 @@ copilotTest('keeps the chosen effort after a model switch and a reload', async (
   })
 })
 
-// The mock catalog gives gpt-4o no reasoning tier, so Copilot offers no effort control (`copilot/catalog.go`).
-// The Worker sends Auto with the switch to gpt-4o and with the switch back (`resetEffortToAutoIfUnsupported`).
-// Copilot sends no tier for Auto (`copilot/settings.go`). The runtime keeps High when gpt-5.4 returns.
-// The menu offers no Auto entry, so the round trip reaches an automatic session.
-copilotTest('hides the effort for a model without levels and settles the runtime tier after the round trip', async ({ native }) => {
-  // Confirm the destination model's default before this session chooses any effort.
-  await waitForNativeOptionApplied(native, 'model', MOCK_MODELS.openai)
-  await waitForNativeOptionApplied(native, 'effort', 'medium')
-  await exerciseEffortModelRoundTrip(native, {
-    effortGroupId: 'effort',
-    model: MOCK_MODELS.gooseReasoning,
-    chosen: 'high',
-    via: MOCK_MODELS.goose,
-    viaEfforts: 'hidden',
-    settled: 'high',
-    nativeProof: request => expect(request.body).toMatchObject({
+/** Choose `value` in the effort menu, and wait until the Worker applies it. */
+async function chooseEffort(native: ManagedNativeScenarioContext, value: string): Promise<void> {
+  await chooseSettingsOption(native.page, `effort-${value}`)
+  await waitForSettingsIdle(native.page)
+  await expectSettingsOptionChosen(native.page, `effort-${value}`)
+  await waitForNativeOptionApplied(native, 'effort', value)
+}
+
+// Auto clears the session's effort override (`session.model.switchTo` with a null `reasoningEffort`), live, so the
+// model's own default runs. Copilot runs Medium on gpt-5.6-luna and High on gpt-5.4 with no override in the mock
+// catalog (the new agent below shows the first), and Low differs from both, so each request below tells the chosen
+// level from the default. The Worker keeps Auto through a model switch and a reload.
+copilotTest('applies Auto live and keeps it through a model switch and a reload', async ({ native }) => {
+  await waitForNativeSettingsHydrated(native.page)
+  await chooseEffort(native, 'low')
+  expect((await sendNativeAnswer(native, 'Reply once at the Low effort.', 'The Low effort answered.')).body)
+    .toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: 'low' })
+
+  await chooseEffort(native, 'auto')
+  await expectSettingsChip(native.page, 'Auto')
+  expect((await sendNativeAnswer(native, 'Reply once at the Auto effort.', 'The Auto effort answered.')).body)
+    .toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: 'medium' })
+
+  // gpt-5.4 offers Low and High, and Auto. Auto stays selected and runs the default of gpt-5.4.
+  await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+  await expectSettingsOptionChosen(native.page, 'effort-auto')
+  expect((await sendNativeAnswer(native, 'Reply once at Auto after the model switch.', 'Auto followed the model switch.')).body)
+    .toMatchObject({
       model: MOCK_MODELS.gooseReasoning,
       reasoning: { effort: 'high' },
-    }),
+    })
+
+  await native.page.reload()
+  await waitForNativeSettingsHydrated(native.page)
+  await expectSettingsOptionChosen(native.page, 'effort-auto')
+  await waitForNativeOptionApplied(native, 'effort', 'auto')
+})
+
+/** Open overrides that remove the pinned effort, so the agent opens as one that nobody chose an effort for. */
+const UNSET_EFFORT = {
+  optionValues: { effort: '' },
+}
+
+// The mock catalog gives gpt-4o no reasoning tier, so Copilot offers no effort control (`copilot/catalog.go`).
+// The Worker clears Low on the switch to gpt-4o (`clearEffortUnsupportedByModel`), so the update states the model
+// alone, and the switch clears the session's override (`modelSwitchEffort`). Back on gpt-5.4 the session runs the
+// default of gpt-5.4, High, not the Low that nobody chose for it again. Nobody chose an effort then, so the Worker
+// stores none, and Copilot reports no level for a session with no override: the effort shows "Configured".
+copilotTest('hides the effort for a model without levels and stops stating the cleared tier', async ({ native }) => {
+  await waitForNativeSettingsHydrated(native.page)
+  await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
+  await chooseEffort(native, 'low')
+  expect((await sendNativeAnswer(native, 'Reply once at Low before the trip.', 'Low answered before the trip.')).body)
+    .toMatchObject({
+      model: MOCK_MODELS.gooseReasoning,
+      reasoning: { effort: 'low' },
+    })
+  await expectEffortHiddenForModel(native, { model: MOCK_MODELS.goose, effortGroupId: 'effort' })
+  await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
+  await waitForUnsetEffort(native, '')
+  await expectUnsetEffortChip(native.page)
+  expect((await sendNativeAnswer(native, 'Reply once after the model round trip.', 'The round trip answered.')).body)
+    .toMatchObject({
+      model: MOCK_MODELS.gooseReasoning,
+      reasoning: { effort: 'high' },
+    })
+})
+
+// A new agent states no effort, so Copilot's own default decides: Medium on gpt-5.6-luna. Nobody chose an effort, so the
+// Worker stores none, also after a turn and a reload. Copilot reports no level for a session with no override, so the
+// agent observes none either, and the chip shows "Configured", never Auto.
+copilotTest('a new agent runs the effort that Copilot chooses', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  const runtimeTier = nativeOptionValue(await currentNativeAgent(native), 'effort')
-  if (runtimeTier === undefined)
-    throw new Error('The Copilot runtime reports no automatic effort tier.')
-  expect(runtimeTier).toBe('high')
-  // The first model defaults to Medium. Its switch must preserve the reported High tier without an effort choice.
-  await chooseSettingsOption(native.page, `model-${MOCK_MODELS.openai}`)
-  await waitForSettingsIdle(native.page)
-  await waitForNativeOptionApplied(native, 'model', MOCK_MODELS.openai)
-  await waitForNativeOptionApplied(native, 'effort', runtimeTier)
-  await expectSettingsOptionChosen(native.page, `effort-${runtimeTier}`)
-  const proof = (request: { body: unknown }) => expect(request.body).toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: runtimeTier })
-  proof(await sendNativeAnswer(native, 'Reply after the automatic effort model switch.', 'The runtime effort survived the model switch.'))
-  await exerciseRestoredNativeOption(native, {
-    groupId: 'effort',
-    value: runtimeTier,
-    nativeProof: proof,
+  await withUnsetEffortWorker(native, 'LEAPMUX_COPILOT_DEFAULT_EFFORT', async (context) => {
+    await openNativeAgent(context, { directoryPrefix: 'copilot-unset-effort-', overrides: UNSET_EFFORT })
+    await waitForNativeSettingsHydrated(page)
+    await waitForNativeOptionApplied(context, 'model', MOCK_MODELS.openai)
+    await waitForUnsetEffort(context, '')
+    await expectUnsetEffortChip(page)
+    expect((await sendNativeAnswer(context, 'Reply once at the effort that Copilot chooses.', 'Copilot chose the effort.')).body)
+      .toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: 'medium' })
+    expect(nativeOptionValue(await currentNativeAgent(context), 'effort') ?? '').toBe('')
+    await page.reload()
+    await waitForNativeSettingsHydrated(page)
+    await expectUnsetEffortChip(page)
+    expect(nativeOptionValue(await currentNativeAgent(context), 'effort') ?? '', 'the reload finds no stored effort').toBe('')
   })
 })

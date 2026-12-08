@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -362,7 +365,7 @@ func TestCurrentSettings_IncludesExtraSettings(t *testing.T) {
 	a := &Agent{
 		Process:                 providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test"}),
 		model:                   "sonnet",
-		effort:                  "low",
+		chosenEffort:            "low",
 		confirmedPermissionMode: "default",
 		availableOutputStyles:   []string{"default", "Explanatory"},
 		outputStyle:             "Explanatory",
@@ -411,7 +414,7 @@ func TestUpdateSettings_NothingChanged(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionOutputStyle:    a.outputStyle,
 		OptionFastMode:       a.fastMode,
 		OptionAlwaysThinking: a.alwaysThinking,
@@ -430,7 +433,7 @@ func TestUpdateSettings_OutputStyleInvalid(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionOutputStyle:    "NonExistent",
 	})
 	assert.False(t, result.AppliedLive, "should return false for invalid output style")
@@ -445,7 +448,7 @@ func TestUpdateSettings_ModelChange(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  "sonnet",
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 	})
 	assert.True(t, result.AppliedLive, "should return true for model change via apply_flag_settings")
 	assert.Equal(t, "sonnet", a.model, "model should be updated from get_settings response")
@@ -453,16 +456,16 @@ func TestUpdateSettings_ModelChange(t *testing.T) {
 
 // modelSwitchFlags runs one UpdateSettings against a mock CLI whose unpinned effort follows the
 // model (see GO_HELPER_MODEL_DEFAULT_EFFORT), and returns the agent, the result, and the
-// apply_flag_settings payloads that the CLI received. The agent starts on opus[1m] with the held
-// effort, as the startup readback of an unpinned session would have left it.
-func modelSwitchFlags(t *testing.T, heldEffort string, options map[string]string, mutate func(*Agent)) (*Agent, agent.SettingsApplyResult, []map[string]any) {
+// apply_flag_settings payloads that the CLI received. The agent starts on opus[1m] with the chosen
+// effort chosen, which the session of the mock does not pin.
+func modelSwitchFlags(t *testing.T, chosen string, options map[string]string, mutate func(*Agent)) (*Agent, agent.SettingsApplyResult, []map[string]any) {
 	t.Helper()
 	recordPath := filepath.Join(t.TempDir(), "flags.jsonl")
 	a := newTestAgentWithControlProtocolEnv(t,
 		"GO_HELPER_RECORD_REQUESTS="+recordPath,
 		"GO_HELPER_MODEL_DEFAULT_EFFORT=opus[1m]=xhigh,sonnet=low")
 	t.Cleanup(func() { stopTestAgent(a) })
-	a.effort = heldEffort
+	a.chosenEffort = chosen
 	if mutate != nil {
 		mutate(a)
 	}
@@ -471,11 +474,12 @@ func modelSwitchFlags(t *testing.T, heldEffort string, options map[string]string
 }
 
 // TestUpdateSettings_ModelSwitchKeepsTheHeldEffort is the regression guard for the Opus-to-Sonnet
-// switch of a session whose effort is not pinned in the CLI. The CLI reports the default effort of
-// its current model for such a session, so LeapMux holds the value that Opus reports (xhigh) but the
-// CLI keeps no xhigh to carry across. The worker keeps the held effort because Sonnet offers it, so
-// the request carries xhigh next to the model. A request that carried only the model left the CLI
-// on Sonnet's own default, and the readback then replaced the kept xhigh with that default.
+// switch of a session that holds a chosen effort that the CLI does not pin, as after a launch on the
+// account-default model, which states no --effort. The CLI reports the default effort of its current
+// model for such a session, so it keeps no xhigh to carry across. The worker keeps the chosen effort
+// because Sonnet offers it, so the request carries xhigh next to the model. A request that carried
+// only the model left the CLI on Sonnet's own default, and the readback then replaced the kept xhigh
+// with that default.
 func TestUpdateSettings_ModelSwitchKeepsTheHeldEffort(t *testing.T) {
 	t.Parallel()
 
@@ -484,7 +488,7 @@ func TestUpdateSettings_ModelSwitchKeepsTheHeldEffort(t *testing.T) {
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, "sonnet", a.model)
-	assert.Equal(t, agent.EffortXHigh, a.effort, "the CLI runs the held effort on the new model")
+	assert.Equal(t, agent.EffortXHigh, a.chosenEffort, "the CLI runs the held effort on the new model")
 	require.NotNil(t, result.Settlements[agent.OptionIDEffort].Value)
 	assert.Equal(t, agent.EffortXHigh, *result.Settlements[agent.OptionIDEffort].Value, "the confirmed effort is the kept one")
 	require.Len(t, sent, 1, "the model and the effort travel in one request")
@@ -639,7 +643,7 @@ func TestUpdateSettings_EffortChange(t *testing.T) {
 		agent.OptionIDEffort: "low",
 	})
 	assert.True(t, result.AppliedLive, "should return true for effort change")
-	assert.Equal(t, "low", a.effort, "effort should be updated from get_settings response")
+	assert.Equal(t, "low", a.chosenEffort, "effort should be updated from get_settings response")
 }
 
 func TestUpdateSettings_PermissionModeChange(t *testing.T) {
@@ -909,22 +913,419 @@ func TestUpdateSettings_CombinedChangePermissionFailureDefersBroadcast(t *testin
 		"the rejected permission mode is unchanged")
 }
 
-// TestUpdateSettings_AutoRequiresRestart verifies that switching effort to
-// "auto" mid-session signals the caller to restart the agent. The CLI
-// doesn't accept "auto" as an effortLevel via apply_flag_settings; the
-// only way to hand control back to the CLI's own default is to re-spawn
-// without --effort.
-func TestUpdateSettings_AutoRequiresRestart(t *testing.T) {
+// The settings files of the mock CLI in the automatic-effort tests below set
+// effortLevel to xhigh, and the models default to other levels. A session that
+// runs xhigh therefore runs the settings level, not its automatic effort.
+const (
+	autoEffortSettingsEnv      = "GO_HELPER_SETTINGS_EFFORT=" + agent.EffortXHigh
+	autoEffortModelDefaultsEnv = "GO_HELPER_MODEL_DEFAULT_EFFORT=opus[1m]=medium,sonnet=low"
+)
+
+// sessionEffort returns the effort that the session of the mock CLI runs, as
+// get_settings reports it. The readback of the Agent does not show it for an
+// automatic effort, because the Agent then keeps EffortAuto.
+func sessionEffort(t *testing.T, a *Agent) string {
+	t.Helper()
+	resp, err := a.sendControlAndWait(context.Background(), `{"subtype":"get_settings"}`, 5*time.Second)
+	require.NoError(t, err)
+	var settings struct {
+		Applied struct {
+			Effort string `json:"effort"`
+		} `json:"applied"`
+	}
+	require.NoError(t, json.Unmarshal(resp.RawResponse, &settings))
+	return settings.Applied.Effort
+}
+
+// confirmedEffort returns the effort that a settings result confirms, or fails the
+// test when the result leaves the effort unconfirmed.
+func confirmedEffort(t *testing.T, result agent.SettingsApplyResult) string {
+	t.Helper()
+	settlement := result.Settlements[agent.OptionIDEffort]
+	require.Equal(t, agent.OptionSettlementConfirmed, settlement.State)
+	require.NotNil(t, settlement.Value)
+	return *settlement.Value
+}
+
+// TestUpdateSettings_AutoSelectsTheBuiltInAutomaticEffortLive is the regression
+// guard for the switch to Auto. The switch used to restart the agent without
+// --effort, and Claude Code then ran the effortLevel of its settings files. The
+// startup readback stored that level, so the selector left Auto. An effortLevel
+// of null selects the CLI's built-in automatic effort live instead.
+func TestUpdateSettings_AutoSelectsTheBuiltInAutomaticEffortLive(t *testing.T) {
 	t.Parallel()
 
-	a := newTestAgentWithControlProtocol(t)
+	recordPath := filepath.Join(t.TempDir(), "flags.jsonl")
+	a := newTestAgentWithControlProtocolEnv(t, "GO_HELPER_RECORD_REQUESTS="+recordPath, autoEffortSettingsEnv, autoEffortModelDefaultsEnv)
+	defer stopTestAgent(a)
+	require.Equal(t, agent.EffortHigh, a.chosenEffort, "precondition")
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+	require.True(t, result.AppliedLive, "the CLI enters its automatic effort without a restart")
+	assert.Equal(t, agent.EffortAuto, a.chosenEffort, "the readback keeps Auto")
+	assert.Equal(t, agent.EffortAuto, confirmedEffort(t, result))
+	requireChosenEffortReported(t, a, agent.EffortAuto)
+	assert.Equal(t, "medium", sessionEffort(t, a), "the session runs the default of its model, not the settings level")
+	sent := readRecordedFlagSettings(t, recordPath)
+	require.Len(t, sent, 1)
+	assert.Equal(t, map[string]any{"effortLevel": nil, "ultracode": false}, sent[0])
+}
+
+// TestUpdateSettings_LevelAfterAutoPinsTheLevel proves that a level chosen after
+// Auto leaves the automatic effort: the readback reports the level again.
+func TestUpdateSettings_LevelAfterAutoPinsTheLevel(t *testing.T) {
+	t.Parallel()
+
+	a := newTestAgentWithControlProtocolEnv(t, autoEffortSettingsEnv, autoEffortModelDefaultsEnv)
+	defer stopTestAgent(a)
+	require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto}).AppliedLive)
+	require.Equal(t, agent.EffortAuto, a.chosenEffort, "precondition")
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: "low"})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, "low", a.chosenEffort)
+	assert.Equal(t, "low", confirmedEffort(t, result))
+	requireChosenEffortReported(t, a, "low")
+	assert.Equal(t, "low", sessionEffort(t, a))
+}
+
+// TestUpdateSettings_ModelSwitchKeepsTheAutomaticEffort proves that the automatic
+// effort follows the model: the switch pins no level, and the session runs the
+// default of the new model while the selector keeps Auto.
+func TestUpdateSettings_ModelSwitchKeepsTheAutomaticEffort(t *testing.T) {
+	t.Parallel()
+
+	recordPath := filepath.Join(t.TempDir(), "flags.jsonl")
+	a := newTestAgentWithControlProtocolEnv(t, "GO_HELPER_RECORD_REQUESTS="+recordPath, autoEffortSettingsEnv, autoEffortModelDefaultsEnv)
+	defer stopTestAgent(a)
+	require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto}).AppliedLive)
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "sonnet", agent.OptionIDEffort: agent.EffortAuto})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, "sonnet", a.model)
+	assert.Equal(t, agent.EffortAuto, a.chosenEffort)
+	assert.Equal(t, agent.EffortAuto, confirmedEffort(t, result))
+	requireChosenEffortReported(t, a, agent.EffortAuto)
+	assert.Equal(t, "low", sessionEffort(t, a), "the session runs the default of the new model")
+	sent := readRecordedFlagSettings(t, recordPath)
+	require.Len(t, sent, 2)
+	assert.Equal(t, "sonnet", sent[1]["model"])
+	assert.NotContains(t, sent[1], "effortLevel", "the switch pins no level")
+	assert.NotContains(t, sent[1], "ultracode")
+}
+
+// TestUpdateSettings_AutoFromUltracodeClearsUltracode proves that the switch from
+// Ultracode to Auto clears the ultracode boolean, which the CLI keeps apart from
+// the effortLevel.
+func TestUpdateSettings_AutoFromUltracodeClearsUltracode(t *testing.T) {
+	t.Parallel()
+
+	recordPath := filepath.Join(t.TempDir(), "flags.jsonl")
+	a := newTestAgentWithControlProtocolEnv(t, "GO_HELPER_RECORD_REQUESTS="+recordPath, autoEffortSettingsEnv, autoEffortModelDefaultsEnv)
+	defer stopTestAgent(a)
+	a.chosenEffort = EffortUltracode
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortAuto, a.chosenEffort)
+	sent := readRecordedFlagSettings(t, recordPath)
+	require.Len(t, sent, 1)
+	assert.Equal(t, map[string]any{"effortLevel": nil, "ultracode": false}, sent[0])
+}
+
+// TestUpdateSettings_RefusedAutoRequestsRestart: a CLI that refuses the request
+// leaves the session at its old effort, so the caller restarts the agent, as for
+// every other refused flag.
+func TestUpdateSettings_RefusedAutoRequestsRestart(t *testing.T) {
+	t.Parallel()
+
+	a := newTestAgentWithControlProtocolEnv(t, "GO_HELPER_ERROR_APPLY_FLAG_SETTINGS=1")
 	defer stopTestAgent(a)
 
-	require.Equal(t, "high", a.effort, "precondition")
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
 
-	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: "auto"})
-	assert.False(t, result.AppliedLive, "switching to \"auto\" should request a restart")
-	assert.Equal(t, "high", a.effort, "live effort must stay untouched until restart")
+	assert.False(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortHigh, a.chosenEffort, "the effort stays until the restart applies Auto")
+}
+
+// startAutoEffortTestAgent runs the startup handshake of a mock CLI whose settings
+// files set effortLevel to xhigh. options are the stored options of the agent, and
+// env is appended to the environment of the mock. It returns the agent, the sink
+// that records the stored readback, and the apply_flag_settings payloads that the
+// CLI received.
+func startAutoEffortTestAgent(t *testing.T, options map[string]string, env ...string) (*Agent, *refreshRecordingSink, []map[string]any) {
+	t.Helper()
+	a, sink, recordPath := startMockHandshake(t, options, append([]string{autoEffortSettingsEnv, autoEffortModelDefaultsEnv}, env...)...)
+	return a, sink, readRecordedFlagSettings(t, recordPath)
+}
+
+// startMockHandshake runs the startup handshake of the mock CLI. options are the
+// stored options of the agent, and env is appended to the environment of the mock.
+// It returns the agent, the sink, and the file in which the mock records each
+// apply_flag_settings payload (see readRecordedFlagSettings).
+func startMockHandshake(t *testing.T, options map[string]string, env ...string) (*Agent, *refreshRecordingSink, string) {
+	t.Helper()
+	recordPath := filepath.Join(t.TempDir(), "flags.jsonl")
+	opts := agent.Options{
+		AgentID:    "test-startup-auto-effort",
+		Options:    options,
+		WorkingDir: t.TempDir(),
+		APITimeout: 5 * time.Second,
+	}
+	sink := newRefreshRecordingSink()
+	a, err := spawnMockClaudeAgent(context.Background(), "TestHelperProcessWithControlProtocol",
+		append([]string{"GO_WANT_HELPER_PROCESS_CONTROL=1", "GO_HELPER_RECORD_REQUESTS=" + recordPath}, env...),
+		opts, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	t.Cleanup(func() { stopTestAgent(a) })
+	a.chosenEffort = opts.Effort() // what Start initializes before the handshake
+	a.alwaysThinking = AlwaysThinkingOn
+
+	require.NoError(t, a.runStartupHandshake(context.Background(), opts))
+	return a, sink, recordPath
+}
+
+// refreshRecordingSink records each PersistSettingsRefresh map as the provider
+// sent it. agenttest.Sink reads an absent key and an empty value alike, but the
+// delta contract treats them apart: an absent key keeps the stored value, and an
+// empty value deletes it.
+type refreshRecordingSink struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func newRefreshRecordingSink() *refreshRecordingSink {
+	return &refreshRecordingSink{Sink: &agenttest.Sink{}}
+}
+
+func (s *refreshRecordingSink) PersistSettingsRefresh(refresh optionmap.Map) {
+	s.mu.Lock()
+	s.refreshes = append(s.refreshes, refresh.Clone())
+	s.mu.Unlock()
+	s.Sink.PersistSettingsRefresh(refresh)
+}
+
+// Refreshes returns every map that PersistSettingsRefresh received, oldest first.
+func (s *refreshRecordingSink) Refreshes() []optionmap.Map {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.refreshes)
+}
+
+// requireUnsetEffortObserved asserts that the agent reports an effort that nobody
+// chose: the effort group holds no current value, its observed value is the level
+// that runs, and the settings snapshot neither surfaces nor settles an effort.
+func requireUnsetEffortObserved(t *testing.T, a *Agent, observed string) {
+	t.Helper()
+	group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group, "the model offers an effort group")
+	assert.Empty(t, group.GetCurrentValue(), "nobody chose an effort")
+	assert.Equal(t, observed, group.GetObservedValue(), "the level that runs is the observed value")
+	snapshot := a.SettingsSnapshot()
+	assert.NotContains(t, snapshot.SurfacedOptions, agent.OptionIDEffort, "the snapshot surfaces no effort")
+	assert.NotContains(t, snapshot.Settlements, agent.OptionIDEffort, "the snapshot settles no effort")
+}
+
+// requireChosenEffortReported asserts that the agent reports a chosen effort as the
+// current value of the effort group, with no observed value beside it.
+func requireChosenEffortReported(t *testing.T, a *Agent, chosen string) {
+	t.Helper()
+	group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group, "the model offers an effort group")
+	assert.Equal(t, chosen, group.GetCurrentValue())
+	assert.Empty(t, group.GetObservedValue(), "a choice has no observed value")
+	assert.Equal(t, chosen, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+}
+
+// assertNoEffortPersisted asserts that refreshes, which the provider persisted,
+// hold no effort key.
+func assertNoEffortPersisted(t *testing.T, refreshes []optionmap.Map) {
+	t.Helper()
+	require.NotEmpty(t, refreshes, "the readback persists the settings")
+	for _, refresh := range refreshes {
+		assert.NotContains(t, refresh, agent.OptionIDEffort, "a persist map carries no effort that nobody chose")
+	}
+}
+
+// TestRunStartupHandshake_UnsetEffortIsObservedAndNeverStored is the regression
+// guard for an agent that nobody chose an effort for. Its startup readback made the
+// effortLevel of the settings files the effort of the agent. The startup handoff
+// stored that level, and the next launch stated it with --effort, so the settings
+// files never decided the level again. The level is now the observed value only.
+func TestRunStartupHandshake_UnsetEffortIsObservedAndNeverStored(t *testing.T) {
+	t.Parallel()
+
+	a, sink, sent := startAutoEffortTestAgent(t, map[string]string{agent.OptionIDModel: "opus[1m]"})
+
+	assert.Empty(t, sent, "the handshake states no effort")
+	requireUnsetEffortObserved(t, a, agent.EffortXHigh)
+	assertNoEffortPersisted(t, sink.Refreshes())
+}
+
+// TestUpdateSettings_ModelSwitchOfAnUnsetEffortObservesTheNewModel: a model switch
+// of an agent that nobody chose an effort for states no level, so Claude Code
+// resolves the level of the new model from its own configuration. The observed value
+// follows the new model, and nothing becomes a choice. The switch used to carry the
+// stored level of the old model, which pinned it.
+func TestUpdateSettings_ModelSwitchOfAnUnsetEffortObservesTheNewModel(t *testing.T) {
+	t.Parallel()
+
+	a, sink, recordPath := startMockHandshake(t, map[string]string{agent.OptionIDModel: "opus[1m]"}, autoEffortModelDefaultsEnv)
+	requireUnsetEffortObserved(t, a, "medium")
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "sonnet"})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, "sonnet", result.SurfacedOptions[agent.OptionIDModel])
+	requireUnsetEffortObserved(t, a, "low")
+	assert.NotContains(t, result.Settlements, agent.OptionIDEffort)
+	sent := readRecordedFlagSettings(t, recordPath)
+	require.Len(t, sent, 1)
+	assert.Equal(t, "sonnet", sent[0]["model"])
+	assert.NotContains(t, sent[0], "effortLevel", "an effort that nobody chose states no level")
+	assert.NotContains(t, sent[0], "ultracode")
+	assertNoEffortPersisted(t, sink.Refreshes())
+}
+
+// TestUpdateSettings_ChoosingTheObservedLevelPinsIt: a level that someone chooses
+// is a choice even when the CLI already runs it, so the request pins it, and the
+// level becomes the current value that the Worker stores.
+func TestUpdateSettings_ChoosingTheObservedLevelPinsIt(t *testing.T) {
+	t.Parallel()
+
+	a, sink, recordPath := startMockHandshake(t, map[string]string{agent.OptionIDModel: "opus[1m]"}, autoEffortSettingsEnv, autoEffortModelDefaultsEnv)
+	requireUnsetEffortObserved(t, a, agent.EffortXHigh)
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortXHigh})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortXHigh, confirmedEffort(t, result))
+	requireChosenEffortReported(t, a, agent.EffortXHigh)
+	assert.Equal(t, []map[string]any{{"effortLevel": agent.EffortXHigh}}, readRecordedFlagSettings(t, recordPath))
+	refreshes := sink.Refreshes()
+	assert.Equal(t, agent.EffortXHigh, refreshes[len(refreshes)-1][agent.OptionIDEffort], "the choice is stored")
+}
+
+// claudeD1TestModels is the model list of the mock CLI in the D1 tests: Opus offers
+// every level, Sonnet offers no level above high, and Haiku offers no effort.
+const claudeD1TestModels = `GO_HELPER_MODELS=[` +
+	`{"value":"opus[1m]","displayName":"Opus","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},` +
+	`{"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","medium","high"]},` +
+	`{"value":"haiku","displayName":"Haiku","supportsEffort":false}]`
+
+// TestUpdateSettings_ModelSwitchDropsAChoiceThatTheNewModelLacks covers D1: the
+// Worker clears a chosen effort that the new model does not offer, so the switch
+// arrives with no effort. The choice ends, LeapMux states no level of its own, and
+// the level that the CLI then runs is the observed value. The readback used to make
+// that level the choice again, and the Worker stored it.
+func TestUpdateSettings_ModelSwitchDropsAChoiceThatTheNewModelLacks(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		chosen string
+		model  string
+		// effortFlags are the effort keys of the switch. Only the Ultracode
+		// boolean, which LeapMux set, is taken back.
+		effortFlags map[string]any
+		// observed is the level that the CLI runs after the switch, or "" for a
+		// model with no effort group.
+		observed string
+	}{
+		{name: "a level", chosen: "max", model: "sonnet", effortFlags: map[string]any{}, observed: agent.EffortHigh},
+		{
+			name: "ultracode", chosen: EffortUltracode, model: "sonnet",
+			effortFlags: map[string]any{"effortLevel": agent.EffortHigh, "ultracode": false},
+			observed:    agent.EffortHigh,
+		},
+		{name: "auto", chosen: agent.EffortAuto, model: "haiku", effortFlags: map[string]any{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			a, sink, recordPath := startMockHandshake(t, map[string]string{agent.OptionIDModel: "opus[1m]"}, claudeD1TestModels, autoEffortModelDefaultsEnv)
+			require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: tc.chosen}).AppliedLive)
+			requireChosenEffortReported(t, a, tc.chosen)
+			choiceFlags := len(readRecordedFlagSettings(t, recordPath))
+
+			result := a.UpdateSettings(map[string]string{agent.OptionIDModel: tc.model})
+
+			require.True(t, result.AppliedLive)
+			sent := readRecordedFlagSettings(t, recordPath)
+			require.Len(t, sent, choiceFlags+1)
+			switchFlags := map[string]any{}
+			for _, key := range []string{"effortLevel", "ultracode"} {
+				if value, ok := sent[choiceFlags][key]; ok {
+					switchFlags[key] = value
+				}
+			}
+			assert.Equal(t, tc.effortFlags, switchFlags)
+			if tc.observed != "" {
+				requireUnsetEffortObserved(t, a, tc.observed)
+			}
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			assert.NotContains(t, result.Settlements, agent.OptionIDEffort)
+			refreshes := sink.Refreshes()
+			assertNoEffortPersisted(t, refreshes[len(refreshes)-1:])
+		})
+	}
+}
+
+// TestUpdateSettings_AnUnsetEffortNeverReportsAuto: after D1 ends a chosen Auto,
+// the CLI still runs its automatic effort. A later switch back to a model with an
+// effort reports the level that the automatic effort runs as the observed value,
+// never Auto, because nobody chose Auto any more.
+func TestUpdateSettings_AnUnsetEffortNeverReportsAuto(t *testing.T) {
+	t.Parallel()
+
+	a, sink, _ := startMockHandshake(t, map[string]string{agent.OptionIDModel: "opus[1m]"}, claudeD1TestModels, autoEffortSettingsEnv, autoEffortModelDefaultsEnv)
+	require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto}).AppliedLive)
+	require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDModel: "haiku"}).AppliedLive)
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "opus[1m]"})
+
+	require.True(t, result.AppliedLive)
+	requireUnsetEffortObserved(t, a, "medium")
+	refreshes := sink.Refreshes()
+	assertNoEffortPersisted(t, refreshes[len(refreshes)-1:])
+}
+
+// TestRunStartupHandshake_StoredAutoSelectsTheBuiltInAutomaticEffort is the
+// regression guard for a relaunch with Auto stored. A launch without --effort runs
+// the effortLevel of the settings files, so the handshake selects the automatic
+// effort, and the readback keeps Auto instead of storing the settings level.
+func TestRunStartupHandshake_StoredAutoSelectsTheBuiltInAutomaticEffort(t *testing.T) {
+	t.Parallel()
+
+	a, sink, sent := startAutoEffortTestAgent(t, map[string]string{agent.OptionIDModel: "opus[1m]", agent.OptionIDEffort: agent.EffortAuto})
+
+	assert.Equal(t, agent.EffortAuto, a.chosenEffort)
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort, "the stored effort stays Auto")
+	assert.Equal(t, agent.EffortAuto, confirmedEffort(t, a.SettingsSnapshot()))
+	requireChosenEffortReported(t, a, agent.EffortAuto)
+	assert.Equal(t, "medium", sessionEffort(t, a), "the session runs the default of its model, not the settings level")
+	require.Len(t, sent, 1)
+	assert.Equal(t, map[string]any{"effortLevel": nil, "ultracode": false}, sent[0])
+}
+
+// TestRunStartupHandshake_RefusedAutoReportsTheRunningLevel: when the CLI refuses
+// the automatic effort at startup, the session keeps the settings level, and the
+// readback states that level rather than Auto.
+func TestRunStartupHandshake_RefusedAutoReportsTheRunningLevel(t *testing.T) {
+	t.Parallel()
+
+	a, sink, _ := startAutoEffortTestAgent(t, map[string]string{agent.OptionIDModel: "opus[1m]", agent.OptionIDEffort: agent.EffortAuto},
+		"GO_HELPER_ERROR_APPLY_FLAG_SETTINGS=1")
+
+	assert.Equal(t, agent.EffortXHigh, a.chosenEffort)
+	assert.Equal(t, agent.EffortXHigh, sink.LastSettingsRefresh().Effort)
+	assert.Equal(t, agent.EffortXHigh, sessionEffort(t, a))
 }
 
 // TestUpdateSettings_AutoNoOpWhenAlreadyAuto verifies that a redundant
@@ -935,11 +1336,11 @@ func TestUpdateSettings_AutoNoOpWhenAlreadyAuto(t *testing.T) {
 	a := newTestAgentWithControlProtocol(t)
 	defer stopTestAgent(a)
 
-	a.effort = "auto"
+	a.chosenEffort = "auto"
 
 	result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: "auto"})
 	assert.True(t, result.AppliedLive, "a no-op \"auto\"→\"auto\" should not request a restart")
-	assert.Equal(t, "auto", a.effort)
+	assert.Equal(t, "auto", a.chosenEffort)
 }
 
 func TestUpdateSettings_OutputStyleChange(t *testing.T) {
@@ -952,7 +1353,7 @@ func TestUpdateSettings_OutputStyleChange(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionOutputStyle:    "Explanatory",
 	})
 	assert.True(t, result.AppliedLive, "should return true for output style change")
@@ -969,7 +1370,7 @@ func TestUpdateSettings_FastModeOn(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionFastMode:       "on",
 	})
 	assert.True(t, result.AppliedLive)
@@ -984,7 +1385,7 @@ func TestUpdateSettings_AlwaysThinkingOff(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionAlwaysThinking: "off",
 	})
 	assert.True(t, result.AppliedLive)
@@ -1001,7 +1402,7 @@ func TestUpdateSettings_FastModeOff(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionFastMode:       "off",
 	})
 	assert.True(t, result.AppliedLive)
@@ -1018,7 +1419,7 @@ func TestUpdateSettings_AlwaysThinkingOn(t *testing.T) {
 
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  a.model,
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 		OptionAlwaysThinking: AlwaysThinkingOn,
 	})
 	assert.True(t, result.AppliedLive)
@@ -1243,7 +1644,7 @@ func TestUpdateSettings_ApplyFlagSettingsFails(t *testing.T) {
 	originalModel := a.model
 	result := a.UpdateSettings(map[string]string{
 		agent.OptionIDModel:  "sonnet",
-		agent.OptionIDEffort: a.effort,
+		agent.OptionIDEffort: a.chosenEffort,
 	})
 	assert.False(t, result.AppliedLive, "should return false when apply_flag_settings fails")
 	assert.Equal(t, originalModel, a.model, "model should not change on failure")
@@ -1266,7 +1667,7 @@ func TestUpdateSettings_MultipleChanges(t *testing.T) {
 	})
 	assert.True(t, result.AppliedLive, "should return true for multiple changes")
 	assert.Equal(t, "sonnet", a.model)
-	assert.Equal(t, "low", a.effort)
+	assert.Equal(t, "low", a.chosenEffort)
 	assert.Equal(t, "Learning", a.outputStyle)
 	assert.Equal(t, "on", a.fastMode)
 }
@@ -1434,6 +1835,39 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 	// returns to the default that alwaysThinkingEnabled selects, and an absent
 	// field keeps the current value.
 	sessionThinking := "adaptive"
+	// builtInAutoEffort models the CLI's own automatic effort. An apply_flag_settings
+	// that carries effortLevel:null selects it, and one that carries a level leaves it.
+	// See the get_settings case for the effort that each state reports.
+	builtInAutoEffort := false
+	// The launch arguments, which a fake CLI forwards after "--" (see
+	// agenttest.FakeCLI.ForwardArgs), start the session as the CLI's own flags do:
+	// --model selects the model, and --effort pins a level as an apply_flag_settings
+	// effortLevel does.
+	if separator := slices.Index(os.Args, "--"); separator >= 0 {
+		launchArgs := os.Args[separator+1:]
+		for i := 0; i+1 < len(launchArgs); i++ {
+			switch launchArgs[i] {
+			case "--model":
+				state["model"] = launchArgs[i+1]
+			case "--effort":
+				state["effortLevel"] = launchArgs[i+1]
+			}
+		}
+	}
+	// modelLevels holds the effort levels of each model that GO_HELPER_MODELS lists
+	// with effort support. The CLI runs a level that the model lacks as high (verified
+	// against the 2.1.170 binary, see reconcileStartupFlags).
+	modelLevels := map[string][]string{}
+	if models := os.Getenv("GO_HELPER_MODELS"); models != "" {
+		var listed []claudeCodeModelInfo
+		if err := json.Unmarshal([]byte(models), &listed); err == nil {
+			for _, model := range listed {
+				if model.SupportsEffort {
+					modelLevels[model.Value] = model.SupportedEffortLevels
+				}
+			}
+		}
+	}
 	recordThinking := func() {
 		recordPath := os.Getenv("GO_HELPER_RECORD_THINKING")
 		if recordPath == "" {
@@ -1527,6 +1961,9 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 					_ = f.Close()
 				}
 			}
+			if level, ok := msg.Request.Settings["effortLevel"]; ok {
+				builtInAutoEffort = level == nil
+			}
 			for k, v := range msg.Request.Settings {
 				if v == nil {
 					delete(state, k)
@@ -1596,14 +2033,22 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			if v, ok := state["model"].(string); ok {
 				model = v
 			}
-			// A session that holds no pinned effortLevel reports the default effort of
-			// its CURRENT model, so the reported value moves with a model switch.
-			// GO_HELPER_MODEL_DEFAULT_EFFORT lists the `model=effort` defaults. A
-			// pinned effortLevel (an apply_flag_settings key) wins over the default.
-			// Verified against Claude Code 2.1.289 with an isolated-HOME probe: an
-			// unpinned Opus session at xhigh reports Sonnet's own default after
-			// apply_flag_settings {model:"sonnet"}, and xhigh after
-			// {model:"sonnet", effortLevel:"xhigh"}.
+			// The reported effort depends on how the session holds it:
+			//   - A pinned effortLevel (an apply_flag_settings key) wins.
+			//   - The built-in automatic effort reports the default effort of the
+			//     CURRENT model and ignores the settings files.
+			//   - Otherwise the session takes the effortLevel of the settings files
+			//     (GO_HELPER_SETTINGS_EFFORT), or the default effort of its current
+			//     model when no file sets one.
+			// GO_HELPER_MODEL_DEFAULT_EFFORT lists the `model=effort` defaults, so the
+			// reported value of an unpinned session moves with a model switch. Verified
+			// against Claude Code 2.1.289 with an isolated-HOME probe: an unpinned Opus
+			// session at xhigh reports Sonnet's own default after apply_flag_settings
+			// {model:"sonnet"}, and xhigh after {model:"sonnet", effortLevel:"xhigh"}.
+			// Verified against Claude Code 2.1.334 with a user settings.json that sets
+			// effortLevel:"xhigh": a launch without --effort reports xhigh, and
+			// apply_flag_settings {effortLevel:null} then reports the model's default
+			// (medium), also after a model switch.
 			effort := "high"
 			for _, pair := range strings.Split(os.Getenv("GO_HELPER_MODEL_DEFAULT_EFFORT"), ",") {
 				if name, level, ok := strings.Cut(pair, "="); ok && name == model {
@@ -1612,15 +2057,26 @@ func TestHelperProcessWithControlProtocol(t *testing.T) {
 			}
 			if v, ok := state["effortLevel"].(string); ok {
 				effort = v
+			} else if level := os.Getenv("GO_HELPER_SETTINGS_EFFORT"); level != "" && !builtInAutoEffort {
+				effort = level
+			}
+			if levels, listed := modelLevels[model]; listed && !slices.Contains(levels, effort) {
+				effort = agent.EffortHigh
 			}
 
+			applied := map[string]interface{}{
+				"model":  model,
+				"effort": effort,
+			}
+			// The CLI reports the ultracode boolean beside the level that it layers
+			// on (see effortFromApplied).
+			if ultracode, ok := state["ultracode"].(bool); ok {
+				applied["ultracode"] = ultracode
+			}
 			responseBody = map[string]interface{}{
 				"effective": effective,
-				"applied": map[string]interface{}{
-					"model":  model,
-					"effort": effort,
-				},
-				"sources": []interface{}{},
+				"applied":   applied,
+				"sources":   []interface{}{},
 			}
 		default:
 			responseBody = map[string]interface{}{}
@@ -1676,7 +2132,7 @@ func newTestAgentWithControlProtocolEnv(t *testing.T, extraEnv ...string) *Agent
 		},
 		agenttest.Nop())
 	require.NoError(t, err)
-	a.effort = "high"
+	a.chosenEffort = "high"
 	a.outputStyle = "default"
 	a.availableOutputStyles = []string{"default", "Explanatory", "Learning"}
 	a.fastMode = FastModeOff

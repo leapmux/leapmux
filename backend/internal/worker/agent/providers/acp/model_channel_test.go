@@ -845,7 +845,7 @@ func TestApplyOptionGroupsLocked_CompletePayloadDropsAbsentOption(t *testing.T) 
 	valueChanged, listChanged := base.applyOptionGroupsLocked([]ConfigOption{
 		{ID: ConfigOptionIDModel, CurrentValue: "m2", Options: []ConfigOptionValue{{Value: "m2"}}},
 	})
-	extras := base.options.mergeOptionValues(nil)
+	extras := base.options.mergeOptionValues(nil, effortAxis{})
 	base.Mu.Unlock()
 
 	assert.True(t, valueChanged, "dropping the surfaced option is a value change")
@@ -892,22 +892,22 @@ func TestMergeExtras_DeletesDroppedOption(t *testing.T) {
 	base.Mu.Lock()
 	defer base.Mu.Unlock()
 
-	// Seed two options.
+	// Seed two options. Neither is an effort axis, whose value persists only while someone chose it.
 	base.applyOptionGroupsLocked([]ConfigOption{
-		{ID: "effort", CurrentValue: "high", Options: []ConfigOptionValue{{Value: "low"}, {Value: "high"}}},
+		{ID: "approval", CurrentValue: "ask", Options: []ConfigOptionValue{{Value: "ask"}, {Value: "auto"}}},
 		{ID: "allow_all", CurrentValue: "on", Options: []ConfigOptionValue{{Value: "on"}, {Value: "off"}}},
 	})
 	require.Equal(t, "on", base.options.values["allow_all"])
 
-	// A later full payload reports only effort -- allow_all is dropped.
+	// A later full payload reports only approval -- allow_all is dropped.
 	base.applyOptionGroupsLocked([]ConfigOption{
-		{ID: "effort", CurrentValue: "low", Options: []ConfigOptionValue{{Value: "low"}, {Value: "high"}}},
+		{ID: "approval", CurrentValue: "auto", Options: []ConfigOptionValue{{Value: "ask"}, {Value: "auto"}}},
 	})
 	_, stillLive := base.options.values["allow_all"]
 	assert.False(t, stillLive, "the dropped option is gone from the live values")
 
-	extras := base.options.mergeOptionValues(nil)
-	assert.Equal(t, "low", extras["effort"], "the surviving option carries its new value")
+	extras := base.options.mergeOptionValues(nil, effortAxis{})
+	assert.Equal(t, "auto", extras["approval"], "the surviving option carries its new value")
 	dropped, present := extras["allow_all"]
 	assert.True(t, present, "the dropped option is present in the refresh extras...")
 	assert.Equal(t, "", dropped, "...as an explicit empty value so the refresh merge deletes it")
@@ -931,7 +931,7 @@ func TestMergeExtras_AdvertisedButNeverValuedNotDeleted(t *testing.T) {
 	})
 	known := base.options.known.has("reasoning")
 	surfaced := base.options.surfaced.has("reasoning")
-	extras := base.options.mergeOptionValues(map[string]string{agent.OptionIDPrimaryAgent: "build"})
+	extras := base.options.mergeOptionValues(map[string]string{agent.OptionIDPrimaryAgent: "build"}, effortAxis{})
 	base.Mu.Unlock()
 
 	assert.True(t, known, "the advertised id is known, so a persisted preference stays re-pushable")
@@ -1144,17 +1144,17 @@ func TestMergeExtras(t *testing.T) {
 
 	t.Run("nil when empty", func(t *testing.T) {
 		var b Base
-		assert.Nil(t, b.options.mergeOptionValues(nil))
+		assert.Nil(t, b.options.mergeOptionValues(nil, effortAxis{}))
 	})
 	t.Run("overlays options onto a nil base", func(t *testing.T) {
 		var b Base
 		b.options.values = map[string]string{"thoughtLevel": "high"}
-		assert.Equal(t, optionmap.Map{"thoughtLevel": "high"}, b.options.mergeOptionValues(nil))
+		assert.Equal(t, optionmap.Map{"thoughtLevel": "high"}, b.options.mergeOptionValues(nil, effortAxis{}))
 	})
 	t.Run("base wins over a clashing option key", func(t *testing.T) {
 		var b Base
 		b.options.values = map[string]string{agent.OptionIDPrimaryAgent: "EVIL", "thoughtLevel": "high"}
-		got := b.options.mergeOptionValues(map[string]string{agent.OptionIDPrimaryAgent: "build"})
+		got := b.options.mergeOptionValues(map[string]string{agent.OptionIDPrimaryAgent: "build"}, effortAxis{})
 		assert.Equal(t, optionmap.Map{agent.OptionIDPrimaryAgent: "build", "thoughtLevel": "high"}, got,
 			"the base map owns primaryAgent; a clashing option value cannot clobber it")
 	})
@@ -1165,13 +1165,13 @@ func TestMergeExtras(t *testing.T) {
 		// refresh merge (present-empty = delete) drops the key; omitting it would
 		// instead preserve the stale stored value.
 		b.options.values = map[string]string{"thoughtLevel": ""}
-		got := b.options.mergeOptionValues(nil)
+		got := b.options.mergeOptionValues(nil, effortAxis{})
 		assert.Equal(t, optionmap.Map{"thoughtLevel": ""}, got)
 	})
 	t.Run("a cleared option does not wipe the base key", func(t *testing.T) {
 		var b Base
 		b.options.values = map[string]string{"thoughtLevel": ""}
-		got := b.options.mergeOptionValues(map[string]string{agent.OptionIDPrimaryAgent: "build"})
+		got := b.options.mergeOptionValues(map[string]string{agent.OptionIDPrimaryAgent: "build"}, effortAxis{})
 		assert.Equal(t, optionmap.Map{agent.OptionIDPrimaryAgent: "build", "thoughtLevel": ""}, got,
 			"the base primary agent survives; the cleared option rides along as \"\" to be deleted downstream")
 	})

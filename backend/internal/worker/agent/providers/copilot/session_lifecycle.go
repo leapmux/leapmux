@@ -93,7 +93,7 @@ func (a *Agent) restoreNativeSettings(opts agent.Options) error {
 		if value == "" || applied.Settlements[key].State == agent.OptionSettlementConfirmed {
 			continue
 		}
-		if !copilotRestoreIsFatal(key) {
+		if !copilotOpeningRefusalIsFatal(key) {
 			slog.Warn("The Copilot runtime did not restore a setting",
 				"option", key, "requested", value, "surfaced", applied.SurfacedOptions[key])
 			continue
@@ -103,8 +103,8 @@ func (a *Agent) restoreNativeSettings(opts agent.Options) error {
 	return nil
 }
 
-// copilotRestoreIsFatal reports whether an axis the runtime refused must fail the
-// whole restore.
+// copilotOpeningRefusalIsFatal reports whether an axis the runtime refused must fail the
+// operation that opens a session: the startup, or a restore on a replacement session.
 //
 // Every axis is fatal EXCEPT effort. Model and permission mode change what the
 // session does -- one picks the engine, the other decides what runs without
@@ -112,8 +112,9 @@ func (a *Agent) restoreNativeSettings(opts agent.Options) error {
 // session's answer. Effort is a quality dial with no such consequence, and the
 // runtime surfaces it only through `model.getCurrent`, where an empty
 // `reasoningEffort` deletes the option outright. Treating that as fatal aborted
-// a goal clear the user had asked for.
-func copilotRestoreIsFatal(option string) bool {
+// a goal clear the user had asked for. A refused Auto at startup leaves the session
+// on what it runs, and the readback observes that, never Auto.
+func copilotOpeningRefusalIsFatal(option string) bool {
 	return option != agent.OptionIDEffort
 }
 
@@ -155,11 +156,17 @@ func (a *Agent) forgetNativeSessionState(nextSessionID string) {
 	// turn of the replacement starts from zero.
 	a.turnToolUses = 0
 	a.sqlTodos = nil
+	// The chosen effort belongs to the outgoing session too. The session that opens next
+	// holds no override until the restore states the choice on it again
+	// (restoreNativeSettings), so a restore that fails reports what that session runs as
+	// observed, never a choice.
+	a.stateMu.Lock()
+	delete(a.options, agent.OptionIDEffort)
+	a.observedEffort = ""
 	if nextSessionID != "" {
-		a.stateMu.Lock()
 		a.sessionID = nextSessionID
-		a.stateMu.Unlock()
 	}
+	a.stateMu.Unlock()
 	a.outputMu.Unlock()
 	a.forgetNativeControlEvents()
 }

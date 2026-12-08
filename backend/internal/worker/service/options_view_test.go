@@ -85,6 +85,25 @@ func TestOptionGroupsViewUsesTheNativeChildCatalogAndExplicitOverrides(t *testin
 // forces a persisted current that isn't one of the group's options (which would
 // render an invalid selection when a stale catalog built for another model is
 // served); the catalog's own current is kept instead.
+// A stored choice replaces the level that ran while nobody chose one, so the view never
+// shows an observed value beside a current value. A group whose stored value is absent
+// keeps its observed value.
+func TestOverlayOptionGroupCurrents_ClearsTheObservedValueOfAChoice(t *testing.T) {
+	t.Parallel()
+
+	effort := &leapmuxv1.AvailableOptionGroup{
+		Id: agent.OptionIDEffort, ObservedValue: "low",
+		Options: []*leapmuxv1.AvailableOption{{Id: "low"}, {Id: "high"}},
+	}
+	chosen := overlayOptionGroupCurrents([]*leapmuxv1.AvailableOptionGroup{effort}, map[string]string{agent.OptionIDEffort: "high"})
+	assert.Equal(t, "high", chosen[0].GetCurrentValue())
+	assert.Empty(t, chosen[0].GetObservedValue(), "a choice carries no observed value")
+	assert.Equal(t, "low", effort.GetObservedValue(), "the input group is not changed")
+
+	unset := overlayOptionGroupCurrents([]*leapmuxv1.AvailableOptionGroup{effort}, map[string]string{})
+	assert.Same(t, effort, unset[0], "an absent stored value keeps the group as it is")
+}
+
 func TestOverlayOptionGroupCurrents_SkipsOutOfListValue(t *testing.T) {
 	groups := []*leapmuxv1.AvailableOptionGroup{{
 		Id:           agent.OptionIDEffort,
@@ -111,44 +130,63 @@ func TestOverlayOptionGroupCurrents_SkipsOutOfListValue(t *testing.T) {
 // filling defaults must not mutate the caller's map (which may alias launch / DB
 // options still in use elsewhere).
 func TestResolveProviderDefaults_DoesNotMutateInput(t *testing.T) {
+	t.Parallel()
 	input := map[string]string{}
-	out := resolveProviderDefaults(testRegistry, input, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	out := resolveProviderDefaults(testRegistry, input, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
 
 	assert.Empty(t, input, "the input map must not be mutated")
 	assert.NotEmpty(t, out[agent.OptionIDModel], "the returned copy carries the model default")
-	assert.NotEmpty(t, out[agent.OptionIDEffort], "the returned copy carries the effort default")
 }
 
-// TestResolveProviderDefaults_StampsEffortOnlyForNativeEffortProviders verifies the
-// effort default is stamped only for providers that own a model-dependent effort
-// catalog; an ACP provider (whose effort is a server-driven config option) gets the
-// model default but no inert effort key.
-func TestResolveProviderDefaults_StampsEffortOnlyForNativeEffortProviders(t *testing.T) {
-	claude := resolveProviderDefaults(testRegistry, map[string]string{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
-	assert.NotEmpty(t, claude[agent.OptionIDEffort], "Claude owns an effort catalog -> default stamped")
+// TestResolveProviderDefaults_StampsNoEffort verifies that no provider gets an effort
+// that nobody chose: neither one that manages a model-dependent effort catalog (Codex,
+// Claude Code), nor an ACP provider whose server owns its effort (Cursor). The agent's
+// CLI then runs the level of its own configuration. The operator's default effort does
+// not apply here either, because it belongs to a new agent only (resolveLaunchOptions).
+// An explicit Auto stays, because it is a choice.
+func TestResolveProviderDefaults_StampsNoEffort(t *testing.T) {
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "high")
+	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "high")
+	for _, provider := range []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR,
+	} {
+		out := resolveProviderDefaults(testRegistry, map[string]string{}, provider)
+		assert.Emptyf(t, out[agent.OptionIDEffort], "%v gets no effort that nobody chose", provider)
+		assert.NotEmptyf(t, out[agent.OptionIDModel], "%v still gets the model default", provider)
+	}
 
-	// Cursor is an ACP provider WITH a static model catalog but no effort tiers: the
-	// model default is still stamped, the effort default is not.
-	cursor := resolveProviderDefaults(testRegistry, map[string]string{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR)
-	assert.Empty(t, cursor[agent.OptionIDEffort], "an ACP provider gets no stamped effort default")
-	assert.NotEmpty(t, cursor[agent.OptionIDModel], "but the model default is still stamped")
+	explicit := resolveProviderDefaults(testRegistry, map[string]string{agent.OptionIDEffort: agent.EffortAuto}, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
+	assert.Equal(t, agent.EffortAuto, explicit[agent.OptionIDEffort], "an explicit Auto stays")
 }
 
-// TestResolveProviderDefaults_HonorsEffortEnvOverrideForACPProvider verifies an
-// explicit operator effort override (LEAPMUX_*_DEFAULT_EFFORT) IS stamped for an ACP
-// provider that registers one (Kilo), so applyStartupOptions can re-push it to
-// the server's "effort" config option. Only the blanket EffortAuto fallback is gated to
-// catalog-effort providers -- so without the env var, Kilo gets no inert effort key.
-func TestResolveProviderDefaults_HonorsEffortEnvOverrideForACPProvider(t *testing.T) {
-	// Without the override, an ACP provider gets no effort key at all.
-	kilo := resolveProviderDefaults(testRegistry, map[string]string{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO)
-	assert.Empty(t, kilo[agent.OptionIDEffort], "no override -> no stamped effort (server picks its own)")
+// TestResolveLaunchOptions_FillsTheOperatorEffortDefault verifies that a new agent takes the
+// operator's default effort (LEAPMUX_*_DEFAULT_EFFORT) for any provider that registers one:
+// one that manages its effort (Codex), and an ACP provider (Kilo), for which
+// applyStartupOptions writes it to the server's "effort" config option. A resumed session
+// takes it too, and an explicit effort, Auto included, wins over it. Without the variable, a
+// new agent gets no effort.
+func TestResolveLaunchOptions_FillsTheOperatorEffortDefault(t *testing.T) {
+	kilo := leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO
+	codex := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	t.Setenv("LEAPMUX_KILO_DEFAULT_EFFORT", "")
+	assert.Empty(t, resolveLaunchOptions(testRegistry, OptionMap{}, kilo, false).Options[agent.OptionIDEffort],
+		"no override -> no effort (the server picks its own)")
 
-	// With an explicit override, the chosen effort is stamped so it can be re-applied.
 	t.Setenv("LEAPMUX_KILO_DEFAULT_EFFORT", "high")
-	kiloOverride := resolveProviderDefaults(testRegistry, map[string]string{}, leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO)
-	assert.Equal(t, "high", kiloOverride[agent.OptionIDEffort],
-		"an explicit operator override is honored even for an ACP provider")
+	t.Setenv("LEAPMUX_CODEX_DEFAULT_EFFORT", "low")
+	for _, test := range []struct {
+		provider leapmuxv1.AgentProvider
+		want     string
+	}{{kilo, "high"}, {codex, "low"}} {
+		for _, resumed := range []bool{false, true} {
+			got := resolveLaunchOptions(testRegistry, OptionMap{}, test.provider, resumed).Options
+			assert.Equalf(t, test.want, got[agent.OptionIDEffort], "%v (resumed=%v) takes the operator default", test.provider, resumed)
+		}
+		explicit := resolveLaunchOptions(testRegistry, OptionMap{agent.OptionIDEffort: agent.EffortAuto}, test.provider, false).Options
+		assert.Equalf(t, agent.EffortAuto, explicit[agent.OptionIDEffort], "%v keeps an explicit Auto", test.provider)
+	}
 }
 
 // TestOptionGroupsView_ServesPersistedCatalogWhileNotRunning verifies that, for an

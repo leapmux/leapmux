@@ -67,10 +67,11 @@ func newCopilotSessionConfig(opts agent.Options, sessionID string, resume bool) 
 	if agent.UsesAccountDefaultModel(config.Model) {
 		config.Model = ""
 	}
-	// EffortAuto is the effort-side counterpart of the account-default model above: it
-	// means "send no effort at all", and the runtime then keeps the tier its own model
-	// offers. The runtime accepts the tiers of its catalogue alone, so the sentinel
-	// itself must never reach the wire.
+	// EffortAuto runs the model's own default effort. The runtime has no word for it, and
+	// the open cannot carry the null reasoningEffort that clears an override, so the open
+	// states no effort and the opening path selects Auto after it (switchNativeModel). The
+	// runtime accepts the tiers of its catalogue alone, so the sentinel itself must never
+	// reach the wire.
 	if config.ReasoningEffort == agent.EffortAuto {
 		config.ReasoningEffort = ""
 	}
