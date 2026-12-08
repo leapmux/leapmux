@@ -104,18 +104,20 @@ func modelThenEffort(modelGroup, effortGroup *leapmuxv1.AvailableOptionGroup) []
 }
 
 // ReadOnlyModelAndEffortGroups builds the read-only model group, with a display name for a
-// human reader. When effort is a concrete value other than auto, it also builds the
-// read-only effort group. A session that hides its model and effort controls uses it: a
-// third-party Claude session, or a session with can_change_model_and_effort=false. It is the
-// read-only sibling of ModelAndEffortGroups, so the rule that drops EffortAuto lives here
-// beside that sibling and not at the call site. modelName is the display label of the model.
+// human reader. When effort is set, Auto included, it also builds the read-only effort group,
+// labeled as the effort menu labels it. A session that hides its model and effort controls
+// uses it: a third-party Claude session, a session with can_change_model_and_effort=false, or
+// an Oh My Pi session before its model catalog arrives. It is the read-only sibling of
+// ModelAndEffortGroups. A chosen Auto must stay in the group: the Worker drops each axis that
+// a settings snapshot does not surface (reconcileOrphanedOptions), so a snapshot without it
+// would delete the stored Auto. modelName is the display label of the model.
 func ReadOnlyModelAndEffortGroups(model, modelName, effort string) []*leapmuxv1.AvailableOptionGroup {
 	var modelGroup, effortGroup *leapmuxv1.AvailableOptionGroup
 	if model != "" {
 		modelGroup = agent.ReadOnlyValueGroup(agent.OptionIDModel, agent.ModelGroupLabel, agent.OptionOrderModel, model, modelName)
 	}
-	if effort != "" && effort != agent.EffortAuto {
-		effortGroup = agent.ReadOnlyValueGroup(agent.OptionIDEffort, agent.EffortGroupLabel, agent.OptionOrderEffort, effort, "")
+	if effort != "" {
+		effortGroup = agent.ReadOnlyValueGroup(agent.OptionIDEffort, agent.EffortGroupLabel, agent.OptionOrderEffort, effort, EffortLabel(effort))
 	}
 	return modelThenEffort(modelGroup, effortGroup)
 }

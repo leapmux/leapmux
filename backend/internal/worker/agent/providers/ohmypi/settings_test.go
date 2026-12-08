@@ -239,6 +239,20 @@ func TestOptionGroupsWithoutACatalogReadBack(t *testing.T) {
 	assert.NotNil(t, groupByID(groups, agent.OptionIDPermissionMode), "the approval mode is static")
 }
 
+// A held Auto stays in the snapshot while no catalog has arrived. The Worker drops each axis
+// that a snapshot does not surface, so a snapshot without it would delete the stored Auto.
+func TestSettingsSnapshotWithoutACatalogKeepsAHeldAuto(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.Mu.Lock()
+	r.agent.thinkingLevel = agent.EffortAuto
+	r.agent.Mu.Unlock()
+	effort := groupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, effort, "the held Auto is surfaced read-only")
+	assert.False(t, effort.GetMutable())
+	assert.Equal(t, agent.EffortAuto, r.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+}
+
 func TestSettingsSnapshotConfirmsTheRunningValues(t *testing.T) {
 	t.Parallel()
 	r := withCatalog(newRig(t))

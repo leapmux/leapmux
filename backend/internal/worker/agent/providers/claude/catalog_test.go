@@ -1194,8 +1194,8 @@ func TestUpdateSettings_SwitchToDefaultRestarts(t *testing.T) {
 }
 
 // TestClaudeOptionGroups_HiddenModelEffortUISurfacesReadOnly verifies a third-party
-// (hidden model/effort UI) session still surfaces its concrete model -- and a concrete
-// effort -- as READ-ONLY groups, so `remote agent get`/list and the UI show what's
+// (hidden model/effort UI) session still surfaces its concrete model -- and its effort --
+// as READ-ONLY groups, so `remote agent get`/list and the UI show what's
 // running instead of a blank.
 func TestClaudeOptionGroups_HiddenModelEffortUISurfacesReadOnly(t *testing.T) {
 	a := &Agent{
@@ -1217,14 +1217,19 @@ func TestClaudeOptionGroups_HiddenModelEffortUISurfacesReadOnly(t *testing.T) {
 	assert.Equal(t, agent.EffortHigh, eg.GetCurrentValue())
 }
 
-// An auto/empty effort is not surfaced for a hidden-UI session (nothing meaningful to show).
-func TestClaudeOptionGroups_HiddenUIAutoEffortOmitsEffortGroup(t *testing.T) {
-	a := &Agent{thirdPartyFromSettings: true, model: "tp", effort: agent.EffortAuto}
+// A hidden-UI session surfaces a chosen Auto read-only, so a settings snapshot keeps it and the
+// Worker does not drop the stored Auto. An empty effort, which nobody chose, is not surfaced.
+func TestClaudeOptionGroups_HiddenUISurfacesAChosenAutoAndNoEmptyEffort(t *testing.T) {
+	auto := (&Agent{thirdPartyFromSettings: true, model: "tp", effort: agent.EffortAuto}).OptionGroups()
+	assert.NotNil(t, optionids.GroupByID(auto, agent.OptionIDModel))
+	eg := optionids.GroupByID(auto, agent.OptionIDEffort)
+	require.NotNil(t, eg, "a chosen Auto is surfaced")
+	assert.False(t, eg.GetMutable())
+	assert.Equal(t, agent.EffortAuto, eg.GetCurrentValue())
 
-	groups := a.OptionGroups()
-
-	assert.NotNil(t, optionids.GroupByID(groups, agent.OptionIDModel))
-	assert.Nil(t, optionids.GroupByID(groups, agent.OptionIDEffort), "auto effort is not surfaced")
+	unset := (&Agent{thirdPartyFromSettings: true, model: "tp"}).OptionGroups()
+	assert.NotNil(t, optionids.GroupByID(unset, agent.OptionIDModel))
+	assert.Nil(t, optionids.GroupByID(unset, agent.OptionIDEffort), "an empty effort is not surfaced")
 }
 
 // Each provider that carries the sentinel builds its row through

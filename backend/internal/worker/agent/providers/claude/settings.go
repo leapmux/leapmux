@@ -62,7 +62,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	} else if model != "" {
 		// Hidden model/effort UI (a third-party session, or can_change_model_and_effort
 		// =false): there is no selectable catalog, but the session is running a concrete
-		// model. Surface it (and a concrete effort, when set) as READ-ONLY groups so
+		// model. Surface it (and its effort, Auto included, when set) as READ-ONLY groups so
 		// `remote agent get`/list and the UI show what's running instead of a blank --
 		// the model isn't user-changeable here, so the groups are non-mutable. The model
 		// name is humanized (claudeFallbackDisplayName) so the readout shows the
