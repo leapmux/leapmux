@@ -5,18 +5,21 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -863,9 +866,7 @@ func TestCloseTab_ClearsTheTabStatus(t *testing.T) {
 			requireOK(t, setTabStatus(d, tc.tabID, &leapmuxv1.TabStatus{Text: "Running"}))
 			require.NotNil(t, svc.TabStatuses.get(tc.key))
 
-			w := newTestWriter()
-			dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tc.ident}, w)
-			require.Empty(t, w.errors)
+			closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: tc.ident})
 
 			assert.Nil(t, svc.TabStatuses.get(tc.key), "the status goes with the tab")
 			var cleared bool
@@ -904,17 +905,13 @@ func TestCloseTab_ClearsTheStatusesOfSubagentTabs(t *testing.T) {
 		requireOK(t, setTabStatus(d, id, &leapmuxv1.TabStatus{Text: "Working on " + id}))
 	}
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("child-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("child-1")})
 	assert.Nil(t, svc.TabStatuses.get(keyOf("child-1")), "a subagent tab's close clears its status")
 	assert.Nil(t, svc.TabStatuses.get(keyOf("grandchild-1")), "and the statuses of the subagent tabs that go with it")
 	assert.NotNil(t, svc.TabStatuses.get(keyOf("root")), "and leaves its parent's")
 	assert.NotNil(t, svc.TabStatuses.get(keyOf("child-2")), "and its sibling's")
 
-	w = newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("root")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("root")})
 	assert.Empty(t, svc.TabStatuses.snapshotFor(userid.MustNew("user-1")), "the root's close clears every status of its tree")
 }
 
@@ -1052,9 +1049,7 @@ func TestCloseTab_PublishesNoStatusChangeForATabWithoutAStatus(t *testing.T) {
 	requireOK(t, setTabStatus(d, "agent-2", &leapmuxv1.TabStatus{Text: "Running"}))
 	log := watchPrivateEvents(t, svc, d)
 
-	w := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")})
 
 	var changed []string
 	for _, evt := range log.waitForSentinel(t, svc) {
@@ -1250,4 +1245,270 @@ func TestTabStatusStore_PublishesTheChangesOfOneTabInTheOrderThatItStoresThem(t 
 			require.Same(t, stored, last.GetStatus(), "round %d: the last event states the status that the store holds", round)
 		}
 	}
+}
+
+// privateSubscriberCount reports how many private event subscriptions owner
+// holds.
+func privateSubscriberCount(svc *Service, owner userid.UserID) int {
+	svc.PrivateEvents.mu.RLock()
+	defer svc.PrivateEvents.mu.RUnlock()
+	return len(svc.PrivateEvents.subscribers[owner.String()])
+}
+
+// decodePrivateFrames decodes every event frame that w received.
+func decodePrivateFrames(t *testing.T, w *testResponseWriter) []*leapmuxv1.WorkerPrivateEvent {
+	t.Helper()
+	var out []*leapmuxv1.WorkerPrivateEvent
+	for _, frame := range w.streamsSnapshot() {
+		if len(frame.GetPayload()) == 0 {
+			continue
+		}
+		var evt leapmuxv1.WorkerPrivateEvent
+		require.NoError(t, proto.Unmarshal(frame.GetPayload(), &evt))
+		out = append(out, &evt)
+	}
+	return out
+}
+
+// privateBootstrap subscribes to the private events as caller, and returns the
+// events of the subscription's bootstrap. A sentinel that it publishes once the
+// subscription registered marks where the bootstrap ends: every subscriber
+// with worker:read sees an SshHostsChanged.
+func privateBootstrap(t *testing.T, svc *Service, d testRPCDispatcher, caller channel.Caller) []*leapmuxv1.WorkerPrivateEvent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	w := newTestWriter()
+	done := make(chan struct{})
+	before := privateSubscriberCount(svc, caller.UserID)
+	go func() {
+		defer close(done)
+		dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, w)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	require.Eventually(t, func() bool { return privateSubscriberCount(svc, caller.UserID) > before },
+		30*time.Second, 5*time.Millisecond, "the subscription must register")
+	const sentinel = "bootstrap-sentinel"
+	svc.PrivateEvents.PublishSshHostsChanged(caller.UserID, []*leapmuxv1.SshHost{{Id: sentinel}})
+	var events []*leapmuxv1.WorkerPrivateEvent
+	require.Eventually(t, func() bool {
+		events = decodePrivateFrames(t, w)
+		for i, event := range events {
+			for _, host := range event.GetSshHostsChanged().GetHosts() {
+				if host.GetId() == sentinel {
+					events = events[:i]
+					return true
+				}
+			}
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "the sentinel must arrive")
+	return events
+}
+
+// subscribePrivate holds a private event subscription of caller open for the
+// rest of the test, and returns the writer that receives its frames.
+func subscribePrivate(t *testing.T, svc *Service, d testRPCDispatcher, caller channel.Caller) *testResponseWriter {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	w := newTestWriter()
+	done := make(chan struct{})
+	before := privateSubscriberCount(svc, caller.UserID)
+	go func() {
+		defer close(done)
+		dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, w)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	require.Eventually(t, func() bool { return privateSubscriberCount(svc, caller.UserID) > before }, 30*time.Second, 5*time.Millisecond)
+	return w
+}
+
+// awaitPrivateSentinel publishes an SshHostsChanged with the host id sentinel
+// to owner, and waits until w receives it. Every event published before the
+// sentinel has then reached w, or never will.
+func awaitPrivateSentinel(t *testing.T, svc *Service, owner userid.UserID, w *testResponseWriter, sentinel string) {
+	t.Helper()
+	svc.PrivateEvents.PublishSshHostsChanged(owner, []*leapmuxv1.SshHost{{Id: sentinel}})
+	require.Eventually(t, func() bool {
+		for _, event := range decodePrivateFrames(t, w) {
+			if hosts := event.GetSshHostsChanged().GetHosts(); len(hosts) == 1 && hosts[0].GetId() == sentinel {
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "the sentinel must arrive")
+}
+
+// closeOutcomeIDs lists the close_id of each TabCloseFinished among events.
+func closeOutcomeIDs(events []*leapmuxv1.WorkerPrivateEvent) []string {
+	var ids []string
+	for _, event := range events {
+		if finished := event.GetTabCloseFinished(); finished != nil {
+			ids = append(ids, finished.GetCloseId())
+		}
+	}
+	return ids
+}
+
+// advanceMockClock moves clock forward by d, one timer at a time, because a
+// quartz mock cannot advance past its next timer in one step.
+func advanceMockClock(t *testing.T, clock *quartz.Mock, d time.Duration) {
+	t.Helper()
+	ctx := testutil.DeadlineContext(t)
+	for d > 0 {
+		next, ok := clock.Peek()
+		if !ok || next > d {
+			clock.Advance(d).MustWait(ctx)
+			return
+		}
+		step, advanced := clock.AdvanceNext()
+		advanced.MustWait(ctx)
+		d -= step
+	}
+}
+
+func TestTabCloseFinishedReplaysInTheBootstrap(t *testing.T) {
+	t.Parallel()
+	// New gives the outcome store the Service clock.
+	clock := testutil.NewQuartzMock(t)
+	svc, d, _ := setupTestService(t, withClock(clock))
+	seedAgent(t, svc, "agent-replayed")
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-replayed"), CloseId: "replayed-close"})
+	owner := channel.LocalAgentCaller(userid.MustNew("user-1"))
+
+	assert.Equal(t, []string{"replayed-close"}, closeOutcomeIDs(privateBootstrap(t, svc, d, owner)))
+
+	advanceMockClock(t, clock, contracts.TabCloseOutcomeLifetime+time.Second)
+	assert.Empty(t, closeOutcomeIDs(privateBootstrap(t, svc, d, owner)), "an expired outcome is not replayed")
+}
+
+func TestTabCloseFinishedOverflowEndsTheStream(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	owner := userid.MustNew("user-1")
+	ctx := testutil.DeadlineContext(t)
+	written := newTestWriter()
+	blocked := make(chan struct{})
+	block := sync.OnceFunc(func() { close(blocked) })
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	writer := &syncBroadcastInspectWriter{testResponseWriter: written, onStream: func(*leapmuxv1.InnerStreamMessage) {
+		block()
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+	}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		dispatchTestRequest(d, ctx, channel.LocalAgentCaller(owner), &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, writer)
+	}()
+	require.Eventually(t, func() bool { return privateSubscriberCount(svc, owner) == 1 }, 30*time.Second, 5*time.Millisecond)
+
+	// The first event holds the subscriber in its send, the next ones fill
+	// its queue, and the outcome of the close is the event that it drops.
+	svc.PrivateEvents.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, "held")
+	awaitSignal(t, blocked, "the subscriber did not start its first send")
+	for i := range svc.PrivateEvents.bufSize {
+		svc.PrivateEvents.PublishTabRevealCommand(owner, leapmuxv1.TabType_TAB_TYPE_AGENT, fmt.Sprintf("queued-%d", i))
+	}
+	svc.closeOutcomes.report(owner, agentTabIdent("dropped"), "dropped-close", teardownResult(teardownConfirmed, ""))
+	release()
+	awaitSignal(t, done, "the overflow did not end the stream")
+
+	frames := written.streamsSnapshot()
+	require.NotEmpty(t, frames)
+	last := frames[len(frames)-1]
+	require.True(t, last.GetEnd())
+	assert.EqualValues(t, codes.Unavailable, last.GetError().GetCode())
+	assert.Equal(t, "private event subscription fell behind. Subscribe again", last.GetError().GetMessage())
+	assert.Equal(t, []string{"dropped-close"}, closeOutcomeIDs(privateBootstrap(t, svc, d, channel.LocalAgentCaller(owner))),
+		"a new subscription replays the dropped outcome")
+}
+
+func TestTabCloseFinishedIsVisibleToCallersThatMayClose(t *testing.T) {
+	t.Parallel()
+	owner := userid.MustNew("user-1")
+	subscriber := func(t *testing.T, scopes string) channel.Caller {
+		caller := channel.NewCaller(owner, mustScopes(scopes))
+		caller.ChannelLifetime = channel.NewChannelLifetime(t.Context())
+		return caller
+	}
+
+	t.Run("a terminal closer sees the terminal's outcome only", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		seedAgent(t, svc, "agent-1")
+		seedTerminal(t, svc, "term-1")
+		closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1"), CloseId: "agent-close"})
+		closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent("term-1"), CloseId: "terminal-close"})
+		assert.Equal(t, []string{"terminal-close"}, closeOutcomeIDs(privateBootstrap(t, svc, d, subscriber(t, "worker:read terminal:write"))))
+	})
+
+	t.Run("an image closer with file:read sees the image's outcome", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		require.NoError(t, svc.TabPayloads.Register(t.Context(), RegisterTabPayloadParams{
+			UserID: owner.String(), TabID: "image-1", Payload: &leapmuxv1.TabPayload{WorkingDir: t.TempDir(), Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{AgentId: "source", Seq: 1}}},
+		}))
+		closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabId: "image-1"}, CloseId: "image-close"})
+		assert.Equal(t, []string{"image-close"}, closeOutcomeIDs(privateBootstrap(t, svc, d, subscriber(t, "worker:read file:read"))))
+	})
+
+	t.Run("an artifact viewer outcome reaches the direct owner only", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		address := publishViewerFixture(t, svc)
+		direct := artifactTestCaller(t, svc)
+		var created leapmuxv1.RegisterTabPayloadResponse
+		callArtifactRPC(t, d, direct, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
+			artifactViewerCreation(creationIntent("viewer-1"), address), &created)
+		localControl := channel.LocalIPCCaller(direct.UserID)
+		directWrite := subscriber(t, "worker:read artifact:write")
+		require.True(t, canWriteArtifactViewer(directWrite), "fixture: the direct subscriber may close a viewer")
+		require.False(t, canWriteArtifactViewer(localControl), "fixture: the local-control subscriber may not")
+
+		liveDirect := subscribePrivate(t, svc, d, directWrite)
+		liveLocal := subscribePrivate(t, svc, d, localControl)
+		startCloseAs(t, d, t.Context(), direct, &leapmuxv1.CloseTabRequest{
+			Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "viewer-1"}, CloseId: "viewer-close",
+		}).wait(t, svc)
+		require.Eventually(t, func() bool {
+			return slices.Contains(closeOutcomeIDs(decodePrivateFrames(t, liveDirect)), "viewer-close")
+		}, 30*time.Second, 5*time.Millisecond, "the direct subscriber sees the live outcome")
+		// A sentinel published after the outcome reaches the local-control
+		// subscriber, so the outcome would have arrived before it.
+		awaitPrivateSentinel(t, svc, owner, liveLocal, "after-close")
+		assert.NotContains(t, closeOutcomeIDs(decodePrivateFrames(t, liveLocal)), "viewer-close", "the local-control subscriber does not see the live outcome")
+		assert.Equal(t, []string{"viewer-close"}, closeOutcomeIDs(privateBootstrap(t, svc, d, directWrite)))
+		assert.Empty(t, closeOutcomeIDs(privateBootstrap(t, svc, d, localControl)))
+	})
+
+	t.Run("a worktree removal outcome needs git:write", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "outcome-git-write")
+		agentOnly := subscriber(t, "worker:read agent:write")
+		gitWrite := subscriber(t, "worker:read agent:write git:write")
+		liveAgentOnly := subscribePrivate(t, fx.svc, fx.d, agentOnly)
+		liveGitWrite := subscribePrivate(t, fx.svc, fx.d, gitWrite)
+		removed := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+			Tab: agentTabIdent(fx.tabID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, CloseId: "remove-close",
+		})
+		require.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, removed.GetWorktreeRemoval())
+
+		require.Eventually(t, func() bool {
+			return slices.Contains(closeOutcomeIDs(decodePrivateFrames(t, liveGitWrite)), "remove-close")
+		}, 30*time.Second, 5*time.Millisecond, "the git:write subscriber sees the live outcome")
+		awaitPrivateSentinel(t, fx.svc, owner, liveAgentOnly, "after-remove")
+		assert.NotContains(t, closeOutcomeIDs(decodePrivateFrames(t, liveAgentOnly)), "remove-close", "a subscriber without git:write does not see the live outcome")
+		assert.Empty(t, closeOutcomeIDs(privateBootstrap(t, fx.svc, fx.d, agentOnly)))
+		assert.Equal(t, []string{"remove-close"}, closeOutcomeIDs(privateBootstrap(t, fx.svc, fx.d, gitWrite)))
+	})
 }

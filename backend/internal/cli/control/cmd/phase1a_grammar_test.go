@@ -80,9 +80,16 @@ type phase1aWorker struct {
 	listedDirs           []string
 	worktreeGetReqs      []*leapmuxv1.GetGitWorktreeRequest
 	closedTabs           []string
+	feed                 closeOutcomeFeed
 }
 
-func (w *phase1aWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+func (w *phase1aWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, writer channel.ResponseWriter) {
+	// The stream holds its dispatch for its whole life, so it takes no lock
+	// that the other calls need.
+	if req.GetMethod() == leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure {
+		w.feed.serve(ctx, writer)
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch req.GetMethod() {
@@ -178,7 +185,8 @@ func (w *phase1aWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 		var in leapmuxv1.CloseTabRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.closedTabs = append(w.closedTabs, in.GetTab().GetTabId())
-		writeProtoResponse(writer, &leapmuxv1.CloseTabResponse{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED})
+		w.feed.report(&in, &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED})
+		writeProtoResponse(writer, &leapmuxv1.CloseTabResponse{})
 	default:
 		writeProtoResponse(writer, &leapmuxv1.NotifyResponse{})
 	}

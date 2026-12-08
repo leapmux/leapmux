@@ -423,11 +423,9 @@ func TestStartupPrompt_CloseTabAndShutdownUnblockWaitingPrompt(t *testing.T) {
 		agentID := openResp.GetAgent().GetId()
 		_ = waitForPendingPrompt(t, svc, agentID)
 
-		closeW := newTestWriter()
-		dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 			Tab: agentTabIdent(agentID),
-		}, closeW)
-		require.Empty(t, closeW.errors)
+		})
 
 		assert.ErrorIs(t, <-confirmErrCh, errAgentClosedDuringLaunch)
 		svc.AgentStartup.WaitForInFlight()
@@ -761,11 +759,9 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 		}()
 
 		_ = waitForPendingPrompt(t, svc, agentID)
-		closeW := newTestWriter()
-		dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 			Tab: agentTabIdent(agentID),
-		}, closeW)
-		require.Empty(t, closeW.errors)
+		})
 
 		require.ErrorIs(t, <-errCh, errAgentClosedDuringLaunch)
 		row, err := svc.Queries.GetAgentByID(t.Context(), agentID)
@@ -1280,11 +1276,9 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			}()
 
 			_ = waitForPendingPrompt(t, svc, agentID)
-			closeW := newTestWriter()
-			dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 				Tab: agentTabIdent(agentID),
-			}, closeW)
-			require.Empty(t, closeW.errors)
+			})
 
 			require.ErrorIs(t, <-errCh, errAgentClosedDuringLaunch)
 			snap, err := svc.InputQueue.Snapshot(t.Context(), agentID)
@@ -1447,11 +1441,9 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			}()
 
 			_ = waitForPendingPrompt(t, svc, agentID)
-			closeW := newTestWriter()
-			dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 				Tab: agentTabIdent(agentID),
-			}, closeW)
-			require.Empty(t, closeW.errors)
+			})
 
 			require.ErrorIs(t, <-errCh, errAgentClosedDuringLaunch)
 			after, err := svc.Queries.GetAgentByID(t.Context(), agentID)
@@ -1639,11 +1631,9 @@ func TestStartupPrompt_RelaunchPostProceedCancelsContextOnClose(t *testing.T) {
 		t.Fatal("startAgentFn did not advance past Proceed")
 	}
 
-	closeW := newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab: agentTabIdent(agentID),
-	}, closeW)
-	require.Empty(t, closeW.errors)
+	})
 
 	restartErr := <-errCh
 	assert.True(t, ctxCanceled.Load(), "CloseTab must cancel the relaunch launch context after Proceed")

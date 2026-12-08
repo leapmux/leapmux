@@ -72,18 +72,24 @@ tab's checkout.`,
 			Run: runGitWorktreeCreate,
 		}),
 		cli.NewLeaf(cli.Leaf{
-			Use:         "remove <path>",
-			Aliases:     []string{"rm", "delete"},
-			Short:       "Remove a linked git worktree from disk",
+			Use:     "remove <path>",
+			Aliases: []string{"rm", "delete"},
+			Short:   "Remove a linked git worktree and its branch",
+			Long: `The command removes the worktree and deletes the local branch that the
+worktree had checked out. It deletes the branch only when the branch's commits
+are merged into its upstream, or into HEAD when the branch has no upstream.
+Otherwise it refuses, and changes nothing. --force also deletes a branch that
+is not merged. --keep-branch keeps the branch.`,
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
 				{Command: "leapmux worktree remove ~/wt/cli-v2"},
 				{Command: "leapmux worktree remove ~/wt/cli-v2 --force"},
+				{Command: "leapmux worktree remove ~/wt/cli-v2 --keep-branch"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Bool("force", false, "remove even if the worktree contains modified or untracked files")
-				fs.Bool("delete-branch", false, "also delete the local branch checked out in the removed worktree")
+				fs.Bool("force", false, "remove even if the worktree contains modified or untracked files, and delete its branch even if it is not merged")
+				fs.Bool("keep-branch", false, "keep the local branch that the worktree had checked out")
 				addWorkingDirFlag(fs, "repository directory when resolving a branch:<branch> selector")
 				addWorkerFlag(fs)
 			},
@@ -292,6 +298,12 @@ func runGitWorktreeCreate(inv *cli.Invocation) (any, error) {
 type worktreeRemoveResult struct {
 	Path    string `json:"path"`
 	Removed bool   `json:"removed"`
+	// Branch is the local branch that the worktree had checked out, when the
+	// Worker tried to delete it.
+	Branch string `json:"branch,omitempty"`
+	// BranchRemoval is "deleted" or "kept".
+	BranchRemoval    string `json:"branch_removal,omitempty"`
+	BranchKeptReason string `json:"branch_kept_reason,omitempty"`
 }
 
 func (r worktreeRemoveResult) QuietLines() []string {
@@ -320,6 +332,7 @@ func runGitWorktreeRemove(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	var path string
+	var response leapmuxv1.RemoveGitWorktreeResponse
 	if err := withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
 		var rerr error
 		path, rerr = resolveWorktreeSelectorPath(s, w, selector, repoDir, raw)
@@ -327,14 +340,30 @@ func runGitWorktreeRemove(inv *cli.Invocation) (any, error) {
 			return rerr
 		}
 		return w.Call(s.ctx, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, &leapmuxv1.RemoveGitWorktreeRequest{
-			Path:         path,
-			Force:        boolFlag(inv, "force"),
-			DeleteBranch: boolFlag(inv, "delete-branch"),
-		}, &leapmuxv1.RemoveGitWorktreeResponse{})
+			Path:       path,
+			Force:      boolFlag(inv, "force"),
+			KeepBranch: boolFlag(inv, "keep-branch"),
+		}, &response)
 	}); err != nil {
 		return nil, err
 	}
-	return worktreeRemoveResult{Path: path, Removed: true}, nil
+	result := worktreeRemoveResult{Path: path, Removed: true}
+	if cleanup := response.GetBranchCleanup(); cleanup != nil {
+		result.Branch = cleanup.GetBranchName()
+		result.BranchRemoval = "deleted"
+		if reason := cleanup.GetKeptReason(); reason != "" {
+			result.BranchRemoval, result.BranchKeptReason = "kept", reason
+		}
+	}
+	// A kept branch is a partial failure: the worktree is gone, and the branch
+	// that the command was asked to delete is not.
+	if result.BranchKeptReason != "" {
+		if err := inv.Printer.Result(result); err != nil {
+			return nil, err
+		}
+		return nil, &cli.ExitStatus{Code: cli.ExitFailure}
+	}
+	return result, nil
 }
 
 // resolveWorktreeSelectorPath resolves a parsed bare path, "path:<path>", or

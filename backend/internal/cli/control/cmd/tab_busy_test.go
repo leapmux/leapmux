@@ -107,7 +107,7 @@ func TestCloseCommandsRequireOverrideWhenBusyCheckFails(t *testing.T) {
 			hub := tc.hub()
 			hub.onSubmitOps = tabCloseHub().onSubmitOps
 			worker := &closeDispatcher{
-				inspect: &leapmuxv1.InspectLastTabCloseResponse{}, closeTab: &leapmuxv1.CloseTabResponse{},
+				inspect: &leapmuxv1.InspectLastTabCloseResponse{}, closeTab: &leapmuxv1.TabCloseOutcome{},
 				busyError: connect.NewError(connect.CodeUnavailable, "the process scan failed"),
 			}
 			startSpawnIPC(t, hub, worker)

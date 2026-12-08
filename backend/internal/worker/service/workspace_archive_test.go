@@ -935,10 +935,7 @@ func TestWorkspaceArchive_CloseTabOfAFileTabStaysAllowed(t *testing.T) {
 	require.Len(t, refused.errors, 1)
 	assert.Equal(t, int32(codes.FailedPrecondition), refused.errors[0].code, "the archived agent's close is refused")
 
-	allowed := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: fileTabIdent("file-1")}, allowed)
-	assert.Empty(t, allowed.errors, "a file tab carries no archive state, so its close proceeds")
-	require.Len(t, allowed.responses, 1)
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: fileTabIdent("file-1")})
 	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "file-1")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
 }

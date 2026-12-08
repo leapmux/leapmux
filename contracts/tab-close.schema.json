@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tab-close.schema.json",
+  "title": "cross-language background tab close contract",
+  "description": "The times of a background tab close that the Worker and its clients read.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "closeBudgetSeconds", "outcomeLifetimeSeconds", "clientWaitSeconds"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "closeBudgetSeconds": { "type": "integer", "minimum": 1 },
+    "outcomeLifetimeSeconds": { "type": "integer", "minimum": 1 },
+    "clientWaitSeconds": { "type": "integer", "minimum": 1 }
+  }
+}

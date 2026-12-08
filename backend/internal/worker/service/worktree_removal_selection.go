@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -19,6 +20,25 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
+
+const (
+	// reviewedRemovalTeardownMargin covers the steps of one close that no
+	// budget limits: closeDB, the KEEP continuation, and the wait for the
+	// creation lock.
+	reviewedRemovalTeardownMargin = 10 * time.Second
+	// reviewedRemovalTeardownPoll is the interval at which a reviewed removal
+	// checks the tabs that it waits for.
+	reviewedRemovalTeardownPoll = 250 * time.Millisecond
+	reviewedRemovalPollTag      = "reviewed-removal-poll"
+)
+
+// reviewedRemovalTeardownWait is the longest time that a reviewed removal
+// waits for the tabs that its caller closes: the budget of one close, its two
+// attempts, and a margin. It derives from the values that limit one close, so
+// it cannot drift below them.
+func (svc *Service) reviewedRemovalTeardownWait() time.Duration {
+	return contracts.TabCloseBudget + 2*svc.creationAttemptTimeout() + reviewedRemovalTeardownMargin
+}
 
 type worktreeRemovalSelection struct {
 	owner    userid.UserID
@@ -38,6 +58,16 @@ func (s *worktreeRemovalSelections) read(selectionID string, owner userid.UserID
 		return worktreeRemovalSelection{}, errors.New("review the worktree again before deleting it")
 	}
 	return selection, nil
+}
+
+// renew extends the lifetime of a selection to until. The removal renews its
+// selection for its wait, because the lifetime runs from the inspection, which
+// can precede the confirmation by minutes.
+func (s *worktreeRemovalSelections) renew(selectionID string, owner userid.UserID, path string, now, until time.Time) error {
+	if !s.reviewedGitSelections.renew(selectionID, owner, path, now, until) {
+		return errors.New("review the worktree again before deleting it")
+	}
+	return nil
 }
 
 func (selection worktreeRemovalSelection) reviewOwner() userid.UserID { return selection.owner }
@@ -198,24 +228,33 @@ func bareRepositoryAt(path string) bool {
 	return err == nil && objects.IsDir()
 }
 
-func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.Caller, request *leapmuxv1.RemoveGitWorktreeRequest, path string) *leapmuxv1.RemoveGitWorktreeResponse {
-	refuse := func(err error) *leapmuxv1.RemoveGitWorktreeResponse {
-		return &leapmuxv1.RemoveGitWorktreeResponse{
-			ReviewedOutcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED,
-			ReviewedErrorHint: reviewedGitDiagnostic(err.Error()),
+func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.Caller, request *leapmuxv1.RemoveReviewedWorktreeRequest, path string) *leapmuxv1.RemoveReviewedWorktreeResponse {
+	refuse := func(err error) *leapmuxv1.RemoveReviewedWorktreeResponse {
+		return &leapmuxv1.RemoveReviewedWorktreeResponse{
+			Outcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED,
+			ErrorHint: reviewedGitDiagnostic(err.Error()),
 		}
 	}
-	if request.GetForce() || request.GetDeleteBranch() {
-		return refuse(errors.New("this action only deletes a reviewed worktree and keeps its branch"))
-	}
 	canonical := pathutil.CanonicalizeAbsent(path)
-	selection, err := svc.worktreeRemovalSelections.read(request.GetRemovalSelectionId(), caller.UserID, canonical, svc.Clock.Now(), false)
+	now := svc.Clock.Now()
+	selection, err := svc.worktreeRemovalSelections.read(request.GetRemovalSelectionId(), caller.UserID, canonical, now, false)
 	if err != nil {
 		return refuse(err)
 	}
+	until := now.Add(svc.reviewedRemovalTeardownWait() + branchMutationTimeout)
+	if err := svc.worktreeRemovalSelections.renew(request.GetRemovalSelectionId(), caller.UserID, canonical, now, until); err != nil {
+		return refuse(err)
+	}
+	// The wait holds no lock, so a waiting removal never blocks a tab
+	// admission. The verification below decides every refusal.
+	if err := svc.awaitClosingTabs(ctx, caller.UserID, selection.identity.Path, request.GetClosingTabs()); err != nil {
+		return refuse(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, branchMutationTimeout)
+	defer cancel()
 	unlock := svc.worktreeLifecycle.remove(canonical)
 	defer unlock()
-	var response *leapmuxv1.RemoveGitWorktreeResponse
+	var response *leapmuxv1.RemoveReviewedWorktreeResponse
 	err = svc.withGitIndexLock(selection.identity.CommonDir, func() error {
 		info, err := selection.verify(ctx)
 		if err != nil {
@@ -238,14 +277,17 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 			}
 		}
 		if err := run(ctx, repository, info.TopLevel); err != nil {
-			response = &leapmuxv1.RemoveGitWorktreeResponse{
-				ReviewedOutcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN,
-				ReviewedErrorHint: reviewedGitDiagnostic(err.Error()),
+			response = &leapmuxv1.RemoveReviewedWorktreeResponse{
+				Outcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN,
+				ErrorHint: reviewedGitDiagnostic(err.Error()),
 			}
 			return nil
 		}
-		response = &leapmuxv1.RemoveGitWorktreeResponse{
-			ReviewedOutcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED,
+		response = &leapmuxv1.RemoveReviewedWorktreeResponse{
+			Outcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED,
+			// The branch goes with the worktree, under the same index lock,
+			// at the commit that the user reviewed.
+			BranchCleanup: deleteRemovedWorktreeBranch(ctx, repository, selection.branch, selection.head),
 		}
 		if err := svc.retireRemovedCheckoutTracking(ctx, info); err != nil {
 			response.CleanupWarning = err.Error()
@@ -256,6 +298,112 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 		return refuse(err)
 	}
 	return response
+}
+
+// awaitClosingTabs waits for the tabs that the caller closes for a removal of
+// checkout, in two stages:
+//  1. While a tab of closing is live, or is in a teardown or a cancellation.
+//  2. Then it reaps each open quake shell inside checkout that no live tab
+//     uses, as closeQuakeTerminalIfUnused would, and waits while a quake shell
+//     inside checkout is retiring.
+//
+// It polls on svc.Clock, and stops waiting after reviewedRemovalTeardownWait.
+// It returns nil when both stages end or when that time passes, because the
+// verification after it decides every refusal. It returns an error when the
+// Worker shuts down or a read fails.
+func (svc *Service) awaitClosingTabs(ctx context.Context, owner userid.UserID, checkout string, closing []*leapmuxv1.TabIdent) error {
+	deadline := svc.Clock.Now().Add(svc.reviewedRemovalTeardownWait())
+	waitWhile := func(busy func() (bool, error)) error {
+		for {
+			if svc.shuttingDown.Load() {
+				return errors.New("the Worker is shutting down")
+			}
+			waiting, err := busy()
+			if err != nil || !waiting || svc.Clock.Now().After(deadline) {
+				return err
+			}
+			timer := svc.Clock.NewTimer(reviewedRemovalTeardownPoll, reviewedRemovalPollTag)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	if err := waitWhile(func() (bool, error) { return svc.closingTabsRemain(ctx, owner, closing) }); err != nil {
+		return err
+	}
+	if err := svc.reapCheckoutQuakeShells(ctx, checkout); err != nil {
+		return err
+	}
+	return waitWhile(func() (bool, error) { return svc.checkoutQuakeShellRetiring(ctx, checkout) })
+}
+
+// closingTabsRemain reports whether a tab of closing is live, or is in a
+// teardown or a cancellation. It reads the live tabs first: a close inserts
+// its teardown before it retires its row, so a running close appears in at
+// least one of the two reads.
+func (svc *Service) closingTabsRemain(ctx context.Context, owner userid.UserID, closing []*leapmuxv1.TabIdent) (bool, error) {
+	if len(closing) == 0 {
+		return false, nil
+	}
+	live, err := svc.liveWorktreeTabs(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, tab := range live {
+		for _, listed := range closing {
+			if tab.key.tabType == listed.GetTabType() && tab.key.tabID == listed.GetTabId() {
+				return true, nil
+			}
+		}
+	}
+	return svc.tabsClosing(owner.String(), closing), nil
+}
+
+// reapCheckoutQuakeShells closes each open quake shell whose directory is
+// inside checkout and has no live tab. The review ignored such a shell, so the
+// user confirmed a deletion that the shell cannot keep.
+func (svc *Service) reapCheckoutQuakeShells(ctx context.Context, checkout string) error {
+	unused, _, err := unusedQuakeTerminals(ctx, svc.Queries, svc.QuakeTerminals.ListOpen)
+	if err != nil || len(unused) == 0 {
+		return err
+	}
+	dirs := make([]string, 0, len(unused))
+	for _, shell := range unused {
+		dirs = append(dirs, shell.WorkingDir)
+	}
+	containment, err := svc.observeReviewedCheckout(ctx, checkout, dirs, nil)
+	if err != nil {
+		return err
+	}
+	for _, shell := range unused {
+		if containment.matched[shell.WorkingDir] {
+			svc.closeQuakeTerminal(shell.ID)
+		}
+	}
+	return nil
+}
+
+// checkoutQuakeShellRetiring reports whether a retiring quake shell works
+// inside checkout. closeQuakeTerminal finishes a retirement on a goroutine, so
+// the removal polls for it.
+func (svc *Service) checkoutQuakeShellRetiring(ctx context.Context, checkout string) (bool, error) {
+	dirs := svc.QuakeTerminals.removalReferenceDirs(false)
+	if len(dirs) == 0 {
+		return false, nil
+	}
+	containment, err := svc.observeReviewedCheckout(ctx, checkout, dirs, nil)
+	if err != nil {
+		return false, err
+	}
+	for _, dir := range dirs {
+		if containment.matched[dir] {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func reviewedGitDiagnostic(detail string) string {

@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -68,14 +67,9 @@ func TestClosedTerminalWatchRecordsAnInFlightExitBeforeRetirement(t *testing.T) 
 	_, checkpoint, err := journal.Open(t.Context(), tab, nil)
 	require.NoError(t, err)
 
-	closed := newTestWriter()
-	closeDone := make(chan struct{})
-	go func() {
-		defer close(closeDone)
-		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
-			Tab: terminalTabIdent(terminalID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-		}, closed)
-	}()
+	closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{
+		Tab: terminalTabIdent(terminalID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+	})
 	ctx := testutil.WallClockContext(t)
 	select {
 	case <-exitEntered:
@@ -86,11 +80,7 @@ func TestClosedTerminalWatchRecordsAnInFlightExitBeforeRetirement(t *testing.T) 
 		_, _, err := journal.Open(ctx, tab, nil)
 		return errors.Is(err, eventjournal.ErrAdmission)
 	}, "the Worker did not retire access to the live terminal feed")
-	select {
-	case <-closeDone:
-		t.Fatal("the Worker confirmed teardown while the terminal exit was held")
-	default:
-	}
+	require.False(t, closing.finished(svc), "the Worker confirmed teardown while the terminal exit was held")
 	_, _, err = journal.Open(ctx, tab, nil)
 	require.ErrorIs(t, err, eventjournal.ErrAdmission)
 	reader, ready, err := journal.Open(ctx, tab, checkpoint.GetCursor())
@@ -109,13 +99,7 @@ func TestClosedTerminalWatchRecordsAnInFlightExitBeforeRetirement(t *testing.T) 
 		}, writer)
 	}()
 	release()
-	select {
-	case <-closeDone:
-	case <-ctx.Done():
-		t.Fatal("the terminal close did not finish")
-	}
-	require.Empty(t, closed.rejections())
-	require.Len(t, closed.responsesSnapshot(), 1)
+	closing.wait(t, svc)
 	select {
 	case <-done:
 	case <-ctx.Done():
@@ -379,10 +363,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 	require.NoError(t, err)
 
 	// The child UI close leaves the native owner, resource and cursor live.
-	closedChild := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(childID)}, closedChild)
-	require.Empty(t, closedChild.errors)
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(childID)})
 	childReader, childReady, err := journal.Open(t.Context(), child, childStart.GetCursor())
 	require.NoError(t, err)
 	page, _, err := childReader.Read(t.Context(), childReady.GetHighWaterSequence())
@@ -396,13 +377,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 	require.NoError(t, err)
 	releaseChild := sync.OnceFunc(finishChild)
 	defer releaseChild()
-	closedRoot := newTestWriter()
-	closeDone := make(chan struct{})
-	go func() {
-		defer close(closeDone)
-		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(rootID)}, closedRoot)
-	}()
+	closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(rootID)})
 	select {
 	case <-exitEntered:
 	case <-ctx.Done():
@@ -412,11 +387,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 		_, _, err := journal.Open(ctx, child, nil)
 		return errors.Is(err, eventjournal.ErrAdmission)
 	}, "the Worker did not retire access to the live agent feed")
-	select {
-	case <-closeDone:
-		t.Fatal("the Worker confirmed teardown while the agent exit was held")
-	default:
-	}
+	require.False(t, closing.finished(svc), "the Worker confirmed teardown while the agent exit was held")
 	_, _, err = journal.Open(ctx, child, nil)
 	require.ErrorIs(t, err, eventjournal.ErrAdmission)
 	_, err = svc.admitAgentMutation(ctx, childRow)
@@ -430,13 +401,7 @@ func TestClosedAgentTreeWaitsForItsExitAndAdmittedChildPublication(t *testing.T)
 		AgentId: childID, Event: &leapmuxv1.AgentEvent_TurnEnd{TurnEnd: &leapmuxv1.AgentTurnEnd{}},
 	})
 	releaseChild()
-	select {
-	case <-closeDone:
-	case <-ctx.Done():
-		t.Fatal("the agent close did not finish")
-	}
-	require.Empty(t, closedRoot.rejections())
-	require.Len(t, closedRoot.responsesSnapshot(), 1)
+	closing.wait(t, svc)
 	caller := channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read"))
 	for _, start := range []*leapmuxv1.SemanticWatchReady{rootStart, childStart} {
 		writer := newTestWriter()
@@ -516,10 +481,7 @@ func TestClosedAgentRecordsADeliveredControlOrReportsAGap(t *testing.T) {
 				}
 			}
 
-			closed := newTestWriter()
-			dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-				&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}, closed)
-			require.Empty(t, closed.errors)
+			closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)})
 			writer := newTestWriter()
 			caller := channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read"))
 			svc.watchSemanticEvents(ctx, caller, &leapmuxv1.WatchSemanticEventsRequest{
@@ -672,10 +634,7 @@ func TestClosedAgentDoesNotConfirmCoverageWhenAPromptCannotBeWithdrawn(t *testin
 	_, err = svc.DB.ExecContext(ctx, `CREATE TRIGGER fail_prompt_withdrawal BEFORE DELETE ON control_requests
 		BEGIN SELECT RAISE(ABORT, 'prompt withdrawal failed'); END`)
 	require.NoError(t, err)
-	closed := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}, closed)
-	require.Empty(t, closed.errors)
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)})
 	writer := newTestWriter()
 	svc.watchSemanticEvents(ctx, channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read")),
 		&leapmuxv1.WatchSemanticEventsRequest{Tab: initial.GetTab(), AfterCursor: initial.GetCursor()}, writer)
@@ -750,10 +709,7 @@ func TestClosedAgentDoesNotRetryAnUnprovedControlDelivery(t *testing.T) {
 			var sends atomic.Int64
 			svc.sendControlResponseFn = func(string, agent.RawInput) error { sends.Add(1); return nil }
 
-			closed := newTestWriter()
-			dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-				&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}, closed)
-			require.Empty(t, closed.errors)
+			closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)})
 			writer := newTestWriter()
 			svc.watchSemanticEvents(ctx, channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read agent:read")),
 				&leapmuxv1.WatchSemanticEventsRequest{Tab: initial.GetTab(), AfterCursor: initial.GetCursor()}, writer)
@@ -858,10 +814,7 @@ func TestAdmittedRelaunchDoesNotLaunchAfterItsRowCloses(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the relaunch did not read the original live row")
 	}
-	closed := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}, closed)
-	require.Empty(t, closed.errors)
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)})
 	release()
 	select {
 	case err := <-restarted:
@@ -910,10 +863,7 @@ func TestClosedAgentRecordsADeliveredControlWithoutSemanticJournal(t *testing.T)
 	_, err = svc.DB.ExecContext(ctx, "DROP TRIGGER fail_retired_control_no_journal")
 	require.NoError(t, err)
 
-	closed := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		&leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}, closed)
-	require.Empty(t, closed.errors)
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)})
 
 	// REMOVALS-3: Even with journal == nil, closing the agent must record the delivered answer.
 	recorded, err := svc.recordControlResponse(row, &leapmuxv1.RecordControlResponseRequest{

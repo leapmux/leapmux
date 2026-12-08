@@ -379,7 +379,7 @@ func TestTabCreation_FinishesRecoveryForClosedPublishedResource(t *testing.T) {
 				writer := newTestWriter()
 				dispatch(dispatcher, method, request, writer)
 				require.Empty(t, writer.rejections())
-				result := closeTabThroughRPC(t, dispatcher, &leapmuxv1.TabIdent{TabType: kind, TabId: "closed"})
+				result := closeTabThroughRPC(t, svc, dispatcher, &leapmuxv1.TabIdent{TabType: kind, TabId: "closed"})
 				assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				defer cancel()

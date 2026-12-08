@@ -366,7 +366,7 @@ leapmux tab get 87a19d5f
 
 ### `leapmux tab close`
 
-Close one or more tabs and stop what runs in them. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
+Close one or more tabs and stop what runs in them. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
 
 _Aliases: `rm` · Mutates state._
 

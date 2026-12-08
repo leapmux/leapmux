@@ -327,6 +327,18 @@ describe('ChannelManager callWorker', () => {
     expect(resp.info).toMatchObject({ name: 'a.txt', path: '/repo/a.txt', size: 42n })
   })
 
+  it('waits while connected in place of the RPC deadline when the caller asks', async () => {
+    await h.openTestChannel('w1')
+    const call = vi.spyOn(h.mgr, 'call')
+
+    const pending = h.mgr.callWorker('w1', WorkerFileService.method.statFile, { path: '/x' }, { waitWhileConnected: true, timeoutMs: 5 })
+    pending.catch(() => {})
+    await h.settle()
+
+    expect(call).toHaveBeenCalledOnce()
+    expect(call.mock.calls[0]?.[3]).toBe('while-connected')
+  })
+
   // A caller that aborted before the call opens no channel, and the error
   // states the procedure it would have called.
   it('rejects an aborted call before it opens a channel', async () => {

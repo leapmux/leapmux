@@ -1,144 +1,120 @@
 /// <reference types="vitest/globals" />
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { showWarnToast } from '~/components/common/Toast'
-import { WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
-import { CloseTabResponseSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
-import { awaitCloseResult, summarizeWorktreeCloses, toastCloseFailure, worktreeRemovalToast } from './closeResultToast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { WorktreeBranchCleanupSchema, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabCloseOutcomeSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { reportWorktreeRemoval, toastCloseFailure, warnKeptBranch, worktreeRemovalToast } from './closeResultToast'
 
 vi.mock('~/components/common/Toast', () => ({
+  showInfoToast: vi.fn(),
   showWarnToast: vi.fn(),
 }))
 
-// The fold and the message it feeds. Both worktree-removal surfaces read them
-// -- the Delete branch dialog for a whole branch group, and the last-tab close
-// for one tab -- so the copy names the WORKTREE and never the tabs.
+const KEPT_REASON = 'The branch moved to another commit before the Worker could delete it.'
 
-describe('summarizeWorktreeCloses', () => {
-  const r = (worktreeRemoval: WorktreeRemovalOutcome) => ({ worktreeRemoval } as CloseTabResponse)
+function removed(cleanup?: { branchName: string, keptReason?: string }): TabCloseOutcome {
+  return create(TabCloseOutcomeSchema, {
+    worktreeRemoval: WorktreeRemovalOutcome.REMOVED,
+    ...(cleanup
+      ? { branchCleanup: cleanup }
+      : {}),
+  })
+}
 
-  it('folds one worker outcome into its flag', () => {
-    expect(summarizeWorktreeCloses([
-      r(WorktreeRemovalOutcome.REMOVED),
-    ]))
-      .toEqual({
-        removed: true,
-        failed: false,
-        stillReferenced: false,
-        unknown: false,
-      })
-    expect(summarizeWorktreeCloses([
-      r(WorktreeRemovalOutcome.STILL_REFERENCED),
-    ]))
-      .toEqual({
-        removed: false,
-        failed: false,
-        stillReferenced: true,
-        unknown: false,
-      })
+function outcome(worktreeRemoval: WorktreeRemovalOutcome): TabCloseOutcome {
+  return create(TabCloseOutcomeSchema, { worktreeRemoval })
+}
+
+describe('worktreeRemovalToast', () => {
+  it('names a deleted branch beside the removed worktree', () => {
+    expect(worktreeRemovalToast(removed({ branchName: 'feature/login' }), true))
+      .toBe('Worktree and branch feature/login removed')
   })
 
-  it('treats a missing result as UNKNOWN, not as a clean no-op', () => {
-    // awaitCloseResult resolves undefined when the close RPC rejects, there was
-    // no worker to reach, or the local close threw. A worker-reported outcome
-    // is always a CloseTabResponse -- even a degraded-to-KEEP close returns one
-    // with UNSPECIFIED -- so a missing result genuinely means "we do not know".
-    expect(summarizeWorktreeCloses([undefined]))
-      .toEqual({
-        removed: false,
-        failed: false,
-        stillReferenced: false,
-        unknown: true,
-      })
-    // UNSPECIFIED is the definitive no-op, and must NOT read as unknown.
-    expect(summarizeWorktreeCloses([
-      r(WorktreeRemovalOutcome.UNSPECIFIED),
-    ]))
-      .toEqual({
-        removed: false,
-        failed: false,
-        stillReferenced: false,
-        unknown: false,
-      })
+  it('reports the removed worktree alone for a kept branch or no branch step', () => {
+    expect(worktreeRemovalToast(removed({ branchName: 'feature/login', keptReason: KEPT_REASON }), true))
+      .toBe('Worktree removed')
+    expect(worktreeRemovalToast(removed(), true)).toBe('Worktree removed')
   })
 
-  it('combines a mixed group with OR rather than picking one verdict', () => {
-    expect(summarizeWorktreeCloses([
-      r(WorktreeRemovalOutcome.REMOVED),
-      undefined,
-      r(WorktreeRemovalOutcome.FAILED),
-    ]))
-      .toEqual({
-        removed: true,
-        failed: true,
-        stillReferenced: false,
-        unknown: true,
-      })
+  it('lets a removal win over a stale untracked snapshot', () => {
+    expect(worktreeRemovalToast(removed(), false)).toBe('Worktree removed')
   })
 
-  it('reports nothing for an empty group', () => {
-    expect(summarizeWorktreeCloses([]))
-      .toEqual({
-        removed: false,
-        failed: false,
-        stillReferenced: false,
-        unknown: false,
-      })
+  it('stays silent for a failure, which the close pipeline already warn-toasted', () => {
+    expect(worktreeRemovalToast(outcome(WorktreeRemovalOutcome.FAILED), true)).toBeNull()
+    expect(worktreeRemovalToast(outcome(WorktreeRemovalOutcome.FAILED), false)).toBeNull()
+  })
+
+  it('reports a live reference over a stale untracked snapshot', () => {
+    expect(worktreeRemovalToast(outcome(WorktreeRemovalOutcome.STILL_REFERENCED), false))
+      .toBe('Worktree still in use elsewhere')
+  })
+
+  it('reports "could not confirm" for an absent outcome, whatever the snapshot says', () => {
+    expect(worktreeRemovalToast(undefined, true)).toBe('Could not confirm the worktree removal')
+    expect(worktreeRemovalToast(undefined, false)).toBe('Could not confirm the worktree removal')
+  })
+
+  it('reads the inspect snapshot when the Worker reported no removal', () => {
+    expect(worktreeRemovalToast(outcome(WorktreeRemovalOutcome.UNSPECIFIED), true)).toBe('Worktree not removed')
+    expect(worktreeRemovalToast(outcome(WorktreeRemovalOutcome.UNSPECIFIED), false))
+      .toBe('Worktree kept: LeapMux does not track it')
   })
 })
 
-describe('worktreeRemovalToast', () => {
-  // Fill the summary defaults so each case sets only the flags it exercises.
-  const s = (o: Partial<{ removed: boolean, failed: boolean, stillReferenced: boolean, unknown: boolean }> = {}) =>
-    ({
-      removed: false,
-      failed: false,
-      stillReferenced: false,
-      unknown: false,
-      ...o,
-    })
-
-  it('removed wins over everything, including a stale untracked snapshot and a sibling failure', () => {
-    expect(worktreeRemovalToast(s({
-      removed: true,
-      failed: true,
-      stillReferenced: true,
-      unknown: true,
-    }), false)).toBe('Worktree removed')
-    expect(worktreeRemovalToast(s({ removed: true }), true)).toBe('Worktree removed')
+describe('warnKeptBranch', () => {
+  beforeEach(() => {
+    vi.mocked(showWarnToast).mockClear()
   })
 
-  it('failed stays silent — the close pipeline already warn-toasted its detail', () => {
-    expect(worktreeRemovalToast(s({ failed: true }), true)).toBeNull()
-    // failed outranks still-referenced, unknown, and the untracked snapshot.
-    expect(worktreeRemovalToast(s({ failed: true, stillReferenced: true, unknown: true }), false)).toBeNull()
+  it('warns with the branch and the Worker\'s reason', () => {
+    warnKeptBranch(create(WorktreeBranchCleanupSchema, { branchName: 'feature/login', keptReason: KEPT_REASON }))
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith(`Kept branch feature/login. ${KEPT_REASON}`)
   })
 
-  it('still-referenced wins over unknown and a stale untracked snapshot (only a tracked worktree can report it)', () => {
-    expect(worktreeRemovalToast(s({ stillReferenced: true, unknown: true }), false))
-      .toBe('Worktree still in use elsewhere')
-    expect(worktreeRemovalToast(s({ stillReferenced: true }), true))
-      .toBe('Worktree still in use elsewhere')
+  it.each([
+    ['an absent cleanup', undefined],
+    [
+      'a deleted branch',
+      create(WorktreeBranchCleanupSchema, { branchName: 'feature/login' }),
+    ],
+  ])('stays silent for %s', (_label, cleanup) => {
+    warnKeptBranch(cleanup)
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+})
+
+describe('reportWorktreeRemoval', () => {
+  beforeEach(() => {
+    vi.mocked(showInfoToast).mockClear()
+    vi.mocked(showWarnToast).mockClear()
   })
 
-  it('unknown (RPC rejected / unreachable / threw) reports "could not confirm", outranking the inspect snapshot', () => {
-    // No definitive verdict from any tab: don't claim removed OR not-removed.
-    // Wins over both the untracked snapshot and the tracked "not removed".
-    expect(worktreeRemovalToast(s({ unknown: true }), false))
-      .toBe('Could not confirm the worktree removal')
-    expect(worktreeRemovalToast(s({ unknown: true }), true))
-      .toBe('Could not confirm the worktree removal')
+  it('shows the removal and warns about a kept branch', () => {
+    reportWorktreeRemoval(removed({ branchName: 'feature/login', keptReason: KEPT_REASON }), true)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Worktree removed')
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith(`Kept branch feature/login. ${KEPT_REASON}`)
   })
 
-  it('untracked snapshot with no other outcome reports "not tracked"', () => {
-    expect(worktreeRemovalToast(s(), false))
-      .toBe('Worktree kept: LeapMux does not track it')
+  it('names a deleted branch and warns about nothing', () => {
+    reportWorktreeRemoval(removed({ branchName: 'feature/login' }), true)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Worktree and branch feature/login removed')
+    expect(showWarnToast).not.toHaveBeenCalled()
   })
 
-  it('tracked but nothing removed reports "not removed" (e.g. a startup-race strand the GC will reclaim)', () => {
-    expect(worktreeRemovalToast(s(), true))
-      .toBe('Worktree not removed')
+  it('stays silent for a failure', () => {
+    reportWorktreeRemoval(outcome(WorktreeRemovalOutcome.FAILED), true)
+    expect(showInfoToast).not.toHaveBeenCalled()
+    expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('reports an absent outcome without a branch warning', () => {
+    reportWorktreeRemoval(undefined, true)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Could not confirm the worktree removal')
+    expect(showWarnToast).not.toHaveBeenCalled()
   })
 })
 
@@ -148,7 +124,7 @@ describe('toastCloseFailure', () => {
   })
 
   it('warns with the message and the detail of a partial failure', () => {
-    toastCloseFailure(create(CloseTabResponseSchema, {
+    toastCloseFailure(create(TabCloseOutcomeSchema, {
       failureMessage: 'Failed to remove worktree',
       failureDetail: 'git worktree remove: exit 128',
     }))
@@ -156,66 +132,18 @@ describe('toastCloseFailure', () => {
   })
 
   it('warns with the message alone when the detail is empty', () => {
-    toastCloseFailure(create(CloseTabResponseSchema, { failureMessage: 'Failed to remove worktree' }))
+    toastCloseFailure(create(TabCloseOutcomeSchema, { failureMessage: 'Failed to remove worktree' }))
     expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to remove worktree')
   })
 
   it.each([
-    ['an absent response', undefined],
+    ['an absent outcome', undefined],
     [
-      'a response with no failure message',
-      create(CloseTabResponseSchema, { failureDetail: 'ignored without a message' }),
+      'an outcome with no failure message',
+      create(TabCloseOutcomeSchema, { failureDetail: 'ignored without a message' }),
     ],
   ])('stays silent for %s', (_label, response) => {
     toastCloseFailure(response)
     expect(showWarnToast).not.toHaveBeenCalled()
-  })
-})
-
-// The close RPC answers with the CloseTabResponse itself now. These pin that
-// the helper hands that response through, and keeps undefined for a rejected
-// RPC alone.
-describe('awaitCloseResult', () => {
-  beforeEach(() => {
-    vi.mocked(showWarnToast).mockClear()
-  })
-
-  it('resolves with the response itself and warns nothing for a clean close', async () => {
-    const response = create(CloseTabResponseSchema, { worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
-
-    await expect(awaitCloseResult(Promise.resolve(response), 'Failed to close tab')).resolves.toBe(response)
-    expect(showWarnToast).not.toHaveBeenCalled()
-  })
-
-  // An empty response is the worker's definitive no-op (UNSPECIFIED), not a
-  // missing verdict. Reading it as undefined would report "could not confirm".
-  it('resolves an empty response as a definitive outcome, not as unknown', async () => {
-    const response = create(CloseTabResponseSchema)
-
-    const result = await awaitCloseResult(Promise.resolve(response), 'Failed to close tab')
-
-    expect(result).toBe(response)
-    expect(summarizeWorktreeCloses([result]).unknown).toBe(false)
-  })
-
-  it('warns about a partial failure and still resolves with the response', async () => {
-    const response = create(CloseTabResponseSchema, {
-      worktreeRemoval: WorktreeRemovalOutcome.FAILED,
-      failureMessage: 'Failed to remove worktree',
-      failureDetail: 'exit 128',
-    })
-
-    await expect(awaitCloseResult(Promise.resolve(response), 'Failed to close tab')).resolves.toBe(response)
-    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to remove worktree: exit 128')
-  })
-
-  it('warns with the label and resolves undefined when the RPC rejects', async () => {
-    const error = new Error('worker unreachable')
-
-    const result = await awaitCloseResult(Promise.reject(error), 'Failed to close tab')
-
-    expect(result).toBeUndefined()
-    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to close tab', error)
-    expect(summarizeWorktreeCloses([result]).unknown).toBe(true)
   })
 })

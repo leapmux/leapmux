@@ -10,7 +10,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -70,11 +69,9 @@ func TestCloseAgent_ClearsPendingControlRequests(t *testing.T) {
 
 	requestID := seedPendingControlRequest(t, ctx, svc, w, "agent-close", "ws-1")
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab: agentTabIdent("agent-close"),
-	}, w)
-
-	require.Empty(t, w.errors, "unexpected RPC errors: %+v", w.errors)
+	})
 	assertControlRequestsCleared(t, ctx, svc, w, "agent-close", requestID)
 }
 

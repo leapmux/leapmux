@@ -15,7 +15,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabById } from './helpers/ui'
-import { commitFile, initGitRepo } from './helpers/worktree'
+import { branchExists, commitFile, initGitRepo } from './helpers/worktree'
 
 test.describe('control CLI files, git, and worktrees', () => {
   test('browses, reads, searches, globs, opens, and configures file tabs on a worker', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -303,14 +303,16 @@ test.describe('control CLI files, git, and worktrees', () => {
     ]) as { path?: string, branch?: string }
     expect(wtInspect).toBeTruthy()
 
+    // The branch has no commit of its own, so it is merged into HEAD, and the
+    // plain command deletes it with the worktree.
     await runCLI(cli, [
       'worktree',
       'remove',
       wtCreated.path,
-      '--delete-branch',
       ...gitFlags,
     ])
     expect(existsSync(wtCreated.path)).toBe(false)
+    expect(branchExists(repoDir, 'feat/cli-wt')).toBe(false)
 
     await runCLI(cli, [
       'terminal',

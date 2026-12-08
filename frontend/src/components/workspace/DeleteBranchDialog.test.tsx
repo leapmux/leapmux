@@ -202,7 +202,7 @@ describe('DeleteBranchDialog', () => {
       renderDialog({ isWorktree: true })
 
       await waitFor(() => expect(screen.getByTestId('branch-delete-consequence').textContent)
-        .toBe('Deleting removes this worktree directory. Its branch stays available.'))
+        .toBe('Deleting removes this worktree directory and its branch. Commits that no other branch or remote holds are lost.'))
     })
 
     it('states what a branch delete does to the working directory', async () => {

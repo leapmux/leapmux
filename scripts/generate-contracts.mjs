@@ -697,6 +697,20 @@ export function checkTerminal(v) {
 }
 
 // ---------------------------------------------------------------------------
+// tab-close: the times of a background tab close
+// ---------------------------------------------------------------------------
+
+export function checkTabClose(v) {
+  for (const key of ['closeBudgetSeconds', 'outcomeLifetimeSeconds', 'clientWaitSeconds'])
+    mustBe(Number.isSafeInteger(v[key]) && v[key] > 0, 'tab-close.json', `${key} must be a positive safe integer`)
+  // A client that gives up before the budget ends reports no outcome for a
+  // close that is still running. A client that waits past the outcome's
+  // lifetime can miss the outcome in the replay after a reconnect.
+  mustBe(v.closeBudgetSeconds < v.clientWaitSeconds && v.clientWaitSeconds < v.outcomeLifetimeSeconds, 'tab-close.json', 'clientWaitSeconds must be greater than closeBudgetSeconds and less than outcomeLifetimeSeconds')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
 // file-read: the default size of one file read
 // ---------------------------------------------------------------------------
 
@@ -8671,6 +8685,34 @@ export const BROWSER_PROVIDED_BYTES_MAX = ${v.providedBytesMax} as const
 `
 }
 
+export function emitGoTabClose(v) {
+  return `${GO_HEADER('tab-close.json')}package contracts
+
+import "time"
+
+// The times of a background tab close.
+//
+// TabCloseBudget is the time that the Worker gives the stop and the process
+// join of one close. TabCloseOutcomeLifetime is how long the Worker keeps the
+// outcome of a close for a client that subscribes again. TabCloseClientWait is
+// how long a client waits for that outcome.
+const (
+${goConstBlock([
+  { name: 'TabCloseBudget', value: `${v.closeBudgetSeconds} * time.Second` },
+  { name: 'TabCloseOutcomeLifetime', value: `${v.outcomeLifetimeSeconds} * time.Second` },
+  { name: 'TabCloseClientWait', value: `${v.clientWaitSeconds} * time.Second` },
+])}
+)
+`
+}
+
+export function emitTsTabClose(v) {
+  return `${TS_HEADER('tab-close.json')}
+/** How long a client waits for the outcome of a background tab close, in milliseconds. */
+export const TAB_CLOSE_CLIENT_WAIT_MS = ${v.clientWaitSeconds * 1000} as const
+`
+}
+
 export function emitGoFileRead(v) {
   return `${GO_HEADER('file-read.json')}package contracts
 
@@ -9054,6 +9096,15 @@ const DOMAINS = [
       checkBrowserFiles(v, read('wire'))
       out['backend/generated/contracts/browser-files.go'] = emitGoBrowserFiles(v)
       out['frontend/src/generated/contracts/browser-files.ts'] = emitTsBrowserFiles(v)
+    },
+  },
+  {
+    name: 'tab-close',
+    emit(out, read) {
+      const v = read('tab-close')
+      checkTabClose(v)
+      out['backend/generated/contracts/tab-close.go'] = emitGoTabClose(v)
+      out['frontend/src/generated/contracts/tab-close.ts'] = emitTsTabClose(v)
     },
   },
   {

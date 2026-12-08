@@ -116,6 +116,21 @@ beforeEach(() => {
 })
 
 describe('callWorker retries an Unavailable reply', () => {
+  it('returns the first Unavailable reply when the caller turns the retry off', async () => {
+    const { workerGit } = await import('./workerRpc')
+    const refusal = unavailable()
+    callWorkerMock.mockRejectedValueOnce(refusal).mockResolvedValue({})
+    await expect(workerGit.removeReviewedWorktree('w-1', { path: '/wt' }, { retryUnavailable: false })).rejects.toBe(refusal)
+    expect(callWorkerMock).toHaveBeenCalledOnce()
+  })
+
+  it('passes waitWhileConnected to the channel manager', async () => {
+    const { workerGit } = await import('./workerRpc')
+    callWorkerMock.mockResolvedValue({})
+    await workerGit.removeReviewedWorktree('w-1', { path: '/wt' }, { waitWhileConnected: true })
+    expect(callWorkerMock).toHaveBeenCalledExactlyOnceWith('w-1', WorkerGitService.method.removeReviewedWorktree, { path: '/wt' }, { waitWhileConnected: true }, expect.anything())
+  })
+
   // The worker declares Unavailable as "the caller should retry": an
   // incomplete provider scan, a subagent registry that is not loaded, and
   // a steering message that arrives too early all answer with it. Handling

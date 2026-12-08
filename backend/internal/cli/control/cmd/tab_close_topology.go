@@ -472,13 +472,14 @@ func finishPlannedTabClose(ctx context.Context, cc *crdtCall, topology tabCloseT
 		tabs := byWorker[host]
 		workersGroup.Go(func() error {
 			channelErr := withBestEffortWorkerChannel(ctx, cc.c, host, func(w workerCall) error {
+				watch := newCloseOutcomeWatch(cc.c, w)
 				var tabsGroup errgroup.Group
 				tabsGroup.SetLimit(8)
 				for _, tab := range tabs {
 					tabsGroup.Go(func() error {
-						resp, err := dispatchWorkerClose(func(method string, in, out proto.Message) error {
+						resp, err := dispatchWorkerClose(ctx, func(method string, in, out proto.Message) error {
 							return w.Call(ctx, method, in, out)
-						}, host, tab.TabID, tab.TabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+						}, watch, host, tab.TabID, tab.TabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 						resultsMu.Lock()
 						results[tab.TabID] = topologyCloseResult(tab, action, busyOverride, resp, err)
 						resultsMu.Unlock()
@@ -515,7 +516,7 @@ func finishPlannedTabClose(ctx context.Context, cc *crdtCall, topology tabCloseT
 	return out
 }
 
-func topologyCloseResult(tab crdt.TabRef, action string, busyOverride bool, response *leapmuxv1.CloseTabResponse, err error) *tabCloseResult {
+func topologyCloseResult(tab crdt.TabRef, action string, busyOverride bool, response *leapmuxv1.TabCloseOutcome, err error) *tabCloseResult {
 	result := &tabCloseResult{
 		ID: tab.TabID, Type: resolve.TabTypeWireName(tab.TabType), Status: "ok", Tombstoned: true,
 		Worktree: action, BusyOverride: busyOverride, Teardown: enumToken(response.GetTeardownState()),

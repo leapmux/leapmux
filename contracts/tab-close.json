@@ -1,0 +1,6 @@
+{
+  "_readme": "Times of a background tab close that both the Worker and its clients read. The Worker gives the stop and the process join of one close closeBudgetSeconds, and keeps the outcome for outcomeLifetimeSeconds. A client that waits for the outcome gives up after clientWaitSeconds. The generator checks that the client waits longer than the budget, and shorter than the Worker keeps the outcome, so a replay after a reconnect still finds it. One close also spends up to two Worker attempts outside the budget. An attempt is the Worker's api_timeout, 10 seconds by default, which no client can read. So with an api_timeout of 30 seconds or more, a slow close can outlast the client's wait. No budget covers the worktree removal of a REMOVE close, so a very slow removal can outlast the client's wait too.",
+  "closeBudgetSeconds": 60,
+  "outcomeLifetimeSeconds": 600,
+  "clientWaitSeconds": 120
+}

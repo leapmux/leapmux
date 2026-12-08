@@ -1,5 +1,6 @@
 /// <reference types="vitest/globals" />
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
 import type { UserNotificationContent } from '~/lib/userNotification'
@@ -11,11 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { NotificationDestinationSchema, QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { getCRDTBridge, setCRDTBridge, setTabWorkerId, tombstoneTab } from '~/lib/crdt'
+import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
 import { createSshHostsStore } from '~/stores/sshHosts.store'
 import { useMetadataSweep } from '~/stores/tabMetadata.store'
-import { emitAddTab } from '~/stores/tabOps'
+import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
 import { installTestBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabStores'
@@ -33,6 +36,7 @@ interface OpenedStream {
   onTabStatusChanged: (evt: { tabId: string, status: TabStatusView | undefined }) => void
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[]) => void
   onSshHostsChanged: (hosts: SshHost[]) => void
+  onTabCloseFinished: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }) => void
   onSubscribed: () => void
   closed: boolean
 }
@@ -64,6 +68,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabStatusChanged: o.onTabStatusChanged as OpenedStream['onTabStatusChanged'],
     onTabTunnelsChanged: o.onTabTunnelsChanged as OpenedStream['onTabTunnelsChanged'],
     onSshHostsChanged: o.onSshHostsChanged as OpenedStream['onSshHostsChanged'],
+    onTabCloseFinished: o.onTabCloseFinished as OpenedStream['onTabCloseFinished'],
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
     closed: false,
   }
@@ -183,6 +188,44 @@ describe('useWorkerPrivateStreams', () => {
 
       expect(opened.map(o => o.workerId)).toEqual(['w1'])
       dispose()
+    })
+  })
+
+  // The close of a Worker's last tab takes the last reason for its stream, but
+  // that stream must deliver the outcome of the close.
+  it('keeps the stream of a worker that holds a close waiter until the outcome arrives', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        emitAddTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: s.harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        s.run()
+        await flush()
+        const stream = firstOpened()
+        const waiter = awaitTabCloseOutcome('w1')
+
+        emitRemoveTab(TabType.AGENT, 'a1')
+        await flush()
+        expect(stream.closed, 'the waiter keeps the stream').toBe(false)
+
+        stream.onTabCloseFinished({
+          tabId: 'a1',
+          tabType: TabType.AGENT,
+          closeId: waiter.closeId,
+          outcome: create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }),
+        })
+        expect((await waiter.outcome)?.teardownState).toBe(TabTeardownState.CONFIRMED)
+        await flush()
+        expect(stream.closed, 'the stream closes once no waiter needs it').toBe(true)
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

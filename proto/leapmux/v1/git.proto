@@ -71,6 +71,9 @@ service WorkerGitService {
   rpc RemoveGitWorktree(RemoveGitWorktreeRequest) returns (RemoveGitWorktreeResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
   }
+  rpc RemoveReviewedWorktree(RemoveReviewedWorktreeRequest) returns (RemoveReviewedWorktreeResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
 }
 
 // GitSetup prepares the working directory of a new agent or terminal. Absent
@@ -242,10 +245,10 @@ message InspectLastTabCloseResponse {
   // Every subagent BELOW an AGENT tab, at any depth, in no particular order.
   // Empty for every other tab type.
   //
-  // Reported HERE, and not only on CloseTabResponse, so a client can tombstone
+  // Reported HERE, and not only on TabCloseOutcome, so a client can tombstone
   // the subtree in the SAME batch as the tab it is closing, with the children
   // ahead of their parent. A client that learns the ids only from the close
-  // response must tombstone the parent first, and every peer then briefly
+  // outcome must tombstone the parent first, and every peer then briefly
   // promotes the orphaned children to top-level rows claiming a lineage the user
   // can no longer see -- which for a worktree-removing close lasts as long as
   // the teardown.
@@ -269,6 +272,10 @@ message InspectLastTabCloseResponse {
   // An asynchronous removal is what makes that necessary: once the tab
   // is gone, no client has a surface left to report a refusal.
   string worktree_removal_blocked_reason = 11;
+  // The commit that HEAD of the checkout pointed at when the Worker
+  // inspected it. Set on a WORKTREE prompt, the one response that offers the
+  // removal. Empty for an unborn HEAD.
+  string head_commit = 12;
 }
 
 message InspectTabsCloseRequest {
@@ -664,16 +671,38 @@ message CreateGitWorktreeResponse {
 
 message RemoveGitWorktreeRequest {
   string path = 1;
+  // Remove a worktree with modified or untracked files, and delete its
+  // branch even when the branch is not merged.
   bool force = 2;
-  // When true, also delete the local branch that was checked out in the worktree.
-  bool delete_branch = 3;
-  string removal_selection_id = 4;
+  // Keep the local branch that the worktree had checked out. Otherwise the
+  // Worker deletes it at the commit that the removal read. Without force, it
+  // refuses the removal when that commit is not merged into the branch's
+  // upstream, or into HEAD when the branch has no upstream.
+  bool keep_branch = 3;
 }
 
 message RemoveGitWorktreeResponse {
-  ReviewedWorktreeRemovalOutcome reviewed_outcome = 1;
-  string reviewed_error_hint = 2;
+  // Set when the Worker tried to delete the branch.
+  WorktreeBranchCleanup branch_cleanup = 1;
+}
+
+// Removes a checkout that InspectBranchDeletion or InspectTabsClose reviewed,
+// and deletes its branch at the reviewed commit.
+message RemoveReviewedWorktreeRequest {
+  string path = 1;
+  // The removal_selection_id of the inspection that the user confirmed.
+  string removal_selection_id = 2;
+  // The tabs that the caller closes for this removal. The Worker waits, up
+  // to a deadline, until none of them is live or still closing.
+  repeated TabIdent closing_tabs = 3;
+}
+
+message RemoveReviewedWorktreeResponse {
+  ReviewedWorktreeRemovalOutcome outcome = 1;
+  string error_hint = 2;
   string cleanup_warning = 3;
+  // Set when outcome is CONFIRMED.
+  WorktreeBranchCleanup branch_cleanup = 4;
 }
 
 enum ReviewedWorktreeRemovalOutcome {

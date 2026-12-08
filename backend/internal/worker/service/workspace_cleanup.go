@@ -44,7 +44,7 @@ func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel
 			}
 			eligible = append(eligible, tab)
 		}
-		for i, result := range svc.closeRetiredTabs(ctx, caller.UserID.String(), eligible, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP) {
+		for i, result := range svc.closeRetiredTabs(ctx, caller.UserID.String(), eligible) {
 			switch result.GetTeardownState() {
 			case teardownConfirmed:
 			case teardownFailed:

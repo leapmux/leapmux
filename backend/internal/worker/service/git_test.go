@@ -1351,6 +1351,47 @@ func TestInspectLastTabClose_BranchMissingRemotePrompts(t *testing.T) {
 // observe the skipped subprocesses directly from a test, but we can
 // assert that the diff_* and push_* fields are left zero — those are
 // only populated when the full inspect path runs.
+// Each WORKTREE response carries the commit that the removal pins, the early
+// return included: the dialog adopts every refreshed response, so an empty
+// commit there would pin an unborn HEAD. A BRANCH prompt offers no removal and
+// carries no commit.
+func TestInspectLastTabClose_WorktreePromptCarriesHeadCommit(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	repoDir := initRepo(t)
+	wtDir := filepath.Join(t.TempDir(), "inspect-head-wt")
+	run(t, repoDir, "git", "worktree", "add", "-b", "inspect-head", wtDir)
+	run(t, wtDir, "git", "commit", "--allow-empty", "-m", "worktree only")
+	head := strings.TrimSpace(run(t, wtDir, "git", "rev-parse", "HEAD"))
+	wtID, err := svc.ensureTrackedWorktree(context.Background(), wtDir)
+	require.NoError(t, err)
+	createAgentForPath(t, svc, "agent-head-1", wtDir)
+	svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-head-1")
+
+	prompt, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-head-1", "")
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE, prompt.GetTarget())
+	require.True(t, prompt.GetShouldPrompt())
+	assert.Equal(t, head, prompt.GetHeadCommit())
+
+	createAgentForPath(t, svc, "agent-head-2", wtDir)
+	svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-head-2")
+	shared, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-head-1", "")
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE, shared.GetTarget())
+	require.False(t, shared.GetShouldPrompt(), "another live tab uses the checkout")
+	assert.Equal(t, head, shared.GetHeadCommit())
+
+	createAgentForPath(t, svc, "agent-head-branch", repoDir)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("dirty\n"), 0o644))
+	branch, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-head-branch", "")
+	require.NoError(t, err)
+	require.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH, branch.GetTarget())
+	require.True(t, branch.GetShouldPrompt())
+	assert.Empty(t, branch.GetHeadCommit())
+}
+
 func TestInspectLastTabClose_WorktreeMultiTabFastPath(t *testing.T) {
 	t.Parallel()
 
@@ -1433,7 +1474,7 @@ func TestInspectLastTabClose_WorktreeFileTabHoldsWorktree(t *testing.T) {
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		"file-tab-1",
 		"user-1",
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+		worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP},
 		func() {},
 		func() (bool, error) {
 			err := svc.TabPayloads.RevokeRow(context.Background(), "user-1", "file-tab-1")
@@ -2078,7 +2119,7 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		"file-only-tab",
 		"user-1",
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE},
 		func() {},
 		func() (bool, error) {
 			err := svc.TabPayloads.RevokeRow(context.Background(), "user-1", "file-only-tab")
@@ -7319,7 +7360,7 @@ func assertUnconfirmedWorktreePreserved(t *testing.T, svc *Service, ctx context.
 			untracked[name] = content
 		}
 	}
-	result := svc.closeAgentTabCommon("user-1", tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+	result := svc.closeAgentTabCommon("user-1", tabID, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.WorktreeRemoval)
 	if before != nil {
 		assert.DirExists(t, wt.WorktreePath)
@@ -7728,7 +7769,7 @@ func TestSubdirectorySymlinkUsesCanonicalGitTopLevel(t *testing.T) {
 		if !tc.prompt {
 			assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE, resp.Target)
 		}
-		closed := svc.closeAgentTabCommon("user-1", tc.id, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, nil)
+		closed := svc.closeAgentTabCommon("user-1", tc.id, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP}, nil)
 		assert.Empty(t, closed.FailureMessage)
 	}
 }

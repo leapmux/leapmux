@@ -592,18 +592,26 @@ type closeDispatcher struct {
 	agents    []*leapmuxv1.AgentInfo
 	terminals []*leapmuxv1.TerminalProcesses
 	busyError *connect.Error
-	// closeTab, when non-nil, answers CloseTab, for a test that needs the whole
-	// close to succeed. Otherwise CloseTab fails as any other method does.
-	closeTab *leapmuxv1.CloseTabResponse
+	// closeTab, when non-nil, is the outcome that CloseTab reports, for a test
+	// that needs the whole close to succeed. Otherwise CloseTab fails as any
+	// other method does.
+	closeTab *leapmuxv1.TabCloseOutcome
+	// feed streams the outcome of each CloseTab, as the Worker's private
+	// events do.
+	feed closeOutcomeFeed
 
 	mu      sync.Mutex
 	methods []string
 }
 
-func (d *closeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+func (d *closeDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 	d.mu.Lock()
 	d.methods = append(d.methods, req.GetMethod())
 	d.mu.Unlock()
+	if req.GetMethod() == leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure {
+		d.feed.serve(ctx, w)
+		return
+	}
 	if d.busyError != nil && (req.GetMethod() == leapmuxv1connect.WorkerAgentServiceListAgentsProcedure ||
 		req.GetMethod() == leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure) {
 		_ = w.SendError(int32(d.busyError.Code()), d.busyError.Message())
@@ -618,8 +626,8 @@ func (d *closeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req 
 			return
 		}
 		reply = singleCheckoutInspectionFixture(d.inspect, input.GetTabs(), input.GetPrepareCheckoutActions())
-	case leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure:
-		reply = &leapmuxv1.RemoveGitWorktreeResponse{ReviewedOutcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED}
+	case leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure:
+		reply = &leapmuxv1.RemoveReviewedWorktreeResponse{Outcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED}
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		var input leapmuxv1.ListAgentsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &input); err != nil {
@@ -646,7 +654,8 @@ func (d *closeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req 
 			_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 			return
 		}
-		reply = d.closeTab
+		d.feed.answer(w, req.GetPayload(), d.closeTab)
+		return
 	default:
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 		return
@@ -766,7 +775,7 @@ func tabCloseArgs(hubURL string) []string {
 func TestRunTabClose_HubClientRunsTheCloseOverOneChannel(t *testing.T) {
 	disp := &closeDispatcher{
 		inspect:  &leapmuxv1.InspectLastTabCloseResponse{},
-		closeTab: &leapmuxv1.CloseTabResponse{},
+		closeTab: &leapmuxv1.TabCloseOutcome{},
 	}
 	hub := tabCloseHub()
 	harness := startHubChannelHarness(t, hub, disp)
@@ -778,11 +787,18 @@ func TestRunTabClose_HubClientRunsTheCloseOverOneChannel(t *testing.T) {
 	assert.NotContains(t, data, "worker_close_error", "the teardown ran on the same live channel")
 
 	assert.Contains(t, hub.called(), leapmuxv1connect.UserCRDTSubmitOpsProcedure)
+	called := disp.called()
+	require.Len(t, called, 4)
 	assert.Equal(t, []string{
 		leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
 		leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
+	}, called[:2])
+	// The close subscribes to the Worker's private events for its outcome
+	// before it sends CloseTab; the two can reach the Worker in either order.
+	assert.ElementsMatch(t, []string{
+		leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure,
 		leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-	}, disp.called())
+	}, called[2:])
 	assert.Equal(t, 1, harness.channelOpens(), "the close pays for one handshake")
 }
 
@@ -803,7 +819,7 @@ func TestRunTabClose_HubClientKeepsTheTabWhenTheWorkerRefusesTheInspect(t *testi
 // open, so each call opens its own and reports channel_open_failed, which
 // allows the close through the CRDT alone.
 func TestRunTabClose_HubClientTombstonesTheTabOfAnUnreachableWorker(t *testing.T) {
-	disp := &closeDispatcher{inspect: &leapmuxv1.InspectLastTabCloseResponse{}, closeTab: &leapmuxv1.CloseTabResponse{}}
+	disp := &closeDispatcher{inspect: &leapmuxv1.InspectLastTabCloseResponse{}, closeTab: &leapmuxv1.TabCloseOutcome{}}
 	hub := tabCloseHub()
 	hub.refuseChannelOpen = connect.NewError(connect.CodeUnavailable, "worker is offline")
 	harness := startHubChannelHarness(t, hub, disp)
@@ -871,28 +887,6 @@ type recordedWorkerCall struct {
 	in     proto.Message
 }
 
-// recordingWorkerCaller returns a workerCaller that records instead of
-// dispatching, so the teardown routing can be asserted without a worker.
-func recordingWorkerCaller(calls *[]recordedWorkerCall) workerCaller {
-	return func(method string, in, _ proto.Message) error {
-		*calls = append(*calls, recordedWorkerCall{method: method, in: in})
-		return nil
-	}
-}
-
-// replyingWorkerCaller records like the above and also writes a canned reply
-// into the caller's `out` message, so a response field can be asserted.
-func replyingWorkerCaller(calls *[]recordedWorkerCall, reply proto.Message) workerCaller {
-	return func(method string, in, out proto.Message) error {
-		*calls = append(*calls, recordedWorkerCall{method: method, in: in})
-		if reply != nil {
-			proto.Reset(out)
-			proto.Merge(out, reply)
-		}
-		return nil
-	}
-}
-
 // The subagent tabs an agent close retires come from the WORKER: an agent id is
 // also its tab id, and the CRDT's TabRecord carries no parent link, so the CLI
 // cannot derive the subtree itself. Dropping the response on the floor is what
@@ -900,10 +894,13 @@ func replyingWorkerCaller(calls *[]recordedWorkerCall, reply proto.Message) work
 // subagent tab behind.
 func TestDispatchWorkerClose_AgentReturnsTheSubagentTabsToRetire(t *testing.T) {
 	var calls []recordedWorkerCall
+	feed := &closeOutcomeFeed{}
 	closeResp, err := dispatchWorkerClose(
-		replyingWorkerCaller(&calls, &leapmuxv1.CloseTabResponse{
+		t.Context(),
+		answeringWorkerCaller(&calls, feed, &leapmuxv1.TabCloseOutcome{
 			DescendantAgentIds: []string{"grandchild-1", "child-1"},
 		}),
+		closeWatchOf(t, feed),
 		"w1", "root-1",
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
 		leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
@@ -929,8 +926,11 @@ func TestDispatchWorkerClose_ReportsNoSubagentsForOtherTabs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []recordedWorkerCall
+			feed := &closeOutcomeFeed{}
 			closeResp, err := dispatchWorkerClose(
-				recordingWorkerCaller(&calls),
+				t.Context(),
+				answeringWorkerCaller(&calls, feed, &leapmuxv1.TabCloseOutcome{}),
+				closeWatchOf(t, feed),
 				tc.workerID, "t-1",
 				tc.tabType,
 				leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
@@ -946,10 +946,11 @@ func TestDispatchWorkerClose_ReportsNoSubagentsForOtherTabs(t *testing.T) {
 // not happen.
 func TestDispatchWorkerClose_AgentReportsNoSubagentsWhenTheCloseFails(t *testing.T) {
 	closeResp, err := dispatchWorkerClose(
-		func(_ string, _, out proto.Message) error {
-			proto.Merge(out, &leapmuxv1.CloseTabResponse{DescendantAgentIds: []string{"child-1"}})
+		t.Context(),
+		func(string, proto.Message, proto.Message) error {
 			return errors.New("worker unreachable")
 		},
+		closeWatchOf(t, &closeOutcomeFeed{}),
 		"w1", "root-1",
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
 		leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
@@ -965,8 +966,11 @@ func TestDispatchWorkerClose_AgentReportsNoSubagentsWhenTheCloseFails(t *testing
 // worktree the user asked to remove simply stays.
 func TestDispatchWorkerClose_FileTabRevokesPathWithAction(t *testing.T) {
 	var calls []recordedWorkerCall
+	feed := &closeOutcomeFeed{}
 	_, err := dispatchWorkerClose(
-		recordingWorkerCaller(&calls),
+		t.Context(),
+		answeringWorkerCaller(&calls, feed, &leapmuxv1.TabCloseOutcome{}),
+		closeWatchOf(t, feed),
 		"w1", "file-1",
 		leapmuxv1.TabType_TAB_TYPE_FILE,
 		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
@@ -1000,8 +1004,11 @@ func TestDispatchWorkerClose_SendsEveryTabTypeThroughCloseTab(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls []recordedWorkerCall
+			feed := &closeOutcomeFeed{}
 			_, err := dispatchWorkerClose(
-				recordingWorkerCaller(&calls),
+				t.Context(),
+				answeringWorkerCaller(&calls, feed, &leapmuxv1.TabCloseOutcome{}),
+				closeWatchOf(t, feed),
 				tc.workerID, "t-1",
 				tc.tabType,
 				leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,

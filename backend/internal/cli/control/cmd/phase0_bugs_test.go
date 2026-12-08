@@ -101,10 +101,13 @@ func TestCloseTabOnWorker_PreservesWorktreeAndFailureFields(t *testing.T) {
 
 type closeTabOutcomeDispatcher struct {
 	tabID string
+	feed  closeOutcomeFeed
 }
 
-func (d *closeTabOutcomeDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+func (d *closeTabOutcomeDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
+		d.feed.serve(ctx, rw)
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:
 		writeProtoResponse(rw, &leapmuxv1.InspectTabsCloseResponse{
 			Items: []*leapmuxv1.TabCloseInspection{{
@@ -125,13 +128,13 @@ func (d *closeTabOutcomeDispatcher) DispatchWith(_ context.Context, _ channel.Ca
 			Agents: []*leapmuxv1.AgentInfo{{Id: d.tabID, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE}},
 		})
 	case leapmuxv1connect.WorkerTabServiceCloseTabProcedure:
-		writeProtoResponse(rw, &leapmuxv1.CloseTabResponse{
+		d.feed.answer(rw, req.GetPayload(), &leapmuxv1.TabCloseOutcome{
 			TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED,
 		})
-	case leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure:
-		writeProtoResponse(rw, &leapmuxv1.RemoveGitWorktreeResponse{
-			ReviewedOutcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED,
-			ReviewedErrorHint: "directory not empty",
+	case leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure:
+		writeProtoResponse(rw, &leapmuxv1.RemoveReviewedWorktreeResponse{
+			Outcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED,
+			ErrorHint: "directory not empty",
 		})
 	default:
 		writeProtoResponse(rw, &leapmuxv1.CloseTabResponse{})

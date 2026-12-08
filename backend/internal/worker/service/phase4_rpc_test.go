@@ -198,14 +198,14 @@ func TestGitOps_DiffLogCommitAndWorktree(t *testing.T) {
 	require.Len(t, wMain.errors, 1)
 	assert.Equal(t, codeInvalidArgument, wMain.errors[0].code)
 
-	// Removes linked worktree cleanly.
+	// Removes linked worktree cleanly, with its merged branch.
 	wRm := &testResponseWriter{}
 	dispatch(d, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, &leapmuxv1.RemoveGitWorktreeRequest{
-		Path:         createResp.GetWorktreePath(),
-		DeleteBranch: true,
+		Path: createResp.GetWorktreePath(),
 	}, wRm)
 	require.Empty(t, wRm.errors)
 	assert.NoDirExists(t, createResp.GetWorktreePath())
+	assert.False(t, localBranchExists(t, repo, "feat-cli"), "a merged branch goes with its worktree")
 }
 
 func TestPhase4_UTF8SafetyLongLinesAndGlobEdgeCases(t *testing.T) {

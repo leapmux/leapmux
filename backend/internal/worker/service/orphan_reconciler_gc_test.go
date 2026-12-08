@@ -13,6 +13,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -660,4 +661,63 @@ func TestCleanupWorktreeLinksFailurePreventsConvergence(t *testing.T) {
 	count, err = svc.Queries.CountWorktreeTabs(ctx, "cleanup-failure")
 	require.NoError(t, err)
 	assert.Zero(t, count)
+}
+
+// TestSynchronousClosersReportNoOutcome pins that only a close that a client
+// requested reports an outcome. The reconciler's call can end before it closes
+// anything, as inside the orphan grace, so an outcome from it would be false.
+func TestSynchronousClosersReportNoOutcome(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a reconciler pass inside the grace", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		events := watchPrivateEvents(t, svc, d)
+		q := svc.Queries
+		ctx := context.Background()
+		require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
+			ID: "racing-agent", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+		listFn := func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+			return &leapmuxv1.ListOwnedTabsForWorkerResponse{OwnerUserId: "user-1"}, nil
+		}
+		clock := time.Now()
+		rec := NewOrphanReconciler(q, listFn, OrphanReconcilerOptions{
+			BeginTabReconciliation: svc.BeginTabReconciliation,
+			ResumeAgents:           ignoreAgentResume,
+			Now:                    func() time.Time { return clock },
+			TabGrace:               10 * time.Second,
+		})
+
+		rec.reconcileOnce(ctx)
+
+		assert.Empty(t, svc.closeOutcomes.replay(userid.MustNew("user-1")))
+		assert.False(t, svc.tabsClosing("user-1", []*leapmuxv1.TabIdent{agentTabIdent("racing-agent")}))
+		for _, event := range events.waitForSentinel(t, svc) {
+			assert.Nil(t, event.GetTabCloseFinished(), "a pass that closes nothing reports no outcome")
+		}
+	})
+
+	t.Run("the drain of a pending teardown", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		events := watchPrivateEvents(t, svc, d)
+		const agentID = "drained-agent"
+		seedAgent(t, svc, agentID)
+		tab := agentTabIdent(agentID)
+		// A close whose Worker stopped after the reservation leaves its
+		// teardown pending, and the drain finishes it.
+		row, err := svc.readTabCreationIdentity(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: agentID})
+		require.NoError(t, err)
+		params := db.SetTabTeardownPendingParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: agentID, TabType: int64(leapmuxv1.TabType_TAB_TYPE_AGENT)}
+		require.NoError(t, svc.reserveOrdinaryTabTeardown(t.Context(), params, row))
+
+		require.NoError(t, svc.DrainPendingTabTeardowns(t.Context()))
+
+		assert.Empty(t, svc.closeOutcomes.replay(userid.MustNew("user-1")))
+		assert.False(t, svc.tabsClosing("user-1", []*leapmuxv1.TabIdent{tab}))
+		for _, event := range events.waitForSentinel(t, svc) {
+			assert.Nil(t, event.GetTabCloseFinished(), "the drain reports no outcome")
+		}
+	})
 }

@@ -1,14 +1,17 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ArchivedPreviewState } from '~/components/shell/ArchivedPreviewDialog'
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import type { TabCreationCoordinator } from '~/components/shell/useTabCreation'
 import type { OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { RegisterTabPayloadRequest } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { CloseTabRequestSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCRDTClient } from '~/api/clients'
+import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -17,7 +20,7 @@ import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, LastTabCloseTarge
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { BatchCommittedSchema, BatchRejectionReason, BatchRejectionSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { CloseTabResponseSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { ChannelError } from '~/lib/channelError'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
@@ -26,8 +29,10 @@ import { buildCloseTileOps } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { makeMessage } from '~/test-support/messageFactory'
+import { answerCloseTab } from '~/test-support/tabCloseOutcomes'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
+import { REMOVE_REVIEWED, REVIEWED_HEAD } from '~/test-support/worktreeCloseChoices'
 
 // Default: every FILE / AGENT / TERMINAL close path now routes through
 // inspectLastTabClose, so a vi.fn() with no implementation would resolve
@@ -56,7 +61,7 @@ const mockGetGitInfo = vi.fn()
 const mockListAgents = vi.fn()
 const mockInspectTabsClose = vi.fn()
 const mockInspectWorktreeRemoval = vi.fn()
-const mockRemoveGitWorktree = vi.fn()
+const mockRemoveReviewedWorktree = vi.fn()
 const mockGetWorker = vi.fn()
 
 /** The removal proofs among the live-membership reads of the same RPC. */
@@ -81,7 +86,7 @@ vi.mock('~/api/clients', () => ({
 const mockInspectLastTabClose = vi.fn((..._args: unknown[]) => Promise.resolve({ shouldPrompt: false } as unknown))
 const mockPushBranch = vi.fn((..._args: unknown[]) => {})
 const mockRegisterTabPayload = vi.fn((..._args: unknown[]) => Promise.resolve({}))
-const mockCloseTab = vi.fn((..._args: unknown[]) => Promise.resolve({}))
+const mockCloseTab = vi.fn<(workerId: string, request: MessageInitShape<typeof CloseTabRequestSchema>) => Promise<unknown>>(answerCloseTab())
 const mockShowWarnToast = vi.fn()
 const mockShowInfoToast = vi.fn()
 
@@ -93,7 +98,7 @@ vi.mock('~/api/workerRpc', () => ({
     getGitInfo: (...args: unknown[]) => mockGetGitInfo(...args),
     inspectTabsClose: (...args: unknown[]) => mockInspectTabsClose(...args),
     inspectWorktreeRemoval: (...args: unknown[]) => mockInspectWorktreeRemoval(...args),
-    removeGitWorktree: (...args: unknown[]) => mockRemoveGitWorktree(...args),
+    removeReviewedWorktree: (...args: unknown[]) => mockRemoveReviewedWorktree(...args),
     inspectLastTabClose: (...args: unknown[]) => mockInspectLastTabClose(...args),
     pushBranch: (...args: unknown[]) => mockPushBranch(...args),
   },
@@ -120,7 +125,13 @@ vi.mock('~/api/workerRpc', () => ({
     },
   },
   workerTab: {
-    closeTab: (...args: unknown[]) => mockCloseTab(...args),
+    closeTab: (...args: unknown[]) => mockCloseTab(...args as [string, MessageInitShape<typeof CloseTabRequestSchema>]),
+  },
+  // awaitTabCloseOutcome reads the identity signal of the open scope.
+  channelManager: {
+    captureOpenScope: () => ({
+      identity: { signal: new AbortController().signal },
+    }),
   },
 }))
 
@@ -225,7 +236,7 @@ function setup(
     selection.setActiveById(TabType.AGENT, 'agent-a')
   }
 
-  // handleAgentClose / handleTerminalClose return Promise<CloseTabResponse |
+  // handleAgentClose / handleTerminalClose return Promise<TabCloseOutcome |
   // undefined>, but these tests only assert how they're invoked (call args),
   // not the resolved outcome, so a plain vi.fn() (resolving undefined) is enough.
   const handleAgentClose = vi.fn()
@@ -312,7 +323,7 @@ describe('useTabOperations', () => {
     mockRegisterTabPayload.mockReset()
     mockCloseTab.mockReset()
     mockRegisterTabPayload.mockImplementation(() => Promise.resolve({}))
-    mockCloseTab.mockImplementation(() => Promise.resolve({}))
+    mockCloseTab.mockImplementation(answerCloseTab())
     mockShowWarnToast.mockReset()
     mockShowInfoToast.mockReset()
   })
@@ -1791,7 +1802,7 @@ describe('useTabOperations', () => {
           // The commit phase is deferred to a microtask, so the teardown lands
           // after handleTabClose resolves.
           await flush()
-          expect(handleTerminalClose).toHaveBeenCalledWith('term-confirm', WorktreeAction.KEEP)
+          expect(handleTerminalClose).toHaveBeenCalledWith('term-confirm', KEEP_WORKTREE)
         }
         finally {
           dispose()
@@ -1835,7 +1846,7 @@ describe('useTabOperations', () => {
           // most needs to hear that a process is still writing into that
           // directory -- BranchStatusInfo only counts the tab.
           expect(ops.lastTabConfirmDialog.value()!.busyReason).toEqual(RUNNING_PROCESS)
-          ops.lastTabConfirmDialog.value()!.resolve('cancel')
+          ops.lastTabConfirmDialog.value()!.resolve({ kind: 'cancel' })
           expect(await closePromise).toBe(false)
         }
         finally {
@@ -1880,7 +1891,7 @@ describe('useTabOperations', () => {
           await flush()
           const dlg = ops.lastTabConfirmDialog.value()
           expect(dlg).not.toBeNull()
-          dlg!.resolve('cancel')
+          dlg!.resolve({ kind: 'cancel' })
           const ok = await closePromise
           expect(ok).toBe(false)
           expect(view.all().some(t => t.id === 'file-last')).toBe(true)
@@ -1908,7 +1919,7 @@ describe('useTabOperations', () => {
 
           const closePromise = ops.handleTabClose(tab)
           await flush()
-          ops.lastTabConfirmDialog.value()!.resolve('close-anyway')
+          ops.lastTabConfirmDialog.value()!.resolve({ kind: 'close-anyway' })
           const ok = await closePromise
           expect(ok).toBe(true)
           await Promise.resolve()
@@ -1929,24 +1940,29 @@ describe('useTabOperations', () => {
           const { view, ops, addFile } = setup()
           addFile('file-delete', '/tmp/myfile.go')
           const tab = view.getById(TabType.FILE, 'file-delete')!
-          mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true })
-          mockCloseTab.mockResolvedValueOnce({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
+          mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true, headCommit: REVIEWED_HEAD })
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
+            worktreeRemoval: WorktreeRemovalOutcome.REMOVED,
+            branchCleanup: { branchName: 'feature/login' },
+          }))
 
           const closePromise = ops.handleTabClose(tab)
           await flush()
-          ops.lastTabConfirmDialog.value()!.resolve('schedule-delete')
+          ops.lastTabConfirmDialog.value()!.resolve({ kind: 'schedule-delete', expectedHeadCommit: REVIEWED_HEAD })
           const ok = await closePromise
           expect(ok).toBe(true)
           await Promise.resolve()
           expect(mockCloseTab).toHaveBeenCalledTimes(1)
           const [, req] = mockCloseTab.mock.calls[0] ?? []
           expect((req as { worktreeAction: WorktreeAction }).worktreeAction).toBe(WorktreeAction.REMOVE)
+          expect((req as { expectedHeadCommit?: string }).expectedHeadCommit).toBe(REVIEWED_HEAD)
           // The report is the worker's verdict, not an optimistic promise at
           // click time: the toast follows the REMOVED outcome the close
-          // response carries.
+          // response carries, and names the deleted branch.
           await settle()
-          expect(mockShowInfoToast).toHaveBeenCalledWith('Worktree removed')
+          expect(mockShowInfoToast).toHaveBeenCalledWith('Worktree and branch feature/login removed')
           expect(mockShowInfoToast).not.toHaveBeenCalledWith('Worktree will be removed')
+          expect(mockShowWarnToast).not.toHaveBeenCalled()
         }
         finally {
           dispose()
@@ -2010,7 +2026,7 @@ describe('useTabOperations', () => {
         await ops.handleTabClose(tab)
 
         expect(ops.lastTabConfirmDialog.value()).toBeNull()
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.KEEP)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
       }
       finally {
         dispose()
@@ -2033,7 +2049,7 @@ describe('useTabOperations', () => {
         await flush()
         const dlg = ops.lastTabConfirmDialog.value()
         expect(dlg).not.toBeNull()
-        dlg!.resolve('cancel')
+        dlg!.resolve({ kind: 'cancel' })
         await closePromise
 
         expect(view.all().some(t => t.id === 'agent-a')).toBe(true)
@@ -2056,10 +2072,10 @@ describe('useTabOperations', () => {
 
         const closePromise = ops.handleTabClose(tab)
         await flush()
-        ops.lastTabConfirmDialog.value()!.resolve('close-anyway')
+        ops.lastTabConfirmDialog.value()!.resolve({ kind: 'close-anyway' })
         await closePromise
 
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.KEEP)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
       }
       finally {
         dispose()
@@ -2072,16 +2088,27 @@ describe('useTabOperations', () => {
       try {
         const { view, ops, handleAgentClose } = setup()
         const tab = view.getById(TabType.AGENT, 'agent-a')!
-        mockInspectLastTabClose.mockResolvedValueOnce({ shouldPrompt: true, target: LastTabCloseTarget.WORKTREE, worktreeId: 'wt-1' })
-        handleAgentClose.mockResolvedValue({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
+        // The dialog resolves the commit of the response that the user saw last,
+        // which a refresh after a push can change, so the close pins that one
+        // and not the first inspection's.
+        mockInspectLastTabClose.mockResolvedValueOnce({
+          shouldPrompt: true,
+          target: LastTabCloseTarget.WORKTREE,
+          worktreeId: 'wt-1',
+          headCommit: 'c1',
+        })
+        handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, {
+          worktreeRemoval: WorktreeRemovalOutcome.REMOVED,
+          branchCleanup: { branchName: 'feature/login', keptReason: 'Another worktree has this branch checked out.' },
+        }))
 
         const closePromise = ops.handleTabClose(tab)
         await flush()
         expect(handleAgentClose).not.toHaveBeenCalled()
-        ops.lastTabConfirmDialog.value()!.resolve('schedule-delete')
+        ops.lastTabConfirmDialog.value()!.resolve({ kind: 'schedule-delete', expectedHeadCommit: 'c2' })
         await closePromise
 
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.REMOVE)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', { action: WorktreeAction.REMOVE, expectedHeadCommit: 'c2' })
         // The single-tab close reports the worker's REAL outcome when it lands,
         // through the same mapper the Delete branch dialog uses. It no longer
         // promises a removal at click time -- which left STILL_REFERENCED and a
@@ -2089,6 +2116,7 @@ describe('useTabOperations', () => {
         await settle()
         expect(mockShowInfoToast).toHaveBeenCalledWith('Worktree removed')
         expect(mockShowInfoToast).not.toHaveBeenCalledWith('Worktree will be removed')
+        expect(mockShowWarnToast).toHaveBeenCalledWith('Kept branch feature/login. Another worktree has this branch checked out.')
       }
       finally {
         dispose()
@@ -2144,7 +2172,7 @@ describe('useTabOperations', () => {
         // `git worktree remove`, so the removal cannot be honoured.
         // (`handleAgentClose` is the seam that emits the CRDT tombstone; it is
         // stubbed here, so the assertion is that the commit phase RAN at all.)
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.KEEP)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
       }
       finally {
         dispose()
@@ -2217,7 +2245,7 @@ describe('useTabOperations', () => {
         await ops.handleTabClose(tab)
 
         expect(mockShowWarnToast).toHaveBeenCalledWith('git state unavailable; closed without checking for uncommitted or unpushed changes')
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.KEEP)
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', KEEP_WORKTREE)
       }
       finally {
         dispose()
@@ -2471,7 +2499,7 @@ describe('useTabOperations.handleTabClose subagent sweep', () => {
 
         const closePromise = ops.handleTabClose(view.getById(TabType.AGENT, 'agent-a')!)
         await flush()
-        ops.lastTabConfirmDialog.value()!.resolve('cancel')
+        ops.lastTabConfirmDialog.value()!.resolve({ kind: 'cancel' })
 
         expect(await closePromise).toBe(false)
         expect(handleAgentClose).not.toHaveBeenCalled()
@@ -2565,7 +2593,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockCloseTab.mockReset()
-    mockCloseTab.mockImplementation(() => Promise.resolve({}))
+    mockCloseTab.mockImplementation(answerCloseTab())
   })
 
   /**
@@ -2645,7 +2673,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
 
       expect(await ops.handleTabClose(tab)).toBe(true)
 
-      expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', WorktreeAction.KEEP)
+      expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', KEEP_WORKTREE)
       // And NOT by hand: a direct RPC here is exactly the duplicate that drifted.
       expect(mockCloseTab).not.toHaveBeenCalled()
       // No tombstone assertion: emitting it is the shared handler's job, and the
@@ -2667,7 +2695,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
 
       expect(await ops.handleTabClose(tab)).toBe(true)
 
-      expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', WorktreeAction.KEEP)
+      expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', KEEP_WORKTREE)
       expect(mockCloseTab).not.toHaveBeenCalled()
       dispose()
     })
@@ -2707,7 +2735,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockCloseTab.mockReset()
-    mockCloseTab.mockImplementation(() => Promise.resolve({}))
+    mockCloseTab.mockImplementation(answerCloseTab())
   })
 
   it('moves focusedTileId to the surviving active tab\'s tile when the focused tile empties', async () => {
@@ -2912,7 +2940,7 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockCloseTab.mockReset()
-    mockCloseTab.mockImplementation(() => Promise.resolve({}))
+    mockCloseTab.mockImplementation(answerCloseTab())
   })
 
   it('confirms an exact artifact close when the local tab record is stale', async () => {
@@ -3189,7 +3217,7 @@ describe('useTabOperations.closeTabWithAction', () => {
     mockInspectLastTabClose.mockReset()
     mockInspectLastTabClose.mockImplementation(() => Promise.resolve({ shouldPrompt: false } as unknown))
     mockCloseTab.mockReset()
-    mockCloseTab.mockImplementation(() => Promise.resolve({}))
+    mockCloseTab.mockImplementation(answerCloseTab())
   })
 
   it('dispatches AGENT tab to agentOps.handleAgentClose with the supplied action', () => {
@@ -3197,10 +3225,10 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { view, ops, handleAgentClose, handleTerminalClose } = setup()
       const agent = view.getById(TabType.AGENT, 'agent-a')!
 
-      ops.closeTabWithAction(agent, WorktreeAction.REMOVE)
+      ops.closeTabWithAction(agent, REMOVE_REVIEWED)
 
       expect(handleAgentClose).toHaveBeenCalledTimes(1)
-      expect(handleAgentClose).toHaveBeenCalledWith('agent-a', WorktreeAction.REMOVE)
+      expect(handleAgentClose).toHaveBeenCalledWith('agent-a', REMOVE_REVIEWED)
       expect(handleTerminalClose).not.toHaveBeenCalled()
       // Never goes through the inspect path — the dialog already chose
       // the worktree action.
@@ -3221,7 +3249,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { view, ops, handleAgentClose } = setup()
       const agent = view.getById(TabType.AGENT, 'agent-a')!
 
-      ops.closeTabWithAction(agent, WorktreeAction.REMOVE)
+      ops.closeTabWithAction(agent, REMOVE_REVIEWED)
 
       expect(handleAgentClose).toHaveBeenCalledTimes(1)
       expect(ops.closingTabKeys().has(`${TabType.AGENT}:agent-a`)).toBe(false)
@@ -3235,10 +3263,10 @@ describe('useTabOperations.closeTabWithAction', () => {
       addTerminal('term-1')
       const term = view.getById(TabType.TERMINAL, 'term-1')!
 
-      ops.closeTabWithAction(term, WorktreeAction.KEEP)
+      ops.closeTabWithAction(term, KEEP_WORKTREE)
 
       expect(handleTerminalClose).toHaveBeenCalledTimes(1)
-      expect(handleTerminalClose).toHaveBeenCalledWith('term-1', WorktreeAction.KEEP)
+      expect(handleTerminalClose).toHaveBeenCalledWith('term-1', KEEP_WORKTREE)
       expect(handleAgentClose).not.toHaveBeenCalled()
       dispose()
     })
@@ -3257,7 +3285,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       addFile('f1', '/x')
       const file = view.getById(TabType.FILE, 'f1')!
 
-      ops.closeTabWithAction(file, WorktreeAction.REMOVE)
+      ops.closeTabWithAction(file, REMOVE_REVIEWED)
 
       expect(handleAgentClose).not.toHaveBeenCalled()
       expect(handleTerminalClose).not.toHaveBeenCalled()
@@ -3280,16 +3308,18 @@ describe('useTabOperations.closeTabWithAction', () => {
         workerId: 'w-1',
       })
       const image = view.getById(TabType.IMAGE, 'img-1')!
-      mockCloseTab.mockResolvedValueOnce({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
+      mockCloseTab.mockImplementationOnce(answerCloseTab({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED }))
 
-      const result = await ops.closeTabWithAction(image, WorktreeAction.REMOVE)
+      const result = await ops.closeTabWithAction(image, REMOVE_REVIEWED)
 
       expect(mockCloseTab).toHaveBeenCalledExactlyOnceWith('w-1', {
         tab: { tabType: TabType.IMAGE, tabId: 'img-1' },
         worktreeAction: WorktreeAction.REMOVE,
+        closeId: expect.any(String),
+        expectedHeadCommit: REVIEWED_HEAD,
       })
-      // The response itself is the close outcome the delete-branch flow folds.
-      expect(result).toEqual({ worktreeRemoval: WorktreeRemovalOutcome.REMOVED })
+      // The outcome event is the close outcome the delete-branch flow folds.
+      expect(result?.worktreeRemoval).toBe(WorktreeRemovalOutcome.REMOVED)
       expect(view.getById(TabType.IMAGE, 'img-1')).toBeUndefined()
       dispose()
     })
@@ -3311,7 +3341,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       const file = view.getById(TabType.FILE, 'file-orphan')!
       mockShowWarnToast.mockClear()
 
-      const result = await ops.closeTabWithAction(file, WorktreeAction.REMOVE)
+      const result = await ops.closeTabWithAction(file, REMOVE_REVIEWED)
 
       expect(result).toBeUndefined()
       expect(mockCloseTab).not.toHaveBeenCalled()
@@ -3337,7 +3367,7 @@ describe('useTabOperations.closeTabWithAction', () => {
         const tab = view.getById(TabType.AGENT, 'agent-float')!
         emitRemoveTab(TabType.AGENT, 'agent-float')
 
-        ops.closeTabWithAction(tab, WorktreeAction.REMOVE)
+        ops.closeTabWithAction(tab, REMOVE_REVIEWED)
 
         expect(floatingWindowStore.state.windows).toHaveLength(0)
         expect(floatingWindowStore.getWindow(windowId)).toBeNull()
@@ -3360,7 +3390,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       emitRemoveTab(TabType.AGENT, 'agent-a')
       layoutStore.setFocusedTile(homeTileId)
 
-      ops.closeTabWithAction(closed, WorktreeAction.REMOVE)
+      ops.closeTabWithAction(closed, REMOVE_REVIEWED)
 
       expect(layoutStore.focusedTileId()).toBe(otherTileId)
       dispose()
@@ -3633,7 +3663,11 @@ describe('useTabOperations.closeTabWithAction', () => {
         })
         mockInspectTabsClose.mockResolvedValueOnce(initial).mockResolvedValueOnce(changed).mockResolvedValue(initial)
         mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
-        mockRemoveGitWorktree.mockResolvedValue({ reviewedOutcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+        // The Worker waits for each listed close, and refuses the removal of a
+        // checkout whose tab is still stopping.
+        mockRemoveReviewedWorktree.mockImplementation(async (_worker: string, request: { path: string }) => request.path === '/slow'
+          ? { outcome: ReviewedWorktreeRemovalOutcome.REFUSED, errorHint: 'a tab that uses this checkout is still stopping' }
+          : { outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
         const commit = vi.fn(async () => ({ kind: 'committed' } as const))
         getCRDTBridge()!.commit = commit
         const flow = ops.closeTabTree([root])
@@ -3643,24 +3677,86 @@ describe('useTabOperations.closeTabWithAction', () => {
           throw new Error('expected close review')
         await expect(firstTree.confirm(new Set())).resolves.toContain('checkout review changed')
         expect(commit).not.toHaveBeenCalled()
-        const held = deferred<import('~/generated/proto/leapmux/v1/worker_tab_pb').CloseTabResponse>()
-        handleAgentClose.mockReturnValueOnce(held.promise).mockResolvedValueOnce(create(CloseTabResponseSchema, { teardownState: TabTeardownState.CONFIRMED }))
+        const held = deferred<import('~/generated/proto/leapmux/v1/worker_tab_pb').TabCloseOutcome>()
+        handleAgentClose.mockReturnValueOnce(held.promise).mockResolvedValueOnce(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
         const secondTree = ops.closeTree()!
         if (secondTree.kind !== 'close')
           throw new Error('expected close review')
         const keys = secondTree.review.checkouts.map(row => JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName]))
         const confirmation = secondTree.confirm(new Set(keys))
         await settle()
-        expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', expect.objectContaining({ path: '/independent', removalSelectionId: 'independent' }))
-        held.resolve(create(CloseTabResponseSchema, { teardownState: TabTeardownState.FAILED }))
+        // Both removals leave right after the commit: the Worker, not the
+        // browser, waits for the closes.
+        expect(mockRemoveReviewedWorktree.mock.calls.map(([, request]) => [request.path, request.removalSelectionId]).sort())
+          .toEqual([
+            ['/independent', 'independent'],
+            ['/slow', 'slow'],
+          ])
+        held.resolve(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.FAILED }))
         await expect(confirmation).resolves.toBeUndefined()
         await expect(flow).resolves.toBe(true)
-        expect(mockShowWarnToast).toHaveBeenCalledWith('/slow was kept on disk. Worker cleanup failed.')
+        await settle()
+        expect(mockShowWarnToast).toHaveBeenCalledWith('The Worker refused to remove /slow. a tab that uses this checkout is still stopping')
+        expect(mockShowWarnToast).not.toHaveBeenCalledWith('/slow was kept on disk. Worker cleanup failed.')
       }
       finally {
         mockInspectTabsClose.mockReset()
         mockInspectWorktreeRemoval.mockReset()
-        mockRemoveGitWorktree.mockReset()
+        mockRemoveReviewedWorktree.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it('releases the tree close once the commit lands, while the reviewed removal still runs', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops, handleAgentClose } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+        publisher.publish(TabType.AGENT, 'agent-c', { workerId: 'w-1' })
+        publisher.publish(TabType.AGENT, 'agent-d', { workerId: 'w-1', parentTabId: 'agent-c' })
+        const root = view.getById(TabType.AGENT, 'agent-a')!
+        const otherRoot = view.getById(TabType.AGENT, 'agent-c')!
+        const prepared = makeReviewedCheckout(root.id)
+        prepared.checkouts[0]!.removalSelectionId = 'remove-token'
+        mockInspectTabsClose.mockResolvedValue(prepared)
+        mockInspectWorktreeRemoval.mockResolvedValue({ blockedReason: '' })
+        const removal = deferred<unknown>()
+        mockRemoveReviewedWorktree.mockReturnValue(removal.promise)
+        handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
+        getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' } as const))
+
+        let settled: boolean | undefined
+        void ops.closeTabTree([root]).then((value) => {
+          settled = value
+        })
+        await settle()
+        const tree = ops.closeTree()!
+        if (tree.kind !== 'close')
+          throw new Error('expected close review')
+        const row = tree.review.checkouts[0]!
+        await expect(tree.confirm(new Set([
+          JSON.stringify([row.workerId, row.review.checkoutPath, row.review.branchName]),
+        ]))).resolves.toBeUndefined()
+        await settle()
+
+        expect(settled, 'the tree close returns while the removal reply is held').toBe(true)
+        expect(mockRemoveReviewedWorktree).toHaveBeenCalledOnce()
+        // The guard that serializes tree closes is free again.
+        const second = ops.closeTabTree([otherRoot])
+        await settle()
+        expect(ops.closeTree()?.kind).toBe('close')
+        ops.closeTree()!.cancel()
+        await expect(second).resolves.toBe(false)
+
+        removal.resolve({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+        await settle()
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        mockInspectWorktreeRemoval.mockReset()
+        mockRemoveReviewedWorktree.mockReset()
         dispose()
       }
     })
@@ -3784,7 +3880,7 @@ describe('useTabOperations.closeTabWithAction', () => {
         ])
         expect(commit).not.toHaveBeenCalled()
         expect(handleAgentClose).not.toHaveBeenCalled()
-        expect(mockRemoveGitWorktree).not.toHaveBeenCalled()
+        expect(mockRemoveReviewedWorktree).not.toHaveBeenCalled()
         if (failure === 'refused') {
           expect(refresh).toHaveBeenCalledOnce()
           expect(mockShowWarnToast).toHaveBeenCalledWith('The reviewed checkout selection expired.')
@@ -3797,7 +3893,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       finally {
         mockInspectTabsClose.mockReset()
         mockInspectWorktreeRemoval.mockReset()
-        mockRemoveGitWorktree.mockReset()
+        mockRemoveReviewedWorktree.mockReset()
         dispose()
       }
     })
@@ -3827,10 +3923,10 @@ describe('useTabOperations.closeTabWithAction', () => {
           order.push('proof')
           return Promise.resolve({ blockedReason: '' })
         })
-        handleAgentClose.mockResolvedValue(create(CloseTabResponseSchema, { teardownState: TabTeardownState.CONFIRMED }))
-        mockRemoveGitWorktree.mockImplementation(async () => {
+        handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
+        mockRemoveReviewedWorktree.mockImplementation(async () => {
           order.push('remove')
-          return { reviewedOutcome: ReviewedWorktreeRemovalOutcome.CONFIRMED }
+          return { outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED }
         })
 
         await expect(ops.closeReviewedWorktree('w-1', '/reviewed', 'original-selection', ops.captureWorktreeTabReview([root])))
@@ -3844,18 +3940,165 @@ describe('useTabOperations.closeTabWithAction', () => {
             { path: '/reviewed', removalSelectionId: 'original-selection' },
           ],
         ])
-        expect(handleAgentClose).toHaveBeenCalledExactlyOnceWith(root.id, WorktreeAction.KEEP, 'w-1')
-        expect(mockRemoveGitWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+        expect(handleAgentClose).toHaveBeenCalledExactlyOnceWith(root.id, KEEP_WORKTREE, 'w-1')
+        expect(mockRemoveReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
           path: '/reviewed',
           removalSelectionId: 'original-selection',
-          force: false,
-          deleteBranch: false,
-        })
+          closingTabs: [
+            expect.objectContaining({ tabType: TabType.AGENT, tabId: root.id }),
+          ],
+        }, { waitWhileConnected: true, retryUnavailable: false })
       }
       finally {
         mockInspectTabsClose.mockReset()
         mockInspectWorktreeRemoval.mockReset()
-        mockRemoveGitWorktree.mockReset()
+        mockRemoveReviewedWorktree.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it('sends the reviewed removal right after the commit, and returns while the close and the removal still run', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops, handleAgentClose } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        const root = view.getById(TabType.AGENT, 'agent-a')!
+        getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
+        mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => Promise.resolve(request.includeLiveTabs
+          ? {
+              liveTabs: [
+                { tabType: TabType.AGENT, tabId: root.id },
+              ],
+            }
+          : { blockedReason: '' }))
+        const close = deferred<import('~/generated/proto/leapmux/v1/worker_tab_pb').TabCloseOutcome>()
+        handleAgentClose.mockReturnValue(close.promise)
+        const removal = deferred<unknown>()
+        mockRemoveReviewedWorktree.mockReturnValue(removal.promise)
+
+        let settled: boolean | undefined
+        void ops.closeReviewedWorktree('w-1', '/reviewed', 'original-selection', ops.captureWorktreeTabReview([root]))
+          .then((value) => { settled = value })
+        await settle()
+
+        expect(settled, 'the flow returns after the commit').toBe(true)
+        expect(mockRemoveReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+          path: '/reviewed',
+          removalSelectionId: 'original-selection',
+          closingTabs: [
+            expect.objectContaining({ tabType: TabType.AGENT, tabId: root.id }),
+          ],
+        }, { waitWhileConnected: true, retryUnavailable: false })
+
+        close.resolve(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
+        removal.resolve({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED })
+        await settle()
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        mockInspectWorktreeRemoval.mockReset()
+        mockRemoveReviewedWorktree.mockReset()
+        dispose()
+      }
+    })
+  })
+
+  it.each([
+    {
+      label: 'a deleted branch',
+      reply: () => Promise.resolve({
+        outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED,
+        branchCleanup: { branchName: 'feature/login', keptReason: '' },
+      }),
+      info: 'Deleted worktree /reviewed and branch feature/login.',
+      warn: undefined,
+    },
+    {
+      label: 'a kept branch',
+      reply: () => Promise.resolve({
+        outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED,
+        branchCleanup: { branchName: 'feature/login', keptReason: 'Another worktree has this branch checked out.' },
+      }),
+      info: 'Deleted worktree /reviewed.',
+      warn: 'Kept branch feature/login. Another worktree has this branch checked out.',
+    },
+    {
+      label: 'no branch step',
+      reply: () => Promise.resolve({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED }),
+      info: 'Deleted worktree /reviewed.',
+      warn: undefined,
+    },
+    {
+      label: 'a tracking cleanup that failed',
+      reply: () => Promise.resolve({ outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED, cleanupWarning: 'the tracking row changed before cleanup' }),
+      info: 'Deleted worktree /reviewed.',
+      warn: 'the tracking row changed before cleanup',
+    },
+    {
+      label: 'a refusal',
+      reply: () => Promise.resolve({ outcome: ReviewedWorktreeRemovalOutcome.REFUSED, errorHint: 'a tab that uses this checkout is still stopping' }),
+      info: undefined,
+      warn: 'The Worker refused to remove /reviewed. a tab that uses this checkout is still stopping',
+    },
+    {
+      label: 'an uncertain removal',
+      reply: () => Promise.resolve({ outcome: ReviewedWorktreeRemovalOutcome.UNCERTAIN, errorHint: 'git worktree remove: exit 128' }),
+      info: undefined,
+      warn: 'The Worker could not confirm removal of /reviewed. git worktree remove: exit 128',
+    },
+    {
+      label: 'a lost reply',
+      // A fresh promise: a spy marks the promise that it returns as handled,
+      // which would hide an unhandled rejection of the detached removal.
+      reply: () => Promise.reject(new Error('the channel closed')).then(response => response),
+      info: undefined,
+      warn: 'The Worker could not confirm removal of /reviewed.',
+    },
+  ])('reports the reviewed removal of $label after the flow returned', async ({ reply, info, warn }) => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops, handleAgentClose } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        const root = view.getById(TabType.AGENT, 'agent-a')!
+        getCRDTBridge()!.commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
+        mockInspectWorktreeRemoval.mockImplementation((_worker: string, request: { includeLiveTabs?: boolean }) => Promise.resolve(request.includeLiveTabs
+          ? {
+              liveTabs: [
+                { tabType: TabType.AGENT, tabId: root.id },
+              ],
+            }
+          : { blockedReason: '' }))
+        handleAgentClose.mockResolvedValue(create(TabCloseOutcomeSchema, { teardownState: TabTeardownState.CONFIRMED }))
+        const removal = deferred<void>()
+        mockRemoveReviewedWorktree.mockImplementation(async () => {
+          await removal.promise
+          return reply()
+        })
+
+        await expect(ops.closeReviewedWorktree('w-1', '/reviewed', 'original-selection', ops.captureWorktreeTabReview([root])))
+          .resolves
+          .toBe(true)
+        mockShowInfoToast.mockClear()
+        mockShowWarnToast.mockClear()
+        removal.resolve()
+        await settle()
+
+        if (info)
+          expect(mockShowInfoToast).toHaveBeenCalledExactlyOnceWith(info)
+        else
+          expect(mockShowInfoToast).not.toHaveBeenCalled()
+        if (warn)
+          expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(warn)
+        else
+          expect(mockShowWarnToast).not.toHaveBeenCalled()
+      }
+      finally {
+        mockInspectTabsClose.mockReset()
+        mockInspectWorktreeRemoval.mockReset()
+        mockRemoveReviewedWorktree.mockReset()
         dispose()
       }
     })
@@ -4016,11 +4259,11 @@ describe('useTabOperations.closeTabWithAction', () => {
         expect(replacement.tabs.map(tab => tab.id)).toEqual([initial.id, 'new-root', 'new-child'])
         await expect(ops.closeWorktreeTabsKeeping('w-1', '/reviewed', replacement)).resolves.toBe(true)
         expect(handleAgentClose.mock.calls).toEqual([
-          [initial.id, WorktreeAction.KEEP, 'w-1'],
-          ['new-root', WorktreeAction.KEEP, 'w-1'],
-          ['new-child', WorktreeAction.KEEP, 'another-worker'],
+          [initial.id, KEEP_WORKTREE, 'w-1'],
+          ['new-root', KEEP_WORKTREE, 'w-1'],
+          ['new-child', KEEP_WORKTREE, 'another-worker'],
         ])
-        expect(mockRemoveGitWorktree).not.toHaveBeenCalled()
+        expect(mockRemoveReviewedWorktree).not.toHaveBeenCalled()
       }
       finally {
         mockInspectWorktreeRemoval.mockReset()
@@ -4063,8 +4306,8 @@ describe('useTabOperations.closeTabWithAction', () => {
       ack.resolve({ kind: 'committed' })
       await expect(result).resolves.toBe(true)
       expect(handleAgentClose.mock.calls).toEqual([
-        [root.id, WorktreeAction.KEEP, 'w-1'],
-        [child.id, WorktreeAction.KEEP, 'w-1'],
+        [root.id, KEEP_WORKTREE, 'w-1'],
+        [child.id, KEEP_WORKTREE, 'w-1'],
       ])
       expect(mockShowInfoToast).toHaveBeenCalledWith('Tabs closed. Worktree kept on disk.')
       dispose()
@@ -4205,9 +4448,9 @@ describe('useTabOperations.closeTabWithAction', () => {
     await createRoot(async (dispose) => {
       const { ops, tab, handleAgentClose } = setupCross(TabType.AGENT, 'agent-cross')
 
-      ops.closeTabWithAction(tab, WorktreeAction.KEEP)
+      ops.closeTabWithAction(tab, KEEP_WORKTREE)
 
-      expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', WorktreeAction.KEEP)
+      expect(handleAgentClose).toHaveBeenCalledWith('agent-cross', KEEP_WORKTREE)
       expect(mockCloseTab).not.toHaveBeenCalled()
       dispose()
     })
@@ -4217,9 +4460,9 @@ describe('useTabOperations.closeTabWithAction', () => {
     await createRoot(async (dispose) => {
       const { ops, tab, handleTerminalClose } = setupCross(TabType.TERMINAL, 'term-cross')
 
-      ops.closeTabWithAction(tab, WorktreeAction.REMOVE)
+      ops.closeTabWithAction(tab, REMOVE_REVIEWED)
 
-      expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', WorktreeAction.REMOVE)
+      expect(handleTerminalClose).toHaveBeenCalledWith('term-cross', REMOVE_REVIEWED)
       expect(mockCloseTab).not.toHaveBeenCalled()
       dispose()
     })
@@ -4230,7 +4473,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       const { ops, tab, view, handleAgentClose, handleTerminalClose }
         = setupCross(TabType.FILE, 'file-cross', { filePath: '/repo/x.md' })
 
-      ops.closeTabWithAction(tab, WorktreeAction.KEEP)
+      ops.closeTabWithAction(tab, KEEP_WORKTREE)
 
       expect(handleAgentClose).not.toHaveBeenCalled()
       expect(handleTerminalClose).not.toHaveBeenCalled()

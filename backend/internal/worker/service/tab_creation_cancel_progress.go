@@ -25,10 +25,16 @@ type creationCancelJournal struct {
 	svc      *Service
 	key      db.GetTabCreationParams
 	progress creationCancelProgress
+	// expectedHeadCommit is the HEAD pin that the cancellation stored with its
+	// admitted close. NULL means no pin.
+	expectedHeadCommit sql.NullString
 }
 
 func loadCreationCancelJournal(svc *Service, row db.TabCreation) (*creationCancelJournal, error) {
-	journal := &creationCancelJournal{svc: svc, key: db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID}}
+	journal := &creationCancelJournal{
+		svc: svc, key: db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID},
+		expectedHeadCommit: row.CancelExpectedHeadCommit,
+	}
 	if row.CancelProgressPayload == nil {
 		return journal, nil
 	}
@@ -40,7 +46,7 @@ func loadCreationCancelJournal(svc *Service, row db.TabCreation) (*creationCance
 		return nil, errors.New("cancellation progress has no close snapshot")
 	}
 	snapshot := progress.Snapshot
-	if snapshot.TabType != leapmuxv1.TabType(row.TabType) || snapshot.TabID != row.TabID || snapshot.UserID != row.UserID || int64(snapshot.Action) != row.CancelAction.Int64 || snapshot.Result == nil {
+	if snapshot.TabType != leapmuxv1.TabType(row.TabType) || snapshot.TabID != row.TabID || snapshot.UserID != row.UserID || int64(snapshot.AdmittedAction) != row.CancelAction.Int64 || snapshot.Result == nil {
 		return nil, errors.New("cancellation progress does not match its admitted close")
 	}
 	if progress.Removal != nil && (progress.Retirement == nil || !progress.Retirement.RetiredLiveRow || snapshot.Worktree == nil) {
@@ -77,6 +83,9 @@ func (j *creationCancelJournal) save(ctx context.Context, progress creationCance
 func (j *creationCancelJournal) Checkpoint() *worktreeRemovalCheckpoint { return j.progress.Removal }
 func (j *creationCancelJournal) TargetIdentity() *worktreeRemovalIdentity {
 	return j.progress.Snapshot.RemovalIdentity
+}
+func (j *creationCancelJournal) ExpectedHeadCommit() (string, bool) {
+	return j.expectedHeadCommit.String, j.expectedHeadCommit.Valid
 }
 func (*creationCancelJournal) TrackingCleanupFailed(err error) error {
 	return &closeProgressWriteError{err}

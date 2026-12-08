@@ -1,12 +1,12 @@
 import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
 import { fileTabPayload } from '~/lib/tabPayload'
-import { TabType } from '../../src/generated/proto/leapmux/v1/common_pb'
+import { TabType, WorktreeAction } from '../../src/generated/proto/leapmux/v1/common_pb'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worker_private_pb'
-import { WorkerTabService } from '../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel } from './helpers/api'
+import { closeTabViaAPI } from './helpers/workerTabs'
 
 /**
  * File-tab path bookkeeping over the E2EE channel.
@@ -61,14 +61,9 @@ test.describe('file-tab E2EE worker round-trip', () => {
 
     // 3. Closing the tab removes the row, so a later Get is refused as NOT_FOUND. The
     //    check requires that refusal, so another failure, such as a channel
-    //    fault, cannot pass for a revoked row.
-    await channel.callWorker(
-      workerId,
-      WorkerTabService.method.closeTab,
-      {
-        tab: { tabType: TabType.FILE, tabId },
-      },
-    )
+    //    fault, cannot pass for a revoked row. The Worker replies before the
+    //    close runs, so the helper waits for the close's outcome.
+    await closeTabViaAPI(hubUrl, adminToken, workerId, TabType.FILE, tabId, WorktreeAction.UNSPECIFIED)
     const afterRevoke = await channel.callWorker(
       workerId,
       WorkerPrivateService.method.getTabPayload,

@@ -485,7 +485,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   when={isWorktree()}
                   fallback="Deleting removes the branch. This working directory switches to the branch you pick below."
                 >
-                  Deleting removes this worktree directory. Its branch stays available.
+                  Deleting removes this worktree directory and its branch. Commits that no other branch or remote holds are lost.
                 </Show>
               </div>
             </Show>

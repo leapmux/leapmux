@@ -432,7 +432,7 @@ func (svc *Service) checkpointCreationOutcome(op *creationOperation, outcome cre
 		return false, errors.New("this tab kind has no startup outcome")
 	}
 	if closed {
-		if _, err := setCreationCancel(ctx, q, record, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelLost, false); err != nil {
+		if _, err := setCreationCancel(ctx, q, record, keepWorktreeChoice, cancelLost, false); err != nil {
 			return false, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -511,7 +511,7 @@ func (op *creationOperation) markLostResourceLocked(ctx context.Context, row db.
 	svc := op.coordinator.svc
 	switch row.State {
 	case creationPending, creationPublished:
-		if _, err := setCreationCancel(ctx, svc.Queries, row, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelLost, false); err != nil {
+		if _, err := setCreationCancel(ctx, svc.Queries, row, keepWorktreeChoice, cancelLost, false); err != nil {
 			return err
 		}
 	case creationCancelRequested:

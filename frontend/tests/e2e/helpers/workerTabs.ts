@@ -1,9 +1,11 @@
 import type { JsonValue } from '@bufbuild/protobuf'
 import type { GitCommitComparison } from '../../../src/generated/proto/leapmux/v1/git_pb'
+import type { TabCloseOutcome } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import type { AgentServer } from './api'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
+import { TAB_CLOSE_CLIENT_WAIT_MS } from '../../../src/generated/contracts/tab-close'
 import {
   AgentStatus,
   WorkerAgentService,
@@ -16,6 +18,7 @@ import {
   TerminalStatus,
   WorkerTerminalService,
 } from '../../../src/generated/proto/leapmux/v1/terminal_pb'
+import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { ListTabsResponseSchema } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
 import { API_POLL_INTERVAL_MS, callHub, getTestChannel } from './api'
@@ -88,11 +91,18 @@ export interface CloseTabVerdict {
 }
 
 /**
- * Close one tab via E2EE channel through the Worker's one close RPC. Pass
- * `worktreeAction` to atomically remove the worktree after the teardown
- * (REMOVE) or keep it (KEEP).
+ * Close one tab via E2EE channel through the Worker's one close RPC, and wait
+ * for its outcome. Pass `worktreeAction` to remove the worktree after the
+ * teardown (REMOVE) or keep it (KEEP).
+ *
+ * The Worker acknowledges CloseTab at once and closes the tab in the
+ * background. It reports the outcome as the private event TabCloseFinished,
+ * which carries the close_id of the request. The helper subscribes before it
+ * sends the request, and the bootstrap of a subscription replays every outcome
+ * that the Worker keeps, so the outcome cannot pass unseen. An outcome of
+ * another close_id belongs to another close and is ignored.
  */
-async function closeTabViaAPI(
+export async function closeTabViaAPI(
   hubUrl: string,
   token: string,
   workerId: string,
@@ -101,19 +111,38 @@ async function closeTabViaAPI(
   worktreeAction: WorktreeAction,
 ): Promise<CloseTabVerdict> {
   const channel = await getTestChannel(hubUrl, token)
-  const resp = await channel.callWorker(
-    workerId,
-    WorkerTabService.method.closeTab,
-    {
+  const closeId = crypto.randomUUID()
+  const channelId = await channel.getOrOpenChannel(workerId)
+  const events = channel.stream(channelId, WorkerPrivateService.method.watchWorkerPrivateEvents, {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const finished = new Promise<TabCloseOutcome>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`The Worker reported no outcome for the close of ${tabId} within ${TAB_CLOSE_CLIENT_WAIT_MS} ms.`)), TAB_CLOSE_CLIENT_WAIT_MS)
+    events.onMessage((event) => {
+      if (event.event.case === 'tabCloseFinished' && event.event.value.closeId === closeId && event.event.value.outcome)
+        resolve(event.event.value.outcome)
+    })
+    events.onError(reject)
+    events.onEnd(() => reject(new Error(`The private event stream ended before the close of ${tabId} reported its outcome.`)))
+  })
+  // A refused request ends the wait below before it reads this promise.
+  finished.catch(() => {})
+  try {
+    await channel.callWorker(workerId, WorkerTabService.method.closeTab, {
       tab: { tabType, tabId },
       worktreeAction,
-    },
-  )
-  return {
-    worktreePath: resp.worktreePath,
-    worktreeId: resp.worktreeId,
-    failureMessage: resp.failureMessage,
-    failureDetail: resp.failureDetail,
+      closeId,
+    })
+    const outcome = await finished
+    return {
+      worktreePath: outcome.worktreePath,
+      worktreeId: outcome.worktreeId,
+      failureMessage: outcome.failureMessage,
+      failureDetail: outcome.failureDetail,
+    }
+  }
+  finally {
+    clearTimeout(timer)
+    events.cancel()
   }
 }
 

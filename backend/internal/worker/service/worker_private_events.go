@@ -260,6 +260,24 @@ func tabTunnelsChangedEvent(sessions []*leapmuxv1.TabTunnelInfo) *leapmuxv1.Work
 	}
 }
 
+// PublishTabCloseFinished broadcasts the outcome of the close closeID of tab to
+// owner's subscribers. tabCloseOutcomes is the only publisher: it keeps the
+// outcome before it publishes, so the bootstrap of a later subscription
+// replays it.
+func (b *PrivateEventsBus) PublishTabCloseFinished(owner userid.UserID, tab *leapmuxv1.TabIdent, closeID string, outcome *leapmuxv1.TabCloseOutcome) {
+	b.publish(owner, tabCloseFinishedEvent(tab, closeID, outcome))
+}
+
+// tabCloseFinishedEvent builds the TabCloseFinished event of one close, for
+// the live publish and for the bootstrap replay alike.
+func tabCloseFinishedEvent(tab *leapmuxv1.TabIdent, closeID string, outcome *leapmuxv1.TabCloseOutcome) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Event: &leapmuxv1.WorkerPrivateEvent_TabCloseFinished{
+			TabCloseFinished: &leapmuxv1.TabCloseFinished{Tab: tab, CloseId: closeID, Outcome: outcome},
+		},
+	}
+}
+
 // PublishSshHostsChanged broadcasts the complete list of SSH hosts supervised
 // by this Worker for owner. Callers serialize reads and publishes under
 // Service.sshPublishMu so overlapping status updates and deletes keep order.

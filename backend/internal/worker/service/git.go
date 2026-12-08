@@ -947,10 +947,13 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 	if tabCtx.isWorktree {
 		other, err := svc.hasOtherLiveWorktreeTab(ctx, tabCtx.worktreeRoot, newOwnedTabKey(tabType, tabID, userID))
 		if other || err != nil {
+			// The dialog adopts every refreshed response, so this one carries the
+			// commit too: an empty commit would pin an unborn HEAD.
 			resp := &leapmuxv1.InspectLastTabCloseResponse{
 				Target:   leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 				RepoRoot: tabCtx.repoRoot, BranchName: branchOrShortSHA(tabCtx.pathInfo),
 				WorkingDir: tabCtx.workingDir, WorktreePath: tabCtx.worktreeRoot, WorktreeId: tabCtx.worktreeID,
+				HeadCommit: tabCtx.pathInfo.HeadSHA,
 			}
 			if err != nil {
 				resp.ErrorHint = "could not check live worktree references"
@@ -1061,6 +1064,8 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 		resp.ShouldPrompt = true
 		resp.WorktreePath = tabCtx.worktreeRoot
 		resp.WorktreeId = tabCtx.worktreeID
+		// The commit that a confirmed removal pins (CloseTabRequest.expected_head_commit).
+		resp.HeadCommit = tabCtx.pathInfo.HeadSHA
 		if tabCtx.worktreeID == "" {
 			resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
 			return resp, nil
@@ -3603,10 +3608,16 @@ func branchOrShortSHA(info *gitPathInfo) string {
 	if info.BranchName != "" {
 		return info.BranchName
 	}
-	if len(info.HeadSHA) < shortSHALen {
-		return info.HeadSHA
+	return shortCommit(info.HeadSHA)
+}
+
+// shortCommit shortens a commit ID to shortSHALen characters. It returns a
+// shorter ID, such as the "" of an unborn HEAD, unchanged.
+func shortCommit(sha string) string {
+	if len(sha) < shortSHALen {
+		return sha
 	}
-	return info.HeadSHA[:shortSHALen]
+	return sha[:shortSHALen]
 }
 
 // listGitBranches walks refs/heads + refs/remotes in one

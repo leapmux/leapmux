@@ -6,6 +6,7 @@ import "leapmux/v1/artifact.proto";
 import "leapmux/v1/common.proto";
 import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
+import "leapmux/v1/worker_tab.proto";
 
 // WorkerPrivateService is a worker-side service whose RPCs travel
 // only over an E2EE channel. It carries content the hub deliberately
@@ -133,7 +134,19 @@ message WorkerPrivateEvent {
     SshHostsChanged      ssh_hosts_changed      = 10;
     ArtifactRevisionsChanged artifact_revisions_changed = 11;
     ArtifactRevisionSubscriptionReady artifact_revision_subscription_ready = 12;
+    TabCloseFinished     tab_close_finished     = 13;
   }
+}
+
+// TabCloseFinished reports the outcome of one CloseTab request that carried a
+// close_id. The Worker publishes it when the close ends, and replays every
+// outcome that it still keeps when a client subscribes. A client matches it
+// by close_id and ignores every other one.
+message TabCloseFinished {
+  TabIdent tab = 1;
+  // The close_id of the CloseTabRequest.
+  string close_id = 2;
+  TabCloseOutcome outcome = 3;
 }
 
 // What a QuakePanelCommand asks the frontends to do.

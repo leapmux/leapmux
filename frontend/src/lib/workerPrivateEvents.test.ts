@@ -2,8 +2,9 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { WorkerPrivateEvent } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { STREAM_HEALTHY_AFTER_MS } from './retry'
 
@@ -395,6 +396,42 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
         { tabId: 'a1', status: undefined },
       ],
     ])
+    stop()
+  })
+
+  it('forwards the outcome of a tab close with its close id', async () => {
+    const onTabCloseFinished = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onTabCloseFinished,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({
+      case: 'tabCloseFinished',
+      value: {
+        tab: { tabType: TabType.AGENT, tabId: 'a1' },
+        closeId: 'close-1',
+        outcome: { teardownState: TabTeardownState.CONFIRMED, worktreeRemoval: WorktreeRemovalOutcome.REMOVED },
+      },
+    }))
+    // An event without its tab or its outcome states no close.
+    streams[0]!.emitMessage(event({
+      case: 'tabCloseFinished',
+      value: {
+        closeId: 'close-2',
+        outcome: { teardownState: TabTeardownState.CONFIRMED },
+      },
+    }))
+
+    expect(onTabCloseFinished).toHaveBeenCalledOnce()
+    const [finished] = onTabCloseFinished.mock.calls[0]!
+    expect(finished.tabId).toBe('a1')
+    expect(finished.tabType).toBe(TabType.AGENT)
+    expect(finished.closeId).toBe('close-1')
+    expect(finished.outcome.teardownState).toBe(TabTeardownState.CONFIRMED)
+    expect(finished.outcome.worktreeRemoval).toBe(WorktreeRemovalOutcome.REMOVED)
     stop()
   })
 

@@ -220,18 +220,15 @@ func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
 
 	for _, tc := range agentHandlerCases {
 		t.Run(tc.method, func(t *testing.T) {
-			_, d, w := setupTestService(t)
-
-			dispatch(d, tc.method, tc.req("agent-missing"), w)
+			svc, d, w := setupTestService(t)
 
 			if tc.method == leapmuxv1connect.WorkerTabServiceCloseTabProcedure {
-				require.Empty(t, w.errors)
-				require.Len(t, w.responses, 1)
-				response := &leapmuxv1.CloseTabResponse{}
-				require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), response))
+				response := closeTabAndWait(t, svc, d, tc.req("agent-missing").(*leapmuxv1.CloseTabRequest))
 				assert.Equal(t, teardownPending, response.GetTeardownState())
 				return
 			}
+
+			dispatch(d, tc.method, tc.req("agent-missing"), w)
 
 			require.Len(t, w.errors, 1, "%s: expected one error", tc.method)
 			assert.Equal(t, codeNotFound, w.errors[0].code, "%s: expected NOT_FOUND", tc.method)
@@ -262,18 +259,15 @@ func TestAccessControl_TerminalHandlers_NotFound(t *testing.T) {
 
 	for _, tc := range terminalHandlerCases {
 		t.Run(tc.method, func(t *testing.T) {
-			_, d, w := setupTestService(t)
-
-			dispatch(d, tc.method, tc.req("term-missing"), w)
+			svc, d, w := setupTestService(t)
 
 			if tc.method == leapmuxv1connect.WorkerTabServiceCloseTabProcedure {
-				require.Empty(t, w.errors)
-				require.Len(t, w.responses, 1)
-				response := &leapmuxv1.CloseTabResponse{}
-				require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), response))
+				response := closeTabAndWait(t, svc, d, tc.req("term-missing").(*leapmuxv1.CloseTabRequest))
 				assert.Equal(t, teardownPending, response.GetTeardownState())
 				return
 			}
+
+			dispatch(d, tc.method, tc.req("term-missing"), w)
 
 			require.Len(t, w.errors, 1, "%s: expected one error", tc.method)
 			assert.Equal(t, codeNotFound, w.errors[0].code, "%s: expected NOT_FOUND", tc.method)
@@ -571,6 +565,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, func() proto.Message {
 			return &leapmuxv1.RemoveGitWorktreeRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, func() proto.Message {
+			return &leapmuxv1.RemoveReviewedWorktreeRequest{Path: "/tmp"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerFileServiceListDirectoryProcedure, leapmuxv1connect.WorkerFileServiceListDirectoryProcedure, func() proto.Message {
 			return &leapmuxv1.ListDirectoryRequest{Path: "/tmp", MaxDepth: 1}
@@ -1749,6 +1746,9 @@ func TestAccessControl_WorktreeRemoveNeedsGitWrite(t *testing.T) {
 				}, w)
 				return w
 			}
+			closeAndWait := func(scopes authscope.ScopeSet, tab *leapmuxv1.TabIdent, action leapmuxv1.WorktreeAction) *leapmuxv1.TabCloseOutcome {
+				return startCloseAs(t, d, context.Background(), channel.NewCaller(owner, scopes), &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: action}).wait(t, svc)
+			}
 
 			// REMOVE without git:write is refused before the tab is touched.
 			removed := tc.seed(t, svc, "tab-remove")
@@ -1762,15 +1762,11 @@ func TestAccessControl_WorktreeRemoveNeedsGitWrite(t *testing.T) {
 
 			// The same grant closes the tab when it keeps the worktree...
 			kept := tc.seed(t, svc, "tab-keep")
-			w = closeTab(withoutGitWrite, kept, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
-			assert.Empty(t, w.rejections(), "a KEEP close needs only the scope of the tab type")
-			assert.NotEmpty(t, w.responses)
+			closeAndWait(withoutGitWrite, kept, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 			assert.False(t, tc.open(t, svc, "tab-keep"), "the KEEP close closes the tab")
 
 			// ...and git:write lets the REMOVE close proceed.
-			w = closeTab(withGitWrite, removed, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
-			assert.Empty(t, w.rejections(), "git:write covers worktree management")
-			assert.NotEmpty(t, w.responses, "the removal proceeds and answers")
+			closeAndWait(withGitWrite, removed, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
 			assert.False(t, tc.open(t, svc, "tab-remove"), "the allowed REMOVE close closes the tab")
 		})
 	}
@@ -1802,6 +1798,10 @@ func TestAccessControl_CloseTabRequiresTheScopeOfItsTabType(t *testing.T) {
 		}, w)
 		return w
 	}
+	closeAndWait := func(t *testing.T, svc *Service, d testRPCDispatcher, scopes authscope.ScopeSet, tab *leapmuxv1.TabIdent) *leapmuxv1.TabCloseOutcome {
+		t.Helper()
+		return startCloseAs(t, d, context.Background(), channel.NewCaller(owner, scopes), &leapmuxv1.CloseTabRequest{Tab: tab}).wait(t, svc)
+	}
 
 	t.Run("an agent close without agent:write is denied", func(t *testing.T) {
 		t.Parallel()
@@ -1817,9 +1817,7 @@ func TestAccessControl_CloseTabRequiresTheScopeOfItsTabType(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, row.ClosedAt.Valid, "a denied close must not stamp closed_at")
 
-		w = closeTab(t, svc, d, grant(t, "worker:read agent:write"), agentTabIdent("agent-1"))
-		assert.Empty(t, w.errors, "agent:write closes an agent tab")
-		require.Len(t, w.responses, 1)
+		closeAndWait(t, svc, d, grant(t, "worker:read agent:write"), agentTabIdent("agent-1"))
 	})
 
 	t.Run("a terminal close with terminal:write is allowed", func(t *testing.T) {
@@ -1833,9 +1831,7 @@ func TestAccessControl_CloseTabRequiresTheScopeOfItsTabType(t *testing.T) {
 		assert.Equal(t, codePermissionDenied, w.errors[0].code)
 		assert.Contains(t, w.errors[0].message, "terminal:write")
 
-		w = closeTab(t, svc, d, grant(t, "worker:read terminal:write"), terminalTabIdent("term-1"))
-		assert.Empty(t, w.errors)
-		require.Len(t, w.responses, 1)
+		closeAndWait(t, svc, d, grant(t, "worker:read terminal:write"), terminalTabIdent("term-1"))
 		row, err := svc.Queries.GetTerminal(context.Background(), "term-1")
 		require.NoError(t, err)
 		assert.True(t, row.ClosedAt.Valid, "the allowed close stamps closed_at")
@@ -1858,9 +1854,7 @@ func TestAccessControl_CloseTabRequiresTheScopeOfItsTabType(t *testing.T) {
 		_, err := svc.TabPayloads.TabTypeOf(context.Background(), owner.String(), "image-1")
 		require.NoError(t, err, "a denied close must not revoke the payload row")
 
-		w = closeTab(t, svc, d, grant(t, "worker:read file:read"), image)
-		assert.Empty(t, w.errors, "file:read closes an image tab")
-		require.Len(t, w.responses, 1)
+		closeAndWait(t, svc, d, grant(t, "worker:read file:read"), image)
 	})
 
 	t.Run("a file close without file:read is denied", func(t *testing.T) {
@@ -1879,9 +1873,7 @@ func TestAccessControl_CloseTabRequiresTheScopeOfItsTabType(t *testing.T) {
 		_, err := svc.TabPayloads.TabTypeOf(context.Background(), owner.String(), "file-1")
 		require.NoError(t, err, "a denied close must not revoke the payload row")
 
-		w = closeTab(t, svc, d, grant(t, "worker:read file:read"), fileTabIdent("file-1"))
-		assert.Empty(t, w.errors)
-		require.Len(t, w.responses, 1)
+		closeAndWait(t, svc, d, grant(t, "worker:read file:read"), fileTabIdent("file-1"))
 		_, err = svc.TabPayloads.TabTypeOf(context.Background(), owner.String(), "file-1")
 		require.ErrorIs(t, err, ErrTabPayloadNotFound, "the allowed close revokes the payload row")
 	})

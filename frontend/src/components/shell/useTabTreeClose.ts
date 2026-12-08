@@ -26,8 +26,8 @@ import {
   hasUnreviewableMember,
   inspectCheckoutSet,
   refreshCloseState,
-  removeReviewedWorktree,
   sameCheckoutReview,
+  startCheckoutRemoval,
   topologyTabs,
   unplacedGroupMemberMessage,
 } from './tabCloseTopology'
@@ -286,7 +286,12 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             showInfoToast(`Closed ${current.tabs.length} ${current.tabs.length === 1
               ? 'tab'
               : 'tabs'}.`)
-            await Promise.all(removals.map(row => removeReviewedWorktree(row, outcome.results, outcome.isCurrent)))
+            // The Worker waits for the closing tabs, so the guard against a
+            // second tree close is released once the Hub committed this one.
+            if (outcome.isCurrent()) {
+              for (const row of removals)
+                startCheckoutRemoval(row.workerId, row.review.checkoutPath, row.review.removalSelectionId, [...row.review.tabs])
+            }
           }
           resolve(true)
           return undefined

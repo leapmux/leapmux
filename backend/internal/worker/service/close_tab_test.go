@@ -81,15 +81,10 @@ func TestCloseAgent_WithWorktreeActionRemove_RemovesWorktreeSync(t *testing.T) {
 
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "close-remove")
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors, "unexpected RPC errors: %+v", fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(fx.w.responses[0].GetPayload(), &resp))
+	})
 	assert.Empty(t, resp.GetFailureMessage(), "expected success, got failure: %s / %s", resp.GetFailureMessage(), resp.GetFailureDetail())
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "last-reference close should report REMOVED")
 
@@ -101,6 +96,186 @@ func TestCloseAgent_WithWorktreeActionRemove_RemovesWorktreeSync(t *testing.T) {
 	row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
 	require.NoError(t, err)
 	assert.True(t, row.DeletedAt.Valid, "expected DB row to be soft-deleted")
+
+	// The branch goes with the worktree, and the outcome says so.
+	require.NotNil(t, resp.GetBranchCleanup())
+	assert.Equal(t, "close-remove", resp.GetBranchCleanup().GetBranchName())
+	assert.Empty(t, resp.GetBranchCleanup().GetKeptReason())
+	assert.False(t, localBranchExists(t, row.RepoRoot, "close-remove"))
+}
+
+func TestCloseAgent_WithWorktreeActionRemove_ReportsAKeptBranch(t *testing.T) {
+	t.Parallel()
+
+	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "close-kept-branch")
+	wt, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
+	require.NoError(t, err)
+	// A held ref lock makes git refuse the branch delete.
+	require.NoError(t, os.WriteFile(filepath.Join(wt.RepoGitDir, "refs", "heads", "close-kept-branch.lock"), nil, 0o600))
+
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+		Tab:            agentTabIdent(fx.tabID),
+		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+	})
+
+	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "%s: %s", resp.GetFailureMessage(), resp.GetFailureDetail())
+	assert.NoDirExists(t, fx.wtDir)
+	assert.True(t, localBranchExists(t, wt.RepoRoot, "close-kept-branch"))
+	require.NotNil(t, resp.GetBranchCleanup())
+	assert.True(t, strings.HasPrefix(resp.GetBranchCleanup().GetKeptReason(), "Git could not delete the branch: "), resp.GetBranchCleanup().GetKeptReason())
+}
+
+// headCommitOf reads the commit that HEAD of dir points at.
+func headCommitOf(t *testing.T, dir string) string {
+	t.Helper()
+	return strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
+}
+
+// assertWorktreeKeptAfterTheReview asserts the refusal of 4.2: the close
+// reports FAILED, and the directory and its tracking row stay.
+func assertWorktreeKeptAfterTheReview(t *testing.T, fx closeTabFixture, resp *leapmuxv1.TabCloseOutcome, detail string) {
+	t.Helper()
+	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
+	assert.Equal(t, "Worktree kept: it changed after the review", resp.GetFailureMessage())
+	assert.Equal(t, detail, resp.GetFailureDetail())
+	assert.Nil(t, resp.GetBranchCleanup(), "a kept worktree keeps its branch")
+	assert.DirExists(t, fx.wtDir)
+	row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
+	require.NoError(t, err)
+	assert.False(t, row.DeletedAt.Valid, "a refused removal keeps the tracking row")
+}
+
+func TestCloseAgent_WithWorktreeActionRemove_KeepsAWorktreeWhoseHeadMoved(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// change moves HEAD of the worktree after the review.
+		change func(t *testing.T, dir string)
+		// moved returns the expected text of the new HEAD in the detail.
+		moved func(t *testing.T, dir string) string
+		// branchTip returns the commit that the reviewed branch must point at
+		// after the refused close.
+		branchTip func(t *testing.T, dir, reviewed string) string
+	}{
+		{
+			name:      "a new commit",
+			change:    func(t *testing.T, dir string) { run(t, dir, "git", "commit", "--allow-empty", "-m", "late") },
+			moved:     func(t *testing.T, dir string) string { return headCommitOf(t, dir)[:shortSHALen] },
+			branchTip: func(t *testing.T, dir, _ string) string { return headCommitOf(t, dir) },
+		},
+		{
+			name:      "an orphan checkout",
+			change:    func(t *testing.T, dir string) { run(t, dir, "git", "checkout", "--orphan", "gone") },
+			moved:     func(*testing.T, string) string { return "an unborn HEAD" },
+			branchTip: func(_ *testing.T, _, reviewed string) string { return reviewed },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			branch := "head-moved-" + strings.ReplaceAll(tc.name, " ", "-")
+			fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, branch)
+			reviewed := headCommitOf(t, fx.wtDir)
+			tc.change(t, fx.wtDir)
+			detail := "HEAD moved from " + reviewed[:shortSHALen] + " to " + tc.moved(t, fx.wtDir) + " after the Close last tab dialog read it."
+			wantTip := tc.branchTip(t, fx.wtDir, reviewed)
+
+			resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+				Tab:                agentTabIdent(fx.tabID),
+				WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+				ExpectedHeadCommit: proto.String(reviewed),
+			})
+
+			assertWorktreeKeptAfterTheReview(t, fx, resp, detail)
+			row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
+			require.NoError(t, err)
+			require.True(t, localBranchExists(t, row.RepoRoot, branch), "the reviewed branch stays")
+			assert.Equal(t, wantTip, strings.TrimSpace(run(t, row.RepoRoot, "git", "rev-parse", "refs/heads/"+branch)), "the branch keeps its commits")
+		})
+	}
+}
+
+func TestCloseAgent_WithWorktreeActionRemove_RemovesAtThePinnedHead(t *testing.T) {
+	t.Parallel()
+	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "pinned-head")
+
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+		Tab:                agentTabIdent(fx.tabID),
+		WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ExpectedHeadCommit: proto.String(headCommitOf(t, fx.wtDir)),
+	})
+
+	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "%s: %s", resp.GetFailureMessage(), resp.GetFailureDetail())
+	assert.NoDirExists(t, fx.wtDir)
+	require.NotNil(t, resp.GetBranchCleanup())
+	assert.Empty(t, resp.GetBranchCleanup().GetKeptReason())
+	row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
+	require.NoError(t, err)
+	assert.False(t, localBranchExists(t, row.RepoRoot, "pinned-head"))
+}
+
+func TestCloseAgent_WithWorktreeActionRemove_KeepsAnUnbornHeadThatGainedACommit(t *testing.T) {
+	t.Parallel()
+	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "unborn-gained")
+	run(t, fx.wtDir, "git", "checkout", "--orphan", "unborn")
+	// The dialog read the unborn HEAD; then the branch gains its first commit.
+	run(t, fx.wtDir, "git", "commit", "--allow-empty", "-m", "first")
+	gained := headCommitOf(t, fx.wtDir)
+
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+		Tab:                agentTabIdent(fx.tabID),
+		WorktreeAction:     leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ExpectedHeadCommit: proto.String(""),
+	})
+
+	assertWorktreeKeptAfterTheReview(t, fx, resp, "HEAD gained its first commit "+gained[:shortSHALen]+" after the Close last tab dialog read it.")
+	row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
+	require.NoError(t, err)
+	assert.True(t, localBranchExists(t, row.RepoRoot, "unborn"))
+}
+
+func TestCloseTab_ValidatesTheHeadPin(t *testing.T) {
+	t.Parallel()
+	const (
+		remove = leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE
+		keep   = leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP
+	)
+	lowerSHA1 := strings.Repeat("0123456789", 4)
+	for _, tc := range []struct {
+		name     string
+		action   leapmuxv1.WorktreeAction
+		pin      string
+		accepted bool
+	}{
+		{name: "a pin on a KEEP close", action: keep, pin: lowerSHA1},
+		{name: "a pin on a close with no action", action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, pin: lowerSHA1},
+		{name: "a short pin", action: remove, pin: "abc"},
+		{name: "an uppercase pin", action: remove, pin: strings.ToUpper(strings.Repeat("abcdef0123", 4))},
+		{name: "41 characters", action: remove, pin: lowerSHA1 + "a"},
+		{name: "an unborn HEAD", action: remove, pin: "", accepted: true},
+		{name: "a SHA-256 commit", action: remove, pin: strings.Repeat("0123456789abcdef", 4), accepted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "pin-"+strings.ReplaceAll(tc.name, " ", "-"))
+			request := &leapmuxv1.CloseTabRequest{
+				Tab: agentTabIdent(fx.tabID), WorktreeAction: tc.action, ExpectedHeadCommit: proto.String(tc.pin),
+			}
+			if tc.accepted {
+				// The pin differs from HEAD, so the close keeps the worktree.
+				resp := closeTabAndWait(t, fx.svc, fx.d, request)
+				assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
+				assert.DirExists(t, fx.wtDir)
+				return
+			}
+			w := newTestWriter()
+			dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, request, w)
+			require.Len(t, w.rejections(), 1)
+			assert.Equal(t, codeInvalidArgument, w.rejections()[0].code)
+			row, err := fx.svc.Queries.GetAgentByID(t.Context(), fx.tabID)
+			require.NoError(t, err)
+			assert.False(t, row.ClosedAt.Valid, "a refused close leaves the tab open")
+		})
+	}
 }
 
 func TestRemoveWorktreeFromDiskSerializesBranchSelection(t *testing.T) {
@@ -145,15 +320,10 @@ func TestCloseAgent_WithWorktreeActionRemove_RefusesALockedWorktree(t *testing.T
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "close-locked")
 	run(t, fx.wtDir, "git", "worktree", "lock", "--reason", "held for review", fx.wtDir)
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(fx.w.responses[0].GetPayload(), &resp))
+	})
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
 	assert.Equal(t, "Worktree kept: git refuses to remove it", resp.GetFailureMessage(),
@@ -176,13 +346,10 @@ func TestCloseAgent_WithWorktreeActionKeep_PreservesWorktree(t *testing.T) {
 
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "close-keep")
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
+	})
 
 	// Worktree dir survives.
 	_, statErr := os.Stat(fx.wtDir)
@@ -205,10 +372,7 @@ func TestCloseAgent_WithWorktreeActionUnspecified_PreservesWorktree(t *testing.T
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "close-default")
 
 	// No worktree_action set = UNSPECIFIED — should behave like KEEP.
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(fx.tabID)}, fx.w)
-
-	require.Empty(t, fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
+	closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(fx.tabID)})
 
 	_, statErr := os.Stat(fx.wtDir)
 	assert.NoError(t, statErr, "expected worktree dir preserved by default")
@@ -217,7 +381,7 @@ func TestCloseAgent_WithWorktreeActionUnspecified_PreservesWorktree(t *testing.T
 func TestCloseAgent_NoWorktree_Succeeds(t *testing.T) {
 	t.Parallel()
 
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
 	// Agent without any worktree association.
@@ -226,15 +390,10 @@ func TestCloseAgent_NoWorktree_Succeeds(t *testing.T) {
 		WorkingDir: t.TempDir(),
 	}))
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent("agent-noworktree"),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, w)
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	})
 	assert.Empty(t, resp.GetFailureMessage())
 }
 
@@ -250,15 +409,10 @@ func TestCloseAgent_WorktreeRemove_OtherTabsStillOpen_PreservesWorktree(t *testi
 	createAgentForPath(t, fx.svc, siblingID, fx.wtDir)
 	fx.svc.registerTabForWorktree(fx.wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, siblingID)
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(fx.w.responses[0].GetPayload(), &resp))
+	})
 	assert.Empty(t, resp.GetFailureMessage())
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_STILL_REFERENCED, resp.GetWorktreeRemoval(), "a close that leaves siblings should report STILL_REFERENCED")
 
@@ -283,7 +437,7 @@ func TestCloseTabCommon_ConcurrentRemove_SerializesToSingleRemoval(t *testing.T)
 	var removals atomic.Int32
 	fx.svc.beforeWorktreeRemovalFn = func() { removals.Add(1) }
 	var wg sync.WaitGroup
-	results := make([]*leapmuxv1.CloseTabResponse, 2)
+	results := make([]*leapmuxv1.TabCloseOutcome, 2)
 	for i, id := range []string{fx.tabID, siblingID} {
 		wg.Add(1)
 		go func(idx int, agentID string) {
@@ -355,12 +509,12 @@ func (f *faultingDBTX) QueryRowContext(ctx context.Context, query string, args .
 // against the current svc.Queries, mirroring how the CloseTab handler
 // invokes it. Returns the partial-failure result so a test can assert
 // the WorktreeRemovalOutcome without unmarshaling an RPC response.
-func closeAgentRemoveDirect(svc *Service, agentID string) *leapmuxv1.CloseTabResponse {
+func closeAgentRemoveDirect(svc *Service, agentID string) *leapmuxv1.TabCloseOutcome {
 	return svc.closeTabCommon(
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
 		agentID,
 		svc.RegisteredBy().String(),
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE},
 		func() {},
 		func() (bool, error) { return rowsAffected(svc.Queries.CloseAgent(bgCtx(), agentID)) },
 		nil,
@@ -459,7 +613,7 @@ func TestRemoveWorktreeIfLastReference_RowRemovedUnderLock_SkipsDiskRemoval(t *t
 	// re-read failed to bail.
 	require.NoError(t, fx.svc.Queries.DeleteWorktree(context.Background(), fx.wtID))
 
-	result := &leapmuxv1.CloseTabResponse{}
+	result := &leapmuxv1.TabCloseOutcome{}
 	identity, err := fx.svc.captureWorktreeRemovalIdentity(context.Background(), stale, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, fx.tabID, ""))
 	require.NoError(t, err)
 	defer releaseRemovalIdentityBestEffort(identity)
@@ -680,7 +834,7 @@ func TestEnsureTrackedWorktree_BackfillsExistingFileTab(t *testing.T) {
 func TestCloseAgent_WorktreeRemoveFailure_ReturnsFailureMessage(t *testing.T) {
 	t.Parallel()
 
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
 	// Create a worktree DB row pointing at a path that is NOT a git
@@ -719,15 +873,10 @@ func TestCloseAgent_WorktreeRemoveFailure_ReturnsFailureMessage(t *testing.T) {
 	}))
 	svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-fail")
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent("agent-fail"),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, w)
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	})
 	assert.Equal(t, "Worktree kept: deletion was not authorized", resp.GetFailureMessage(),
 		"an invalid root cannot authorize deletion")
 	assert.Contains(t, resp.GetFailureDetail(), "linked worktree top level",
@@ -758,15 +907,10 @@ func TestCloseAgent_WorktreeRemove_MissingPathRefusesDeletion(t *testing.T) {
 	// A missing directory cannot authorize deletion of its Git registration or branch.
 	require.NoError(t, os.RemoveAll(fx.wtDir))
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            agentTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(fx.w.responses[0].GetPayload(), &resp))
+	})
 	assert.NotEmpty(t, resp.GetFailureMessage(), "an absent path cannot authorize deletion")
 
 	row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
@@ -786,8 +930,7 @@ func TestCloseAgent_AlreadyClosed_Idempotent(t *testing.T) {
 	}))
 
 	// First close.
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-idem")}, w)
-	require.Empty(t, w.errors)
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-idem")})
 
 	// Second close — requireAccessibleAgent should reject because the
 	// agent is now closed. That's acceptable; the key property is the
@@ -814,15 +957,10 @@ func TestCloseTerminal_WithWorktreeActionRemove_RemovesWorktreeSync(t *testing.T
 
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "t-close-remove")
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            terminalTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
-	require.Len(t, fx.w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(fx.w.responses[0].GetPayload(), &resp))
+	})
 	assert.Empty(t, resp.GetFailureMessage())
 
 	_, statErr := os.Stat(fx.wtDir)
@@ -835,11 +973,9 @@ func TestCloseTerminal_WithWorktreeActionUnspecified_PreservesWorktree(t *testin
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "t-close-default")
 
 	// No worktree_action = UNSPECIFIED, treated as KEEP.
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab: terminalTabIdent(fx.tabID),
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
+	})
 	_, statErr := os.Stat(fx.wtDir)
 	assert.NoError(t, statErr, "expected worktree dir preserved by default")
 }
@@ -847,7 +983,7 @@ func TestCloseTerminal_WithWorktreeActionUnspecified_PreservesWorktree(t *testin
 func TestCloseTerminal_NoWorktree_Succeeds(t *testing.T) {
 	t.Parallel()
 
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
 	require.NoError(t, svc.Queries.UpsertTerminal(context.Background(), db.UpsertTerminalParams{
@@ -856,15 +992,10 @@ func TestCloseTerminal_NoWorktree_Succeeds(t *testing.T) {
 		Screen:     []byte{},
 	}))
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab:            terminalTabIdent("term-noworktree"),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
-	}, w)
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
-	var resp leapmuxv1.CloseTabResponse
-	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	})
 	assert.Empty(t, resp.GetFailureMessage())
 }
 
@@ -873,12 +1004,10 @@ func TestCloseTerminal_WithWorktreeActionKeep_PreservesWorktree(t *testing.T) {
 
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "t-close-keep")
 
-	dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 		Tab:            terminalTabIdent(fx.tabID),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, fx.w)
-
-	require.Empty(t, fx.w.errors)
+	})
 	_, statErr := os.Stat(fx.wtDir)
 	assert.NoError(t, statErr)
 }
@@ -1450,7 +1579,7 @@ func TestCloseTabCommon_RemoveOnAlreadyClosedTabDoesNotDiscardUnsavedWork(t *tes
 	require.NoError(t, closeErr(fx.svc.Queries.CloseAgent(ctx, fx.tabID)))
 
 	result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+		worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED,
 		result.GetWorktreeRemoval(),
@@ -1481,7 +1610,7 @@ func TestCloseTabCommon_RemoveOnLiveTabStillHonoursTheUsersDelete(t *testing.T) 
 
 	// Row is LIVE, so this close retires it: a user-confirmed delete.
 	result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
-		leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+		worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED,
 		result.GetWorktreeRemoval(),
@@ -1565,20 +1694,20 @@ func TestNestedForcedRemovePreservesExistingCheckout(t *testing.T) {
 			require.NoError(t, err)
 			const tabID = "nested"
 			const userID = "user-1"
-			var result *leapmuxv1.CloseTabResponse
+			var result *leapmuxv1.TabCloseOutcome
 			switch tabType {
 			case leapmuxv1.TabType_TAB_TYPE_AGENT:
 				createAgentForPath(t, svc, tabID, nested)
 				svc.registerTabForWorktree(wtID, tabType, tabID)
-				result = svc.closeAgentTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+				result = svc.closeAgentTabCommon(userID, tabID, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 			case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 				createTerminalForPath(t, svc, tabID, nested)
 				svc.registerTabForWorktree(wtID, tabType, tabID)
-				result = svc.closeTerminalTabCommon(userID, tabID, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+				result = svc.closeTerminalTabCommon(userID, tabID, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 			case leapmuxv1.TabType_TAB_TYPE_FILE:
 				payload := fileTabPayload(filepath.Join(nested, "committed.txt"), nested)
 				require.NoError(t, svc.TabPayloads.Register(context.Background(), RegisterTabPayloadParams{UserID: userID, TabID: tabID, Payload: payload}))
-				result = svc.closePayloadTabCommon(userID, tabID, tabType, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE)
+				result = svc.closePayloadTabCommon(userID, tabID, tabType, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})
 			default:
 				t.Fatal("unexpected tab type")
 			}
@@ -1598,7 +1727,7 @@ func TestUnconfirmedStaleRemovePreservesCleanExistingCheckout(t *testing.T) {
 	createAgentForPath(t, svc, "closed", wt)
 	svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "closed")
 	require.NoError(t, closeErr(svc.Queries.CloseAgent(context.Background(), "closed")))
-	result := svc.closeAgentTabCommon("user-1", "closed", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+	result := svc.closeAgentTabCommon("user-1", "closed", worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.WorktreeRemoval)
 	checkout.assertPreserved(t)
 }
@@ -1608,7 +1737,7 @@ func TestCloseTabWithoutWorkingDirDoesNotInspectWorkerCheckout(t *testing.T) {
 	checkout := existingCheckoutForSafetyTest(t)
 	t.Chdir(checkout.worktree)
 	createAgentForPath(t, svc, "without-directory", "")
-	result := svc.closeAgentTabCommon("user-1", "without-directory", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, nil)
+	result := svc.closeAgentTabCommon("user-1", "without-directory", worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 	assert.Empty(t, result.WorktreePath, "a missing tab directory must not select the Worker process directory")
 	checkout.assertPreserved(t)
 }
@@ -1653,7 +1782,7 @@ func TestCloseTab_RefusesAMalformedTab(t *testing.T) {
 func TestCloseTab_ConfirmedRetirementDropsAnAbsentPayloadLink(t *testing.T) {
 	t.Parallel()
 
-	svc, d, w := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 	ctx := context.Background()
 	repoDir := initRepo(t)
@@ -1675,13 +1804,10 @@ func TestCloseTab_ConfirmedRetirementDropsAnAbsentPayloadLink(t *testing.T) {
 		RequestPayload: []byte{}, RuntimePayload: []byte{}, PublicationResult: []byte{},
 	}))
 
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab:            &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabId: "image-1"},
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, w)
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
+	})
 	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
 		TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE, TabID: "image-1", UserID: "user-1",
 	})
@@ -1721,14 +1847,10 @@ func TestCloseTab_RefusesAMistypedPayloadBeforeDroppingItsLink(t *testing.T) {
 	require.NoError(t, err, "a mismatched request leaves the stored payload open")
 	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabID: "file-1", UserID: "user-1"})
 	require.NoError(t, err, "a mismatched request keeps the worktree linked")
-	w = newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab:            fileTabIdent("file-1"),
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, w)
-
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
+	})
 	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "file-1")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound, "the close revokes the payload row")
 	_, err = svc.Queries.GetWorktreeForTab(ctx, db.GetWorktreeForTabParams{
@@ -1773,13 +1895,10 @@ func TestCloseTab_ImageRejectsWorktreeRemoveAndNeverPinsWorktree(t *testing.T) {
 	assert.Equal(t, codeInvalidArgument, w.errors[0].code)
 	assert.DirExists(t, wtDir)
 
-	w = newTestWriter()
-	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+	closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 		Tab:            &leapmuxv1.TabIdent{TabId: "image-1", TabType: leapmuxv1.TabType_TAB_TYPE_IMAGE},
 		WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, w)
-	require.Empty(t, w.errors)
-	require.Len(t, w.responses, 1)
+	})
 	_, err = svc.TabPayloads.TabTypeOf(ctx, "user-1", "image-1")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
 	assert.DirExists(t, wtDir)
@@ -1839,7 +1958,7 @@ func TestCloseTabRequiresExactRetirementProof(t *testing.T) {
 	require.Len(t, opened.responsesSnapshot(), 1)
 
 	tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "retirement-proof"}
-	attempt := func(proof *leapmuxv1.TabIdent) *leapmuxv1.CloseTabResponse {
+	attempt := func(proof *leapmuxv1.TabIdent) *leapmuxv1.TabCloseOutcome {
 		t.Helper()
 		svc.CheckTabRetirement = func(_ context.Context, requested []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
 			if len(requested) != 1 || !proto.Equal(requested[0], tab) {
@@ -1850,13 +1969,7 @@ func TestCloseTabRequiresExactRetirementProof(t *testing.T) {
 			}
 			return []*leapmuxv1.TabIdent{proof}, nil
 		}
-		writer := newTestWriter()
-		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab}, writer)
-		require.Empty(t, writer.rejections())
-		require.Len(t, writer.responsesSnapshot(), 1)
-		response := &leapmuxv1.CloseTabResponse{}
-		require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), response))
-		return response
+		return closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: tab})
 	}
 	require.Equal(t, teardownPending, attempt(nil).GetTeardownState())
 	require.Equal(t, teardownPending, attempt(&leapmuxv1.TabIdent{

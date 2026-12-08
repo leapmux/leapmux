@@ -157,7 +157,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
             const blocked = () => row.review.worktreeRemovalBlockedReason || row.review.errorHint || 'Worktree deletion is unavailable for this checkout.'
             const removalNote = () => {
               if (row.review.removalSelectionId)
-                return 'Deleting the worktree keeps the branch.'
+                return 'Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.'
               const reason = blocked()
               // An unverified row states its verification error above already.
               return row.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED && reason === row.review.errorHint

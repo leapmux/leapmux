@@ -516,9 +516,10 @@ func TestCloseBrowserTab_RechecksUnderLockAfterRetirementCheck(t *testing.T) {
 			return tabs, nil
 		}
 
-		w := callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-		requireBrowserCode(t, w, codes.FailedPrecondition, "the user controls this browser tab")
+		// The handler's check passed, so the Worker accepted the close, and
+		// the recheck under the lock refuses it in the outcome.
+		outcome := closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+		requireBrowserCloseRefusedAfterReply(t, outcome, "the user controls this browser tab")
 		_, err := svc.TabPayloads.Get(t.Context(), "user-1", tabID)
 		require.NoError(t, err, "payload row must remain intact when close is refused")
 		assert.Same(t, session, fake.session(tabID), "browser session must remain open")
@@ -541,9 +542,8 @@ func TestCloseBrowserTab_RechecksUnderLockAfterRetirementCheck(t *testing.T) {
 			return tabs, nil
 		}
 
-		w := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-		requireBrowserCode(t, w, codes.FailedPrecondition, "archived workspace")
+		outcome := closeBrowserTabAndWait(t, svc, d, browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+		requireBrowserCloseRefusedAfterReply(t, outcome, "archived workspace")
 		_, err := svc.TabPayloads.Get(t.Context(), "user-1", tabID)
 		require.NoError(t, err, "payload row must remain intact when close is refused")
 		assert.Same(t, session, fake.session(tabID), "browser session must remain open")
@@ -624,9 +624,11 @@ func TestCancelBrowserCreation_ChecksBeforeCallingHubAndFencesMutations(t *testi
 			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED, nil
 		}
 
-		w := callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-		requireRejection(t, w, codes.FailedPrecondition)
+		// The Worker accepted the close before it asked the Hub, so the Hub's
+		// refusal arrives in the outcome.
+		outcome := closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+		assert.Equal(t, teardownFailed, outcome.GetTeardownState())
+		assert.Equal(t, "The Worker could not stop the tab's startup", outcome.GetFailureMessage())
 
 		// After Hub refuses cancellation, user takeover must succeed again.
 		takeover := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure,
@@ -642,6 +644,25 @@ func registerStoredBrowserTab(t *testing.T, svc *Service, tabID, owner string) {
 
 func closeBrowserRequest(tabID string, tabType leapmuxv1.TabType) *leapmuxv1.CloseTabRequest {
 	return &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: tabType, TabId: tabID}}
+}
+
+// closeBrowserTabAndWait closes one tab as caller through the real CloseTab
+// RPC. CloseTab replies before the close ends, so the helper requires that the
+// Worker accepted the request, and waits for the outcome of the close.
+func closeBrowserTabAndWait(t *testing.T, svc *Service, d testRPCDispatcher, caller channel.Caller, req *leapmuxv1.CloseTabRequest) *leapmuxv1.TabCloseOutcome {
+	t.Helper()
+	return startCloseAs(t, d, t.Context(), caller, req).wait(t, svc)
+}
+
+// requireBrowserCloseRefusedAfterReply requires the outcome of a BROWSER close
+// that the Worker accepted and then refused under the tab's lock, because the
+// tab changed after the reply. The refusal arrives in the outcome, not as an
+// RPC error.
+func requireBrowserCloseRefusedAfterReply(t *testing.T, outcome *leapmuxv1.TabCloseOutcome, contains string) {
+	t.Helper()
+	assert.Equal(t, teardownFailed, outcome.GetTeardownState())
+	assert.Equal(t, "Failed to close browser tab", outcome.GetFailureMessage())
+	assert.Contains(t, outcome.GetFailureDetail(), contains)
 }
 
 var refusedBrowserCloseIDs = []string{"..", "../..", "a/../b", "/abs", "", strings.Repeat("x", tabcreation.MaxTabIDBytes+1), `a\b`, "a b", "."}
@@ -695,20 +716,14 @@ func TestCloseBrowserTab_AnAgentCanCloseAgentControlledTabs(t *testing.T) {
 	dispatchBrowserCaller(d, browserQuakeCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-user", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
 	requireRejection(t, w, codes.FailedPrecondition)
 
-	w = newTestWriter()
-	dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-mine", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
-	w = newTestWriter()
-	dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-other", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest("b-mine", leapmuxv1.TabType_TAB_TYPE_BROWSER))
+	closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest("b-other", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	closed, rowGone := fake.calls()
 	assert.Equal(t, []string{"user-1/b-mine", "user-1/b-other"}, closed)
 	assert.Equal(t, []bool{true, true}, rowGone, "the session closes after the close committed")
 
 	// A retried close of a tab whose row is gone stays idempotent.
-	w = newTestWriter()
-	dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-mine", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest("b-mine", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 }
 
 func TestCloseBrowserTab_ConvergenceAndANilManager(t *testing.T) {
@@ -717,16 +732,14 @@ func TestCloseBrowserTab_ConvergenceAndANilManager(t *testing.T) {
 	fake := newFakeBrowserManager(svc)
 	svc.Browsers = fake
 	registerStoredBrowserTab(t, svc, "b-converge", "")
-	svc.closePayloadTabCommon("user-1", "b-converge", leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED)
+	svc.closePayloadTabCommon("user-1", "b-converge", leapmuxv1.TabType_TAB_TYPE_BROWSER, worktreeCloseChoice{})
 	closed, rowGone := fake.calls()
 	assert.Equal(t, []string{"user-1/b-converge"}, closed)
 	assert.Equal(t, []bool{true}, rowGone)
 
 	svc.Browsers = nil
 	registerStoredBrowserTab(t, svc, "b-nil", "")
-	w := newTestWriter()
-	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-nil", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, browserUserCaller(), closeBrowserRequest("b-nil", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 }
 
 func seedPendingBrowserCreation(t *testing.T, svc *Service, tabID, owner string) db.GetTabCreationParams {
@@ -985,9 +998,7 @@ func TestBrowserTabCloseInsideTheDebounceWritesNothing(t *testing.T) {
 	go session.navigate("http://localhost:5173/late", svc.BrowserSessionChanged)
 	debounce.MustWait(ctx).MustRelease(ctx)
 
-	w := newTestWriter()
-	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-close", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, browserUserCaller(), closeBrowserRequest("b-close", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	clock.Advance(browserPageRewriteDebounce).MustWait(ctx)
 	_, err := svc.TabPayloads.Get(t.Context(), "user-1", "b-close")
 	require.ErrorIs(t, err, ErrTabPayloadNotFound, "no row comes back after the close")
@@ -1052,9 +1063,7 @@ func TestBrowserTabCloseRemovesItsDirectories(t *testing.T) {
 		if withSession {
 			openBrowserSession(t, d, fake, tabID)
 		}
-		w := newTestWriter()
-		dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-		requireNoRejection(t, w)
+		closeBrowserTabAndWait(t, svc, d, browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 		for _, dir := range dirs {
 			assert.NoDirExists(t, dir, "with a session: %t", withSession)
 		}
@@ -1137,18 +1146,13 @@ func TestCancelBrowserCreation_TheAgentAndUserCanCancel(t *testing.T) {
 	} {
 		key := seedPendingBrowserCreation(t, svc, tc.tabID, "agent-tab")
 		registerStoredBrowserTab(t, svc, tc.tabID, "agent-tab")
-		w := newTestWriter()
-		dispatchBrowserCaller(d, tc.caller, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-		requireNoRejection(t, w)
+		first := closeBrowserTabAndWait(t, svc, d, tc.caller, closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 		row, err := svc.Queries.GetTabCreation(t.Context(), key)
 		require.NoError(t, err)
 		assert.Equal(t, creationCanceled, row.State, tc.tabID)
 
-		replay := newTestWriter()
-		dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER), replay)
-		requireNoRejection(t, replay)
-		require.Len(t, replay.responsesSnapshot(), 1)
-		assert.Equal(t, w.responsesSnapshot()[0].GetPayload(), replay.responsesSnapshot()[0].GetPayload())
+		replayed := closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest(tc.tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
+		assert.True(t, proto.Equal(first, replayed), "a repeated close replays the recorded outcome: %v, %v", first, replayed)
 
 		assert.Empty(t, row.RequestPayload)
 		assert.Empty(t, row.RuntimePayload)
@@ -1174,9 +1178,7 @@ func TestCloseBrowserTab_ARetriedCloseReleasesWhatTheTabHeld(t *testing.T) {
 	openBrowserSession(t, d, fake, "b-retry")
 	require.NoError(t, svc.TabPayloads.RevokeRow(t.Context(), "user-1", "b-retry"))
 
-	w := newTestWriter()
-	dispatchBrowserCaller(d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-retry", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, browserUserCaller(), closeBrowserRequest("b-retry", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	closed, _ := fake.calls()
 	assert.Equal(t, []string{"user-1/b-retry"}, closed)
 	for _, dir := range dirs {
@@ -1307,9 +1309,7 @@ func TestRegisterBrowserPayload_ARetryAfterTheCloseOpensNoTab(t *testing.T) {
 	w := newTestWriter()
 	dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, request, w)
 	requireNoRejection(t, w)
-	w = newTestWriter()
-	dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-closed", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, browserAgentCaller("agent-tab"), closeBrowserRequest("b-closed", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 
 	w = newTestWriter()
 	dispatchBrowserCaller(d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, request, w)
@@ -1404,7 +1404,7 @@ func TestBrowserPendingCancellationRefusesNewCalls(t *testing.T) {
 	row, err := svc.Queries.GetTabCreation(t.Context(), key)
 	require.NoError(t, err)
 	agent := browserAgentCaller("agent-tab")
-	_, err = setCreationCancel(t.Context(), svc.Queries, row, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, cancelUnpublished, true)
+	_, err = setCreationCancel(t.Context(), svc.Queries, row, keepWorktreeChoice, cancelUnpublished, true)
 	require.NoError(t, err)
 	svc.browserTabs.cancelUses(agent.UserID, tabID, errBrowserClosing, nil)
 	for _, method := range []string{
@@ -1434,8 +1434,7 @@ func TestBrowserTabIDReservationSurvivesRetirement(t *testing.T) {
 	requireNoRejection(t, register(tabID))
 	requireRejection(t, register(alias), codes.FailedPrecondition)
 	requireNoBrowserTab(t, svc, alias)
-	requireNoRejection(t, callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER)))
+	closeBrowserTabAndWait(t, svc, d, browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	requireRejection(t, register(alias), codes.FailedPrecondition)
 	requireNoBrowserTab(t, svc, alias)
 }
@@ -1450,8 +1449,7 @@ func TestBrowserCloseOfAnAbsentRowKeepsAnotherOwnersResources(t *testing.T) {
 	dirs := seedTabDirs(t, svc.DataDir, tabID)
 	require.Equal(t, IdentityNewOwner, svc.ApplyWorkerIdentity(&leapmuxv1.WorkerIdentity{RegisteredBy: "user-2"}))
 	newOwner := channel.LocalAgentCaller(userid.MustNew("user-2"))
-	requireNoRejection(t, callBrowser(t, d, newOwner, leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-		closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER)))
+	closeBrowserTabAndWait(t, svc, d, newOwner, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	assert.Same(t, session, fake.session(tabID))
 	for _, dir := range dirs {
 		assert.DirExists(t, dir)
@@ -1874,9 +1872,7 @@ func TestOfflineDocumentTabCreation(t *testing.T) {
 	assert.NotNil(t, lastKey.Documents)
 
 	// CloseTab removes <DataDir>/browser/documents/<tab_id>/.
-	w = newTestWriter()
-	dispatchBrowserCaller(d, direct, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest("b-off-html", leapmuxv1.TabType_TAB_TYPE_BROWSER), w)
-	requireNoRejection(t, w)
+	closeBrowserTabAndWait(t, svc, d, direct, closeBrowserRequest("b-off-html", leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	assert.NoDirExists(t, tabDocDir)
 
 	// 4b. Happy path (SVG address): stages with media_type "image/svg+xml" and exact SVG body.
@@ -1979,11 +1975,7 @@ func TestCancelBrowserCreation_BlocksControlTakeoverDuringHubCancel(t *testing.T
 		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 	}
 
-	closed := make(chan *testResponseWriter, 1)
-	go func() {
-		closed <- callBrowser(t, d, browserAgentCaller("agent-tab"), leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
-			closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	}()
+	closing := startCloseAs(t, d, t.Context(), browserAgentCaller("agent-tab"), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 
 	testutil.Receive(t, entered, "Hub CancelTabPublication in flight")
 	takeover := callBrowser(t, d, browserUserCaller(), leapmuxv1connect.WorkerBrowserServiceSetBrowserControlProcedure,
@@ -1991,7 +1983,8 @@ func TestCancelBrowserCreation_BlocksControlTakeoverDuringHubCancel(t *testing.T
 	requireBrowserCode(t, takeover, codes.FailedPrecondition, "the browser tab is closing")
 
 	close(release)
-	requireNoRejection(t, testutil.Receive(t, closed, "CloseTab finishes after Hub admits cancellation"))
+	// The close finishes after the Hub admits the cancellation.
+	closing.wait(t, svc)
 	row, err := svc.Queries.GetTabCreation(t.Context(), key)
 	require.NoError(t, err)
 	assert.Equal(t, creationCanceled, row.State)

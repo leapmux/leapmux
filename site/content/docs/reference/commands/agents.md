@@ -1423,7 +1423,7 @@ S=$(leapmux agent sessions --provider claude -q | head -1)
 
 ### `leapmux agent close`
 
-Close one or more agent tabs and stop their processes. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
+Close one or more agent tabs and stop their processes. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
 
 _Aliases: `rm` · Mutates state._
 

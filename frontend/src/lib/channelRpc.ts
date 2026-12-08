@@ -56,6 +56,14 @@ function unaryOutcome(resp: InnerRpcResponse): UnaryOutcome {
  */
 export type StreamAction = { case: 'payload', payload: Uint8Array } | { case: 'cancel' }
 
+/**
+ * How long a unary call waits for its reply. A number is in milliseconds, and
+ * an omitted wait uses the configured RPC deadline. `'while-connected'` waits
+ * for as long as the channel stays open: a disconnect, an abort, or a refused
+ * send still ends the call.
+ */
+export type ChannelReplyWait = number | 'while-connected'
+
 export interface PendingRequest {
   /** Receives the serialized response message of a successful call. */
   resolve: (payload: Uint8Array) => void
@@ -170,12 +178,11 @@ export class ChannelRpcMux {
     ch: RpcChannel,
     method: string,
     payload: Uint8Array,
-    timeoutMs?: number,
+    replyWait?: ChannelReplyWait,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
     const requestId = ch.nextRequestId++
     return new Promise<Uint8Array>((resolve, reject) => {
-      const effectiveTimeoutMs = timeoutMs ?? this.deps.rpcTimeoutFn()
       let timer: ReturnType<typeof setTimeout> | undefined
       let abortListener: (() => void) | undefined
       const cleanup = () => {
@@ -184,12 +191,15 @@ export class ChannelRpcMux {
         if (abortListener && signal)
           signal.removeEventListener('abort', abortListener)
       }
-      timer = setTimeout(() => {
-        this.unregisterRequest(ch, requestId)
-        cleanup()
-        log.debug('inner RPC request timed out', { channel_id: ch.channelId, id: requestId, method })
-        reject(new ChannelError('client', `RPC call '${method}' timed out after ${Math.round(effectiveTimeoutMs / 1000)}s (channel=${ch.channelId})`))
-      }, effectiveTimeoutMs)
+      if (replyWait !== 'while-connected') {
+        const effectiveTimeoutMs = replyWait ?? this.deps.rpcTimeoutFn()
+        timer = setTimeout(() => {
+          this.unregisterRequest(ch, requestId)
+          cleanup()
+          log.debug('inner RPC request timed out', { channel_id: ch.channelId, id: requestId, method })
+          reject(new ChannelError('client', `RPC call '${method}' timed out after ${Math.round(effectiveTimeoutMs / 1000)}s (channel=${ch.channelId})`))
+        }, effectiveTimeoutMs)
+      }
 
       log.debug('sending inner RPC request', {
         channel_id: ch.channelId,

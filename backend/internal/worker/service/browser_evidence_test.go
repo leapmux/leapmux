@@ -168,8 +168,7 @@ func TestBrowserCloseStopsAnActiveUserRecording(t *testing.T) {
 	assert.NotNil(t, fake.session(tabID))
 	assert.True(t, session.UserIsRecording())
 
-	closed := callBrowser(t, d, agent, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	requireNoRejection(t, closed)
+	closeBrowserTabAndWait(t, svc, d, agent, closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
 	assert.Nil(t, fake.session(tabID))
 	assert.False(t, session.UserIsRecording())
 	_, err := svc.TabPayloads.Get(t.Context(), "user-1", tabID)

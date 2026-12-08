@@ -132,7 +132,7 @@ Never trust a delegated summary blindly:
    leapmux git diff --dir "$CHECKOUT1" --base main --worker "id:$W1"
    ```
 2. Cherry-pick, merge, or apply verified commits into the target branch and run the combined test suite yourself.
-3. After you integrate the verified commits, close the exact cohort with `leapmux agent close "$A1" "$A2" --worktree keep`. Inspect each checkout again before removal. Use the same recorded Worker ID and verified absolute path for both commands.
+3. After you integrate the verified commits, close the exact cohort with `leapmux agent close "$A1" "$A2" --worktree keep`. Inspect each checkout again before removal. Use the same recorded Worker ID and verified absolute path for both commands. The plain `worktree remove` also deletes the checkout's branch, and only when the branch's commits are merged into the main checkout's HEAD or into the branch's upstream. A merge inside a linked worktree does not count, because the command reads HEAD through the repository's common directory. In every other case, such as a cherry-pick or an apply, pass `--keep-branch`. Never pass `--force` unless the user asks.
 
    ```sh
    leapmux worktree inspect "$CHECKOUT1" --worker "id:$W1"

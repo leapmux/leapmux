@@ -118,6 +118,9 @@ type Service struct {
 	beforeAgentCloseTeardownFn func(string)
 	// beforeAgentRetirementFn holds a close before the subtree transaction in tests.
 	beforeAgentRetirementFn func(string)
+	// afterTabRowRetiredFn holds a close in tests after it retires the tab's
+	// row and before its teardown ends.
+	afterTabRowRetiredFn func(tabID string)
 	// readTabCreationIdentityFn lets resource fixtures provide their Hub-backed
 	// creation identity without launching a process during fixture setup.
 	readTabCreationIdentityFn func(context.Context, db.GetTabCreationParams) (db.TabCreation, error)
@@ -185,6 +188,10 @@ type Service struct {
 	// PrivateEvents is the worker-local pub/sub for the E2EE-only events of
 	// WorkerPrivateEvent (see PrivateEventsBus). Always non-nil after New.
 	PrivateEvents *PrivateEventsBus
+	// closeOutcomes keeps the outcome of each close that a client requested
+	// with a close_id, and publishes it on PrivateEvents. Always non-nil after
+	// New.
+	closeOutcomes *tabCloseOutcomes
 	notifications recentNotifications
 	// sendInputReceipts deduplicates keyed WorkerTerminalService/SendInput
 	// retries per (terminal_id, request_id) with payload-fingerprint checks.
@@ -696,6 +703,18 @@ func (svc *Service) agentStartupTimeout() time.Duration {
 	return config.DefaultAgentStartupTimeout
 }
 
+// clockTimeout returns a context that svc.Clock cancels after d, so that a test
+// can expire it on a mock clock. A context.WithTimeout would expire on the wall
+// clock only. tag identifies the timer to a test clock.
+func (svc *Service) clockTimeout(ctx context.Context, d time.Duration, tag string) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	timer := svc.Clock.AfterFunc(d, cancel, tag)
+	return ctx, func() {
+		timer.Stop(tag)
+		cancel()
+	}
+}
+
 // agentAPITimeout returns the configured API timeout, or the default if not set.
 func (svc *Service) agentAPITimeout() time.Duration {
 	if svc.APITimeout > 0 {
@@ -876,6 +895,7 @@ func New(cfg Config) *Service {
 	svc.devServers = svc.newDevServerLister(cfg.Clock, machineDevServerSources())
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
 	svc.TabTunnels = NewTabTunnelStore(svc.PrivateEvents)
+	svc.closeOutcomes = newTabCloseOutcomes(svc.Clock, svc.PrivateEvents)
 	if cfg.SshEnabled {
 		svc.sshSupervisor = newWorkerSshSupervisor(svc)
 	}

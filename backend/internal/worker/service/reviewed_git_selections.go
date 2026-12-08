@@ -45,6 +45,23 @@ func (s *reviewedGitSelections[T]) put(selection T, now time.Time) string {
 	return selectionID
 }
 
+// renew extends the lifetime of a selection to until, and never shortens it.
+// It applies the checks of read, and reports whether the selection exists.
+func (s *reviewedGitSelections[T]) renew(selectionID string, owner userid.UserID, path string, now, until time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, exists := s.entries[selectionID]
+	if !exists || !now.Before(entry.expiresAt) ||
+		!owner.MatchesUser(entry.value.reviewOwner()) || !entry.value.matchesReviewPath(path) {
+		return false
+	}
+	if until.After(entry.expiresAt) {
+		entry.expiresAt = until
+		s.entries[selectionID] = entry
+	}
+	return true
+}
+
 // read returns the selection while its owner, its path and its lifetime hold.
 // A consuming read deletes the entry. A refusal leaves the entry in place.
 func (s *reviewedGitSelections[T]) read(selectionID string, owner userid.UserID, path string, now time.Time, consume bool) (T, bool) {

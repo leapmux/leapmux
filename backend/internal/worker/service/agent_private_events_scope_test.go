@@ -234,6 +234,12 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"artifact_revision_subscription_ready": {Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
 			ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
 		}},
+		"tab_close_finished": {Event: &leapmuxv1.WorkerPrivateEvent_TabCloseFinished{
+			TabCloseFinished: &leapmuxv1.TabCloseFinished{
+				Tab: agentTab, CloseId: "close-1",
+				Outcome: &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED},
+			},
+		}},
 	}
 	owner := userid.MustNew("u1")
 	callers := map[string]channel.Caller{

@@ -12,8 +12,10 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,32 +43,11 @@ func readCleanupWorkspace(t *testing.T, writer *testResponseWriter) *leapmuxv1.C
 	return response
 }
 
-// readCloseTab decodes the reply of the real CloseTab RPC. Call it on the test
-// goroutine after the handler returned, so no handler still writes to writer.
-func readCloseTab(t *testing.T, writer *testResponseWriter) *leapmuxv1.CloseTabResponse {
-	t.Helper()
-	require.Empty(t, writer.rejections())
-	require.Len(t, writer.responsesSnapshot(), 1)
-	response := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), response))
-	return response
-}
-
-// dispatchCloseTab sends the real CloseTab RPC with a KEEP action. Call it on
-// its own goroutine when the handler joins a startup that the test still holds.
-func dispatchCloseTab(dispatcher testRPCDispatcher, tab *leapmuxv1.TabIdent, writer *testResponseWriter) {
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
-		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-	}, writer)
-}
-
 // closeTabThroughRPC closes one tab the way a client does: through the real
-// CloseTab RPC. It returns the decoded reply.
-func closeTabThroughRPC(t *testing.T, dispatcher testRPCDispatcher, tab *leapmuxv1.TabIdent) *leapmuxv1.CloseTabResponse {
+// CloseTab RPC with a KEEP action. It returns the outcome of the close.
+func closeTabThroughRPC(t *testing.T, svc *Service, dispatcher testRPCDispatcher, tab *leapmuxv1.TabIdent) *leapmuxv1.TabCloseOutcome {
 	t.Helper()
-	writer := newTestWriter()
-	dispatchCloseTab(dispatcher, tab, writer)
-	return readCloseTab(t, writer)
+	return closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP})
 }
 
 func TestTabRetirementCancellationRetriesTheExactFence(t *testing.T) {
@@ -121,13 +102,9 @@ func TestTabRetirementCancellationRetriesTheExactFence(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the original creation did not persist before publication")
 	}
-	writer := newTestWriter()
 	action := leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE
-	dispatchRecoveryRequest(ctx, svc, dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: action}, writer)
-	require.Empty(t, writer.rejections())
-	require.Len(t, writer.responsesSnapshot(), 1)
-	result := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), result))
+	caller := channel.NewCaller(svc.RegisteredBy(), authscope.NonAdminGrant())
+	result := startCloseAs(t, dispatcher, ctx, caller, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: action}).wait(t, svc)
 	assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
 	require.GreaterOrEqual(t, len(cancellations), 2)
@@ -161,10 +138,10 @@ func TestTabRetirementCancellationStopsAtHosted(t *testing.T) {
 		calls.Add(1)
 		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_HOSTED, nil
 	}
-	writer := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab}, writer)
-	require.Len(t, writer.rejections(), 1)
-	assert.Contains(t, writer.rejections()[0].message, "hosted")
+	outcome := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab}).wait(t, svc)
+	assert.Equal(t, teardownFailed, outcome.GetTeardownState())
+	assert.Equal(t, "The Worker could not stop the tab's startup", outcome.GetFailureMessage())
+	assert.Contains(t, outcome.GetFailureDetail(), "hosted")
 	assert.EqualValues(t, 1, calls.Load())
 	_, err = svc.TabPayloads.Get(t.Context(), "user-1", tab.GetTabId())
 	assert.NoError(t, err)
@@ -290,8 +267,6 @@ func TestTabRetirementWaitsForInitialIPCCleanupAndSharesAdmission(t *testing.T) 
 		case <-ctx.Done():
 			t.Fatal("workspace cleanup did not admit the retirement")
 		}
-		directWriter := newTestWriter()
-		directDone := make(chan struct{})
 		cancellations := make(chan struct{}, 1)
 		svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 			select {
@@ -300,10 +275,7 @@ func TestTabRetirementWaitsForInitialIPCCleanupAndSharesAdmission(t *testing.T) 
 			}
 			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
 		}
-		go func() {
-			defer close(directDone)
-			dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, directWriter)
-		}()
+		direct := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})
 		synctest.Wait()
 		assert.Empty(t, cancellations, "the second caller must not admit a different cancellation")
 		releaseRetirement()
@@ -323,18 +295,10 @@ func TestTabRetirementWaitsForInitialIPCCleanupAndSharesAdmission(t *testing.T) 
 		case <-ctx.Done():
 			t.Fatal("workspace retirement did not finish")
 		}
-		select {
-		case <-directDone:
-		case <-ctx.Done():
-			t.Fatal("direct close did not finish")
-		}
+		result := direct.wait(t, svc)
 		response := readCleanupWorkspace(t, workspaceWriter)
 		assert.Empty(t, response.GetPendingTabs())
 		assert.Empty(t, response.GetFailedTabs())
-		require.Empty(t, directWriter.rejections())
-		require.Len(t, directWriter.responsesSnapshot(), 1)
-		result := &leapmuxv1.CloseTabResponse{}
-		require.NoError(t, proto.Unmarshal(directWriter.responsesSnapshot()[0].GetPayload(), result))
 		assert.Equal(t, teardownPending, result.GetTeardownState())
 		assert.Zero(t, starts.Load())
 		assert.EqualValues(t, 1, continuations.Load())
@@ -382,12 +346,7 @@ func TestTabRetirementDropsTheLinkAfterLegacyRemovalLookupFails(t *testing.T) {
 	_, err := queries.GetWorktreeForTab(t.Context(), lookup)
 	require.NoError(t, err)
 	svc.Queries = db.New(&faultingDBTX{real: svc.DB, failSubstr: "name: GetWorktreeForTab"})
-	writer := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, writer)
-	require.Empty(t, writer.rejections())
-	require.Len(t, writer.responsesSnapshot(), 1)
-	result := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), result))
+	result := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.GetWorktreeRemoval())
 	assert.Equal(t, teardownConfirmed, result.GetTeardownState())
 	_, err = queries.GetWorktreeForTab(t.Context(), lookup)
@@ -460,11 +419,7 @@ func TestTabRetirementRetriesUnlinkWithoutRepeatingRemoval(t *testing.T) {
 	assert.Equal(t, aliasPath, before.GetFile().GetFilePath())
 	_, err = svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_tab_unlink BEFORE DELETE ON worktree_tabs BEGIN SELECT RAISE(ABORT, 'unlink failed'); END`)
 	require.NoError(t, err)
-	writer := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, writer)
-	require.Len(t, writer.responsesSnapshot(), 1)
-	result := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), result))
+	result := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})
 	assert.Equal(t, teardownFailed, result.GetTeardownState())
 	_, err = svc.TabPayloads.Get(t.Context(), "user-1", tab.GetTabId())
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
@@ -518,12 +473,7 @@ func TestTabRetirementWaitsForTheAgentExitCallbackAfterStartup(t *testing.T) {
 		require.Nil(t, svc.AgentStartup.creationCheckpointDone(id))
 		require.True(t, svc.Agents.HasAgent(id))
 		tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: id}
-		writer := newTestWriter()
-		finished := make(chan struct{})
-		go func() {
-			defer close(finished)
-			dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: tab}, writer)
-		}()
+		closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab})
 		ctx := creationOutcomeContext(t)
 		select {
 		case actual := <-exiting:
@@ -532,16 +482,8 @@ func TestTabRetirementWaitsForTheAgentExitCallbackAfterStartup(t *testing.T) {
 			t.Fatal("the process did not reach its exit callback")
 		}
 		synctest.Wait()
-		assert.Empty(t, writer.responsesSnapshot(), "a finished startup claim does not prove exit cleanup")
+		assert.False(t, closing.finished(svc), "a finished startup claim does not prove exit cleanup")
 		release()
-		select {
-		case <-finished:
-		case <-ctx.Done():
-			t.Fatal("retirement did not finish after the exit callback")
-		}
-		require.Len(t, writer.responsesSnapshot(), 1)
-		result := &leapmuxv1.CloseTabResponse{}
-		require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), result))
-		assert.Equal(t, teardownConfirmed, result.GetTeardownState())
+		assert.Equal(t, teardownConfirmed, closing.wait(t, svc).GetTeardownState(), "retirement did not finish after the exit callback")
 	})
 }

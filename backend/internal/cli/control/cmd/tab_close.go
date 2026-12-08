@@ -6,14 +6,19 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/coder/quartz"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/tabcreation"
@@ -38,7 +43,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 		Use:         "close <" + noun + ">...",
 		Aliases:     []string{"rm"},
 		Short:       short,
-		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree. Push and discard apply to a single tab only. An owner can use --layout-only to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.",
+		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch. An owner can use --layout-only to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.",
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -279,11 +284,19 @@ type tabCloseResult struct {
 	WorkerCloseFailure       string   `json:"worker_close_failure,omitempty"`
 	WorkerCloseFailureDetail string   `json:"worker_close_failure_detail,omitempty"`
 	ClosedSubagentIDs        []string `json:"closed_subagent_ids,omitempty"`
+	// WorktreeBranch is the branch of a removed worktree, when the Worker tried
+	// to delete it. WorktreeBranchRemoval is "deleted" or "kept".
+	WorktreeBranch           string `json:"worktree_branch,omitempty"`
+	WorktreeBranchRemoval    string `json:"worktree_branch_removal,omitempty"`
+	WorktreeBranchKeptReason string `json:"worktree_branch_kept_reason,omitempty"`
 }
 
+// worktreeDiscardFailed reports whether a discard left anything that it was
+// asked to delete: the worktree, or the worktree's branch.
 func (r *tabCloseResult) worktreeDiscardFailed() bool {
 	return r.Worktree == string(closeWorktreeDiscard) &&
-		(r.WorktreeRemoval == "failed" || r.WorkerCloseFailure != "" || r.WorkerCloseError != "")
+		(r.WorktreeRemoval == "failed" || r.WorkerCloseFailure != "" || r.WorkerCloseError != "" ||
+			r.WorktreeBranchRemoval == "kept")
 }
 
 // RenderText prints a concise close summary and any partial-failure warning details.
@@ -291,6 +304,9 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	line := fmt.Sprintf("closed %s %s", r.Type, cli.ShortID(r.ID))
 	if r.WorktreeRemoval != "" {
 		line += fmt.Sprintf(" (worktree: %s)", r.WorktreeRemoval)
+	}
+	if r.WorktreeBranchRemoval != "" {
+		line += fmt.Sprintf(" (branch %s: %s)", r.WorktreeBranch, r.WorktreeBranchRemoval)
 	}
 	if r.WorktreePush != "" {
 		line += fmt.Sprintf(" (Git push %s)", r.WorktreePush)
@@ -310,6 +326,11 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 			msg += ": " + r.WorkerCloseFailureDetail
 		}
 		if _, err := fmt.Fprintln(w, termsanitize.SingleLine(msg)); err != nil {
+			return err
+		}
+	}
+	if r.WorktreeBranchKeptReason != "" {
+		if _, err := fmt.Fprintln(w, termsanitize.SingleLine("warning: kept branch "+r.WorktreeBranch+": "+r.WorktreeBranchKeptReason)); err != nil {
 			return err
 		}
 	}
@@ -481,10 +502,10 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	}
 
 	// Worker-side teardown always passes WORKTREE_ACTION_KEEP. Reviewed worktree
-	// deletion runs afterwards through WorkerGitService.RemoveGitWorktree using
-	// the checkout review's removal_selection_id so tracked and untracked linked
-	// worktrees share one verification path.
-	closeResp, closeErr := dispatchWorkerClose(callWorker, got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+	// deletion runs afterwards through WorkerGitService.RemoveReviewedWorktree
+	// using the checkout review's removal_selection_id so tracked and untracked
+	// linked worktrees share one verification path.
+	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(cc.c, w), got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
 	// The Worker retires any late native views. Report its result alongside the
 	// native views already closed by the acknowledged layout batch.
 	subagents := slices.Clone(closeResp.GetDescendantAgentIds())
@@ -528,35 +549,42 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 				out.WorkerCloseFailure = "the worktree was kept because Worker tab teardown is not confirmed"
 			}
 		} else {
-			var removeResp leapmuxv1.RemoveGitWorktreeResponse
-			removeErr := callWorker(leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure, &leapmuxv1.RemoveGitWorktreeRequest{
+			var removeResp leapmuxv1.RemoveReviewedWorktreeResponse
+			removeErr := callWorker(leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, &leapmuxv1.RemoveReviewedWorktreeRequest{
 				Path:               checkout.GetCheckoutPath(),
 				RemovalSelectionId: checkout.GetRemovalSelectionId(),
+				ClosingTabs:        []*leapmuxv1.TabIdent{{TabType: tt, TabId: got.ID}},
 			}, &removeResp)
 			if removeErr != nil {
 				out.WorktreeRemoval = "failed"
 				out.WorkerCloseFailure = "failed to remove git worktree"
 				out.WorkerCloseFailureDetail = removeErr.Error()
 			} else {
-				switch removeResp.GetReviewedOutcome() {
+				switch removeResp.GetOutcome() {
 				case leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED:
 					out.WorktreeRemoval = "removed"
+					if cleanup := removeResp.GetBranchCleanup(); cleanup != nil {
+						out.WorktreeBranch, out.WorktreeBranchRemoval = cleanup.GetBranchName(), "deleted"
+						if reason := cleanup.GetKeptReason(); reason != "" {
+							out.WorktreeBranchRemoval, out.WorktreeBranchKeptReason = "kept", reason
+						}
+					}
 					if warning := strings.TrimSpace(removeResp.GetCleanupWarning()); warning != "" && out.InspectHint == "" {
 						out.InspectHint = warning
 					}
 				case leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED:
 					out.WorktreeRemoval = "failed"
 					out.WorkerCloseFailure = "failed to remove git worktree"
-					out.WorkerCloseFailureDetail = strings.TrimSpace(removeResp.GetReviewedErrorHint())
+					out.WorkerCloseFailureDetail = strings.TrimSpace(removeResp.GetErrorHint())
 				default:
 					out.WorktreeRemoval = "failed"
 					out.WorkerCloseFailure = "the Worker could not confirm git worktree removal"
-					out.WorkerCloseFailureDetail = strings.TrimSpace(removeResp.GetReviewedErrorHint())
+					out.WorkerCloseFailureDetail = strings.TrimSpace(removeResp.GetErrorHint())
 				}
 			}
 		}
 	}
-	if out.Teardown != "confirmed" || out.WorkerCloseFailure != "" || out.WorktreeRemoval == "failed" {
+	if out.Teardown != "confirmed" || out.WorkerCloseFailure != "" || out.WorktreeRemoval == "failed" || out.WorktreeBranchRemoval == "kept" {
 		out.Status = "partial_failure"
 	}
 	return out, nil
@@ -722,7 +750,7 @@ func pushBlockedReason(r *leapmuxv1.InspectLastTabCloseResponse) string {
 // with this one, then the tab itself.
 //
 // The ORDER is the point, and it is why the inspect reports the subtree at all.
-// A client that learned the ids only from the CloseTab response would have to
+// A client that learned the ids only from the outcome of the close would have to
 // tombstone the parent first and the children a round trip later; every peer
 // would then promote the orphaned children to top-level rows claiming a lineage
 // the user can no longer see, for as long as the worker teardown takes -- which
@@ -769,13 +797,91 @@ func subagentTombstoneOps(bs *CRDTBootstrap, subagentIDs []string) []*leapmuxv1.
 	return ops
 }
 
-// dispatchWorkerClose runs the Worker-side CloseTab RPC and returns its full
-// response (including descendant subagents, worktree removal outcome, and any
-// structured partial failure).
-func dispatchWorkerClose(call workerCaller, workerID, tabID string, tt leapmuxv1.TabType, action leapmuxv1.WorktreeAction) (*leapmuxv1.CloseTabResponse, error) {
+// closeOutcomeWatch reads a Worker's private events for the outcome of a
+// background close. CloseTab replies before the close ends, and the Worker
+// reports the outcome as TabCloseFinished with the request's close_id.
+type closeOutcomeWatch struct {
+	source workerPrivateSource
+	clock  quartz.Clock
+}
+
+// newCloseOutcomeWatch builds the watch of a close that w sends to its Worker
+// through peer. It reads the private events as `leapmux events` does: over
+// local IPC inside a tab, or over an E2EE channel when it reaches the Worker
+// through the Hub. A subscription uses the channel that w already holds while
+// that channel lives, so the close pays for one channel handshake. A channel
+// ends with its connection, so after it ended, a subscription goes through
+// channels of its own that the subscriptions of the watch share, and the
+// bootstrap of that subscription replays the outcome that the Worker keeps.
+func newCloseOutcomeWatch(peer control.Peer, w workerCall) closeOutcomeWatch {
+	fresh := workerPrivateSourceOf(peer, w.workerID, newSharedWorkerChannels(peer))
+	source := func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
+		if w.openErr != nil {
+			return w.openErr
+		}
+		if w.ch == nil || w.ch.Context().Err() != nil {
+			return fresh(ctx, onEvent)
+		}
+		payload, err := proto.Marshal(&leapmuxv1.WatchWorkerPrivateEventsRequest{})
+		if err != nil {
+			return err
+		}
+		return readPrivateEventsOnChannel(ctx, w.ch, payload, privateEventDecoder(onEvent))
+	}
+	return closeOutcomeWatch{source: source, clock: quartz.NewReal()}
+}
+
+const (
+	// closeOutcomeWaitTimerTag identifies the wait for the outcome of a close
+	// to a test clock.
+	closeOutcomeWaitTimerTag = "close-outcome-wait"
+	// closeOutcomeResubscribeTimerTag identifies the delay before the watch
+	// subscribes again after its stream ended.
+	closeOutcomeResubscribeTimerTag = "close-outcome-resubscribe"
+)
+
+// errCloseOutcomeMissing reports a close whose outcome did not arrive within
+// contracts.TabCloseClientWait. A Worker restart loses the outcome.
+var errCloseOutcomeMissing = cli.Newf(cli.CodeUnavailable, "the Worker did not report the outcome of the close")
+
+// dispatchWorkerClose sends the Worker-side CloseTab and returns the outcome of
+// the close: the descendant subagents, the worktree removal outcome, and any
+// structured partial failure.
+//
+// It subscribes before it sends the request, and the bootstrap of each
+// subscription replays every outcome that the Worker keeps, so the outcome
+// cannot pass unseen. When the stream ends, the watch subscribes again after a
+// backoff. An outcome of another close_id belongs to another close, such as an
+// earlier close of the same tab, and is ignored.
+func dispatchWorkerClose(ctx context.Context, call workerCaller, watch closeOutcomeWatch, workerID, tabID string, tt leapmuxv1.TabType, action leapmuxv1.WorktreeAction) (*leapmuxv1.TabCloseOutcome, error) {
 	if workerID == "" || tt == leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
 		return nil, nil
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	closeID := uuid.NewString()
+	outcomes := make(chan *leapmuxv1.TabCloseOutcome, 1)
+	type session struct{ delivered bool }
+	ended := make(chan session, 1)
+	subscribe := func() {
+		go func() {
+			delivered := false
+			_ = watch.source(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
+				delivered = true
+				if finished := evt.GetTabCloseFinished(); finished.GetCloseId() == closeID && finished.GetOutcome() != nil {
+					select {
+					case outcomes <- finished.GetOutcome():
+					default:
+					}
+				}
+			})
+			select {
+			case ended <- session{delivered: delivered}:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	subscribe()
 	// One RPC for every tab type. A FILE or IMAGE tab DOES have a worker-side
 	// row: worker_tab_payloads, plus the worktree_tabs link that ref-counts its
 	// worktree. Closing it drives the shared closeTabCommon flow, so
@@ -783,14 +889,39 @@ func dispatchWorkerClose(call workerCaller, workerID, tabID string, tt leapmuxv1
 	// linger as a strand for the orphan reconciler to sweep later. UNSPECIFIED
 	// never reaches here -- the caller resolved a concrete tab before
 	// dispatching -- and the worker refuses it.
-	resp := &leapmuxv1.CloseTabResponse{}
 	if err := call(leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
 		&leapmuxv1.CloseTabRequest{
 			Tab:            &leapmuxv1.TabIdent{TabType: tt, TabId: tabID},
 			WorktreeAction: action,
+			CloseId:        closeID,
 		},
-		resp); err != nil {
+		&leapmuxv1.CloseTabResponse{}); err != nil {
 		return nil, err
 	}
-	return resp, nil
+	wait := watch.clock.NewTimer(contracts.TabCloseClientWait, closeOutcomeWaitTimerTag)
+	defer wait.Stop(closeOutcomeWaitTimerTag)
+	backoff := newReconnectBackoff(activityReconnectInitial, activityReconnectMax)
+	var resubscribe *quartz.Timer
+	defer func() {
+		if resubscribe != nil {
+			resubscribe.Stop(closeOutcomeResubscribeTimerTag)
+		}
+	}()
+	var resubscribed <-chan time.Time
+	for {
+		select {
+		case outcome := <-outcomes:
+			return outcome, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait.C:
+			return nil, errCloseOutcomeMissing
+		case previous := <-ended:
+			resubscribe = watch.clock.NewTimer(backoff.afterSession(previous.delivered), closeOutcomeResubscribeTimerTag)
+			resubscribed = resubscribe.C
+		case <-resubscribed:
+			resubscribed = nil
+			subscribe()
+		}
+	}
 }

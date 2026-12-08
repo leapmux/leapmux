@@ -204,7 +204,7 @@ func TestCreationOutcome_DistinguishesReplayReadFailureFromResourceClosure(t *te
 				proofs = append(proofs, requested)
 				return requested, nil
 			}
-			result := closeTabThroughRPC(t, dispatcher, tab)
+			result := closeTabThroughRPC(t, svc, dispatcher, tab)
 			require.Equal(t, teardownConfirmed, result.GetTeardownState())
 			require.Len(t, proofs, 1, "the close must prove one identity with the Hub")
 			require.Len(t, proofs[0], 1)
@@ -550,12 +550,8 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("creation did not reach publication")
 	}
-	closed, closeDone := newTestWriter(), make(chan struct{})
-	go func() {
-		defer close(closeDone)
-		dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "late-rejection"}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, closed)
-	}()
-	defer func() { releaseCleanup(); <-closeDone }()
+	closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "late-rejection"}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})
+	defer func() { releaseCleanup(); <-closing.done }()
 	key := db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "late-rejection"}
 	awaitAdmittedCreationCancellation(t, ctx, svc, key)
 	releasePublish()
@@ -576,16 +572,8 @@ func TestCreationOutcome_LateRejectionPreservesAnAdmittedRemove(t *testing.T) {
 	require.Len(t, requested.rejections(), 1)
 	assert.Equal(t, int32(codes.Aborted), requested.rejections()[0].code)
 	releaseCleanup()
-	select {
-	case <-closeDone:
-	case <-ctx.Done():
-		t.Fatal("REMOVE did not finish after local cleanup resumed")
-	}
+	result := closing.wait(t, svc)
 	assert.EqualValues(t, 1, fences.Load())
-	require.Empty(t, closed.rejections())
-	require.Len(t, closed.responsesSnapshot(), 1)
-	result := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(closed.responsesSnapshot()[0].GetPayload(), result))
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
 	_, err = os.Stat(worktree.WorkingDir)
 	assert.ErrorIs(t, err, os.ErrNotExist)

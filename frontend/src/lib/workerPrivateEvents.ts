@@ -2,8 +2,9 @@
 // `WatchWorkerPrivateEvents` stream. Each decoded event -- a tab fact
 // (`TabRenamed`, `TabPayloadRegistered`, `TabPayloadRevoked`,
 // `TabStatusChanged`, `TabTunnelsChanged`), gateway SSH host snapshot
-// (`SshHostsChanged`), or a command to the frontends (`QuakePanelCommand`,
-// `UserNotification`, `TabRevealCommand`) -- is surfaced to the caller;
+// (`SshHostsChanged`), the outcome of a tab close (`TabCloseFinished`), or a
+// command to the frontends (`QuakePanelCommand`, `UserNotification`,
+// `TabRevealCommand`) -- is surfaced to the caller;
 // reconnect happens transparently. The worker emits a one-shot bootstrap reply
 // at subscribe time (one `TabPayloadRegistered` per `worker_tab_payloads` row
 // the caller owns, one `TabStatusChanged` per tab whose status is set, one
@@ -15,6 +16,7 @@ import type { Message } from '@bufbuild/protobuf'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { NotificationDestination, QuakePanelAction, TabTunnelInfo } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
 import { channelManager } from '~/api/workerRpc'
@@ -124,6 +126,13 @@ interface OpenStreamOpts {
    * CRUD or status change.
    */
   onSshHostsChanged?: (hosts: SshHost[]) => void
+  /**
+   * A close that a client requested with a close_id ended. Fires for each live
+   * outcome, and during the bootstrap replay for every outcome that the Worker
+   * still keeps, including the outcomes of other clients' closes. The receiver
+   * matches `closeId` and drops every other outcome.
+   */
+  onTabCloseFinished?: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }) => void
   /**
    * A new stream opened, before any of its events. The worker's bootstrap then
    * replays every status that is set and the tab tunnel list when it is not
@@ -272,6 +281,18 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
                 }
                 case 'sshHostsChanged': {
                   opts.onSshHostsChanged?.(evt.event.value.hosts)
+                  break
+                }
+                case 'tabCloseFinished': {
+                  const r = evt.event.value
+                  if (r.tab && r.outcome) {
+                    opts.onTabCloseFinished?.({
+                      tabId: r.tab.tabId,
+                      tabType: r.tab.tabType,
+                      closeId: r.closeId,
+                      outcome: r.outcome,
+                    })
+                  }
                   break
                 }
               }

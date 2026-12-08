@@ -401,12 +401,9 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, address.GetRef().GetRevisionId(), stored.GetArtifact().GetRef().GetRevisionId())
 
-	closeResult := make(chan *testResponseWriter, 1)
-	go func() { closeResult <- dispatch(dispatcher, owner, closeTab, closeRequest) }()
+	closing := startCloseAs(t, dispatcher, ctx, owner, closeRequest)
 	select {
 	case <-canceling:
-	case writer := <-closeResult:
-		t.Fatalf("close did not reach the Hub: %v", writer.rejections())
 	case <-ctx.Done():
 		t.Fatal("close did not persist cancellation")
 	}
@@ -414,7 +411,7 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	awaitAdmittedCreationCancellation(t, ctx, svc, key)
 	svc.Shutdown()
 	<-registered
-	<-closeResult
+	<-closing.done
 	releaseCleanup()
 	require.NoError(t, database.Close())
 
@@ -429,8 +426,8 @@ func TestArtifactViewerCancellationRecoversAfterWorkerRestart(t *testing.T) {
 	require.NotContains(t, hub.manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), id)
 	_, err = fresh.TabPayloads.Get(ctx, owner.UserID.String(), id)
 	require.ErrorIs(t, err, ErrTabPayloadNotFound)
-	replayed := dispatch(freshDispatcher, artifactTestCaller(t, fresh), closeTab, closeRequest)
-	require.Empty(t, replayed.rejections())
-	require.Len(t, replayed.responsesSnapshot(), 1)
-	require.Equal(t, row.CloseResponsePayload.V, replayed.responsesSnapshot()[0].GetPayload())
+	replayed := startCloseAs(t, freshDispatcher, ctx, artifactTestCaller(t, fresh), closeRequest).wait(t, fresh)
+	saved, err := recordedCreationCloseResponse(row)
+	require.NoError(t, err)
+	require.True(t, proto.Equal(saved, replayed), "the replayed close reports the recorded outcome")
 }

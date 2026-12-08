@@ -1,38 +1,75 @@
-import type { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { workerTab } from '~/api/workerRpc'
-import { awaitCloseResult, warnWorktreeUnreachable } from './closeResultToast'
+import { showWarnToast } from '~/components/common/Toast'
+import { WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
+import { toastCloseFailure, warnWorktreeUnreachable } from './closeResultToast'
 
 /**
- * Send the close of one tab to the worker that hosts it.
+ * What a close asks for the worktree of its tab. A REMOVE carries the commit
+ * that the user reviewed (`''` for an unborn HEAD): the Worker removes the
+ * worktree only while HEAD still points at it.
+ */
+export type WorktreeCloseChoice
+  = | { action: WorktreeAction.KEEP }
+    | { action: WorktreeAction.REMOVE, expectedHeadCommit: string }
+
+/** Keeps the worktree. Every close that no user confirmed uses it. */
+export const KEEP_WORKTREE: WorktreeCloseChoice = { action: WorktreeAction.KEEP }
+
+/**
+ * Send the close of one tab to the worker that hosts it, and wait for its
+ * outcome.
  *
  * Every tab type closes through this one sequence, after the caller has
  * removed the tab locally: the tab leaves the screen at once, and the worker
  * close runs behind it. The caller keeps the local cleanup that its tab type
  * needs.
  *
- * Resolves with the worker's response, or with undefined when no response
- * came:
+ * The worker acknowledges the request at once and closes the tab in the
+ * background. It reports the outcome as the private event TabCloseFinished,
+ * which carries the close_id of this request. The waiter is registered before
+ * the request, so an outcome that arrives before the reply is not lost.
+ *
+ * Resolves with the outcome, or with undefined when no outcome came:
  * - With no worker to send the close to, a REMOVE cannot reach the worktree,
  *   so a warning says so instead of letting the caller assume a removal.
  * - A rejected RPC shows `failLabel` with the error.
+ * - The worker reported no outcome within the client's wait.
  *
  * The delete-branch flow reads that undefined as an unknown worktree outcome.
  * The type the request sends is a fallback only: the worker reads the kind of
  * the tab from the row that it deletes.
  */
-export function closeTabOnWorker(
+export async function closeTabOnWorker(
   workerId: string,
   tab: { type: TabType, id: string },
-  worktreeAction: WorktreeAction,
+  worktree: WorktreeCloseChoice,
   failLabel: string,
-): Promise<CloseTabResponse | undefined> {
+): Promise<TabCloseOutcome | undefined> {
   if (!workerId) {
-    warnWorktreeUnreachable(worktreeAction)
-    return Promise.resolve(undefined)
+    warnWorktreeUnreachable(worktree.action)
+    return undefined
   }
-  return awaitCloseResult(workerTab.closeTab(workerId, {
-    tab: { tabType: tab.type, tabId: tab.id },
-    worktreeAction,
-  }), failLabel)
+  const waiter = awaitTabCloseOutcome(workerId)
+  try {
+    await workerTab.closeTab(workerId, {
+      tab: { tabType: tab.type, tabId: tab.id },
+      worktreeAction: worktree.action,
+      closeId: waiter.closeId,
+      // The pin goes with a REMOVE only, also when it is '' (an unborn HEAD).
+      ...(worktree.action === WorktreeAction.REMOVE
+        ? { expectedHeadCommit: worktree.expectedHeadCommit }
+        : {}),
+    })
+  }
+  catch (err) {
+    waiter.cancel()
+    showWarnToast(failLabel, err)
+    return undefined
+  }
+  const outcome = await waiter.outcome
+  toastCloseFailure(outcome)
+  return outcome
 }

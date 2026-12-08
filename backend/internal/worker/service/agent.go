@@ -1251,6 +1251,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					// rather than wait for a SQLite lock, a wait with no
 					// practical limit (`sqlitedb.Open`).
 					events := svc.privateEventsSnapshot(ctx, owner)
+					// The outcomes of the closes that the Worker still keeps,
+					// so a client that missed the live event finds its close.
+					events = append(events, svc.closeOutcomes.replay(owner)...)
 					if isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) {
 						events = append(events, &leapmuxv1.WorkerPrivateEvent{
 							Event: &leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady{
@@ -5184,6 +5187,8 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	case *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionsChanged, *leapmuxv1.WorkerPrivateEvent_ArtifactRevisionSubscriptionReady:
 		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
+	case *leapmuxv1.WorkerPrivateEvent_TabCloseFinished:
+		return callerMaySeeCloseOutcome(caller, event.TabCloseFinished)
 	default:
 		return false
 	}

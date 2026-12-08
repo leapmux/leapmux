@@ -339,7 +339,7 @@ func TestAgentCloseSingleNativeKeepsHostedLineage(t *testing.T) {
 		return f.submit(t, auth.SessionCredential("native-owner-session"), batch)
 	}
 	worker := &childCloseWorker{
-		closeResp: &leapmuxv1.CloseTabResponse{DescendantAgentIds: []string{child}},
+		closeResp: &leapmuxv1.TabCloseOutcome{DescendantAgentIds: []string{child}},
 		agents: []*leapmuxv1.AgentInfo{
 			{Id: root}, {Id: tab, ParentAgentId: root},
 			{Id: child, ParentAgentId: tab}, {Id: sibling, ParentAgentId: root},

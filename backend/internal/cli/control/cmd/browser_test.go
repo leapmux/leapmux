@@ -68,6 +68,9 @@ type fakeBrowserCall struct {
 type fakeBrowserWorker struct {
 	answers map[string]func(payload []byte) (proto.Message, error)
 	order   *callOrder
+	// feed streams the outcome of each CloseTab, as the Worker's private
+	// events do.
+	feed closeOutcomeFeed
 
 	mu    sync.Mutex
 	calls []fakeBrowserCall
@@ -81,6 +84,12 @@ func fakeBrowserErrorDomain(method string) leapmuxv1.RpcErrorDomain {
 }
 
 func (w *fakeBrowserWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+	// A close waits for its outcome on the Worker's private events. The feed
+	// answers that stream, which is no call of the command under test.
+	if req.GetMethod() == leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure {
+		w.feed.serve(ctx, rw)
+		return
+	}
 	msg, err := w.serve(ctx, req)
 	if err != nil {
 		var rpcErr *channelwire.RPCError
@@ -94,6 +103,12 @@ func (w *fakeBrowserWorker) DispatchWith(ctx context.Context, _ channel.Caller, 
 			return
 		}
 		_ = rw.SendError(int32(codes.Internal), err.Error())
+		return
+	}
+	// An answer of CloseTab is the outcome of the close: the fake acknowledges
+	// the request and reports the outcome on the feed.
+	if outcome, ok := msg.(*leapmuxv1.TabCloseOutcome); ok {
+		w.feed.answer(rw, req.GetPayload(), outcome)
 		return
 	}
 	writeProtoResponse(rw, msg)
@@ -285,7 +300,7 @@ func defaultBrowserAnswer(method string, payload []byte) (proto.Message, error) 
 	case leapmuxv1connect.WorkerPrivateServiceRevealTabProcedure:
 		return &leapmuxv1.RevealTabResponse{}, nil
 	case leapmuxv1connect.WorkerTabServiceCloseTabProcedure:
-		return &leapmuxv1.CloseTabResponse{}, nil
+		return &leapmuxv1.TabCloseOutcome{}, nil
 	case leapmuxv1connect.WorkerGitServiceInspectLastTabCloseProcedure:
 		return &leapmuxv1.InspectLastTabCloseResponse{}, nil
 	case leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure:

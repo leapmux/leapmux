@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,21 +57,11 @@ func TestCreationCancellation_ReplaysPendingRemoveResult(t *testing.T) {
 		t.Fatal("registration did not reach publication")
 	}
 	request := &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "cancel-file"}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}
-	first := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, request, first)
-	require.Empty(t, first.rejections())
-	require.Len(t, first.responsesSnapshot(), 1)
-	firstResult := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(first.responsesSnapshot()[0].GetPayload(), firstResult))
+	firstResult := closeTabAndWait(t, svc, dispatcher, request)
 	require.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, firstResult.GetWorktreeRemoval())
 	_, err := os.Stat(worktree.WorkingDir)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	retry := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, request, retry)
-	require.Empty(t, retry.rejections())
-	require.Len(t, retry.responsesSnapshot(), 1)
-	retryResult := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(retry.responsesSnapshot()[0].GetPayload(), retryResult))
+	retryResult := closeTabAndWait(t, svc, dispatcher, request)
 	assert.True(t, proto.Equal(firstResult, retryResult), "a retry after a lost response must return the recorded removal outcome")
 }
 
@@ -230,12 +221,7 @@ func TestCreationCancellation_CloseCallerDetachesWhileOwnedCleanupContinues(t *t
 	assert.EqualValues(t, 1, fences.Load(), "cleanup uses the durable fence after the CloseTab caller detaches")
 	_, err = svc.TabPayloads.Get(ctx, "user-1", "close-caller")
 	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
-	replay := newTestWriter()
-	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, request, replay)
-	require.Empty(t, replay.rejections())
-	require.Len(t, replay.responsesSnapshot(), 1)
-	result := &leapmuxv1.CloseTabResponse{}
-	require.NoError(t, proto.Unmarshal(replay.responsesSnapshot()[0].GetPayload(), result))
+	result := closeTabAndWait(t, svc, dispatcher, request)
 	saved, err := recordedCreationCloseResponse(row)
 	require.NoError(t, err)
 	assert.True(t, proto.Equal(saved, result))
@@ -268,13 +254,10 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 			case <-ctx.Done():
 				t.Fatal("creation did not persist its payload")
 			}
-			closed := newTestWriter()
-			dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
 				Tab:            &leapmuxv1.TabIdent{TabType: kind, TabId: "payload-order"},
 				WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
-			}, closed)
-			require.Empty(t, closed.rejections())
-			require.Len(t, closed.responsesSnapshot(), 1)
+			})
 			finish()
 			select {
 			case <-done:
@@ -282,9 +265,17 @@ func TestCreationCancellation_OrdersPayloadRegistrationBeforeRevocation(t *testi
 				t.Fatal("creation did not finish after cancellation")
 			}
 			require.Len(t, registration.rejections(), 1)
-			require.Len(t, events, 2)
-			assert.NotNil(t, (<-events).GetTabPayloadRegistered(), "registration must precede cancellation revocation")
-			assert.NotNil(t, (<-events).GetTabPayloadRevoked(), "revocation must be the final payload event")
+			// The close also publishes its outcome. Only the payload events
+			// state the order under test.
+			var payloadEvents []*leapmuxv1.WorkerPrivateEvent
+			for len(events) > 0 {
+				if event := <-events; event.GetTabCloseFinished() == nil {
+					payloadEvents = append(payloadEvents, event)
+				}
+			}
+			require.Len(t, payloadEvents, 2)
+			assert.NotNil(t, payloadEvents[0].GetTabPayloadRegistered(), "registration must precede cancellation revocation")
+			assert.NotNil(t, payloadEvents[1].GetTabPayloadRevoked(), "revocation must be the final payload event")
 			_, err := svc.TabPayloads.Get(ctx, "user-1", "payload-order")
 			require.ErrorIs(t, err, ErrTabPayloadNotFound)
 		})
@@ -391,4 +382,146 @@ func TestCreationFlight_ResetsDomainOnPanic(t *testing.T) {
 		"panic recovery must clear stale flight.domain")
 	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, w.errors[0].reason,
 		"panic recovery must clear stale flight.reason")
+}
+
+// pendingRetirementFile opens a FILE tab in directory whose creation is still
+// pending, so that its close cancels the creation.
+func pendingRetirementFile(t *testing.T, svc *Service, dispatcher testRPCDispatcher, id, directory string) *leapmuxv1.TabIdent {
+	t.Helper()
+	tab := openRetirementFile(t, dispatcher, id, directory)
+	_, err := svc.DB.ExecContext(t.Context(), `UPDATE tab_creations SET state = ? WHERE tab_id = ?`, creationPending, tab.GetTabId())
+	require.NoError(t, err)
+	return tab
+}
+
+func TestPendingCreationCloseRepliesAtOnce(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	tab := pendingRetirementFile(t, svc, dispatcher, "pending-reply", t.TempDir())
+	entered := make(chan struct{})
+	enter := sync.OnceFunc(func() { close(entered) })
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	svc.CancelTabPublication = func(ctx context.Context, _ *leapmuxv1.TabPublication, _ leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		enter()
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_UNSPECIFIED, ctx.Err()
+		}
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+
+	closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab})
+	awaitSignal(t, entered, "the cancellation did not reach the Hub")
+	closing.reply(t)
+	assert.False(t, closing.finished(svc), "the outcome waits for the cancellation")
+
+	release()
+	outcome := closing.wait(t, svc)
+	assert.Equal(t, teardownConfirmed, outcome.GetTeardownState(), "%s: %s", outcome.GetFailureMessage(), outcome.GetFailureDetail())
+}
+
+func TestCompletedCancellationRepublishesItsOutcome(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	tab := pendingRetirementFile(t, svc, dispatcher, "completed-cancel", t.TempDir())
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+	first := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: tab})
+	require.Equal(t, teardownConfirmed, first.GetTeardownState())
+	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: tab.GetTabId()})
+	require.NoError(t, err)
+	require.Equal(t, creationCanceled, row.State)
+
+	again := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab, CloseId: "second-close"})
+	again.reply(t)
+	outcome := again.wait(t, svc)
+
+	recorded, err := recordedCreationCloseResponse(row)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(recorded, outcome), "the new close_id carries the recorded outcome")
+	var replayed bool
+	for _, event := range svc.closeOutcomes.replay(userid.MustNew("user-1")) {
+		replayed = replayed || event.GetTabCloseFinished().GetCloseId() == "second-close"
+	}
+	assert.True(t, replayed, "the Worker publishes the outcome under the new close_id")
+}
+
+func TestPendingCreationCancelReportsAPendingOutcomeForAnError(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t, withQueryRewrite(func(query string) string {
+		if strings.Contains(query, "-- name: RequestTabCreationCancel ") {
+			return "UPDATE no_such_table SET state = 1"
+		}
+		return query
+	}))
+	tab := pendingRetirementFile(t, svc, dispatcher, "cancel-write-fails", t.TempDir())
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+
+	closing := startClose(t, dispatcher, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab})
+	closing.reply(t)
+	outcome := closing.wait(t, svc)
+
+	assert.Equal(t, teardownPending, outcome.GetTeardownState())
+	assert.Equal(t, "The Worker could not stop the tab's startup", outcome.GetFailureMessage())
+	assert.Contains(t, outcome.GetFailureDetail(), "no_such_table")
+}
+
+// The pin of a REMOVE close reaches the cancellation of a pending creation: the
+// Worker stores it and keeps a worktree whose HEAD moved. A repeated close
+// must carry the same pin.
+func TestPendingCreationCancelStoresTheHeadPin(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+	repository := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repository, "pinned-cancel")
+	tab := pendingRetirementFile(t, svc, dispatcher, "pinned-cancel-file", worktree.WorkingDir)
+	reviewed := strings.TrimSpace(run(t, worktree.WorkingDir, "git", "rev-parse", "HEAD"))
+	run(t, worktree.WorkingDir, "git", "commit", "--allow-empty", "-m", "late")
+	moved := strings.TrimSpace(run(t, worktree.WorkingDir, "git", "rev-parse", "HEAD"))
+
+	outcome := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: proto.String(reviewed),
+	})
+
+	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, outcome.GetWorktreeRemoval())
+	assert.Equal(t, "Worktree kept: it changed after the review", outcome.GetFailureMessage())
+	assert.Equal(t, "HEAD moved from "+reviewed[:shortSHALen]+" to "+moved[:shortSHALen]+" after the Close last tab dialog read it.", outcome.GetFailureDetail())
+	assert.DirExists(t, worktree.WorkingDir)
+	assert.True(t, localBranchExists(t, repository, "pinned-cancel"))
+	stored, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: tab.GetTabId()})
+	require.NoError(t, err)
+	assert.Equal(t, sql.NullString{String: reviewed, Valid: true}, stored.CancelExpectedHeadCommit)
+
+	repeated := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: proto.String(moved), CloseId: "another-pin",
+	}, repeated)
+	require.Len(t, repeated.rejections(), 1, "a close with another pin is a different close")
+	assert.Equal(t, codeFailedPrecondition, repeated.rejections()[0].code)
+	unpinned := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, CloseId: "no-pin",
+	}, unpinned)
+	require.Len(t, unpinned.rejections(), 1, "a close without the pin is a different close")
+	assert.Equal(t, codeFailedPrecondition, unpinned.rejections()[0].code)
+	replayed := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
+		Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ExpectedHeadCommit: proto.String(reviewed),
+	})
+	assert.True(t, proto.Equal(outcome, replayed), "the same close replays its recorded outcome")
+
+	other := pendingRetirementFile(t, svc, dispatcher, "unspecified-cancel", t.TempDir())
+	closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{Tab: other})
+	unspecified, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: other.GetTabId()})
+	require.NoError(t, err)
+	assert.Equal(t, sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, unspecified.CancelAction)
+	assert.False(t, unspecified.CancelExpectedHeadCommit.Valid)
 }

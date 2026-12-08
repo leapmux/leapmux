@@ -3,8 +3,9 @@ import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
 import type { ControlAnswerHandler } from '~/components/chat/controls/types'
 import type { ProviderSettingChange } from '~/components/chat/providerSettings'
+import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
@@ -26,9 +27,9 @@ import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
 import { optionGroupLabel } from '~/components/chat/settingsGroups'
 import { showWarnToast } from '~/components/common/Toast'
-import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
+import { closeTabOnWorker, KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { AgentOptionSettlementState, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
@@ -555,7 +556,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // the caller returns. The worker close RPC and Hub unregister are
   // fire-and-forget; failures are surfaced via toast without blocking
   // the UI or rolling back the local state — the tab is already gone.
-  const handleAgentClose = (agentId: string, worktreeAction: WorktreeAction = WorktreeAction.KEEP, committedWorkerId?: string): Promise<CloseTabResponse | undefined> => {
+  const handleAgentClose = (agentId: string, worktree: WorktreeCloseChoice = KEEP_WORKTREE, committedWorkerId?: string): Promise<TabCloseOutcome | undefined> => {
     const workerId = committedWorkerId ?? getAgentWorkerId(agentId)
     const bridge = getCRDTBridge()
 
@@ -570,9 +571,9 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     //
     // Background: kill the subprocess, DB-close the agent, optionally
     // remove the worktree. Partial failures come back as a non-empty
-    // failure_message on the response; the resolved result lets the
+    // failure_message on the close's outcome; the resolved result lets the
     // delete-branch flow report the actual worktree outcome.
-    const result = closeTabOnWorker(workerId, { type: TabType.AGENT, id: agentId }, worktreeAction, 'Failed to close agent')
+    const result = closeTabOnWorker(workerId, { type: TabType.AGENT, id: agentId }, worktree, 'Failed to close agent')
 
     // Confirmed ordinary teardown includes the Worker's canonical native sweep.
     // That sweep publishes the layout events which retire a late view, so this
@@ -583,7 +584,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       if (committedWorkerId !== undefined) {
         // Confirmed ordinary teardown includes the Worker's canonical native
         // sweep, which publishes its own layout events. This client publishes
-        // no second tombstone here. An event can land before this reply, so a
+        // no second tombstone here. An event can land before this outcome, so a
         // reported view may be gone from the projection while its per-agent
         // stores remain. Every reported id is reclaimed for that reason.
         if (resp.teardownState === TabTeardownState.CONFIRMED) {

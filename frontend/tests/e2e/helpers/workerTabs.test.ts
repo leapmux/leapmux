@@ -6,6 +6,7 @@ import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonSchema, InspectLastTabCloseResponseSchema, LastTabCloseTarget, WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalStatus, WorkerTerminalService } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { fakeTabCloseChannel } from '~/test-support/fakeTabCloseChannel'
 import { callHub, getTestChannel } from './api'
 import {
   agentStatusViaAPI,
@@ -62,7 +63,7 @@ beforeEach(() => {
   waitLimit.ms = 30_000
   vi.mocked(callHub).mockReset()
   callWorker.mockReset()
-  vi.mocked(getTestChannel).mockReset().mockResolvedValue({ callWorker } as unknown as Awaited<ReturnType<typeof getTestChannel>>)
+  vi.mocked(getTestChannel).mockReset().mockResolvedValue(fakeTabCloseChannel(callWorker) as unknown as Awaited<ReturnType<typeof getTestChannel>>)
 })
 
 describe('agentStatusViaAPI', () => {
@@ -526,6 +527,7 @@ describe('closeAgentViaAPI', () => {
     expect(callWorker).toHaveBeenCalledWith('worker', WorkerTabService.method.closeTab, {
       tab: { tabType: TabType.AGENT, tabId: 'a-1' },
       worktreeAction: WorktreeAction.KEEP,
+      closeId: expect.any(String),
     })
   })
 })
@@ -549,6 +551,7 @@ describe('closeTerminalViaAPI', () => {
     expect(callWorker).toHaveBeenCalledExactlyOnceWith('worker', WorkerTabService.method.closeTab, {
       tab: { tabType: TabType.TERMINAL, tabId: 't-1' },
       worktreeAction: WorktreeAction.REMOVE,
+      closeId: expect.any(String),
     })
   })
 
@@ -563,6 +566,7 @@ describe('closeTerminalViaAPI', () => {
     expect(callWorker).toHaveBeenCalledExactlyOnceWith('worker', WorkerTabService.method.closeTab, {
       tab: { tabType: TabType.TERMINAL, tabId: 't-1' },
       worktreeAction: WorktreeAction.KEEP,
+      closeId: expect.any(String),
     })
   })
 })
@@ -660,6 +664,7 @@ describe('closeNativeAgentAndWait', () => {
     expect(callWorker).toHaveBeenNthCalledWith(1, 'worker', WorkerTabService.method.closeTab, {
       tab: { tabType: TabType.AGENT, tabId: 'a-1' },
       worktreeAction: WorktreeAction.KEEP,
+      closeId: expect.any(String),
     })
     expect(callWorker).toHaveBeenCalledWith('worker', WorkerAgentService.method.listAgents, {
       tabIds: ['a-1'],

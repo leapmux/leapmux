@@ -1063,36 +1063,109 @@ func (svc *Service) removeWorktreeFromDisk(wt db.Worktree) error {
 		}
 	}
 	defer releaseRemovalIdentityBestEffort(identity)
-	return svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{identity: identity})
+	_, err = svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{identity: identity})
+	return err
 }
 
-// removeWorktreeFromDiskRecorded keeps one destructive implementation for all closes.
-func (svc *Service) removeWorktreeFromDiskRecorded(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal) error {
+// removeWorktreeFromDiskRecorded keeps one destructive implementation for all
+// closes. It reports what the removal did with the worktree's branch.
+func (svc *Service) removeWorktreeFromDiskRecorded(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	defer svc.lockGitIndex(wt.RepoGitDir)()
 	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath))
 }
 
+// checkoutChange is how a pinned checkout differs from the commit that the
+// user reviewed.
+type checkoutChange int
+
+const (
+	// checkoutHeadMoved: HEAD points at another commit, or is unborn now.
+	checkoutHeadMoved checkoutChange = iota + 1
+	// checkoutGainedFirstCommit: the reviewed HEAD was unborn, and it has a
+	// commit now.
+	checkoutGainedFirstCommit
+	// checkoutHeadUnreadable: the Worker could not read HEAD.
+	checkoutHeadUnreadable
+)
+
+// checkoutChangedAfterReviewError refuses the removal of a worktree whose HEAD
+// no longer points at the commit that the Close last tab dialog read. Its text
+// is the failure_detail of the refusal.
+type checkoutChangedAfterReviewError struct {
+	// expected is the reviewed commit, or "" for an unborn HEAD.
+	expected string
+	// actual is the commit of HEAD now, or "" for an unborn or unreadable HEAD.
+	actual string
+	change checkoutChange
+}
+
+func (e *checkoutChangedAfterReviewError) Error() string {
+	switch e.change {
+	case checkoutHeadUnreadable:
+		return "The Worker could not read HEAD to compare it with the reviewed commit."
+	case checkoutGainedFirstCommit:
+		return "HEAD gained its first commit " + shortCommit(e.actual) + " after the Close last tab dialog read it."
+	case checkoutHeadMoved:
+		actual := "an unborn HEAD"
+		if e.actual != "" {
+			actual = shortCommit(e.actual)
+		}
+		return "HEAD moved from " + shortCommit(e.expected) + " to " + actual + " after the Close last tab dialog read it."
+	}
+	return "HEAD changed after the Close last tab dialog read it."
+}
+
+// reviewedHeadChange compares the live HEAD with expected, the commit that the
+// user reviewed ("" for an unborn HEAD). It returns the refusal of a changed
+// checkout, or nil when HEAD still points at expected. A nil info means that
+// the Worker could not read HEAD.
+func reviewedHeadChange(expected string, info *gitPathInfo) error {
+	switch {
+	case info == nil:
+		return &checkoutChangedAfterReviewError{expected: expected, change: checkoutHeadUnreadable}
+	case expected == "" && info.HeadSHA != "":
+		return &checkoutChangedAfterReviewError{expected: expected, actual: info.HeadSHA, change: checkoutGainedFirstCommit}
+	case expected != "" && info.HeadSHA != expected:
+		return &checkoutChangedAfterReviewError{expected: expected, actual: info.HeadSHA, change: checkoutHeadMoved}
+	}
+	return nil
+}
+
 // The caller holds the index lock. Removal owners take the outer removal and
-// lifecycle locks before entering this function.
-func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, removeArgs []string) error {
+// lifecycle locks before entering this function. It reports what the removal
+// did with the worktree's branch: nil before the branch step runs, or when the
+// removal knew no branch.
+func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal, removeArgs []string) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	checkpoint := journal.Checkpoint()
 	if checkpoint != nil && (checkpoint.WorktreeID != wt.ID || !pathutil.SamePath(pathutil.Canonicalize(checkpoint.WorktreePath), pathutil.Canonicalize(wt.WorktreePath)) || !pathutil.SamePath(checkpoint.RepoGitDir, wt.RepoGitDir)) {
-		return errors.New("the saved removal identifies a different worktree")
+		return nil, errors.New("the saved removal identifies a different worktree")
 	}
 	if checkpoint == nil {
 		intent := worktreeRemovalCheckpoint{WorktreeID: wt.ID, WorktreePath: wt.WorktreePath, RepoRoot: wt.RepoRoot, RepoGitDir: wt.RepoGitDir}
+		info, probeErr := queryGitPathInfo(ctx, wt.WorktreePath)
+		if probeErr != nil {
+			info = nil
+		}
+		if expected, pinned := journal.ExpectedHeadCommit(); pinned {
+			if err := reviewedHeadChange(expected, info); err != nil {
+				if probeErr != nil {
+					slog.Warn("read worktree HEAD before a pinned removal failed; keeping the worktree", "worktree_id", wt.ID, "error", probeErr)
+				}
+				return nil, err
+			}
+		}
 		// A failed live probe omits branch cleanup. The SQL branch can be stale.
-		if info, err := queryGitPathInfo(ctx, wt.WorktreePath); err == nil {
+		if info != nil {
 			intent.Branch = info.BranchName
 			intent.Commit = info.HeadSHA
-		} else if err != nil {
-			slog.Warn("read worktree branch before removal failed; keeping its branch", "worktree_id", wt.ID, "error", err)
+		} else {
+			slog.Warn("read worktree branch before removal failed; keeping its branch", "worktree_id", wt.ID, "error", probeErr)
 		}
 		if svc.afterWorktreeBranchProbeFn != nil {
 			svc.afterWorktreeBranchProbeFn()
 		}
 		if err := journal.SaveIntent(ctx, intent); err != nil {
-			return &closeProgressWriteError{err}
+			return nil, &closeProgressWriteError{err}
 		}
 		checkpoint = journal.Checkpoint()
 	}
@@ -1105,10 +1178,10 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 		if !removed {
 			info, err := readVerifiedRemovalWorktree(ctx, wt, journal.TargetIdentity())
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if info.BranchName != checkpoint.Branch || info.HeadSHA != checkpoint.Commit {
-				return errors.New("the worktree branch or commit changed after removal was prepared")
+				return nil, errors.New("the worktree branch or commit changed after removal was prepared")
 			}
 			removeErr = (gitutil.Repository{GitDir: wt.RepoGitDir}).Run(ctx, removeArgs...)
 			removed = removeErr == nil
@@ -1119,28 +1192,29 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 			}
 		}
 		if !removed {
-			return fmt.Errorf(`git worktree remove "%s": %w`, wt.WorktreePath, removeErr)
+			return nil, fmt.Errorf(`git worktree remove "%s": %w`, wt.WorktreePath, removeErr)
 		}
 		if err := journal.SaveRemoved(ctx, *checkpoint); err != nil {
-			return &closeProgressWriteError{err}
+			return nil, &closeProgressWriteError{err}
 		}
 		checkpoint = journal.Checkpoint()
 	}
-	if err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint); err != nil {
-		return journal.TrackingCleanupFailed(err)
+	branchCleanup, err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint)
+	if err != nil {
+		return branchCleanup, journal.TrackingCleanupFailed(err)
 	}
-	return nil
+	return branchCleanup, nil
 }
 
 // finishRecordedWorktreeRemoval never removes a directory. Expected-ref deletion
-// preserves a branch whose tip differs from the recorded removal commit.
-func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Worktree, checkpoint worktreeRemovalCheckpoint) error {
+// preserves a branch whose tip differs from the recorded removal commit. It
+// reports what it did with the branch.
+func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Worktree, checkpoint worktreeRemovalCheckpoint) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	var cleanup errgroup.Group
+	var branchCleanup *leapmuxv1.WorktreeBranchCleanup
 	if checkpoint.Branch != "" && checkpoint.Commit != "" {
 		cleanup.Go(func() error {
-			if err := deleteUnusedBranchAtCommit(ctx, gitutil.Repository{GitDir: wt.RepoGitDir}, checkpoint.Branch, checkpoint.Commit); err != nil {
-				slog.Warn("worktree branch cleanup did not complete", "branch", checkpoint.Branch, "error", err)
-			}
+			branchCleanup = deleteRemovedWorktreeBranch(ctx, gitutil.Repository{GitDir: wt.RepoGitDir}, checkpoint.Branch, checkpoint.Commit)
 			return nil
 		})
 	}
@@ -1154,7 +1228,9 @@ func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Wor
 		}
 		return svc.Queries.DeleteWorktree(ctx, wt.ID)
 	})
-	return cleanup.Wait()
+	// Wait orders the branch goroutine's write before this read.
+	err := cleanup.Wait()
+	return branchCleanup, err
 }
 
 // CleanupOrphanWorktreeLinks removes only links whose tabs are no longer live.
@@ -1315,7 +1391,7 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("a lifecycle interruption owns the decision", nil)
 		return
 	}
-	if err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, []string{"worktree", "remove", wt.WorktreePath}); err != nil {
+	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, []string{"worktree", "remove", wt.WorktreePath}); err != nil {
 		preserve("native removal did not complete", err)
 	}
 }
@@ -1455,6 +1531,98 @@ func (n *notGitRepoErr) Unwrap() error {
 	return n.underlying
 }
 
+// errBranchCheckedOut marks the refusal of deleteUnusedBranchAtCommit for a
+// branch that a worktree still has checked out. Its text completes the
+// sentence "branch <name> ...".
+var errBranchCheckedOut = errors.New("is still checked out in a worktree")
+
+// The kept reasons of a removed worktree's branch, as WorktreeBranchCleanup
+// reports them.
+const (
+	branchKeptCheckedOut = "Another worktree has this branch checked out."
+	branchKeptMoved      = "The branch moved to another commit before the Worker could delete it."
+	branchKeptGitFailed  = "Git could not delete the branch: "
+)
+
+// deleteRemovedWorktreeBranch deletes the branch that a removed worktree had
+// checked out, and reports what it did. It deletes the ref only while the ref
+// still points at commit, the commit that the removal read, so a branch that
+// moved stays. It returns nil when the removal knew no branch or no commit.
+//
+// The caller holds the index lock of repository.
+func deleteRemovedWorktreeBranch(ctx context.Context, repository gitutil.Repository, branch, commit string) *leapmuxv1.WorktreeBranchCleanup {
+	if branch == "" || commit == "" {
+		return nil
+	}
+	cleanup := &leapmuxv1.WorktreeBranchCleanup{BranchName: branch}
+	err := deleteUnusedBranchAtCommit(ctx, repository, branch, commit)
+	if err == nil {
+		return cleanup
+	}
+	if errors.Is(err, errBranchCheckedOut) {
+		cleanup.KeptReason = branchKeptCheckedOut
+		slog.Warn("kept the branch of a removed worktree", "branch", branch, "error", err)
+		return cleanup
+	}
+	// One read tells the cases apart: the ref is gone, it moved, or it still
+	// points at the commit and the delete itself failed.
+	tip, readErr := repository.Output(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	switch {
+	case readErr == nil && strings.TrimSpace(tip) != commit:
+		cleanup.KeptReason = branchKeptMoved
+	case readErr != nil && refMissing(readErr):
+		// Another process deleted the ref, or the config cleanup failed after
+		// the ref delete. Either way the branch is gone.
+		slog.Warn("the branch delete of a removed worktree failed, but the branch is gone", "branch", branch, "error", err)
+		return cleanup
+	default:
+		cleanup.KeptReason = branchKeptGitFailed + reviewedGitDiagnostic(err.Error())
+	}
+	slog.Warn("kept the branch of a removed worktree", "branch", branch, "error", err)
+	return cleanup
+}
+
+// branchMergeTarget reports whether commit, the tip of branch, is merged into
+// the branch's upstream, such as "origin/feat", or into HEAD when the branch
+// has no upstream. It returns the target that it checked. An unborn HEAD
+// merges nothing.
+//
+// A configured upstream without its remote-tracking ref also reads as "no
+// upstream", so the check falls back to HEAD and refuses in more cases.
+func branchMergeTarget(ctx context.Context, repository gitutil.Repository, branch, commit string) (target string, merged bool, err error) {
+	target = "HEAD"
+	upstream, err := repository.Output(ctx, "rev-parse", "--verify", "--quiet", "--abbrev-ref", branch+"@{upstream}")
+	switch {
+	case err == nil:
+		target = strings.TrimSpace(upstream)
+	case nativeGitExit(err) == nil:
+		return "", false, fmt.Errorf("read the upstream of branch %q: %w", branch, err)
+	default:
+		if _, err := repository.Output(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
+			if nativeGitExit(err) == nil {
+				return "", false, fmt.Errorf("read HEAD: %w", err)
+			}
+			return target, false, nil
+		}
+	}
+	err = repository.Run(ctx, "merge-base", "--is-ancestor", commit, target)
+	if err == nil {
+		return target, true, nil
+	}
+	if native := nativeGitExit(err); native != nil && native.ExitCode() == 1 {
+		return target, false, nil
+	}
+	return "", false, fmt.Errorf("check whether branch %q is merged into %s: %w", branch, target, err)
+}
+
+// refMissing reports the exit of `git rev-parse --verify --quiet` for a ref
+// that does not exist: exit code 1, with no output. Any other failure is no
+// proof that the ref is gone.
+func refMissing(err error) bool {
+	native := nativeGitExit(err)
+	return native != nil && native.ExitCode() == 1
+}
+
 // deleteUnusedBranchAtCommit retains branch -D's worktree guard and config cleanup,
 // while the atomic expected-value delete preserves a ref whose tip changed.
 func deleteUnusedBranchAtCommit(ctx context.Context, repository gitutil.Repository, branch, commit string) error {
@@ -1469,7 +1637,7 @@ func deleteUnusedBranchAtCommit(ctx context.Context, repository gitutil.Reposito
 		return err
 	}
 	if inUse {
-		return fmt.Errorf("branch %q is still checked out in a worktree", branch)
+		return fmt.Errorf("branch %q %w", branch, errBranchCheckedOut)
 	}
 	if err := repository.Run(ctx, "update-ref", "--no-deref", "-d", "refs/heads/"+branch, commit); err != nil {
 		return err
