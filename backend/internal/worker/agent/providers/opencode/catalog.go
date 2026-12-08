@@ -63,9 +63,9 @@ func (info openCodeAgentInfo) selectableAsPrimary() bool {
 // The stream greeting can arrive before the location's plugins finish activating.
 // OpenCode stops waiting after five seconds and reports that specific condition.
 // Keep waiting during startup so the catalog includes every enabled plugin.
-// A 200 {"data": null} response from /api/model/default is retried only within
-// openCodeDefaultModelWarmupBudget so unconfigured setups fail fast instead of
-// waiting out the full startup timeout. When an explicit requestedModel is not
+// A default model that is not ready yet (openCodeDefaultModelPendingError) is retried
+// only within openCodeDefaultModelWarmupBudget so unconfigured setups fail fast
+// instead of waiting out the full startup timeout. When an explicit requestedModel is not
 // yet present in a freshly booted catalog (OpenCode v2.4+ briefly serves built-in
 // models before custom config providers finish loading), keep polling within
 // openCodeRequestedModelWarmupBudget before returning the catalog as-is.
@@ -110,7 +110,8 @@ func awaitOpenCodeCatalogWithModel(ctx context.Context, rpc openCodeRPC, clock q
 			delay = min(delay*2, openCodeCatalogActivationMaxBackoff)
 			continue
 		}
-		isDefaultModelPending := errors.Is(err, errOpenCodeDefaultModelPending)
+		var pending *openCodeDefaultModelPendingError
+		isDefaultModelPending := errors.As(err, &pending)
 		if !isDefaultModelPending && !openCodePluginActivationPending(err) {
 			return openCodeCatalog{}, err
 		}
@@ -122,7 +123,7 @@ func awaitOpenCodeCatalogWithModel(ctx context.Context, rpc openCodeRPC, clock q
 			}
 			remaining := defaultModelDeadline.Sub(now)
 			if remaining <= 0 {
-				return openCodeCatalog{}, errOpenCodeNoDefaultModel
+				return openCodeCatalog{}, pending.settled
 			}
 			wait = min(wait, remaining)
 		}
@@ -143,9 +144,25 @@ func awaitOpenCodeCatalogWithModel(ctx context.Context, rpc openCodeRPC, clock q
 }
 
 var (
-	errOpenCodeDefaultModelPending = errors.New("default model not ready yet")
-	errOpenCodeNoDefaultModel      = errors.New("OpenCode reported no default model configured")
+	errOpenCodeNoDefaultModel       = errors.New("OpenCode reported no default model configured")
+	errOpenCodeDefaultModelUnlisted = errors.New("the OpenCode default model is absent or disabled in its catalog")
 )
+
+// openCodeDefaultModelPendingError reports a catalog read whose default model is not ready
+// yet: /api/model/default replies with no data, or the model list still lacks the
+// default model or still disables it. awaitOpenCodeCatalogWithModel polls such a read
+// within openCodeDefaultModelWarmupBudget, and then returns settled: the error that
+// states the condition once the budget ends.
+type openCodeDefaultModelPendingError struct {
+	read    error
+	settled error
+}
+
+func (e *openCodeDefaultModelPendingError) Error() string {
+	return "default model not ready yet: " + e.read.Error()
+}
+
+func (e *openCodeDefaultModelPendingError) Unwrap() error { return e.read }
 
 func openCodePluginActivationPending(err error) bool {
 	var status *providerkit.HTTPStatusError
@@ -169,7 +186,8 @@ func loadOpenCodeCatalog(ctx context.Context, rpc openCodeRPC) (openCodeCatalog,
 	model, err := openCodeData[openCodeModelInfo](ctx, rpc, http.MethodGet, "/api/model/default", nil)
 	if err != nil {
 		if errors.Is(err, errOpenCodeNoData) {
-			return openCodeCatalog{}, fmt.Errorf("read the OpenCode default model: %w: %w", errOpenCodeDefaultModelPending, err)
+			return openCodeCatalog{}, fmt.Errorf("read the OpenCode default model: %w",
+				&openCodeDefaultModelPendingError{read: err, settled: errOpenCodeNoDefaultModel})
 		}
 		return openCodeCatalog{}, fmt.Errorf("read the OpenCode default model: %w", err)
 	}
@@ -196,6 +214,13 @@ func loadOpenCodeCatalog(ctx context.Context, rpc openCodeRPC) (openCodeCatalog,
 		}
 	}
 	if err := catalog.validate(); err != nil {
+		if errors.Is(err, errOpenCodeDefaultModelUnlisted) {
+			// The model list is a snapshot that may precede the settlement of OpenCode's
+			// plugins (GET /api/model in OpenCode 2.4.3), and a custom config provider
+			// loads after the built-in ones. A freshly started server can therefore name
+			// a default model that its list still lacks or still disables.
+			return openCodeCatalog{}, &openCodeDefaultModelPendingError{read: err, settled: err}
+		}
 		return openCodeCatalog{}, err
 	}
 	return catalog, nil
@@ -231,7 +256,7 @@ func (c openCodeCatalog) validate() error {
 		}
 	}
 	if c.findModel(openCodeModelKey(c.defaultModel)) == nil {
-		return errors.New("the OpenCode default model is absent or disabled in its catalog")
+		return errOpenCodeDefaultModelUnlisted
 	}
 	agentIDs := make(map[string]struct{}, len(c.agents))
 	for _, entry := range c.agents {

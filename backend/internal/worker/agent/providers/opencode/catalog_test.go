@@ -3,6 +3,7 @@ package opencode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync/atomic"
@@ -656,6 +657,116 @@ func TestOpenCodeCatalogDefaultModelWarmupBudget(t *testing.T) {
 		require.NoError(t, gotErr)
 		assert.Equal(t, openCodeModelRef{ProviderID: "provider", ID: "model"}, gotCatalog.defaultModel)
 	})
+
+	// OpenCode's model list is a snapshot that may precede the settlement of its plugins,
+	// so a freshly booted server can name a default model that its list still lacks or
+	// still disables.
+	unsettledDefaults := []struct {
+		name   string
+		models string
+	}{
+		{"absent", openCodeModelsFixtureWith(t, func(models []map[string]any) []map[string]any { return models[1:] })},
+		{"disabled", openCodeModelsFixtureWith(t, func(models []map[string]any) []map[string]any {
+			models[0]["enabled"] = false
+			return models
+		})},
+	}
+	for _, unsettled := range unsettledDefaults {
+		t.Run("a default model that the list shows as "+unsettled.name+" within 15s succeeds", func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.DeadlineContext(t)
+			clock := testutil.NewQuartzMock(t)
+			start := clock.Now()
+			const resolveAfter = 5 * time.Second
+			var modelReads atomic.Int32
+			rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/model/default":
+					_, _ = fmt.Fprint(w, `{"data":{"id":"model","providerID":"provider"}}`)
+				case "/api/model":
+					modelReads.Add(1)
+					if clock.Now().Sub(start) < resolveAfter {
+						_, _ = fmt.Fprintf(w, `{"data":%s}`, unsettled.models)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"data":%s}`, openCodeCatalogModelsFixture)
+				case "/api/agent":
+					_, _ = fmt.Fprintf(w, `{"data":%s}`, openCodeCatalogAgentsFixture)
+				default:
+					t.Errorf("unexpected catalog route: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			trap := clock.Trap().NewTimer(openCodeCatalogActivationPollTag)
+			t.Cleanup(trap.Close)
+
+			done := make(chan struct{})
+			var (
+				gotCatalog openCodeCatalog
+				gotErr     error
+			)
+			go func() {
+				defer close(done)
+				gotCatalog, gotErr = awaitOpenCodeCatalog(ctx, rpc, clock, 5*time.Minute)
+			}()
+
+			driveOpenCodeMockTimers(t, ctx, clock, trap, done)
+			<-done
+			require.NoError(t, gotErr)
+			assert.NotNil(t, gotCatalog.findModel("provider/model"))
+			assert.GreaterOrEqual(t, clock.Now().Sub(start), resolveAfter)
+			assert.Less(t, clock.Now().Sub(start), openCodeDefaultModelWarmupBudget)
+			assert.Greater(t, modelReads.Load(), int32(1))
+		})
+
+		t.Run("fails after 15s when the list keeps showing the default model as "+unsettled.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.DeadlineContext(t)
+			clock := testutil.NewQuartzMock(t)
+			start := clock.Now()
+			var modelReads atomic.Int32
+			rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/model/default":
+					_, _ = fmt.Fprint(w, `{"data":{"id":"model","providerID":"provider"}}`)
+				case "/api/model":
+					modelReads.Add(1)
+					_, _ = fmt.Fprintf(w, `{"data":%s}`, unsettled.models)
+				case "/api/agent":
+					_, _ = fmt.Fprintf(w, `{"data":%s}`, openCodeCatalogAgentsFixture)
+				default:
+					t.Errorf("unexpected catalog route: %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			trap := clock.Trap().NewTimer(openCodeCatalogActivationPollTag)
+			t.Cleanup(trap.Close)
+
+			done := make(chan struct{})
+			var gotErr error
+			go func() {
+				defer close(done)
+				_, gotErr = awaitOpenCodeCatalog(ctx, rpc, clock, 5*time.Minute)
+			}()
+
+			driveOpenCodeMockTimers(t, ctx, clock, trap, done)
+			<-done
+			require.ErrorIs(t, gotErr, errOpenCodeDefaultModelUnlisted)
+			assert.NotErrorIs(t, gotErr, errOpenCodeNoDefaultModel)
+			assert.Equal(t, openCodeDefaultModelWarmupBudget, clock.Now().Sub(start))
+			assert.Greater(t, modelReads.Load(), int32(1))
+		})
+	}
+}
+
+// openCodeModelsFixtureWith returns openCodeCatalogModelsFixture after change.
+func openCodeModelsFixtureWith(t *testing.T, change func([]map[string]any) []map[string]any) string {
+	t.Helper()
+	var models []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(openCodeCatalogModelsFixture), &models))
+	encoded, err := json.Marshal(change(models))
+	require.NoError(t, err)
+	return string(encoded)
 }
 
 func TestOpenCodeCatalogFailsImmediatelyWhenModelOrAgentDataIsNull(t *testing.T) {
@@ -691,7 +802,8 @@ func TestOpenCodeCatalogFailsImmediatelyWhenModelOrAgentDataIsNull(t *testing.T)
 			// Passing an un-advanced mock clock proves no activation poll timer is waited on.
 			_, err := awaitOpenCodeCatalog(testutil.DeadlineContext(t), rpc, testutil.NewQuartzMock(t), time.Minute)
 			require.ErrorIs(t, err, errOpenCodeNoData)
-			assert.NotErrorIs(t, err, errOpenCodeDefaultModelPending)
+			var pending *openCodeDefaultModelPendingError
+			assert.False(t, errors.As(err, &pending), "a null model or agent list is not a default model that is not ready yet")
 			assert.EqualValues(t, 1, defaultReads.Load())
 			assert.EqualValues(t, 1, targetReads.Load())
 		})
