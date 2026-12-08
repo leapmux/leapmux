@@ -138,13 +138,17 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 	}
 	for _, id := range familyOrder {
 		fam := catalog.families[id]
-		fam.modelDefaultEffort = antigravityModelDefaultEffort(fam, listedEfforts[id], reply.GroupedModels[id].DefaultThinkingSuffix)
+		declared := antigravityDeclaredEffort(fam, reply.GroupedModels[id].DefaultThinkingSuffix)
+		fam.modelDefaultEffort = antigravityModelDefaultEffort(fam, listedEfforts[id], declared)
 		catalog.families[id] = fam
 		info := familiesInfo[id]
 		if len(info.SupportedEfforts) > 0 {
 			providerkit.SortEffortsDescending(info.SupportedEfforts)
 			info.SupportedEfforts = append([]*agent.EffortInfo{antigravityAutoEffort}, info.SupportedEfforts...)
-			info.DefaultEffort = agent.EffortAuto
+			// The entry marks only the level that the server declares. The rest
+			// of agy's rule is LeapMux's reading of a client rule, which no model
+			// states.
+			info.DefaultEffort = declared
 		}
 	}
 	if override := reply.DefaultOverrideModelConfig; override != nil && !override.Disabled {
@@ -179,17 +183,27 @@ func buildAntigravityCatalog(reply antigravityCatalogReply) antigravityCatalog {
 	return catalog
 }
 
+// antigravityDeclaredEffort is the level that the server declares as the
+// family's default (the defaultThinkingSuffix of its grouped model), when the
+// family offers it, else "".
+func antigravityDeclaredEffort(family catalogFamily, suffix string) string {
+	suffix = strings.ToLower(strings.TrimSpace(suffix))
+	if _, ok := family.variants[suffix]; !ok || suffix == "" {
+		return ""
+	}
+	return suffix
+}
+
 // antigravityModelDefaultEffort is the level that runs the model's own default.
-// It follows agy's rule for a model that is given no level: the server's
-// default for the model, otherwise medium, otherwise the lowest level. A
-// variant with no level comes before medium, because it is the model run
-// without a level. listed holds the family's levels in the order of the reply,
-// and its first entry decides only for a family whose levels the ladder does
-// not rank.
-func antigravityModelDefaultEffort(family catalogFamily, listed []string, serverDefault string) string {
-	serverDefault = strings.ToLower(strings.TrimSpace(serverDefault))
-	if _, ok := family.variants[serverDefault]; ok && serverDefault != "" {
-		return serverDefault
+// It follows agy's rule for a model that is given no level: the level that the
+// server declares (antigravityDeclaredEffort), otherwise medium, otherwise the
+// lowest level. A variant with no level comes before medium, because it is the
+// model run without a level. listed holds the family's levels in the order of
+// the reply, and its first entry decides only for a family whose levels the
+// ladder does not rank.
+func antigravityModelDefaultEffort(family catalogFamily, listed []string, declared string) string {
+	if declared != "" {
+		return declared
 	}
 	for _, effort := range []string{"", "medium"} {
 		if _, ok := family.variants[effort]; ok {

@@ -173,18 +173,19 @@ const neonCarbonConfigs = `[
 
 // Auto runs the model's own default and ignores the level that the Antigravity
 // settings select. The reply states no server default, so agy's rule gives
-// Medium to both families.
+// Medium to both families. Neither model declares a default, so neither marks
+// one: agy's rule is LeapMux's reading of a client rule, not a declaration.
 func TestAntigravityCatalogAutoRunsTheModelDefault(t *testing.T) {
 	catalog := mustBuildCatalogJSON(t, `{"clientModelConfigs":`+neonCarbonConfigs+`,"defaultOverrideModelConfig":{"modelOrAlias":{"model":"NEON_LOW"}}}`)
 
 	neon := agent.FindAvailableModel(catalog.models, "gemini-4-neon")
 	require.NotNil(t, neon)
-	assert.Equal(t, agent.EffortAuto, neon.DefaultEffort)
+	assert.Empty(t, neon.DefaultEffort)
 	assert.Equal(t, []string{agent.EffortAuto, "xhigh", "high", "medium", "low"}, agenttest.OptionIDs(neon.SupportedEfforts))
 
 	carbon := agent.FindAvailableModel(catalog.models, "gemini-4-carbon")
 	require.NotNil(t, carbon)
-	assert.Equal(t, agent.EffortAuto, carbon.DefaultEffort)
+	assert.Empty(t, carbon.DefaultEffort)
 	assert.Equal(t, []string{agent.EffortAuto, "high", "medium", "low"}, agenttest.OptionIDs(carbon.SupportedEfforts))
 
 	for model, wantToken := range map[string]string{"gemini-4-neon": "NEON_MEDIUM", "gemini-4-carbon": "CARBON_MEDIUM"} {
@@ -208,7 +209,7 @@ func TestAntigravityCatalogAutoRunsTheModelDefault(t *testing.T) {
 	effortGroup := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
 	require.NotNil(t, effortGroup)
 	assert.Equal(t, agent.EffortAuto, effortGroup.GetCurrentValue())
-	assert.Equal(t, agent.EffortAuto, effortGroup.GetDefaultValue())
+	assert.Empty(t, effortGroup.GetDefaultValue())
 	require.NotEmpty(t, effortGroup.GetOptions())
 	assert.Equal(t, agent.EffortAuto, effortGroup.GetOptions()[0].GetId())
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
@@ -340,7 +341,7 @@ func TestAntigravityLoadCatalogResolvesInitialDefaultModel(t *testing.T) {
 	effortGroup := optionids.GroupByID(groups, agent.OptionIDEffort)
 	require.NotNil(t, effortGroup)
 	assert.Equal(t, "low", effortGroup.GetCurrentValue())
-	assert.Equal(t, agent.EffortAuto, effortGroup.GetDefaultValue())
+	assert.Empty(t, effortGroup.GetDefaultValue(), "Neon declares no default level")
 
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	assert.Equal(t, "NEON_LOW", sentPlanModel(t, sent))
@@ -682,18 +683,28 @@ func TestAntigravityCatalogOffersEffort(t *testing.T) {
 
 // The model's default follows agy's rule for a model that is given no level:
 // the server's default for the model, otherwise medium, otherwise the lowest
-// level. A variant with no level runs first, because its model takes no level.
-// The configured level never takes part.
+// level. A variant with no level comes before medium, because it is the model
+// run without a level. The configured level never takes part. The model entry
+// marks only the default that the server declares: the rest of the rule is
+// LeapMux's reading of a client rule, which no model states.
 func TestAntigravityCatalogModelDefaultEffort(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		reply     string
-		wantToken string
+		name         string
+		reply        string
+		wantToken    string
+		wantDeclared string
 	}{
 		{
-			name:      "the server default",
-			reply:     `{"clientModelConfigs":[{"modelId":"f-low","modelOrAlias":{"model":"LOW"}},{"modelId":"f-medium","modelOrAlias":{"model":"MEDIUM"}},{"modelId":"f-high","modelOrAlias":{"model":"HIGH"}}],"groupedModels":{"f":{"displayName":"F","supportedThinkingLevels":[{"thinkingSuffix":"low"},{"thinkingSuffix":"medium"},{"thinkingSuffix":"high"}],"defaultThinkingSuffix":"high"}}}`,
-			wantToken: "HIGH",
+			name:         "the server default",
+			reply:        `{"clientModelConfigs":[{"modelId":"f-low","modelOrAlias":{"model":"LOW"}},{"modelId":"f-medium","modelOrAlias":{"model":"MEDIUM"}},{"modelId":"f-high","modelOrAlias":{"model":"HIGH"}}],"groupedModels":{"f":{"displayName":"F","supportedThinkingLevels":[{"thinkingSuffix":"low"},{"thinkingSuffix":"medium"},{"thinkingSuffix":"high"}],"defaultThinkingSuffix":"high"}}}`,
+			wantToken:    "HIGH",
+			wantDeclared: "high",
+		},
+		{
+			name:         "a server default in another spelling",
+			reply:        `{"clientModelConfigs":[{"modelId":"f-low","modelOrAlias":{"model":"LOW"}},{"modelId":"f-medium","modelOrAlias":{"model":"MEDIUM"}}],"groupedModels":{"f":{"defaultThinkingSuffix":" Low "}}}`,
+			wantToken:    "LOW",
+			wantDeclared: "low",
 		},
 		{
 			name:      "a server default that the family does not offer",
@@ -727,10 +738,17 @@ func TestAntigravityCatalogModelDefaultEffort(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			variant, settled, err := mustBuildCatalogJSON(t, tc.reply).resolveModel("f", agent.EffortAuto)
+			catalog := mustBuildCatalogJSON(t, tc.reply)
+			variant, settled, err := catalog.resolveModel("f", agent.EffortAuto)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantToken, variant.token)
 			assert.Equal(t, agent.EffortAuto, settled)
+			model := agent.FindAvailableModel(catalog.models, "f")
+			require.NotNil(t, model)
+			assert.Equal(t, tc.wantDeclared, model.DefaultEffort)
+			effortGroup := agent.EffortGroupForModel(model, "", agent.EffortGroupLabel)
+			require.NotNil(t, effortGroup)
+			assert.Equal(t, tc.wantDeclared, effortGroup.GetDefaultValue())
 		})
 	}
 }
