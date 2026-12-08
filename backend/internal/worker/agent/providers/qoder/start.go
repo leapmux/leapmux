@@ -52,7 +52,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		return nil, err
 	}
 
-	sessionArgs, err := qoderSessionArgs(opts.Session.ResumeID())
+	resumeID := opts.Session.ResumeID()
+	sessionArgs, err := qoderSessionArgs(resumeID)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -85,7 +86,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if model := opts.Model(); model != "" {
 		workerArgs = append(workerArgs, "-m", model)
 	}
-	workerArgs = append(workerArgs, qoderReasoningArgs(effort, thinking)...)
+	workerArgs = append(workerArgs, qoderReasoningArgs(effort, thinking, resumeID != "")...)
 	workerArgs = append(workerArgs, qoderOutputStyleArgs(outputStyle)...)
 	workerArgs = append(workerArgs, sessionArgs...)
 
@@ -148,6 +149,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		_ = a.Wait()
 		return nil, a.FinalizeStartupCause(err)
 	}
+	// A launch that states no effort runs the effort of the Qoder configuration. Report it.
+	a.adoptConfiguredEffort()
 	// The account quota arrives in the background, so it delays no startup.
 	go a.refreshUsageLoop()
 	a.requestUsageRefresh()
@@ -202,12 +205,18 @@ func qoderConfigRoot(opts agent.Options) string {
 
 // qoderReasoningArgs returns the effort and thinking flags of one launch.
 //
-// Every launch states `--reasoning-effort`. On `--resume`, Qoder CLI 1.1.78
-// restores the reasoning settings that the session stored, unless the launch
-// states an effort: without one, the new process keeps the effort and the
-// thinking state of the previous process, and Qoder ignores `--thinking` alone.
-// LeapMux's Auto therefore sends Qoder's own word `auto`, which states no
-// level, so the model's default applies again.
+// LeapMux's Auto sends Qoder's own word `auto`. Qoder then drops the effort of
+// the launch model, also the user's preference for it in the Qoder settings, so
+// the model runs its own default. A level sends that level.
+//
+// An agent that holds no effort sends none on a new session, so the Qoder
+// configuration decides. On `--resume`, Qoder CLI 1.1.101 restores the reasoning
+// settings that the session stored unless the launch states an effort: the new
+// process keeps the effort and the thinking state of the previous process, and
+// Qoder ignores `--thinking` alone. A resumed agent that holds no effort
+// therefore sends `auto`. Such an agent found no configured level at its last
+// readback (adoptConfiguredEffort adopts one), so the model's default is the
+// level that the configuration gives.
 //
 // Qoder turns thinking back on for any explicit effort other than `none`, so
 // thinking Off sends `--thinking disabled` with the effort `none`. The selected
@@ -215,19 +224,22 @@ func qoderConfigRoot(opts agent.Options) string {
 // or On. On sends `--thinking adaptive`, because `--thinking enabled` also
 // needs a fixed token budget. Auto sends no `--thinking` flag, so Qoder
 // decides.
-func qoderReasoningArgs(effort, thinking string) []string {
+func qoderReasoningArgs(effort, thinking string, resume bool) []string {
 	level := effort
-	if level == "" || level == agent.EffortAuto {
+	if level == agent.EffortAuto || level == "" && resume {
 		level = contracts.QoderEffortLevelAuto
 	}
+	var args []string
 	switch qoderThinkingValue(thinking) {
 	case qoderThinkingOff:
 		return []string{"--thinking", "disabled", "--reasoning-effort", contracts.QoderEffortLevelNone}
 	case qoderThinkingOn:
-		return []string{"--thinking", "adaptive", "--reasoning-effort", level}
-	default:
-		return []string{"--reasoning-effort", level}
+		args = []string{"--thinking", "adaptive"}
 	}
+	if level != "" {
+		args = append(args, "--reasoning-effort", level)
+	}
+	return args
 }
 
 // qoderOutputStyleArgs returns the `--output-style` pair of one launch.

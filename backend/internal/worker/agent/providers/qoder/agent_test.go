@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,37 +39,6 @@ func TestPlanModeChangedReportsNativeWorkingState(t *testing.T) {
 	assert.Equal(t, contracts.QoderModePlan, mode(), "an invalid active value must not end Plan")
 	a.HandleOutput([]byte(`{"type":"system","subtype":"plan_mode_changed","plan_mode":{"active":false}}`))
 	assert.Equal(t, contracts.QoderModeAcceptEdits, mode())
-}
-
-// modelControlStdin records a control request and acknowledges it on the same
-// fake process channel. The real Qoder process answers on stdout instead.
-type modelControlStdin struct {
-	agent *Agent
-	mu    sync.Mutex
-	frame map[string]any
-}
-
-func (s *modelControlStdin) Write(data []byte) (int, error) {
-	var frame struct {
-		RequestID string         `json:"request_id"`
-		Request   map[string]any `json:"request"`
-	}
-	if err := json.Unmarshal(data, &frame); err != nil {
-		return 0, err
-	}
-	s.mu.Lock()
-	s.frame = frame.Request
-	s.mu.Unlock()
-	s.agent.HandleOutput([]byte(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{}}}`, frame.RequestID)))
-	return len(data), nil
-}
-
-func (*modelControlStdin) Close() error { return nil }
-
-func (s *modelControlStdin) request() map[string]any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.frame
 }
 
 func TestAvailableModelsUpdateOffersTheModelGroup(t *testing.T) {
@@ -143,14 +111,13 @@ func TestUpdateSettingsSetsTheModelOnTheRunningSession(t *testing.T) {
 	t.Parallel()
 	a := newOfflineAgent(t, &agenttest.Sink{})
 	a.HandleOutput([]byte(`{"type":"system","subtype":"available_models_update","models":[{"value":"model-a","displayName":"Model A","isEnabled":true},{"value":"model-b","displayName":"Model B","isEnabled":true}],"currentModel":"model-a"}`))
-	stdin := &modelControlStdin{agent: a}
+	stdin := &controlLogStdin{agent: a}
 	a.SetStdinForTest(stdin)
 
 	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "model-b"})
-	request := stdin.request()
-	require.NotNil(t, request, "a model choice must reach Qoder's control channel")
-	assert.Equal(t, "set_model", request["subtype"])
-	assert.Equal(t, "model-b", request["model"])
+	setModel := stdin.logged(contracts.QoderControlRequestSubtypeSetModel)
+	require.Len(t, setModel, 1, "a model choice must reach Qoder's control channel")
+	assert.Equal(t, "model-b", setModel[0]["model"])
 	assert.Equal(t, "model-b", result.SurfacedOptions[agent.OptionIDModel])
 	assert.True(t, result.AppliedLive)
 }

@@ -22,33 +22,37 @@ func qoderOptionGroup(groups []*leapmuxv1.AvailableOptionGroup, id string) *leap
 	return nil
 }
 
-// Every launch states an effort, because on --resume Qoder CLI 1.1.78 keeps
-// the stored reasoning settings of the session unless the launch states one.
-// Qoder turns thinking back on for an explicit effort, so Off sends `none`.
-// `--thinking enabled` needs a token budget, so On sends `adaptive`. Auto
-// sends no thinking flag.
+// On --resume, Qoder CLI 1.1.101 keeps the stored reasoning settings of the
+// session, its thinking state included, unless the launch states an effort, so
+// a resumed launch always states one. Qoder turns thinking back on for an
+// explicit effort, so Off sends `none`. `--thinking enabled` needs a token
+// budget, so On sends `adaptive`. Auto sends no thinking flag.
 func TestQoderReasoningArgs(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name     string
 		effort   string
 		thinking string
+		resume   bool
 		want     []string
 	}{
 		{name: "auto thinking and auto effort", effort: agent.EffortAuto, thinking: qoderThinkingAuto, want: []string{"--reasoning-effort", "auto"}},
-		{name: "auto thinking and an unset effort", effort: "", thinking: "", want: []string{"--reasoning-effort", "auto"}},
+		{name: "auto thinking and an unset effort", effort: "", thinking: "", want: nil},
+		{name: "auto thinking and an unset effort on resume", effort: "", thinking: "", resume: true, want: []string{"--reasoning-effort", "auto"}},
 		{name: "auto thinking keeps the effort", effort: contracts.QoderEffortLevelLow, thinking: qoderThinkingAuto, want: []string{"--reasoning-effort", "low"}},
 		{name: "off replaces a concrete effort with none", effort: contracts.QoderEffortLevelHigh, thinking: qoderThinkingOff, want: []string{"--thinking", "disabled", "--reasoning-effort", "none"}},
 		{name: "off with auto effort", effort: agent.EffortAuto, thinking: qoderThinkingOff, want: []string{"--thinking", "disabled", "--reasoning-effort", "none"}},
+		{name: "off with an unset effort on resume", effort: "", thinking: qoderThinkingOff, resume: true, want: []string{"--thinking", "disabled", "--reasoning-effort", "none"}},
 		{name: "on with a concrete effort", effort: contracts.QoderEffortLevelMax, thinking: qoderThinkingOn, want: []string{"--thinking", "adaptive", "--reasoning-effort", "max"}},
 		{name: "on with auto effort", effort: agent.EffortAuto, thinking: qoderThinkingOn, want: []string{"--thinking", "adaptive", "--reasoning-effort", "auto"}},
-		{name: "on with an unset effort", effort: "", thinking: qoderThinkingOn, want: []string{"--thinking", "adaptive", "--reasoning-effort", "auto"}},
+		{name: "on with an unset effort", effort: "", thinking: qoderThinkingOn, want: []string{"--thinking", "adaptive"}},
+		{name: "on with an unset effort on resume", effort: "", thinking: qoderThinkingOn, resume: true, want: []string{"--thinking", "adaptive", "--reasoning-effort", "auto"}},
 		{name: "an unknown thinking value is auto", effort: contracts.QoderEffortLevelMedium, thinking: "sometimes", want: []string{"--reasoning-effort", "medium"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, qoderReasoningArgs(tc.effort, tc.thinking))
+			assert.Equal(t, tc.want, qoderReasoningArgs(tc.effort, tc.thinking, tc.resume))
 		})
 	}
 }
@@ -150,13 +154,18 @@ func TestQoderUnchangedThinkingConfirmsLive(t *testing.T) {
 	}
 }
 
-// An effort chosen while thinking is Off still restarts, so the launch keeps
-// the new effort in the options; the Off launch then sends the effort `none`.
-func TestQoderEffortChangeWhileThinkingIsOffRestarts(t *testing.T) {
+// Thinking Off runs `none` for every model, so an effort change sends nothing.
+// The chosen effort applies when thinking returns, which restarts the agent.
+func TestQoderEffortChangeWhileThinkingIsOffSendsNothing(t *testing.T) {
 	t.Parallel()
-	a := newOfflineAgent(t, &agenttest.Sink{})
+	a, _, stdin := newModelSwitchAgent(t)
 	a.thinking = qoderThinkingOff
-	options := optionmap.Map{agent.OptionIDEffort: contracts.QoderEffortLevelLow}
-	assert.Equal(t, agent.RestartRequiredSettings(options), a.UpdateSettings(options))
-	assert.Equal(t, []string{"--thinking", "disabled", "--reasoning-effort", "none"}, qoderReasoningArgs(contracts.QoderEffortLevelLow, qoderThinkingOff))
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: contracts.QoderEffortLevelLow, OptionThinking: qoderThinkingOff})
+
+	assert.Empty(t, stdin.logged(contracts.QoderControlRequestSubtypeSetModel))
+	assert.True(t, result.AppliedLive)
+	assert.Equal(t, contracts.QoderEffortLevelLow, result.SurfacedOptions[agent.OptionIDEffort])
+	assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)
+	assert.Equal(t, []string{"--thinking", "disabled", "--reasoning-effort", "none"}, qoderReasoningArgs(a.effort, a.thinking, true), "the relaunch still turns thinking off")
 }

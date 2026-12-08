@@ -32,18 +32,20 @@ func qoderPermissionModeGroup(current string) *leapmuxv1.AvailableOptionGroup {
 }
 
 // qoderEffortLevels are the reasoning-effort values Qoder takes, strongest
-// first, with LeapMux's Auto sentinel ahead of them.
+// first, with LeapMux's Auto ahead of them.
 //
-// Auto is not a strength: it sends Qoder's own `--reasoning-effort auto`,
-// which states no level, so the CLI keeps whatever default the model resolves
-// (see qoderReasoningArgs for why the flag is never omitted). The five levels
-// below are words that Qoder's own effort validator admits. Qoder also admits
-// `none` (and its aliases `disabled` and `off`), which turns thinking off. The
-// Extended Thinking setting owns that choice, so the effort menu does not offer
-// it: an effort of `none` with thinking On would be a state that Qoder does not
-// run.
+// Auto is not a strength: it runs the model's own default effort and ignores
+// the user's preference for the model in the Qoder settings. A launch sends
+// Qoder's own `--reasoning-effort auto`, and a running session gets set_model
+// with a null effort (see qoderReasoningArgs and qoderNativeEffort). No entry
+// is the default: an agent that nobody chose an effort for runs the effort of
+// the Qoder configuration. The five levels below are words that Qoder's own
+// effort validator admits. Qoder also admits `none` (and its aliases `disabled`
+// and `off`), which turns thinking off. The Extended Thinking setting owns that
+// choice, so the effort menu does not offer it: an effort of `none` with
+// thinking On would be a state that Qoder does not run.
 var qoderEffortLevels = []agent.OptionDef{
-	{Id: agent.EffortAuto, Name: providerkit.EffortLabel(agent.EffortAuto), Description: "Let Qoder pick the effort for the model", Default: true},
+	{Id: agent.EffortAuto, Name: providerkit.EffortLabel(agent.EffortAuto), Description: "Use the model's default effort, not the level in your Qoder configuration"},
 	{Id: contracts.QoderEffortLevelMax, Name: providerkit.EffortLabel(contracts.QoderEffortLevelMax)},
 	{Id: contracts.QoderEffortLevelXhigh, Name: providerkit.EffortLabel(contracts.QoderEffortLevelXhigh)},
 	{Id: contracts.QoderEffortLevelHigh, Name: providerkit.EffortLabel(contracts.QoderEffortLevelHigh)},

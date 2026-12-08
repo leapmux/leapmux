@@ -3,6 +3,7 @@ package qoder
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	model := a.model
 	models := qoderMergedModels(a.models, a.customModels)
 	modelsReported := a.modelsReported
-	effort := a.runningEffortLocked()
+	effort := a.effort
 	thinking := qoderThinkingValue(a.thinking)
 	outputStyleGroup := a.outputStyleGroupLocked()
 	mode := a.displayedModeLocked()
@@ -68,16 +69,25 @@ func (a *Agent) handlePermissionPolicy(raw []byte) {
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	values := map[string]string{
-		agent.OptionIDEffort:         a.runningEffortLocked(),
+	return agent.ConfirmedSettings(a.surfacedSettingsLocked())
+}
+
+// surfacedSettingsLocked returns the option values that the agent reports. An agent that holds no
+// effort reports none, so the browser shows that the Qoder configuration decides. The caller holds
+// a.mu.
+func (a *Agent) surfacedSettingsLocked() optionmap.Map {
+	values := optionmap.Map{
 		OptionThinking:               qoderThinkingValue(a.thinking),
 		OptionOutputStyle:            a.displayedOutputStyleLocked(),
 		agent.OptionIDPermissionMode: a.displayedModeLocked(),
 	}
+	if a.effort != "" {
+		values[agent.OptionIDEffort] = a.effort
+	}
 	if a.model != "" {
 		values[agent.OptionIDModel] = a.model
 	}
-	return agent.ConfirmedSettings(values)
+	return values
 }
 
 // displayedOutputStyleLocked shows Auto for an agent that launched with Auto.
@@ -109,18 +119,6 @@ func (a *Agent) outputStyleGroupLocked() *leapmuxv1.AvailableOptionGroup {
 	return qoderOutputStyleGroup(current, styles)
 }
 
-// runningEffortLocked reports the effort that the process runs at. An agent
-// that opened without an effort runs at Auto, because the launch then sends
-// Qoder's own `--reasoning-effort auto` (see qoderReasoningArgs). An empty
-// value would tell the picker that the catalog is absent. Qoder reads the level
-// only at launch, so the value never changes while the process runs.
-func (a *Agent) runningEffortLocked() string {
-	if a.effort == "" {
-		return agent.EffortAuto
-	}
-	return a.effort
-}
-
 // displayedModeLocked shows Plan while Qoder's separate Plan state is active.
 func (a *Agent) displayedModeLocked() string {
 	if a.planMode {
@@ -129,30 +127,64 @@ func (a *Agent) displayedModeLocked() string {
 	return a.permissionMode
 }
 
-// UpdateSettings sends model and mode choices to Qoder's control channel.
-// A changed effort, Extended Thinking or Output Style value needs a restart
-// because Qoder takes each at launch. A choice of the running value needs none.
+// UpdateSettings sends model, effort and mode choices to Qoder's control channel. A model switch
+// and an effort change both go through set_model, which states the effort for the model that it
+// selects (qoderNativeEffort): Qoder keeps an effort for each model, so a switch that stated none
+// would leave the new model on its own effort. An Extended Thinking or Output Style change needs a
+// restart, because Qoder takes each at launch. A choice of the running value needs none.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.mu.Lock()
 	running := map[string]string{
-		agent.OptionIDEffort: a.runningEffortLocked(),
-		OptionThinking:       qoderThinkingValue(a.thinking),
-		OptionOutputStyle:    a.displayedOutputStyleLocked(),
+		OptionThinking:    qoderThinkingValue(a.thinking),
+		OptionOutputStyle: a.displayedOutputStyleLocked(),
 	}
+	currentModel, effort := a.model, a.effort
+	thinkingOff := qoderThinkingValue(a.thinking) == qoderThinkingOff
 	a.mu.Unlock()
 	for id, value := range running {
 		if requested, ok := options[id]; ok && requested != value {
 			return agent.RestartRequiredSettings(options)
 		}
 	}
+	requestedEffort := options[agent.OptionIDEffort]
+	effortChanges := requestedEffort != "" && requestedEffort != effort
+	if effortChanges {
+		effort = requestedEffort
+	}
+	model, modelGiven := options[agent.OptionIDModel]
+	if !modelGiven {
+		model = currentModel
+	}
+	// Thinking Off states `none` for every model, so an effort change alone needs no request. The
+	// chosen effort applies when thinking returns, which restarts the agent.
+	sendModel := modelGiven || effortChanges && !thinkingOff
+	if sendModel && !modelGiven && currentModel == "" {
+		// set_model needs a model, and the agent knows none yet. The launch states the effort.
+		return agent.RestartRequiredSettings(options)
+	}
+
 	result := agent.SettingsApplyResult{AppliedLive: true, Settlements: agent.OptionSettlements{}}
-	if value, ok := options[agent.OptionIDModel]; ok {
-		if err := a.applyModel(value); err != nil {
-			result.Settlements[agent.OptionIDModel] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
+	if sendModel {
+		if err := a.applyModel(model, effort); err != nil {
 			result.AppliedLive = false
+			if modelGiven {
+				result.Settlements[agent.OptionIDModel] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
+			}
+			if effortChanges {
+				result.Settlements[agent.OptionIDEffort] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
+			}
 		} else {
-			result.Settlements[agent.OptionIDModel] = agent.OptionSettlement{State: agent.OptionSettlementConfirmed, Value: &value}
+			if modelGiven {
+				result.Settlements[agent.OptionIDModel] = agent.OptionSettlement{State: agent.OptionSettlementConfirmed, Value: &model}
+			}
+			if effort == "" && model != currentModel {
+				a.adoptConfiguredEffort()
+			}
 		}
+	} else if effortChanges {
+		a.mu.Lock()
+		a.effort = effort
+		a.mu.Unlock()
 	}
 	if value, ok := options[agent.OptionIDPermissionMode]; ok {
 		if err := a.applyPermissionMode(value); err != nil {
@@ -163,39 +195,40 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		}
 	}
 	for id, value := range options {
+		if _, settled := result.Settlements[id]; settled {
+			continue
+		}
 		switch id {
 		case agent.OptionIDEffort, OptionThinking, OptionOutputStyle:
 			result.Settlements[id] = agent.OptionSettlement{State: agent.OptionSettlementConfirmed, Value: &value}
-		case agent.OptionIDModel, agent.OptionIDPermissionMode:
 		default:
 			result.Settlements[id] = agent.OptionSettlement{State: agent.OptionSettlementUnresolved}
 			result.AppliedLive = false
 		}
 	}
 	a.mu.Lock()
-	surfaced := optionmap.Map{
-		agent.OptionIDEffort:         a.runningEffortLocked(),
-		OptionThinking:               qoderThinkingValue(a.thinking),
-		OptionOutputStyle:            a.displayedOutputStyleLocked(),
-		agent.OptionIDPermissionMode: a.displayedModeLocked(),
-	}
-	if a.model != "" {
-		surfaced[agent.OptionIDModel] = a.model
-	}
+	result.SurfacedOptions = a.surfacedSettingsLocked()
 	a.mu.Unlock()
-	result.SurfacedOptions = surfaced
 	return result
 }
 
-// applyModel sends set_model and records the model that Qoder acknowledged.
-func (a *Agent) applyModel(model string) error {
+// applyModel sends set_model and records the model that Qoder acknowledged and the effort that the
+// request stated for it.
+func (a *Agent) applyModel(model, effort string) error {
 	if model == "" {
 		return errors.New("the qoder model id is empty")
 	}
-	body, err := json.Marshal(map[string]string{
+	request := map[string]any{
 		"subtype": contracts.QoderControlRequestSubtypeSetModel,
 		"model":   model,
-	})
+	}
+	a.mu.Lock()
+	thinking := a.thinking
+	a.mu.Unlock()
+	if level, stated := qoderNativeEffort(effort, thinking); stated {
+		request["reasoningEffort"] = level
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -204,8 +237,77 @@ func (a *Agent) applyModel(model string) error {
 	}
 	a.mu.Lock()
 	a.model = model
+	a.effort = effort
 	a.mu.Unlock()
 	return nil
+}
+
+// qoderNativeEffort returns the `reasoningEffort` of a set_model request for a value of the effort
+// axis, and whether the request states one. Qoder writes the value into the configuration of the
+// model that the request selects, for this session only.
+//   - Thinking Off states `none`, as its launch does, so the new model does not think either.
+//   - Auto states null. Qoder then drops the effort of the model, also the user's preference for
+//     it, and the model runs its own default. Qoder ignores its word `auto` here.
+//   - A level states that level.
+//   - An absent effort states nothing, so the model runs the effort of the Qoder configuration.
+func qoderNativeEffort(effort, thinking string) (level *string, stated bool) {
+	switch {
+	case qoderThinkingValue(thinking) == qoderThinkingOff:
+		none := contracts.QoderEffortLevelNone
+		return &none, true
+	case effort == "":
+		return nil, false
+	case effort == agent.EffortAuto:
+		return nil, true
+	default:
+		return &effort, true
+	}
+}
+
+// adoptConfiguredEffort reads the effort that the Qoder configuration gives the running model, for
+// an agent that holds no effort, and adopts a level that the effort menu offers. get_settings
+// reports the effort of the model's configuration (the user's preference for it), or null when the
+// model runs its own default. Thinking Off runs `none`, which the Extended Thinking setting owns, so
+// the agent then reads nothing. A read that fails keeps the effort absent.
+func (a *Agent) adoptConfiguredEffort() {
+	a.mu.Lock()
+	skip := a.effort != "" || qoderThinkingValue(a.thinking) == qoderThinkingOff
+	a.mu.Unlock()
+	if skip {
+		return
+	}
+	body, err := json.Marshal(map[string]string{"subtype": contracts.QoderControlRequestSubtypeGetSettings})
+	if err != nil {
+		return
+	}
+	result, err := a.sendControlAndWait(string(body), qoderSettingsTimeout)
+	if err != nil {
+		slog.Warn("qoder: read the configured effort", "agent_id", a.AgentID(), "error", err)
+		return
+	}
+	var settings struct {
+		Applied struct {
+			Effort *string `json:"effort"`
+		} `json:"applied"`
+	}
+	if json.Unmarshal(result.RawResponse, &settings) != nil || settings.Applied.Effort == nil || !qoderMenuLevel(*settings.Applied.Effort) {
+		return
+	}
+	a.mu.Lock()
+	adopted := a.effort == ""
+	if adopted {
+		a.effort = *settings.Applied.Effort
+	}
+	a.mu.Unlock()
+	if adopted {
+		a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
+	}
+}
+
+// qoderMenuLevel reports whether the effort menu offers level as a level. Auto is no level, and
+// `none` belongs to the Extended Thinking setting.
+func qoderMenuLevel(level string) bool {
+	return level != agent.EffortAuto && slices.ContainsFunc(qoderEffortLevels, func(def agent.OptionDef) bool { return def.Id == level })
 }
 
 // applyPermissionMode sends set_permission_mode and records the mode.

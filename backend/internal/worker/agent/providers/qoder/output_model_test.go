@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -151,11 +152,13 @@ func TestInitDisplayLabelDoesNotReplaceTheModelID(t *testing.T) {
 			a.HandleOutput([]byte(`{"type":"system","subtype":"init","model":"Model label","session_id":"session-1"}`))
 			options := a.SettingsSnapshot().ConfirmedOptions()
 			require.Equal(t, "mockprov/next", options[agent.OptionIDModel])
-			stdin := &modelControlStdin{agent: a}
+			stdin := &controlLogStdin{agent: a}
 			a.SetStdinForTest(stdin)
 			result := a.UpdateSettings(map[string]string{agent.OptionIDModel: options[agent.OptionIDModel]})
 			require.True(t, result.AppliedLive)
-			wire, err := json.Marshal(stdin.request())
+			setModel := stdin.logged(contracts.QoderControlRequestSubtypeSetModel)
+			require.Len(t, setModel, 1)
+			wire, err := json.Marshal(setModel[0])
 			require.NoError(t, err)
 			assert.JSONEq(t, `{"subtype":"set_model","model":"mockprov/next"}`, string(wire))
 		})

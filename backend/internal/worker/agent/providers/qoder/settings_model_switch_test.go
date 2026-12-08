@@ -14,12 +14,15 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
-// controlLogStdin records every control request in order and acknowledges each one on the same
-// fake process channel. The real Qoder process answers on stdout instead.
+// controlLogStdin records every control request in order and answers each one on the same fake
+// process channel. The real Qoder process answers on stdout instead. A subtype answers with its
+// entry in replies, or with an empty object, and a subtype in refusals answers with that error.
 type controlLogStdin struct {
 	agent    *Agent
 	mu       sync.Mutex
 	requests []map[string]any
+	replies  map[string]string
+	refusals map[string]string
 }
 
 func (s *controlLogStdin) Write(data []byte) (int, error) {
@@ -30,10 +33,20 @@ func (s *controlLogStdin) Write(data []byte) (int, error) {
 	if err := json.Unmarshal(data, &frame); err != nil {
 		return 0, err
 	}
+	subtype, _ := frame.Request["subtype"].(string)
 	s.mu.Lock()
 	s.requests = append(s.requests, frame.Request)
+	refusal, refused := s.refusals[subtype]
+	reply, ok := s.replies[subtype]
 	s.mu.Unlock()
-	s.agent.HandleOutput([]byte(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":{}}}`, frame.RequestID)))
+	if !ok {
+		reply = `{}`
+	}
+	if refused {
+		s.agent.HandleOutput([]byte(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"error","request_id":%q,"error":%q}}`, frame.RequestID, refusal)))
+	} else {
+		s.agent.HandleOutput([]byte(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":%q,"response":%s}}`, frame.RequestID, reply)))
+	}
 	return len(data), nil
 }
 
@@ -51,32 +64,97 @@ func (s *controlLogStdin) logged(subtype string) []map[string]any {
 	return matching
 }
 
-// Qoder reads the effort from the launch flag, and the effort does not depend on the model. The
-// Worker sends the merged options of a model-only edit: the new model, the stored effort, which
-// equals the running one, and the stored permission mode. The model switch must apply live over
-// the control channel, and it must send no `reasoningEffort` field, because Qoder then keeps the
-// effort that the process runs at.
-func TestQoderModelSwitchKeepsTheRunningEffortWithoutARestart(t *testing.T) {
-	t.Parallel()
-	a := newOfflineAgent(t, &agenttest.Sink{})
-	a.HandleOutput([]byte(`{"type":"system","subtype":"available_models_update","models":[{"value":"model-a","displayName":"Model A"},{"value":"model-b","displayName":"Model B"}],"currentModel":"model-a"}`))
-	a.effort = contracts.QoderEffortLevelLow
+// newModelSwitchAgent returns an agent that runs model-a, with both models in its catalog, and
+// the stdin that records its control requests.
+func newModelSwitchAgent(t *testing.T) (*Agent, *agenttest.Sink, *controlLogStdin) {
+	t.Helper()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	a.HandleOutput([]byte(`{"type":"system","subtype":"available_models_update","models":[{"value":"model-a","displayName":"Model A","isEnabled":true},{"value":"model-b","displayName":"Model B","isEnabled":true}],"currentModel":"model-a"}`))
 	stdin := &controlLogStdin{agent: a}
 	a.SetStdinForTest(stdin)
+	return a, sink, stdin
+}
 
-	result := a.UpdateSettings(map[string]string{
-		agent.OptionIDModel:          "model-b",
-		agent.OptionIDEffort:         contracts.QoderEffortLevelLow,
-		agent.OptionIDPermissionMode: contracts.QoderModeDefault,
-	})
+// Qoder keeps an effort for each model, and a set_model without an effort leaves the new model on
+// its own effort: the user's Qoder preference for it, or its default. The Worker sends the merged
+// options of a model-only edit, so the switch states the effort that the agent holds: a level as
+// it is, Auto as null, which runs the model's default, and `none` while thinking is Off. An agent
+// that holds no effort states none, so the Qoder configuration decides for the new model.
+func TestQoderModelSwitchStatesTheEffort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		effort   string
+		thinking string
+		stated   any // The reasoningEffort of the set_model request; absent when nil and !present.
+		present  bool
+	}{
+		{name: "a level", effort: contracts.QoderEffortLevelLow, stated: contracts.QoderEffortLevelLow, present: true},
+		{name: "Auto", effort: agent.EffortAuto, stated: nil, present: true},
+		{name: "a level while thinking is off", effort: contracts.QoderEffortLevelHigh, thinking: qoderThinkingOff, stated: contracts.QoderEffortLevelNone, present: true},
+		{name: "no effort", effort: "", present: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, _, stdin := newModelSwitchAgent(t)
+			a.effort, a.thinking = tc.effort, tc.thinking
+			options := map[string]string{
+				agent.OptionIDModel:          "model-b",
+				agent.OptionIDPermissionMode: contracts.QoderModeDefault,
+			}
+			if tc.effort != "" {
+				options[agent.OptionIDEffort] = tc.effort
+			}
+			if tc.thinking != "" {
+				options[OptionThinking] = tc.thinking
+			}
 
-	setModel := stdin.logged(contracts.QoderControlRequestSubtypeSetModel)
-	require.Len(t, setModel, 1, "the model choice reaches the control channel once")
-	assert.Equal(t, "model-b", setModel[0]["model"])
-	assert.NotContains(t, setModel[0], "reasoningEffort", "the request leaves the effort of the process alone")
-	assert.NotContains(t, setModel[0], "reasoning_effort")
-	require.True(t, result.AppliedLive, "an unchanged effort needs no restart")
-	assert.Equal(t, "model-b", result.SurfacedOptions[agent.OptionIDModel])
-	assert.Equal(t, contracts.QoderEffortLevelLow, result.SurfacedOptions[agent.OptionIDEffort])
-	assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)
+			result := a.UpdateSettings(options)
+
+			setModel := stdin.logged(contracts.QoderControlRequestSubtypeSetModel)
+			require.Len(t, setModel, 1, "the model choice reaches the control channel once")
+			assert.Equal(t, "model-b", setModel[0]["model"])
+			stated, present := setModel[0]["reasoningEffort"]
+			assert.Equal(t, tc.present, present)
+			assert.Equal(t, tc.stated, stated)
+			assert.NotContains(t, setModel[0], "reasoning_effort")
+			require.True(t, result.AppliedLive, "a model switch needs no restart")
+			assert.Equal(t, "model-b", result.SurfacedOptions[agent.OptionIDModel])
+			if tc.effort != "" {
+				assert.Equal(t, tc.effort, result.SurfacedOptions[agent.OptionIDEffort])
+				assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)
+			}
+		})
+	}
+}
+
+// An agent with no effort reads the effort that the Qoder configuration gives the new model after
+// the switch, and adopts it.
+func TestQoderModelSwitchWithoutAnEffortReadsTheConfiguredEffort(t *testing.T) {
+	t.Parallel()
+	a, sink, stdin := newModelSwitchAgent(t)
+	stdin.replies = map[string]string{contracts.QoderControlRequestSubtypeGetSettings: `{"applied":{"effort":"high","ultracode":false}}`}
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "model-b"})
+
+	require.Len(t, stdin.logged(contracts.QoderControlRequestSubtypeGetSettings), 1)
+	assert.True(t, result.AppliedLive)
+	assert.Equal(t, contracts.QoderEffortLevelHigh, result.SurfacedOptions[agent.OptionIDEffort])
+	assert.Equal(t, contracts.QoderEffortLevelHigh, sink.LastSettingsRefresh().Effort, "the adopted level is persisted")
+}
+
+// A level that the new model does not list fails set_model after Qoder switched the model. The
+// agent keeps the model that it knows, and the Worker restarts it, so the launch drops the level.
+func TestQoderRefusedModelSwitchRestarts(t *testing.T) {
+	t.Parallel()
+	a, _, stdin := newModelSwitchAgent(t)
+	a.effort = contracts.QoderEffortLevelMax
+	stdin.refusals = map[string]string{contracts.QoderControlRequestSubtypeSetModel: "Model 'model-b' does not support reasoning effort 'max'."}
+
+	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "model-b", agent.OptionIDEffort: contracts.QoderEffortLevelMax})
+
+	assert.False(t, result.AppliedLive)
+	assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDModel].State)
+	assert.Equal(t, "model-a", a.model)
 }

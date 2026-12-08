@@ -107,6 +107,8 @@ export const MOCK_MODELS = {
   codebuddy: 'codebuddy-e2e',
   /** Qoder CLI. */
   qoder: 'qoder-e2e',
+  /** Qoder CLI's second reasoning model, which a settings spec switches to. */
+  qoderReasoning: 'qoder-e2e-reasoning',
   /** Junie. */
   junie: 'junie-e2e',
   /** Dirac. */
@@ -248,6 +250,7 @@ export const CODEBUDDY_ALT_MODEL_WIRE_ID = 'leapmux-e2e-alt'
 export const CODEBUDDY_ALT_MODEL_ID = `custom-local:${CODEBUDDY_ALT_MODEL_WIRE_ID}`
 export const QODER_MODEL_ID = `mockprov/${MOCK_MODELS.deepseek}`
 export const QODER_ALTERNATE_MODEL_ID = `mockprov/${MOCK_MODELS.qoder}`
+export const QODER_REASONING_MODEL_ID = `mockprov/${MOCK_MODELS.qoderReasoning}`
 export const LETTA_MODEL_ID = `openai-compatible/${MOCK_MODELS.letta}`
 export const LETTA_VISION_MODEL_ID = 'openai/gpt-4o'
 export const LETTA_REASONING_MODEL_ID = 'openai/gpt-5.4'
@@ -540,6 +543,7 @@ export async function createMockAgentEnvironment(
         modelKey: MODEL_KEY,
         modelID: MOCK_MODELS.deepseek,
         alternateModelID: MOCK_MODELS.qoder,
+        reasoningModelID: MOCK_MODELS.qoderReasoning,
       }),
       ...createJunieEnvironment({
         runDirectory: runDir,

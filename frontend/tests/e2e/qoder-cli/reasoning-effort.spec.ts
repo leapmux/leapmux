@@ -1,8 +1,28 @@
+import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
-import { MOCK_MODELS, QODER_ALTERNATE_MODEL_ID } from '../helpers/mockAgentEnvironment'
+import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
+import { MOCK_MODELS, QODER_ALTERNATE_MODEL_ID, QODER_MODEL_ID, QODER_REASONING_MODEL_ID } from '../helpers/mockAgentEnvironment'
+import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { QODER_CONFIGURED_EFFORT, QODER_MODEL_DEFAULT_EFFORT } from '../helpers/qoderEnvironment'
+import { uniqueMarker } from '../helpers/shellArguments'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
+
+/** Require a native request of `model` at `effort`. */
+function expectModelAtEffort(request: MockModelRequestRecord, model: string, effort: string): void {
+  expect(request.body).toMatchObject({ model, reasoning_effort: effort })
+}
+
+/** Choose an effort in the settings menu and wait until the Worker applies it. */
+async function chooseEffort(native: ManagedNativeScenarioContext, effort: string): Promise<void> {
+  await chooseSettingsOption(native.page, `effort-${effort}`)
+  await waitForSettingsIdle(native.page)
+  await waitForNativeOptionApplied(native, 'effort', effort)
+  await expectSettingsOptionChosen(native.page, `effort-${effort}`)
+}
 
 qoderTest.describe('Qoder CLI effort and session goal', () => {
   qoderTest('uses the selected reasoning effort in the next native model request', async ({ native }) => {
@@ -11,7 +31,7 @@ qoderTest.describe('Qoder CLI effort and session goal', () => {
     await exerciseNativeOption(native, {
       groupId: 'effort',
       value: 'low',
-      // The native session takes the effort flag after its first turn.
+      // A first turn opens the native session, and the proof finds its context after the change.
       prepare: async () => {
         await sendNativeAnswer(native, 'Remember the effort context marker.', prior)
       },
@@ -23,8 +43,8 @@ qoderTest.describe('Qoder CLI effort and session goal', () => {
     await expect(effortChip).toContainText('Low')
   })
 
-  // Each change restarts Qoder with --resume, and Qoder then restores the stored reasoning settings of the session
-  // unless the launch states an effort. Auto must therefore reach the next request as Qoder's own default.
+  // Each change applies live through `set_model` on the running model. Auto sends a null effort, which drops the level
+  // of the model, so the next request runs the model's own default.
   qoderTest('returns to the automatic effort after a concrete level', async ({ native }) => {
     await sendNativeAnswer(native, 'Reply once before the effort changes.', 'The first turn answered.')
     await exerciseNativeOptionSequence(native, {
@@ -38,17 +58,16 @@ qoderTest.describe('Qoder CLI effort and session goal', () => {
         if (step.value === 'low')
           expect(request.body).toMatchObject({ reasoning_effort: 'low' })
         else
-          expect(request.body).toMatchObject({ reasoning_effort: 'medium' })
+          expect(request.body).toMatchObject({ reasoning_effort: QODER_MODEL_DEFAULT_EFFORT })
       },
     })
   })
 })
 
 qoderTest.describe('Qoder CLI model switch', () => {
-  // The effort is a launch flag that does not depend on the model, so a model switch must keep it on screen
-  // and in the Worker row, and it must restart nothing. The alternate mock model declares no reasoning, so
-  // Qoder sends no effort for it. The native proof is the model, and the kept setting comes from the helper.
-  // The native session takes the flag after its first turn, as the effort test above does.
+  // A model switch carries the chosen effort, because Qoder keeps an effort for each model. The alternate mock model
+  // declares no reasoning, so Qoder sends no effort for it. The native proof is the model, and the kept setting comes
+  // from the helper. A first turn opens the native session, as the effort test above does.
   qoderTest('keeps the chosen effort after a model switch and a reload', async ({ native }) => {
     await exerciseModelSwitchKeepsOption(native, {
       prepare: async () => {
@@ -60,5 +79,62 @@ qoderTest.describe('Qoder CLI model switch', () => {
         expect(request.body).toMatchObject({ model: MOCK_MODELS.qoder })
       },
     })
+  })
+
+  // The second reasoning model prefers High in the Qoder settings, and Qoder keeps an effort for each model. A switch
+  // that stated no effort would run that preference, or the level that the session gave the model before. Each switch
+  // therefore states the chosen level, or Auto as a null effort, which runs the model's own default.
+  qoderTest('keeps a level and Auto across switches between two reasoning models and a reload', async ({ native }) => {
+    await waitForNativeSettingsHydrated(native.page)
+    await sendNativeAnswer(native, 'Reply once before the effort changes.', 'The first turn answered.')
+    await chooseEffort(native, 'low')
+    const low = await sendNativeAnswer(native, 'Reply once at Low.', `Low reached this turn: ${uniqueMarker('LOW')}.`)
+    expectModelAtEffort(low, MOCK_MODELS.deepseek, 'low')
+
+    await chooseNativeModel(native, QODER_REASONING_MODEL_ID)
+    await waitForNativeOptionApplied(native, 'effort', 'low')
+    await expectSettingsOptionChosen(native.page, 'effort-low')
+    const kept = await sendNativeAnswer(native, 'Reply once at Low after the switch.', `Low reached the second model: ${uniqueMarker('LOWSWITCH')}.`)
+    expectModelAtEffort(kept, MOCK_MODELS.qoderReasoning, 'low')
+
+    await chooseNativeModel(native, QODER_MODEL_ID)
+    await chooseEffort(native, 'auto')
+    const auto = await sendNativeAnswer(native, 'Reply once at Auto.', `Auto reached this turn: ${uniqueMarker('AUTO')}.`)
+    expectModelAtEffort(auto, MOCK_MODELS.deepseek, QODER_MODEL_DEFAULT_EFFORT)
+
+    // The second model still holds Low from the first switch, and prefers High.
+    await chooseNativeModel(native, QODER_REASONING_MODEL_ID)
+    await waitForNativeOptionApplied(native, 'effort', 'auto')
+    await expectSettingsOptionChosen(native.page, 'effort-auto')
+    const switched = await sendNativeAnswer(native, 'Reply once at Auto after the switch.', `Auto reached the second model: ${uniqueMarker('AUTOSWITCH')}.`)
+    expectModelAtEffort(switched, MOCK_MODELS.qoderReasoning, QODER_MODEL_DEFAULT_EFFORT)
+
+    await exerciseRestoredNativeOption(native, {
+      groupId: 'effort',
+      value: 'auto',
+      nativeProof: request => expectModelAtEffort(request, MOCK_MODELS.qoderReasoning, QODER_MODEL_DEFAULT_EFFORT),
+    })
+  })
+})
+
+qoderTest.describe('Qoder CLI new agent effort', () => {
+  // A new agent states no effort, so Qoder runs the preference of the model in its settings, and `get_settings`
+  // reports that level. The first model has no preference: Qoder reports no level, and the chip states that the
+  // configuration decides.
+  qoderTest('runs the configured level, or the model default when none is configured', async ({ native }) => {
+    await waitForNativeSettingsHydrated(native.page)
+    await waitForNativeOptionApplied(native, 'effort', '')
+    await expectSettingsChip(native.page, UNSET_EFFORT_LABEL)
+    const unset = await sendNativeAnswer(native, 'Reply once with no effort.', `The unset effort reached this turn: ${uniqueMarker('UNSET')}.`)
+    expectModelAtEffort(unset, MOCK_MODELS.deepseek, QODER_MODEL_DEFAULT_EFFORT)
+
+    await openNativeAgent(native, {
+      overrides: { model: QODER_REASONING_MODEL_ID },
+    })
+    await waitForNativeSettingsHydrated(native.page)
+    await waitForNativeOptionApplied(native, 'effort', QODER_CONFIGURED_EFFORT)
+    await expectSettingsOptionChosen(native.page, `effort-${QODER_CONFIGURED_EFFORT}`)
+    const configured = await sendNativeAnswer(native, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
+    expectModelAtEffort(configured, MOCK_MODELS.qoderReasoning, QODER_CONFIGURED_EFFORT)
   })
 })

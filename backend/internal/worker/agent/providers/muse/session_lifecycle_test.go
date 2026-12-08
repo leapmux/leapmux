@@ -537,3 +537,54 @@ func TestHardChildOpeningPromptFailureBlocksViewUntilOneExplicitRetry(t *testing
 	require.Len(t, rows, 1)
 	assert.JSONEq(t, `{"content":"Original assignment"}`, string(rows[0].Content))
 }
+
+// A context clear opens a session without a standing effort default, which would run the configured
+// level. The agent states the effort that it held, so a held Auto or level stays.
+func TestMuseClearContextStatesTheHeldEffortAgain(t *testing.T) {
+	for _, held := range []string{agent.EffortAuto, "low", ""} {
+		t.Run("held "+held, func(t *testing.T) {
+			a, _ := testAgent(t)
+			useMuseCatalog(t, a, museNativeRow)
+			a.stateMu.Lock()
+			if held == agent.EffortAuto {
+				a.autoEffort = true
+				a.settings[agent.OptionIDEffort] = "high"
+			} else if held != "" {
+				a.settings[agent.OptionIDEffort] = held
+			}
+			a.stateMu.Unlock()
+			var levels []string
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+				var params map[string]any
+				require.NoError(t, json.Unmarshal(raw, &params))
+				switch method {
+				case methodSessionStart:
+					return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"replacement","modelId":"native","activeTurnId":null},"viewCursor":"replacement-cursor"}`)}
+				case methodSetEffort:
+					assert.Equal(t, "replacement", params["sessionId"])
+					level, _ := params["reasoningEffort"].(string)
+					levels = append(levels, level)
+					feed(t, a, methodSessionEffortChanged, map[string]any{"sessionId": "replacement", "reasoningEffort": level, "source": "user"})
+					return agenttest.RPCReply{Result: museJSON(t, map[string]any{"commandId": params["commandId"], "status": "accepted"})}
+				case methodSessionRead:
+					return agenttest.RPCReply{Result: json.RawMessage(`{"session":{"sessionId":"replacement","modelId":"native"},"history":{"mode":"inline","items":[]}}`)}
+				}
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			}})
+
+			id, err := a.ClearContext()
+
+			require.NoError(t, err)
+			assert.Equal(t, "replacement", id)
+			switch held {
+			case agent.EffortAuto:
+				assert.Equal(t, []string{"high"}, levels, "Auto states the catalog default again")
+			case "":
+				assert.Empty(t, levels, "an absent effort states nothing")
+			default:
+				assert.Equal(t, []string{held}, levels)
+			}
+			assert.Equal(t, held, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+		})
+	}
+}

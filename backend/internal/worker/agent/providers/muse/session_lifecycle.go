@@ -70,7 +70,10 @@ func (a *Agent) openSession(resume string, timeout time.Duration) error {
 			a.retireSessionTreeLocked(a.sessionID)
 		}
 		a.sessionID = response.Session.ID
+		// The session holds no standing effort default until a request sets one
+		// (applyEffortToNewSession).
 		a.settings = make(optionmap.Map)
+		a.autoEffort = false
 		if response.Session.ModelID != nil && *response.Session.ModelID != "" {
 			a.settings[agent.OptionIDModel] = *response.Session.ModelID
 		}
@@ -146,12 +149,19 @@ func (a *Agent) ClearContext() (string, error) {
 	old := a.sessionID
 	state := a.sessions[old]
 	busy := state != nil && state.turnID != ""
+	effort := a.effortAxisLocked()
 	a.stateMu.Unlock()
 	if busy {
 		return "", agent.ErrAgentBusy
 	}
 	if err := a.openSession("", a.APITimeout()); err != nil {
 		return "", err
+	}
+	// The replacement holds no standing effort default, so it would run the configured level. State
+	// the effort that the agent held, so a held Auto or level stays. A refusal cannot undo the
+	// replacement, so the agent keeps it and reports the level that runs.
+	if err := a.applyEffortToNewSession(effort, a.APITimeout()); err != nil {
+		slog.Warn("state the Muse effort after a context clear", "error", err)
 	}
 	a.dispatcher.mu.Lock()
 	a.stateMu.Lock()

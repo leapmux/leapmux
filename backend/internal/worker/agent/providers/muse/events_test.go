@@ -192,3 +192,20 @@ func TestMuseMalformedSettingEventKeepsTheCurrentSetting(t *testing.T) {
 		}
 	}
 }
+
+// Muse reports the level that a held Auto runs as a concrete level. The event keeps that level as the
+// one that runs, and the refresh that it persists keeps Auto.
+func TestMuseEffortEventKeepsAHeldAuto(t *testing.T) {
+	a, sink := testAgent(t)
+	a.stateMu.Lock()
+	a.autoEffort = true
+	a.stateMu.Unlock()
+
+	feed(t, a, methodSessionEffortChanged, map[string]any{"sessionId": "session", "reasoningEffort": "high", "source": "user"})
+
+	require.Equal(t, 1, sink.SettingsRefreshCount())
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	assert.Equal(t, "high", a.settings[agent.OptionIDEffort], "the level that runs stays known")
+}

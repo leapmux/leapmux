@@ -29,7 +29,7 @@ function expectNativeOutputStyle(request: MockModelRequestRecord, style: string)
 }
 
 qoderTest('selects each native output style for the next request, before and after reload', async ({ native }) => {
-  // The native session takes a launch flag after its first turn, as the effort spec states.
+  // The native session takes a launch flag after its first turn.
   await sendNativeAnswer(native, 'Reply once before the output style changes.', 'The first turn answered.')
   await waitForNativeSettingsHydrated(native.page)
   // Qoder's initialize reply lists its built-in styles and the user style of the fixture.

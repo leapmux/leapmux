@@ -33,6 +33,7 @@ type Agent struct {
 	subscriptionWork       providerkit.CoalescingWork
 	sessionID              string
 	settings               optionmap.Map
+	autoEffort             bool // Set while the agent holds the user's Auto (settingsViewLocked). stateMu guards it.
 	models                 []*agent.ModelInfo
 	sessions               map[string]*sessionState
 	steerLedger            providerkit.IdentifiedSteerLedger
