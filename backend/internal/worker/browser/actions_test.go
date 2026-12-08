@@ -1145,7 +1145,7 @@ func TestActEvalTrimsTheExpressionAndBindsTheElement(t *testing.T) {
 	require.NoError(t, json.Unmarshal(evaluated[len(evaluated)-1].params, &p))
 	assert.Equal(t, "6*7", p.Expression)
 	assert.True(t, p.ReturnByValue && p.AwaitPromise && p.UserGesture)
-	assert.Equal(t, evalTimeout.Milliseconds(), p.Timeout, "the page stops the script after 10 s")
+	assert.Equal(t, evalTimeout.Milliseconds(), p.Timeout, "the page stops the script after evalTimeout")
 
 	got, err = eval("el.id;", selectorLocator("#save"))
 	require.NoError(t, err)
@@ -1162,7 +1162,7 @@ func TestEvalCallErrorReportsTheTimeout(t *testing.T) {
 	t.Parallel()
 	expired, cancel := context.WithCancelCause(t.Context())
 	cancel(errEvalTimeout)
-	requireActionErrorMessage(t, evalCallError(context.Canceled, expired), "the expression did not finish within 10s")
+	requireActionErrorMessage(t, evalCallError(context.Canceled, expired), "the expression did not finish within 30s")
 
 	live := t.Context()
 	cause := errors.New("Target closed")

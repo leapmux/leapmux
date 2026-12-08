@@ -33,8 +33,10 @@ const (
 	// navigationTimeout limits the wait for DOMContentLoaded after a
 	// navigation.
 	navigationTimeout = 30 * time.Second
-	// evalTimeout limits an eval's script.
-	evalTimeout = 10 * time.Second
+	// evalTimeout limits an eval's script. It stops a runaway script; it is
+	// not a tight CI bound, so it takes the same 30 s as navigationTimeout.
+	// A loaded runner can need longer than 10 s for a simple getBoundingClientRect.
+	evalTimeout = 30 * time.Second
 	// maxEvalJSON caps the JSON of an eval's result.
 	maxEvalJSON = 64 << 10
 	// maxTypeDelay is the longest pause between two typed keys.
