@@ -33,6 +33,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/verifieddownload"
 )
 
@@ -750,7 +751,9 @@ func TestBinaryProviderCrossProcessLockPreventsDuplicateDownload(t *testing.T) {
 	cacheDir := t.TempDir()
 	targetDir := filepath.Join(cacheDir, "cli-linux-amd64-tar-"+goodSum)
 	targetPath := filepath.Join(targetDir, "leapmux")
-	require.NoError(t, os.MkdirAll(targetDir, 0o700))
+	// The product refuses a cache directory that is not private to this
+	// account, so the test creates it the same way it does.
+	require.NoError(t, atomicfile.MkdirAllPrivate(targetDir))
 
 	// Hold the cross-process install lock as another process would.
 	lockFile, err := filelock.Open(filepath.Join(targetDir, ".install.lock"), false)

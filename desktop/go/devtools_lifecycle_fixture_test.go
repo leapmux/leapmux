@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/devtools"
 	desktop "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
@@ -102,8 +103,15 @@ func TestLiveDesktopSetupSurvivesWorkerLifecycle(t *testing.T) {
 			assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, applied.GetStatus().GetTerminal().GetState())
 			assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, applied.GetStatus().GetAgents().GetState())
 			assert.FileExists(t, filepath.Join(home, ".agents", "skills", "leapmux", "SKILL.md"))
-			stateFiles, err := filepath.Glob(filepath.Join(nativeDevtoolsState(t, home), "*", "state.json"))
-			require.NoError(t, err)
+			var stateFiles []string
+			require.Eventually(t, func() bool {
+				found, err := filepath.Glob(filepath.Join(nativeDevtoolsState(t, home), "*", "state.json"))
+				if err != nil {
+					return false
+				}
+				stateFiles = found
+				return len(found) == 1
+			}, 30*time.Second, 20*time.Millisecond, "the desktop setup writes one devtools state.json")
 			assert.Len(t, stateFiles, 1)
 
 			if stopWorker != nil {
