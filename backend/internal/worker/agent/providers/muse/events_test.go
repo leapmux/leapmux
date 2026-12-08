@@ -193,12 +193,12 @@ func TestMuseMalformedSettingEventKeepsTheCurrentSetting(t *testing.T) {
 	}
 }
 
-// Muse reports the level that a held Auto runs as a concrete level. The event keeps that level as the
-// one that runs, and the refresh that it persists keeps Auto.
-func TestMuseEffortEventKeepsAHeldAuto(t *testing.T) {
+// Muse reports the level that a chosen Auto runs as a concrete level. The event keeps that level as
+// the one that runs, and the refresh that it persists keeps Auto.
+func TestMuseEffortEventKeepsAChosenAuto(t *testing.T) {
 	a, sink := testAgent(t)
 	a.stateMu.Lock()
-	a.autoEffort = true
+	a.effortChoice = agent.EffortAuto
 	a.stateMu.Unlock()
 
 	feed(t, a, methodSessionEffortChanged, map[string]any{"sessionId": "session", "reasoningEffort": "high", "source": "user"})

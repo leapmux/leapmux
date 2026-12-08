@@ -26,6 +26,8 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	defer a.stateMu.Unlock()
 	view := a.settingsViewLocked()
 	groups := providerkit.ModelAndEffortGroups(a.models, view[agent.OptionIDModel], view[agent.OptionIDEffort], "Effort", nil)
+	// An effort that nobody chose shows the standing level that Muse reports, when it reports one.
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, a.settings[agent.OptionIDEffort])
 	groups = append(groups, providerkit.LiveGroup(permissionGroup(), view[agent.OptionIDPermissionMode]))
 	return append(groups, startupGroups(view)...)
 }
@@ -35,28 +37,20 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	return agent.ConfirmedSettings(a.settingsViewLocked())
 }
 
-// settingsViewLocked returns the settings that the agent reports: the native settings, with Auto in
-// place of the level that Muse reports while the agent holds the user's Auto request. autoEffort
-// records that request, because Muse reports the level that Auto runs as a concrete level, and
-// settings keeps that level. A concrete level clears the record (applyEffort), and a new session
-// starts without it (openSession). The caller holds stateMu and must not change the result.
+// settingsViewLocked returns the settings that the agent reports. Their effort is the choice,
+// effortChoice: the level or the Auto that someone chose, or none when nobody chose one. settings
+// keeps the standing level that Muse reports, which is the level that runs. A snapshot never
+// reports that level, because nobody chose it (D7): OptionGroups shows it as the observed value of
+// an unset effort. Muse reports the level that Auto runs as a concrete level, so the choice is also
+// the record of an Auto request. The caller holds stateMu.
 func (a *Agent) settingsViewLocked() optionmap.Map {
-	if !a.autoEffort {
-		return a.settings
-	}
 	view := a.settings.Clone()
-	view[agent.OptionIDEffort] = agent.EffortAuto
-	return view
-}
-
-// effortAxisLocked returns the value of the effort axis: Auto while the agent holds the user's Auto
-// request, else the standing level that Muse reports, or "" when no request set one. The caller
-// holds stateMu.
-func (a *Agent) effortAxisLocked() string {
-	if a.autoEffort {
-		return agent.EffortAuto
+	if a.effortChoice == "" {
+		delete(view, agent.OptionIDEffort)
+	} else {
+		view[agent.OptionIDEffort] = a.effortChoice
 	}
-	return a.settings[agent.OptionIDEffort]
+	return view
 }
 
 // modelLocked returns the catalog row of the session's model, or nil when the catalog lists none.
@@ -140,48 +134,62 @@ func (a *Agent) applyOption(id, value string, timeout time.Duration) error {
 	return a.refreshNativeSettings(session, timeout)
 }
 
-// applyEffort sets the standing reasoning-effort default of the session to a value of the effort
-// axis. Auto sends the catalog default of the session's model and records the Auto request, and a
-// level clears that record. The record changes before the command, because Muse reports the change
-// in session/reasoningEffortChanged before its reply, and the refresh that the event persists must
-// state the axis that this request sets. A refused command restores the prior record.
+// applyEffort makes value the chosen effort: a level, or Auto, which sends the catalog default of
+// the session's model. The choice changes before the command, because Muse reports the change in
+// session/reasoningEffortChanged before its reply, and the refresh that the event persists must
+// state this choice. A refused command restores the prior choice.
 func (a *Agent) applyEffort(value string, timeout time.Duration) error {
-	auto := value == agent.EffortAuto
 	a.stateMu.Lock()
-	session := a.sessionID
 	level := value
-	if auto {
+	if value == agent.EffortAuto {
 		level = ""
 		if model := a.modelLocked(); model != nil {
 			level = model.DefaultEffort
 		}
+		if level == "" {
+			a.stateMu.Unlock()
+			return errAutoWithoutDefault
+		}
 	}
-	switch {
-	case auto && level == "":
-		a.stateMu.Unlock()
-		return errAutoWithoutDefault
-	case !validEffort(level):
+	if !validEffort(level) {
 		a.stateMu.Unlock()
 		return fmt.Errorf("the Muse effort is invalid")
 	}
-	prior := a.autoEffort
-	a.autoEffort = auto
+	session, prior := a.sessionID, a.effortChoice
+	a.effortChoice = value
 	a.stateMu.Unlock()
-	if _, err := a.command(methodSetEffort, map[string]any{"sessionId": session, "reasoningEffort": level}, timeout, nil); err != nil {
+	if err := a.setStandingEffort(session, level, timeout); err != nil {
 		a.stateMu.Lock()
 		if a.sessionID == session {
-			a.autoEffort = prior
+			a.effortChoice = prior
 		}
 		a.stateMu.Unlock()
 		return err
 	}
-	return a.refreshNativeSettings(session, timeout)
+	return nil
 }
 
-// applyEffortToNewSession states a stored value of the effort axis to a session that has no standing
-// default yet: a launched or resumed one, or the replacement of a context clear. An absent effort
-// states nothing, so the Muse configuration decides. A model without a catalog default has no level
-// that Auto could send, so the session keeps the configured level, and the agent reports no Auto.
+// setStandingEffort sets the standing reasoning-effort default of session to level. Muse applies it
+// to the turns that start after it accepts the command, so the agent records it as the level that
+// runs. The change event that Muse sends records it too.
+func (a *Agent) setStandingEffort(session, level string, timeout time.Duration) error {
+	if _, err := a.command(methodSetEffort, map[string]any{"sessionId": session, "reasoningEffort": level}, timeout, nil); err != nil {
+		return err
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if a.sessionID != session {
+		return agent.ErrInputSessionChanged
+	}
+	a.settings[agent.OptionIDEffort] = level
+	return nil
+}
+
+// applyEffortToNewSession states the stored choice to a session that the agent knows no standing
+// level of: a launched or resumed one, or the replacement of a context clear. An effort that nobody
+// chose states nothing, so the Muse configuration decides on a new session. A model without a
+// catalog default has no level that Auto could send, so the session keeps the configured level,
+// and the agent holds no choice.
 func (a *Agent) applyEffortToNewSession(value string, timeout time.Duration) error {
 	if value == "" {
 		return nil
@@ -194,39 +202,46 @@ func (a *Agent) applyEffortToNewSession(value string, timeout time.Duration) err
 	return err
 }
 
-// settleEffortAfterModelSwitch states the effort that the new model needs after a model switch whose
-// request changes no effort. Muse keeps the standing default of the session across a model switch,
-// and sends that tier to the new model whether the model offers it or not.
-//   - A held Auto states the catalog default of the new model. A model without a default has no
-//     level that Auto could send, so the record drops, and the agent reports the level that stands.
-//   - A standing level that the new model does not offer (the Worker cleared it from the request)
-//     is replaced by the catalog default of the new model. No request removes a standing default,
-//     so the Muse configuration cannot decide again, and the model's own default is the closest.
+// settleEffortAfterModelSwitch settles the effort after a model switch whose request changes no
+// effort. Muse keeps the standing default of the session across a model switch, and sends that tier
+// to the new model whether the model offers it or not.
+//   - A chosen Auto states the catalog default of the new model. A model without a default offers
+//     no Auto: the Worker clears Auto from the request, and nobody's choice remains.
+//   - D1: a chosen level that the new model does not offer is no choice any more either.
+//   - With no choice, a standing level that the new model does not offer is replaced by the catalog
+//     default of the new model. No request removes a standing default, so the Muse configuration
+//     cannot decide again for this session, and the model's own default is the closest level. Nobody
+//     chose that level, so the agent reports it as observed and stores nothing (D7).
 func (a *Agent) settleEffortAfterModelSwitch(timeout time.Duration) error {
 	a.stateMu.Lock()
-	auto, standing := a.autoEffort, a.settings[agent.OptionIDEffort]
 	model := a.modelLocked()
-	a.stateMu.Unlock()
 	if model == nil {
-		return nil
-	}
-	switch {
-	case auto && model.DefaultEffort == "":
-		a.stateMu.Lock()
-		a.autoEffort = false
 		a.stateMu.Unlock()
 		return nil
-	case auto:
-		return a.applyEffort(agent.EffortAuto, timeout)
-	case standing != "" && model.DefaultEffort != "" && !modelOffersEffort(model, standing):
-		return a.applyEffort(model.DefaultEffort, timeout)
 	}
-	return nil
+	choice := a.effortChoice
+	switch {
+	case choice == agent.EffortAuto && model.DefaultEffort != "":
+		a.stateMu.Unlock()
+		return a.applyEffort(agent.EffortAuto, timeout)
+	case choice == agent.EffortAuto, choice != "" && !modelOffersEffort(model, choice):
+		a.effortChoice = ""
+	}
+	session, standing := a.sessionID, a.settings[agent.OptionIDEffort]
+	replace := a.effortChoice == "" && standing != "" && model.DefaultEffort != "" && !modelOffersEffort(model, standing)
+	a.stateMu.Unlock()
+	if !replace {
+		return nil
+	}
+	return a.setStandingEffort(session, model.DefaultEffort, timeout)
 }
 
-// refreshNativeSettings reads applied state. Command admission supplies no model confirmation.
+// refreshNativeSettings reads the model and the approval mode that the session runs, because command
+// admission supplies no model confirmation. It asks for the session metadata only. The item history
+// grows with the session, and Muse serves it inline, with no effort in it: the effort comes from
+// session/reasoningEffortChanged and from the accepted setReasoningEffort (setStandingEffort).
 func (a *Agent) refreshNativeSettings(session string, timeout time.Duration) error {
-	raw, err := a.request(methodSessionRead, map[string]any{"sessionId": session, "excludeItems": false}, timeout, nil)
+	raw, err := a.request(methodSessionRead, map[string]any{"sessionId": session, "excludeItems": true}, timeout, nil)
 	if err != nil {
 		return err
 	}
@@ -234,23 +249,8 @@ func (a *Agent) refreshNativeSettings(session string, timeout time.Duration) err
 	if json.Unmarshal(raw, &result) != nil || result.Session.ID != session {
 		return fmt.Errorf("the Muse settings read returned another or invalid session")
 	}
-	var history struct {
-		Snapshot *struct {
-			State struct {
-				ReasoningEffort *struct {
-					Value string `json:"reasoningEffort"`
-				} `json:"reasoningEffort"`
-			} `json:"state"`
-		} `json:"snapshot"`
-	}
-	if len(result.History) > 0 && json.Unmarshal(result.History, &history) != nil {
-		return fmt.Errorf("the Muse settings read returned invalid history")
-	}
 	if result.Session.ApprovalMode != nil && !validApprovalMode(result.Session.ApprovalMode.Mode) {
 		return fmt.Errorf("the Muse settings read returned an invalid approval mode")
-	}
-	if history.Snapshot != nil && history.Snapshot.State.ReasoningEffort != nil && !validEffort(history.Snapshot.State.ReasoningEffort.Value) {
-		return fmt.Errorf("the Muse settings read returned an invalid effort")
 	}
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
@@ -264,9 +264,6 @@ func (a *Agent) refreshNativeSettings(session string, timeout time.Duration) err
 	}
 	if result.Session.ApprovalMode != nil {
 		a.settings[agent.OptionIDPermissionMode] = result.Session.ApprovalMode.Mode
-	}
-	if history.Snapshot != nil && history.Snapshot.State.ReasoningEffort != nil {
-		a.settings[agent.OptionIDEffort] = history.Snapshot.State.ReasoningEffort.Value
 	}
 	return nil
 }

@@ -149,8 +149,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		_ = a.Wait()
 		return nil, a.FinalizeStartupCause(err)
 	}
-	// A launch that states no effort runs the effort of the Qoder configuration. Report it.
-	a.adoptConfiguredEffort()
+	// A launch that states no effort runs the effort of the Qoder configuration. Show it, unstored.
+	a.readConfiguredEffort()
 	// The account quota arrives in the background, so it delays no startup.
 	go a.refreshUsageLoop()
 	a.requestUsageRefresh()
@@ -210,13 +210,17 @@ func qoderConfigRoot(opts agent.Options) string {
 // the model runs its own default. A level sends that level.
 //
 // An agent that holds no effort sends none on a new session, so the Qoder
-// configuration decides. On `--resume`, Qoder CLI 1.1.101 restores the reasoning
-// settings that the session stored unless the launch states an effort: the new
-// process keeps the effort and the thinking state of the previous process, and
-// Qoder ignores `--thinking` alone. A resumed agent that holds no effort
-// therefore sends `auto`. Such an agent found no configured level at its last
-// readback (adoptConfiguredEffort adopts one), so the model's default is the
-// level that the configuration gives.
+// configuration decides. A resumed session is different. On `--resume`, Qoder
+// CLI 1.1.101 restores the reasoning settings that the session stored unless the
+// launch states an effort: the new process keeps the effort and the thinking
+// state of the previous process, and Qoder ignores `--thinking`. No control
+// request sets adaptive thinking on a running session (`set_max_thinking_tokens`
+// sets only a token budget or disabled thinking), so only a stated effort makes a
+// thinking change apply after a resume. A resumed agent that holds no effort
+// therefore sends `auto`: Qoder drops the effort of the launch model, also the
+// user's preference for it, and runs the model's own default with the chosen
+// thinking. Nobody chose that level, and LeapMux stores nothing for it (D7), but
+// after a resume it is the model's default, not the configured preference.
 //
 // Qoder turns thinking back on for any explicit effort other than `none`, so
 // thinking Off sends `--thinking disabled` with the effort `none`. The selected

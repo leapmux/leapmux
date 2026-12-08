@@ -33,7 +33,8 @@ type Agent struct {
 	permissionMode           string
 	disabledPermissionModes  []string
 	planMode                 bool
-	effort                   string
+	effort                   string   // The effort that someone chose, or "" when nobody chose one.
+	observedEffort           string   // The level that the Qoder configuration gives the model while nobody chose one (readConfiguredEffort).
 	thinking                 string   // The Extended Thinking value at launch; Qoder reads it only then.
 	outputStyle              string   // The Output Style value at launch; empty or auto sends no flag.
 	outputStyles             []string // The styles that the initialize reply lists, under mu.

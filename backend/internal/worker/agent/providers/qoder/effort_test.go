@@ -103,9 +103,14 @@ func TestQoderSettingsSnapshotCarriesTheEffort(t *testing.T) {
 	a, _, _ := newGoalAgent(t)
 
 	a.effort = contracts.QoderEffortLevelXhigh
+	a.observedEffort = contracts.QoderEffortLevelHigh
 	snapshot := a.SettingsSnapshot()
 
 	assert.Equal(t, contracts.QoderEffortLevelXhigh, snapshot.SurfacedOptions[agent.OptionIDEffort])
+	group := qoderOptionGroup(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group)
+	assert.Equal(t, contracts.QoderEffortLevelXhigh, group.CurrentValue)
+	assert.Empty(t, group.ObservedValue, "a choice has no observed value")
 	assert.Len(t, a.OptionGroups(), 4, "effort, Extended Thinking, Output Style and permissions")
 }
 
@@ -200,22 +205,24 @@ func TestQoderThinkingAndOutputStyleChangesRestart(t *testing.T) {
 	}
 }
 
-// An agent with no effort adopts the level that the Qoder configuration gives
-// the running model, as get_settings reports it, and persists it. A null
-// effort is the model's own default, which the configuration does not state.
-func TestQoderAdoptsTheConfiguredEffort(t *testing.T) {
+// An agent with no effort reads the level that the Qoder configuration gives
+// the running model, as get_settings reports it, and reports it as the
+// observed value. Nobody chose it, so it never becomes the effort and no
+// refresh persists it (D7). A null effort is the model's own default, which
+// the configuration does not state.
+func TestQoderObservesTheConfiguredEffort(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		reply   string
-		refused bool
-		want    string
+		name     string
+		reply    string
+		refused  bool
+		observed string
 	}{
-		{name: "a configured level", reply: `{"applied":{"effort":"high","ultracode":false}}`, want: contracts.QoderEffortLevelHigh},
-		{name: "the model default", reply: `{"applied":{"effort":null,"ultracode":false}}`, want: ""},
-		{name: "the thinking off level", reply: `{"applied":{"effort":"none"}}`, want: ""},
-		{name: "an unreadable reply", reply: `{"applied":"high"}`, want: ""},
-		{name: "a refused read", refused: true, want: ""},
+		{name: "a configured level", reply: `{"applied":{"effort":"high","ultracode":false}}`, observed: contracts.QoderEffortLevelHigh},
+		{name: "the model default", reply: `{"applied":{"effort":null,"ultracode":false}}`, observed: ""},
+		{name: "the thinking off level", reply: `{"applied":{"effort":"none"}}`, observed: ""},
+		{name: "an unreadable reply", reply: `{"applied":"high"}`, observed: ""},
+		{name: "a refused read", refused: true, observed: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -226,21 +233,21 @@ func TestQoderAdoptsTheConfiguredEffort(t *testing.T) {
 			}
 			refreshes := sink.SettingsRefreshCount()
 
-			a.adoptConfiguredEffort()
+			a.readConfiguredEffort()
 
 			require.Len(t, stdin.logged(contracts.QoderControlRequestSubtypeGetSettings), 1)
-			assert.Equal(t, tc.want, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
-			if tc.want == "" {
-				assert.Equal(t, refreshes, sink.SettingsRefreshCount())
-			} else {
-				assert.Equal(t, tc.want, sink.LastSettingsRefresh().Effort)
-			}
+			assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort, "the configured level is no choice")
+			group := qoderOptionGroup(a.OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, group)
+			assert.Empty(t, group.CurrentValue)
+			assert.Equal(t, tc.observed, group.ObservedValue)
+			assert.Equal(t, refreshes, sink.SettingsRefreshCount(), "nothing persists the configured level")
 		})
 	}
 }
 
-// A held effort, and thinking Off, need no readback.
-func TestQoderAdoptsNoEffortOverAChoiceOrWhileThinkingIsOff(t *testing.T) {
+// A chosen effort, and thinking Off, need no readback, and keep no observed value of an earlier one.
+func TestQoderReadsNoConfiguredEffortForAChoiceOrWhileThinkingIsOff(t *testing.T) {
 	t.Parallel()
 	for _, setup := range []func(*Agent){
 		func(a *Agent) { a.effort = agent.EffortAuto },
@@ -248,7 +255,9 @@ func TestQoderAdoptsNoEffortOverAChoiceOrWhileThinkingIsOff(t *testing.T) {
 	} {
 		a, _, stdin := newModelSwitchAgent(t)
 		setup(a)
-		a.adoptConfiguredEffort()
+		a.observedEffort = contracts.QoderEffortLevelHigh
+		a.readConfiguredEffort()
 		assert.Empty(t, stdin.logged(contracts.QoderControlRequestSubtypeGetSettings))
+		assert.Empty(t, a.observedEffort)
 	}
 }

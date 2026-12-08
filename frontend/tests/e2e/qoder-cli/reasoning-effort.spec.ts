@@ -1,7 +1,9 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
+import { create } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
+import { UNSET_EFFORT_LABEL, unsetEffortLabel } from '../../../src/components/chat/settingsGroups'
+import { AvailableOptionGroupSchema, AvailableOptionSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { MOCK_MODELS, QODER_ALTERNATE_MODEL_ID, QODER_MODEL_ID, QODER_REASONING_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
@@ -119,8 +121,8 @@ qoderTest.describe('Qoder CLI model switch', () => {
 
 qoderTest.describe('Qoder CLI new agent effort', () => {
   // A new agent states no effort, so Qoder runs the preference of the model in its settings, and `get_settings`
-  // reports that level. The first model has no preference: Qoder reports no level, and the chip states that the
-  // configuration decides.
+  // reports that level. Nobody chose it, so the agent stores no effort and shows the level as the configured one. The
+  // first model has no preference: Qoder reports no level, and the chip states that the configuration decides.
   qoderTest('runs the configured level, or the model default when none is configured', async ({ native }) => {
     await waitForNativeSettingsHydrated(native.page)
     await waitForNativeOptionApplied(native, 'effort', '')
@@ -132,8 +134,13 @@ qoderTest.describe('Qoder CLI new agent effort', () => {
       overrides: { model: QODER_REASONING_MODEL_ID },
     })
     await waitForNativeSettingsHydrated(native.page)
-    await waitForNativeOptionApplied(native, 'effort', QODER_CONFIGURED_EFFORT)
-    await expectSettingsOptionChosen(native.page, `effort-${QODER_CONFIGURED_EFFORT}`)
+    await waitForNativeOptionApplied(native, 'effort', '')
+    await expectSettingsChip(native.page, unsetEffortLabel(create(AvailableOptionGroupSchema, {
+      observedValue: QODER_CONFIGURED_EFFORT,
+      options: [
+        create(AvailableOptionSchema, { id: QODER_CONFIGURED_EFFORT, name: 'High' }),
+      ],
+    })))
     const configured = await sendNativeAnswer(native, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
     expectModelAtEffort(configured, MOCK_MODELS.qoderReasoning, QODER_CONFIGURED_EFFORT)
   })

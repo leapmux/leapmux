@@ -1,6 +1,8 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import { create } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
+import { UNSET_EFFORT_LABEL, unsetEffortLabel } from '../../../src/components/chat/settingsGroups'
+import { AvailableOptionGroupSchema, AvailableOptionSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { MUSE_CONFIGURED_EFFORT, MUSE_MODEL_EFFORTS } from '../helpers/museEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
@@ -16,6 +18,20 @@ import { MUSE_AGENT, nativeContext } from './scenarios'
 /** Open overrides that remove the pinned effort, so the agent opens as one that nobody chose an effort for. */
 const UNSET_EFFORT = {
   optionValues: { effort: '' },
+}
+
+/**
+ * The effort chip of an agent that nobody chose an effort for, while it runs `level`, as the browser labels it. Muse
+ * labels a tier with its capitalized ID.
+ */
+function unsetEffortChip(level: string): string {
+  const name = level.charAt(0).toUpperCase() + level.slice(1)
+  return unsetEffortLabel(create(AvailableOptionGroupSchema, {
+    observedValue: level,
+    options: [
+      create(AvailableOptionSchema, { id: level, name }),
+    ],
+  }))
 }
 
 /** Require a native Responses request of `model` at `effort`. */
@@ -75,15 +91,16 @@ museTest('applies Auto live as the model default and keeps it after a model swit
 
 // The alternate model offers no High, so the Worker clears the chosen High on the switch. Muse keeps a standing default
 // across a model switch and sends it even when the new model does not offer it, and no request removes it. The provider
-// states the catalog default of the new model instead.
+// states the catalog default of the new model instead. Nobody chose that level, so the agent stores no effort and shows
+// the level as the configured one.
 museTest('runs the catalog default of a model that lacks the chosen level', async ({ native }) => {
   const { page } = native
   await waitForNativeSettingsHydrated(page)
   await waitForNativeOptionApplied(native, 'effort', 'high')
 
   await chooseNativeModel(native, MOCK_MODELS.museAlt)
-  await waitForNativeOptionApplied(native, 'effort', MUSE_MODEL_EFFORTS.alternate.catalogDefault)
-  await expectSettingsOptionChosen(page, `effort-${MUSE_MODEL_EFFORTS.alternate.catalogDefault}`)
+  await waitForNativeOptionApplied(native, 'effort', '')
+  await expectSettingsChip(page, unsetEffortChip(MUSE_MODEL_EFFORTS.alternate.catalogDefault))
   const request = await sendNativeAnswer(native, 'Reply once on the model without High.', `The default of the new model reached this turn: ${uniqueMarker('DEFAULT')}.`)
   expectModelAtEffort(request, MOCK_MODELS.museAlt, MUSE_MODEL_EFFORTS.alternate.catalogDefault)
 })

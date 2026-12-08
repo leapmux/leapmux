@@ -22,7 +22,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	model := a.model
 	models := qoderMergedModels(a.models, a.customModels)
 	modelsReported := a.modelsReported
-	effort := a.effort
+	effort, observedEffort := a.effort, a.observedEffort
 	thinking := qoderThinkingValue(a.thinking)
 	outputStyleGroup := a.outputStyleGroupLocked()
 	mode := a.displayedModeLocked()
@@ -37,6 +37,8 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 		outputStyleGroup,
 		permissionGroup,
 	}
+	// An effort that nobody chose shows the level that the Qoder configuration gives the model.
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, observedEffort)
 	if modelGroup := qoderModelGroup(models, model, !modelsReported); modelGroup != nil {
 		groups = append([]*leapmuxv1.AvailableOptionGroup{modelGroup}, groups...)
 	}
@@ -131,7 +133,10 @@ func (a *Agent) displayedModeLocked() string {
 // and an effort change both go through set_model, which states the effort for the model that it
 // selects (qoderNativeEffort): Qoder keeps an effort for each model, so a switch that stated none
 // would leave the new model on its own effort. An Extended Thinking or Output Style change needs a
-// restart, because Qoder takes each at launch. A choice of the running value needs none.
+// restart, because Qoder takes each at launch. A model switch with an explicit thinking choice
+// restarts too: the launch applies `--thinking` to the launch model only, set_model carries no
+// thinking state, and Qoder 1.1.101 has no control that sets adaptive thinking. A choice of the
+// running value needs none.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.mu.Lock()
 	running := map[string]string{
@@ -139,8 +144,9 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		OptionOutputStyle: a.displayedOutputStyleLocked(),
 	}
 	currentModel, effort := a.model, a.effort
-	thinkingOff := qoderThinkingValue(a.thinking) == qoderThinkingOff
+	thinking := qoderThinkingValue(a.thinking)
 	a.mu.Unlock()
+	thinkingOff := thinking == qoderThinkingOff
 	for id, value := range running {
 		if requested, ok := options[id]; ok && requested != value {
 			return agent.RestartRequiredSettings(options)
@@ -154,6 +160,9 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	model, modelGiven := options[agent.OptionIDModel]
 	if !modelGiven {
 		model = currentModel
+	}
+	if modelGiven && model != currentModel && thinking != qoderThinkingAuto {
+		return agent.RestartRequiredSettings(options)
 	}
 	// Thinking Off states `none` for every model, so an effort change alone needs no request. The
 	// chosen effort applies when thinking returns, which restarts the agent.
@@ -178,7 +187,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 				result.Settlements[agent.OptionIDModel] = agent.OptionSettlement{State: agent.OptionSettlementConfirmed, Value: &model}
 			}
 			if effort == "" && model != currentModel {
-				a.adoptConfiguredEffort()
+				a.readConfiguredEffort()
 			}
 		}
 	} else if effortChanges {
@@ -245,7 +254,8 @@ func (a *Agent) applyModel(model, effort string) error {
 // qoderNativeEffort returns the `reasoningEffort` of a set_model request for a value of the effort
 // axis, and whether the request states one. Qoder writes the value into the configuration of the
 // model that the request selects, for this session only.
-//   - Thinking Off states `none`, as its launch does, so the new model does not think either.
+//   - Thinking Off states `none`, as its launch does. A model switch with thinking Off restarts
+//     (UpdateSettings), so this request selects the model that already runs.
 //   - Auto states null. Qoder then drops the effort of the model, also the user's preference for
 //     it, and the model runs its own default. Qoder ignores its word `auto` here.
 //   - A level states that level.
@@ -264,14 +274,17 @@ func qoderNativeEffort(effort, thinking string) (level *string, stated bool) {
 	}
 }
 
-// adoptConfiguredEffort reads the effort that the Qoder configuration gives the running model, for
-// an agent that holds no effort, and adopts a level that the effort menu offers. get_settings
-// reports the effort of the model's configuration (the user's preference for it), or null when the
-// model runs its own default. Thinking Off runs `none`, which the Extended Thinking setting owns, so
-// the agent then reads nothing. A read that fails keeps the effort absent.
-func (a *Agent) adoptConfiguredEffort() {
+// readConfiguredEffort reads the effort that the Qoder configuration gives the running model, for an
+// agent that holds no effort, and records a level that the effort menu offers as the observed value.
+// get_settings reports the effort of the model's configuration (the user's preference for it), or
+// null when the model runs its own default. Nobody chose that level, so it never becomes the effort,
+// and nothing persists it (D7): every launch states no effort, and the configuration decides again.
+// Thinking Off runs `none`, which the Extended Thinking setting owns, so the agent then reads
+// nothing. A read that fails leaves no observed value.
+func (a *Agent) readConfiguredEffort() {
 	a.mu.Lock()
 	skip := a.effort != "" || qoderThinkingValue(a.thinking) == qoderThinkingOff
+	a.observedEffort = ""
 	a.mu.Unlock()
 	if skip {
 		return
@@ -294,14 +307,8 @@ func (a *Agent) adoptConfiguredEffort() {
 		return
 	}
 	a.mu.Lock()
-	adopted := a.effort == ""
-	if adopted {
-		a.effort = *settings.Applied.Effort
-	}
+	a.observedEffort = *settings.Applied.Effort
 	a.mu.Unlock()
-	if adopted {
-		a.sink.PersistSettingsRefresh(agent.CurrentOptions(a.OptionGroups()))
-	}
 }
 
 // qoderMenuLevel reports whether the effort menu offers level as a level. Auto is no level, and
