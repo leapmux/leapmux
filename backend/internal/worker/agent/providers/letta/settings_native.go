@@ -49,6 +49,41 @@ func (a *Agent) catalogModel(id string) lettaModel {
 	return lettaModel{id: id, displayName: id}
 }
 
+// switchNativeModel moves the conversation to model. It states the requested
+// effort, else the held one when model offers it: a plan passes only its own axes,
+// so a missing effort is no choice. A held effort that model does not offer is
+// dropped, and Letta Code applies the handle's own entry; the reply then confirms
+// the level that runs.
+//
+// update_model applies a preset, which can carry a level, and the native store
+// replaces the conversation's settings on a model change. So the nulls of Auto do
+// not survive the switch, and Auto clears every effort field again for the new
+// model.
+func (a *Agent) switchNativeModel(model, requested, held string) error {
+	effort := requested
+	if effort == "" && lettaModelOffersEffort(a.catalogModel(model), held) {
+		effort = held
+	}
+	if err := a.applyNativeModel(model, effort); err != nil {
+		return err
+	}
+	if effort != agent.EffortAuto {
+		return nil
+	}
+	return a.applyNativeEffort(agent.EffortAuto)
+}
+
+// lettaModelOffersEffort reports whether model offers effort. A model offers Auto
+// when it has a preset with a level (lettaModelInfo), and no model offers "".
+func lettaModelOffersEffort(model lettaModel, effort string) bool {
+	if effort == "" {
+		return false
+	}
+	return slices.ContainsFunc(model.variants, func(variant lettaModelVariant) bool {
+		return variant.effort != "" && (effort == agent.EffortAuto || variant.effort == effort)
+	})
+}
+
 func (a *Agent) applyNativeModel(model, effort string) error {
 	scope := a.runtime()
 	if scope.AgentID == "" || scope.ConversationID == "" {
@@ -131,7 +166,10 @@ func lettaReasoningSettings(raw json.RawMessage) (map[string]json.RawMessage, er
 }
 
 // lettaReportedEffort follows the native nested, effort, then flat precedence.
-// A null field lets the next native representation supply the value.
+// A null field lets the next native representation supply the value. A record
+// whose effort fields are all null is the native reset, which reads as Auto. A
+// record with no effort field reports "": Letta Code has no configured level, and
+// nobody chose one.
 func lettaReportedEffort(settings map[string]json.RawMessage) (string, bool, error) {
 	reasoning, err := lettaReasoningSettings(settings["reasoning"])
 	if err != nil {
@@ -156,7 +194,10 @@ func lettaReportedEffort(settings map[string]json.RawMessage) (string, bool, err
 		}
 		return *value, true, nil
 	}
-	return agent.EffortAuto, present, nil
+	if !present {
+		return "", false, nil
+	}
+	return agent.EffortAuto, true, nil
 }
 
 // recordNativeModelSettings applies the native shallow merge of model_settings.

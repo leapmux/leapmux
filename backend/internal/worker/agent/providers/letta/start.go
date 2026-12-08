@@ -203,8 +203,10 @@ func (a *Agent) openConversation(opts agent.Options) error {
 	if err := a.loadModelCatalog(opts.EffectiveStartupTimeout()); err != nil {
 		return err
 	}
-	// Auto keeps the native choice, including the effort of a resumed conversation.
-	if effort := opts.Effort(); effort != "" && effort != agent.EffortAuto {
+	// A chosen effort is stated, Auto included: the record can hold another level, set
+	// while the agent was stopped, or no effort field for a new agent. An effort that
+	// nobody chose keeps the record's own, including that of a resumed conversation.
+	if effort := opts.Effort(); effort != "" {
 		if err := a.applyNativeEffort(effort); err != nil {
 			return err
 		}

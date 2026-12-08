@@ -79,15 +79,17 @@ func TestLettaReportedEffortUsesDocumentedFields(t *testing.T) {
 		present bool
 		invalid bool
 	}{
-		{`{}`, agent.EffortAuto, false, false},
+		// A record with no effort field reports none: nobody chose a level, and Letta
+		// Code has no configured one. Only an explicit null, the native reset, is Auto.
+		{`{}`, "", false, false},
 		{`{"reasoning_effort":"high"}`, "high", true, false},
 		{`{"effort":"max"}`, "max", true, false},
 		{`{"reasoning":{"reasoning_effort":"low"}}`, "low", true, false},
 		{`{"reasoning":null}`, agent.EffortAuto, true, false},
 		{`{"reasoning":{"reasoning_effort":null}}`, agent.EffortAuto, true, false},
 		{`{"reasoning_effort":""}`, agent.EffortAuto, true, false},
-		{`{"reasoning":{"reasoning":{"reasoning_effort":"high"}}}`, agent.EffortAuto, false, false},
-		{`{"reasoning":{"summary":"detailed"}}`, agent.EffortAuto, false, false},
+		{`{"reasoning":{"reasoning":{"reasoning_effort":"high"}}}`, "", false, false},
+		{`{"reasoning":{"summary":"detailed"}}`, "", false, false},
 		{`{"reasoning":{"reasoning_effort":"low"},"effort":"medium","reasoning_effort":"high"}`, "low", true, false},
 		{`{"reasoning":null,"effort":"medium","reasoning_effort":"high"}`, "medium", true, false},
 		{`{"reasoning":{"reasoning_effort":null},"effort":null,"reasoning_effort":"high"}`, "high", true, false},
@@ -144,7 +146,9 @@ func TestLettaNativeSettingsMergeCanonicalFieldsBeforeReadingEffort(t *testing.T
 		{`{"reasoning":{"reasoning_effort":"high"}}`, `{"reasoning_effort":"low"}`, "high"},
 		{`{"reasoning_effort":"high"}`, `{"reasoning":{"reasoning_effort":"low"}}`, "low"},
 		{`{"reasoning_effort":"high"}`, `{"reasoning":null}`, "high"},
-		{`{"reasoning":{"reasoning_effort":"high"}}`, `{"reasoning":{"summary":"detailed"}}`, agent.EffortAuto},
+		// The conversation's reasoning object replaces the agent's, so the merge holds no
+		// effort field: no level, and no reset either.
+		{`{"reasoning":{"reasoning_effort":"high"}}`, `{"reasoning":{"summary":"detailed"}}`, ""},
 		{`{"reasoning":{"reasoning_effort":"high"},"effort":"high"}`, `{"reasoning":null,"effort":null,"reasoning_effort":null}`, agent.EffortAuto},
 	} {
 		t.Run(tc.base+tc.change, func(t *testing.T) {
@@ -379,16 +383,12 @@ func TestLettaConcurrentEffortUpdatesPreserveTheLatestRead(t *testing.T) {
 
 func TestLettaRepeatedEffortKeepsTheConfirmedSettings(t *testing.T) {
 	t.Parallel()
-	for _, effort := range []string{"low", agent.EffortAuto, ""} {
+	for _, effort := range []string{"low", agent.EffortAuto} {
 		t.Run(effort, func(t *testing.T) {
 			t.Parallel()
 			fake, a := openedAgent(t)
 			configureLettaEffortTest(a)
-			want := effort
-			if want == "" {
-				want = agent.EffortAuto
-			}
-			a.settings.reasoningLevel = want
+			a.settings.reasoningLevel = effort
 			returned := make(chan agent.SettingsApplyResult, 1)
 			go func() { returned <- a.UpdateSettings(map[string]string{agent.OptionIDEffort: effort}) }()
 			ctx := testutil.DeadlineContext(t)
@@ -397,12 +397,33 @@ func TestLettaRepeatedEffortKeepsTheConfirmedSettings(t *testing.T) {
 				t.Fatalf("an unchanged effort started a native settings transaction: %v", command["type"])
 			case result := <-returned:
 				assert.True(t, result.AppliedLive)
-				assert.Equal(t, want, result.ConfirmedOptions()[agent.OptionIDEffort])
+				assert.Equal(t, effort, result.ConfirmedOptions()[agent.OptionIDEffort])
 			case <-ctx.Done():
 				t.Fatal("the unchanged effort did not settle")
 			}
 		})
 	}
+}
+
+// An empty effort is no request. It must not turn into Auto, which would store a
+// choice that nobody made.
+func TestLettaEmptyEffortIsNoRequest(t *testing.T) {
+	t.Parallel()
+	fake, a := openedAgent(t)
+	configureLettaEffortTest(a)
+	returned := make(chan agent.SettingsApplyResult, 1)
+	go func() { returned <- a.UpdateSettings(map[string]string{agent.OptionIDEffort: ""}) }()
+	ctx := testutil.DeadlineContext(t)
+	select {
+	case command := <-fake.commands:
+		t.Fatalf("an empty effort started a native settings transaction: %v", command["type"])
+	case result := <-returned:
+		assert.True(t, result.AppliedLive)
+		assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+	case <-ctx.Done():
+		t.Fatal("the empty effort did not settle")
+	}
+	assert.Equal(t, "low", a.settings.reasoningLevel, "the held level stays")
 }
 
 func TestLettaEffortRejectsInvalidReadSnapshots(t *testing.T) {

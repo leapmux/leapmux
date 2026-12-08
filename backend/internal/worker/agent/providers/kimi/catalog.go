@@ -33,8 +33,9 @@ type kimiModelItem struct {
 type kimiCatalog struct {
 	models       []*agent.ModelInfo
 	defaultModel string
-	// thinking is the configuration's `[thinking]` table: the level a session
-	// that states none runs on.
+	// thinking is the configuration's `[thinking]` table: the level that a new
+	// session binds to when it states none. The server reads it only at that
+	// bind, so a model switch with no chosen level states it (configuredThinking).
 	thinking kimiThinkingDefaults
 	// imageModels holds the models that take image input.
 	imageModels map[string]bool
@@ -76,12 +77,13 @@ func (c kimiCatalog) model(id string) *agent.ModelInfo {
 	return nil
 }
 
-// kimiAutoEffort is the entry that sends no thinking level at all, which leaves
-// the model on the thinking the user's Kimi configuration states.
+// kimiAutoEffort is the entry that sends the thinking word `on`. The server
+// resolves `on` to the model's own default level, and ignores the level that
+// the user's Kimi configuration states.
 var kimiAutoEffort = &agent.EffortInfo{
 	Id:          agent.EffortAuto,
 	Name:        providerkit.EffortLabel(agent.EffortAuto),
-	Description: "Use Kimi Code's configured thinking for the model",
+	Description: "Use the model's default thinking, not the level in your Kimi Code configuration",
 }
 
 // kimiModelEfforts lists the thinking levels one model takes: Auto first, then
@@ -160,7 +162,7 @@ func (a *Agent) loadKimiCatalog(ctx context.Context) (kimiCatalog, error) {
 	catalog := buildKimiCatalog(models.Items, strings.TrimSpace(config.DefaultModel))
 	if len(config.Thinking) > 0 {
 		// The table is free-form in the server's schema. One the worker cannot
-		// read leaves Auto on the model's own default.
+		// read leaves the model's own default as the configured level.
 		if err := json.Unmarshal(config.Thinking, &catalog.thinking); err != nil {
 			catalog.thinking = kimiThinkingDefaults{}
 		}

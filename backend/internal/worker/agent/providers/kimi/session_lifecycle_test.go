@@ -16,6 +16,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -166,9 +167,10 @@ func TestKimiResumeSession(t *testing.T) {
 	})
 
 	// The server keeps the thinking level of a stored session across a model switch. A
-	// stopped agent that switched its model while it was offline resumes on Auto, and the
-	// level of the old model must not reach the new one.
-	t.Run("a resumed session on Auto states the level that Auto stands for when the model moves", func(t *testing.T) {
+	// stopped agent that switched its model while it was offline can resume with no
+	// effort, because the Worker clears a level that the new model lacks. The level of
+	// the old model must not reach the new one: the configuration decides it instead.
+	t.Run("a resumed session with no effort states the configured level when the model moves", func(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			name   string
@@ -201,6 +203,47 @@ func TestKimiResumeSession(t *testing.T) {
 				session, ok := fake.session("session_stored")
 				require.True(t, ok)
 				assert.Equal(t, tc.want, session.Thinking, "the level of the old model does not survive the resume")
+			})
+		}
+	})
+
+	// The stored session reports the level that it runs, which can be the level that
+	// an earlier Auto resolved to or one that the user chose. So a resume on Auto
+	// always states Auto again.
+	t.Run("a resumed session on Auto states on", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name    string
+			stored  fakeKapSession
+			options optionmap.Map
+			want    string
+		}{
+			{
+				name:    "on the same model",
+				stored:  fakeKapSession{Model: "kimi-k2", Thinking: "low", Permission: "manual"},
+				options: options(agent.OptionIDEffort, agent.EffortAuto),
+				want:    `{"agent_config":{"thinking":"on"}}`,
+			},
+			{
+				name:    "when the model moves",
+				stored:  fakeKapSession{Model: "kimi-text", Thinking: "off", Permission: "manual"},
+				options: options(agent.OptionIDModel, "kimi-k2", agent.OptionIDEffort, agent.EffortAuto),
+				want:    `{"agent_config":{"model":"kimi-k2","thinking":"on"}}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				fake, server := newFakeKap(t)
+				fake.store("session_stored", tc.stored)
+				rig := connectKimiTestRig(t, fake, server.URL, agent.Options{Session: agent.ResumeSession("session_stored"), Options: tc.options})
+				profiles := fake.requestsTo("POST " + kimiSessionPath("session_stored", "/profile"))
+				require.Len(t, profiles, 1)
+				assert.JSONEq(t, tc.want, string(profiles[0].Body))
+				session, ok := fake.session("session_stored")
+				require.True(t, ok)
+				assert.Equal(t, "high", session.Thinking, "the model's own default runs, not the configured Medium")
+				assert.Equal(t, agent.EffortAuto, rig.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort],
+					"the readback keeps Auto although the session reports a level")
 			})
 		}
 	})

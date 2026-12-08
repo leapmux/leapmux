@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KIMI_CODE_SERVICE_PATH } from './kimiCodeSurface'
-import { createKimiEnvironment, KIMI_ACCOUNT_PROVIDER, kimiAccountCredentialKey } from './kimiEnvironment'
+import { createKimiEnvironment, KIMI_ACCOUNT_PROVIDER, KIMI_CONFIGURED_THINKING_EFFORT, kimiAccountCredentialKey } from './kimiEnvironment'
 import { mcpProbeServer } from './mcpProbeServer'
 import { privateFileMode } from './privateConfigFile'
 
@@ -113,8 +113,9 @@ describe('createKimiEnvironment', () => {
     expect(config).toContain('auto_session_title = false')
   })
 
-  // A switch that keeps a level must differ from a switch that takes the default of the new model.
-  it('gives the two thinking aliases one ladder with different defaults, and the plain alias no thinking', () => {
+  // A switch that keeps a level must differ from a switch that takes the default of the new model, and the configured
+  // level must differ from both defaults, which Auto runs.
+  it('gives the two thinking aliases one ladder with different defaults, the configuration a third level, and the plain alias no thinking', () => {
     const config = readFileSync(join(createKimiEnvironment(options()).KIMI_CODE_HOME!, 'config.toml'), 'utf8')
     const thinking = modelTable(config, 'unit-provider/thinking')
     const alternateThinking = modelTable(config, 'unit-provider/wide')
@@ -125,6 +126,8 @@ describe('createKimiEnvironment', () => {
     }
     expect(thinking).toContain('default_effort = "high"')
     expect(alternateThinking).toContain('default_effort = "medium"')
+    expect(config).toContain(`[thinking]\neffort = "${KIMI_CONFIGURED_THINKING_EFFORT}"`)
+    expect(['high', 'medium']).not.toContain(KIMI_CONFIGURED_THINKING_EFFORT)
     expect(plain).toContain('capabilities = ["tool_use"]')
     expect(plain).not.toContain('support_efforts')
   })

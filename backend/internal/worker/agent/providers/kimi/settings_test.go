@@ -128,12 +128,28 @@ func profileCount(rig *kimiTestRig) int {
 	return len(rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/profile")))
 }
 
+// kimiExtraLadderModels are two more models that think. kimi-k3 takes the ladder
+// of kimi-k2 but defaults to Medium, where kimi-k2 defaults to High. kimi-k4
+// lacks Low and defaults to High.
+func kimiExtraLadderModels() []map[string]any {
+	return []map[string]any{
+		{
+			"model": "kimi-k3", "display_name": "Kimi K3", "max_context_size": 262144,
+			"capabilities": []string{"thinking"}, "support_efforts": []string{"low", "medium", "high"}, "default_effort": "medium",
+		},
+		{
+			"model": "kimi-k4", "display_name": "Kimi K4", "max_context_size": 262144,
+			"capabilities": []string{"thinking"}, "support_efforts": []string{"medium", "high"}, "default_effort": "high",
+		},
+	}
+}
+
 func TestKimiOptionGroups(t *testing.T) {
 	t.Parallel()
 	rig := newKimiTestRig(t, agent.Options{})
 	current := agent.CurrentOptions(rig.agent.OptionGroups())
 	assert.Equal(t, "kimi-k2", current[agent.OptionIDModel], "the configured default model runs")
-	assert.Equal(t, agent.EffortAuto, current[agent.OptionIDEffort])
+	assert.Equal(t, "medium", current[agent.OptionIDEffort], "nobody chose an effort, so the level that the configuration gives is reported")
 	assert.Equal(t, contracts.KimiModeManual, current[agent.OptionIDPermissionMode])
 	assert.Equal(t, kimiSwarmOff, current[kimiOptionSwarmMode])
 
@@ -173,7 +189,28 @@ func TestKimiLaunchSettings(t *testing.T) {
 		)})
 		config := lastProfile(t, rig)
 		assert.Equal(t, map[string]any{"model": "kimi-text", "permission_mode": "yolo", "plan_mode": false, "swarm_mode": true}, config,
-			"the server binds no model to a new session by itself; Auto sends no thinking level")
+			"the server binds no model to a new session by itself; an effort that nobody chose sends no thinking level")
+	})
+
+	t.Run("a new session with no effort reports the configured level", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{})
+		assert.NotContains(t, lastProfile(t, rig), "thinking", "the configuration decides the level")
+		session, ok := rig.fake.session(rig.sessionID())
+		require.True(t, ok)
+		assert.Equal(t, "medium", session.Thinking, "the bind took the level of the configuration")
+		assert.Equal(t, "medium", rig.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort], "the readback reports that level, not Auto")
+	})
+
+	t.Run("a new session on Auto states on", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, agent.EffortAuto)})
+		assert.Equal(t, "on", lastProfile(t, rig)["thinking"], "on asks for the model's own default and ignores the configuration")
+		session, ok := rig.fake.session(rig.sessionID())
+		require.True(t, ok)
+		assert.Equal(t, "high", session.Thinking, "the server runs the model's default, not the configured Medium")
+		assert.Equal(t, agent.EffortAuto, rig.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort],
+			"the readback keeps Auto although the server reports the level that Auto resolved to")
 	})
 
 	t.Run("a stated effort and plan mode", func(t *testing.T) {
@@ -244,7 +281,7 @@ func TestKimiUpdateSettings(t *testing.T) {
 		assert.Equal(t, contracts.KimiModeAuto, result.ConfirmedOptions()[agent.OptionIDPermissionMode])
 	})
 
-	t.Run("a model switch on Auto clears the level the old model ran", func(t *testing.T) {
+	t.Run("a model switch to a model that cannot think states off", func(t *testing.T) {
 		t.Parallel()
 		rig := newKimiTestRig(t, agent.Options{})
 		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "kimi-text"})
@@ -253,13 +290,69 @@ func TestKimiUpdateSettings(t *testing.T) {
 		assert.Equal(t, optionmap.Map{agent.OptionIDModel: "kimi-text"}, result.ConfirmedOptions())
 	})
 
-	t.Run("a model switch on Auto restates the configured level", func(t *testing.T) {
+	t.Run("a model switch from a model that cannot think states the configured level", func(t *testing.T) {
 		t.Parallel()
+		// The old model took no level, so its `off` is no choice: the configuration
+		// decides the level of the new model, as it does for a new session.
 		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDModel, "kimi-text")})
 		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "kimi-k2"})
 		assert.Equal(t, map[string]any{"model": "kimi-k2", "thinking": "medium"}, lastProfile(t, rig),
-			"Auto stands for the level the user's configuration states")
+			"the configuration states Medium; without the statement the server would keep off")
 		assert.Equal(t, optionmap.Map{agent.OptionIDModel: "kimi-k2"}, result.ConfirmedOptions())
+		assert.Equal(t, "medium", result.SurfacedOptions[agent.OptionIDEffort], "the readback reports the level that runs")
+	})
+
+	t.Run("a model switch with no effort drops a level that the new model lacks", func(t *testing.T) {
+		t.Parallel()
+		// The Worker clears a held level that the new model does not offer, so the
+		// request carries the model alone.
+		fake, server := newFakeKap(t)
+		fake.models = append(fake.models, kimiExtraLadderModels()...)
+		rig := connectKimiTestRig(t, fake, server.URL, agent.Options{Options: options(agent.OptionIDEffort, "low")})
+		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "kimi-k4"})
+		assert.Equal(t, map[string]any{"model": "kimi-k4", "thinking": "medium"}, lastProfile(t, rig),
+			"the new model lacks Low, so the level that the configuration gives replaces it")
+		assert.Equal(t, optionmap.Map{agent.OptionIDModel: "kimi-k4"}, result.ConfirmedOptions())
+		assert.Equal(t, "medium", result.SurfacedOptions[agent.OptionIDEffort], "the readback reports the level that runs")
+		session, ok := fake.session(rig.sessionID())
+		require.True(t, ok)
+		assert.Equal(t, "medium", session.Thinking)
+	})
+
+	t.Run("a model switch on Auto states on again", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name      string
+			requested optionmap.Map
+			confirmed optionmap.Map
+		}{
+			{
+				name:      "with Auto in the request",
+				requested: optionmap.Map{agent.OptionIDModel: "kimi-k3", agent.OptionIDEffort: agent.EffortAuto},
+				confirmed: optionmap.Map{agent.OptionIDModel: "kimi-k3", agent.OptionIDEffort: agent.EffortAuto},
+			},
+			{
+				// A plan passes only its own axes, so a held Auto stays held.
+				name:      "with the model alone",
+				requested: optionmap.Map{agent.OptionIDModel: "kimi-k3"},
+				confirmed: optionmap.Map{agent.OptionIDModel: "kimi-k3"},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				fake, server := newFakeKap(t)
+				fake.models = append(fake.models, kimiExtraLadderModels()...)
+				rig := connectKimiTestRig(t, fake, server.URL, agent.Options{Options: options(agent.OptionIDEffort, agent.EffortAuto)})
+				result := rig.agent.UpdateSettings(tc.requested)
+				assert.Equal(t, map[string]any{"model": "kimi-k3", "thinking": "on"}, lastProfile(t, rig),
+					"the server keeps the level that Auto resolved to on the old model, so Auto asks for the new model's default again")
+				assert.Equal(t, tc.confirmed, result.ConfirmedOptions())
+				assert.Equal(t, agent.EffortAuto, result.SurfacedOptions[agent.OptionIDEffort], "Auto stays selected after the switch")
+				session, ok := fake.session(rig.sessionID())
+				require.True(t, ok)
+				assert.Equal(t, "medium", session.Thinking, "the new model runs its own default, not the High of the old one")
+			})
+		}
 	})
 
 	t.Run("a model switch that keeps an explicit level restates nothing", func(t *testing.T) {
@@ -269,10 +362,7 @@ func TestKimiUpdateSettings(t *testing.T) {
 		// states the model alone: the clearing of Auto must not touch a level that the
 		// user chose.
 		fake, server := newFakeKap(t)
-		fake.models = append(fake.models, map[string]any{
-			"model": "kimi-k3", "display_name": "Kimi K3", "max_context_size": 262144,
-			"capabilities": []string{"thinking"}, "support_efforts": []string{"low", "medium", "high"},
-		})
+		fake.models = append(fake.models, kimiExtraLadderModels()...)
 		rig := connectKimiTestRig(t, fake, server.URL, agent.Options{Options: options(agent.OptionIDEffort, "high")})
 		before := profileCount(rig)
 		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "kimi-k3", agent.OptionIDEffort: "high"})
@@ -285,12 +375,41 @@ func TestKimiUpdateSettings(t *testing.T) {
 		assert.Equal(t, "high", session.Thinking, "the server still runs the level that the user kept")
 	})
 
-	t.Run("switching back to Auto sends the configured level", func(t *testing.T) {
+	t.Run("switching to Auto sends on", func(t *testing.T) {
 		t.Parallel()
-		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, "high")})
+		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, "low")})
+		before := profileCount(rig)
 		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
-		assert.Equal(t, map[string]any{"thinking": "medium"}, lastProfile(t, rig), "the user's configuration states medium")
-		assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort], "the axis reads Auto, not the level Auto stands for")
+		require.Equal(t, before+1, profileCount(rig), "Auto applies live with one profile write")
+		assert.Equal(t, map[string]any{"thinking": "on"}, lastProfile(t, rig), "on asks for the model's own default")
+		assert.True(t, result.AppliedLive)
+		assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort], "the axis reads Auto, not the level that Auto resolved to")
+		session, ok := rig.fake.session(rig.sessionID())
+		require.True(t, ok)
+		assert.Equal(t, "high", session.Thinking, "the model's default runs, not the configured Medium")
+		assert.Equal(t, agent.EffortAuto, rig.sink.LastSettingsRefresh().Effort)
+	})
+
+	t.Run("a level after Auto is stated and reported", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, agent.EffortAuto)})
+		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "low"})
+		assert.Equal(t, map[string]any{"thinking": "low"}, lastProfile(t, rig))
+		assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+		session, ok := rig.fake.session(rig.sessionID())
+		require.True(t, ok)
+		assert.Equal(t, "low", session.Thinking)
+	})
+
+	t.Run("a refused Auto write confirms nothing", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiTestRig(t, agent.Options{Options: options(agent.OptionIDEffort, "low")})
+		rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), "/profile"), fakeKapReply{Code: 50000, Msg: "no"})
+		result := rig.agent.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
+		assert.Equal(t, map[string]any{"thinking": "on"}, lastProfile(t, rig))
+		assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDEffort].State)
+		assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+		assert.Equal(t, "low", agent.CurrentOptions(rig.agent.OptionGroups())[agent.OptionIDEffort], "the agent never reports an Auto that the server refused")
 	})
 
 	t.Run("an unchanged value writes nothing and still confirms", func(t *testing.T) {
@@ -356,7 +475,17 @@ func TestKimiUpdateSettings(t *testing.T) {
 	})
 }
 
-func TestKimiAutoThinking(t *testing.T) {
+// kimiThinkingTestCatalog lists a model with a ladder, one that always thinks,
+// and one that cannot think.
+func kimiThinkingTestCatalog() kimiCatalog {
+	return buildKimiCatalog([]kimiModelItem{
+		{Model: "ladder", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}},
+		{Model: "always", Capabilities: []string{"always_thinking"}},
+		{Model: "plain"},
+	}, "")
+}
+
+func TestKimiConfiguredThinking(t *testing.T) {
 	t.Parallel()
 
 	enabled, disabled := true, false
@@ -371,18 +500,38 @@ func TestKimiAutoThinking(t *testing.T) {
 		{"thinking switched off", kimiThinkingDefaults{Enabled: &disabled, Effort: "low"}, "ladder", kimiThinkingOff},
 		{"thinking off on a model that always thinks", kimiThinkingDefaults{Enabled: &disabled}, "always", kimiThinkingOn},
 		{"no configuration", kimiThinkingDefaults{}, "ladder", kimiThinkingOn},
-		{"a model that cannot think", kimiThinkingDefaults{Effort: "low"}, "plain", ""},
-		{"a model the catalog lacks", kimiThinkingDefaults{Effort: "low"}, "unknown", ""},
+		{"a model that cannot think", kimiThinkingDefaults{Effort: "low"}, "plain", kimiThinkingOff},
+		{"a model the catalog lacks", kimiThinkingDefaults{Effort: "low"}, "unknown", kimiThinkingOff},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := newOfflineKimiAgent(t, &agenttest.Sink{})
-			a.catalog = buildKimiCatalog([]kimiModelItem{
-				{Model: "ladder", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}},
-				{Model: "always", Capabilities: []string{"always_thinking"}},
-				{Model: "plain"},
-			}, "")
+			a.catalog = kimiThinkingTestCatalog()
 			a.catalog.thinking = tc.defaults
+			assert.Equal(t, tc.want, a.configuredThinking(tc.model))
+		})
+	}
+}
+
+func TestKimiAutoThinking(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		model string
+		want  string
+	}{
+		{"a model with a ladder", "ladder", kimiThinkingOn},
+		{"a model that always thinks", "always", kimiThinkingOn},
+		{"a model that cannot think", "plain", kimiThinkingOff},
+		{"a model the catalog lacks", "unknown", kimiThinkingOff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := newOfflineKimiAgent(t, &agenttest.Sink{})
+			a.catalog = kimiThinkingTestCatalog()
+			// Auto ignores the configuration, whatever level it states.
+			a.catalog.thinking = kimiThinkingDefaults{Effort: "low"}
 			assert.Equal(t, tc.want, a.autoThinking(tc.model))
 		})
 	}
@@ -445,6 +594,12 @@ func TestKimiApplyStatus(t *testing.T) {
 		"the plan and swarm switches always take the status's value")
 	assert.EqualValues(t, 5, a.contextUsage[contracts.ContextUsageFieldContextTokens])
 	assert.EqualValues(t, 10, a.contextUsage[contracts.ContextUsageFieldContextWindow])
+
+	a.settings.effort = ""
+	a.applyStatus(kimiStatus{ThinkingLevel: "medium"})
+	assert.Equal(t, "medium", a.settings.effort, "an effort that nobody chose takes the level that the server runs")
+	a.applyStatus(kimiStatus{})
+	assert.Equal(t, "medium", a.settings.effort, "a status with no level keeps the level")
 }
 
 func TestKimiFoldStatus(t *testing.T) {
@@ -472,6 +627,28 @@ func TestKimiFoldStatus(t *testing.T) {
 		require.True(t, ok)
 		assert.EqualValues(t, 7, fields[contracts.ContextUsageFieldContextTokens])
 	})
+
+	// The Worker merges a stored effort into the next model switch, so the `off` of a
+	// model that cannot think would return as a chosen level with the next model.
+	t.Run("a model that takes no level reports no effort", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		a := newOfflineKimiAgent(t, sink)
+		a.catalog = buildKimiCatalog([]kimiModelItem{
+			{Model: "kimi-k2", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}},
+			{Model: "kimi-text"},
+		}, "kimi-k2")
+		a.settings.effort = ""
+		a.foldStatus(kimiStatus{Model: "kimi-text", ThinkingLevel: "off", Permission: "manual"})
+		require.Equal(t, 1, sink.SettingsRefreshCount())
+		refresh := sink.LastSettingsRefresh()
+		assert.Equal(t, "kimi-text", refresh.Model)
+		assert.Empty(t, refresh.Effort, "the model has no effort axis, so its off is no value to store")
+
+		a.foldStatus(kimiStatus{Model: "kimi-k2", ThinkingLevel: "low", Permission: "manual"})
+		require.Equal(t, 2, sink.SettingsRefreshCount())
+		assert.Equal(t, "low", sink.LastSettingsRefresh().Effort, "a model that thinks reports its level again")
+	})
 }
 
 func TestKimiSettingsFromOptions(t *testing.T) {
@@ -497,8 +674,18 @@ func TestKimiProfileConfig(t *testing.T) {
 	assert.Equal(t, map[string]any{"model": "a", "thinking": "high", "permission_mode": "yolo", "plan_mode": true, "swarm_mode": false},
 		a.profileConfig(want, nil), "a first profile states every axis")
 	assert.Empty(t, a.profileConfig(want, &want), "no difference, no write")
-	auto := kimiSettings{model: "a", effort: agent.EffortAuto}
-	assert.NotContains(t, a.profileConfig(auto, nil), "thinking", "Auto sends no level")
+
+	a.catalog = buildKimiCatalog([]kimiModelItem{
+		{Model: "thinks", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}},
+		{Model: "plain"},
+	}, "")
+	auto := kimiSettings{model: "thinks", effort: agent.EffortAuto}
+	assert.Equal(t, "on", a.profileConfig(auto, nil)["thinking"], "Auto asks for the model's own default")
+	assert.Equal(t, "on", a.profileConfig(auto, &kimiSettings{model: "thinks", effort: "low"})["thinking"], "a move to Auto states on")
+	assert.NotContains(t, a.profileConfig(auto, &auto), "thinking", "a held Auto on the same model states nothing")
+	assert.Equal(t, "off", a.profileConfig(kimiSettings{model: "plain", effort: agent.EffortAuto}, nil)["thinking"],
+		"a model that cannot think takes off, because the server refuses on for it")
+	assert.NotContains(t, a.profileConfig(kimiSettings{model: "thinks"}, nil), "thinking", "an effort that nobody chose states nothing")
 }
 
 func TestKimiPublicStepUsageUsesTheNewestOwnedMainRequest(t *testing.T) {

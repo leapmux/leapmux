@@ -119,7 +119,7 @@ func TestLoadKimiCatalog(t *testing.T) {
 		assert.Equal(t, kimiThinkingDefaults{}, thinking)
 	})
 
-	t.Run("a configuration with no thinking table leaves Auto on the model's default", func(t *testing.T) {
+	t.Run("a configuration with no thinking table leaves the model's default as the configured level", func(t *testing.T) {
 		t.Parallel()
 		fake, server := newFakeKap(t)
 		fake.mu.Lock()

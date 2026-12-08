@@ -159,7 +159,9 @@ func (a *Agent) openStartupSession(opts agent.Options, timeout time.Duration) er
 	a.Mu.Lock()
 	catalog := a.catalog
 	a.Mu.Unlock()
-	wanted := kimiSettingsFromOptions(kimiSettings{permission: contracts.KimiDefaultMode, effort: agent.EffortAuto}, opts.Options)
+	// An effort that nobody chose stays empty: the session then states no level, and
+	// the server takes the one that the user's Kimi configuration gives.
+	wanted := kimiSettingsFromOptions(kimiSettings{permission: contracts.KimiDefaultMode}, opts.Options)
 	ctx, cancel := context.WithTimeout(a.Context(), timeout)
 	defer cancel()
 	a.Mu.Lock()

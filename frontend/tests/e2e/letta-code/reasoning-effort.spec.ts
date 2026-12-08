@@ -1,12 +1,76 @@
 import { expect } from '@playwright/test'
+import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { LETTA_REASONING_MODEL_ID, LETTA_VISION_MODEL_ID } from '../helpers/mockAgentEnvironment'
+import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { currentNativeAgent } from '../helpers/nativeScenario'
-import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { exerciseWorkerRestart } from '../helpers/nativeWorkerRestart'
+import { uniqueMarker } from '../helpers/shellArguments'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { lettaTest } from '../letta-fixtures'
 import { createProviderProcessTest } from '../provider-fixture-factory'
 import { LETTA_TITLE_RULE } from './housekeeping'
 import { LETTA_AGENT, nativeContext } from './scenarios'
+
+/** The second reasoning model of the mock, which keeps the levels of the first. */
+const LETTA_SECOND_REASONING_MODEL_ID = 'openai/gpt-5.5'
+
+// The agent of this workspace opens with no effort. Letta Code has no configured level, and the record of a new agent
+// holds no effort field, so the agent reports no level: the chip states that the configuration decides, and nothing
+// stores Auto for a choice that nobody made.
+lettaTest('shows no effort for a new agent and runs the model default', async ({ authenticatedReasoningLettaWorkspace, page, modelScript, leapmuxServer }) => {
+  const context = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedReasoningLettaWorkspace.workspaceId,
+  })
+  await waitForNativeSettingsHydrated(page)
+  await waitForNativeOptionApplied(context, 'effort', '')
+  await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+  const request = await sendNativeAnswer(context, 'Reply once with no effort.', `The unset effort reached this turn: ${uniqueMarker('UNSET')}.`)
+  expect(request.body).toHaveProperty('model', 'gpt-5.4')
+  expect(request.body).toHaveProperty('reasoning.effort', 'none')
+})
+
+// Auto writes null into every effort field of the conversation, live. A model switch applies a preset of the new
+// model, which replaces those nulls, so the provider writes them again, and Auto stays selected.
+lettaTest('keeps Auto across a model switch and a reload', async ({ authenticatedReasoningLettaWorkspace, page, modelScript, leapmuxServer }) => {
+  const context = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedReasoningLettaWorkspace.workspaceId,
+  })
+  await waitForNativeSettingsHydrated(page)
+  await chooseSettingsOption(page, 'effort-high')
+  await waitForSettingsIdle(page)
+  const before = await waitForNativeOptionApplied(context, 'effort', 'high')
+
+  await chooseSettingsOption(page, 'effort-auto')
+  await waitForSettingsIdle(page)
+  const auto = await waitForNativeOptionApplied(context, 'effort', 'auto')
+  expect(auto.agentSessionId, 'Auto applies without a new session').toBe(before.agentSessionId)
+  const first = await sendNativeAnswer(context, 'Reply once at Auto.', `Auto reached this turn: ${uniqueMarker('AUTO')}.`)
+  expect(first.body).toHaveProperty('model', 'gpt-5.4')
+  expect(first.body).toHaveProperty('reasoning.effort', 'none')
+
+  await chooseNativeModel(context, LETTA_SECOND_REASONING_MODEL_ID)
+  await waitForNativeOptionApplied(context, 'effort', 'auto')
+  await expectSettingsOptionChosen(page, 'effort-auto')
+  const switched = await sendNativeAnswer(context, 'Reply once at Auto after the switch.', `Auto reached the new model: ${uniqueMarker('AUTOSWITCH')}.`)
+  expect(switched.body).toHaveProperty('model', 'gpt-5.5')
+  expect(switched.body).toHaveProperty('reasoning.effort', 'none')
+
+  await exerciseRestoredNativeOption(context, {
+    groupId: 'effort',
+    value: 'auto',
+    nativeProof: (request) => {
+      expect(request.body).toHaveProperty('model', 'gpt-5.5')
+      expect(request.body).toHaveProperty('reasoning.effort', 'none')
+    },
+  })
+})
 
 lettaTest('applies effort and restores the native default without replacing the session', async ({ authenticatedReasoningLettaWorkspace, page, modelScript, leapmuxServer }) => {
   const context = await nativeContext({
@@ -65,7 +129,7 @@ lettaTest('keeps an offered effort when switching reasoning models', async ({ au
   })
   await exerciseModelSwitchKeepsOption(context, {
     kept: { groupId: 'effort', value: 'high' },
-    model: 'openai/gpt-5.5',
+    model: LETTA_SECOND_REASONING_MODEL_ID,
     nativeProof: (request) => {
       expect(request.body).toHaveProperty('model', 'gpt-5.5')
       expect(request.body).toHaveProperty('reasoning.effort', 'high')

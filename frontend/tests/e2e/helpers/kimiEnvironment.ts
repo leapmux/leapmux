@@ -19,6 +19,13 @@ export interface KimiModelAlias {
 export const KIMI_ACCOUNT_PROVIDER = 'managed:kimi-code'
 
 /**
+ * The thinking level of the `[thinking]` table of the configuration. Kimi Code binds a new session that states no
+ * level to it. It differs from the `default_effort` of both thinking models (High and Medium), so a spec can tell
+ * the configured level from the model's own default, which Auto runs.
+ */
+export const KIMI_CONFIGURED_THINKING_EFFORT = 'low'
+
+/**
  * The sign-in host of the mocked account, on the mock. The mock serves nothing there: the stored token never expires,
  * so Kimi Code never refreshes it, and a refresh would fail at the mock instead of reaching Kimi's own host.
  */
@@ -140,6 +147,9 @@ function kimiConfig(options: KimiEnvironmentOptions, hookCommand: string): strin
   return `default_model = "${options.thinking.alias}"
 telemetry = false
 auto_session_title = false
+
+[thinking]
+effort = "${KIMI_CONFIGURED_THINKING_EFFORT}"
 
 [providers.${provider}]
 type = "openai"
