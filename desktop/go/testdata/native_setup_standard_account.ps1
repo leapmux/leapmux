@@ -318,23 +318,41 @@ try {
     # See Enable-AuditListAccess for why the audit lists are not read with Get-Acl.
     Enable-AuditListAccess
     $auditSection = [Security.AccessControl.AccessControlSections]::Audit
+    $autoInherited = [Security.AccessControl.ControlFlags]::SystemAclAutoInherited
     foreach ($directory in @($prepared.scripts | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
         if (![IO.Path]::GetFullPath($directory).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The completion directory falls outside the disposable home.' }
         $parentAcl = [Security.AccessControl.DirectorySecurity]::new()
         $parentAcl.SetSecurityDescriptorBinaryForm([LeapMuxAuditList]::ReadAudit($directory), $auditSection)
         $parentAcl.AddAuditRule($inheritableRule)
-        [LeapMuxAuditList]::WriteAudit($directory, $parentAcl.GetSecurityDescriptorBinaryForm())
+        # Set-Acl and Explorer mark a changed audit list as auto-inherited. A new
+        # file marks the entries that it inherits as inherited only from such a
+        # list. The kernel call stores the control bits as given, so the fixture
+        # sets the mark itself.
+        $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($parentAcl.GetSecurityDescriptorBinaryForm(), 0)
+        $descriptor.SetFlags($descriptor.ControlFlags -bor $autoInherited)
+        $binary = [byte[]]::new($descriptor.BinaryLength)
+        $descriptor.GetBinaryForm($binary, 0)
+        [LeapMuxAuditList]::WriteAudit($directory, $binary)
+        $written = [Security.AccessControl.RawSecurityDescriptor]::new([LeapMuxAuditList]::ReadAudit($directory), 0)
+        if (!($written.ControlFlags -band $autoInherited) -or !$written.GetSddlForm($auditSection).Contains($account.SID.Value)) {
+            throw "The fixture did not establish an auto-inherited audit rule on $directory. Its audit list is $($written.GetSddlForm($auditSection))."
+        }
     }
     Invoke-StandardUser 'Apply' | Out-Null
     foreach ($path in $prepared.scripts) {
+        $binary = [LeapMuxAuditList]::ReadAudit($path)
         $scriptAcl = [Security.AccessControl.FileSecurity]::new()
-        $scriptAcl.SetSecurityDescriptorBinaryForm([LeapMuxAuditList]::ReadAudit($path), $auditSection)
+        $scriptAcl.SetSecurityDescriptorBinaryForm($binary, $auditSection)
         $inherited = @($scriptAcl.GetAuditRules($false, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
             $_.IsInherited -and $_.IdentityReference.Value -eq $account.SID.Value -and
             ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::WriteData) -and
             ($_.AuditFlags -band [Security.AccessControl.AuditFlags]::Success)
         })
-        if (!$inherited.Count) { throw 'The new completion script did not inherit the destination directory audit rule.' }
+        if (!$inherited.Count) {
+            $directoryAudit = [Security.AccessControl.RawSecurityDescriptor]::new([LeapMuxAuditList]::ReadAudit([IO.Path]::GetDirectoryName($path)), 0).GetSddlForm($auditSection)
+            $scriptAudit = [Security.AccessControl.RawSecurityDescriptor]::new($binary, 0).GetSddlForm($auditSection)
+            throw "The new completion script did not inherit the destination directory audit rule. The directory audit list is $directoryAudit, and the script audit list is $scriptAudit."
+        }
     }
     Invoke-StandardUser 'Uninstall' | Out-Null
     Write-Output 'The packaged CLI updated a standard-user PowerShell profile, inherited directory audit rules on managed scripts, and restored original bytes on uninstall twice.'

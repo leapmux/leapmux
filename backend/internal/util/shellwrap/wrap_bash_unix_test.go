@@ -3,13 +3,14 @@
 package shellwrap
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,7 +35,11 @@ func TestBashInvocationSourcesExactArgumentsAfterProfile(t *testing.T) {
 	assert.NotContains(t, entry, source)
 	assert.True(t, strings.HasSuffix(renderedWrapScript(t, &exec.Cmd{Args: []string{entry}}), source))
 
-	output, err := exec.CommandContext(testutil.DeadlineContext(t), shell, "-c", entry).CombinedOutput()
+	// A real shell start on a loaded runner can outlast the ten-second window
+	// of testutil.DeadlineContext, which limits mock-clock waits.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, shell, "-c", entry).CombinedOutput()
 	require.NoError(t, err, "%s", output)
 	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
 	require.Len(t, lines, 2, "%s", output)

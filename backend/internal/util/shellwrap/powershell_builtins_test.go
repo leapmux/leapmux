@@ -1,6 +1,7 @@
 package shellwrap
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,13 +9,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // powerShellModules are the qualifiers that the generated PowerShell may write
@@ -114,7 +115,11 @@ func TestWrapPowerShellCallsTheCmdletsPastProfileFunctions(t *testing.T) {
 			link := filepath.Join(t.TempDir(), "cli-1")
 			decoy := filepath.Join(t.TempDir(), "decoy")
 			quote := shellquote.PowerShell.Quote
-			cmd, delimiter, _ := wrapTestCommand(t, testutil.DeadlineContext(t), WrapSpec{
+			// A real PowerShell start on a loaded runner can outlast the ten-second
+			// window of testutil.DeadlineContext, which limits mock-clock waits.
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd, delimiter, _ := wrapTestCommand(t, ctx, WrapSpec{
 				Shell: shell, Launch: Spec{Program: executable}, BaseArgs: []string{"-test.run=^TestPinnedEnvironmentChild$"},
 				ControlCLIVar: cliVar,
 				StripEnvKeys:  []string{"LEAPMUX_TEST_STRIPPED"}, SetEnv: []string{"PRIVATE_TOKEN=pinned"}, WorkingDir: home,
