@@ -2,7 +2,6 @@ import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { codewhaleTest } from '../codewhale-fixtures'
 import { CODEWHALE_VISION_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
@@ -13,7 +12,7 @@ import { withNativeWorker } from '../helpers/nativeWorker'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { getGlobalState } from '../helpers/server'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 
 /** Open overrides that remove any pinned effort, so the agent opens as one that nobody chose an effort for. */
 const UNSET_EFFORT = {
@@ -85,7 +84,7 @@ codewhaleTest('runs the configured level for a new agent with no effort', async 
     await openNativeAgent(context, { overrides: UNSET_EFFORT })
     await waitForNativeSettingsHydrated(context.page)
     await waitForNativeOptionApplied(context, 'effort', '')
-    await expectSettingsChip(context.page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(context.page)
     const request = await sendNativeAnswer(context, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
     expect(request.body).toHaveProperty('reasoning_effort', CONFIGURED_EFFORT)
   })

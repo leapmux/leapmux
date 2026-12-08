@@ -1,10 +1,9 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { MOCK_MODELS, QODER_ALTERNATE_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForSettingsIdle } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
 
 /** The Extended Thinking group of the Qoder provider, and its values. */
@@ -30,7 +29,7 @@ qoderTest.describe('Qoder CLI extended thinking', () => {
   qoderTest('turns native thinking off and on before and after reload', async ({ native }) => {
     // The native session takes a launch flag after its first turn.
     await sendNativeAnswer(native, 'Reply once before the thinking setting changes.', 'The first turn answered.')
-    await expectSettingsChip(native.page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(native.page)
     await exerciseNativeOptionSequence(native, {
       groupId: THINKING,
       steps: [

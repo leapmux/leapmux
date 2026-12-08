@@ -1,7 +1,7 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { create } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL, unsetEffortLabel } from '../../../src/components/chat/settingsGroups'
+import { unsetEffortLabel } from '../../../src/components/chat/settingsGroups'
 import { AvailableOptionGroupSchema, AvailableOptionSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { MUSE_CONFIGURED_EFFORT, MUSE_MODEL_EFFORTS } from '../helpers/museEnvironment'
@@ -10,7 +10,7 @@ import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { exerciseWorkerRestart } from '../helpers/nativeWorkerRestart'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { museTest } from '../muse-fixtures'
 import { createProviderProcessTest } from '../provider-fixture-factory'
 import { MUSE_AGENT, nativeContext } from './scenarios'
@@ -117,7 +117,7 @@ museTest('runs the configured level for a new agent with no effort', async ({ au
   await openNativeAgent(native, { overrides: UNSET_EFFORT })
   await waitForNativeSettingsHydrated(page)
   await waitForUnsetEffort(native, '')
-  await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+  await expectUnsetEffortChip(page)
   const request = await sendNativeAnswer(native, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
   expectModelAtEffort(request, MOCK_MODELS.muse, MUSE_CONFIGURED_EFFORT)
 })

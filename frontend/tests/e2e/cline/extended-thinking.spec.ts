@@ -6,7 +6,6 @@ import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { agentOpenOptions } from '../agentSettings'
 import { clineTest } from '../cline-fixtures'
 import { openAgentViaAPI } from '../helpers/api'
@@ -18,7 +17,7 @@ import { currentNativeAgent, expectSameNativeSession, nativeOptionValue } from '
 import { exerciseNativeOptionSequence } from '../helpers/nativeSettings'
 import { withPrivateNativeWorkspace } from '../helpers/privateNativeWorkspace'
 import { queuedInputRow } from '../helpers/steer'
-import { chooseSettingsOption, expectSettingsChip, inputQueue, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectUnsetEffortChip, inputQueue, sendMessage, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
 import { CLINE_AGENT, nativeContext } from './scenarios'
 
 async function withThinkingWorkspace(
@@ -143,7 +142,7 @@ clineTest('runs the configured effort for a new agent, and Auto drops it without
     expectNativeThinking(await sendNativeAnswer(native, 'Remember this before changing the effort.', contextMarker), 'low')
     const before = await currentNativeAgent(native)
     expect(nativeOptionValue(before, 'effort') ?? '', 'a new agent reports no effort').toBe('')
-    await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(page)
     await chooseSettingsOption(page, 'effort-auto')
     await waitForSettingsIdle(page)
     await exerciseNativeOptionSequence(native, {

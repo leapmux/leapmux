@@ -1,13 +1,12 @@
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { copilotTest } from '../copilot-fixtures'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { currentNativeAgent, nativeOptionValue } from '../helpers/nativeScenario'
 import { chooseNativeModel, exerciseModelSwitchKeepsOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { withUnsetEffortWorker } from '../helpers/unsetEffortWorker'
 import { nativeContext } from './scenarios'
 import { exerciseCopilotPlanAndEffort } from './settingsScenario'
@@ -92,7 +91,7 @@ copilotTest('hides the effort for a model without levels and stops stating the c
   await expectEffortHiddenForModel(native, { model: MOCK_MODELS.goose, effortGroupId: 'effort' })
   await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
   await waitForUnsetEffort(native, '')
-  await expectSettingsChip(native.page, UNSET_EFFORT_LABEL)
+  await expectUnsetEffortChip(native.page)
   expect((await sendNativeAnswer(native, 'Reply once after the model round trip.', 'The round trip answered.')).body)
     .toMatchObject({
       model: MOCK_MODELS.gooseReasoning,
@@ -115,13 +114,13 @@ copilotTest('a new agent runs the effort that Copilot chooses', async ({ authent
     await waitForNativeSettingsHydrated(page)
     await waitForNativeOptionApplied(context, 'model', MOCK_MODELS.openai)
     await waitForUnsetEffort(context, '')
-    await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(page)
     expect((await sendNativeAnswer(context, 'Reply once at the effort that Copilot chooses.', 'Copilot chose the effort.')).body)
       .toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: 'medium' })
     expect(nativeOptionValue(await currentNativeAgent(context), 'effort') ?? '').toBe('')
     await page.reload()
     await waitForNativeSettingsHydrated(page)
-    await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(page)
     expect(nativeOptionValue(await currentNativeAgent(context), 'effort') ?? '', 'the reload finds no stored effort').toBe('')
   })
 })

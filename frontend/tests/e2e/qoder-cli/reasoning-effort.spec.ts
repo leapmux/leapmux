@@ -2,7 +2,7 @@ import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { create } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL, unsetEffortLabel } from '../../../src/components/chat/settingsGroups'
+import { unsetEffortLabel } from '../../../src/components/chat/settingsGroups'
 import { AvailableOptionGroupSchema, AvailableOptionSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { MOCK_MODELS, QODER_ALTERNATE_MODEL_ID, QODER_MODEL_ID, QODER_REASONING_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
@@ -10,7 +10,7 @@ import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { QODER_CONFIGURED_EFFORT, QODER_MODEL_DEFAULT_EFFORT } from '../helpers/qoderEnvironment'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
 
 /** Require a native request of `model` at `effort`. */
@@ -126,7 +126,7 @@ qoderTest.describe('Qoder CLI new agent effort', () => {
   qoderTest('runs the configured level, or the model default when none is configured', async ({ native }) => {
     await waitForNativeSettingsHydrated(native.page)
     await waitForUnsetEffort(native, '')
-    await expectSettingsChip(native.page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(native.page)
     const unset = await sendNativeAnswer(native, 'Reply once with no effort.', `The unset effort reached this turn: ${uniqueMarker('UNSET')}.`)
     expectModelAtEffort(unset, MOCK_MODELS.deepseek, QODER_MODEL_DEFAULT_EFFORT)
 

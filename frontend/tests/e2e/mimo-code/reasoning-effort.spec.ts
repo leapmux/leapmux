@@ -5,7 +5,7 @@ import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { withNativeWorker } from '../helpers/nativeWorker'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { mimoTest } from '../mimo-fixtures'
 import { nativeContext } from './scenarios'
 
@@ -83,7 +83,7 @@ mimoTest('hides the effort for a model without levels and leaves no effort after
 
   await chooseNativeModel(native, MIMO_MODEL)
   await waitForUnsetEffort(native, '')
-  await expectSettingsChip(page, 'Configured')
+  await expectUnsetEffortChip(page)
   const request = await sendNativeAnswer(native, 'Reply once after the model round trip.', 'MiMo answered after the round trip.')
   expectModelOptions(request)
 })

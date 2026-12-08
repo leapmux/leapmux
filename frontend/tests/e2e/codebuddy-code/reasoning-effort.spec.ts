@@ -1,11 +1,10 @@
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { CODEBUDDY_EFFORT_LEVEL, CODEBUDDY_MODE } from '../../../src/generated/contracts/codebuddy-protocol'
 import { codebuddyTest } from '../codebuddy-fixtures'
 import { CODEBUDDY_ALT_MODEL_ID, CODEBUDDY_ALT_MODEL_WIRE_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForUnsetEffort } from '../helpers/nativeSettings'
-import { chooseSettingsOption, closeComposerMenus, expectNoSettingsChip, expectSettingsChip, expectSettingsOptionChosen, openPlusMenu, openSettingsMenu, settingsGroupTrigger, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, closeComposerMenus, expectNoSettingsChip, expectSettingsChip, expectSettingsOptionChosen, expectUnsetEffortChip, openPlusMenu, openSettingsMenu, settingsGroupTrigger, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 
 codebuddyTest.describe('CodeBuddy Code settings', () => {
   // The fixture agent opens with no effort, so it launches without `--effort`, and CodeBuddy runs the level of its own
@@ -15,7 +14,7 @@ codebuddyTest.describe('CodeBuddy Code settings', () => {
     const { page } = native
     await waitForSettingsHydrated(page)
     await waitForUnsetEffort(native, '')
-    await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(page)
     await expectNoSettingsChip(page, 'Medium')
   })
 

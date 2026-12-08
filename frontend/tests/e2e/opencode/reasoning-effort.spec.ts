@@ -4,7 +4,7 @@ import { MOCK_MODELS, MOCK_PROVIDER_IDS, OPENCODE_FAMILY_PLAIN_MODEL_ID } from '
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { opencodeTest } from '../opencode-fixtures'
 import { nativeContext } from './scenarios'
 import { exercisePlanAndEffort } from './settingsScenario'
@@ -89,7 +89,7 @@ opencodeTest('a new agent that nobody chose an effort for reports none', async (
     },
   })
   await waitForUnsetEffort(native, '')
-  await expectSettingsChip(page, 'Configured')
+  await expectUnsetEffortChip(page)
   const request = await sendNativeAnswer(native, 'Reply once with no chosen effort.', 'OpenCode answered with no chosen effort.')
   expectModelDefault(request, MOCK_MODELS.zai)
 })

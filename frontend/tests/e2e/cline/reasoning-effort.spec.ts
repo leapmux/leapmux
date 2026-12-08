@@ -1,10 +1,9 @@
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { clineTest } from '../cline-fixtures'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsChip, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectUnsetEffortChip, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { nativeContext } from './scenarios'
 
 /**
@@ -82,7 +81,7 @@ clineTest.describe('Cline model switch', () => {
     await expectEffortHiddenForModel(context, { model: MOCK_MODELS.cline, effortGroupId: 'effort' })
     await chooseNativeModel(context, 'deepseek-v4-pro')
     await waitForUnsetEffort(context, '')
-    await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+    await expectUnsetEffortChip(page)
     const request = await sendNativeAnswer(context, 'Reply once after the model round trip.', 'The round trip answered.')
     expect(request.body).toMatchObject({ model: 'deepseek-v4-pro' })
     expect(request.body).not.toHaveProperty('reasoning_effort')

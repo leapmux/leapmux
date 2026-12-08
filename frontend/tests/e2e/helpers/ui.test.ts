@@ -90,6 +90,7 @@ import {
   toolRows,
   toolRunningBadge,
   treeRow,
+  unsetEffortChipText,
   viewersGroupRow,
   visibleText,
   waitForAgentIdle,
@@ -1481,6 +1482,29 @@ describe('expectNoSettingsOptionChosen', () => {
     const { page, checks } = menuWith({ rows: 0, selected: 0 })
     await expect(expectNoSettingsOptionChosen(page, 'effort')).rejects.toThrow('toHaveCount')
     expect(checks).toEqual([`${OPTION_ROWS} not to.have.count 0`])
+  })
+})
+
+describe('unsetEffortChipText', () => {
+  it('matches only the whole chip of an effort that reports no level', () => {
+    const pattern = unsetEffortChipText()
+    expect(pattern.test('Configured')).toBe(true)
+    expect(pattern.test(' Configured ')).toBe(true)
+    expect(pattern.test('Low (configured)')).toBe(false)
+    expect(pattern.test('Configured effort')).toBe(false)
+  })
+
+  it('names the observed level and matches nothing else', () => {
+    const pattern = unsetEffortChipText('Low')
+    expect(pattern.test('Low (configured)')).toBe(true)
+    expect(pattern.test('Configured')).toBe(false)
+    expect(pattern.test('Very Low (configured)')).toBe(false)
+    expect(pattern.test('Low')).toBe(false)
+  })
+
+  it('escapes a level that holds a regular-expression character', () => {
+    expect(unsetEffortChipText('Low effort (beta)').test('Low effort (beta) (configured)')).toBe(true)
+    expect(unsetEffortChipText('x.y').test('xzy (configured)')).toBe(false)
   })
 })
 

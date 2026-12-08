@@ -1,12 +1,11 @@
 import { expect } from '@playwright/test'
-import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { LETTA_REASONING_MODEL_ID, LETTA_VISION_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { exerciseWorkerRestart } from '../helpers/nativeWorkerRestart'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { lettaTest } from '../letta-fixtures'
 import { createProviderProcessTest } from '../provider-fixture-factory'
 import { LETTA_TITLE_RULE } from './housekeeping'
@@ -27,7 +26,7 @@ lettaTest('shows no effort for a new agent and runs the model default', async ({
   })
   await waitForNativeSettingsHydrated(page)
   await waitForUnsetEffort(context, '')
-  await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+  await expectUnsetEffortChip(page)
   const request = await sendNativeAnswer(context, 'Reply once with no effort.', `The unset effort reached this turn: ${uniqueMarker('UNSET')}.`)
   expect(request.body).toHaveProperty('model', 'gpt-5.4')
   expect(request.body).toHaveProperty('reasoning.effort', 'none')

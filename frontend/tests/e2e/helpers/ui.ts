@@ -7,7 +7,7 @@ import process from 'node:process'
 import { fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { permissionPresetAvailable, permissionPresetsFromProto } from '../../../src/components/chat/providerSettings'
-import { hasOptions } from '../../../src/components/chat/settingsGroups'
+import { hasOptions, UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
 import { AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
@@ -15,6 +15,7 @@ import { LocateTabResponseSchema } from '../../../src/generated/proto/leapmux/v1
 import { accountStorageKey, getTtlForKey, KEY_BROWSER_PREFS, PREFIX_EDITOR_DRAFT, PREFIX_FILES_SORT_ORDER, storageAccountFor } from '../../../src/lib/browserStorage'
 import { isObject } from '../../../src/lib/jsonPick'
 import { markdownToPlainText } from '../../../src/lib/markdownPlainText'
+import { escapeRegExp } from '../../../src/lib/regexp'
 import { contrast, cssColor4ToSrgb } from '../../../src/styles/colorMath'
 import { callHub, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { solveCaptchaViaUI } from './captcha'
@@ -1546,6 +1547,24 @@ export function settingsChips(page: Page) {
 /** Assert that some status-bar chip displays `text`. */
 export async function expectSettingsChip(page: Page, text: string | RegExp) {
   await expect(settingsChips(page).filter({ hasText: text })).not.toHaveCount(0)
+}
+
+/**
+ * The whole text of the effort chip of an effort that nobody chose. With `observed`, the chip names the level that the
+ * agent's configuration runs: "<observed> (configured)". Without it, the agent reports no level, and the chip reads
+ * exactly "Configured". A string filter is a case-insensitive substring match, which cannot tell "Configured" from
+ * "Low (configured)", so the pattern matches the whole text.
+ */
+export function unsetEffortChipText(observed?: string): RegExp {
+  const label = observed === undefined
+    ? UNSET_EFFORT_LABEL
+    : `${observed} (${UNSET_EFFORT_LABEL.toLowerCase()})`
+  return new RegExp(`^\\s*${escapeRegExp(label)}\\s*$`)
+}
+
+/** Assert the effort chip of an effort that nobody chose (see {@link unsetEffortChipText}). */
+export async function expectUnsetEffortChip(page: Page, observed?: string) {
+  await expectSettingsChip(page, unsetEffortChipText(observed))
 }
 
 /** Assert that NO status-bar chip displays `text`. */
