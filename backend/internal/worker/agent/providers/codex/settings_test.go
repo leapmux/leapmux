@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -323,6 +324,72 @@ func TestCodexOptionGroups_AChosenEffortHasNoObservedValue(t *testing.T) {
 		require.NotNil(t, group)
 		assert.Equal(t, selection, group.GetCurrentValue())
 		assert.Empty(t, group.GetObservedValue(), "selection %q", selection)
+	}
+}
+
+// codexRefreshRecorder keeps each settings refresh map as Codex sent it. The Worker
+// merges a refresh as a delta: an empty value deletes the stored key, and an absent
+// key keeps it. The test sink reads an absent key and an empty value alike.
+type codexRefreshRecorder struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (r *codexRefreshRecorder) PersistSettingsRefresh(refresh optionmap.Map) {
+	r.mu.Lock()
+	r.refreshes = append(r.refreshes, refresh.Clone())
+	r.mu.Unlock()
+	r.Sink.PersistSettingsRefresh(refresh)
+}
+
+func (r *codexRefreshRecorder) last(t *testing.T) optionmap.Map {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	require.NotEmpty(t, r.refreshes)
+	return r.refreshes[len(r.refreshes)-1]
+}
+
+// A refresh is a delta that the Worker merges, and an empty value DELETES the stored
+// key. publishSettings and thread/settings/updated send their refresh
+// asynchronously, so an empty effort could delete a choice that the Worker stored a
+// moment earlier. While nobody chose an effort, the refresh omits it. A chosen
+// effort is sent.
+func TestCodexSettingsRefreshOmitsAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name      string
+		selection string
+	}{
+		{name: "an unset effort"},
+		{name: "a chosen level", selection: "low"},
+		{name: "a chosen auto", selection: agent.EffortAuto},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			})
+			recorder := &codexRefreshRecorder{Sink: sink}
+			a.sink = agent.NewProviderServices(recorder)
+			a.threadID = "thread-1"
+			a.effort = test.selection
+			a.availableModels = codexDefaultModels
+
+			a.publishSettings()
+			published, present := recorder.last(t)[agent.OptionIDEffort]
+			assert.Equal(t, test.selection != "", present, "publishSettings")
+			assert.Equal(t, test.selection, published)
+
+			a.handleThreadSettingsUpdated(json.RawMessage(`{"threadId":"thread-1","threadSettings":{"model":"gpt-5.4","effort":"high"}}`))
+			echoed, present := recorder.last(t)[agent.OptionIDEffort]
+			assert.Equal(t, test.selection != "", present, "thread/settings/updated")
+			if test.selection == "" {
+				assert.Empty(t, echoed)
+			}
+		})
 	}
 }
 

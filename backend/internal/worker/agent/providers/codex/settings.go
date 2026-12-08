@@ -131,10 +131,23 @@ func (a *Agent) codexAxisValuesLocked() map[string]string {
 // settingsRefreshLocked includes permission values only after Codex accepts
 // them. The Worker keeps the stored values for axes absent from this refresh.
 // Caller holds a.Mu.
+//
+// The Worker merges a refresh as a delta: an empty value DELETES the stored key, and
+// an absent key keeps it. So the refresh omits each axis that the agent holds no value
+// for, which in practice is the effort while nobody chose one. publishSettings and
+// thread/settings/updated send their refresh asynchronously, so an empty value could
+// delete a choice that the Worker stored a moment earlier. A live update that drops
+// an axis needs no empty value either: settleAppliedSettings deletes an axis that the
+// update no longer surfaces.
 func (a *Agent) settingsRefreshLocked() map[string]string {
 	values := a.codexAxisValuesLocked()
 	if !a.permissionsAcknowledged {
 		for _, id := range codexPermissionOptionIDs {
+			delete(values, id)
+		}
+	}
+	for id, value := range values {
+		if value == "" {
 			delete(values, id)
 		}
 	}
