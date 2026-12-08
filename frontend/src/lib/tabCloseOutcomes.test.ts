@@ -4,10 +4,20 @@ import { TAB_CLOSE_CLIENT_WAIT_MS } from '~/generated/contracts/tab-close'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 
 let identity = new AbortController()
+let pool = new AbortController()
+let signedIn = true
 
+// The real open scope: its signal also aborts when the channel pool closes,
+// as a WebSocket reconnect does, and only its identity signal follows the
+// account.
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
-    captureOpenScope: () => ({ signal: identity.signal }),
+    captureOpenScope: () => signedIn
+      ? {
+          identity: { signal: identity.signal },
+          signal: AbortSignal.any([pool.signal, identity.signal]),
+        }
+      : { identity: undefined, signal: pool.signal },
   },
 }))
 
@@ -28,6 +38,8 @@ function track<T>(promise: Promise<T>) {
 describe('awaitTabCloseOutcome', () => {
   beforeEach(() => {
     identity = new AbortController()
+    pool = new AbortController()
+    signedIn = true
   })
 
   afterEach(() => {
@@ -77,6 +89,34 @@ describe('awaitTabCloseOutcome', () => {
     deliverTabCloseOutcome('w-1', waiter.closeId, confirmed)
 
     await expect(waiter.outcome).resolves.toBeUndefined()
+  })
+
+  it('keeps waiting when the channel pool closes for a reconnect', async () => {
+    const waiter = awaitTabCloseOutcome('w-1')
+    const state = track(waiter.outcome)
+
+    // The new subscription replays the outcome after the reconnect.
+    pool.abort()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(state.settled).toBe(false)
+
+    deliverTabCloseOutcome('w-1', waiter.closeId, confirmed)
+    await expect(waiter.outcome).resolves.toBe(confirmed)
+  })
+
+  it('keeps waiting through a pool close without an identity', async () => {
+    signedIn = false
+    const waiter = awaitTabCloseOutcome('w-1')
+    const state = track(waiter.outcome)
+
+    pool.abort()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(state.settled).toBe(false)
+
+    deliverTabCloseOutcome('w-1', waiter.closeId, confirmed)
+    await expect(waiter.outcome).resolves.toBe(confirmed)
   })
 
   it('resolves undefined when the identity of the open scope ends', async () => {

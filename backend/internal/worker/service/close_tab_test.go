@@ -153,16 +153,21 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAWorktreeWhoseHeadMoved(t *tes
 		change func(t *testing.T, dir string)
 		// moved returns the expected text of the new HEAD in the detail.
 		moved func(t *testing.T, dir string) string
+		// branchTip returns the commit that the reviewed branch must point at
+		// after the refused close.
+		branchTip func(t *testing.T, dir, reviewed string) string
 	}{
 		{
-			name:   "a new commit",
-			change: func(t *testing.T, dir string) { run(t, dir, "git", "commit", "--allow-empty", "-m", "late") },
-			moved:  func(t *testing.T, dir string) string { return headCommitOf(t, dir)[:shortSHALen] },
+			name:      "a new commit",
+			change:    func(t *testing.T, dir string) { run(t, dir, "git", "commit", "--allow-empty", "-m", "late") },
+			moved:     func(t *testing.T, dir string) string { return headCommitOf(t, dir)[:shortSHALen] },
+			branchTip: func(t *testing.T, dir, _ string) string { return headCommitOf(t, dir) },
 		},
 		{
-			name:   "an orphan checkout",
-			change: func(t *testing.T, dir string) { run(t, dir, "git", "checkout", "--orphan", "gone") },
-			moved:  func(*testing.T, string) string { return "an unborn HEAD" },
+			name:      "an orphan checkout",
+			change:    func(t *testing.T, dir string) { run(t, dir, "git", "checkout", "--orphan", "gone") },
+			moved:     func(*testing.T, string) string { return "an unborn HEAD" },
+			branchTip: func(_ *testing.T, _, reviewed string) string { return reviewed },
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -172,6 +177,7 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAWorktreeWhoseHeadMoved(t *tes
 			reviewed := headCommitOf(t, fx.wtDir)
 			tc.change(t, fx.wtDir)
 			detail := "HEAD moved from " + reviewed[:shortSHALen] + " to " + tc.moved(t, fx.wtDir) + " after the Close last tab dialog read it."
+			wantTip := tc.branchTip(t, fx.wtDir, reviewed)
 
 			resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 				Tab:                agentTabIdent(fx.tabID),
@@ -183,6 +189,7 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAWorktreeWhoseHeadMoved(t *tes
 			row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
 			require.NoError(t, err)
 			require.True(t, localBranchExists(t, row.RepoRoot, branch), "the reviewed branch stays")
+			assert.Equal(t, wantTip, strings.TrimSpace(run(t, row.RepoRoot, "git", "rev-parse", "refs/heads/"+branch)), "the branch keeps its commits")
 		})
 	}
 }

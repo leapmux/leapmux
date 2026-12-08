@@ -335,8 +335,17 @@ func TestCloseTabBehindAReconcilerProbeStillRemoves(t *testing.T) {
 	}()
 	awaitSignal(t, probing, "the reconciler probe did not reach its check")
 
-	// The handler waits for the creation lock that the probe holds.
+	// The handler waits for the creation lock that the probe holds. The gate
+	// opens only once the close waits there, so the close meets a running
+	// probe instead of arriving after it.
 	closing := startClose(t, fx.d, t.Context(), &leapmuxv1.CloseTabRequest{Tab: tab, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})
+	key := creationKey{owner: "user-1", tabID: fx.tabID}
+	require.Eventually(t, func() bool {
+		fx.svc.creations.mu.Lock()
+		defer fx.svc.creations.mu.Unlock()
+		entry := fx.svc.creations.locks[key]
+		return entry != nil && entry.users == 2
+	}, 30*time.Second, time.Millisecond, "the close must wait for the creation lock that the probe holds")
 	release()
 	outcome := closing.wait(t, fx.svc)
 

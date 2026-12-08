@@ -129,7 +129,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   // awaitTabCloseOutcome reads the identity signal of the open scope.
   channelManager: {
-    captureOpenScope: () => ({ signal: new AbortController().signal }),
+    captureOpenScope: () => ({
+      identity: { signal: new AbortController().signal },
+    }),
   },
 }))
 

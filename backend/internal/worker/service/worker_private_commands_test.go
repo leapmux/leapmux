@@ -1308,6 +1308,42 @@ func privateBootstrap(t *testing.T, svc *Service, d testRPCDispatcher, caller ch
 	return events
 }
 
+// subscribePrivate holds a private event subscription of caller open for the
+// rest of the test, and returns the writer that receives its frames.
+func subscribePrivate(t *testing.T, svc *Service, d testRPCDispatcher, caller channel.Caller) *testResponseWriter {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	w := newTestWriter()
+	done := make(chan struct{})
+	before := privateSubscriberCount(svc, caller.UserID)
+	go func() {
+		defer close(done)
+		dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, w)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	require.Eventually(t, func() bool { return privateSubscriberCount(svc, caller.UserID) > before }, 30*time.Second, 5*time.Millisecond)
+	return w
+}
+
+// awaitPrivateSentinel publishes an SshHostsChanged with the host id sentinel
+// to owner, and waits until w receives it. Every event published before the
+// sentinel has then reached w, or never will.
+func awaitPrivateSentinel(t *testing.T, svc *Service, owner userid.UserID, w *testResponseWriter, sentinel string) {
+	t.Helper()
+	svc.PrivateEvents.PublishSshHostsChanged(owner, []*leapmuxv1.SshHost{{Id: sentinel}})
+	require.Eventually(t, func() bool {
+		for _, event := range decodePrivateFrames(t, w) {
+			if hosts := event.GetSshHostsChanged().GetHosts(); len(hosts) == 1 && hosts[0].GetId() == sentinel {
+				return true
+			}
+		}
+		return false
+	}, 30*time.Second, 5*time.Millisecond, "the sentinel must arrive")
+}
+
 // closeOutcomeIDs lists the close_id of each TabCloseFinished among events.
 func closeOutcomeIDs(events []*leapmuxv1.WorkerPrivateEvent) []string {
 	var ids []string
@@ -1439,24 +1475,8 @@ func TestTabCloseFinishedIsVisibleToCallersThatMayClose(t *testing.T) {
 		require.True(t, canWriteArtifactViewer(directWrite), "fixture: the direct subscriber may close a viewer")
 		require.False(t, canWriteArtifactViewer(localControl), "fixture: the local-control subscriber may not")
 
-		subscribe := func(caller channel.Caller) *testResponseWriter {
-			ctx, cancel := context.WithCancel(t.Context())
-			w := newTestWriter()
-			done := make(chan struct{})
-			before := privateSubscriberCount(svc, caller.UserID)
-			go func() {
-				defer close(done)
-				dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure}, w)
-			}()
-			t.Cleanup(func() {
-				cancel()
-				<-done
-			})
-			require.Eventually(t, func() bool { return privateSubscriberCount(svc, caller.UserID) > before }, 30*time.Second, 5*time.Millisecond)
-			return w
-		}
-		liveDirect := subscribe(directWrite)
-		liveLocal := subscribe(localControl)
+		liveDirect := subscribePrivate(t, svc, d, directWrite)
+		liveLocal := subscribePrivate(t, svc, d, localControl)
 		startCloseAs(t, d, t.Context(), direct, &leapmuxv1.CloseTabRequest{
 			Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "viewer-1"}, CloseId: "viewer-close",
 		}).wait(t, svc)
@@ -1465,15 +1485,7 @@ func TestTabCloseFinishedIsVisibleToCallersThatMayClose(t *testing.T) {
 		}, 30*time.Second, 5*time.Millisecond, "the direct subscriber sees the live outcome")
 		// A sentinel published after the outcome reaches the local-control
 		// subscriber, so the outcome would have arrived before it.
-		svc.PrivateEvents.PublishSshHostsChanged(owner, []*leapmuxv1.SshHost{{Id: "after-close"}})
-		require.Eventually(t, func() bool {
-			for _, event := range decodePrivateFrames(t, liveLocal) {
-				if len(event.GetSshHostsChanged().GetHosts()) == 1 && event.GetSshHostsChanged().GetHosts()[0].GetId() == "after-close" {
-					return true
-				}
-			}
-			return false
-		}, 30*time.Second, 5*time.Millisecond, "the sentinel must reach the local-control subscriber")
+		awaitPrivateSentinel(t, svc, owner, liveLocal, "after-close")
 		assert.NotContains(t, closeOutcomeIDs(decodePrivateFrames(t, liveLocal)), "viewer-close", "the local-control subscriber does not see the live outcome")
 		assert.Equal(t, []string{"viewer-close"}, closeOutcomeIDs(privateBootstrap(t, svc, d, directWrite)))
 		assert.Empty(t, closeOutcomeIDs(privateBootstrap(t, svc, d, localControl)))
@@ -1482,11 +1494,21 @@ func TestTabCloseFinishedIsVisibleToCallersThatMayClose(t *testing.T) {
 	t.Run("a worktree removal outcome needs git:write", func(t *testing.T) {
 		t.Parallel()
 		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "outcome-git-write")
+		agentOnly := subscriber(t, "worker:read agent:write")
+		gitWrite := subscriber(t, "worker:read agent:write git:write")
+		liveAgentOnly := subscribePrivate(t, fx.svc, fx.d, agentOnly)
+		liveGitWrite := subscribePrivate(t, fx.svc, fx.d, gitWrite)
 		removed := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
 			Tab: agentTabIdent(fx.tabID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, CloseId: "remove-close",
 		})
 		require.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, removed.GetWorktreeRemoval())
-		assert.Empty(t, closeOutcomeIDs(privateBootstrap(t, fx.svc, fx.d, subscriber(t, "worker:read agent:write"))))
-		assert.Equal(t, []string{"remove-close"}, closeOutcomeIDs(privateBootstrap(t, fx.svc, fx.d, subscriber(t, "worker:read agent:write git:write"))))
+
+		require.Eventually(t, func() bool {
+			return slices.Contains(closeOutcomeIDs(decodePrivateFrames(t, liveGitWrite)), "remove-close")
+		}, 30*time.Second, 5*time.Millisecond, "the git:write subscriber sees the live outcome")
+		awaitPrivateSentinel(t, fx.svc, owner, liveAgentOnly, "after-remove")
+		assert.NotContains(t, closeOutcomeIDs(decodePrivateFrames(t, liveAgentOnly)), "remove-close", "a subscriber without git:write does not see the live outcome")
+		assert.Empty(t, closeOutcomeIDs(privateBootstrap(t, fx.svc, fx.d, agentOnly)))
+		assert.Equal(t, []string{"remove-close"}, closeOutcomeIDs(privateBootstrap(t, fx.svc, fx.d, gitWrite)))
 	})
 }

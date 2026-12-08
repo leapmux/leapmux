@@ -805,9 +805,12 @@ type closeOutcomeWatch struct {
 }
 
 // newCloseOutcomeWatch builds the watch of a close that w sends. It reads the
-// private events as `leapmux events` does: over local IPC inside a tab, or on
-// the E2EE channel that w already holds when it reaches the Worker through the
-// Hub, so the close pays for one channel handshake.
+// private events as `leapmux events` does: over local IPC inside a tab, or over
+// an E2EE channel when it reaches the Worker through the Hub. A subscription
+// uses the channel that w already holds while that channel lives, so the close
+// pays for one channel handshake. A channel ends with its connection, so after
+// it ended, each subscription opens a fresh channel, and the bootstrap of that
+// subscription replays the outcome that the Worker keeps.
 func newCloseOutcomeWatch(w workerCall) closeOutcomeWatch {
 	source := func(ctx context.Context, onEvent func(*leapmuxv1.WorkerPrivateEvent)) error {
 		if w.openErr != nil {
@@ -818,10 +821,15 @@ func newCloseOutcomeWatch(w workerCall) closeOutcomeWatch {
 			return err
 		}
 		decode := privateEventDecoder(onEvent)
-		if w.ch != nil {
+		const procedure = leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure
+		switch {
+		case w.ch != nil && w.ch.Context().Err() == nil:
 			return readPrivateEventsOnChannel(ctx, w.ch, payload, decode)
+		case w.hub != nil:
+			return streamWorkerInner(ctx, w.hub, w.workerID, procedure, payload, decode)
+		default:
+			return streamWorkerInner(ctx, w.ipc, w.workerID, procedure, payload, decode)
 		}
-		return streamWorkerInner(ctx, w.ipc, w.workerID, leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure, payload, decode)
 	}
 	return closeOutcomeWatch{source: source, clock: quartz.NewReal()}
 }

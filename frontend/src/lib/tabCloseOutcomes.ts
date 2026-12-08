@@ -38,8 +38,10 @@ export interface TabCloseOutcomeWaiter {
   /**
    * Resolves with the outcome that the Worker reported. Resolves `undefined`
    * when no outcome arrives within `TAB_CLOSE_CLIENT_WAIT_MS`, on `cancel()`,
-   * or when the account of the page changes. A Worker restart loses the
-   * outcome, so the wait has a limit.
+   * or when the identity of the page's channels ends, as at a sign-out. A
+   * Worker restart loses the outcome, so the wait has a limit. A reconnect
+   * does not end the wait: the bootstrap of the new subscription replays the
+   * outcome.
    */
   outcome: Promise<TabCloseOutcome | undefined>
   /** Stops waiting, for a request that the Worker refused. */
@@ -49,7 +51,10 @@ export interface TabCloseOutcomeWaiter {
 /** Registers a waiter for the outcome of one close on `workerId`. */
 export function awaitTabCloseOutcome(workerId: string): TabCloseOutcomeWaiter {
   const closeId = crypto.randomUUID()
-  const { signal } = channelManager.captureOpenScope()
+  // The identity signal only. The scope's own signal also aborts when the
+  // channel pool closes, which a WebSocket reconnect does, and the outcome
+  // still arrives on the next subscription.
+  const signal = channelManager.captureOpenScope().identity?.signal
   let settle: (outcome: TabCloseOutcome | undefined) => void = () => {}
   const outcome = new Promise<TabCloseOutcome | undefined>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -63,17 +68,17 @@ export function awaitTabCloseOutcome(workerId: string): TabCloseOutcomeWaiter {
         return
       waiters.delete(closeId)
       clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
+      signal?.removeEventListener('abort', onAbort)
       publishPendingWorkers()
       resolve(value)
     }
     waiters.set(closeId, waiter)
     publishPendingWorkers()
     timer = setTimeout(onAbort, TAB_CLOSE_CLIENT_WAIT_MS)
-    if (signal.aborted)
+    if (signal?.aborted)
       onAbort()
     else
-      signal.addEventListener('abort', onAbort, { once: true })
+      signal?.addEventListener('abort', onAbort, { once: true })
   })
   return {
     closeId,

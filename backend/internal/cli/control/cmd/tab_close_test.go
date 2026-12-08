@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -1614,6 +1616,16 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 			return result{}
 		}
 	}
+	// reported is the JSON result that the command prints for r.
+	reported := func(t *testing.T, r result) string {
+		t.Helper()
+		out, err := json.Marshal(topologyCloseResult(crdt.TabRef{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "agent-1"}, "keep", false, r.outcome, r.err))
+		require.NoError(t, err)
+		return string(out)
+	}
+	// confirmedJSON is the JSON result of the outcome, as the command printed
+	// it when CloseTab returned the outcome in its reply.
+	const confirmedJSON = `{"id":"agent-1","type":"agent","status":"ok","tombstoned":true,"worktree":"keep","worker_teardown":"confirmed","closed_subagent_ids":["child-1"]}`
 
 	t.Run("the outcome arrives after the reply", func(t *testing.T) {
 		feed := &closeOutcomeFeed{}
@@ -1630,6 +1642,7 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 		r := await(t, done)
 		require.NoError(t, r.err)
 		assert.True(t, proto.Equal(outcome, r.outcome))
+		assert.JSONEq(t, confirmedJSON, reported(t, r))
 	})
 
 	t.Run("the watch subscribes again when the stream ends", func(t *testing.T) {
@@ -1655,6 +1668,7 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 		r := await(t, done)
 		require.NoError(t, r.err)
 		assert.True(t, proto.Equal(outcome, r.outcome), "the bootstrap of the new subscription replays the outcome")
+		assert.JSONEq(t, confirmedJSON, reported(t, r))
 		assert.EqualValues(t, 2, sessions.Load())
 	})
 
@@ -1672,10 +1686,9 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 
 		r := await(t, done)
 		require.ErrorIs(t, r.err, errCloseOutcomeMissing)
-		reported := topologyCloseResult(crdt.TabRef{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabID: "agent-1"}, "keep", false, r.outcome, r.err)
-		assert.Equal(t, "pending", reported.Teardown)
-		assert.Equal(t, "unavailable: the Worker did not report the outcome of the close", reported.WorkerCloseError,
-			"the JSON result carries the error code, as for every other Worker error")
+		assert.JSONEq(t,
+			`{"id":"agent-1","type":"agent","status":"partial_failure","tombstoned":true,"worktree":"keep","worker_teardown":"pending","worker_close_error":"unavailable: the Worker did not report the outcome of the close"}`,
+			reported(t, r), "the JSON result carries the error code, as for every other Worker error")
 	})
 
 	t.Run("an outcome of another close of the same tab is ignored", func(t *testing.T) {
@@ -1693,6 +1706,61 @@ func TestDispatchWorkerCloseWaitsForTheOutcomeEvent(t *testing.T) {
 		require.NoError(t, r.err)
 		assert.True(t, proto.Equal(outcome, r.outcome), "the command reports the outcome of its own close_id")
 	})
+}
+
+// The watch of a close through the Hub subscribes on the channel that the
+// close holds. A channel ends with its connection, so after the Hub connection
+// dropped during a slow close, the watch must open a fresh channel: the
+// bootstrap of that subscription replays the outcome that the Worker keeps.
+func TestCloseOutcomeWatchOpensAFreshChannelAfterItsChannelEnded(t *testing.T) {
+	workerID := fullTestID("worker-A")
+	disp := &closeDispatcher{}
+	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)}, disp)
+	// Two post-quantum handshakes run under this one limit, and each one takes
+	// seconds under the race detector, so the limit is generous.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	hub, err := control.NewClientForHub(harness.url)
+	require.NoError(t, err)
+	ch, err := hub.OpenE2EEChannel(ctx, context.Background(), workerID)
+	require.NoError(t, err)
+	t.Cleanup(ch.Close)
+	harness.closeChannelSockets()
+	select {
+	case <-ch.Context().Done():
+	case <-ctx.Done():
+		require.FailNow(t, "the channel did not end with its socket")
+	}
+
+	outcome := &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED}
+	disp.feed.report(&leapmuxv1.CloseTabRequest{
+		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, CloseId: "after-drop",
+	}, outcome)
+
+	finished := make(chan *leapmuxv1.TabCloseFinished, 1)
+	ended := make(chan error, 1)
+	watch := newCloseOutcomeWatch(workerCall{hub: hub, workerID: workerID, ch: ch})
+	go func() {
+		ended <- watch.source(ctx, func(evt *leapmuxv1.WorkerPrivateEvent) {
+			if f := evt.GetTabCloseFinished(); f != nil {
+				select {
+				case finished <- f:
+				default:
+				}
+			}
+		})
+	}()
+
+	select {
+	case f := <-finished:
+		assert.Equal(t, "after-drop", f.GetCloseId())
+		assert.True(t, proto.Equal(outcome, f.GetOutcome()))
+	case err := <-ended:
+		require.FailNow(t, "the subscription ended without the outcome", "%v", err)
+	case <-ctx.Done():
+		require.FailNow(t, "the outcome did not arrive")
+	}
+	assert.Equal(t, 2, harness.channelOpens(), "the watch opened one fresh channel")
 }
 
 func TestRunTabClose_ReviewedDiscardReportsAKeptBranch(t *testing.T) {
