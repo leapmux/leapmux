@@ -23,6 +23,10 @@ import (
 // The real CLI owns definition and specification publication in this suite.
 // Managers observe the result and remove only the test's identity on failure.
 func TestNativeServiceCLIConfiguration(t *testing.T) {
+	// On Windows the CLI reads the account password through the pseudo
+	// console, and it refuses to prompt while CI or an agent marker is set.
+	// nativeServiceCLIEnvironment copies this process environment.
+	cli.ClearNonInteractiveEnv(t)
 	fixture := readServiceAccountFixture(t)
 	binary := testBinaryPath(t)
 	assertNativeCLIPrerequisites(t)
