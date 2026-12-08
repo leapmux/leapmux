@@ -174,12 +174,15 @@ export function OptionGroupPopover(props: OptionGroupPopoverProps): JSX.Element 
 
   // An effort that nobody chose selects no option, and the agent's own configuration
   // decides its level, so the trigger states that level, or that the configuration
-  // decides, instead of falling back to the group name.
+  // decides, instead of falling back to the group name. A group that reports an observed
+  // value is such an effort whatever its id: an ACP provider's effort axis can use its own
+  // id, such as Goose's thinking_effort.
   const currentLabel = () => {
     const selected = items().find(i => i.value === current())
     if (selected)
       return selected.label
-    return props.groupId === OPTION_ID_EFFORT && current() === '' && items().length > 0
+    const unsetEffort = props.groupId === OPTION_ID_EFFORT || (group()?.observedValue ?? '') !== ''
+    return unsetEffort && current() === '' && items().length > 0
       ? unsetEffortLabel(group())
       : ''
   }

@@ -85,6 +85,25 @@ func TestOptionGroupsViewUsesTheNativeChildCatalogAndExplicitOverrides(t *testin
 // forces a persisted current that isn't one of the group's options (which would
 // render an invalid selection when a stale catalog built for another model is
 // served); the catalog's own current is kept instead.
+// A stored choice replaces the level that ran while nobody chose one, so the view never
+// shows an observed value beside a current value. A group whose stored value is absent
+// keeps its observed value.
+func TestOverlayOptionGroupCurrents_ClearsTheObservedValueOfAChoice(t *testing.T) {
+	t.Parallel()
+
+	effort := &leapmuxv1.AvailableOptionGroup{
+		Id: agent.OptionIDEffort, ObservedValue: "low",
+		Options: []*leapmuxv1.AvailableOption{{Id: "low"}, {Id: "high"}},
+	}
+	chosen := overlayOptionGroupCurrents([]*leapmuxv1.AvailableOptionGroup{effort}, map[string]string{agent.OptionIDEffort: "high"})
+	assert.Equal(t, "high", chosen[0].GetCurrentValue())
+	assert.Empty(t, chosen[0].GetObservedValue(), "a choice carries no observed value")
+	assert.Equal(t, "low", effort.GetObservedValue(), "the input group is not changed")
+
+	unset := overlayOptionGroupCurrents([]*leapmuxv1.AvailableOptionGroup{effort}, map[string]string{})
+	assert.Same(t, effort, unset[0], "an absent stored value keeps the group as it is")
+}
+
 func TestOverlayOptionGroupCurrents_SkipsOutOfListValue(t *testing.T) {
 	groups := []*leapmuxv1.AvailableOptionGroup{{
 		Id:           agent.OptionIDEffort,

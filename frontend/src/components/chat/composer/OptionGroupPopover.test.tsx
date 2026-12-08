@@ -178,6 +178,30 @@ describe('OptionGroupPopover', () => {
       expect(screen.getByRole('menuitemradio', { name, hidden: true })).toHaveAttribute('aria-checked', 'false')
   })
 
+  it('labels any group whose level nobody chose with the observed level, whatever its id', () => {
+    // An ACP provider's effort axis can use its own id, such as Goose's thinking_effort.
+    const thinking = group({
+      id: 'thinking_effort',
+      label: 'Thinking',
+      observedValue: 'high',
+      options: [
+        { id: 'low', name: 'Low' },
+        { id: 'high', name: 'High' },
+      ],
+    })
+    render(() => (
+      <OptionGroupPopover
+        groupId="thinking_effort"
+        optionGroups={[thinking]}
+        optionValues={{}}
+        trigger={(triggerProps, view) => (
+          <button data-testid="trigger" {...triggerProps}>{view.currentLabel}</button>
+        )}
+      />
+    ))
+    expect(screen.getByTestId('trigger')).toHaveTextContent('High (configured)')
+  })
+
   it('labels a chosen effort by its option, never by an observed value', () => {
     const effort = group({
       id: 'effort',
