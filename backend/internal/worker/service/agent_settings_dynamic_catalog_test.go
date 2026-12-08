@@ -79,8 +79,7 @@ func storedEffortAfterModelSwitch(t *testing.T, provider leapmuxv1.AgentProvider
 }
 
 // storedEffortAfterEdit sends the options in sent as an edit of a stopped agent that holds the model
-// from and the effort, then reads the stored effort back from the row itself, so an operator
-// default (LEAPMUX_*_DEFAULT_EFFORT) in the environment cannot fill a cleared effort. The flags
+// from and the effort, then reads the stored effort back from the row itself. The flags
 // persisted and warm have the meaning that storedEffortAfterModelSwitch gives them.
 func storedEffortAfterEdit(t *testing.T, provider leapmuxv1.AgentProvider, persisted, warm bool, from, effort string, sent map[string]string) string {
 	t.Helper()

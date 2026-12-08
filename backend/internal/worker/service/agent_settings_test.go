@@ -438,7 +438,7 @@ func TestUpdateAgentSettings_ModelSwitchEffortBySupport(t *testing.T) {
 
 			dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
-			// The raw row: an operator default in the environment would fill a cleared effort on load.
+			// The effort that the row stores.
 			assert.Equal(t, tc.wantEffort, parseOptions(dbAgent.Options)[agent.OptionIDEffort],
 				"effort persisted after the model switch")
 		})

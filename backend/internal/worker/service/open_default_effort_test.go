@@ -210,7 +210,7 @@ func TestOpenAgent_RespectsEnvOverride(t *testing.T) {
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	})
 	assert.Equal(t, "high", captured.Effort(),
-		"env var LEAPMUX_CLAUDE_DEFAULT_EFFORT should override the \"auto\" default")
+		"env var LEAPMUX_CLAUDE_DEFAULT_EFFORT should fill the absent effort")
 }
 
 // TestOpenAgent_PreservesExplicitEffort verifies that an effort specified

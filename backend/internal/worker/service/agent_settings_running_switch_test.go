@@ -401,6 +401,34 @@ func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortDropsTheEffo
 	}
 }
 
+// TestUpdateAgentSettings_RunningModelSwitchKeepsAClearedEffortUnderAnOperatorDefault pins that the
+// operator's default effort (LEAPMUX_*_DEFAULT_EFFORT) applies to a new agent only. A model switch
+// clears the held tier that the new model lacks, and the operator default must not fill it back: the
+// provider would receive a tier that the new model does not offer, and the row would hold a tier that
+// nobody chose for that model. It cannot run in parallel, because it sets the environment.
+func TestUpdateAgentSettings_RunningModelSwitchKeepsAClearedEffortUnderAnOperatorDefault(t *testing.T) {
+	for _, provider := range effortManagingProviders(t) {
+		registration, ok := testRegistry.Registration(provider)
+		require.True(t, ok)
+		if registration.EnvEffortKey == "" {
+			continue
+		}
+		t.Run(provider.String(), func(t *testing.T) {
+			t.Setenv(registration.EnvEffortKey, "low")
+
+			svc, _, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{})
+
+			switchTo(fixtureModelPlain)
+
+			updates := starter.process().updates
+			require.NotEmpty(t, updates)
+			assert.NotContains(t, updates[len(updates)-1], agent.OptionIDEffort, "the provider receives no effort")
+			assert.Empty(t, storedOptions(t, svc, provider)[agent.OptionIDEffort], "the loaded row holds no effort")
+			assert.Empty(t, starter.process().effort)
+		})
+	}
+}
+
 // TestUpdateAgentSettings_RunningModelSwitchesInARow pins two switches in a row. The first switch
 // drops the effort, because the model offers none. The second switch returns to a model that offers
 // tiers, and the client again sends the model alone. The row holds no tier any more, so the
