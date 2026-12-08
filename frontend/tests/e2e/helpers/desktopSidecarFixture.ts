@@ -142,7 +142,8 @@ export function systemOpenSshSupportsInteractiveAuth(): boolean {
   return parseOpenSshInteractiveSupport(`${res.stderr ?? ''}\n${res.stdout ?? ''}`)
 }
 
-function createShortWorkDir(): string {
+/** Creates the isolated home directory of the sidecar, short enough for its local Hub socket. */
+export function createShortWorkDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'lm-'))
   // Keep `<workDir>/.local/share/leapmux/solo/hub/hub.sock` within macOS's 103-byte
   // sockaddr_un.sun_path limit even when $TMPDIR is a long /var/folders/... path.

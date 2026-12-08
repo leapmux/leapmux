@@ -1,10 +1,15 @@
 import { spawnSync } from 'node:child_process'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
-import { describe, expect, it } from 'bun:test'
-import { EXAMPLES_DIR, PROXIES, ROOT } from './reverse-proxy-examples.mjs'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { EXAMPLES_DIR, PROXIES, PUBLIC_HOST, ROOT } from './reverse-proxy-examples.mjs'
 import { DockerSession } from './reverse-proxy-runtime.mjs'
 import { parseArguments, ProxyEnvironment } from './test-reverse-proxies.mjs'
+import { scratchDirectories } from './test-support.mjs'
+
+const scratch = scratchDirectories()
+afterEach(scratch.cleanup)
 
 function runProxyCliWithoutDocker(args) {
   // Windows treats environment keys case-insensitively, so remove every casing.
@@ -42,10 +47,11 @@ function forwardedHeaderFixture({ values, address, secure = true, sessionPresent
   environment.signIn = async () => {
     calls.push('login')
     logins++
+    // The Hub issues `<session id>_<secret>` and lists the session by its ID alone.
     return {
       cookie: logins === 1
-        ? 'leapmux-session=first'
-        : `${secure ? '__Host-' : ''}leapmux-session=current`,
+        ? 'leapmux-session=first_firstsecret'
+        : `${secure ? '__Host-' : ''}leapmux-session=current_currentsecret`,
       userId: 'admin',
     }
   }
@@ -134,7 +140,7 @@ describe('ProxyEnvironment checkForwardedHeaders', () => {
   it('checks the effective setting and performs one fresh login', async () => {
     const { environment, calls } = forwardedHeaderFixture()
     const session = await environment.checkForwardedHeaders()
-    expect(session.cookie).toBe('__Host-leapmux-session=current')
+    expect(session.cookie).toBe('__Host-leapmux-session=current_currentsecret')
     expectOneFreshLogin(calls)
   })
 
@@ -208,4 +214,60 @@ describe('ProxyEnvironment signIn', () => {
       await expect(environment.signIn()).rejects.toThrow('user identity for the proxy check')
     })
   }
+})
+
+describe('ProxyEnvironment authorizeCli', () => {
+  it('writes the credential where the CLI reads it', async () => {
+    const environment = headerEnvironment()
+    environment.cliDirectory = scratch.create('reverse-proxy-cli')
+    environment.rpc = async (method) => {
+      expect(method).toBe('AdminUserService/IssueAPIToken')
+      return {
+        body: { accessToken: 'api-token' },
+      }
+    }
+    await environment.authorizeCli('leapmux-session=s_secret', 'admin')
+    // CredentialsPath in backend/internal/cli/control/creds.go: <config dir>/credentials/<scheme>_<host>.json.
+    const path = join(environment.cliDirectory, 'credentials', `https_${PUBLIC_HOST}.json`)
+    const credential = JSON.parse(readFileSync(path, 'utf8'))
+    expect(credential.hub_url).toBe(`https://${PUBLIC_HOST}`)
+    expect(credential.access_token).toBe('api-token')
+    expect(credential.user_id).toBe('admin')
+    if (process.platform !== 'win32')
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('ProxyEnvironment leapmux', () => {
+  function cliEnvironment() {
+    const environment = headerEnvironment()
+    const runs = []
+    environment.network = 'test-network'
+    environment.trustDirectory = '/host/trust'
+    environment.cliDirectory = '/host/cli'
+    environment.commands = {
+      runContainer: async (args) => {
+        runs.push(args)
+        return { status: 0, stdout: '', stderr: '' }
+      },
+    }
+    return { environment, runs }
+  }
+
+  it.skipIf(process.platform === 'win32')('runs a CLI command as the account that owns the CLI directory', async () => {
+    const { environment, runs } = cliEnvironment()
+    await environment.leapmux(['file', 'read', '/tmp/x'])
+    expect(runs).toHaveLength(1)
+    const args = runs[0]
+    expect(args.slice(args.indexOf('--user'), args.indexOf('--user') + 2)).toEqual(['--user', `${process.getuid()}:${process.getgid()}`])
+    expect(args).toContain('/host/cli:/cli')
+  })
+
+  it('runs a command that writes a Worker volume as the image\'s account', async () => {
+    const { environment, runs } = cliEnvironment()
+    await environment.leapmux(['daemon', 'worker', 'register'], { volume: 'worker-volume' })
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).not.toContain('--user')
+    expect(runs[0]).toContain('worker-volume:/home/leapmux/.local/share/leapmux')
+  })
 })
