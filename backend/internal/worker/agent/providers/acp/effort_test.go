@@ -19,29 +19,11 @@ func TestEffortSelectionKeepsBooleanThinkingIndependent(t *testing.T) {
 	thinking := ConfigOption{ID: "thinking", Category: acpConfigOptionCategoryThoughtLevel, CurrentValue: "false", Options: []ConfigOptionValue{{Value: "false"}, {Value: "true"}}}
 	effort := ConfigOption{ID: agent.OptionIDEffort, Category: acpConfigOptionCategoryThoughtLevel, CurrentValue: "low", Options: []ConfigOptionValue{{Value: "low"}, {Value: "high"}}}
 	assert.False(t, isEffortConfigOption(thinking, ""))
-	selected, ok := acpEffortConfigOption([]ConfigOption{thinking, effort}, "")
-	require.True(t, ok)
-	assert.Equal(t, effort.ID, selected.ID)
+	assert.True(t, isEffortConfigOption(effort, ""))
 	g := &optionState{templates: map[string]ConfigOption{thinking.ID: thinking, effort.ID: effort}}
 	assert.Empty(t, g.thoughtLevelConfigOptionID(), "canonical effort does not map into the boolean switch")
 	delete(g.templates, effort.ID)
 	assert.Empty(t, g.thoughtLevelConfigOptionID(), "a boolean switch cannot receive an effort override")
-}
-
-func TestEffortSelectionPrefersDeclaredAndCanonicalAxes(t *testing.T) {
-	t.Parallel()
-	other := ConfigOption{ID: "other", Category: acpConfigOptionCategoryThoughtLevel, Options: []ConfigOptionValue{{Value: "low"}, {Value: "high"}}}
-	canonical := other
-	canonical.ID = agent.OptionIDEffort
-	declared := other
-	declared.ID = "declared"
-	options := []ConfigOption{other, canonical, declared}
-	selected, ok := acpEffortConfigOption(options, declared.ID)
-	require.True(t, ok)
-	assert.Equal(t, declared.ID, selected.ID)
-	selected, ok = acpEffortConfigOption(options, "")
-	require.True(t, ok)
-	assert.Equal(t, canonical.ID, selected.ID)
 }
 
 func TestBooleanConfigOption(t *testing.T) {
@@ -80,20 +62,10 @@ func TestEffortRank_RanksTheOnOffToggleAboveOff(t *testing.T) {
 	enabled, ok := providerkit.EffortRankOf("enabled")
 	require.True(t, ok)
 	assert.Positivef(t, enabled,
-		"rank 0 means THINKING OFF: chooseDefaultEffort skips it and raiseEffortOffNone replaces it, "+
-			"so a model already thinking would read as one that is not")
+		"rank 0 means THINKING OFF, so a model already thinking would sort as one that is not")
 	assert.Less(t, providerkit.EffortRank["off"], enabled, "thinking on must not sort under thinking off")
 	assert.Less(t, enabled, providerkit.EffortRank[agent.EffortHigh],
-		"it must stay under a real level, so chooseDefaultEffort prefers one whenever a ladder offers it")
-
-	// The pick a real ladder makes must not change because `enabled` joined the
-	// table: it is only ever offered beside `off`.
-	assert.Equal(t, agent.EffortHigh, chooseDefaultEffort(ConfigOption{Options: []ConfigOptionValue{
-		{Value: "low"}, {Value: agent.EffortHigh}, {Value: "max"},
-	}}))
-	assert.Equal(t, "enabled", chooseDefaultEffort(ConfigOption{Options: []ConfigOptionValue{
-		{Value: "off"}, {Value: "enabled"},
-	}}), "a toggle axis stuck at off must be raised to on, not left there")
+		"it must stay under a real level, so a menu lists every real level above it")
 }
 
 // The tests below pin the effort selection (D7): the effort that someone chose.
@@ -314,47 +286,50 @@ func TestACPEffortModelSwitchWithNoSelectionObservesTheNewLevel(t *testing.T) {
 	assertStoresNoEffort(t, sink)
 }
 
-// raiseEffortOffNone writes a level when a model write shows none. That level is
-// LeapMux's, not a choice, so it stays observed and never reaches the row.
-func TestACPEffortRaisedLevelStaysObserved(t *testing.T) {
+// A model write whose reply shows none or off leaves that level: the base writes no
+// level that nobody chose, so the server or the agent's configuration decides until
+// the user chooses one. The level is observed and never stored.
+func TestACPEffortModelWriteLeavesNoneOrOffObserved(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		held    string
-		request map[string]string
-		// assertStored checks the refresh: nothing for an effort that nobody chose, and a
-		// delete for the held level whose choice the switch ended.
-		assertStored func(t *testing.T, sink *agenttest.Sink)
-	}{
-		{name: "an effort that nobody chose", request: map[string]string{agent.OptionIDModel: "model-b"}, assertStored: assertStoresNoEffort},
-		{name: "a held level that the new model lacks", held: "xhigh", request: map[string]string{agent.OptionIDModel: "model-b", testThinkingEffort: "xhigh"}, assertStored: assertDeletesEffort},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			server := &acptest.ModelSwitchServer{
-				EffortID: testThinkingEffort,
-				Models:   []string{"model-a", "model-b"},
-				Levels: map[string][]string{
-					"model-a": {"low", "medium", "high", "xhigh"},
-					"model-b": {"none", "low", "medium", "high"},
-				},
-				Reset: func(string, string) string { return "none" },
-			}
-			server.Start("model-a", "xhigh")
-			ag, sink, requests := newSwitchAgent(t, server, false)
-			if tc.held != "" {
-				chooseThinkingEffort(t, ag, requests, tc.held)
-			}
+	for _, rest := range []string{"none", "off"} {
+		for _, tc := range []struct {
+			name    string
+			held    string
+			request map[string]string
+			// assertStored checks the refresh: nothing for an effort that nobody chose, and a
+			// delete for the held level whose choice the switch ended.
+			assertStored func(t *testing.T, sink *agenttest.Sink)
+		}{
+			{name: "an effort that nobody chose", request: map[string]string{agent.OptionIDModel: "model-b"}, assertStored: assertStoresNoEffort},
+			{name: "a held level that the new model lacks", held: "xhigh", request: map[string]string{agent.OptionIDModel: "model-b", testThinkingEffort: "xhigh"}, assertStored: assertDeletesEffort},
+		} {
+			t.Run(rest+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				server := &acptest.ModelSwitchServer{
+					EffortID: testThinkingEffort,
+					Models:   []string{"model-a", "model-b"},
+					Levels: map[string][]string{
+						"model-a": {"low", "medium", "high", "xhigh"},
+						"model-b": {rest, "low", "medium", "high"},
+					},
+					Reset: func(string, string) string { return rest },
+				}
+				server.Start("model-a", "xhigh")
+				ag, sink, requests := newSwitchAgent(t, server, false)
+				if tc.held != "" {
+					chooseThinkingEffort(t, ag, requests, tc.held)
+				}
 
-			result := ag.UpdateSettings(tc.request)
+				result := ag.UpdateSettings(tc.request)
 
-			require.True(t, result.AppliedLive)
-			assert.Equal(t, []string{"model=model-b", "thinking_effort=high"}, acptest.ConfigWrites(requests()),
-				"the raise writes the level closest to high")
-			assertObservedEffort(t, ag, "high")
-			assert.NotContains(t, result.SurfacedOptions, testThinkingEffort)
-			tc.assertStored(t, sink)
-		})
+				require.True(t, result.AppliedLive)
+				assert.Equal(t, []string{"model=model-b"}, acptest.ConfigWrites(requests()),
+					"no set_config_option follows the model write")
+				assertObservedEffort(t, ag, rest)
+				assert.NotContains(t, result.SurfacedOptions, testThinkingEffort)
+				tc.assertStored(t, sink)
+			})
+		}
 	}
 }
 

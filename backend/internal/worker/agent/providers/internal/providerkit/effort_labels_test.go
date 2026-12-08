@@ -131,7 +131,7 @@ func TestEffortLadder_IsTheOneDeclarationOfTheAxis(t *testing.T) {
 	}
 
 	// Rank counts UP from the last rung, and rank 0 is the "thinking off"
-	// sentinel chooseDefaultEffort and raiseEffortOffNone both test for.
+	// rung, which a menu lists after every level that thinks.
 	for _, level := range effortLadder[len(effortLadder)-1] {
 		rank, ok := EffortRankOf(level.ID)
 		require.True(t, ok)

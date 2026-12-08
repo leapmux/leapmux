@@ -108,7 +108,7 @@ type Hooks struct {
 	// EffortConfigID is the daemon config-option id that this provider drives its
 	// reasoning-effort axis through, when that id is a provider CONVENTION and not
 	// the well-known "effort" (Goose "thinking_effort"). isEffortConfigOption also
-	// reads it, so the strongest-first sort and the none/off raise recognize an
+	// reads it, so the strongest-first sort and the effort selection recognize an
 	// uncategorized axis under this id and under no convention id of another
 	// provider.
 	//

@@ -182,40 +182,6 @@ func seedChosenThinkingEffort(ag *testAgent, current string) {
 	ag.applyStartupOptions(agent.Options{Options: map[string]string{testThinkingEffort: current}})
 }
 
-// TestSetConfigOptionGuarded_PreconditionGatesWrite is the [S2] guard for the tightened
-// raiseEffortOffNone race window: the optional precondition is evaluated under the WRITE's own
-// b.Mu acquisition (the latest point before the send), so a write predicated on stale state can be
-// skipped without holding the lock across the RPC. A false precondition must NOT send a
-// session/set_config_option RPC (no-op success); a true one must.
-func TestSetConfigOptionGuarded_PreconditionGatesWrite(t *testing.T) {
-	ag, requests := newTestAgentForRPCWithResponder(t, func(method string) agenttest.RPCReply {
-		if method == MethodSessionSetConfigOption {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"configOptions":[{"id":"thinking_effort","category":"thought_level","currentValue":"low","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}]}`)}
-		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-	})
-	ag.sink = agent.NewProviderServices(&agenttest.Sink{})
-	seedThinkingEffort(ag, "high") // marks thinking_effort known + offered (low/medium/high)
-
-	effortWrites := func() int {
-		n := 0
-		for _, r := range requests() {
-			if r.Method == MethodSessionSetConfigOption && r.Params["configId"] == testThinkingEffort {
-				n++
-			}
-		}
-		return n
-	}
-
-	// A false precondition skips the write entirely.
-	require.NoError(t, ag.setConfigOptionGuarded(testThinkingEffort, "low", func() bool { return false }))
-	assert.Equal(t, 0, effortWrites(), "a write predicated on a false precondition is skipped")
-
-	// A true precondition lets the write through.
-	require.NoError(t, ag.setConfigOptionGuarded(testThinkingEffort, "low", func() bool { return true }))
-	assert.Equal(t, 1, effortWrites(), "a write predicated on a true precondition is sent")
-}
-
 // TestACPConfigOption_MutableUpdateRoundTrips verifies a config option
 // (Goose's thinking_effort) is surfaced mutable, and a settings change is written
 // via session/set_config_option with the new value adopted from the response.
@@ -498,41 +464,6 @@ func TestSortEffortOptionsDescending_KnownSynonyms(t *testing.T) {
 	}
 	assert.Equal(t, []string{"very_high", "moderate", "minimal"}, ids,
 		"synonyms (very_high~xhigh, moderate~medium) rank by intensity, not as unknowns")
-}
-
-// TestChooseDefaultEffort covers the value installed in place of a daemon's "none" default:
-// "high" when offered, otherwise the offered level CLOSEST TO high with ties broken toward the
-// stronger level. none/off and unranked provider-specific values are never chosen.
-func TestChooseDefaultEffort(t *testing.T) {
-	option := func(values ...string) ConfigOption {
-		o := ConfigOption{Category: acpConfigOptionCategoryThoughtLevel}
-		for _, v := range values {
-			o.Options = append(o.Options, ConfigOptionValue{Value: v})
-		}
-		return o
-	}
-	cases := []struct {
-		name   string
-		option ConfigOption
-		want   string
-	}{
-		{"high offered wins outright", option("low", "medium", "high"), "high"},
-		{"no high: medium is closest", option("low", "medium"), "medium"},
-		{"no high/medium: low is closest", option("minimal", "low"), "low"},
-		{"none and off are never chosen", option("none", "off", "low", "medium", "high"), "high"},
-		{"closest-to-high beats a farther level", option("low", "xhigh"), "xhigh"},                // low d2, xhigh d1
-		{"equidistant ties toward the stronger level", option("low", "max"), "max"},               // both d2 -> higher
-		{"synonyms rank like their canonical name", option("moderate", "very-high"), "very-high"}, // d1 each -> stronger
-		{"only none/off yields no choice", option("none", "off"), ""},
-		{"only unranked values yields no choice", option("default", "custom"), ""},
-		{"empty option list yields no choice", option(), ""},
-		{"case-insensitive", option("Low", "High"), "High"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, chooseDefaultEffort(tc.option))
-		})
-	}
 }
 
 // TestACPConfigOption_DedupsDuplicateIDs verifies a (non-conforming) server that

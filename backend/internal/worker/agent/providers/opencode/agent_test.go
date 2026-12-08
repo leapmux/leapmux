@@ -222,45 +222,47 @@ func openCodeEffortWrites(requests []agenttest.RecordedRequest) []agenttest.Reco
 	return out
 }
 
-// TestOpenCodeModelSwitchRaisesNoneEffortToHigh verifies the ACP-base override: when a model
-// switch surfaces an effort axis the daemon defaults to "none" (reasoning OFF), LeapMux raises
-// it to a real level by PUSHING session/set_config_option(effort) -- not just rewriting the
-// displayed value -- so the running session and the surfaced group agree. "high" is offered, so
-// chooseDefaultEffort picks it.
-func TestOpenCodeModelSwitchRaisesNoneEffortToHigh(t *testing.T) {
+// TestOpenCodeModelSwitchLeavesANoneEffort verifies that a model switch which surfaces an effort
+// axis at "none" writes no level: nobody chose one, so the daemon's level stays, and the group
+// reports it as observed. The axis is the effort by its thought_level category, by its well-known
+// id "effort" alone, and also when it offers no level above none.
+func TestOpenCodeModelSwitchLeavesANoneEffort(t *testing.T) {
 	t.Parallel()
 
-	ag, requests := newOpenCodeAgentForRPCWithRequestResponder(t, func(req agenttest.RecordedRequest) agenttest.RPCReply {
-		if req.Method != acp.MethodSessionSetConfigOption {
-			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-		}
-		switch req.Params["configId"] {
-		case acp.ConfigOptionIDModel:
-			// The new model surfaces an effort axis the daemon leaves at "none".
-			return agenttest.RPCReply{Result: effortAxisResponse("none")}
-		case agent.OptionIDEffort:
-			// Echo whatever level LeapMux pushes back (expected: "high").
-			value, _ := req.Params["value"].(string)
-			return agenttest.RPCReply{Result: effortAxisResponse(value)}
-		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-	})
-	ag.SetModelForTest("anthropic/claude-sonnet-4")
-	ag.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
+	for _, tc := range []struct {
+		name  string
+		reply func(current string) json.RawMessage
+	}{
+		{name: "a thought_level axis", reply: effortAxisResponse},
+		{name: "an axis known by its id alone", reply: func(current string) json.RawMessage {
+			return json.RawMessage(`{"configOptions":[{"id":"effort","name":"Effort","currentValue":"` + current +
+				`","options":[{"value":"none","name":"None"},{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}`)
+		}},
+		{name: "an axis that offers only none and off", reply: func(current string) json.RawMessage {
+			return json.RawMessage(`{"configOptions":[{"id":"effort","category":"thought_level","name":"Effort","currentValue":"` + current +
+				`","options":[{"value":"none","name":"None"},{"value":"off","name":"Off"}]}]}`)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ag, requests := newOpenCodeAgentForRPCWithRequestResponder(t, func(req agenttest.RecordedRequest) agenttest.RPCReply {
+				if req.Method == acp.MethodSessionSetConfigOption && req.Params["configId"] == acp.ConfigOptionIDModel {
+					return agenttest.RPCReply{Result: tc.reply("none")}
+				}
+				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+			})
+			ag.SetModelForTest("anthropic/claude-sonnet-4")
+			ag.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
 
-	// The prior model surfaced no effort axis.
-	require.Nil(t, optionids.GroupByID(ag.OptionGroups(), agent.OptionIDEffort))
+			// The prior model surfaced no effort axis.
+			require.Nil(t, optionids.GroupByID(ag.OptionGroups(), agent.OptionIDEffort))
 
-	require.True(t, ag.UpdateSettings(map[string]string{agent.OptionIDModel: "openai/gpt-5.5"}).AppliedLive)
+			require.True(t, ag.UpdateSettings(map[string]string{agent.OptionIDModel: "openai/gpt-5.5"}).AppliedLive)
 
-	// The "none" default was raised by a real set_config_option(effort=high) write.
-	writes := openCodeEffortWrites(requests())
-	require.Len(t, writes, 1, "a none default must be raised via exactly one effort write")
-	assert.Equal(t, "high", writes[0].Params["value"])
-
-	// Both the running session and the surfaced group now agree on "high". The raised level is
-	// LeapMux's, not a choice, so the group reports it as observed.
-	assertObservedOpenCodeEffort(t, ag, "high")
+			assert.Empty(t, openCodeEffortWrites(requests()), "the model switch states no effort")
+			assertObservedOpenCodeEffort(t, ag, "none")
+		})
+	}
 }
 
 // assertObservedOpenCodeEffort requires an effort that nobody chose: the group reports level as
@@ -277,51 +279,9 @@ func assertObservedOpenCodeEffort(t *testing.T, ag interface {
 	assert.Equal(t, level, group.GetObservedValue())
 }
 
-// TestOpenCodeModelSwitchRaisesNoneEffortByIDWithoutCategory guards the effort id-fallback in
-// the model-switch override: a daemon that surfaces its effort axis by the well-known id
-// "effort" but OMITS the ACP `category` ("thought_level") must still have a "none" default
-// raised to a real level. Before isEffortConfigOption's id-fallback, acpEffortConfigOption
-// matched on category alone, so a category-less effort axis slipped past the override and the
-// model stayed reasoning-disabled the instant it was selected.
-func TestOpenCodeModelSwitchRaisesNoneEffortByIDWithoutCategory(t *testing.T) {
-	t.Parallel()
-
-	// Identical to effortAxisResponse but with NO `category` field -- the axis is recognizable
-	// only by its well-known id "effort".
-	effortNoCategory := func(current string) json.RawMessage {
-		return json.RawMessage(`{"configOptions":[{"id":"effort","name":"Effort","currentValue":"` + current +
-			`","options":[{"value":"none","name":"None"},{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}`)
-	}
-	ag, requests := newOpenCodeAgentForRPCWithRequestResponder(t, func(req agenttest.RecordedRequest) agenttest.RPCReply {
-		if req.Method != acp.MethodSessionSetConfigOption {
-			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-		}
-		switch req.Params["configId"] {
-		case acp.ConfigOptionIDModel:
-			// The new model surfaces a category-less effort axis the daemon leaves at "none".
-			return agenttest.RPCReply{Result: effortNoCategory("none")}
-		case agent.OptionIDEffort:
-			value, _ := req.Params["value"].(string)
-			return agenttest.RPCReply{Result: effortNoCategory(value)}
-		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-	})
-	ag.SetModelForTest("anthropic/claude-sonnet-4")
-	ag.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
-
-	require.True(t, ag.UpdateSettings(map[string]string{agent.OptionIDModel: "openai/gpt-5.5"}).AppliedLive)
-
-	// The "none" default was raised via exactly one effort write even though the axis carried
-	// no thought_level category -- matched by id alone.
-	writes := openCodeEffortWrites(requests())
-	require.Len(t, writes, 1, "a category-less effort axis matched by id is still raised via one effort write")
-	assert.Equal(t, "high", writes[0].Params["value"])
-	assertObservedOpenCodeEffort(t, ag, "high")
-}
-
-// TestOpenCodeModelSwitchKeepsReportedEffort verifies the override only rescues a "none"
-// default: when the daemon reports a real level on a model switch, that is the daemon's choice
-// and must be left untouched (no override write).
+// TestOpenCodeModelSwitchKeepsReportedEffort verifies that a model switch leaves the level that
+// the daemon reports for the new model: no effort write follows, and the group reports the level
+// as observed.
 func TestOpenCodeModelSwitchKeepsReportedEffort(t *testing.T) {
 	t.Parallel()
 
@@ -336,38 +296,14 @@ func TestOpenCodeModelSwitchKeepsReportedEffort(t *testing.T) {
 
 	require.True(t, ag.UpdateSettings(map[string]string{agent.OptionIDModel: "openai/gpt-5.5"}).AppliedLive)
 
-	assert.Empty(t, openCodeEffortWrites(requests()),
-		"a real reported level is the daemon's choice and must not trigger an override write")
+	assert.Empty(t, openCodeEffortWrites(requests()), "the daemon's level stays, so no effort write follows")
 	assertObservedOpenCodeEffort(t, ag, "low")
 }
 
-// TestOpenCodeModelSwitchLeavesNoneWhenNoRealLevel verifies the override leaves the daemon's
-// value untouched when the axis offers no ranked level above none/off: chooseDefaultEffort has
-// nothing to install, so we must not invent one (and must not push an empty write).
-func TestOpenCodeModelSwitchLeavesNoneWhenNoRealLevel(t *testing.T) {
-	t.Parallel()
-
-	a, requests := newOpenCodeAgentForRPCWithRequestResponder(t, func(req agenttest.RecordedRequest) agenttest.RPCReply {
-		if req.Method == acp.MethodSessionSetConfigOption && req.Params["configId"] == acp.ConfigOptionIDModel {
-			// The surfaced effort axis offers only none/off -- no real level to raise to.
-			return agenttest.RPCReply{Result: json.RawMessage(`{"configOptions":[{"id":"effort","category":"thought_level","name":"Effort","currentValue":"none","options":[{"value":"none","name":"None"},{"value":"off","name":"Off"}]}]}`)}
-		}
-		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
-	})
-	a.SetModelForTest("anthropic/claude-sonnet-4")
-	a.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
-
-	require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDModel: "openai/gpt-5.5"}).AppliedLive)
-
-	assert.Empty(t, openCodeEffortWrites(requests()),
-		"no ranked level above none means nothing to install -- no override write")
-	assertObservedOpenCodeEffort(t, a, "none")
-}
-
-// TestOpenCodeExplicitNoneEffortNotRaised locks the override's scope: it fires only on the
-// model-write path. A user who DELIBERATELY selects "none" (an explicit effort edit, which
-// routes through setConfigOption) must be honored, not bounced back up.
-func TestOpenCodeExplicitNoneEffortNotRaised(t *testing.T) {
+// TestOpenCodeExplicitNoneEffortIsHonored verifies that a user who DELIBERATELY selects "none"
+// (an explicit effort edit, which routes through setConfigOption) gets exactly that write, and
+// "none" stays the choice.
+func TestOpenCodeExplicitNoneEffortIsHonored(t *testing.T) {
 	t.Parallel()
 
 	ag, requests := newOpenCodeAgentForRPCWithRequestResponder(t, func(req agenttest.RecordedRequest) agenttest.RPCReply {
@@ -390,8 +326,7 @@ func TestOpenCodeExplicitNoneEffortNotRaised(t *testing.T) {
 
 	assert.Equal(t, "none", agent.CurrentOptions(ag.OptionGroups())[agent.OptionIDEffort],
 		"a deliberate effort selection must be honored")
-	require.Len(t, openCodeEffortWrites(requests()), 1,
-		"exactly the explicit write -- no override write chasing it back up")
+	require.Len(t, openCodeEffortWrites(requests()), 1, "exactly the explicit write")
 	assert.Equal(t, "none", openCodeEffortWrites(requests())[0].Params["value"])
 }
 

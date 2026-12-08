@@ -55,9 +55,8 @@ var effortLadder = []effortRung{
 	// GLM-5-Turbo declares `enabled` and `off` where GLM-5.3 declares
 	// low/high/max. It shares this rung with `minimal` -- the weakest level that
 	// is still THINKING -- because the rung below is rank 0, and rank 0 means
-	// thinking off: chooseDefaultEffort skips it and raiseEffortOffNone treats
-	// it as the state to replace. It keeps a label of its own, because a menu
-	// does draw it.
+	// thinking off, which a level that thinks must sort above. It keeps a label
+	// of its own, because a menu does draw it.
 	{{ID: "minimal", Label: "Minimal"}, {ID: "min"}, {ID: "enabled", Label: "Enabled"}},
 	// The floor, and rank 0. `none` and `off` ask for the same amount of
 	// thinking -- none -- but a menu draws whichever word its provider reports,
@@ -170,10 +169,9 @@ func SortEffortsDescending[T interface{ GetId() string }](items []T) {
 // second table can fall behind. It ranks every provider's levels: ZCode's sort through
 // it too (zcodeEffortsWithAuto).
 //
-// Rank 0 is the ladder's LAST rung and means "thinking off". Two call sites depend on
-// that: chooseDefaultEffort skips it, and raiseEffortOffNone treats it as the state to
-// replace. So a level that IS thinking must not sit on that rung -- which is why
-// `enabled`, ZCode's on/off toggle, shares the `minimal` rung instead.
+// Rank 0 is the ladder's LAST rung and means "thinking off", so a menu lists it after
+// every level that thinks. A level that IS thinking must not sit on that rung -- which is
+// why `enabled`, ZCode's on/off toggle, shares the `minimal` rung instead.
 var EffortRank = buildEffortRank()
 
 // EffortRankOf looks up a value's intensity rank case-insensitively. Returns

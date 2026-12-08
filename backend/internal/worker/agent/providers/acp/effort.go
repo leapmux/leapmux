@@ -2,12 +2,13 @@ package acp
 
 // This file is the single home for the ACP reasoning-effort axis: how an effort config option is
 // recognized (by the `thought_level` category, the well-known "effort" id, or the id the running
-// provider declares), how its values are
-// ranked and ordered strongest-first, how a "none"/"off" default is raised to a real level on a
-// model switch, how the env-effort override is mapped onto the daemon's actual axis id, and who
-// chose the effort (the effort selection, below). The
-// model-dependent catalog projection lives in internal/worker/agent/options.go.
-// This file covers only the server-driven ACP config-option axis.
+// provider declares), how the env-effort override is mapped onto the daemon's actual axis id, and
+// who chose the effort (the effort selection, below). Its values are ordered strongest-first in
+// buildOptionGroup. The model-dependent catalog projection lives in
+// internal/worker/agent/options.go. This file covers only the server-driven ACP config-option axis.
+//
+// The base writes no effort that nobody chose. A model switch that leaves the axis at none or off
+// leaves it there: the server or the agent's configuration decides until the user chooses a level.
 
 import (
 	"maps"
@@ -17,7 +18,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // The effort selection. An effort axis carries one value, the value that the server reports
@@ -26,7 +26,6 @@ import (
 //   - A launch chooses the stored effort that it states (applyStartupOptions), and a context
 //     clear states each chosen effort again (reapplyOptions).
 //   - A settings request chooses the effort that it writes (selectEffort).
-//   - raiseEffortOffNone never chooses: the level that it writes is LeapMux's.
 //
 // While someone chose the effort, the base reports and persists the server's value, which can be
 // the server's clamp of the choice. While nobody chose it, the base reports that value as the
@@ -123,14 +122,14 @@ func observedEffortGroup(group *leapmuxv1.AvailableOptionGroup) *leapmuxv1.Avail
 // `category` ("thought_level"), or, for a provider that omits category, by its id: the
 // well-known "effort" (OpenCode, Kilo) or the provider-convention id the running provider
 // declares as effortConfigID (Goose "thinking_effort"; "" when it declares none). Mirrors
-// acpConfigOptionByCategory's category-then-id matching so the effort override
-// (raiseEffortOffNone) and the strongest-first sort (buildOptionGroup) never depend on the
-// daemon supplying category when its id already identifies the axis.
-// A true/false-only selector is a boolean switch and never receives an effort override.
+// acpConfigOptionByCategory's category-then-id matching so the strongest-first sort
+// (buildOptionGroup) and the effort selection never depend on the daemon supplying category
+// when its id already identifies the axis.
+// A true/false-only selector is a boolean switch, not an effort axis.
 //
 // The convention id is the provider's own, so ACP code names none of them. An uncategorized
 // option under another provider's convention id is therefore not an effort axis here: Cursor
-// or Reasonix would not sort or raise a `thinking_effort` option, and no daemon sends one.
+// or Reasonix would not sort a `thinking_effort` option as an effort, and no daemon sends one.
 func isEffortConfigOption(option ConfigOption, effortConfigID string) bool {
 	if isBooleanConfigOption(option) {
 		return false
@@ -154,73 +153,6 @@ func isBooleanConfigOption(option ConfigOption) bool {
 		}
 	}
 	return true
-}
-
-// acpEffortConfigOption returns the selectable reasoning-effort axis from a configOptions
-// payload, preferring a declared or canonical ID over category matching.
-// It returns a zero option and false when none is present.
-func acpEffortConfigOption(options []ConfigOption, effortConfigID string) (ConfigOption, bool) {
-	// A declared or canonical ID identifies the axis more precisely than its category.
-	for _, id := range []string{effortConfigID, agent.OptionIDEffort} {
-		if id == "" {
-			continue
-		}
-		for _, option := range options {
-			if option.ID == id && isEffortConfigOption(option, effortConfigID) && isSelectableConfigOption(option) {
-				return option, true
-			}
-		}
-	}
-	for _, option := range options {
-		if isEffortConfigOption(option, effortConfigID) && isSelectableConfigOption(option) {
-			return option, true
-		}
-	}
-	return ConfigOption{}, false
-}
-
-// chooseDefaultEffort picks the reasoning-effort value to install when a model first
-// surfaces its effort axis at the daemon's "none"/"off" default (see raiseEffortOffNone).
-// A surfaced "none" leaves the strongest models reasoning-disabled, so we replace it with
-// a strong, sensible level: "high" when the axis offers it, otherwise the offered level
-// CLOSEST TO "high", breaking ties toward the higher (stronger) rank. ("high if offered"
-// is simply the closest-to-high pick at distance 0, so one rule expresses both.)
-//
-// Only ranked levels above none/off are considered -- an unranked provider-specific value
-// (e.g. "default") is skipped, and "none"/"off" are never chosen (that is the value we are
-// replacing). Returns "" when the axis offers no such level, so the caller leaves the
-// daemon's value untouched rather than inventing one.
-func chooseDefaultEffort(option ConfigOption) string {
-	highRank := providerkit.EffortRank["high"]
-	closestValue := ""
-	closestRank := -1
-	for _, o := range option.Options {
-		rank, ok := providerkit.EffortRankOf(o.Value)
-		if !ok || rank == 0 {
-			continue // skip none/off and unranked provider-specific values
-		}
-		if closestRank == -1 || effortCloserToHigh(rank, closestRank, highRank) {
-			closestRank, closestValue = rank, o.Value
-		}
-	}
-	return closestValue
-}
-
-// effortCloserToHigh reports whether candidate rank a is a better "closest to high" pick
-// than the incumbent b: the rank nearer high wins, and an exact tie breaks toward the
-// higher (stronger) rank.
-func effortCloserToHigh(a, b, high int) bool {
-	da, db := a-high, b-high
-	if da < 0 {
-		da = -da
-	}
-	if db < 0 {
-		db = -db
-	}
-	if da != db {
-		return da < db
-	}
-	return a > b // tie -> stronger level
 }
 
 // thoughtLevelConfigOptionID returns the advertised config-option id of a reasoning-effort axis a
@@ -260,67 +192,4 @@ func (b *Base) startupEffortConfigID() string {
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
 	return b.options.thoughtLevelConfigOptionID()
-}
-
-// raiseEffortOffNone replaces a reasoning-effort axis sitting at the daemon's "none"/"off"
-// default with a strong, sensible level (chooseDefaultEffort), pushing the choice through
-// session/set_config_option so the running session and the surfaced group agree -- a
-// display-only rewrite would leave the daemon reasoning-disabled while the UI claimed
-// otherwise. options is the configOptions payload just folded by the model write; the
-// effort axis is matched by its ACP `category` ("thought_level"), the well-known "effort" id,
-// or the provider's declared effortConfigID (isEffortConfigOption), the signal shared by every
-// provider that has one (OpenCode and Kilo "effort", Goose "thinking_effort").
-//
-// Scope: only the model-write path (SetModelViaConfigOption) calls this, so the override
-// fires when a model SWITCH surfaces or resets the axis -- never on an explicit effort edit
-// (those go through setConfigOption), so a user deliberately selecting "none" is honored. On
-// a ClearContext reapply the model is re-pushed first (raising "none" here), then
-// reapplyOptions re-pushes the stored selection on top, so a persisted choice still wins.
-// A no-op unless the axis surfaced at a known rank-0 value ("none"/"off"); an empty or any
-// real level is left untouched.
-//
-// The raised level is LeapMux's, not a choice: the write goes through the generic writer, which
-// chooses nothing. While nobody chose the effort, the group reports the raised level as observed,
-// and no settings refresh persists it (see the effort selection above).
-func (b *Base) raiseEffortOffNone(options []ConfigOption) {
-	option, ok := acpEffortConfigOption(options, b.hooks.EffortConfigID)
-	if !ok || option.ID == "" {
-		return
-	}
-	// The target is a pure function of the just-folded payload (the axis's offered levels), so
-	// compute it before taking any lock; an axis offering no real level above none/off yields "".
-	target := chooseDefaultEffort(option)
-	if target == "" {
-		return
-	}
-	// Serialize the effort push against the option-write batches (applyOptionUpdates /
-	// reapplyOptions / applyStartupOptions): without optionWriteMu a concurrent batch's write
-	// to this same axis could interleave with the check-write below and leave the daemon
-	// on the loser's value. optionWriteMu orders before b.Mu (the documented lock order); the
-	// RPC inside applyConfigOptionGuarded re-locks b.Mu per call, so b.Mu is released before the
-	// push. No caller holds optionWriteMu when reaching the model write (UpdateSettings/reapply run
-	// the model write before their own batch), so this never self-deadlocks.
-	b.optionWriteMu.Lock()
-	defer b.optionWriteMu.Unlock()
-	// Re-check the rank-0 "none"/"off" precondition under the WRITE's OWN b.Mu acquisition (inside
-	// setConfigOptionGuarded, right before the send) rather than a separate earlier read -- this is
-	// the latest point we can evaluate it without holding b.Mu across the RPC. A server-initiated
-	// config_option_update (handleACPConfigOptionUpdate takes b.Mu) that folds a real level either
-	// lands before this precondition runs (so it skips the raise and respects the daemon's level) or
-	// after the send (the daemon's own ordering resolves the two writes). providerkit.EffortRankOf reports
-	// (0, true) for none/off and (0, false) for an empty/unsurfaced or unranked current, so the
-	// rank-0 test matches none/off exactly and leaves every real level (or an unsurfaced axis)
-	// alone; target==current short-circuits an already-correct axis. The async RPC send itself
-	// remains an irreducible window we deliberately do not close by holding b.Mu across it.
-	//
-	// Best-effort, like the other startup/reapply config-option writes: a rejected write is
-	// logged and the session keeps the daemon's value rather than aborting the model switch.
-	b.applyConfigOptionGuarded(option.ID, target, func() bool {
-		current := b.options.values[option.ID] // caller holds b.Mu
-		if current == target {
-			return false
-		}
-		rank, ok := providerkit.EffortRankOf(current)
-		return ok && rank == 0
-	})
 }

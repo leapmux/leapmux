@@ -893,7 +893,6 @@ func (b *Base) reapplyModelAndSecondary() {
 	model, sec := b.model, *sc.field
 	// Capture the stored selections before restoring the model.
 	// That write folds the new session's defaults into b.options.values.
-	// raiseEffortOffNone can also change "none" to "high".
 	// A later snapshot would replace the user's stored effort with those defaults.
 	// This snapshot preserves the stored selections through a context clear.
 	// An effort that nobody chose is no selection, so the new session runs the level of its own configuration.
@@ -3421,7 +3420,6 @@ func (b *Base) sendOwnedSessionRPCObserved(sessionID, method string, extraParams
 // its choices. The legacy session/set_model reply carries no option snapshot.
 // Providers without this config-option channel supply hooks.ModelSetter.
 func (b *Base) SetModelViaConfigOption(wireModel, confirmedModel string) error {
-	var options []ConfigOption
 	_, err := b.sendSessionRPCObserved(MethodSessionSetConfigOption, map[string]interface{}{
 		"configId": ConfigOptionIDModel,
 		"value":    wireModel,
@@ -3429,7 +3427,7 @@ func (b *Base) SetModelViaConfigOption(wireModel, confirmedModel string) error {
 		if replyErr != nil {
 			return
 		}
-		options = parseACPConfigOptions(response)
+		options := parseACPConfigOptions(response)
 		b.Mu.Lock()
 		// applyOptionGroupsLocked skips the claimed model and mode channels.
 		// Record the canonical model separately in the same critical section.
@@ -3444,16 +3442,9 @@ func (b *Base) SetModelViaConfigOption(wireModel, confirmedModel string) error {
 		b.model = confirmedModel
 		b.Mu.Unlock()
 	})
-	if err != nil {
-		return err
-	}
-	// A new effort group can default to none and disable reasoning. Raise it
-	// after acknowledgment so the native settings and frontend stay aligned.
-	// This can perform another RPC and take optionWriteMu. The model is already
-	// confirmed before the first session lock ends; preparation cannot read its
-	// previous value while the dependent effort write waits.
-	b.raiseEffortOffNone(options)
-	return nil
+	// The write states no effort. A new model that starts its effort at none or off keeps
+	// that level until someone chooses one (see the effort selection in effort.go).
+	return err
 }
 
 // SetModeViaConfigOption merges native config options and acknowledges the mode before the reader releases the waiter.
@@ -3518,45 +3509,27 @@ func (b *Base) acpSetMode(modeID string, available []*leapmuxv1.AvailableOption,
 // A mutable option has no dedicated model or mode channel.
 // The native catalog must advertise configID, including an option whose current value remains unresolved.
 func (b *Base) setConfigOption(configID, value string) error {
-	return b.setConfigOptionGuarded(configID, value, nil)
-}
-
-// setConfigOptionGuarded adds an optional precondition to setConfigOption immediately before its checks and send.
-// When non-nil, stillWanted runs under the same b.Mu lock as the advertised-option and offered-value checks.
-// raiseEffortOffNone uses it to require that the live effort still equals the daemon's none/off default.
-// The caller can then skip a write when a concurrent update changes that value.
-// A false precondition succeeds without a write.
-//
-// handleACPConfigOptionUpdate also holds b.Mu.
-// An update that acquires the lock first changes the value before the precondition and can prevent an obsolete write.
-// An update can still arrive after the checks, before or during the asynchronous RPC.
-// The native process orders those later operations.
-// Do not hold b.Mu across the RPC to remove that remaining interval.
-func (b *Base) setConfigOptionGuarded(configID, value string, stillWanted func() bool) error {
 	return b.WithSessionID(func(sessionID string) error {
-		return b.setConfigOptionForSession(sessionID, configID, value, stillWanted, true)
+		return b.setConfigOptionForSession(sessionID, configID, value, true)
 	})
 }
 
 // The caller holds a session lease. Applying staged settings before a prompt
 // uses the same writer with deferral disabled because the prompt is not sent yet.
-func (b *Base) setConfigOptionForSession(sessionID, configID, value string, stillWanted func() bool, deferDuringPrompt bool) error {
+func (b *Base) setConfigOptionForSession(sessionID, configID, value string, deferDuringPrompt bool) error {
 	// Check the option IDs from the latest complete advertised payload, not only the values already exposed with a concrete current selection.
 	// An advertised option with an empty current value must still accept its stored preference before it appears as a group.
 	b.Mu.Lock()
 	known := b.options.known.has(configID)
 	offered := b.options.offersValue(configID, value)
 	widgetType := b.options.templates[configID].Type
-	// Check the precondition under the same lock as the checks below.
-	// Another b.Mu holder then cannot invalidate it between those checks.
-	wanted := stillWanted == nil || stillWanted()
 	_, deferred := b.options.deferredWrites[configID]
-	if known && offered && wanted && deferred && deferDuringPrompt && b.options.values[configID] == value {
+	if known && offered && deferred && deferDuringPrompt && b.options.values[configID] == value {
 		delete(b.options.deferredWrites, configID)
 		b.Mu.Unlock()
 		return nil
 	}
-	if known && offered && wanted && deferDuringPrompt && b.promptActive &&
+	if known && offered && deferDuringPrompt && b.promptActive &&
 		b.hooks.ConfigOptionRequiresIdle != nil && b.hooks.ConfigOptionRequiresIdle(configID, value) {
 		if b.options.deferredWrites == nil {
 			b.options.deferredWrites = make(map[string]string)
@@ -3568,11 +3541,6 @@ func (b *Base) setConfigOptionForSession(sessionID, configID, value string, stil
 	b.Mu.Unlock()
 	if !known {
 		return fmt.Errorf("unknown config option: %s", configID)
-	}
-	if !wanted {
-		// A concurrent update changed the value that this write requires.
-		// Succeed without a write instead of replacing the daemon's new selection.
-		return nil
 	}
 	// Skip a value that the current option list does not offer instead of sending it regardless of that list.
 	// A model change can leave the preceding model's effort, such as xhigh, in the merged options map.
@@ -3687,14 +3655,8 @@ func sortedOptionIDs(known []string, values map[string]string) []string {
 // Sparse updates and ClearContext restoration both use it as forEachOption's apply operation.
 // The write therefore has one implementation.
 func (b *Base) applyConfigOption(id, value string) bool {
-	return b.applyConfigOptionGuarded(id, value, nil)
-}
-
-// applyConfigOptionGuarded forwards an optional precondition to setConfigOptionGuarded. See that method.
-// raiseEffortOffNone uses it to check rank 0 under the write's own b.Mu lock, instead of checking earlier.
-func (b *Base) applyConfigOptionGuarded(id, value string, stillWanted func() bool) bool {
 	return acpApplySetting(b.ProviderName(), b.AgentID(), id, value, func(val string) error {
-		return b.setConfigOptionGuarded(id, val, stillWanted)
+		return b.setConfigOption(id, val)
 	})
 }
 
@@ -3733,7 +3695,7 @@ func (b *Base) applyOptionUpdates(options, held map[string]string) (ok bool, end
 func (b *Base) reapplyOptions(stored map[string]string) {
 	// Write the stored value even when it equals the current value.
 	// session/new resets the server to its default, so an equality check would skip every restoration write.
-	// Read stored instead of the live values, which the model write and raiseEffortOffNone replace with fresh-session defaults.
+	// Read stored instead of the live values, which the model write replaces with fresh-session defaults.
 	// Those live values no longer represent the user's selection.
 	// forEachOption still skips an empty stored value.
 	b.forEachOption(func(id, _ string) (string, bool) { return stored[id], true })

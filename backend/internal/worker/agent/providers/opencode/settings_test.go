@@ -82,8 +82,8 @@ func TestOpenCodeModelSwitchKeepsTheChosenEffortAfterTheNativeReset(t *testing.T
 		"the last persisted refresh states the effort that the session runs")
 }
 
-// A user who turned the effort off keeps it off. The base raises the effort of a new
-// model that starts at none, and then writes the stored level again.
+// A user who turned the effort off keeps it off. The new model starts at none, and the
+// base writes no level of its own over it.
 func TestOpenCodeModelSwitchKeepsAnExplicitNoneEffort(t *testing.T) {
 	t.Parallel()
 	server := openCodeSwitchServer("none", "low", "medium", "high")

@@ -797,7 +797,7 @@ func (g *optionState) mergeOptionValues(base map[string]string, axis effortAxis)
 // recordOptimistic records an option value the server accepted but did not echo in a
 // refreshed configOptions list. It always updates the stored value and marks the id surfaced
 // (so the value persists and a relaunch's applyStartupOptions re-pushes it, unless it is an effort
-// that nobody chose, such as the level that raiseEffortOffNone writes). It also makes the
+// that nobody chose). It also makes the
 // value visible to OptionGroups()/CurrentOptions(): when a group for the id is already surfaced
 // it updates that group's CurrentValue (replacing the group proto rather than mutating it, so a
 // concurrently-returned OptionGroups slice keeps its snapshot); for a known-but-unsurfaced id

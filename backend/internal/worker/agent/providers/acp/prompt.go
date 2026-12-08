@@ -350,7 +350,7 @@ func (b *Base) writeDeferredOptionsBeforePrompt(sessionID string) error {
 	writes := maps.Clone(b.options.deferredWrites)
 	b.Mu.Unlock()
 	for _, id := range slices.Sorted(maps.Keys(writes)) {
-		if err := b.setConfigOptionForSession(sessionID, id, writes[id], nil, false); err != nil {
+		if err := b.setConfigOptionForSession(sessionID, id, writes[id], false); err != nil {
 			return fmt.Errorf("apply ACP option %s before the prompt: %w", id, err)
 		}
 	}

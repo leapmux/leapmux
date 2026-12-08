@@ -214,13 +214,13 @@ func TestACPClearContextKeepsReappliedOptionOverSessionDefault(t *testing.T) {
 		"the persisted refresh carries the re-applied value, not the stale session default")
 }
 
-// TestACPClearContextKeepsNonHighEffortOverModelRaise is the regression guard for the
-// ClearContext effort-clobber: when the model re-push surfaces the fresh session's effort axis
-// at the daemon default "none", raiseEffortOffNone raises it to "high" and FOLDS that into the
-// in-memory option values. reapplyOptions must re-push the user's STORED selection ("low"),
-// captured before the model write -- not the just-raised in-memory "high". Reading the live
-// (clobbered) value would silently lose any non-"high" effort on every /clear.
-func TestACPClearContextKeepsNonHighEffortOverModelRaise(t *testing.T) {
+// TestACPClearContextKeepsTheChosenEffortOverTheModelWriteDefault is the regression guard for
+// the ClearContext effort-clobber: the model re-push surfaces the fresh session's effort axis at
+// the daemon default "none" and FOLDS that into the in-memory option values. reapplyOptions must
+// re-push the user's STORED selection ("low"), captured before the model write -- not the live
+// "none". Reading the live (clobbered) value would silently lose the chosen effort on every
+// /clear. The model write itself states no effort.
+func TestACPClearContextKeepsTheChosenEffortOverTheModelWriteDefault(t *testing.T) {
 	t.Parallel()
 
 	ag, requests := acptest.NewAgentForRPCWithRequestResponder(t,
@@ -252,23 +252,18 @@ func TestACPClearContextKeepsNonHighEffortOverModelRaise(t *testing.T) {
 	ag.sink = agent.NewProviderServices(sink)
 	ag.reapplySettings = ag.reapplyModelAndSecondary
 	ag.refreshFromSession = ag.applySessionRefresh
-	// The user had picked "low" -- a real level below the raise's "high".
+	// The user had picked "low".
 	seedChosenThinkingEffort(ag, "low")
+	before := len(acptest.ConfigWrites(requests()))
 
 	_, clearErr := ag.ClearContext()
 	require.NoError(t, clearErr)
 
-	// The LAST thinking_effort write is the reapply of the stored "low", landing after the
-	// model write's "none" -> "high" raise.
-	var lastEffortWrite string
-	for _, r := range requests() {
-		if r.Method == MethodSessionSetConfigOption && r.Params["configId"] == "thinking_effort" {
-			lastEffortWrite, _ = r.Params["value"].(string)
-		}
-	}
-	assert.Equal(t, "low", lastEffortWrite, "the stored non-high effort is re-pushed, not the raised default")
+	// The model write comes first and states no effort; the reapply then re-pushes the stored "low".
+	assert.Equal(t, []string{"model=gpt-5.4", "thinking_effort=low"}, acptest.ConfigWrites(requests())[before:],
+		"the stored effort is re-pushed, not the session default")
 	assert.Equal(t, "low", optionids.GroupByID(ag.OptionGroups(), "thinking_effort").GetCurrentValue(),
-		"the running session ends on the stored effort, not the model-raise default")
+		"the running session ends on the stored effort, not the session default")
 }
 
 // An agent can report an option only after a write. Kiro's session/new response
