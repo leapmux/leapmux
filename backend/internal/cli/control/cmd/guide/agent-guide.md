@@ -48,11 +48,34 @@ Worker's own CLI directly.
   `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`,
   `leapmux-handoff`, `leapmux-help`).
 - Store repo-local scratch files (briefs, JSON schemas, and event checkpoints)
-  under `<git toplevel>/.leapmux/tmp/` (part of the `.leapmux/<category>`
-  layout, with `.leapmux/conf` reserved for future repository settings). LeapMux
-  adds `.leapmux/tmp/` to `.git/info/exclude` automatically when creating
-  worktrees, reading `--file` / `--output-schema`, or writing checkpoints and
-  exports.
+  under `$LEAPMUX_DIR/tmp/`. Every agent and terminal that LeapMux starts has
+  `LEAPMUX_DIR`: the `.leapmux` directory at the Git toplevel, or in the working
+  directory outside a repository. Its categories are `plans` (LeapMux's copy of
+  each plan), `uploads` (attachments that LeapMux writes for an agent),
+  `ledgers` and `tmp`; `.leapmux/conf` is reserved for repository settings.
+  LeapMux adds `.leapmux/plans/`, `.leapmux/ledgers/`, `.leapmux/uploads/` and
+  `.leapmux/tmp/` to `.git/info/exclude` when it starts an agent or a terminal
+  in a Git repository, and when the CLI writes a file under one of them. Run
+  `mkdir -p "${LEAPMUX_DIR:?}/tmp"` before you write: `:?` stops the command
+  when the variable is empty, instead of writing to the shared `/tmp`. Outside
+  LeapMux, run `export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"`
+  first. Give another agent an expanded path, never `$LEAPMUX_DIR`: an agent in
+  another worktree has its own. A `--file` argument is safe, because the CLI
+  reads the file in your shell.
+- Link each file, directory, or line that you mention in a reply or a Markdown
+  file, such as `[src/app.ts:42](src/app.ts#L42)` or, for a range,
+  `[src/app.ts:42-50](src/app.ts#L42-L50)`. LeapMux opens a local link
+  in its file viewer. A relative path resolves against your working directory,
+  or against the directory of the file in a Markdown file. `#L42` and
+  `#L42-L50` select lines, and GitHub reads them too. `[docs/](docs/)` shows a
+  directory, and `![Login screen](out/login.png)` shows a local image. LeapMux
+  blocks every remote image, and a link target expands no variable.
+- Draw a flow or a structure as a `mermaid` code block. Put alternatives,
+  before-and-after pairs, or screenshots in a `carousel` code block, with a
+  line that holds only `<!-- slide -->` between slides. Give tabular data as a
+  GFM table, or as a `csv` code block for data that the user may export.
+  The section "Write Markdown That LeapMux Renders" of the `leapmux` skill
+  gives each form.
 
 ## How a command finds its object <!-- topic: targets -->
 
@@ -246,7 +269,7 @@ Watch workspace or account events with checkpoints, snapshots, and capped timeou
 leapmux events --workspace self --kind agent --snapshot --json
 
 # Stream live agent events with a persistent account checkpoint file and capped timeout:
-leapmux events --kind agent --checkpoint .leapmux/tmp/agent-events.json --timeout 5m --json
+leapmux events --kind agent --checkpoint "$LEAPMUX_DIR/tmp/agent-events.json" --timeout 5m --json
 ```
 
 Inspect git state, diffs, history, worktrees, floating windows, and raw RPCs:
@@ -269,7 +292,7 @@ Show status in the tab header, publish an artifact, notify the user, and close f
 ```sh
 leapmux tab status set self "Running tests" --progress 40
 leapmux tab status clear self
-leapmux artifact publish --kind markdown --input .leapmux/tmp/plan.md --request-id plan-v1 --json
+leapmux artifact publish --kind markdown --input docs/plan.md --request-id plan-v1 --json
 leapmux notify "Tests passed" --body "All checks pass"
 leapmux agent close "$A"
 ```

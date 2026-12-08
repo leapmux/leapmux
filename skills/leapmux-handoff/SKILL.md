@@ -9,7 +9,7 @@ argument-hint: "[--provider <provider>] [--worker <worker>] [--worktree <branch>
 
 Transfer an active task to another agent cleanly so the receiving agent can continue immediately without repeating exploration or losing user constraints.
 
-Read the **leapmux** skill first. Load [references/handoff-template.md](references/handoff-template.md) (or run `leapmux skill show leapmux-handoff --reference handoff-template`) for the copy-ready 7-section briefing template.
+Read the **leapmux** skill first.
 
 ## 1. Choose the Right Handoff Mode
 
@@ -21,11 +21,52 @@ Inspect `leapmux worker list`, `leapmux agent providers`, and `leapmux git statu
 
 ## 2. Prepare an Accurate Briefing
 
-For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `.leapmux/tmp` (`mkdir -p .leapmux/tmp`) and write the briefing under `.leapmux/tmp/` (for example `.leapmux/tmp/handoff-brief.md`) using the 7-section template in [references/handoff-template.md](references/handoff-template.md):
+For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `$LEAPMUX_DIR/tmp` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"`) and write the briefing under `$LEAPMUX_DIR/tmp/` (for example `$LEAPMUX_DIR/tmp/handoff-brief.md`) from the 7-section template at the end of this section. Follow these rules:
 
 - **Preserve exact task scope.** Never turn an *investigate-only* or *plan-only* task into an *implement* task (or vice versa).
 - **Never fabricate verification.** Do not claim a build, lint, or test passed unless that command ran and succeeded in the current worktree; list unverified checks explicitly under Remaining Work.
 - **Give the first safe command** the receiving agent should run to orient or verify state immediately.
+
+The template:
+
+```markdown
+## 1. Goal & Scope
+- Objective: <exact user goal>
+- Mode: <implement | investigate-only | plan-only | review-only>
+- Acceptance criteria:
+  - <criterion 1>
+  - <criterion 2>
+
+## 2. Current State
+- Repository / worktree path: <path>
+- Branch & HEAD commit: <branch> (<short sha>)
+- Uncommitted changes: <clean | list of modified/untracked files>
+- Checks actually run and passed in this worktree: <exact commands + results, or "None yet">
+
+## 3. Key Files & Symbols
+- `<path/to/file.go>` — <why it matters>
+- `<path/to/test.go>` — <what it covers>
+
+## 4. Decisions & Constraints
+- <user preference or settled design decision>
+- <invariant that must not break>
+
+## 5. What Was Tried / Ruled Out
+- <approach tried and exact reason it failed or was rejected>
+
+## 6. Remaining Work
+First safe command to run:
+`<read-only status/diff/test command>`
+
+Ordered next steps:
+1. <step 1>
+2. <step 2>
+
+## 7. Verification Commands
+Run before reporting completion:
+- `<targeted tests>`
+- `<lint / typecheck>`
+```
 
 ## 3. Launch the Receiving Agent
 
@@ -38,7 +79,7 @@ leapmux agent fork self --top-level \
   --fresh \
   --worktree feat/next-phase \
   --title handoff-impl \
-  --file .leapmux/tmp/handoff-brief.md
+  --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
 ```
 
 **Option B — Clean-context handoff (optionally switching provider or Worker):**
@@ -53,7 +94,7 @@ leapmux agent open --top-level \
   --prefer-permissions smart \
   --worktree feat/next-phase \
   --title handoff-build \
-  --file .leapmux/tmp/handoff-brief.md
+  --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
 ```
 
 **Option C — Native history fork of an idle agent (from another tab, terminal, or external CLI after the source turn finishes):**

@@ -16,6 +16,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // A terminal that the Worker spawns with remote control runs the Worker's own
@@ -76,4 +77,54 @@ func TestTerminal_ShellRunsTheWorkerCLIByName(t *testing.T) {
 	assert.Contains(t, got, "<PATH>"+cliDir+":"+installed+":", "the Worker's CLI directory comes first, and the inherited PATH follows it")
 	assert.Contains(t, got, "<CLI>"+cli+"</CLI>")
 	assert.Contains(t, got, "<RAN>worker-cli</RAN>", "a bare `leapmux` runs the Worker's CLI, not the installed one")
+}
+
+// A terminal in a subdirectory of a repository gets the LeapMux directory at
+// the Git toplevel, never the value that the Worker inherited from a LeapMux
+// tab. The exclusion at the start is best effort, so an exclude file that
+// cannot be written does not stop the shell. The shell is a script, as in
+// TestTerminal_ShellRunsTheWorkerCLIByName. t.Setenv keeps the test serial.
+func TestTerminal_ShellGetsTheLeapMuxDirectoryOfTheRepository(t *testing.T) {
+	t.Setenv(repopaths.DirVariable, "/parent/.leapmux")
+	repo := testutil.NewGitRepo(t)
+	sub := filepath.Join(repo, "pkg")
+	require.NoError(t, os.Mkdir(sub, 0o755))
+	// A regular file where the info directory belongs.
+	infoDir := filepath.Join(repo, ".git", "info")
+	require.NoError(t, os.RemoveAll(infoDir))
+	require.NoError(t, os.WriteFile(infoDir, nil, 0o644))
+	require.Error(t, repopaths.EnsureExcluded(sub), "the exclusion must fail in this repository")
+	shell := filepath.Join(t.TempDir(), "report-shell")
+	testutil.WriteExecutable(t, shell, "#!/bin/sh\nprintf '<DIR>%s</DIR>\\n' \"$LEAPMUX_DIR\"\n")
+
+	var mu sync.Mutex
+	var output strings.Builder
+	term, err := Start(context.Background(), Options{
+		ID:         "test-leapmux-dir",
+		Shell:      shell,
+		WorkingDir: sub,
+	}, quartz.NewReal(), func(observation Output) {
+		if observation.Resize != nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		output.Write(observation.Data)
+	})
+	require.NoError(t, err, "the shell starts although the exclusion fails")
+	t.Cleanup(func() {
+		term.Stop()
+		term.Wait()
+	})
+
+	assertShellEventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Contains(output.String(), "</DIR>")
+	}, "the shell reports its LeapMux directory")
+
+	mu.Lock()
+	got := output.String()
+	mu.Unlock()
+	assert.Contains(t, got, "<DIR>"+filepath.Join(repo, ".leapmux")+"</DIR>")
 }

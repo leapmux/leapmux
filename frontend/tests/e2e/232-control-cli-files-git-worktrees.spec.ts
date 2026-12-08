@@ -247,6 +247,24 @@ test.describe('control CLI files, git, and worktrees', () => {
     expect(afterDelete.branch).toBe('main')
 
     // --- Worktrees: create, list, get, inspect, remove ---
+    // The terminal that this test opened in `repoDir` excluded each category of
+    // the `.leapmux` directory when it started. Wait for those entries, then
+    // empty the exclude file, so that the check after `worktree create` sees
+    // only what the worktree hook writes.
+    const excludeFile = join(repoDir, '.git', 'info', 'exclude')
+    const missingExcludeEntries = () => {
+      // `git init` creates the file only from its template, so the terminal
+      // start can be the first writer.
+      const excluded = existsSync(excludeFile)
+        ? readFileSync(excludeFile, 'utf8')
+        : ''
+      return ['plans', 'ledgers', 'uploads', 'tmp']
+        .map(category => `.leapmux/${category}/`)
+        .filter(entry => !excluded.includes(entry))
+    }
+    await expect.poll(missingExcludeEntries).toEqual([])
+    writeFileSync(excludeFile, '')
+
     const wtCreated = await runCLI(cli, [
       'worktree',
       'create',
@@ -258,9 +276,9 @@ test.describe('control CLI files, git, and worktrees', () => {
     expect(wtCreated.path).toBeTruthy()
     expect(existsSync(wtCreated.path)).toBe(true)
 
-    // Creating a worktree must automatically exclude `.leapmux/tmp/` in `.git/info/exclude`.
-    const excludeFile = join(repoDir, '.git', 'info', 'exclude')
-    expect(readFileSync(excludeFile, 'utf8')).toContain('.leapmux/tmp/')
+    // Creating a worktree must automatically exclude each excluded category of
+    // the `.leapmux` directory in `.git/info/exclude`.
+    expect(missingExcludeEntries()).toEqual([])
 
     const wtList = await runCLI(cli, [
       'worktree',

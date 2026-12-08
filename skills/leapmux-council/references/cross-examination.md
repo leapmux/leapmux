@@ -10,7 +10,7 @@ Use this protocol only when Round 1 council members disagree on root cause or ar
 
 ## Round 2 Prompt Template
 
-Write `.leapmux/tmp/council-r2-a.md` (for `C1`, showing `Member B`'s summary) and `.leapmux/tmp/council-r2-b.md` (for `C2`, showing `Member A`'s summary):
+Write `$LEAPMUX_DIR/tmp/council-r2-a.md` (for `C1`, showing `Member B`'s summary) and `$LEAPMUX_DIR/tmp/council-r2-b.md` (for `C2`, showing `Member A`'s summary):
 
 ```markdown
 Below is an independent analysis from another council member (Member B):
@@ -28,8 +28,8 @@ Analysis only. Do NOT modify tracked repository files or git state. Read-only in
 Send both in parallel and wait with `--any` over remaining active members (approving safe probes and dropping finished `idle` members until both settle):
 
 ```sh
-leapmux agent send "$C1" --file .leapmux/tmp/council-r2-a.md
-leapmux agent send "$C2" --file .leapmux/tmp/council-r2-b.md
+leapmux agent send "$C1" --file "$LEAPMUX_DIR/tmp/council-r2-a.md"
+leapmux agent send "$C2" --file "$LEAPMUX_DIR/tmp/council-r2-b.md"
 leapmux agent wait "$C1" "$C2" --any --timeout 15m
 # Once both members are idle:
 leapmux agent messages "$C1" --limit 2 --markdown

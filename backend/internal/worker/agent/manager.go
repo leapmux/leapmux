@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/util/drain"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // ErrAgentNotFound is returned when an agent process does not exist.
@@ -373,6 +374,16 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		opts.AgentDirs = m.agentDirs
 	}
 	m.mu.Unlock()
+
+	// Every agent start passes here, so this is where the LeapMux directory
+	// of the working directory leaves `git status` (FinalizeAgentEnv gives
+	// the agent its path as LEAPMUX_DIR). Best effort: Git keeps showing the
+	// directory when the exclude file cannot be written, and the agent still
+	// works. The file I/O stays outside m.mu.
+	if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
+			"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+	}
 
 	// Throttle the SPAWN, not the agent, and only a background one. start blocks
 	// from the exec through the provider's startup handshake, so the permit is

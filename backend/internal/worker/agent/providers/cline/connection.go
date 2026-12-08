@@ -64,7 +64,6 @@ import (
 const (
 	discoveryFileName = "hub.json"
 	tasksDBFileName   = "tasks.db"
-	attachmentsDir    = "attachments"
 )
 
 // hubListen is where the private daemon listens: the host string that the
@@ -568,8 +567,9 @@ func killDaemon(daemon procutil.ProcessIdentity) error {
 }
 
 // agentDirSpec states the private directory of each Cline agent: the
-// discovery record with the daemon's token, the private task database and the
-// attached files. The daemon outlives a worker that ends without stopping it,
+// discovery record with the daemon's token and the private task database. The
+// attached files live in the LeapMux directory instead (see
+// writeTextAttachments). The daemon outlives a worker that ends without stopping it,
 // so the hook of a stale directory ends that daemon first.
 func agentDirSpec() agentdir.Spec {
 	return agentdir.Spec{Prefix: "cline", OnStale: staleDaemonStopper{clock: quartz.NewReal()}.stop}

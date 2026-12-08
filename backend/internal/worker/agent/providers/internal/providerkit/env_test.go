@@ -9,9 +9,11 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/agentenv"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/util/repopaths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -276,6 +278,58 @@ func TestFinalizeAgentEnv_StripsAnInheritedHelperVariable(t *testing.T) {
 	}, agent.Options{})
 	assert.False(t, envutil.HasKey(out, contracts.EnvAgentHelper))
 	assert.Contains(t, out, "PATH=/usr/bin")
+}
+
+// The agent gets the LeapMux directory of its working directory: the one at the
+// Git toplevel, also when the agent works in a subdirectory of the repository.
+func TestFinalizeAgentEnv_SetsTheLeapMuxDirectory(t *testing.T) {
+	t.Parallel()
+	repo := testutil.NewGitRepo(t)
+	sub := filepath.Join(repo, "pkg", "inner")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+
+	env := FinalizeAgentEnv([]string{"PATH=/usr/bin"}, agent.Options{WorkingDir: sub})
+
+	assert.Equal(t, []string{filepath.Join(repo, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable))
+}
+
+// A Worker launched from a LeapMux tab inherits the LeapMux directory of that
+// tab. The agent gets its own directory instead, never both.
+func TestFinalizeAgentEnv_ReplacesAnInheritedLeapMuxDirectory(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+
+	env := FinalizeAgentEnv([]string{"PATH=/usr/bin", repopaths.DirVariable + "=/parent/.leapmux"}, agent.Options{WorkingDir: workDir})
+
+	assert.Equal(t, []string{filepath.Join(workDir, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable))
+}
+
+// A launch with no working directory, such as providerkit.RunCLI, gets no
+// LeapMux directory, and the parent's value still never passes. A second call
+// with the real options then gives exactly one value, as the amp and kimi
+// session listings do.
+func TestFinalizeAgentEnv_DropsTheLeapMuxDirectoryWithoutAWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	inherited := []string{"PATH=/usr/bin", repopaths.DirVariable + "=/parent/.leapmux"}
+
+	env := FinalizeAgentEnv(inherited, agent.Options{})
+	assert.False(t, envutil.HasKey(env, repopaths.DirVariable))
+
+	workDir := t.TempDir()
+	env = FinalizeAgentEnv(env, agent.Options{WorkingDir: workDir})
+	assert.Equal(t, []string{filepath.Join(workDir, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable))
+}
+
+// LEAPMUX_DIR goes before ExtraEnv, which still lands last.
+func TestFinalizeAgentEnv_ExtraEnvStaysLastWithTheLeapMuxDirectory(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+	extra := []string{"LEAPMUX_CONTROL_SOCK=unix:/fresh/sock", "LEAPMUX_CONTROL_TOKEN=fresh"}
+
+	env := FinalizeAgentEnv([]string{"PATH=/usr/bin"}, agent.Options{WorkingDir: workDir, ExtraEnv: extra})
+
+	assert.Equal(t, extra, env[len(env)-len(extra):])
+	assert.Equal(t, []string{filepath.Join(workDir, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable))
 }
 
 // An agent with remote control finds the CLI of its own Worker first on PATH,

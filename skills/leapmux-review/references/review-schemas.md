@@ -1,11 +1,11 @@
 # Review JSON Schemas (`--output-schema`)
 
-Save one of the schemas below under `.leapmux/tmp/` and pass it with a prompt file:
+Save one of the schemas below under `$LEAPMUX_DIR/tmp/` and pass it with a prompt file:
 
 ```sh
 leapmux agent open --child --no-focus --prefer-permissions smart --wait \
-  --output-schema .leapmux/tmp/review-schema.json \
-  --file .leapmux/tmp/review-brief.md
+  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json" \
+  --file "$LEAPMUX_DIR/tmp/review-brief.md"
 ```
 
 `--output-schema` requires a prompt via `[prompt]`, `-m`/`--message`, `--file`, or `--attach`.

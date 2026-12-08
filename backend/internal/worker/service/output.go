@@ -186,7 +186,6 @@ type OutputHandler struct {
 	db      *sql.DB
 	watcher *WatcherManager
 	agents  *agent.Manager
-	DataDir string
 
 	// Per-agent notification threading state (concurrent access).
 	notifMu         sync.Map // agentID -> *sync.Mutex

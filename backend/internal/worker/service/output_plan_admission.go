@@ -135,16 +135,29 @@ func (h *OutputHandler) commitPlanLocked(operation planOperation, prepared prepa
 			return nil, nil, nil
 		}
 	}
-	dir, err := h.resolvePlanDir(row.PlanFilePath, prepared.now)
+	dir, err := planDir(row.WorkingDir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("resolve the saved plan directory: %w", err)
 	}
 	var warnings []error
 	snapshot := ""
 	if row.PlanFilePath != "" {
-		snapshot, err = h.snapshotPlanFile(row.PlanFilePath, prepared.now)
-		if err != nil {
-			warnings = append(warnings, fmt.Errorf("snapshot %q: %w", row.PlanFilePath, err))
+		// A fork copies the plan path of its source, so the file can belong to
+		// another agent too. A snapshot would rename that agent's plan away, or
+		// let this agent's next file take its path, so a shared file stays as
+		// it is. writePlanFile then picks a free name for this agent's file.
+		shared, countErr := h.queries.CountOtherAgentsWithPlanFilePath(bgCtx(), db.CountOtherAgentsWithPlanFilePathParams{
+			PlanFilePath: row.PlanFilePath,
+			ID:           agentID,
+		})
+		if countErr != nil {
+			return nil, nil, fmt.Errorf("check whether another agent shares the saved plan: %w", countErr)
+		}
+		if shared == 0 {
+			snapshot, err = h.snapshotPlanFile(row.PlanFilePath, prepared.now)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("snapshot %q: %w", row.PlanFilePath, err))
+			}
 		}
 	}
 	path, err := writePlanFile(dir, title, prepared.content)

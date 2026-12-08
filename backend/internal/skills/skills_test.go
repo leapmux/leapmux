@@ -166,9 +166,7 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	assert.Contains(t, delegate.Content(), "as a child tab by passing `--child`")
 	assert.Contains(t, delegate.Content(), "`--parent id:<coordinator>`")
 	assert.Contains(t, delegate.Content(), "fallback replacement")
-	delegateRef, ok := delegate.Reference("worker-brief-template")
-	require.True(t, ok)
-	assert.Contains(t, delegateRef.Content, "with `--child` (or `--parent id:<coordinator>`)")
+	assert.Contains(t, delegate.Content(), "with `--child` (or `--parent id:<coordinator>`)")
 
 	handoff, ok := Lookup("leapmux-handoff")
 	require.True(t, ok)
@@ -213,10 +211,15 @@ func TestVerifyDirectoryMatchesCatalog_RejectsUnderscoreEntries(t *testing.T) {
 var skillRelativeRefLink = regexp.MustCompile(`references/[a-zA-Z0-9._-]+\.md`)
 
 // TestBundledSkills_ContractAndMetadata verifies frontmatter discipline,
-// SKILL.md line budgets, Codex agents/openai.yaml metadata, and relative link
+// SKILL.md word budgets, Codex agents/openai.yaml metadata, and relative link
 // integrity across every bundled skill.
 func TestBundledSkills_ContractAndMetadata(t *testing.T) {
-	const maxSkillLines = 150
+	// The budget counts words, not lines. A skill writes one paragraph per
+	// line, so a line count does not track the context that an agent spends
+	// each time it loads the skill. Keep in SKILL.md what every use of the
+	// skill needs: an agent reads a file under references/ only when it decides
+	// to, so a reference suits content that one branch of the work needs.
+	const maxSkillWords = 3500
 
 	type openAISkillYAML struct {
 		Interface struct {
@@ -227,8 +230,8 @@ func TestBundledSkills_ContractAndMetadata(t *testing.T) {
 	}
 
 	for _, s := range Catalog() {
-		lines := strings.Split(strings.TrimSuffix(s.Content(), "\n"), "\n")
-		assert.LessOrEqual(t, len(lines), maxSkillLines, "skill %s SKILL.md exceeds %d-line budget (%d lines)", s.Name, maxSkillLines, len(lines))
+		words := len(strings.Fields(s.Content()))
+		assert.LessOrEqual(t, words, maxSkillWords, "skill %s SKILL.md exceeds %d-word budget (%d words)", s.Name, maxSkillWords, words)
 
 		if s.Name != "leapmux" {
 			assert.True(t, s.UserInvocable, "workflow/help skill %s must set user-invocable: true", s.Name)
@@ -257,6 +260,41 @@ func TestBundledSkills_ContractAndMetadata(t *testing.T) {
 			assert.True(t, fileSet[match], "skill %s refers to missing file %q", s.Name, match)
 		}
 	}
+}
+
+// The guidance that every use of a skill needs stays in its SKILL.md, because
+// an agent reads a file under references/ only when it decides to. The two
+// rules for replies also stay in the description of the leapmux skill, which
+// an agent sees on every turn, also when it does not load the skill.
+func TestBundledSkills_KeepEssentialGuidanceInline(t *testing.T) {
+	t.Parallel()
+
+	inline := map[string][]string{
+		"leapmux": {
+			"[src/auth.ts:42](src/auth.ts#L42)",
+			"[src/auth.ts:42-50](src/auth.ts#L42-L50)",
+			`click Auth "src/auth/handler.ts#L42"`,
+			"<!-- slide -->",
+			"```csv",
+			"[src/auth.ts:42](../src/auth.ts#L42)",
+		},
+		"leapmux-handoff":  {"## 7. Verification Commands"},
+		"leapmux-delegate": {"## Reaching the Coordinator"},
+		"leapmux-help":     {"| Symptom | First Read-Only Checks | What to Verify |", "- Expected behavior:"},
+	}
+	for name, phrases := range inline {
+		s, ok := Lookup(name)
+		require.True(t, ok, name)
+		for _, phrase := range phrases {
+			assert.Contains(t, s.Content(), phrase, "skill %s keeps this guidance in SKILL.md", name)
+		}
+	}
+
+	leapmux, ok := Lookup("leapmux")
+	require.True(t, ok)
+	assert.Contains(t, leapmux.Description, "as a Markdown link, such as [src/app.ts:42](src/app.ts#L42)")
+	assert.Contains(t, leapmux.Description, "[src/app.ts:42-50](src/app.ts#L42-L50) for a range")
+	assert.Contains(t, leapmux.Description, "as a `mermaid` code block")
 }
 
 func TestAggregateState_SeverityOrdering(t *testing.T) {

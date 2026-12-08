@@ -21,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
@@ -301,6 +302,54 @@ func TestArtifactCLIGetUsesOneReplyWhenTheSourceFits(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, requests)
 	assert.True(t, bytes.Equal(body, got))
+}
+
+// An output file under an excluded category of the LeapMux directory adds the
+// exclude entries, as every other CLI writer does; any other output changes no
+// exclude file.
+func TestArtifactCLIGetExcludesTheLeapMuxDirectory(t *testing.T) {
+	good := []byte("report")
+	address := &leapmuxv1.ArtifactAddress{
+		Ref:    &leapmuxv1.ArtifactRef{ArtifactId: "a1", RevisionId: "r1"},
+		Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_MessageId{MessageId: "m1"}},
+	}
+	worker := &rpcDispatcher{answer: &leapmuxv1.GetArtifactResponse{
+		View:      artifactReadView(address, len(good)),
+		TotalSize: uint64(len(good)), Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE, Chunk: good,
+	}}
+	startRPCIPC(t, &rpcHub{}, worker)
+	repo := testutil.NewGitRepo(t)
+	excludePath := filepath.Join(repo, ".git", "info", "exclude")
+	require.NoError(t, os.WriteFile(excludePath, nil, 0o644))
+	get := func(output string) cliOutcome {
+		return runControlText(t, "artifact", "get", "a1", "--revision", "r1", "--source-message", "m1", "--output", output)
+	}
+	readExclude := func() string {
+		raw, err := os.ReadFile(excludePath)
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	outside := filepath.Join(repo, "out.txt")
+	result := get(outside)
+	require.Zero(t, result.Code, result.Stderr)
+	assert.FileExists(t, outside)
+	assert.Empty(t, readExclude(), "an output outside the LeapMux directory changes no exclude file")
+
+	t.Chdir(repo)
+	result = get("-")
+	require.Zero(t, result.Code, result.Stderr)
+	assert.Equal(t, string(good), result.Stdout)
+	assert.Empty(t, readExclude(), "stdout changes no exclude file")
+
+	inside := filepath.Join(repo, ".leapmux", "tmp", "out.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(inside), 0o755))
+	result = get(inside)
+	require.Zero(t, result.Code, result.Stderr)
+	data, err := os.ReadFile(inside)
+	require.NoError(t, err)
+	assert.Equal(t, good, data)
+	assert.Equal(t, ".leapmux/plans/\n.leapmux/ledgers/\n.leapmux/uploads/\n.leapmux/tmp/\n", readExclude())
 }
 
 func TestArtifactCLIGetReplacesAFileOnlyAfterReadingTheSource(t *testing.T) {

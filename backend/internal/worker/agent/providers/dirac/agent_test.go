@@ -109,7 +109,7 @@ func TestDiracSteerInputSavesAnImageToAFile(t *testing.T) {
 			}
 			path, ok := strings.CutPrefix(text, prefix)
 			require.True(t, ok, "the whisper states the text, then the path: %q", text)
-			assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+			assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "uploads", "steer-images")+string(filepath.Separator)), path)
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, data)

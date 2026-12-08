@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // sandboxDataEnv identifies a harness sandbox by its marker, and lists the data
@@ -63,8 +64,10 @@ func scrubSandboxData(env []string) []string {
 // variables of an inherited sandbox (see sandboxDataEnvScrubs), strips an
 // inherited provider-helper variable, PINS the `LEAPMUX_WORKER=1`
 // marker (downstream CLI/agent code keys off it to detect "running
-// inside a LeapMux worker") and git's optional-lock setting, and applies
-// `opts.ExtraEnv` through controlenv.Apply. That last step strips any
+// inside a LeapMux worker") and git's optional-lock setting, sets LEAPMUX_DIR
+// to the LeapMux directory of `opts.WorkingDir` (see
+// repopaths.ApplyDirVariable), and applies `opts.ExtraEnv` through
+// controlenv.Apply. That last step strips any
 // inherited `LEAPMUX_CONTROL_*` values, so a worker spawned inside another
 // worker's session never inherits the parent's remote context, appends the
 // fresh values, and puts the directory of the Worker's CLI first on PATH.
@@ -106,6 +109,11 @@ func FinalizeAgentEnv(env []string, opts agent.Options) []string {
 	// these -- so appending would layer a second entry rather than replace the
 	// inherited one. See envutil.PinEnv.
 	env = envutil.PinEnv(env, "LEAPMUX_WORKER=1", gitutil.GitOptionalLocksOff)
+	// LEAPMUX_DIR comes from the working directory, never from the parent: a
+	// Worker launched from a LeapMux tab inherits the value of that tab. It
+	// stays before opts.ExtraEnv, which lands last. A call with no working
+	// directory (providerkit.RunCLI) only removes the inherited value.
+	env = repopaths.ApplyDirVariable(env, opts.WorkingDir)
 	// Always supply LEAPMUX_CONTROL_NO_PROMPT=1 before opts.ExtraEnv so every
 	// agent spawned by LeapMux (including providers that inject no
 	// provider-specific marker) disables interactive CLI prompts even inside a

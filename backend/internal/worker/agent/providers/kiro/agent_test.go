@@ -222,7 +222,7 @@ func TestKiroSteerInputSavesAnImageToAFile(t *testing.T) {
 	require.True(t, ok)
 	path, ok := strings.CutPrefix(message, "look\n\nAttached image, saved as a file. Read the file to see the image:\n- ")
 	require.True(t, ok, "the message states the text, then the path: %q", message)
-	assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+	assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "uploads", "steer-images")+string(filepath.Separator)), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, []byte{0x89, 'P', 'N', 'G'}, data)

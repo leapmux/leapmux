@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
@@ -11,7 +11,7 @@ Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux
 
 ## Publish a report, document, or file
 
-Emit Mermaid, carousels, and simple tables in ordinary Markdown. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan or Markdown document (`--kind markdown`), a screenshot or image (`--kind image`), a composed report (`--kind report`), a UI mockup or standalone interactive HTML (`--kind html`), or the original bytes of a file, and to revise an existing artifact whenever you provide an updated version. Publish during the active turn in the current agent tab.
+Emit Mermaid, carousels, and simple tables in ordinary Markdown, and link each file or line that you mention. Put delimited data in a fenced `csv` or `tsv` block. LeapMux renders recognized blocks inline so the user can turn them into artifacts on demand. The section "Write Markdown That LeapMux Renders" below gives each form. Follow the **leapmux-artifacts** skill (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) to publish a plan or Markdown document (`--kind markdown`), a screenshot or image (`--kind image`), a composed report (`--kind report`), a UI mockup or standalone interactive HTML (`--kind html`), or the original bytes of a file, and to revise an existing artifact whenever you provide an updated version. Publish during the active turn in the current agent tab.
 
 ## 1. Preflight & Orient
 
@@ -79,7 +79,7 @@ leapmux terminal wait "$T" --change --timeout 30s
 leapmux agent list --workspace self --json
 
 # Drain retained account agent events since the last checkpoint and exit
-leapmux events --kind agent --snapshot --checkpoint .leapmux/tmp/events.ckpt --json
+leapmux events --kind agent --snapshot --checkpoint "$LEAPMUX_DIR/tmp/events.ckpt" --json
 ```
 
 `agent wait` matches each agent's initial state, and `settled` matches both `idle` and `waiting_for_user`. When supervising multiple spawned agents, wait with `--any` over only the remaining active IDs, handle any `waiting_for_user` prompts, remove `idle` agents from the list once they finish, and repeat until all active agents are `idle`.
@@ -89,8 +89,8 @@ leapmux events --kind agent --snapshot --checkpoint .leapmux/tmp/events.ckpt --j
 If you will do other work while supervising spawned agents, start or reuse one continuous request watcher in your coordinator tab. Run it before launching the children if the tab has no watcher.
 
 ```sh
-mkdir -p .leapmux/tmp
-watcher_log=$(mktemp ".leapmux/tmp/watch-requests.log-$(date -u +%Y%m%d-%H%M%S)-XXXXXX") &&
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+watcher_log=$(mktemp "$LEAPMUX_DIR/tmp/watch-requests.log-$(date -u +%Y%m%d-%H%M%S)-XXXXXX") &&
   {
     leapmux agent watch-requests --notify self </dev/null >>"$watcher_log" 2>&1 &
     printf 'Request watcher log %s\n' "$watcher_log"
@@ -121,7 +121,12 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 
 ## 5. Multiline Payloads, Schemas, and Safe Retries
 
-- Store repo-local scratch files (multiline briefs, JSON schemas, and event checkpoints) under `<git toplevel>/.leapmux/tmp/` (run `mkdir -p .leapmux/tmp` before writing files; `.leapmux/conf` is reserved for future repository settings). LeapMux adds `.leapmux/tmp/` to `.git/info/exclude` automatically when creating worktrees, reading `--file` / `--output-schema`, or writing checkpoints and exports. Pass `--file <path>` (or `-` on stdin) instead of complex shell quoting or heredocs.
+- Store repo-local scratch files (multiline briefs, JSON schemas, and event checkpoints) under `$LEAPMUX_DIR/tmp/`, and pass `--file <path>` (or `-` on stdin) instead of complex shell quoting or heredocs.
+  - Every agent and terminal that LeapMux starts has `LEAPMUX_DIR`: the `.leapmux` directory at the Git toplevel, or in the working directory outside a repository. A linked worktree has its own.
+  - Its categories are `plans` (LeapMux's copy of each plan), `uploads` (attachments that LeapMux writes for an agent), `ledgers` and `tmp`. `.leapmux/conf` is reserved for repository settings.
+  - LeapMux adds `.leapmux/plans/`, `.leapmux/ledgers/`, `.leapmux/uploads/` and `.leapmux/tmp/` to `.git/info/exclude` when it starts an agent or a terminal in a Git repository, and when the CLI writes a file under one of them.
+  - Run `mkdir -p "${LEAPMUX_DIR:?}/tmp"` before you write. The `:?` stops the command when the variable is empty, instead of writing to `/tmp`, which every process on the machine shares. Outside LeapMux, run `export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"` first.
+  - Give another agent an expanded path, never `$LEAPMUX_DIR`: an agent in another worktree has its own. A `--file` argument is safe, because the CLI reads the file in your shell.
 - Pass `--json` for stable `{"data": ...}` / `{"error": ...}` envelopes, `-q` for bare IDs, and `--fields` for compact output.
 - Pass `--output-schema <file|json>` with `--wait` (and optional `--schema-retries <n>`) on `agent send`, `agent open`, or `agent fork` when you need a schema-validated JSON reply.
 - Put `--` before text starting with `-`: `leapmux agent send "$A" -- "-v"`.
@@ -151,3 +156,90 @@ Read `leapmux guide browser` before using `leapmux browser` to drive a page from
 - If the user controls the page, wait with `leapmux browser wait --agent-control`. Hand sign-ins to the user with `leapmux browser handoff "<message>" --wait`. Never type secrets.
 - Promote captures explicitly to Artifacts with `leapmux browser screenshot --publish` (or `--revise <artifactId>` for visual regression chains, or `--viewports 1440x900,390x844 --publish` for a responsive report), `leapmux browser report --publish` for a diagnostic snapshot report, `leapmux browser downloads --save <id> --publish`, and `leapmux browser picks --publish-crop <id>`.
 - Use the tab and page IDs in a `leapmux-browser-pick` block to act on its ref. `leapmux browser picks` lists unread picks.
+
+## 8. Write Markdown That LeapMux Renders
+
+LeapMux renders GitHub-flavored Markdown wherever it shows text that you write: tables, task lists, footnotes, and code blocks with syntax highlighting. The forms below work on each of these surfaces, and only the base of a relative link differs:
+
+| Surface | A relative link resolves against |
+| --- | --- |
+| Text in the chat: a reply, a plan, a question option, a permission prompt, a `/goal` objective, or a subagent's result | Your working directory |
+| A Markdown file (`.md`, `.markdown`, `.mdx`) in the File Viewer, which shows a rendered preview by default | The directory of the file |
+| A Markdown artifact, or the `markdown` block of a report | The working directory of the agent that published it |
+
+### Link files, lines, and images
+
+LeapMux opens a link to a local path in its file viewer, on the Worker that runs you. A path in plain text or in a code span stays plain text, so link each file, directory, or line that the user may want to open:
+
+| Write | LeapMux |
+| --- | --- |
+| `[src/auth.ts](src/auth.ts)` | Opens the file in a File Viewer tab. |
+| `[src/auth.ts:42](src/auth.ts#L42)` | Opens the file at that line. |
+| `[src/auth.ts:42-50](src/auth.ts#L42-L50)` | Opens the file at that range of lines. |
+| `[README.md#install](README.md#install)` | Opens the Markdown file at that heading. |
+| `[docs/](docs/)` | Shows the directory in the Files tree. |
+| `![Login screen](out/login.png)` | Shows the image inline. A click opens the file. |
+
+- **Line targets:** Write a line as `#L42` and a range as `#L42-L50`. GitHub reads the same fragments, so the link also works where GitHub renders the text. LeapMux also accepts `src/auth.ts:42` and `:42-50`, but GitHub reads the suffix as part of the file name.
+- **Paths:** A relative path resolves as the table of surfaces states. An absolute path, `~/`, and `file:///` also work. Wrap a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
+- **No variables:** A link target expands no variable. Write the absolute path, never `$LEAPMUX_DIR/...`.
+- **Other Workers:** A path opens only on your own Worker. Do not link a path that exists only on another agent's Worker.
+- **Images:** LeapMux blocks every remote image (`![...](https://...)`), because loading it would send a request that the user did not ask for. Save the image to disk and link the local path, or publish it with `leapmux-artifacts`.
+- **External links:** A bare `https://` URL opens in one click. A link whose text differs from its address, or an `http://` link to another machine, asks the user to confirm. LeapMux renders `mailto:`, `vscode:`, and every other scheme as plain text.
+- Keep code spans for identifiers, commands, and flags. Link a path when the reader may open it.
+
+### Draw diagrams with Mermaid
+
+Draw a flow, a sequence, state changes, an architecture, or a dependency graph as a `mermaid` code block when a picture is clearer than prose. LeapMux renders every diagram type of Mermaid 12.1, such as `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `gantt`, `timeline`, and `mindmap`. Keep a diagram under 50,000 characters and 5,000 edges.
+
+Link a node with `click`. Its target takes the same forms as a Markdown link, so a node can open a file at a line:
+
+```mermaid
+flowchart LR
+  Login[Login form] --> Auth[Auth handler] --> Store[(Session store)]
+  click Auth "src/auth/handler.ts#L42"
+```
+
+An `https://` target asks the reader to confirm before it opens, unless the node's label spells the address. The reader can expand a diagram, switch to its source, download it as SVG, or turn it into an artifact.
+
+### Show alternatives in a carousel
+
+Put options side by side, a before-and-after pair, the steps of a walkthrough, or several screenshots in a `carousel` code block. Separate the slides with a line that holds only `<!-- slide -->`, with a blank line before and after it. Each slide is full Markdown, so it can hold a heading, a table, a Mermaid diagram, an image, or code. A carousel cannot hold another carousel.
+
+````markdown
+```carousel
+### Option A: cache sessions in Redis
+
+- Survives a restart of the API.
+- Adds a network hop to each request.
+
+<!-- slide -->
+
+### Option B: cache sessions in memory
+
+- Needs no extra service.
+- Loses every session on a restart.
+```
+````
+
+When a slide holds a code block or a Mermaid diagram, fence the carousel with four backticks instead of three, so that the inner fence does not close it.
+
+### Show data in tables
+
+Use a GFM table to compare options or to list results. For raw data that the user may export from a reply, use a `csv` or `tsv` code block. Give it a header row, and give every row the same number of fields:
+
+```csv
+service,p50_ms,p99_ms
+api,12,85
+worker,30,240
+```
+
+LeapMux renders a GFM table on every surface, and a `csv` or `tsv` block as a table only in a reply. In the chat, the user can turn either table into an artifact.
+
+### In a Markdown file
+
+When you write a Markdown file, such as a design document or a README:
+
+- **Link relative to the file:** A relative path resolves against the directory of the file, in LeapMux and on GitHub. From `docs/design.md`, link `[src/auth.ts:42](../src/auth.ts#L42)`.
+- **Use `#L42` and `#L42-L50` line targets,** so that each link also works on GitHub.
+- **Keep to blocks that render elsewhere:** LeapMux and GitHub both render Mermaid diagrams and GFM tables. GitHub and most editors show a `carousel` block as code, and neither LeapMux nor GitHub renders a `csv` or `tsv` block in a file as a table. Keep both out of a file that people also read outside LeapMux.

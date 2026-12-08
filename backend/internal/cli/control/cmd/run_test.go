@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/devtools"
@@ -222,6 +224,18 @@ func failureOf(t *testing.T, err error) failureEnvelope {
 // command takes it as a full id and lists nothing to resolve it.
 func fullTestID(prefix string) string {
 	return prefix + strings.Repeat("0", id.GeneratedLength-len(prefix))
+}
+
+// assertExcludesTheLeapMuxDirectory asserts that the local exclude file of
+// repo lists each excluded category of the LeapMux directory. A command that
+// reads or writes a file under one of the categories adds them all.
+func assertExcludesTheLeapMuxDirectory(t *testing.T, repo string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	require.NoError(t, err)
+	for _, entry := range []string{".leapmux/plans/", ".leapmux/ledgers/", ".leapmux/uploads/", ".leapmux/tmp/"} {
+		assert.Contains(t, string(raw), entry)
+	}
 }
 
 // captureEmit runs fn and returns the code and the message of the envelope

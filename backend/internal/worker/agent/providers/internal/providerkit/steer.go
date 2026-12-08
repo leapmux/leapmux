@@ -27,13 +27,13 @@ func TextOnlySteer(agentName string, attachments []agent.ClassifiedAttachment) e
 }
 
 // A provider whose native steer route takes no image writes each image of a
-// steer to a new file under .leapmux/tmp/steer-images/, and the steer text
-// states the path of each file. The agent then reads the image from the file
-// with its own tools.
+// steer to a new file under uploads/steer-images/ in the LeapMux directory,
+// and the steer text states the path of each file. The agent then reads the
+// image from the file with its own tools.
 
-// steerImagesCategory is the directory under .leapmux/tmp that holds the image
-// files of steers.
-const steerImagesCategory = "steer-images"
+// steerImagesDir is the directory under the uploads category of the LeapMux
+// directory that holds the image files of steers.
+const steerImagesDir = "steer-images"
 
 // steerImageExtensions are the file extensions of each image type that a steer
 // carries. A file whose name has none of them gets the first one, because an
@@ -64,11 +64,12 @@ type steerImageFile struct {
 // provider can still refuse the steer for its input alone, with no file left
 // behind.
 //
-// The files go in a new directory under .leapmux/tmp/steer-images/ of the Git
-// repository that holds workingDir, or of workingDir outside a repository,
-// each under the base name of its attachment. With an image, a workingDir that
-// is not absolute fails with ErrSteeringUnsupported, so the worker sends the
-// input, images and all, as the next turn.
+// The files go in a new directory under uploads/steer-images/ of the LeapMux
+// directory of workingDir (repopaths.Dir), each under the base name of its
+// attachment. They are uploads, so a cleanup of the scratch files leaves the
+// files that the conversation refers to. With an image, a workingDir that is
+// not absolute, or that no longer exists, fails with ErrSteeringUnsupported,
+// so the worker sends the input, images and all, as the next turn.
 func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment) (SteerImages, []agent.ClassifiedAttachment, error) {
 	var images, rest []agent.ClassifiedAttachment
 	for _, attachment := range attachments {
@@ -85,7 +86,12 @@ func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment
 		return SteerImages{}, nil, fmt.Errorf("%w: the agent has no absolute working directory to hold the images of a steer, so %q goes in the next turn",
 			agent.ErrSteeringUnsupported, images[0].Filename)
 	}
-	dir := filepath.Join(repopaths.TmpDir(workingDir, steerImagesCategory), id.Short())
+	root, ok := repopaths.Dir(workingDir)
+	if !ok {
+		return SteerImages{}, nil, fmt.Errorf("%w: the working directory %q of the agent does not exist to hold the images of a steer, so %q goes in the next turn",
+			agent.ErrSteeringUnsupported, workingDir, images[0].Filename)
+	}
+	dir := filepath.Join(root, repopaths.CategoryUploads, steerImagesDir, id.Short())
 	taken := make(map[string]bool, len(images))
 	files := make([]steerImageFile, 0, len(images))
 	for _, image := range images {
@@ -139,13 +145,14 @@ func (s SteerImages) Text(content string) string {
 }
 
 // Write writes each image file, readable by its owner only, into the new
-// directory of the steer, and adds .leapmux/tmp/ to the exclude file of the
-// repository. It does nothing for a steer that has no image.
+// directory of the steer, and adds the excluded categories of the LeapMux
+// directory to the exclude file of the repository. It does nothing for a
+// steer that has no image.
 //
 // A failure removes a directory this call created and returns ErrSteeringUnsupported, so
 // the worker sends the input, images and all, as the next turn. The files of a
 // steer that the agent then refuses, or that finds no running turn, stay in
-// .leapmux/tmp, as each other file there does.
+// the uploads category, as each other upload does.
 func (s SteerImages) Write() error {
 	if len(s.files) == 0 {
 		return nil
@@ -153,9 +160,9 @@ func (s SteerImages) Write() error {
 	if err := s.write(); err != nil {
 		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.dir, err)
 	}
-	if err := repopaths.EnsureTmpExcludedIfInside(s.dir); err != nil {
+	if err := repopaths.EnsureExcludedIfInside(s.dir); err != nil {
 		// The files exist, so the steer can carry them; only Git may list them.
-		slog.Warn("add .leapmux/tmp/ to .git/info/exclude", "dir", s.dir, "error", err)
+		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.", "dir", s.dir, "error", err)
 	}
 	return nil
 }

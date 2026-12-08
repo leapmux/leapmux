@@ -31,6 +31,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 const artifactKindPrefix = "ARTIFACT_KIND_"
@@ -817,6 +818,9 @@ func runArtifactGet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	if out != "-" {
+		// Best effort, as for every CLI writer: a file under an excluded
+		// category of the LeapMux directory stays out of `git status`.
+		_ = repopaths.EnsureExcludedIfInside(out)
 		return nil, atomicfile.WriteFile(out, data, 0o600)
 	}
 	written, err := inv.Printer.Out.Write(data)

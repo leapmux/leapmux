@@ -86,7 +86,7 @@ func readOutputSchemaSpec(inv *cli.Invocation, wait, hasMessage, stdinConsumed b
 		if err != nil {
 			return nil, cli.Wrap(cli.CodeUsage, err, "read --"+outputSchemaFlag)
 		}
-		_ = repopaths.EnsureTmpExcludedIfInside(rawArg)
+		_ = repopaths.EnsureExcludedIfInside(rawArg)
 	}
 	spec, err := compileOutputSchema(rawBytes, retries)
 	if err != nil {

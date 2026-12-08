@@ -54,7 +54,7 @@ func TestPlanSteerImagesSplitsTheImagesFromTheOtherAttachments(t *testing.T) {
 	assert.Equal(t, "shot.png", filepath.Base(images.files[0].path))
 	assert.Equal(t, "photo.jpg", filepath.Base(images.files[1].path))
 	assert.Equal(t, images.dir, filepath.Dir(images.files[0].path), "the files of one steer share its directory")
-	assert.Equal(t, filepath.Join(dir, ".leapmux", "tmp", "steer-images"), filepath.Dir(images.dir))
+	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads", "steer-images"), filepath.Dir(images.dir))
 	_, statErr := os.Stat(filepath.Join(dir, ".leapmux"))
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "planning writes nothing")
 }
@@ -86,6 +86,19 @@ func TestPlanSteerImagesRefusesAWorkingDirectoryThatIsNotAbsolute(t *testing.T) 
 		require.ErrorIs(t, err, agent.ErrSteeringUnsupported, "working directory %q", workingDir)
 		assert.Contains(t, err.Error(), `"shot.png"`)
 	}
+}
+
+// A working directory that no longer exists holds no image file, and planning
+// does not create it again: the steer is unsupported, so the input goes in the
+// next turn.
+func TestPlanSteerImagesRefusesAMissingWorkingDirectory(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	workingDir := filepath.Join(parent, "deleted")
+	_, _, err := PlanSteerImages(workingDir, []agent.ClassifiedAttachment{steerTestImage("shot.png", contracts.AttachmentMediaImageMIMEPng, 1)})
+	require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+	assert.Contains(t, err.Error(), `"shot.png"`)
+	assert.NoDirExists(t, workingDir, "planning does not create the working directory")
 }
 
 // Each file takes the base name of its image, unique within the steer, with
@@ -125,19 +138,19 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 // start of the content stays there, and an image alone still makes a text.
 func TestSteerImagesText(t *testing.T) {
 	t.Parallel()
-	one := SteerImages{files: []steerImageFile{{path: "/repo/.leapmux/tmp/steer-images/x/a.png"}}}
-	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- /repo/.leapmux/tmp/steer-images/x/a.png",
+	one := SteerImages{files: []steerImageFile{{path: "/repo/.leapmux/uploads/steer-images/x/a.png"}}}
+	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- /repo/.leapmux/uploads/steer-images/x/a.png",
 		one.Text("/review this"))
-	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- /repo/.leapmux/tmp/steer-images/x/a.png",
+	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- /repo/.leapmux/uploads/steer-images/x/a.png",
 		one.Text(" \n"), "content of white space alone is no content")
 	two := SteerImages{files: []steerImageFile{{path: "/r/a.png"}, {path: "/r/b.png"}}}
 	assert.Equal(t, "Look.\n\nAttached images, saved as files. Read each file to see its image:\n- /r/a.png\n- /r/b.png",
 		two.Text("Look."))
 }
 
-// Write puts each image under .leapmux/tmp of the repository's top level,
+// Write puts each image under .leapmux/uploads of the repository's top level,
 // readable by its owner only, and Git ignores the files.
-func TestSteerImagesWriteWritesEachFileUnderTheRepositoryTmpDirectory(t *testing.T) {
+func TestSteerImagesWriteWritesEachFileUnderTheRepositoryUploadsDirectory(t *testing.T) {
 	t.Parallel()
 	repo := testutil.NewGitRepo(t)
 	sub := filepath.Join(repo, "web")
@@ -149,7 +162,7 @@ func TestSteerImagesWriteWritesEachFileUnderTheRepositoryTmpDirectory(t *testing
 	require.NoError(t, err)
 	require.NoError(t, images.Write())
 
-	steerDir := filepath.Join(repo, ".leapmux", "tmp", "steer-images")
+	steerDir := filepath.Join(repo, ".leapmux", "uploads", "steer-images")
 	for _, want := range []struct {
 		name string
 		data string
@@ -182,11 +195,11 @@ func TestSteerImagesWriteOutsideARepository(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(images.dir, "a.png"))
 	require.NoError(t, err)
 	assert.Equal(t, []byte{1}, data)
-	assert.True(t, strings.HasPrefix(images.dir, filepath.Join(dir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)))
+	assert.True(t, strings.HasPrefix(images.dir, filepath.Join(dir, ".leapmux", "uploads", "steer-images")+string(filepath.Separator)))
 }
 
 // The files exist once they are written, so a repository whose exclude file
-// cannot take the .leapmux/tmp/ entry still takes the steer: Git may then list
+// cannot take the .leapmux entries still takes the steer: Git may then list
 // the files, and nothing else differs.
 func TestSteerImagesWriteKeepsTheFilesWhenTheExcludeFileCannotBeWritten(t *testing.T) {
 	t.Parallel()
@@ -207,7 +220,7 @@ func TestSteerImagesWriteKeepsTheFilesWhenTheExcludeFileCannotBeWritten(t *testi
 	info, err := os.Stat(exclude)
 	require.NoError(t, err)
 	assert.True(t, info.IsDir(), "the exclude path stays as it was")
-	require.Error(t, repopaths.EnsureTmpExcludedIfInside(images.dir), "precondition: the exclude entry cannot be written")
+	require.Error(t, repopaths.EnsureExcludedIfInside(images.dir), "precondition: the exclude entry cannot be written")
 }
 
 // An agent's file reader decides by the extension whether a file is an image.

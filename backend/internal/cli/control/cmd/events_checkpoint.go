@@ -188,7 +188,7 @@ func openEventCheckpoint(path string) (*eventCheckpointFile, error) {
 	if checkpointPathInsideDir(path, resolvedLockDir) {
 		return nil, cli.Usagef("choose a checkpoint path outside the event lock directory")
 	}
-	_ = repopaths.EnsureTmpExcludedIfInside(path)
+	_ = repopaths.EnsureExcludedIfInside(path)
 	sum := sha256.Sum256([]byte(canonicalCheckpointKey(path)))
 	lockPath := filepath.Join(lockDir, hex.EncodeToString(sum[:])+".lock")
 	lock, err := filelock.Open(lockPath, false)

@@ -9,15 +9,21 @@ Polling `sleep 5` loops wastes tokens, races output, and misses state transition
 
 ## 1. Ask an agent and validate its reply
 
-Use `leapmux agent send --wait` to send a prompt, wait for the turn to settle, and print the agent's reply. Add `--output-schema` to enforce a JSON contract and `--request-id` so retrying after a network drop never sends a duplicate prompt:
+Use `leapmux agent send --wait` to send a prompt, wait for the turn to settle, and print the agent's reply. Add `--output-schema` to enforce a JSON contract and `--request-id` so retrying after a network drop never sends a duplicate prompt.
+
+The examples keep their input files under `$LEAPMUX_DIR/tmp`. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts. A CI job or another shell sets it to the `.leapmux` directory of the repository first:
 
 ```sh
+# LeapMux sets LEAPMUX_DIR in each agent and terminal. Elsewhere, use the repository's .leapmux.
+export LEAPMUX_DIR="${LEAPMUX_DIR:-$(git rev-parse --show-toplevel)/.leapmux}"
+mkdir -p "$LEAPMUX_DIR/tmp"
+
 RESULT=$(leapmux agent send title:ci-triage \
-  --file .leapmux/tmp/triage-prompt.md \
+  --file "$LEAPMUX_DIR/tmp/triage-prompt.md" \
   --request-id "ci-run-${BUILD_ID}" \
   --wait \
   --timeout 10m \
-  --output-schema .leapmux/tmp/triage-schema.json \
+  --output-schema "$LEAPMUX_DIR/tmp/triage-schema.json" \
   --schema-retries 2)
 ```
 
@@ -74,11 +80,11 @@ Stream structured events across a workspace or your entire account with `leapmux
 # Notify or log whenever any agent finishes a turn or requests permission
 leapmux events \
   --kind agent.turn_end,agent.request \
-  --checkpoint .leapmux/tmp/agent-events.cursor.json \
+  --checkpoint "$LEAPMUX_DIR/tmp/agent-events.cursor.json" \
   --json
 ```
 
-Passing `--checkpoint` saves the stream cursor to disk after each printed event (and adds `.leapmux/tmp/` to `.git/info/exclude` when writing inside a git repository). When your script restarts, the next run resumes from that position and replays retained Worker events without missing requests that arrived while the script was down.
+Passing `--checkpoint` saves the stream cursor to disk after each printed event. When the file lies under one of the excluded `.leapmux` categories (`plans`, `ledgers`, `uploads` or `tmp`) of a Git repository, the CLI adds those categories to `.git/info/exclude`. When your script restarts, the next run resumes from that position and replays retained Worker events without missing requests that arrived while the script was down.
 
 ## Prompt an agent to build a script for you
 

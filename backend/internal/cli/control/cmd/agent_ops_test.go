@@ -294,9 +294,7 @@ func TestRunAgentExport_CreatesMissingParentDirAndAutoExcludesLeapMuxTmp(t *test
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), "Exported reply")
 
-	excludeBytes, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
-	require.NoError(t, err)
-	assert.Contains(t, string(excludeBytes), ".leapmux/tmp/")
+	assertExcludesTheLeapMuxDirectory(t, repo)
 }
 
 func TestRunAgentExport_StreamsDeduplicatesAndWritesAtomically(t *testing.T) {

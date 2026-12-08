@@ -322,7 +322,7 @@ func assertCodebuddySteerSavedThePNG(t *testing.T, a *Agent, content string, raw
 	path, ok := strings.CutPrefix(blocks[0].Text, prefix)
 	require.True(t, ok, "the block states the prompt text, then the path: %q", blocks[0].Text)
 	assert.Equal(t, "shot.png", filepath.Base(path))
-	assert.True(t, strings.HasPrefix(path, filepath.Join(a.opts.WorkingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+	assert.True(t, strings.HasPrefix(path, filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads", "steer-images")+string(filepath.Separator)), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, codebuddyOrderPNG().GetData(), data)

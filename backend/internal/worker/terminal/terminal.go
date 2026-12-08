@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 const screenBufferSize = 100 * 1024 // 100KB ring buffer for screen restore
@@ -441,8 +442,10 @@ type Options struct {
 	// ExtraEnv holds the LEAPMUX_CONTROL_* variables of the spawn. The
 	// service.Service mints them so scripts inside the shell can drive LeapMux
 	// via `leapmux control`. spawnEnv applies them through controlenv.Apply:
-	// they land last, after TERM is set, and the directory of
-	// LEAPMUX_CONTROL_CLI goes first on PATH.
+	// they land last, after TERM and LEAPMUX_DIR are set, and the directory of
+	// LEAPMUX_CONTROL_CLI goes first on PATH. LEAPMUX_DIR comes from
+	// WorkingDir, not from ExtraEnv, so a spawn without remote control has it
+	// too.
 	ExtraEnv []string
 	// InitialCommand is evaluated by the original shell after its startup
 	// files run. Empty starts an ordinary interactive shell.
@@ -477,11 +480,15 @@ type Options struct {
 // of the spawn a test can assert on: `exec.Cmd` resolves duplicates last-wins,
 // so a layered pin is invisible to the child process and visible only here.
 //
+// LEAPMUX_DIR holds the LeapMux directory of workingDir (see
+// repopaths.ApplyDirVariable). An inherited value never passes: a Worker
+// started from a LeapMux tab carries the directory of that tab.
+//
 // The shell is a login shell, so its profile runs after it receives this
 // environment, and the profile can move the PATH entry of the Worker's CLI or
 // drop it (see controlenv.Apply). LEAPMUX_CONTROL_CLI still gives the exact
 // executable.
-func spawnEnv(environ, extraEnv []string) []string {
+func spawnEnv(environ []string, workingDir string, extraEnv []string) []string {
 	// The provider-helper variable points at one agent's helper spec (see
 	// agent.HelperFunc). A terminal that inherited it would run a plain
 	// `leapmux` as that agent's helper, so the spawn never passes it on.
@@ -493,6 +500,7 @@ func spawnEnv(environ, extraEnv []string) []string {
 		"TERM=xterm-256color",
 		gitutil.GitOptionalLocksOff,
 	))
+	env = repopaths.ApplyDirVariable(env, workingDir)
 	// Apply strips the LEAPMUX_CONTROL_* context that a Worker started from a
 	// LeapMux tab inherits, also when extraEnv is empty because the spawn has
 	// no remote control: a shell that kept it would act as the tab of the
@@ -571,7 +579,13 @@ func spawnTerminal(
 
 	args := LoginShellArgs(shell)
 	program := shell
-	env := spawnEnv(os.Environ(), opts.ExtraEnv)
+	// Best effort: Git keeps showing the LeapMux directory when the exclude
+	// file cannot be written, and the shell still works.
+	if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
+			"terminal_id", opts.ID, "working_dir", opts.WorkingDir, "error", err)
+	}
+	env := spawnEnv(os.Environ(), opts.WorkingDir, opts.ExtraEnv)
 	var bootstrap *initialCommandBootstrap
 	if opts.InitialCommand != "" {
 		if err := CheckInitialCommand(shell, opts.InitialCommand); err != nil {

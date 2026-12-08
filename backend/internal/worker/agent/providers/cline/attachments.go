@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // Attachments.
@@ -20,9 +20,10 @@ import (
 // daemon reads into the message. Cline reads a text file of at most
 // 20 * 1000 * 1024 bytes and refuses a file that holds a NUL byte, and it has no
 // input for a PDF or another binary file. So the worker writes each text
-// attachment into the agent's private directory, under its own name, and states
-// the path; the model sees the file under that path, as Cline states each file
-// it attaches.
+// attachment into the uploads category of the LeapMux directory of the working
+// directory (see repopaths.Dir), under its own name, and states the path; the
+// model sees the file under that path, as Cline states each file it attaches.
+// That directory lies inside Cline's workspace, the Git toplevel.
 
 // maxTextAttachmentBytes is the largest text file Cline reads into a message
 // (MAX_USER_FILE_BYTES in Cline's user-files.ts).
@@ -115,15 +116,22 @@ func (a *Agent) buildInput(content string, attachments []*leapmuxv1.Attachment) 
 
 // writeTextAttachments writes each text attachment of one message into a
 // directory of its own, under the file's own base name, and returns the paths.
-// The files stay until the agent stops: a steer reaches the model only when the
-// current step ends, and Cline reads the file then.
+// The directory is <LeapMux dir>/uploads/<agent ID>/<UTC time>-<random>: a
+// counter would restart after a restart of the Worker and overwrite the file of
+// an earlier message. The files stay after the agent stops, because the
+// conversation refers to them; the user deletes them. Git does not see them:
+// the agent's start excluded the uploads category.
 func (a *Agent) writeTextAttachments(texts []agent.ClassifiedAttachment) ([]string, error) {
-	a.Mu.Lock()
-	a.attachSeq++
-	seq := a.attachSeq
-	a.Mu.Unlock()
-	dir := filepath.Join(a.dir.Path(), attachmentsDir, strconv.FormatUint(seq, 10))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	root, ok := repopaths.Dir(a.opts.WorkingDir)
+	if !ok {
+		return nil, fmt.Errorf("prepare the attachment directory: the working directory %q does not exist", a.opts.WorkingDir)
+	}
+	parent := filepath.Join(root, repopaths.CategoryUploads, a.AgentID())
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return nil, fmt.Errorf("prepare the attachment directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(parent, a.clock.Now().UTC().Format(uploadDirTimeLayout)+"-*")
+	if err != nil {
 		return nil, fmt.Errorf("prepare the attachment directory: %w", err)
 	}
 	paths := make([]string, 0, len(texts))
@@ -138,3 +146,8 @@ func (a *Agent) writeTextAttachments(texts []agent.ClassifiedAttachment) ([]stri
 	}
 	return paths, nil
 }
+
+// uploadDirTimeLayout starts the name of the directory of one message's
+// attachments. Its lexical order is the order in time, and it holds no ':', so
+// the name works on Windows.
+const uploadDirTimeLayout = "20060102T150405Z"

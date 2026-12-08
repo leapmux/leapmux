@@ -643,9 +643,6 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		// Hard-delete agents and terminals closed longer than retention, and
 		// inputs removed from a queue longer than the queue's own retention.
 		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock),
-		// Roll up old plan year directories (`<data_dir>/plans/<YYYY>/`) into
-		// per-year zip files.
-		service.StartPlanArchiveLoop(periodicCtx, p.DataDir, queries),
 		svc.StartOrphanSweepLoop(periodicCtx),
 		artifactViewerProofsDone,
 	}
