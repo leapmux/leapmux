@@ -1580,5 +1580,45 @@ describe('DiffView', () => {
         hostRoot.remove()
       }
     })
+
+    it('renders the file name inside Pierre and plain headers when showFileHeader is true', async () => {
+      const hunks: StructuredPatchHunk[] = [
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-before', '+after'],
+        },
+      ]
+      const pierreView = render(() => (
+        <DiffView
+          filePath="SKILL.md"
+          diff={patchDiff(hunks)}
+          view="unified"
+          showFileHeader
+        />
+      ))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(queryComposed(pierreView.container, '[data-diffs-header]')).not.toBeNull()
+      })
+      expect(queryComposed(pierreView.container, '[data-diffs-header]')?.textContent).toContain('SKILL.md')
+      pierreView.unmount()
+
+      const plainView = render(() => (
+        <DiffView
+          filePath="SKILL.md"
+          diff={patchDiff(hunks)}
+          view="unified"
+          showFileHeader
+          context={{
+            syntaxHighlightingPaused: () => true,
+          }}
+        />
+      ))
+      expect(plainView.container.querySelector('[data-plain-diff-header]')?.textContent).toBe('SKILL.md')
+      plainView.unmount()
+    })
   })
 })

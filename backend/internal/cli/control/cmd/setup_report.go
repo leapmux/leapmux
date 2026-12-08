@@ -173,10 +173,11 @@ func formatNoteText(n *pb.SetupNote) string {
 }
 
 func writeSetupNote(w io.Writer, prefix string, n *pb.SetupNote, includePath bool) error {
-	if _, err := fmt.Fprintf(w, "%s%s", prefix, termsanitize.SingleLine(formatNoteText(n))); err != nil {
+	text := formatNoteText(n)
+	if _, err := fmt.Fprintf(w, "%s%s", prefix, termsanitize.SingleLine(text)); err != nil {
 		return err
 	}
-	if includePath && n.GetPath() != "" {
+	if includePath && n.GetPath() != "" && !strings.Contains(text, n.GetPath()) {
 		if _, err := fmt.Fprintf(w, " (%s)", termsanitize.SingleLine(n.GetPath())); err != nil {
 			return err
 		}
@@ -307,7 +308,7 @@ func (r setupReport) RenderText(w io.Writer) error {
 			}
 		}
 		for _, n := range allSetupNotes(st) {
-			if err := writeSetupNote(w, "  Note: ", n, false); err != nil {
+			if err := writeSetupNote(w, "  Note: ", n, true); err != nil {
 				return err
 			}
 		}

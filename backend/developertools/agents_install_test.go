@@ -40,10 +40,14 @@ func TestAgents_InstallSkipEditedAndResolve(t *testing.T) {
 		if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_SKILL_EDITED && note.GetSkillName() == "leapmux-review" && note.GetSkillTarget() == "claude" {
 			editedNoteID = note.GetId()
 			assert.True(t, note.GetCanResolve())
+			assert.NotEmpty(t, note.GetPath())
+			assert.NotContains(t, note.GetMessage(), note.GetPath())
 		}
 		if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_SKILL_UNMANAGED && note.GetSkillName() == "leapmux" && note.GetSkillTarget() == "agents" {
 			unmanagedNoteID = note.GetId()
 			assert.True(t, note.GetCanResolve())
+			assert.NotEmpty(t, note.GetPath())
+			assert.NotContains(t, note.GetMessage(), note.GetPath())
 		}
 	}
 	require.NotEmpty(t, editedNoteID)

@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { overlineProperties } from '~/styles/shared.css'
 import { compactTextSize } from '~/styles/tokens'
 
@@ -33,14 +33,20 @@ export const subtitle = style({
 export const tableWrap = style({
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
-  overflow: 'hidden',
+  overflowX: 'auto',
   background: 'var(--card)',
 })
 
 export const fleetTable = style({
   width: '100%',
+  minWidth: '500px',
+  tableLayout: 'fixed',
   borderCollapse: 'collapse',
   fontSize: 'var(--text-7)',
+})
+
+export const capabilityCol = style({
+  width: '172px',
 })
 
 export const tableHeadCell = style({
@@ -76,12 +82,16 @@ export const tableRowSelected = style({
 export const tableCell = style({
   padding: 'var(--space-2) var(--space-3)',
   verticalAlign: 'middle',
+  minWidth: 0,
 })
 
 export const machineButton = style({
-  'display': 'inline-flex',
+  'display': 'flex',
   'alignItems': 'center',
+  'justifyContent': 'flex-start',
   'gap': 'var(--space-2)',
+  'width': '100%',
+  'minWidth': 0,
   'background': 'transparent',
   'border': 'none',
   'padding': 0,
@@ -94,6 +104,17 @@ export const machineButton = style({
   ':hover': {
     color: 'var(--primary)',
   },
+})
+
+export const machineIcon = style({
+  flexShrink: 0,
+})
+
+export const machineLabel = style({
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
 })
 
 export const machineMeta = style({
@@ -160,6 +181,7 @@ export const detailHeader = style({
 export const detailHeaderMain = style({
   display: 'flex',
   alignItems: 'baseline',
+  flexWrap: 'wrap',
   gap: 'var(--space-2)',
   minWidth: 0,
 })
@@ -169,6 +191,12 @@ export const detailTitle = style({
   fontSize: 'var(--text-6)',
   fontWeight: 600,
   color: 'var(--foreground)',
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+})
+
+export const detailCloseButton = style({
+  flexShrink: 0,
 })
 
 export const detailSection = style({
@@ -264,31 +292,23 @@ export const commandCode = style({
   minWidth: 0,
 })
 
-export const diffBox = style({
-  fontFamily: 'var(--font-mono)',
-  fontSize: 'var(--text-8)',
-  lineHeight: 1.45,
+export const diffSurface = style({
+  minWidth: 0,
+})
+
+globalStyle(`${diffSurface} [data-file-diff]`, {
+  maxHeight: '360px',
+})
+
+export const diffFallback = style({
+  margin: 0,
   padding: 'var(--space-2)',
   borderRadius: 'var(--radius-small)',
   border: '1px solid var(--border)',
   background: 'var(--background)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.45,
   overflowX: 'auto',
-  maxHeight: '280px',
-})
-
-export const diffLine = style({
-  display: 'block',
-  whiteSpace: 'pre',
-})
-
-export const diffMeta = style({
-  color: 'var(--muted-foreground)',
-})
-
-export const diffAdd = style({
-  color: 'var(--success-text)',
-})
-
-export const diffRemove = style({
-  color: 'var(--danger-text)',
+  maxHeight: '360px',
 })

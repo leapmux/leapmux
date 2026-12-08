@@ -467,6 +467,11 @@ function DeveloperToolsSession(props: { scopeSignal: AbortSignal }) {
       >
         <div class={styles.tableWrap}>
           <table class={styles.fleetTable}>
+            <colgroup>
+              <col />
+              <col class={styles.capabilityCol} />
+              <col class={styles.capabilityCol} />
+            </colgroup>
             <thead>
               <tr>
                 <th scope="col" class={styles.tableHeadCell}>Machine</th>
@@ -508,6 +513,7 @@ function DeveloperToolsSession(props: { scopeSignal: AbortSignal }) {
                                   ? ChevronDown
                                   : ChevronRight}
                                 size="xs"
+                                class={styles.machineIcon}
                                 aria-hidden="true"
                               />
                               <Icon
@@ -515,9 +521,10 @@ function DeveloperToolsSession(props: { scopeSignal: AbortSignal }) {
                                   ? Laptop
                                   : Server}
                                 size="xs"
+                                class={styles.machineIcon}
                                 aria-hidden="true"
                               />
-                              <span>{m().label}</span>
+                              <span class={styles.machineLabel}>{m().label}</span>
                             </button>
                             <div class={styles.machineMeta}>
                               <StatusDot

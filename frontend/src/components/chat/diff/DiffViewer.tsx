@@ -39,6 +39,7 @@ import {
   diffPlainGutterHidden,
   diffPlainGutterRemoved,
   diffPlainGutterRightSide,
+  diffPlainHeader,
   diffPlainNoNewline,
   diffPlainNoNewlineText,
   diffPlainRemoved,
@@ -63,6 +64,7 @@ function PierreDiffBody(props: {
   fileDiff: PierreDiffMetadata
   view: DiffViewPreference
   showLineNumbers: boolean | undefined
+  showFileHeader: boolean | undefined
   context: MarkdownRenderContext | undefined
   prePaint: boolean
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
@@ -81,7 +83,7 @@ function PierreDiffBody(props: {
       disableBackground: false,
       overflow: 'wrap',
       disableLineNumbers: props.showLineNumbers === false,
-      disableFileHeader: true,
+      disableFileHeader: props.showFileHeader !== true,
       hunkSeparators: 'line-info',
       collapsedContextThreshold: PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
       expansionLineCount: GAP_EXPAND_STEP,
@@ -275,6 +277,7 @@ function PlainDiffBody(props: {
   hunkParams: StructuredHunksToFileDiffParams
   view: DiffViewPreference
   showLineNumbers: boolean | undefined
+  showFileHeader: boolean | undefined
   cutLongLines: boolean
 }): JSX.Element {
   const showLineNumbers = () => props.showLineNumbers !== false
@@ -286,64 +289,73 @@ function PlainDiffBody(props: {
   })
 
   return (
-    <Show
-      when={layout().mode === 'split'
-        ? layout()
-        : undefined}
-      fallback={(
-        <div
-          class={plainCodeGrid}
-          data-plain-diff-type="unified"
-          style={{ '--diffs-min-number-column-width': layout().lineNumWidth }}
-        >
-          <For each={layout().mode === 'unified'
-            ? (layout() as Extract<ReturnType<typeof layout>, { mode: 'unified' }>).items
-            : []}
+    <>
+      <Show when={props.showFileHeader === true && props.hunkParams.filePath}>
+        {filePath => (
+          <div class={diffPlainHeader} data-plain-diff-header="">
+            {filePath()}
+          </div>
+        )}
+      </Show>
+      <Show
+        when={layout().mode === 'split'
+          ? layout()
+          : undefined}
+        fallback={(
+          <div
+            class={plainCodeGrid}
+            data-plain-diff-type="unified"
+            style={{ '--diffs-min-number-column-width': layout().lineNumWidth }}
           >
-            {(item) => {
-              if (item.kind === 'separator')
-                return renderSeparatorItem(item)
-              if (item.slot.kind === 'no-newline')
-                return renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')
-              return (
-                <div class={plainCodeRow}>
-                  {renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')}
-                </div>
-              )
-            }}
-          </For>
-        </div>
-      )}
-    >
-      {splitLayout => (
-        <div
-          class={diffPlainSplitGrid}
-          data-plain-diff-type="split"
-          style={{ '--diffs-min-number-column-width': splitLayout().lineNumWidth }}
-        >
-          <For each={(splitLayout() as Extract<ReturnType<typeof layout>, { mode: 'split' }>).items}>
-            {(item) => {
-              if (item.kind === 'separator')
-                return renderSeparatorItem(item)
-              if (item.left.kind !== 'line' && item.right.kind !== 'line') {
+            <For each={layout().mode === 'unified'
+              ? (layout() as Extract<ReturnType<typeof layout>, { mode: 'unified' }>).items
+              : []}
+            >
+              {(item) => {
+                if (item.kind === 'separator')
+                  return renderSeparatorItem(item)
+                if (item.slot.kind === 'no-newline')
+                  return renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')
                 return (
-                  <>
+                  <div class={plainCodeRow}>
+                    {renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')}
+                  </div>
+                )
+              }}
+            </For>
+          </div>
+        )}
+      >
+        {splitLayout => (
+          <div
+            class={diffPlainSplitGrid}
+            data-plain-diff-type="split"
+            style={{ '--diffs-min-number-column-width': splitLayout().lineNumWidth }}
+          >
+            <For each={(splitLayout() as Extract<ReturnType<typeof layout>, { mode: 'split' }>).items}>
+              {(item) => {
+                if (item.kind === 'separator')
+                  return renderSeparatorItem(item)
+                if (item.left.kind !== 'line' && item.right.kind !== 'line') {
+                  return (
+                    <>
+                      {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
+                      {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
+                    </>
+                  )
+                }
+                return (
+                  <div class={plainCodeRow} data-plain-split-row="">
                     {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
                     {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
-                  </>
+                  </div>
                 )
-              }
-              return (
-                <div class={plainCodeRow} data-plain-split-row="">
-                  {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
-                  {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
-                </div>
-              )
-            }}
-          </For>
-        </div>
-      )}
-    </Show>
+              }}
+            </For>
+          </div>
+        )}
+      </Show>
+    </>
   )
 }
 
@@ -364,6 +376,7 @@ export function DiffView(props: {
   hasFileCoordinates?: boolean
   originalFile?: string | DiffOriginalContext
   showLineNumbers?: boolean
+  showFileHeader?: boolean
   context?: MarkdownRenderContext
 }): JSX.Element {
   const hunks = createMemo(() => props.diff.hunks, undefined, { equals: sameHunks })
@@ -490,6 +503,7 @@ export function DiffView(props: {
             hunkParams={hunkParams()}
             view={props.view}
             showLineNumbers={props.showLineNumbers}
+            showFileHeader={props.showFileHeader}
             cutLongLines={!pierre.unavailable()}
           />
         </Show>
@@ -499,6 +513,7 @@ export function DiffView(props: {
               fileDiff={activeDiff()}
               view={props.view}
               showLineNumbers={props.showLineNumbers}
+              showFileHeader={props.showFileHeader}
               context={props.context}
               prePaint={!pierre.revealed()}
               onPainted={pierre.markPainted}

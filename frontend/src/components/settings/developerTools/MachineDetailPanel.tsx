@@ -143,7 +143,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
         </div>
         <button
           type="button"
-          class="outline"
+          class={`outline ${styles.detailCloseButton}`}
           onClick={() => props.onClose()}
         >
           Close
@@ -336,10 +336,11 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                             {skillDiff => (
                               <For each={skillDiff.files}>
                                 {file => (
-                                  <div>
-                                    <div class={styles.metadata}>{file.relativeFile}</div>
-                                    <SetupDiffView diff={file.unifiedDiff} truncated={file.truncated} />
-                                  </div>
+                                  <SetupDiffView
+                                    filePath={file.relativeFile}
+                                    diff={file.unifiedDiff}
+                                    truncated={file.truncated}
+                                  />
                                 )}
                               </For>
                             )}

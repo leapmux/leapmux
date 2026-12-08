@@ -128,10 +128,12 @@ describe('MachineDetailPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add it back' }))
     expect(onResolveNote).toHaveBeenCalledWith('shell:zsh:1')
 
-    // Click [ View diff ] on SKILL_EDITED note -> loads and renders SetupDiffView inline.
+    // Click [ View diff ] on SKILL_EDITED note -> loads and renders SetupDiffView inline with file header.
     fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
-    await screen.findByRole('region', { name: 'File diff' })
-    expect(screen.getByText('+new')).toBeInTheDocument()
+    const diffRegion = await screen.findByRole('region', { name: 'File diff' })
+    expect(diffRegion).toHaveTextContent('SKILL.md')
+    expect(diffRegion).toHaveTextContent('old')
+    expect(diffRegion).toHaveTextContent('new')
     expect(onLoadDiff).toHaveBeenCalledOnce()
 
     // ConfirmButton requires two clicks for Restore original.
