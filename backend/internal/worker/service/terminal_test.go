@@ -45,7 +45,7 @@ func TestSucceedTerminalStartup_ListTerminalsReportsTheReadyThatTheClientReceive
 
 	svc, d, w := setupTestService(t)
 	defer drainAllInFlight(svc)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	workingDir := t.TempDir()
 	release := make(chan struct{})
 	svc.startTerminalFn = func(startCtx context.Context, opts terminal.Options, outFn terminal.OutputHandler, exitFn terminal.ExitHandler) error {

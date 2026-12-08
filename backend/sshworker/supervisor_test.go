@@ -1080,7 +1080,7 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 	}
 
 	t.Run("bridge mode verifies reused_state even when spec.WorkerID is empty, waits for bridge #1 exit, and retries with same key", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		gateAddr, enteredClose, releaseClose := startProcessGate(t)
 		defer releaseClose()
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "bridge_stale_retry", map[string]string{
@@ -1344,7 +1344,7 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		reconnTrap := clk.Trap().NewTimer(ReconnectBackoffTimerTag)
 		defer reconnTrap.Close()
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 
 		sup, err := NewSupervisor(SupervisorConfig{
 			Runner:    runner,
@@ -1397,7 +1397,7 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 	})
 
 	t.Run("ephemeral Shutdown closes stdin gracefully and waits under a detached timeout even when caller ctx is canceled", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		gateAddr, enteredClose, releaseClose := startProcessGate(t)
 		defer releaseClose()
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "ephemeral_graceful", map[string]string{
@@ -1614,7 +1614,7 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "worker_hosted_lifecycle", nil)
 		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		clk := testutil.NewQuartzMock(t)
 		clk.Set(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)).MustWait(ctx)
 		reconnTrap := clk.Trap().NewTimer(ReconnectBackoffTimerTag)
@@ -1764,7 +1764,7 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
 		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		clk := testutil.NewQuartzMock(t)
 		clk.Set(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)).MustWait(ctx)
@@ -2250,7 +2250,7 @@ func TestSupervisorSingleFlightSuperseding(t *testing.T) {
 		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
 		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "remote_state_worker_id"), []byte("wrk-stale-superseded"), 0o600))
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		clk := testutil.NewQuartzMock(t)
 		clk.Set(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)).MustWait(ctx)
@@ -2360,7 +2360,7 @@ func TestSupervisorSingleFlightSuperseding(t *testing.T) {
 		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "supersede_keyed", nil)
 		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 
 		enteredRegistering := make(chan struct{})
@@ -2730,7 +2730,7 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		deadlineCtx := testutil.DeadlineContext(t)
+		deadlineCtx := testutil.WallClockContext(t)
 		ctx, cancel := context.WithCancel(deadlineCtx)
 		errCh := make(chan error, 1)
 		go func() {
@@ -2883,7 +2883,7 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = supFast.Shutdown(context.Background()) })
 
-		fastRes, err := supFast.Test(testutil.DeadlineContext(t), &leapmuxv1.SshHostConfig{Target: "fastbox"}, TestOptions{})
+		fastRes, err := supFast.Test(testutil.WallClockContext(t), &leapmuxv1.SshHostConfig{Target: "fastbox"}, TestOptions{})
 		require.NoError(t, err)
 		require.True(t, fastRes.GetReachable(), "SSH probe failed with %s", fastRes.GetErrorMessage())
 
@@ -2919,7 +2919,7 @@ func TestLiveBridgeCloseSharesSingleTimeoutBudget(t *testing.T) {
 		t.Skip("Unix shell process group test")
 	}
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	clk := testutil.NewQuartzMock(t)
 	sessTrap := clk.Trap().NewTimer(bridgeCloseSessWaitTimerTag)
 	defer sessTrap.Close()
@@ -3047,7 +3047,7 @@ func TestSupervisorReconnectAtomicNoDisconnectedFlash(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		spec := HostSpec{ID: "host-reconn-atomic", OwnerUserID: "usr-1", Config: cfg}
 
 		res1, err := sup.Connect(ctx, spec, ConnectOptions{})
@@ -3109,7 +3109,7 @@ func TestSupervisorReconnectAtomicNoDisconnectedFlash(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		spec := HostSpec{ID: "host-force-concurrent", OwnerUserID: "usr-1", Config: cfg}
 
 		// Start initial attempt #1 paused on gate_1.
@@ -3486,7 +3486,7 @@ func TestLiveBridgeCloseUsesInjectedClock(t *testing.T) {
 		t.Skip("OpenSSH shell helper test runs on Unix")
 	}
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	clk := testutil.NewQuartzMock(t)
 	sessTrap := clk.Trap().NewTimer(bridgeCloseSessWaitTimerTag)
 	defer sessTrap.Close()
@@ -3584,7 +3584,7 @@ func TestInBandStaleRegistrationResetAuthenticatesOnce(t *testing.T) {
 		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
 		srv.ResetAuthAttempts()
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		clk := testutil.NewQuartzMock(t)
 		clk.Set(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)).MustWait(ctx)
 		reconnTrap := clk.Trap().NewTimer(ReconnectBackoffTimerTag)
@@ -3689,7 +3689,7 @@ func TestInBandStaleRegistrationResetAuthenticatesOnce(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-				ctx := testutil.DeadlineContext(t)
+				ctx := testutil.WallClockContext(t)
 				spec := HostSpec{ID: "host-ib-fb-" + envFlag, OwnerUserID: "usr-1", Config: cfg}
 				grantID := "grant-fb-" + envFlag
 
@@ -4161,7 +4161,7 @@ func TestShouldSupersedeGrantedOverUngranted(t *testing.T) {
 	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
 	spec := HostSpec{ID: "host-supersede-grant", OwnerUserID: "usr-1", Config: cfg}
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 
 	// Start an ungranted silent reconnect attempt that blocks on gateFile.
 	_, err = sup.Connect(ctx, spec, ConnectOptions{AllowSilentVaultReuse: true, Async: true})
@@ -4247,7 +4247,7 @@ func TestUnattendedAutoConnectAndReconnectStopOnAuthRequired(t *testing.T) {
 
 	t.Run("post-drop watchBridgeAndReconnect halts immediately on AUTH_REQUIRED with zero further retries", func(t *testing.T) {
 		clk := testutil.NewQuartzMock(t)
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		backoffTrap := clk.Trap().NewTimer(ReconnectBackoffTimerTag)
 		defer backoffTrap.Close()
 
@@ -4400,7 +4400,7 @@ func TestAwaitingRegExpiryRaceWithHandoff(t *testing.T) {
 			t.Skip("system ssh binary not available")
 		}
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		clk := testutil.NewQuartzMock(t)
 		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
 		require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
@@ -4484,7 +4484,7 @@ func TestAwaitingRegExpiryRaceWithHandoff(t *testing.T) {
 			t.Skip("system ssh binary not available")
 		}
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		clk := testutil.NewQuartzMock(t)
 		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
 		require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
@@ -4575,7 +4575,7 @@ exit 1
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		_, connErr := sup.Connect(ctx, HostSpec{
 			ID:          "host-exec-pipe",
 			OwnerUserID: "usr-1",
@@ -4628,7 +4628,7 @@ cat >/dev/null
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		_, connErr := sup.Connect(ctx, HostSpec{
 			ID:          "host-exec-invalid",
 			OwnerUserID: "usr-1",
@@ -4662,7 +4662,7 @@ func TestSupervisorTestClosedParkedStoreReleasesUsedKeysOnce(t *testing.T) {
 		t.Skip("system ssh binary not available")
 	}
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "default", nil)
 	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
 
@@ -4711,7 +4711,7 @@ func TestTakeExecProcessFallbackPassesExecConfig(t *testing.T) {
 		t.Skip("system ssh binary not available")
 	}
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "bridge_stale_retry", nil)
 	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
 
@@ -4812,7 +4812,7 @@ func TestConnectWithTrustHostKeyDoesNotHandoffLiveOrAwaiting(t *testing.T) {
 	}
 
 	t.Run("TrustHostKey bypasses awaitingReg handoff and verifies fingerprint", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
 		require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
 		srv.ResetAuthAttempts()
@@ -4843,7 +4843,7 @@ func TestConnectWithTrustHostKeyDoesNotHandoffLiveOrAwaiting(t *testing.T) {
 	})
 
 	t.Run("TrustHostKey bypasses live bridge handoff and verifies fingerprint", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
 		require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
 		srv.ResetAuthAttempts()
@@ -4881,7 +4881,7 @@ func TestSupervisorShutdownCapsAwaitingRegAndParkedTestTimeouts(t *testing.T) {
 	}
 
 	t.Run("awaitingReg live bridge close respects expired ctx deadline via capTimeout", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		clk := testutil.NewQuartzMock(t)
 		sessTrap := clk.Trap().NewTimer(bridgeCloseSessWaitTimerTag)
 		defer sessTrap.Close()
@@ -4947,7 +4947,7 @@ func TestSupervisorShutdownCapsAwaitingRegAndParkedTestTimeouts(t *testing.T) {
 	})
 
 	t.Run("parkedTests close respects expired ctx deadline via capTimeout", func(t *testing.T) {
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		sup, err := NewSupervisor(SupervisorConfig{})
 		require.NoError(t, err)
 
@@ -4996,7 +4996,7 @@ func TestSupervisorResetHostConfigPreservesMonotonicGeneration(t *testing.T) {
 		t.Skip("system ssh binary not available")
 	}
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "inband_retry", nil)
 	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
 

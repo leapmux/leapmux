@@ -31,7 +31,7 @@ func TestWriteExecutableKeepsForksRunningAfterAFailedWrite(t *testing.T) {
 	select {
 	case err := <-forked:
 		assert.NoError(t, err)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the failed write still keeps every fork out")
 	}
 }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/stretchr/testify/assert"
@@ -192,7 +193,7 @@ func TestProfileCommandPowerShellRegistrySizedProbe(t *testing.T) {
 			}
 			want[executable], want[alias], want[function] = ProbeYes, ProbeYes, ProbeYes
 
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			script := shellwrap.RenderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false)
 			cmd, err := shellwrap.NewShellCommand(ctx, shell, false, script, t.TempDir(), nil)

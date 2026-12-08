@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -400,7 +401,7 @@ func TestMuseLogGapRecoversTheMissingRecords(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{"records":[` + string(result) + `],"nextCursor":{"stream":{"kind":"session","id":"session"},"after":{"id":"result","sequence":2}}}`)}
 	}})
 	feed(t, a, "log/gap", map[string]any{"subscriptionId": 7, "after": nativePosition{ID: "origin", Sequence: 1}, "next": nativePosition{ID: "result", Sequence: 2}})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-updates:
@@ -428,7 +429,7 @@ func TestMuseLogGapFailedPageMarksResultUnavailable(t *testing.T) {
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"The log page is unavailable."}`)}
 	}})
 	feed(t, a, "log/gap", map[string]any{"subscriptionId": 7, "after": nativePosition{ID: "origin", Sequence: 1}, "next": nativePosition{ID: "result", Sequence: 2}})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-updates:

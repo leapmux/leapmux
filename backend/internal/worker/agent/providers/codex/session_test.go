@@ -337,7 +337,7 @@ func TestCodexPrepareInputProcessTransientFailureRetriesWithoutMarking(t *testin
 // nothing, and accepts no input.
 func TestCodexPrepareInputProcessTimeoutStaysVisible(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)
 	newTimer, stopTimer := testutil.NewTimerTraps(t, clock, providerkit.AwaitResponseTimerTag)

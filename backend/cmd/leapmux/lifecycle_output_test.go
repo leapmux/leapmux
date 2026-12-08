@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,7 +23,7 @@ func (w failingAttemptWriter) Write([]byte) (int, error) { return 0, w.err }
 func TestOutputCaptureFailureCancelsAndPreservesCause(t *testing.T) {
 	for _, execution := range []lifecycle.ExecutionKind{lifecycle.ExecutionForeground, lifecycle.ExecutionService} {
 		t.Run(string(execution), func(t *testing.T) {
-			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			failure := errors.New("attempt log write failed")
 			stdout, stderr := os.Stdout, os.Stderr
@@ -54,7 +53,7 @@ func TestManagedOutputDoesNotRequireConsoleHandles(t *testing.T) {
 	require.NoError(t, closed.Close())
 	stdout, stderr := os.Stdout, os.Stderr
 	t.Cleanup(func() { os.Stdout, os.Stderr = stdout, stderr })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	readyDone := make(chan struct{})
 	go func() {
@@ -104,7 +103,7 @@ func TestOutputCaptureHandlesConsoleFailure(t *testing.T) {
 			stdout, stderr := os.Stdout, os.Stderr
 			t.Cleanup(func() { os.Stdout, os.Stderr = stdout, stderr })
 			os.Stdout, os.Stderr = console, console
-			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			var attempt testutil.LogBuffer
 			capture, err := startOutputCapture(ctx, &attempt, cancel, lifecycle.ExecutionForeground)
@@ -145,7 +144,7 @@ func TestForegroundShutdownWithBlockedConsolePreservesAttemptLog(t *testing.T) {
 	cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
 	configuration := filepath.Join(t.TempDir(), "worker.yaml")
 	require.NoError(t, os.WriteFile(configuration, []byte("{}\n"), 0o600))
-	waitCtx := testutil.DeadlineContext(t)
+	waitCtx := testutil.WallClockContext(t)
 	ctx, cancel := context.WithCancel(waitCtx)
 	ready := make(chan struct{})
 	done := make(chan error, 1)
@@ -205,7 +204,7 @@ func TestHubForegroundReportsItsAccessURL(t *testing.T) {
 	runtime, err := lifecycle.StartServiceRuntime(spec)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = runtime.Finish(nil) })
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	var reported *string
 	readyDone := make(chan struct{})

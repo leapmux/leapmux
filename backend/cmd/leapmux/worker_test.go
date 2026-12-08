@@ -164,7 +164,7 @@ func TestWorkerExitsCleanlyOnShutdownSignals(t *testing.T) {
 	}{{name: "sigterm", signal: syscall.SIGTERM}, {name: "sighup", signal: syscall.SIGHUP}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			hubURL, connected := startReceivingHub(t)
 			cfg := writeRegisteredStateAgainst(t, hubURL)
@@ -331,7 +331,7 @@ func TestWorkerCommandReportsDeregistrationCleanupFailure(t *testing.T) {
 	var commandErr error
 	go func() { commandErr = command.Wait(); close(done) }()
 	t.Cleanup(func() { released.Do(func() { close(release) }); _ = command.Process.Kill(); <-done })
-	guard, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	guard, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-arrived:

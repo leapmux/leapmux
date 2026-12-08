@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
@@ -159,14 +158,14 @@ func assertWindowsNativeProfileLaunch(t *testing.T, shell, directory string, log
 	t.Helper()
 	const selectPeer = "-test.run=^TestProfileCommandPeer$"
 	args := windowsProfileArguments()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	cmd, delimiter, _ := wrapTestCommand(t, ctx, windowsProfileExchangeSpec(shell, directory, login, spec, append([]string{selectPeer, "--"}, args...)))
 	configure(cmd)
 	literal := windowsProfileLiteral
 	assertProfileCommandExchangeWithEnvironment(t, cmd, delimiter, append(args, "--gated"), &profilePeerEnvironment{Literal: &literal})
 
-	stopCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	stopCtx, stop := context.WithCancel(testutil.WallClockContext(t))
 	defer stop()
 	stopped, _, _ := wrapTestCommand(t, stopCtx, shellwrap.WrapSpec{
 		Shell: shell, WorkingDir: directory, LoginShell: login, Launch: spec, BaseArgs: []string{selectPeer, "--"},
@@ -180,7 +179,7 @@ func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, ca
 	const nonce = "__WINDOWS_PROFILE_FIXTURE__"
 	const missing = "leapmux-windows-missing"
 	names := []string{missing, candidate}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	probe, err := shellwrap.NewShellCommand(ctx, shell, false, shellwrap.RenderCommandProbe(terminal.ShellBaseName(shell), nonce, names, false, false), directory, nil)
 	require.NoError(t, err)
@@ -194,7 +193,7 @@ func assertWindowsPowerShellExplicitDiscovery(t *testing.T, shell, directory, ca
 func assertWindowsPowerShellFunction(t *testing.T, shell, directory string, configure func(*exec.Cmd)) {
 	t.Helper()
 	args := windowsProfileArguments()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	cmd, delimiter, _ := wrapTestCommand(t, ctx, windowsProfileExchangeSpec(shell, directory, false, shellwrap.ShellCommands(windowsProfileFunction), args))
 	configure(cmd)

@@ -84,7 +84,7 @@ func TestClaudeStartupDeadlineStopsABlockedProfile(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte(shellquote.POSIX.Quote(executable)+" -test.run=^TestClaudeBlockedProfilePeer$\n"), 0o600))
 	t.Setenv("BASH_ENV", file)
 	t.Setenv(blockedProfileAddressEnv, listener.Addr().String())
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	outcome := make(chan error, 1)
 	go func() {

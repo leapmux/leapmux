@@ -143,7 +143,7 @@ func (tree *Tree) Ready(t *testing.T, rootPID int) {
 		case result := <-results:
 			require.NoError(t, result.err)
 			connection = result.connection
-		case <-testutil.DeadlineContext(t).Done():
+		case <-testutil.WallClockContext(t).Done():
 			t.Fatal("the process tree did not connect")
 		}
 		t.Cleanup(func() { _ = connection.Close() })

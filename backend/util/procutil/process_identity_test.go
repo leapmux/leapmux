@@ -70,7 +70,7 @@ func (p *waitingProcess) waitExit(t *testing.T) {
 	t.Helper()
 	select {
 	case <-p.exited:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the helper process did not exit")
 	}
 }

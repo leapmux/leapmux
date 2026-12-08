@@ -11,10 +11,10 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +35,7 @@ func TestGenerationBufferReceipt(t *testing.T) {
 	for _, enabled := range []string{"0", "1"} {
 		t.Run(enabled, func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGenerationBufferReceipt$")
 			command.Env = envutil.PinEnv(os.Environ(), childEnv+"=1", contracts.GenerationTraceEnv+"="+enabled)

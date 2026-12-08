@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
@@ -42,7 +42,7 @@ func newTurnEndFastagentAgent(t *testing.T) (*Agent, *rootTurnObserver, func()) 
 
 func waitFastagentTurnSettled(t *testing.T, a *Agent, observer *rootTurnObserver) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-observer.ended:
@@ -135,7 +135,7 @@ func TestTurnEndCompletion(t *testing.T) {
 				go func() {
 					waitDone <- a.Wait()
 				}()
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 				defer cancel()
 				select {
 				case <-stopDone:

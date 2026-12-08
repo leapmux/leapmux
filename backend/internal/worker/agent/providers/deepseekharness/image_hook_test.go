@@ -15,10 +15,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestImageHookUsesPrivateFilesAndLiteralNativeConfiguration(t *testing.T) {
@@ -150,7 +151,7 @@ await handlers.get('tools/post-execute')(execution, manifest.before, async () =>
 handlers.get('tools/result')(execution, manifest.after);
 handlers.get('dispose')();
 `
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	command := exec.CommandContext(ctx, node, "--input-type=module", "-e", script, filepath.Join(directory, "image_hook.mjs"), manifestPath)
 	output, err := command.CombinedOutput()

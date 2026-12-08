@@ -204,7 +204,7 @@ func TestRunInvocationReportsReadinessAndJoinsParentCancellation(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			root := t.TempDir()
 			notified := false

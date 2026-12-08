@@ -274,7 +274,7 @@ func TestParkedTestStoreClosesMultipleEvictionsConcurrently(t *testing.T) {
 		t.Skip("POSIX shell mock single session test runs on Unix")
 	}
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	clk := testutil.NewQuartzMock(t)
 	store := NewParkedTestStore(clk, DefaultParkedTestTTL, nil)
 

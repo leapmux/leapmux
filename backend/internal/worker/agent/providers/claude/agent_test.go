@@ -1173,7 +1173,7 @@ func TestClaudeReaderReservesTheFinalHoldBeforeStopAndWait(t *testing.T) {
 		rowsAtSentinel = sink.Messages()
 		return nil
 	}})
-	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	deadline, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	waitDone := make(chan error, 1)
 	stopDone := make(chan struct{})

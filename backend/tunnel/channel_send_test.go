@@ -333,7 +333,7 @@ func TestTunnelDialReleasesAStalledFrame(t *testing.T) {
 		result <- err
 	}()
 
-	deadline, cancelDeadline := context.WithTimeout(t.Context(), 30*time.Second)
+	deadline, cancelDeadline := context.WithCancel(testutil.WallClockContext(t))
 	defer cancelDeadline()
 	select {
 	case <-writing:

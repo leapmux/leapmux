@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -28,7 +28,7 @@ func TestRunJoinsCleanupFailuresAfterDatabaseClose(t *testing.T) {
 	t.Cleanup(func() { _ = lease.Close() })
 	key, err := noiseutil.GenerateCompositeKeypair()
 	require.NoError(t, err)
-	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 30*time.Second)
+	waitCtx, stopWaiting := context.WithCancel(testutil.WallClockContext(t))
 	defer stopWaiting()
 	ctx, cancel := context.WithCancel(waitCtx)
 	databaseFailure, directoryFailure := errors.New("database cleanup failed"), errors.New("directory cleanup failed")

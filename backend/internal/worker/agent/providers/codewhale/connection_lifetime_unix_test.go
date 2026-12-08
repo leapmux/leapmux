@@ -53,7 +53,7 @@ func TestReclaimStoreEndsOnlyItsVerifiedRuntimeAndDetachedChild(t *testing.T) {
 	case err := <-finished:
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the reclaimed runtime root did not exit")
 	}
 	secondTree.RequirePong(t)

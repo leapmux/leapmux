@@ -117,7 +117,7 @@ func newCodexInterruptRigWithAutoResponse(t *testing.T, autoRespond bool, clock 
 func TestCodexAgent_Interrupt_TimesOutWhenCodexDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	clock := testutil.NewQuartzMock(t)
 	trap := clock.Trap().NewTimer(providerkit.AwaitResponseTimerTag, "turn/interrupt")

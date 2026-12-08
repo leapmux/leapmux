@@ -244,7 +244,7 @@ func TestOutputQueueReportsARealFailureAfterTheHeadWasRemoved(t *testing.T) {
 	}})[0]
 	done := make(chan error, 1)
 	go func() { done <- queue.Flush() }()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-entered:
@@ -307,7 +307,7 @@ func TestOutputQueueDeferredWakeResumesTheCurrentDrainer(t *testing.T) {
 		})[0]
 		done := make(chan error, 1)
 		go func() { done <- queue.Flush() }()
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		select {
 		case <-entered:
@@ -350,7 +350,7 @@ func TestOutputQueueDeferredWakeResumesTheCurrentDrainer(t *testing.T) {
 		})[0]
 		done := make(chan error, 1)
 		go func() { done <- queue.Flush() }()
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		select {
 		case <-entered:

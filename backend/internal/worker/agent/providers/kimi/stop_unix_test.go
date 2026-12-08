@@ -92,7 +92,7 @@ func stopKimiAndAwaitRootExit(t *testing.T, a *Agent, rootExit <-chan kimiRootEx
 	t.Helper()
 	stopped := make(chan struct{})
 	go func() { a.Stop(); close(stopped) }()
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	select {
 	case result := <-rootExit:
 		require.NoError(t, result.err)
@@ -159,7 +159,7 @@ func TestKimiStopSendsNoRequestsAfterNativeExit(t *testing.T) {
 			require.True(t, killed)
 			select {
 			case <-a.ProcessDone():
-			case <-testutil.DeadlineContext(t).Done():
+			case <-testutil.WallClockContext(t).Done():
 				t.Fatal("the native root did not finish")
 			}
 			if tc.wait {

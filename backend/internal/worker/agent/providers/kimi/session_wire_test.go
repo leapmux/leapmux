@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 const kimiMainStateFrame = `{"type":"agent","compacting":false,"session_id":"session_1","agent_id":"main","status":"idle","model":"kimi-k2","thinking":"high","permission_mode":"manual","plan_mode":false,"swarm_mode":false,"tower_mode":false}`
@@ -128,7 +129,7 @@ func TestKimiSessionStatusWaitEndsWhenTheStreamCloses(t *testing.T) {
 	t.Parallel()
 	stream := newKimiPushStateStream(t)
 	observeKimiState(t, stream, kimiMainStateFrame)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	waiting := make(chan struct{})
 	done := make(chan error, 1)

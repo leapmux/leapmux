@@ -8,8 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -137,7 +137,7 @@ func TestOpenCodeInputConcurrentSendsAdmitOnlyOneNormalPrompt(t *testing.T) {
 	})
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	runtime := inputRuntime(t, rpc, &agenttest.Sink{})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	t.Cleanup(cancel)
 	first := make(chan error, 1)
 	second := make(chan error, 1)

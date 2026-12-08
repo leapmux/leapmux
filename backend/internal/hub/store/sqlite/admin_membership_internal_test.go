@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +25,7 @@ func TestOrdinaryUserRemovalDoesNotAccessTheLifecycleTable(t *testing.T) {
 				admin := storetest.SeedUser(t, st, "administrator")
 				require.NoError(t, st.Users().UpdateAdmin(t.Context(), store.UpdateUserAdminParams{ID: admin.ID, IsAdmin: true}))
 				user := storetest.SeedUser(t, st, "ordinary")
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 				defer cancel()
 				mutex := &st.(*sqliteStore).conn.shared.adminMembership
 				require.NoError(t, mutex.Lock(ctx))

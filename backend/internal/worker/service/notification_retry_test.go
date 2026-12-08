@@ -6,9 +6,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
@@ -59,7 +59,7 @@ func TestRetryResolutionRevalidatesAfterProviderReentry(t *testing.T) {
 			provider.armed.Store(true)
 			finished := make(chan struct{})
 			go func() { resolve(); close(finished) }()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			select {
 			case <-finished:

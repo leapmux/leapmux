@@ -23,7 +23,7 @@ import (
 
 func TestKimiConversationRecoveryReadsOlderPagesOutsideDispatchAndOrdersLiveEvents(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})

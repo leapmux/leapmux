@@ -219,7 +219,7 @@ func TestTerminalLaunchRechecksTheSelectedWorktreeBranch(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			clock := testutil.NewQuartzMock(t)
 			resizeStart, resizeStop := testutil.NewTimerTraps(t, clock, startupPendingResizeTimerTag)
 			svc, dispatcher, writer := setupTestService(t, withClock(clock))

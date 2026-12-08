@@ -288,7 +288,7 @@ func TestRunCLIKeepsCandidateExhaustionWhenCanceledDuringDrain(t *testing.T) {
 		var exit *exec.ExitError
 		require.ErrorAs(t, result.err, &exit)
 		assert.Equal(t, 127, exit.ExitCode())
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the CLI did not return by the test deadline after cancellation during the output drain")
 	}
 	assert.True(t, writerIdentity.Runs(), "an unverified inherited writer remains outside the worker's process ownership")
@@ -331,7 +331,7 @@ func TestRunCLIReportsNativeFailureWhenCanceledDuringDrain(t *testing.T) {
 		require.ErrorAs(t, err, &exit)
 		assert.Equal(t, 37, exit.ExitCode())
 		assert.ErrorContains(t, err, "native diagnostic")
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the CLI did not return by the test deadline after cancellation during the output drain")
 	}
 	assert.True(t, writerIdentity.Runs(), "the worker must leave an unverified writer alive")
@@ -359,7 +359,7 @@ func TestRunCLIPreservesCancellationWhenTheLiveCommandExitsDuringIt(t *testing.T
 		require.ErrorContains(t, err, "`Tool` did not answer")
 		var exit *exec.ExitError
 		assert.False(t, errors.As(err, &exit))
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the CLI did not finish after cancellation")
 	}
 	agenttest.RequireProcessPeerClosed(t, conn)

@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/Microsoft/go-winio"
@@ -16,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -43,7 +43,7 @@ func assertForeignNativeControlDenied(t *testing.T, url string) {
 	if !strings.HasPrefix(name, `\\.\pipe\`) {
 		name = `\\.\pipe\` + name
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	ownerConnection, err := winio.DialPipeContext(ctx, name)
 	require.NoError(t, err)

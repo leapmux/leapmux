@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,7 +51,7 @@ func TestCheckoutIndexLockRechecksCommonDirectoryAfterWaiting(t *testing.T) {
 	unlockFirst := func() { firstRelease.Do(firstMutex.Unlock) }
 	unlockSecond := func() { secondRelease.Do(secondMutex.Unlock) }
 	entered := observeNextGitIndexWait(svc)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	results := make(chan error, 1)
 	completed := make(chan struct{})
@@ -98,7 +99,7 @@ func TestCheckoutIndexLockCancellationAfterLookupSkipsMutation(t *testing.T) {
 	unlock := func() { release.Do(mutex.Unlock) }
 	entered := observeNextGitIndexWait(svc)
 	ctx, cancel := context.WithCancel(t.Context())
-	deadline, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	deadline, stop := context.WithCancel(testutil.WallClockContext(t))
 	defer stop()
 	result := make(chan error, 1)
 	completed := make(chan struct{})
@@ -142,7 +143,7 @@ func TestCreatedBranchFailureDoesNotOwnAnEarlierSuccessfulBranch(t *testing.T) {
 	var release sync.Once
 	unlock := func() { release.Do(mutex.Unlock) }
 	entered := observeNextGitIndexWait(svc)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	type creationResult struct {
 		result gitModeResult

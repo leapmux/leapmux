@@ -241,7 +241,7 @@ func TestCheckBinaryDiscardsACompletedProbeWithProcessFailure(t *testing.T) {
 		case result := <-started:
 			require.NoError(t, result.err)
 			require.Equal(t, "ready\n", result.line)
-		case <-testutil.DeadlineContext(t).Done():
+		case <-testutil.WallClockContext(t).Done():
 			_, _ = ready.WriteString("stop waiting\n")
 			t.Fatal("the probe did not start before the failure guard")
 		}
@@ -252,7 +252,7 @@ func TestCheckBinaryDiscardsACompletedProbeWithProcessFailure(t *testing.T) {
 		select {
 		case output := <-outputs:
 			require.Empty(t, output)
-		case <-testutil.DeadlineContext(t).Done():
+		case <-testutil.WallClockContext(t).Done():
 			t.Fatal("the running probe did not stop after its deadline")
 		}
 	})
@@ -678,7 +678,7 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 				{name: "pinned value withholds optional argv", gateEnv: profilePeerLiteralEnv},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 					defer cancel()
 					args := []string{"", "a b", `a"b`, "it's", `two\\slashes\`, "*.txt", "!event", "--flag", "한글"}
 					optionalArgs := []string{"--model", `literal # ! \ ' "$HOME" [x] *`}
@@ -697,7 +697,7 @@ func TestProfileCommandDialectMatrix(t *testing.T) {
 				})
 			}
 
-			stopCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+			stopCtx, stop := context.WithCancel(testutil.WallClockContext(t))
 			defer stop()
 			stopped, _, _ := wrapTestCommand(t, stopCtx, shellwrap.WrapSpec{Shell: shell, LoginShell: login, Launch: spec})
 			assertProfileCommandCancellation(t, stopCtx, stop, stopped, true)
@@ -815,7 +815,7 @@ func TestProfileCommandElvishReadsItsLoginProfile(t *testing.T) {
 		"use ./provider\nprintf 'Profile banner without a newline'\nfn "+candidate+" {|@arguments| provider:invoke $@arguments }\n",
 	), 0o600))
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	assert.Equal(t, ProbeNo, CheckBinary(ctx, shell, false, candidate))
 	require.Equal(t, ProbeYes, CheckBinary(ctx, shell, true, candidate))
@@ -924,7 +924,7 @@ func TestProfileCandidatePowerShellSkipsUnresolvableAliases(t *testing.T) {
 			require.Equal(t, []Resolution{Found}, ScanAvailability(t.Context(), shell, false, []Locator{locator}))
 			spec, err := locator.Resolve(t.Context(), shell, false, "PowerShell aliases")
 			require.NoError(t, err)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			args := []string{"", "--stdio", "literal fallback argv"}
 			prefix := []string{"-test.run=^TestProfileCommandPeer$", "--"}

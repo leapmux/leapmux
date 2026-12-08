@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -34,7 +33,7 @@ func AssertNativeOutputPathDoesNotSaveText(t *testing.T, binary string, start ag
 		Binary: binary, HelperRun: "TestHelperProcessCompleteToolOutputFile", WantEnv: outputFileHelperEnv,
 		Env: []string{outputFilePathEnv + "=" + path},
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	sink := newOutputFileTurnSink(ctx, quartz.NewReal())
 	defer sink.OutputQueue().StopRetries()

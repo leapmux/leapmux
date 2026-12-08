@@ -65,7 +65,7 @@ func (f *groupSignalFixture) requireEcho(t *testing.T, text string) {
 	case result := <-read:
 		require.NoError(t, result.err)
 		require.Equal(t, text, result.line)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the signal fixture did not echo its input")
 	}
 }
@@ -119,7 +119,7 @@ func TestProcessOwnerSignalGroupDeliversToALiveGroup(t *testing.T) {
 	select {
 	case err := <-exited:
 		require.Error(t, err)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the owned group did not exit after its signal")
 	}
 	status := fixture.owner.ProcessState().Sys().(syscall.WaitStatus)

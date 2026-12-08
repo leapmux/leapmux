@@ -1406,7 +1406,7 @@ func TestDiscoverSshGatewaysKeepsHealthyWorkerAfterSiblingTimesOut(t *testing.T)
 	}
 
 	clock := testutil.NewQuartzMock(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	type discoveryResult struct {
 		discovery sshGatewayDiscovery

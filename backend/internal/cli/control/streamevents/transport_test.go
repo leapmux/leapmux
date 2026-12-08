@@ -603,7 +603,7 @@ func TestLocalIPCTransport_CancelRetiresItsOwnStream(t *testing.T) {
 func TestLocalIPCTransport_DistinguishesCancellationFromTransportFailure(t *testing.T) {
 	for _, mode := range []string{"parent cancellation", "explicit cancellation", "remote failure"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			parent, cancelParent := context.WithCancel(ctx)
 			defer cancelParent()

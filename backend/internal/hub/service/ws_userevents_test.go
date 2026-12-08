@@ -38,6 +38,7 @@ import (
 	"github.com/leapmux/leapmux/internal/metrics"
 	"github.com/leapmux/leapmux/internal/sendq"
 	"github.com/leapmux/leapmux/internal/util/id"
+	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
@@ -53,7 +54,7 @@ func TestUserEvents_SubscriberClientIDCarriesNoSessionSecret(t *testing.T) {
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
 	httpServer := httptest.NewServer(mux)
 	t.Cleanup(httpServer.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	header := http.Header{"Cookie": []string{auth.CookieName + "=" + token}}
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(httpServer.URL, "http")+contracts.WSRouteUserEvents, &websocket.DialOptions{HTTPHeader: header})
@@ -1292,7 +1293,7 @@ func TestUserEventsHandler_WorkersOnlyTopic(t *testing.T) {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 
 	// Default (no topics) requires workspace:read, so a worker:read-only token gets 403.
@@ -1322,7 +1323,7 @@ func TestUserEventsHandler_WorkersOnlyTopic(t *testing.T) {
 
 	// Revoking the API bearer closes the lightweight subscription promptly.
 	bearer.sessionCache.EvictBearer(auth.NewBearerRef(auth.BearerKindAPI, bearer.tokenID))
-	readCtx, readCancel := context.WithTimeout(t.Context(), 30*time.Second)
+	readCtx, readCancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer readCancel()
 	for {
 		_, err = channelwire.ReadFramedBytes(readCtx, conn)
@@ -1353,7 +1354,7 @@ func TestUserEventsHandler_WorkersTopicShutdownEmitsNoSpuriousFrame(t *testing.T
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 
 	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
@@ -1391,7 +1392,7 @@ func TestUserEventsHandler_LayoutJournalTopic(t *testing.T) {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -1523,7 +1524,7 @@ func TestUserEventsHandler_WorkersAndLayoutJournalMultiplexed(t *testing.T) {
 	registry := newLayoutTestRegistry(t, st, nil)
 
 	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -1707,7 +1708,7 @@ func TestUserEventsHandler_CountsLightweightConnectsAndRefusals(t *testing.T) {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 
 	lightweightBefore := testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("lightweight", "no_crdt"))
@@ -1754,7 +1755,7 @@ func TestUserEventsHandler_CRDTAndLayoutJournalMultiplexed(t *testing.T) {
 	registry := newLayoutTestRegistry(t, st, nil)
 
 	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -1857,7 +1858,7 @@ func TestUserEventsHandler_LightweightArmsKeepaliveImmediately(t *testing.T) {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 
 	conn := dialUserEvents(t, ctx, srv.URL, bearer, channelwire.UserEventsOptions{
@@ -1906,7 +1907,7 @@ func TestUserEventsHandler_LayoutJournalRejectsInvalidWorkspaceAndCursor(t *test
 	registry := newLayoutTestRegistry(t, st, nil)
 
 	wsSvc := service.NewWorkspaceService(st, registry, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -1990,7 +1991,7 @@ func TestUserEventsHandler_LightweightLifecycleDrainDeliversWorkersAndEvents(t *
 		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
 		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read worker:read")
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 		defer cancel()
 		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -2071,7 +2072,7 @@ func TestUserEventsHandler_LightweightLifecycleDrainDeliversWorkersAndEvents(t *
 		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
 		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 		defer cancel()
 		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -2114,7 +2115,7 @@ func TestUserEventsHandler_LightweightLifecycleDrainDeliversWorkersAndEvents(t *
 		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
 		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 		defer cancel()
 		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -2184,7 +2185,7 @@ func TestUserEventsHandler_LightweightLifecycleDrainDeliversWorkersAndEvents(t *
 		wsID := storetest.SeedWorkspace(t, st, user.ID, "Before")
 		bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 		defer cancel()
 		authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 
@@ -2259,7 +2260,7 @@ func TestUserEventsHandler_LayoutJournalMultiPageCatchUp(t *testing.T) {
 	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
 	registry := newLayoutTestRegistry(t, st, nil)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	authedCtx := auth.WithUser(ctx, &auth.UserInfo{ID: owner})
 

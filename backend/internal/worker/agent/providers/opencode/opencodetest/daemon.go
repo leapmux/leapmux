@@ -151,7 +151,7 @@ func AssertRcMarkerNeverReachesTheDaemon(t *testing.T, binary, marker, flag stri
 	}
 	program := filepath.Join(t.TempDir(), binary)
 	testutil.WriteExecutable(t, program, script)
-	prepared, err := launch.Wrap(testutil.DeadlineContext(t), shellwrap.WrapSpec{
+	prepared, err := launch.Wrap(testutil.WallClockContext(t), shellwrap.WrapSpec{
 		Shell:        shell,
 		Launch:       shellwrap.Spec{Program: program},
 		StripEnvKeys: []string{marker},

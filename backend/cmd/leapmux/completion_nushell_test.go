@@ -30,7 +30,7 @@ func TestCompletionNushellUsesTheNativeCompleter(t *testing.T) {
 	if err != nil {
 		t.Skip("Nushell is unavailable")
 	}
-	version, err := exec.CommandContext(testutil.DeadlineContext(t), nu, "-n", "-c", "version | get version").Output()
+	version, err := exec.CommandContext(testutil.WallClockContext(t), nu, "-n", "-c", "version | get version").Output()
 	require.NoError(t, err)
 	if semver.Compare("v"+strings.TrimSpace(string(version)), "v0.116.0") < 0 {
 		t.Skipf("Nushell %s predates the completion context API", strings.TrimSpace(string(version)))
@@ -78,7 +78,7 @@ func TestCompletionNushellUsesTheNativeCompleter(t *testing.T) {
 	}))
 	// Each completion starts a CLI process, so the script needs time for
 	// several child processes to load alongside the rest of the test suite.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	command := exec.CommandContext(ctx, nu, "-n", "-c", `
 $env.config.completions.external.completer = {|place| [previous-completer] }

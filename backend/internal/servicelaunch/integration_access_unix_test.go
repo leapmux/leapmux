@@ -50,7 +50,7 @@ func assertForeignNativeControlDenied(t *testing.T, url string) {
 	data, err := os.ReadFile(os.Args[0])
 	require.NoError(t, err)
 	testutil.WriteExecutable(t, executable, string(data))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	command := exec.CommandContext(ctx, "/usr/bin/sudo", "-u", "nobody", "--", "/usr/bin/env", "LEAPMUX_NATIVE_CONTROL_PROBE="+url, executable, "-test.run=^TestNativeControlAccessProbe$")
 	command.Stdin = os.Stdin

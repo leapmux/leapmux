@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -19,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/ratelimit"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/metrics"
+	utiltest "github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // mountUnary registers one stub procedure behind the interceptor on server:
@@ -91,7 +91,7 @@ func TestInterceptorPassesProcedureAction(t *testing.T) {
 }
 
 func TestInterceptorVerificationPrecedesRateLimitAdmission(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	started, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once

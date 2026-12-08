@@ -591,7 +591,7 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 		case execErr := <-done:
 			require.Error(t, execErr)
 			assert.NotErrorIs(t, execErr, exec.ErrWaitDelay)
-		case <-testutil.DeadlineContext(t).Done():
+		case <-testutil.WallClockContext(t).Done():
 			t.Fatal("Runner.Exec hung waiting on grandchild holding stderr pipe open")
 		}
 		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,
@@ -629,7 +629,7 @@ func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
 				assert.Same(t, bp.Cmd.ProcessState, exitErr.ProcessState)
 			}
 			assert.Contains(t, bp.Stderr(), sshTestGrandchildStderr)
-		case <-testutil.DeadlineContext(t).Done():
+		case <-testutil.WallClockContext(t).Done():
 			t.Fatal("BridgeProcess.Wait hung waiting on grandchild holding stderr pipe open")
 		}
 		assert.Eventually(t, func() bool { return !grandchild.Runs() }, 10*time.Second, 10*time.Millisecond,

@@ -277,7 +277,7 @@ func TestZCodeStorageQueryCancelsAnUnfinishedNativePeer(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, listener.Close()) })
-	guard, stopGuard := context.WithTimeout(t.Context(), 30*time.Second)
+	guard, stopGuard := context.WithCancel(testutil.WallClockContext(t))
 	defer stopGuard()
 	tcpListener, valid := listener.(*net.TCPListener)
 	require.True(t, valid)
@@ -310,7 +310,7 @@ func TestZCodeStorageQueryCancelsAnUnfinishedNativePeer(t *testing.T) {
 
 func TestZCodeStorageQueryCancellationPreservesAnotherNativePeer(t *testing.T) {
 	t.Parallel()
-	guard, stopGuard := context.WithTimeout(t.Context(), 30*time.Second)
+	guard, stopGuard := context.WithCancel(testutil.WallClockContext(t))
 	defer stopGuard()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

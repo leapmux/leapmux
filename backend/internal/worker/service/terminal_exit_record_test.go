@@ -162,7 +162,7 @@ func TestApplyTabArchiveState_StatesTheExitCodeOnRecordInTheClosedEvent(t *testi
 // is not exited.
 func TestDerivedTerminalStatusEvent_PopulatesExitCodeWhenKnown(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
@@ -216,7 +216,7 @@ func TestDerivedTerminalStatusEvent_PopulatesExitCodeWhenKnown(t *testing.T) {
 // STARTUP_FAILED (either in memory or persisted on the row).
 func TestDerivedTerminalStatusEvent_OmitsExitCodeDuringRestartAndFailure(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
@@ -283,7 +283,7 @@ func TestDerivedTerminalStatusEvent_OmitsExitCodeDuringRestartAndFailure(t *test
 // when the terminal is not held by the manager.
 func TestBroadcastTerminalStatusAfterStartup_PopulatesExitCodeWhenKnown(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 

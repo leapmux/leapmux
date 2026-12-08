@@ -1385,7 +1385,7 @@ func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
 				return validateNativeConfiguration(launch)
 			}
 
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			err := runForeground(role.String(), runInvocation{Context: ctx, OnReady: cancel},
 				"--config", spec.ConfigFile, "--data-dir", spec.DataDirectory)
@@ -1577,7 +1577,7 @@ func managedModeTestSpec(t *testing.T, role lifecycle.Role) lifecycle.ServiceSpe
 
 func runManagedLifecycleForTest(t *testing.T, role lifecycle.Role, path string) (bool, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	ready := make(chan struct{})
 	err := runForeground(role.String(), runInvocation{Context: ctx, OnReady: func() {

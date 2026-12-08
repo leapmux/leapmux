@@ -324,7 +324,7 @@ func TestStartKiroBindsItsEngineBeforeTheRelayExits(t *testing.T) {
 	case result := <-accepted:
 		require.NoError(t, result.err)
 		connection = result.connection
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the exact Kiro engine did not connect")
 	}
 	t.Cleanup(func() { _ = connection.Close() })
@@ -341,7 +341,7 @@ func TestStartKiroBindsItsEngineBeforeTheRelayExits(t *testing.T) {
 	select {
 	case err := <-finished:
 		require.Error(t, err)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the Kiro relay did not finish its owned cleanup")
 	}
 	var extra any

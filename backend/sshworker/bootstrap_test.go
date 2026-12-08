@@ -814,7 +814,7 @@ func TestSingleSessionProbeUsesExplicitFallbackCacheVerAndPromotesCrossPlatform(
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-	res, err := sup.Test(testutil.DeadlineContext(t), cfg, TestOptions{})
+	res, err := sup.Test(testutil.WallClockContext(t), cfg, TestOptions{})
 	require.NoError(t, err)
 	require.True(t, res.GetReachable(), "SSH probe failed with %s", res.GetErrorMessage())
 	assert.Equal(t, fallbackPath, res.GetExistingWorkerPath())

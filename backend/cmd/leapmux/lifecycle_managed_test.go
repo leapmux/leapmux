@@ -87,7 +87,7 @@ func TestManagedRunUsesSavedRootAndReportsService(t *testing.T) {
 	require.NoError(t, os.WriteFile(defaultConfig, []byte("listen: [unterminated"), 0o600))
 	launch, err := servicelaunch.LaunchSpecFromService(spec)
 	require.NoError(t, err)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	command := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessLifecycleCLI$", "--"}, launch.RunArguments()...)...)
 	command.Env = lifecycleCLIEnvironment(home)
 	var output bytes.Buffer

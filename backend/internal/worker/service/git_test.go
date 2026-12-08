@@ -2930,6 +2930,7 @@ func TestInspectWorktreeRemoval_WorktreeOfABareRepoIsRemovable(t *testing.T) {
 	base := t.TempDir()
 	bareDir := filepath.Join(base, "origin.git")
 	run(t, base, "git", "clone", "--bare", seedDir, bareDir)
+	testutil.PinGitTestConfig(t, bareDir)
 	wtDir := filepath.Join(base, "bare-wt")
 	run(t, bareDir, "git", "worktree", "add", "-b", "bare-branch", wtDir)
 
@@ -2953,6 +2954,7 @@ func TestInspectWorktreeRemoval_DotBareLayoutWorktreeIsRemovable(t *testing.T) {
 	base := t.TempDir()
 	bareDir := filepath.Join(base, ".bare")
 	run(t, base, "git", "clone", "--bare", seedDir, bareDir)
+	testutil.PinGitTestConfig(t, bareDir)
 	wtDir := filepath.Join(base, "feature")
 	run(t, bareDir, "git", "worktree", "add", "-b", "dot-bare-branch", wtDir)
 

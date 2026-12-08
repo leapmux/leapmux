@@ -153,7 +153,7 @@ func startRootExitFixture(t *testing.T, home string) *rootExitFixture {
 	case fixture.control = <-accepted:
 	case err := <-acceptError:
 		require.NoError(t, err)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the root's exact child did not connect")
 	}
 	require.NoError(t, fixture.control.SetDeadline(time.Now().Add(30*time.Second)))
@@ -167,7 +167,7 @@ func startRootExitFixture(t *testing.T, home string) *rootExitFixture {
 		var identified bool
 		fixture.engine, identified = IdentifyProcess(pid)
 		require.True(t, identified)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the root did not identify its child")
 	}
 	return fixture
@@ -252,7 +252,7 @@ func TestProcessOwnerRefreshesKnownEngineDescendantsAfterRelayExit(t *testing.T)
 	case result := <-accepted:
 		require.NoError(t, result.err)
 		connection = result.connection
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the known engine's exact child did not connect")
 	}
 	t.Cleanup(func() { _ = connection.Close() })
@@ -318,7 +318,7 @@ func TestProcessOwnerConcurrentCaptureCancelAndCloseKeepTheOtherEngine(t *testin
 	go func() { workers.Wait(); close(completed) }()
 	select {
 	case <-completed:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the concurrent owner operations did not finish")
 	}
 	for range 3 {

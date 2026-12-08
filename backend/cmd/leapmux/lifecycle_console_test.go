@@ -155,7 +155,7 @@ func blockedConsoleRelay(t *testing.T, ctx context.Context, cancel context.Cance
 }
 
 func TestConsoleRelayEndsWhenItsParentLifetimePipeCloses(t *testing.T) {
-	waitCtx := testutil.DeadlineContext(t)
+	waitCtx := testutil.WallClockContext(t)
 	ctx, cancel := context.WithCancel(waitCtx)
 	defer cancel()
 	relay, identity := blockedConsoleRelay(t, ctx, cancel, quartz.NewReal())
@@ -172,7 +172,7 @@ func TestConsoleRelayEndsWhenItsParentLifetimePipeCloses(t *testing.T) {
 }
 
 func TestConsoleRelayDrainDeadlineEndsBlockedDelivery(t *testing.T) {
-	waitCtx := testutil.DeadlineContext(t)
+	waitCtx := testutil.WallClockContext(t)
 	ctx, cancel := context.WithCancel(waitCtx)
 	defer cancel()
 	var applicationCancelled atomic.Bool
@@ -284,7 +284,7 @@ func TestConsoleRelayExitSignalJoinsWaiterCleanup(t *testing.T) {
 }
 
 func TestConsoleRelayCrashDuringDrainRemainsFailure(t *testing.T) {
-	waitCtx, stopWaiting := context.WithTimeout(t.Context(), 30*time.Second)
+	waitCtx, stopWaiting := context.WithCancel(testutil.WallClockContext(t))
 	defer stopWaiting()
 	ctx, cancel := context.WithCancel(waitCtx)
 	defer cancel()

@@ -924,7 +924,7 @@ func TestRemoteBridgeTeardownClosesStalledLocalUnixPeers(t *testing.T) {
 		_ = clientMux.Close()
 		_ = inW.Close()
 
-		testCtx := testutil.DeadlineContext(t)
+		testCtx := testutil.WallClockContext(t)
 		select {
 		case runErr := <-done:
 			require.NoError(t, runErr)

@@ -69,7 +69,7 @@ func startTerminalProcess(ctx context.Context, t *testing.T, svc *Service, termi
 // READY again, so the tab keeps STARTING for as long as the page lives:
 // handleTerminalInput drops every keystroke that is not sent to a READY tab.
 func TestListTerminals_ReportsReadyWhenTheStartupEndsWhileGitRuns(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	const id = "terminal-ending-startup"
 	workingDir := createTerminalRow(ctx, t, svc, id)
@@ -94,7 +94,7 @@ func TestListTerminals_ReportsReadyWhenTheStartupEndsWhileGitRuns(t *testing.T) 
 // STARTUP_FAILED reply over it, and then it shows the error of a startup that a
 // later one replaced, over a shell that runs.
 func TestListTerminals_ReportsReadyWhenARestartSucceedsWhileGitRuns(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	const id = "terminal-restarting"
 	workingDir := createTerminalRow(ctx, t, svc, id)
@@ -159,7 +159,7 @@ func TestListTerminals_ReportsFailedWhenTheStartupFailsWhileGitRuns(t *testing.T
 // closed event first takes a reply that reads READY and not exited over it, and
 // then it sends input to a shell that does not exist.
 func TestListTerminals_ReportsExitedWhenTheShellExitsWhileGitRuns(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	const id = "terminal-exiting-shell"
 	workingDir := createTerminalRow(ctx, t, svc, id)

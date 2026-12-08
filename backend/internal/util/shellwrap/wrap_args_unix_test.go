@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -170,7 +169,7 @@ func TestPowerShellPreservesNativeExitStatus(t *testing.T) {
 				{"unresolved alias", "leapmux-unresolved-alias", 127},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 					defer cancel()
 					cmd, _, _ := wrapTestCommand(t, ctx, WrapSpec{
 						Shell: shell, Launch: Spec{Program: tc.program},

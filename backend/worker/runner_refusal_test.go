@@ -231,7 +231,7 @@ func TestRunUsesTheHubEndpointItIsGiven(t *testing.T) {
 					require.NoError(t, err)
 					key, err := noiseutil.GenerateCompositeKeypair()
 					require.NoError(t, err)
-					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 					defer cancel()
 					var states []worker.ConnectionState
 					require.NoError(t, worker.Run(ctx, worker.RunConfig{

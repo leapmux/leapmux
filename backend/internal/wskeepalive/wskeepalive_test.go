@@ -350,7 +350,7 @@ func testOnAnswer(t *testing.T, responds bool) {
 		close(dropped)
 	}))
 	t.Cleanup(srv.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], nil)
 	require.NoError(t, err)

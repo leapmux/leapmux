@@ -391,7 +391,7 @@ func TestCloseTerminalKeepsTheReplacementForASelectedWorktree(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			clock := testutil.NewQuartzMock(t)
 			resizeStart, resizeStop := testutil.NewTimerTraps(t, clock, startupPendingResizeTimerTag)
 			svc, dispatcher, writer := setupTestService(t, withClock(clock))
@@ -468,7 +468,7 @@ func TestCloseTerminalKeepsTheReplacementForASelectedWorktree(t *testing.T) {
 
 func TestPendingSelectedWorktreeCloseRefusesForeignTracking(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, dispatcher, _ := setupTestService(t)
 	originalRepo, selectedRepo := initRepo(t), initRepo(t)
 	parent := t.TempDir()

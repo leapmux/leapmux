@@ -100,7 +100,7 @@ func TestProfileCommandCopilotFramingAfterAnUnterminatedBanner(t *testing.T) {
 	frames := make(chan []byte, 2)
 	connection.startReading(func(line *providerkit.ParsedLine) { frames <- line.Raw })
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	select {
 	case frame := <-frames:
 		require.Equal(t, payload, frame)

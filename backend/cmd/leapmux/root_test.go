@@ -573,7 +573,7 @@ put [
   &empty_file=[($fn $stub empty_file 'foo')]
 ] | to-json
 `
-	cmd := exec.CommandContext(testutil.DeadlineContext(t), elvishBin, "-c", harness, scriptPath, stubPath)
+	cmd := exec.CommandContext(testutil.WallClockContext(t), elvishBin, "-c", harness, scriptPath, stubPath)
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 

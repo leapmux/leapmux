@@ -89,7 +89,7 @@ func TestFinishOutputRetainsStderrUntilTheDrainReadsIt(t *testing.T) {
 		process.DrainStderr(gatedReader{gate: gate, reader: stderr})
 	})
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	waiting := make(chan *quartz.Call, 1)
 	go func() {
 		if call, err := drainWait.Wait(deadline); err == nil {
@@ -125,7 +125,7 @@ func TestFinishOutputWaitsForTheStderrDrainNoLongerThanItsLimit(t *testing.T) {
 	})
 	// The pipe is closed by then, so the released drain ends.
 	t.Cleanup(func() { close(held) })
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	assert.Equal(t, stderrDrainWait, testutil.WaitForTimer(t, deadline, drainWait))
 	select {
 	case <-process.ProcessDone():
@@ -146,7 +146,7 @@ func TestFinishOutputWaitsForNoStderrDrainThatNeverStarted(t *testing.T) {
 	clock := testutil.NewQuartzMock(t)
 	testutil.NewTimerTraps(t, clock, "stderr-drain")
 	process := startExitWithStderr(t, clock, func(*Process, io.Reader) {})
-	awaitProcessDone(t, testutil.DeadlineContext(t), process)
+	awaitProcessDone(t, testutil.WallClockContext(t), process)
 	_, err := process.pipes.Stderr().Read(make([]byte, 1))
 	assert.ErrorIs(t, err, os.ErrClosed)
 }
@@ -160,7 +160,7 @@ func TestFinishOutputRecordsNaturalExitBeforeWaitingForStderr(t *testing.T) {
 	process := startExitWithStderr(t, clock, func(process *Process, stderr io.Reader) {
 		process.DrainStderr(gatedReader{gate: gate, reader: stderr})
 	})
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	call, err := trap.Wait(deadline)
 	require.NoError(t, err)
 	state := process.owner.ProcessState()
@@ -185,7 +185,7 @@ func TestNaturalExitClosesStdinWriter(t *testing.T) {
 		process.DrainStderr(stderr)
 		require.NoError(t, process.WriteStdin([]byte{}))
 	})
-	awaitProcessDone(t, testutil.DeadlineContext(t), process)
+	awaitProcessDone(t, testutil.WallClockContext(t), process)
 	process.stdinMu.Lock()
 	closed := process.stdinClosed
 	process.stdinMu.Unlock()
@@ -204,7 +204,7 @@ func TestFinishOutputKeepsAnIntentionalStopBeforeNativeExit(t *testing.T) {
 		process.DrainStderr(stderr)
 		process.NoteIntentionalStop()
 	})
-	awaitProcessDone(t, testutil.DeadlineContext(t), process)
+	awaitProcessDone(t, testutil.WallClockContext(t), process)
 	assert.Equal(t, agent.MessageCompletionInterrupted, process.ProcessExitCompletion())
 }
 

@@ -90,7 +90,7 @@ func TestWorkerRegistrationKeyIsAFlagOfRegisterOnly(t *testing.T) {
 	for _, source := range []string{"environment", "configuration", "managed"} {
 		t.Run(source, func(t *testing.T) {
 			args, _ := workerValidationArguments(t, source, "registration-key", credential)
-			err := runForeground("worker", runInvocation{Context: testutil.DeadlineContext(t)}, args...)
+			err := runForeground("worker", runInvocation{Context: testutil.WallClockContext(t)}, args...)
 			// The obstructed worker.db stops the run after configuration
 			// and publication, so the key changed nothing on the way there.
 			require.ErrorContains(t, err, "open worker db")

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/coder/websocket"
 	"github.com/leapmux/leapmux/channelwire"
@@ -18,6 +17,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -59,7 +59,7 @@ func TestDeregisterCallbackErrorsSurviveCancellationAndCleanup(t *testing.T) {
 				t.Cleanup(func() { _ = lease.Close() })
 				key, err := noiseutil.GenerateCompositeKeypair()
 				require.NoError(t, err)
-				guard, stopWaiting := context.WithTimeout(t.Context(), 30*time.Second)
+				guard, stopWaiting := context.WithCancel(testutil.WallClockContext(t))
 				defer stopWaiting()
 				ctx, cancel := context.WithCancel(guard)
 				entered, release, drained, done := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})

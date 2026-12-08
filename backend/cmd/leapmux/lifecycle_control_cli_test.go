@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -64,7 +65,7 @@ func TestWorkerRunLinksItsOwnExecutableAsTheControlCLI(t *testing.T) {
 	cfg := writeRegisteredStateAgainst(t, "http://"+listener.Addr().String())
 	rt, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleWorker, DataDir: cfg.DataDir, Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- runWorkerForeground(ctx, rt, preparedWorkerConfig(t, cfg.DataDir)) }()

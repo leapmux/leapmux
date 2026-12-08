@@ -29,7 +29,7 @@ func TestCodexStartupOverlapsModelDiscovery(t *testing.T) {
 				Binary: "codex", HelperRun: "TestHelperCodexConcurrentStartup", WantEnv: "LEAPMUX_TEST_CODEX_STARTUP",
 				Env: []string{fmt.Sprintf("LEAPMUX_TEST_CODEX_THREAD_REFUSED=%t", refused)},
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			started, err := Start(ctx, agent.Options{AgentID: "startup", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), StartupTimeout: 30 * time.Second}, agent.NewProviderServices(&agenttest.Sink{}))
 			if refused {

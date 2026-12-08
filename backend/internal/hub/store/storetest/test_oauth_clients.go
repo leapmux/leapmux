@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -657,7 +658,7 @@ func (s *Suite) testOAuthClients(t *testing.T) {
 		st := s.NewStore(t)
 		owner := SeedUser(t, st, "lock-active-race")
 		ownerID := userid.MustNew(owner.ID)
-		raceCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		raceCtx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 
 		for i := range 10 {

@@ -49,7 +49,7 @@ func TestWindowsPublicationCoordinatesLiveAndKilledCreators(t *testing.T) {
 		t.Run(fmt.Sprintf("killed=%t", kill), func(t *testing.T) {
 			withOps(t, ops)
 			root := filepath.Join(canonicalTempDir(t), "published")
-			command := exec.CommandContext(testutil.DeadlineContext(t), os.Args[0], "-test.run=^TestHelperWindowsPublication$")
+			command := exec.CommandContext(testutil.WallClockContext(t), os.Args[0], "-test.run=^TestHelperWindowsPublication$")
 			command.Env = append(os.Environ(), "LEAPMUX_TEST_PUBLICATION_TARGET="+root)
 			output, err := command.StdoutPipe()
 			require.NoError(t, err)

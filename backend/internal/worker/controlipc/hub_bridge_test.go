@@ -377,7 +377,7 @@ func TestHubEventStreamer_ForwardsTopicsAndLayoutCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	err = streamer.StreamHub(ctx, userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
 		return nil
@@ -473,7 +473,7 @@ func TestHubEventStreamer_PropagatesConnectCodesForCloseAndHandshakeErrors(t *te
 				payload, err := proto.Marshal(&leapmuxv1.WatchUserRequest{})
 				require.NoError(t, err)
 
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 				defer cancel()
 				err = streamer.StreamHub(ctx, userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
 					return nil
@@ -506,7 +506,7 @@ func TestHubEventStreamer_PropagatesConnectCodesForCloseAndHandshakeErrors(t *te
 				payload, err := proto.Marshal(&leapmuxv1.WatchUserRequest{})
 				require.NoError(t, err)
 
-				ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+				ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 				defer cancel()
 				err = streamer.StreamHub(ctx, userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
 					return nil
@@ -530,7 +530,7 @@ func TestHubEventStreamer_PropagatesConnectCodesForCloseAndHandshakeErrors(t *te
 		})
 		require.NoError(t, err)
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		err = streamer.StreamHub(ctx, userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
 			return nil
@@ -556,7 +556,7 @@ func TestHubEventStreamer_PropagatesUnclassifiedCloseAndCallbackErrors(t *testin
 		payload, err := proto.Marshal(&leapmuxv1.WatchUserRequest{})
 		require.NoError(t, err)
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		err = streamer.StreamHub(ctx, userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
 			return nil
@@ -579,7 +579,7 @@ func TestHubEventStreamer_PropagatesUnclassifiedCloseAndCallbackErrors(t *testin
 		require.NoError(t, err)
 
 		sentinelErr := errors.New("consumer stopped reading")
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		err = streamer.StreamHub(ctx, userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
 			return sentinelErr

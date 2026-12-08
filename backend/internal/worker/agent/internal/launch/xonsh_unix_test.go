@@ -160,7 +160,7 @@ type xonshRun struct {
 // providerkit.FinalizeAgentEnv applies it to an agent.
 func runXonsh(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) xonshRun {
 	t.Helper()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	cmd, delimiter, meta := wrapTestCommand(t, ctx, spec)
 	var control []string
 	if cli != "" {
@@ -436,7 +436,7 @@ func TestWrapXonshCallsTheBuiltinsPastProfileDefinitions(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
 		writeXonshRC(t, home, profile)
-		prepared, err := Wrap(testutil.DeadlineContext(t), shellwrap.WrapSpec{Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands("leapmux-xonsh-missing"), WorkingDir: home})
+		prepared, err := Wrap(testutil.WallClockContext(t), shellwrap.WrapSpec{Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands("leapmux-xonsh-missing"), WorkingDir: home})
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, prepared.Close()) })
 		prepared.Cmd.Env = envutil.PinEnv(prepared.Cmd.Environ(), append(xonshReportEnvironment(home), "PATH=/usr/bin:/bin")...)

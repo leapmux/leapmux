@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
@@ -231,7 +230,7 @@ func TestDialectCommandRoundTripsThroughInstalledShells(t *testing.T) {
 				t.Skipf("%s is not installed", tc.bin)
 			}
 			cmdLine := tc.shell.Command(stub, values...)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			args := append(append([]string{}, tc.flags...), cmdLine)
 			output, runErr := exec.CommandContext(ctx, shellPath, args...).Output()

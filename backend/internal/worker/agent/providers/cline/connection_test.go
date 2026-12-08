@@ -300,7 +300,7 @@ func (d *standInDaemon) waitExit(t *testing.T) {
 	t.Helper()
 	select {
 	case <-d.exited:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the stand-in daemon did not exit")
 	}
 }

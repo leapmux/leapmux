@@ -89,7 +89,7 @@ func TestCopilotSessionFailureIncludesTheFinalNativeDiagnostic(t *testing.T) {
 	t.Setenv("PATH", dir)
 	t.Setenv(sessionFailurePeerAddress, listener.Addr().String())
 	clock := testutil.NewQuartzMock(t)
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	events := make(chan sessionFailureTimer, 2)
 	opts := agent.Options{AgentID: "copilot-session-failure", WorkingDir: dir, HomeDir: dir, Shell: "/bin/sh",
 		APITimeout: 30 * time.Second, StartupTimeout: 30 * time.Second}

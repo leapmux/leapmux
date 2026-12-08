@@ -696,7 +696,7 @@ func startWatchedShell(ctx context.Context, t *testing.T, svc *Service, id strin
 func TestBroadcastTerminalStatusAfterStartupStatesExitedAfterTheShellExited(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, _, _ := setupTestService(t)
 	const id = "terminal-exited-before-ready"
 	w := startWatchedShell(ctx, t, svc, id)
@@ -739,7 +739,7 @@ func TestTerminalReplayedStartingEndsInExitedWhenTheShellExitedFirst(t *testing.
 	t.Parallel()
 
 	const id = "term-short-lived"
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	seedTerminal(t, svc, id)
 	handle := beginForTest(t, &svc.TerminalStartup.startupCore, id)
@@ -770,7 +770,7 @@ func TestTerminalReplayedStartingEndsInExitedWhenTheShellExitedFirst(t *testing.
 func TestBroadcastTerminalStatusAfterStartupStatesTheRestartThatClaimedTheTerminal(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, _, _ := setupTestService(t)
 	const id = "terminal-restarted-before-ready"
 	w := startWatchedShell(ctx, t, svc, id)
@@ -789,7 +789,7 @@ func TestBroadcastTerminalStatusAfterStartupStatesTheRestartThatClaimedTheTermin
 func TestBroadcastTerminalStatusAfterStartupStatesReadyWhileTheShellRuns(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, _, _ := setupTestService(t)
 	const id = "terminal-running"
 	w := startWatchedShell(ctx, t, svc, id)

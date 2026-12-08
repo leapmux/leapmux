@@ -14,7 +14,7 @@ import (
 func TestServiceSupervisorReadinessAndFullShutdown(t *testing.T) {
 	for _, readyBeforeStop := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stop during startup", true: "stop after readiness"}[readyBeforeStop], func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			clock := testutil.NewQuartzMock(t)
 			created := clock.Trap().NewTicker(serviceProgressTick)

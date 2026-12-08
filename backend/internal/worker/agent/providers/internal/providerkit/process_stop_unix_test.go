@@ -168,7 +168,7 @@ func startDetachedLifetimeFixtureWithExitObserver(t *testing.T, home string, sto
 	case fixture.control = <-accept:
 	case err := <-acceptError:
 		require.NoError(t, err)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the detached engine did not connect")
 	}
 	require.NoError(t, fixture.control.SetDeadline(time.Now().Add(30*time.Second)))
@@ -181,7 +181,7 @@ func startDetachedLifetimeFixtureWithExitObserver(t *testing.T, home string, sto
 		require.True(t, owned.known, "the relay's exact child must have a creation identity")
 		require.Equal(t, owned.identity.PID, event.PID, "the socket must belong to the relay's declared child")
 		fixture.engine = owned.identity
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the relay fixture did not report readiness")
 	}
 	return fixture
@@ -232,7 +232,7 @@ func TestContextCancellationEndsOnlyItsDetachedEngine(t *testing.T) {
 	first.cancel()
 	select {
 	case <-first.process.ProcessDone():
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the cancelled relay did not exit")
 	}
 	first.requireClosed(t)
@@ -255,7 +255,7 @@ func TestProcessStopEndsOnlyItsDetachedEngineAfterEOF(t *testing.T) {
 	require.Equal(t, detachedLifetimeEvent{Type: "stdin-eof", PID: first.engine.PID}, event)
 	select {
 	case <-finished:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the stopped relay did not exit")
 	}
 	first.requireClosed(t)
@@ -284,7 +284,7 @@ func TestProcessStopSignalEndsTheDetachedEngineThatItsRelayLeaves(t *testing.T) 
 	}()
 	select {
 	case <-finished:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the signalled relay did not exit")
 	}
 	first.requireClosed(t)
@@ -329,7 +329,7 @@ func TestProcessStopWaitsForItsKilledDescendantCompletion(t *testing.T) {
 	case <-entered:
 	case <-finished:
 		t.Fatal("Stop returned before the exact descendant supplied its completion receipt")
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("Stop did not observe the exact descendant completion")
 	}
 	select {
@@ -340,7 +340,7 @@ func TestProcessStopWaitsForItsKilledDescendantCompletion(t *testing.T) {
 	releaseOnce.Do(func() { close(release) })
 	select {
 	case <-finished:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("Stop did not finish after the exact descendant completion")
 	}
 	first.requireClosed(t)
@@ -373,7 +373,7 @@ func TestProcessWaitReportsCleanupOnceAndKeepsTheNativeExitCode(t *testing.T) {
 	go func() { done <- fixture.process.Wait() }()
 	select {
 	case err = <-done:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("Wait did not report the native exit and child cleanup failure")
 	}
 	require.ErrorIs(t, err, cleanupErr)

@@ -114,7 +114,7 @@ func TestWrappedProcessLateStopKeepsTheNativeExitClassification(t *testing.T) {
 	require.Equal(t, process.owner.PID(), root.PID)
 	require.NoError(t, process.WriteStdin([]byte("send output\n")))
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	select {
 	case line := <-output:
 		require.Equal(t, "last native line", line)
@@ -174,7 +174,7 @@ func TestWrappedProcessForcedDrainKeepsTheUnverifiedWriterAndReportsExitBeforeCa
 	conn, child, _ := writer.Accept(t)
 	require.NoError(t, process.WriteStdin([]byte("exit\n")))
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	assert.Equal(t, stderrDrainWait, testutil.WaitForTimer(t, deadline, drain))
 	clock.Advance(stderrDrainWait).MustWait(deadline)
 	awaitProcessDone(t, deadline, process)
@@ -210,7 +210,7 @@ func TestWrappedProcessStopBeforeReadinessClosesTheAttachedWriter(t *testing.T) 
 	require.False(t, process.Ready())
 
 	go process.Stop()
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	assert.Equal(t, stderrDrainWait, testutil.WaitForTimer(t, deadline, stop))
 	clock.Advance(stderrDrainWait).MustWait(deadline)
 	awaitProcessDone(t, deadline, process)
@@ -269,7 +269,7 @@ func TestWrappedProcessClassifiesTheFinalStderrReadAfterForcedClosure(t *testing
 	process.DrainStderr(reader)
 	go process.ReadLines(agent.NewStdoutScanner(pipes.Stdout()), func([]byte) {})
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	assert.Equal(t, stderrDrainWait, testutil.WaitForTimer(t, deadline, stderrDrain))
 	select {
 	case <-reader.captured:
@@ -308,7 +308,7 @@ func TestProfileCommandPreambleAfterAnUnterminatedBanner(t *testing.T) {
 	process.DrainStderr(pipes.Stderr())
 	var output []string
 	go process.ReadLines(agent.NewStdoutScanner(pipes.Stdout()), func(line []byte) { output = append(output, string(line)) })
-	awaitProcessDone(t, testutil.DeadlineContext(t), process)
+	awaitProcessDone(t, testutil.WallClockContext(t), process)
 	require.NoError(t, process.Wait())
 	assert.Equal(t, []string{"first 한글 line", "last line without newline"}, output)
 	assert.Equal(t, "profile message", process.PreambleOutput())
@@ -373,7 +373,7 @@ func TestSetupLaunchPipesReleasesNushellInvocationFiles(t *testing.T) {
 			default:
 				process, pipes := startWrappedProcess(t, prepared, quartz.NewReal(), cancel)
 				output := captureWrappedOutput(process, pipes)
-				deadline := testutil.DeadlineContext(t)
+				deadline := testutil.WallClockContext(t)
 				if phase == "stop" {
 					select {
 					case line := <-output:
@@ -416,7 +416,7 @@ func TestWrappedProcessCancelsAfterAGenuineFramingError(t *testing.T) {
 	scanner.Buffer(make([]byte, 128), 128)
 	go process.ReadLines(scanner, func(line []byte) { t.Errorf("framed an invalid provider line %q", line) })
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	select {
 	case afterDone := <-canceledAfterDone:
 		assert.False(t, afterDone, "the framing error must cancel a still-running provider")
@@ -459,7 +459,7 @@ func TestWrappedProcessCapturesItsWriterBeforeDispatchingTheFirstLine(t *testing
 			_, child, root := writer.Accept(t)
 			require.Equal(t, process.owner.PID(), root.PID)
 			require.NoError(t, process.WriteStdin([]byte("send output\n")))
-			deadline := testutil.DeadlineContext(t)
+			deadline := testutil.WallClockContext(t)
 			select {
 			case line := <-output:
 				require.Equal(t, "first provider line", line)
@@ -503,7 +503,7 @@ func TestWrappedProcessPublishesAnObservedExitBeforeCancelingAfterFramingFailure
 	scanner.Buffer(make([]byte, 128), 128)
 	go process.ReadLines(scanner, func(line []byte) { t.Errorf("framed an invalid provider line %q", line) })
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	select {
 	case afterDone := <-canceledAfterDone:
 		assert.True(t, afterDone, "publish the observed native exit before canceling the process context")
@@ -535,7 +535,7 @@ func TestProcessExitErrorPreservesCleanupFailureAfterNativeSuccess(t *testing.T)
 	require.NoError(t, process.StartCmd())
 	process.DrainStderr(pipes.Stderr())
 	go process.ReadLines(agent.NewStdoutScanner(pipes.Stdout()), func([]byte) {})
-	awaitProcessDone(t, testutil.DeadlineContext(t), &process)
+	awaitProcessDone(t, testutil.WallClockContext(t), &process)
 
 	require.True(t, process.owner.ProcessState().Success())
 	require.ErrorIs(t, process.Wait(), cleanupErr)
@@ -557,7 +557,7 @@ func TestFinalizeStartupCauseKeepsEarlierFailuresAfterActualCleanup(t *testing.T
 	select {
 	case line := <-output:
 		require.Equal(t, "waiting for startup", line)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the live provider did not report readiness")
 	}
 	require.True(t, process.Ready())

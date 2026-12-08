@@ -22,6 +22,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // B11: HubHost must distinguish schemes (http vs https) and base paths so
@@ -94,7 +95,7 @@ func TestOpenUserEvents_SupportsLocalSocketHub(t *testing.T) {
 	c, err := NewClient(sockURL)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	stream, err := c.OpenUserEvents(ctx, channelwire.UserEventsOptions{})
 	require.NoError(t, err, "OpenUserEvents must work over a unix:/npipe: hub socket")

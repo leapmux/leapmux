@@ -273,7 +273,7 @@ func awaitDiracTestStop(t *testing.T, finished <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-finished:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the Dirac Stop call never finished")
 	}
 }
@@ -292,7 +292,7 @@ func TestDiracStopConfirmsTheLaunchedProfileBeforeEOF(t *testing.T) {
 		return shellwrap.Spec{Program: executable}, launch.Found
 	})
 	clock := testutil.NewQuartzMock(t)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	started, err := startWithClock(ctx, agent.Options{
 		AgentID: "dirac-stop", WorkingDir: work, HomeDir: home, Shell: shell,
 	}, agent.NewProviderServices(&agenttest.Sink{}), clock)
@@ -429,7 +429,7 @@ exec "$LEAPMUX_TEST_DIRAC_PEER" "$@"
 	t.Setenv("LEAPMUX_TEST_DIRAC_PEER", executable)
 
 	clock := testutil.NewQuartzMock(t)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	started, err := startWithClock(ctx, agent.Options{
 		AgentID: "dirac-wrapper", WorkingDir: work, HomeDir: home, Shell: shell,
 	}, agent.NewProviderServices(&agenttest.Sink{}), clock)
@@ -510,7 +510,7 @@ func TestDiracStopDisposesAReadThatOutlivesTheDeadline(t *testing.T) {
 		return shellwrap.Spec{Program: executable}, launch.Found
 	})
 	clock := testutil.NewQuartzMock(t)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	started, err := startWithClock(ctx, agent.Options{
 		AgentID: "dirac-held-checkpoint", WorkingDir: work, Shell: shell,
 	}, agent.NewProviderServices(&agenttest.Sink{}), clock)
@@ -615,7 +615,7 @@ func TestDiracStopReleasesBlockedStdinAtTheCheckpointDeadline(t *testing.T) {
 			})
 			logs := testutil.CaptureDefaultLogger(t)
 			clock := testutil.NewQuartzMock(t)
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			started, err := startWithClock(ctx, agent.Options{
 				AgentID: "dirac-stalled-checkpoint", WorkingDir: work, Shell: shell,
 			}, agent.NewProviderServices(&agenttest.Sink{}), clock)

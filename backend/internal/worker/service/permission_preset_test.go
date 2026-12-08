@@ -301,7 +301,7 @@ func TestPreferredFallbackRelaunchRetainsTheNativeSession(t *testing.T) {
 
 func TestPreferredSettingsHandoffOwnsEditsDuringStartup(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, open := setupTestService(t)
 	defer drainAllInFlight(svc)
 	registered := make(chan string, 1)

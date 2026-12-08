@@ -384,7 +384,7 @@ func TestSinkStatusOfAClosingAgentOffersNoQueueHeadDispatch(t *testing.T) {
 	seedOpenAgent(t, svc, agentID, true)
 	services := newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	sink := requireRootOutputSink(t, svc.Output, agentID)
-	_, err := svc.Agents.StartAgentWith(testutil.DeadlineContext(t), agent.Options{
+	_, err := svc.Agents.StartAgentWith(testutil.WallClockContext(t), agent.Options{
 		AgentID: agentID, WorkingDir: t.TempDir(),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 	}, services, claudetest.StartEcho)
@@ -1190,7 +1190,7 @@ func waitForStartupClose(t *testing.T, done <-chan struct{}) {
 	t.Helper()
 	select {
 	case <-done:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the close did not finish after startup observed cancellation")
 	}
 }

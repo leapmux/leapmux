@@ -271,7 +271,7 @@ func openRefusedNativeResume(t *testing.T) (*Service, testRPCDispatcher, string,
 // queue, as a user does before the next attempt.
 func enqueueAndSettle(t *testing.T, svc *Service, agentID string, kind leapmuxv1.AgentInputKind, text string) string {
 	t.Helper()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	inputID := newTestAgentInputID()
 	_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{ID: inputID, AgentID: agentID, Kind: kind, Text: text})
 	require.NoError(t, err)

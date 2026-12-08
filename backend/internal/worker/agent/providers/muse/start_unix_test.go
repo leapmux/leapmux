@@ -35,7 +35,7 @@ func installMuseTestHost(t *testing.T) {
 func TestMuseInitializationInstallsTransportBeforeCallbacks(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	cmd := exec.CommandContext(testutil.DeadlineContext(t), executable, "-test.run=^TestMuseInitializationProbe$")
+	cmd := exec.CommandContext(testutil.WallClockContext(t), executable, "-test.run=^TestMuseInitializationProbe$")
 	cmd.Env = append(os.Environ(), "LEAPMUX_MUSE_INITIALIZATION_PROBE=1")
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
@@ -49,7 +49,7 @@ func TestMuseInitializationProbe(t *testing.T) {
 	installMuseTestHost(t)
 	t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", "early-control")
 	sink := &agenttest.Sink{}
-	started, err := Start(testutil.DeadlineContext(t), agent.Options{AgentID: "native-probe", WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agent.NewProviderServices(sink))
+	started, err := Start(testutil.WallClockContext(t), agent.Options{AgentID: "native-probe", WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agent.NewProviderServices(sink))
 	require.NoError(t, err)
 	started.Stop()
 	require.NoError(t, started.Wait())
@@ -59,7 +59,7 @@ func TestMuseProcessCloseRetainsPartialOutput(t *testing.T) {
 	installMuseTestHost(t)
 	t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", "close-turn")
 	sink := &agenttest.Sink{}
-	started, err := Start(testutil.DeadlineContext(t), agent.Options{AgentID: "native-probe", WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agent.NewProviderServices(sink))
+	started, err := Start(testutil.WallClockContext(t), agent.Options{AgentID: "native-probe", WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agent.NewProviderServices(sink))
 	require.NoError(t, err)
 	require.NoError(t, agenttest.SendInput(started, "run", nil))
 	require.NoError(t, started.Wait())
@@ -80,7 +80,7 @@ func TestStoredSessionPickerRejectsInvalidRequiredDates(t *testing.T) {
 	for _, field := range []string{"createdAt", "updatedAt", "lastActivityAt"} {
 		t.Run(field, func(t *testing.T) {
 			t.Setenv("LEAPMUX_MUSE_NATIVE_LIST_INVALID_DATE", field)
-			_, err := storedSessions(testutil.DeadlineContext(t), agent.StoredSessionQuery{WorkingDir: t.TempDir(), Shell: "/bin/sh"}, nil)
+			_, err := storedSessions(testutil.WallClockContext(t), agent.StoredSessionQuery{WorkingDir: t.TempDir(), Shell: "/bin/sh"}, nil)
 			require.Error(t, err)
 		})
 	}
@@ -104,7 +104,7 @@ func TestMuseStartPreservesNativeRefusalAndOwnedCleanupFailures(t *testing.T) {
 			closed := filepath.Join(t.TempDir(), "owned-host-close.txt")
 			t.Setenv("LEAPMUX_MUSE_NATIVE_CLOSE_RECORD", closed)
 			sink := &agenttest.Sink{}
-			started, err := Start(testutil.DeadlineContext(t), agent.Options{AgentID: "native-refusal", WorkingDir: t.TempDir(), Shell: "/bin/sh", Session: agent.ResumeSession(tc.resume)}, agent.NewProviderServices(sink))
+			started, err := Start(testutil.WallClockContext(t), agent.Options{AgentID: "native-refusal", WorkingDir: t.TempDir(), Shell: "/bin/sh", Session: agent.ResumeSession(tc.resume)}, agent.NewProviderServices(sink))
 			require.Nil(t, started)
 			require.ErrorContains(t, err, tc.cause)
 			var refusal *providerkit.JSONRPCResponseError

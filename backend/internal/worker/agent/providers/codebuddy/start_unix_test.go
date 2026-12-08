@@ -98,7 +98,7 @@ func TestCodebuddyStartupKeepsCandidateExhaustionAfterInitializationFails(t *tes
 	profile := agenttest.InstallStartupExhaustionProfile(t, "TestCodebuddyStartupExhaustionPeer", true)
 	dir := t.TempDir()
 	const timeout = 30 * time.Second
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	clock := testutil.NewQuartzMock(t)
 	reply := clock.Trap().NewTimer(codebuddyControlTimerTag)
 	t.Cleanup(reply.Close)

@@ -62,7 +62,7 @@ func TestUserEventsHandler_LogsRegistryFailureWithoutDisclosingItsCause(t *testi
 	assert.Equal(t, before+1, testutil.ToFloat64(metrics.UserEventsSubscribeTotal.WithLabelValues("invalid", "invalid")))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
 	defer cancel()
 	connection, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{HTTPHeader: bearer.authHeader()})
 	require.NoError(t, err)

@@ -9,10 +9,11 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func makeRegistrationRecordPublic(t *testing.T, path string) {
@@ -25,7 +26,7 @@ func TestPrivateRegistrationReadersRejectFIFOs(t *testing.T) {
 		t.Run(reader.name, func(t *testing.T) {
 			cfg := &Config{DataDir: t.TempDir()}
 			require.NoError(t, unix.Mkfifo(reader.path(cfg), 0o600))
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperPrivateRegistrationFIFO$")
 			command.Env = append(os.Environ(), "LEAPMUX_TEST_REGISTRATION_FIFO="+reader.name, "LEAPMUX_TEST_REGISTRATION_FIFO_DIR="+cfg.DataDir)

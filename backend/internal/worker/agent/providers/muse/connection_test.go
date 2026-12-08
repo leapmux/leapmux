@@ -19,6 +19,7 @@ import (
 	"os/exec"
 
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -45,7 +46,7 @@ type museRoleHostRecord struct {
 
 func museRoleContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	t.Cleanup(cancel)
 	return ctx
 }

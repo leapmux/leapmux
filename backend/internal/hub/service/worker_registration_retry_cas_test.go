@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -24,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
 )
 
@@ -69,7 +69,7 @@ func (w recoveryRetryWorkers) GetByIDIncludeDeleted(ctx context.Context, id stri
 }
 
 func TestRegistrationRetryKeepsItsReturnedTokenAfterAnOlderRecoveryEnds(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	barrier := &recoveryRetryBarrier{entered: make(chan struct{}), release: make(chan struct{}), completed: make(chan struct{})}
 	env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{connectorStore: func(st store.Store) store.Store { return recoveryRetryStore{st, barrier} }})
@@ -197,7 +197,7 @@ func (w recoveryPairWorkers) GetByIDIncludeDeleted(ctx context.Context, id strin
 func TestRecoveryChallengesFromOneDigestHaveOnlyOneWinner(t *testing.T) {
 	for _, winner := range []int{0, 1} {
 		t.Run([]string{"first proof wins", "second proof wins"}[winner], func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			barrier := &recoveryPairBarrier{entered: [2]chan struct{}{make(chan struct{}), make(chan struct{})}, release: [2]chan struct{}{make(chan struct{}), make(chan struct{})}}
 			env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{connectorStore: func(st store.Store) store.Store { return recoveryPairStore{st, barrier} }})

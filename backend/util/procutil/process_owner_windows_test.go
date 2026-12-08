@@ -199,7 +199,7 @@ func TestWindowsPTYProcessSuspendsTheChildUntilJobAssignment(t *testing.T) {
 	terminal, err := pty.New()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = terminal.Close() })
-	owner, err := PreparePTYProcess(testutil.DeadlineContext(t), terminal, PTYLaunch{
+	owner, err := PreparePTYProcess(testutil.WallClockContext(t), terminal, PTYLaunch{
 		Program: os.Args[0],
 		Args:    []string{"-test.run=^TestHelperProcessOwnerExitsBeforeIdentity$"},
 		Env:     append(os.Environ(), "LEAPMUX_TEST_OWNER_EXIT_CODE=0"),

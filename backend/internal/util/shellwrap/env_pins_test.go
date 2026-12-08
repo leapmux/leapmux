@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,7 +61,7 @@ func TestPinnedEnvironmentSurvivesAProfileWithoutLeakingTransportVariables(t *te
 	home := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".zshenv"), []byte("export PRIVATE_TOKEN=profile-value\n"), 0o600))
 	const secret = "private-token-'quoted'\n$HOME $(printf injected)"
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	cmd, _, _ := wrapTestCommand(t, ctx, WrapSpec{Shell: shell, LoginShell: true, Launch: Spec{Program: binary}, BaseArgs: []string{"-test.run=^TestPinnedEnvironmentChild$"}, SetEnv: []string{"PRIVATE_TOKEN=" + secret}, StripEnvKeys: []string{"PRIVATE_TOKEN"}, WorkingDir: home})
 	cmd.Env = envutil.PinEnv(cmd.Environ(), "HOME="+home, "ZDOTDIR="+home, "LEAPMUX_PIN_TEST_HELPER=1")
@@ -132,7 +132,7 @@ func TestPinnedEnvironmentRunsInEveryInstalledShell(t *testing.T) {
 			if err != nil {
 				t.Skipf("%s is not installed", name)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			const value = "pin-value-'quoted'\n$HOME $(printf injected)"
 			cmd, _, _ := wrapTestCommand(t, ctx, WrapSpec{Shell: shell, Launch: Spec{Program: binary}, BaseArgs: []string{"-test.run=^TestPinnedEnvironmentChild$"}, SetEnv: []string{"PRIVATE_TOKEN=" + value}})
@@ -186,7 +186,7 @@ func TestFishPinnedEnvironmentAndConditionalArguments(t *testing.T) {
 		t.Run("token="+token, func(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			cmd, _, meta := wrapTestCommand(t, ctx, WrapSpec{Shell: shell, Launch: Spec{Program: binary}, BaseArgs: []string{"-test.run=^TestPinnedEnvironmentChild$"}, SetEnv: []string{"PRIVATE_TOKEN=protected", "LEAPMUX_TEST_EMPTY="}, StripEnvKeys: []string{"LEAPMUX_TEST_STRIPPED"}, EnvGated: &EnvGatedArgs{EnvVars: []string{"LEAPMUX_TEST_AUTH"}, MetaKey: "default_args", Args: []string{"gated-argument"}}})
 			cmd.Env = envutil.PinEnv(cmd.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "LEAPMUX_PIN_TEST_HELPER=1", "LEAPMUX_TEST_STRIPPED=inherited", "LEAPMUX_TEST_AUTH="+token)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/stretchr/testify/assert"
@@ -64,7 +65,7 @@ func TestControlClose_PreservesListenerThatReusesReleasedPath(t *testing.T) {
 			t.Error("control serve did not finish")
 		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	client, err := newControlClient("unix:"+path, "test-token")
 	require.NoError(t, err)

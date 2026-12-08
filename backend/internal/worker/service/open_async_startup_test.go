@@ -39,7 +39,7 @@ func TestOpenAgent_ReturnsBeforeStartupCompletes(t *testing.T) {
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, w)
 	}()
 	defer func() { startup.release(); <-rpcDone }()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-startup.entered:
@@ -1389,7 +1389,7 @@ func TestOpenAgent_BroadcastsRollbackLabelOnStartFailure(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &openResp))
 	agentID := openResp.GetAgent().GetId()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-startEntered:

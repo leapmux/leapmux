@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,7 +72,7 @@ assert.equal(calls,2);
 handlers.get('session_shutdown')();
 console.log('Native compaction bridge checks passed.');
 `
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	command := exec.CommandContext(ctx, node, "--input-type=module", "-e", script)
 	command.Env = []string{"PATH=" + filepath.Dir(node), "HOME=" + directory, "TMPDIR=" + directory, "TEMP=" + directory, "TMP=" + directory}
@@ -134,7 +133,7 @@ await mod.default({on(event,handler){callbacks.set(event,handler)},sessions:{com
 assert.equal(ready.localOnly,` + string(expected) + `);
 callbacks.get('session_shutdown')(); process.stdout.write=write;
 console.log('Native local-only mode matched.');`
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			command := exec.CommandContext(ctx, node, "--input-type=module", "-e", script)
 			command.Env = []string{"PATH=" + filepath.Dir(node), "HOME=" + directory, "TMPDIR=" + directory, "TEMP=" + directory, "TMP=" + directory, bridgeSecretEnv + "=" + strings.Repeat("a", 64)}

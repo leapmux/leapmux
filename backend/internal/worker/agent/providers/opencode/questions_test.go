@@ -513,7 +513,7 @@ func TestOpenCodeQuestions_DiscoversTheServerOfARunningProcess(t *testing.T) {
 	questions := &openCodeQuestions{}
 	questions.Configure(&agenttest.ControlSink{})
 
-	base, err := questions.discover(testutil.DeadlineContext(t), testutil.NewQuartzMock(t), int32(os.Getpid()))
+	base, err := questions.discover(testutil.WallClockContext(t), testutil.NewQuartzMock(t), int32(os.Getpid()))
 	require.NoError(t, err)
 	assert.Equal(t, daemon.Server.URL, base)
 }
@@ -535,7 +535,7 @@ func TestOpenCodeQuestions_SkipsAPortThatIsNotTheDaemon(t *testing.T) {
 	questions := &openCodeQuestions{}
 	questions.Configure(&agenttest.ControlSink{})
 
-	base, err := questions.discover(testutil.DeadlineContext(t), testutil.NewQuartzMock(t), int32(os.Getpid()))
+	base, err := questions.discover(testutil.WallClockContext(t), testutil.NewQuartzMock(t), int32(os.Getpid()))
 	require.NoError(t, err)
 	assert.Equal(t, daemon.Server.URL, base)
 }

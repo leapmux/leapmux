@@ -6,12 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
@@ -33,7 +33,7 @@ func TestForegroundConsumesPreparedConfigurationSnapshot(t *testing.T) {
 			runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: configuration.role, DataDir: configuration.dataDirectory, Execution: lifecycle.ExecutionForeground})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = runtime.Finish(nil) })
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			observed := make(chan struct{})
 			go func() {
@@ -71,7 +71,7 @@ func preparedHubConfig(t *testing.T, args []string) *hubconfig.Config {
 
 func runWorkerCommandForTest(t *testing.T, args []string) error {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	return runForeground("worker", runInvocation{Context: ctx}, args...)
 }
@@ -108,7 +108,7 @@ func TestPreparedConfigurationPinsCanonicalDirectoryAfterAliasRetarget(t *testin
 			runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: configuration.role, DataDir: configuration.dataDirectory, Execution: lifecycle.ExecutionForeground})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = runtime.Finish(nil) })
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			done := make(chan struct{})
 			go func() {

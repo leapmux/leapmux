@@ -64,7 +64,7 @@ func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE} {
 		t.Run(kind.String(), func(t *testing.T) {
 			fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "admission-race")
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			removalReady := make(chan struct{})
 			continueRemoval := make(chan struct{})
 			admissionReady := make(chan struct{})

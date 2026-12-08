@@ -54,7 +54,7 @@ func TestStopAfterProcessExitKeepsTheToolFailure(t *testing.T) {
 	go a.ReadOutput(a.NewOutputScanner(pipes.Stdout()), a.interceptFrame, a.handleFrame)
 	select {
 	case <-a.ProcessDone():
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the process did not exit")
 	}
 	var native *exec.ExitError
@@ -430,7 +430,7 @@ func TestOmpStartupKeepsCandidateExhaustionAfterReadinessFails(t *testing.T) {
 	opts.Shell = profile.Shell
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	clock := testutil.NewQuartzMock(t)
 	ready := clock.Trap().NewTimer(ompReadyTimerTag)
 	t.Cleanup(ready.Close)

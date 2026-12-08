@@ -6,9 +6,9 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -82,7 +82,7 @@ func TestJunieToolTranscriptResetsWhileRecoveryOwnsTheOldNativeRow(t *testing.T)
 		held := &junieHoldingServices{ProviderServices: agent.NewProviderServices(sink), entered: make(chan struct{}), release: make(chan struct{})}
 		release := sync.OnceFunc(func() { close(held.release) })
 		defer release()
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		transcript := newJunieToolTranscript(ctx, held, fixture.home, fixture.cwd)
 		transcript.UpdateSessionID(fixture.sessionID)

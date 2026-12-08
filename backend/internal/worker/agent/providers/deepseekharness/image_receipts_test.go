@@ -14,9 +14,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -74,7 +74,7 @@ const [leaf] = fs.readdirSync(m.config.receiptDirectory);
 const receipt = JSON.parse(originalRead(m.config.receiptDirectory+'/'+leaf,'utf8'));
 process.stdout.write(JSON.stringify({spillReads,receipt}));
 `
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	output, err := exec.CommandContext(ctx, node, "--input-type=module", "-e", script, f.program, manifestPath).CombinedOutput()
 	require.NoError(t, err, string(output))

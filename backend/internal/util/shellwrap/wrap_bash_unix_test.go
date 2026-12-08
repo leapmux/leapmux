@@ -9,10 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestBashInvocationSourcesExactArgumentsAfterProfile(t *testing.T) {
@@ -35,9 +36,7 @@ func TestBashInvocationSourcesExactArgumentsAfterProfile(t *testing.T) {
 	assert.NotContains(t, entry, source)
 	assert.True(t, strings.HasSuffix(renderedWrapScript(t, &exec.Cmd{Args: []string{entry}}), source))
 
-	// A real shell start on a loaded runner can outlast the ten-second window
-	// of testutil.DeadlineContext, which limits mock-clock waits.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	output, err := exec.CommandContext(ctx, shell, "-c", entry).CombinedOutput()
 	require.NoError(t, err, "%s", output)

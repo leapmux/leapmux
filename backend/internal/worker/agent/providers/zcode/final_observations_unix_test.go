@@ -68,7 +68,7 @@ func TestZCodePublishesFinalObservationsAfterNativeExit(t *testing.T) {
 		}
 		a.handleOutput(line)
 	})
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	select {
 	case <-entered:
 	case <-deadline.Done():

@@ -172,7 +172,7 @@ func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 		initBytes := renderShellInit(pb.SetupShell_SETUP_SHELL_ELVISH, filepath.Join(home, "bin"), "", script)
 		require.NoError(t, os.WriteFile(filepath.Join(libDir, "leapmux.elv"), initBytes, 0o644))
 
-		cmd := exec.CommandContext(testutil.DeadlineContext(t), elvishBin, "-c", "use leapmux; echo $paths[0]")
+		cmd := exec.CommandContext(testutil.WallClockContext(t), elvishBin, "-c", "use leapmux; echo $paths[0]")
 		cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+home)
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "non-interactive elvish -c must load lib/leapmux.elv cleanly: %s", string(out))

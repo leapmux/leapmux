@@ -714,7 +714,7 @@ func (f *blockingTerminalRestartIPC) TerminalSpawning(info TerminalSpawnInfo) ([
 func TestRestartTerminal_CloseDuringRestart(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	continueStart := make(chan struct{})
 	release := sync.OnceFunc(func() { close(continueStart) })
 	ipc := &blockingTerminalRestartIPC{entered: make(chan struct{}), release: continueStart}

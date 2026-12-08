@@ -133,7 +133,7 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			svc, _, _ := setupTestService(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			outerRepo, innerRepo := initRepo(t), initRepo(t)
 			outer := createWorktreeForTest(t, svc, outerRepo, "outer")
@@ -228,7 +228,7 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	repo, replacementRepo := initRepo(t), initRepo(t)
 	original := createWorktreeForTest(t, svc, repo, "original")
@@ -293,7 +293,7 @@ func TestReviewedRemovalHoldsAdmissionThroughTrackingRetirement(t *testing.T) {
 func TestReviewedRemovalDoesNotBlockUnrelatedWorkspaceCreation(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	repoA, repoB := initRepo(t), initRepo(t)
 	wtA := createWorktreeForTest(t, svc, repoA, "branch-a")
@@ -375,6 +375,7 @@ func TestReviewedRemovalDoesNotRunASubmoduleCleanFilter(t *testing.T) {
 	token := storeWorktreeRemovalTestSelection(t, svc, owner, info)
 	submodule := filepath.Join(checkout.WorkingDir, "submodule")
 	require.NoError(t, gitutil.Run(ctx, checkout.WorkingDir, "clone", "--no-local", source, submodule))
+	testutil.PinGitTestConfig(t, submodule)
 	head, err := gitutil.Output(ctx, submodule, "rev-parse", "HEAD")
 	require.NoError(t, err)
 	require.NoError(t, gitutil.Run(ctx, checkout.WorkingDir, "update-index", "--add", "--cacheinfo", "160000,"+strings.TrimSpace(head)+",submodule"))
@@ -650,7 +651,7 @@ func TestReviewedRemovalUsesOneTokenForOneOwnerAndWorker(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	otherWorker, _, _ := setupTestService(t)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	repo := initRepo(t)
 	checkout := createWorktreeForTest(t, svc, repo, "single-use-removal")
 	info, err := queryGitPathInfo(ctx, checkout.WorkingDir)

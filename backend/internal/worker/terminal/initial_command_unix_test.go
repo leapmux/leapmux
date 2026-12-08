@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
@@ -34,7 +33,7 @@ func TestInitialCommandCannotReachAForegroundStartupChild(t *testing.T) {
   fi
 )
 `)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	term, startErr := Start(ctx, Options{
 		ID: "startup", Shell: shell, WorkingDir: dir,

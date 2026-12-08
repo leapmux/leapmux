@@ -104,7 +104,7 @@ func startObservedOwner(t *testing.T, observer ProcessExitObserver) *ProcessOwne
 	select {
 	case line := <-ready:
 		require.Equal(t, "ready\n", line)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the observed owner did not start its native child")
 	}
 	return owner
@@ -168,7 +168,7 @@ func TestProcessOwnerPendingTerminationKeepsNativeWaitAndOneResult(t *testing.T)
 	case <-entered:
 	case result := <-results:
 		t.Fatalf("termination returned before the observer started: %v", result)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the native exit observer did not start")
 	}
 	require.Equal(t, pid, owner.PID())

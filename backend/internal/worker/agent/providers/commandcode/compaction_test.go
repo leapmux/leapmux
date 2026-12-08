@@ -156,7 +156,7 @@ func TestBridgeWaitTimeoutAfterTheStartWritesCompactionEndedFailed(t *testing.T)
 	clock := testutil.NewQuartzMock(t)
 	a.clock = clock
 	a.SetAPITimeoutForTest(time.Minute)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	t.Cleanup(cancel)
 	a.bridge = compactionEndpoint(t, func(w http.ResponseWriter, _ *http.Request) {
 		feedEvent(t, a, map[string]any{"type": "compaction_start", "trigger": "manual"})
@@ -253,7 +253,7 @@ func TestCompactionShutdownLetsTheReaderDetermineTheOutcome(t *testing.T) {
 			t.Cleanup(trap.Close)
 			result := make(chan error, 1)
 			go func() { result <- a.CompactContext() }()
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			t.Cleanup(cancel)
 			testutil.WaitForTimer(t, ctx, trap)
 			cancelParent()

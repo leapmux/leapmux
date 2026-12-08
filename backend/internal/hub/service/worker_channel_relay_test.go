@@ -91,7 +91,7 @@ func TestProcessWorkerMessage_WorkerCloseRetiresTheBoundChannel(t *testing.T) {
 	assert.Empty(t, sent)
 
 	require.NoError(t, svc.processWorkerMessage(t.Context(), conn, "worker", closeRequest, nil))
-	flushCtx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	flushCtx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	require.NoError(t, conn.Flush(flushCtx))
 	assert.Empty(t, workerReplies)

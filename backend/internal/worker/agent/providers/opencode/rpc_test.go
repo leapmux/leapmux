@@ -222,7 +222,7 @@ func TestOpenCodeRPCCancellationEndsTheRequest(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{})
 	rpc := openCodeTestRPC(t, func(_ http.ResponseWriter, r *http.Request) { close(entered); <-r.Context().Done() })
-	deadline, endDeadline := context.WithTimeout(t.Context(), 30*time.Second)
+	deadline, endDeadline := context.WithCancel(testutil.WallClockContext(t))
 	defer endDeadline()
 	ctx, cancel := context.WithCancel(deadline)
 	defer cancel()

@@ -130,7 +130,7 @@ func cancelClineWhileDraining(t *testing.T, candidate, wrapper string) error {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	clock := testutil.NewQuartzMock(t)
 	drain := clock.Trap().NewTimer(providerkit.WrappedProcessDrainTimerTag)
 	t.Cleanup(drain.Close)
@@ -178,7 +178,7 @@ func TestClineKeepsAnObservedBindFailureAfterItsDiscoveryDeadline(t *testing.T) 
 	t.Cleanup(drain.Close)
 	stop := clock.Trap().NewTimer(providerkit.ProcessStopGraceTimerTag)
 	t.Cleanup(stop.Close)
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	const timeout = 50 * time.Millisecond
 	opts := agent.Options{Shell: profile.Shell, WorkingDir: dir, StartupTimeout: timeout}
 	outcome := make(chan error, 1)

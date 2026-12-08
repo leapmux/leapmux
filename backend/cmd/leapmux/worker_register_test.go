@@ -184,7 +184,7 @@ func mintRegistrationFixtureKey(t *testing.T, st store.Store) string {
 }
 
 func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	path := filepath.Join(t.TempDir(), "hub.db")
 	ks := hubtestutil.TestKeystore(t)
 	st, err := sqlite.OpenTestableWithKeystore(path, ks)

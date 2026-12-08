@@ -24,7 +24,7 @@ import (
 func TestListTerminals_AttachesTheGitStatusOfEachTerminalsOwnDirectory(t *testing.T) {
 	t.Parallel()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, w := setupTestService(t)
 	defer drainAllInFlight(svc)
 

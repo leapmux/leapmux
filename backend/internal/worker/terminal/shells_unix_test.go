@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
@@ -97,7 +96,7 @@ var leapmux-test-profile = 'elvish-login'
 			require.NoError(t, os.MkdirAll(filepath.Dir(profile), 0o700))
 			require.NoError(t, os.WriteFile(profile, []byte(tt.profile), 0o600))
 			receipt := filepath.Join(dir, "receipt")
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			var output testutil.LogBuffer
 			term, err := Start(ctx, Options{

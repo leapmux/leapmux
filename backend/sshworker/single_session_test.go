@@ -272,7 +272,7 @@ func TestSingleSessionDownloadFailureFallsThroughToUpload(t *testing.T) {
 	require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
 	srv.ResetAuthAttempts()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	sess, err := OpenSingleSession(ctx, runner, cfg, nil)
 	require.NoError(t, err)
 	detach := sess.AttachContext(ctx)

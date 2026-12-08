@@ -12,11 +12,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/godbus/dbus/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // fakeSecretService answers SearchItems with fixed paths and records the
@@ -83,7 +84,7 @@ func TestSearchSecretServiceAt(t *testing.T) {
 	t.Parallel()
 	addr := startPrivateSessionBus(t)
 	// A guard against a bus that never answers, not a timing assumption.
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	t.Cleanup(cancel)
 
 	t.Run("returns the unlocked and the locked matches", func(t *testing.T) {

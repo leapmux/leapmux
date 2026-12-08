@@ -229,7 +229,7 @@ func openPausedTerminal(t *testing.T, svc *Service, d testRPCDispatcher, startFn
 // startup transitions to READY.
 func TestSendInput_WaitsForInFlightStartupAndDeliversInput(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d, _ := setupTestService(t)
 	defer drainAllInFlight(svc)
 
@@ -427,7 +427,7 @@ func TestSendInput_ContextEndDuringStartupWaitAllowsRetryWithSameRequestID(t *te
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d, _ := setupTestService(t)
 			defer drainAllInFlight(svc)
 
@@ -518,7 +518,7 @@ func TestSendInput_DBDetectedInterruptionDuringStartupReturnsFailedPrecondition(
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d, _ := setupTestService(t)
 			defer drainAllInFlight(svc)
 
@@ -613,7 +613,7 @@ func TestSendInput_NonRunningTerminalReturnsFailedPrecondition(t *testing.T) {
 
 	t.Run("exited terminal held in manager", func(t *testing.T) {
 		t.Parallel()
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		svc, d, _ := setupTestService(t)
 		defer drainAllInFlight(svc)
 
@@ -668,7 +668,7 @@ func TestSendInput_DuplicateInFlightContextEndSendsErrorFrame(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d, _ := setupTestService(t)
 			defer drainAllInFlight(svc)
 
@@ -748,7 +748,7 @@ func TestSendInput_CompletedReceiptBypassesSubsequentStartupState(t *testing.T) 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d, _ := setupTestService(t)
 			defer drainAllInFlight(svc)
 

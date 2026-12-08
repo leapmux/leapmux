@@ -144,7 +144,7 @@ func TestHelperServerLinesExitsBeforeStdoutIsRead(t *testing.T) {
 	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestHelperServerLines$")
 	procutil.DetachFromTerminal(cmd)

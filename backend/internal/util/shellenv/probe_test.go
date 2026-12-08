@@ -417,7 +417,7 @@ func TestProbeElvishLoadsProfileOnLogin(t *testing.T) {
 		"LEAPMUX_ELVISH_RC=",
 	)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 
 	snap, ok := Probe(ctx, Options{
@@ -456,7 +456,7 @@ func TestProbeFishQuotingAndExecution(t *testing.T) {
 	stub := filepath.Join(dir, "print-args")
 	testutil.WriteExecutable(t, stub, "#!/bin/sh\nprintf '<%s>' \"$@\"\n")
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	prepared, err := shellwrap.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:    fish,
@@ -498,7 +498,7 @@ func TestProbeResistsExecAliasAndFunctionHijack(t *testing.T) {
 		env := envutil.PinEnv(os.Environ(), "BASH_ENV="+profile)
 		env = envutil.FilterEnv(env, "POSIXLY_CORRECT")
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		snap, ok := Probe(ctx, Options{
 			Shell:      bash,
@@ -528,7 +528,7 @@ func TestProbeResistsExecAliasAndFunctionHijack(t *testing.T) {
 		), 0o600))
 		env := envutil.PinEnv(os.Environ(), "ZDOTDIR="+dir)
 
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		snap, ok := Probe(ctx, Options{
 			Shell:      zsh,
@@ -552,7 +552,7 @@ shift # drop -c
 exec /bin/sh -c "alias exec='echo HIJACK_ALIAS'
 $1"
 `)
-		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cancel()
 		snap, ok := Probe(ctx, Options{
 			Shell:      shell,
@@ -589,7 +589,7 @@ func TestProbeXonshQuotingAndNonInteractive(t *testing.T) {
 			home := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(home, ".xonshrc"), []byte("$LEAPMUX_XONSH_RC = 'from-xonsh'\n"), 0o600))
 			env := envutil.PinEnv(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, "LEAPMUX_XONSH_RC=")
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			snap, ok := Probe(ctx, Options{
 				Shell:      xonsh,
@@ -619,7 +619,7 @@ func TestProbeCshQuotingTrailingBackslashAndNewline(t *testing.T) {
 			stub := filepath.Join(dir, "print-args")
 			testutil.WriteExecutable(t, stub, "#!/bin/sh\nprintf '<%s>' \"$@\"\n")
 			cmdStr := shellquote.Csh.Command(stub, `trail\`, "a\nb", `a!b`, `a'b`)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			out, runErr := exec.CommandContext(ctx, tcsh, "-fc", cmdStr).CombinedOutput()
 			require.NoError(t, runErr, "tcsh command failed: %s\ncmd: %s", out, cmdStr)
@@ -700,7 +700,7 @@ func TestProbeWindowsGitBashInvocation(t *testing.T) {
 					"builtin() { echo HIJACK_BUILTIN; }\n",
 			), 0o600))
 
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			envCmd, envCleanup, envOK := prepareProbeCommandForOS("windows", ctx, bash, bash, false, envPath, nil)
 			require.True(t, envOK)
@@ -764,7 +764,7 @@ func TestProbeCshMultilinePackagesScriptFile(t *testing.T) {
 
 func TestProbeDefaultShellUsesTerminalResolver(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	snap, ok := Probe(ctx, Options{
 		LoginShell: false,

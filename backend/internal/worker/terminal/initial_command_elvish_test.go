@@ -154,7 +154,7 @@ fi
 	opts.ExtraEnv = append(opts.ExtraEnv, "LEAPMUX_TEST_CHILD="+child, "LEAPMUX_TEST_ENTERED="+entered, "LEAPMUX_TEST_CAPTURED="+captured)
 	opts.InitialCommand = "echo released > released"
 
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	type result struct {
 		term *Terminal

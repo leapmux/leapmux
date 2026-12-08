@@ -1667,7 +1667,7 @@ func TestShutdownStopsAgentsAndTerminalsConcurrently(t *testing.T) {
 		defer close(shutdownDone)
 		svc.Shutdown()
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-agentExited:
@@ -1761,7 +1761,7 @@ func TestShutdownPreservesExitObservedBeforeHangUp(t *testing.T) {
 		defer close(shutdownDone)
 		svc.Shutdown()
 	}()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-shutdownPaused:

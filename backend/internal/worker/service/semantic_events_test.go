@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,7 +76,7 @@ func TestClosedTerminalWatchRecordsAnInFlightExitBeforeRetirement(t *testing.T) 
 			Tab: terminalTabIdent(terminalID), WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
 		}, closed)
 	}()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	select {
 	case <-exitEntered:
 	case <-ctx.Done():
@@ -190,7 +189,7 @@ func TestWatchSemanticEventsRevokesAnOpenHistoryPage(t *testing.T) {
 	writer := &pausedSemanticWatchWriter{testResponseWriter: newTestWriter(), sentFirst: make(chan struct{}), resume: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(writer.resume) })
 	defer release()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	done := make(chan struct{})
 	caller := channel.NewCaller(svc.RegisteredBy(), mustScopes("worker:read terminal:read"))

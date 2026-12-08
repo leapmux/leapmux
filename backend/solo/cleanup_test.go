@@ -8,12 +8,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -108,7 +108,7 @@ func TestStopJoinsLateCleanupAndKeepsWaitContract(t *testing.T) {
 		watcherRelease.Do(func() { close(releaseWatcher) })
 		<-stopped
 	})
-	guard, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	guard, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-instance.hubDone:

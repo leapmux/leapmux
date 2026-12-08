@@ -619,7 +619,7 @@ func TestCleanupStep_LogsAFailureOnlyWhenTheContextIsLive(t *testing.T) {
 func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, _ := setupTestService(t)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	repo := initRepo(t)
 	for _, test := range []struct {
 		id   string

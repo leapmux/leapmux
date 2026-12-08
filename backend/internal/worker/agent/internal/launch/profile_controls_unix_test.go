@@ -40,7 +40,7 @@ func TestProfileCommandProtectsBashLaunchSetup(t *testing.T) {
 		{"callable", shellwrap.ShellCommands("leapmux_control_alias"), "profile-set\n"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			cmd, marker, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+			cmd, marker, meta := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 				Shell: shell, Launch: tc.spec,
 				BaseArgs:     []string{"app-server", "", "has space"},
 				EnvGated:     &shellwrap.EnvGatedArgs{EnvVars: []string{"LEAPMUX_PRIVATE_ABSENT"}, Args: []string{"--optional"}, MetaKey: "optional"},
@@ -62,7 +62,7 @@ func TestProfileCommandPosixOptionalArgsWithNounset(t *testing.T) {
 		t.Setenv("PATH", dir)
 		for _, enabled := range []string{"", "profile-override"} {
 			t.Setenv("LEAPMUX_PRIVATE_ON", enabled)
-			cmd, marker, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+			cmd, marker, meta := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 				Shell: shell, Launch: spec, BaseArgs: []string{"<%s>\n", "base"},
 				EnvGated: &shellwrap.EnvGatedArgs{EnvVars: []string{"LEAPMUX_PRIVATE_OPTION", "LEAPMUX_PRIVATE_ON"}, MetaKey: "optional", Args: []string{"optional"}},
 			})
@@ -81,7 +81,7 @@ func TestProfileCandidateExhaustionUsesTheNativeExit(t *testing.T) {
 	shell := useBashProfile(t, "exit() { /usr/bin/printf 'profile-exit:%s\\n' \"$1\"; }\n")
 	t.Setenv("PATH", t.TempDir())
 	const name = "leapmux-control-missing"
-	p, err := Wrap(testutil.DeadlineContext(t), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(name)})
+	p, err := Wrap(testutil.WallClockContext(t), shellwrap.WrapSpec{Shell: shell, Launch: shellwrap.ShellCommands(name)})
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, p.Close()) })
 	diagnostics := p.NewDiagnostics(1024)
@@ -109,7 +109,7 @@ func TestProfileCandidateUsesNativeRelativePathOperands(t *testing.T) {
 			require.NoError(t, os.MkdirAll(relative, 0o700))
 			const name = "leapmux-relative-provider"
 			testutil.WriteExecutable(t, filepath.Join(relative, name), "#!/bin/sh\nprintf 'relative provider\\n'\n")
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{Shell: shell, WorkingDir: dir, Launch: shellwrap.ShellCommands(name)})
+			cmd, marker, _ := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{Shell: shell, WorkingDir: dir, Launch: shellwrap.ShellCommands(name)})
 			output, err := cmd.CombinedOutput()
 			require.NoError(t, err, "%s", output)
 			assert.Equal(t, "\n"+marker+"\nrelative provider\n", string(output))
@@ -175,7 +175,7 @@ func TestProfileCommandZshUsesActiveAliasesAndHashes(t *testing.T) {
 			testutil.WriteExecutable(t, filepath.Join(dir, "hashed-provider"), "#!/bin/sh\nprintf 'hashed\\n'\n")
 			testutil.WriteExecutable(t, filepath.Join(dir, "leapmux-zsh-second"), "#!/bin/sh\nprintf 'fallback\\n'\n")
 			require.NoError(t, os.WriteFile(filepath.Join(dir, ".zshenv"), []byte(scenario.profile), 0o600))
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+			cmd, marker, _ := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 				Shell: shell, WorkingDir: dir, Launch: shellwrap.ShellCommands("leapmux-zsh-first", "leapmux-zsh-second"),
 			})
 			output, err := cmd.CombinedOutput()
@@ -209,7 +209,7 @@ func TestProfileCandidateNushellIgnoresShadowedCommandLookup(t *testing.T) {
 			result, status := ProgramPath(t.Context(), executable, true, candidate)
 			require.Equal(t, ProbeYes, status)
 			assert.Equal(t, canonical, result)
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+			cmd, marker, _ := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 				Shell: executable, LoginShell: true, WorkingDir: dir, Launch: shellwrap.ShellCommands(candidate),
 			})
 			output, err := cmd.CombinedOutput()
@@ -258,7 +258,7 @@ func TestWrapNushellCallsTheBuiltinsPastProfileCommands(t *testing.T) {
 				report := `printf '%s|%s|' "${LEAPMUX_TEST_STRIP-unset}" "${LEAPMUX_TEST_PIN-unset}"; ` +
 					`case "$(env)" in *__LEAPMUX_PIN_*) printf leaked;; *) printf clean;; esac; ` +
 					`printf '|%s\n' "$1"`
-				cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+				cmd, delimiter, meta := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 					Shell: shell, LoginShell: true, Launch: launch.spec,
 					BaseArgs:     []string{"-c", report, "sh"},
 					StripEnvKeys: []string{"LEAPMUX_TEST_STRIP"}, SetEnv: []string{"LEAPMUX_TEST_PIN=pinned"},
@@ -312,7 +312,7 @@ func TestCshCallsTheBuiltinsPastProfileAliases(t *testing.T) {
 				{"candidates", shellwrap.ShellCommands("leapmux-csh-missing", peer)},
 			} {
 				t.Run(launch.name, func(t *testing.T) {
-					cmd, delimiter, meta := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+					cmd, delimiter, meta := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 						Shell: shell, LoginShell: true, Launch: launch.spec, BaseArgs: []string{"base"},
 						StripEnvKeys: []string{"LEAPMUX_TEST_STRIP"}, SetEnv: []string{"LEAPMUX_TEST_PIN=pinned"},
 						EnvGated: testEnvGate("gated"), WorkingDir: home,
@@ -368,7 +368,7 @@ func TestProfileCommandUsesTheSelectedZshDispatch(t *testing.T) {
 		{"alias", "profile-eval\nalias <>\nalias <one two>\n", shellwrap.ShellCommands("leapmux-zsh-alias")},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+			cmd, marker, _ := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 				Shell: shell, Launch: tc.spec, BaseArgs: []string{"", "one two"},
 			})
 			output, err := cmd.CombinedOutput()
@@ -402,7 +402,7 @@ func TestProfileCandidateNushellPassesRequiredPositionAndRest(t *testing.T) {
 		{"leapmux-nu-fixed", []string{"app-server"}, "LEAPMUX_PRIVATE_HOLD", []string{"app-server"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, marker, _ := wrapTestCommand(t, testutil.DeadlineContext(t), shellwrap.WrapSpec{
+			cmd, marker, _ := wrapTestCommand(t, testutil.WallClockContext(t), shellwrap.WrapSpec{
 				Shell: shell, LoginShell: true, Launch: shellwrap.ShellCommands(tc.name),
 				StripEnvKeys: []string{"LEAPMUX_PRIVATE_ALLOW"},
 				BaseArgs:     tc.args,

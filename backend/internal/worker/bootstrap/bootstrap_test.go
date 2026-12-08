@@ -1636,7 +1636,7 @@ func (a bootRecoveryAgent) SendInput(content string, attachments []*leapmuxv1.At
 }
 
 func TestStartBackgroundLoops_ResumesHostedQueueWhileUnrelatedTabTeardownWaits(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	const owner, worker, liveID, retiredID = "user-1", "worker-1", "live-agent", "retired-agent"
 	tabType := leapmuxv1.TabType_TAB_TYPE_AGENT
 	liveTab := &leapmuxv1.TabIdent{TabType: tabType, TabId: liveID}

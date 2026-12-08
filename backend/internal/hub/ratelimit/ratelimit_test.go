@@ -28,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -638,7 +639,7 @@ func callLimitedLogin(ctx context.Context, m *Manager, stream connect.ServerStre
 func TestInterceptorDoesNotReserveWhileReceivingTheRequest(t *testing.T) {
 	m := newTestManager(t)
 	upsertLimit(t, m, OpLoginAnonymous, true, 1, 900)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	ctx = peer.WithClientIP(ctx, "192.0.2.1")
 	started, release := make(chan struct{}), make(chan struct{})

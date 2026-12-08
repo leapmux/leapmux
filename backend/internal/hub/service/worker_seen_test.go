@@ -45,7 +45,7 @@ func newSeenRecorderService(t *testing.T, update func(context.Context, string) e
 
 func seenRecorderContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	t.Cleanup(cancel)
 	return ctx
 }

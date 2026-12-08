@@ -110,7 +110,7 @@ func TestConcurrentProcessStartKeepsTheOneSuccessfulChildAlive(t *testing.T) {
 			if err == nil {
 				successes++
 			}
-		case <-testutil.DeadlineContext(t).Done():
+		case <-testutil.WallClockContext(t).Done():
 			t.Fatal("the concurrent start attempt did not return")
 		}
 	}
@@ -125,7 +125,7 @@ func TestConcurrentProcessStartKeepsTheOneSuccessfulChildAlive(t *testing.T) {
 		assert.Equal(t, "native-child-ready", line)
 	case <-process.ProcessDone():
 		t.Fatal("a refused second attempt closed the successful child")
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the successful native child did not report readiness")
 	}
 	process.Stop()

@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -114,7 +113,7 @@ type wrappedOutput struct {
 // the output.
 func runWrappedWithControlCLI(t *testing.T, spec shellwrap.WrapSpec, cli string, env ...string) wrappedOutput {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	cmd, delimiter, _ := wrapTestCommand(t, ctx, spec)
 	var control []string
@@ -426,7 +425,7 @@ func TestEveryInstalledShellRunsTheEnvGate(t *testing.T) {
 				{"", "test_gate_open=true", "gated"},
 			} {
 				t.Run("gate="+tc.gate, func(t *testing.T) {
-					ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+					ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 					defer cancel()
 					cmd, delimiter, metaPrefix := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
 						Shell: shell, Launch: shellwrap.Spec{Program: "/bin/sh"},

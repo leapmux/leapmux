@@ -174,7 +174,7 @@ func TestNativeProcessExitWatchObservesTheExactKilledProcess(t *testing.T) {
 	sent, err := identity.Kill()
 	require.NoError(t, err)
 	require.True(t, sent)
-	require.NoError(t, watch.wait(testutil.DeadlineContext(t)))
+	require.NoError(t, watch.wait(testutil.WallClockContext(t)))
 	first.waitExit(t)
 	require.True(t, second.endedByItself(t), "the exit watch must not signal another process")
 }
@@ -210,7 +210,7 @@ func TestProcessOwnerCloseSharesOneCompletedResult(t *testing.T) {
 	case <-entered:
 	case result := <-results:
 		t.Fatalf("Close returned before the completion receipt started: %v", result)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the owner did not wait for native completion")
 	}
 	completed, err := openProcessExitWatch(testutil.DeadlineContext(t), identity)

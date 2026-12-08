@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
-	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -452,7 +451,7 @@ func TestSamplingStopCancelsAnInferenceThatHasNoReply(t *testing.T) {
 	go func() {
 		answered <- a.SendRawInput(sink.Answer(id, fmt.Appendf(nil, `{"response":{"request_id":%q,"response":{"decision":"allow"}}}`, id)))
 	}()
-	deadline, endDeadline := context.WithTimeout(t.Context(), 30*time.Second)
+	deadline, endDeadline := context.WithCancel(testutil.WallClockContext(t))
 	defer endDeadline()
 	select {
 	case <-stdin.written:
@@ -496,7 +495,7 @@ func TestSamplingContextCannotRestartAfterAConcurrentStop(t *testing.T) {
 		callers.Go(func() { contexts <- a.samplingContext() })
 	}
 	callers.Wait()
-	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	deadline, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-a.samplingContext().Done():

@@ -30,6 +30,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
@@ -171,7 +172,7 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 // so it can serve the next operation after this wait completes.
 func requireLifecycleTestStatus(t *testing.T, dataDir string, done <-chan struct{}, expected string, matches func(lifecycle.Status) bool) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	poll := time.NewTicker(20 * time.Millisecond)
 	defer poll.Stop()
@@ -192,7 +193,7 @@ func requireLifecycleTestStatus(t *testing.T, dataDir string, done <-chan struct
 
 func waitForLifecycleTestExit(t *testing.T, done <-chan struct{}) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-done:
@@ -274,7 +275,7 @@ func lifecycleCLIEnvironment(home string) []string {
 }
 
 func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
-	startupCtx, cancelStartup := context.WithTimeout(t.Context(), 30*time.Second)
+	startupCtx, cancelStartup := context.WithCancel(testutil.WallClockContext(t))
 	defer cancelStartup()
 	gate, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	require.NoError(t, err)
@@ -811,7 +812,7 @@ func TestWorkerReportsConnectingDuringFirstHandshake(t *testing.T) {
 	cfg := writeRegisteredStateAgainst(t, "http://"+listener.Addr().String())
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleWorker, DataDir: cfg.DataDir, Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	done := make(chan error, 1)
 	go func() { done <- runWorkerForeground(ctx, runtime, preparedWorkerConfig(t, cfg.DataDir)) }()
 	t.Cleanup(func() {

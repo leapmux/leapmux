@@ -124,7 +124,7 @@ func TestListen_UnixRepeatedClosePreservesReplacement(t *testing.T) {
 	require.NoError(t, err, "closing the old listener must preserve the replacement")
 	assert.Equal(t, os.ModeSocket, info.Mode().Type())
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	var dialer net.Dialer
 	client, err := dialer.DialContext(ctx, "unix", path)

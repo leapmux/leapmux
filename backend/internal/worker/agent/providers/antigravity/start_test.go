@@ -99,7 +99,7 @@ func TestAntigravityResumeKeepsSignInDiagnosticsAfterNativeExit(t *testing.T) {
 		Session: agent.ResumeSession("saved-session"), StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
 		AgentDirs: agentdirtest.NewDirs(t, []agentdir.Spec{{Prefix: "antigravity"}}),
 	}
-	started, err := Start(testutil.DeadlineContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	started, err := Start(testutil.WallClockContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
 	require.Nil(t, started)
 	require.ErrorIs(t, err, errAntigravitySignIn)
 	var exit *exec.ExitError
@@ -125,7 +125,7 @@ func TestAntigravityBootstrapFailureDoesNotSuggestClearingSavedSession(t *testin
 		Session: agent.ResumeSession("saved-session"), StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
 		AgentDirs: agentdirtest.NewDirs(t, []agentdir.Spec{{Prefix: "antigravity"}}),
 	}
-	started, err := Start(testutil.DeadlineContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	started, err := Start(testutil.WallClockContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
 	require.Nil(t, started)
 	require.ErrorContains(t, err, "Native catalog unavailable")
 	assert.NotContains(t, err.Error(), "send /clear")
@@ -203,7 +203,7 @@ func runAntigravityLaunchEnvCapture(t *testing.T, pathValue string, extraEnv []s
 		ExtraEnv:  extraEnv,
 	}
 
-	started, err := Start(testutil.DeadlineContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	started, err := Start(testutil.WallClockContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
 	require.Nil(t, started)
 	require.Error(t, err)
 

@@ -13,6 +13,7 @@ import (
 // because each wait ends on a trap the test itself releases. A test that hangs
 // -- a trap nobody releases, a timer nobody arms -- fails here with the call it
 // was waiting for instead of running to the whole package's ten-minute panic.
+// A wait on real work, such as a process start, takes WallClockContext.
 const deadlineWindow = 10 * time.Second
 
 // NewQuartzMock builds the mock clock these helpers drive.

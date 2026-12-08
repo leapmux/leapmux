@@ -271,7 +271,7 @@ func (w workerSeenWorkers) UpdateLastSeen(ctx context.Context, workerID string) 
 
 func TestWorkerStream_AnswersProbesWhileLastSeenWriteWaits(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	var writes atomic.Int64
 	initialSeen := make(chan struct{})

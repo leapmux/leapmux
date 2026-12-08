@@ -8,13 +8,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
@@ -217,7 +217,7 @@ func TestWrapMovesTheControlCLIDirectoryAsControlenvDoes(t *testing.T) {
 func runWrappedPath(t *testing.T, shell, home string, path programPath, cli string) programPath {
 	t.Helper()
 	executable := profileCommandExecutable(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	cmd, delimiter, _ := wrapTestCommand(t, ctx, shellwrap.WrapSpec{
 		Shell: shell, Launch: shellwrap.Spec{Program: executable},

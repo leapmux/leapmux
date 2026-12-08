@@ -229,7 +229,7 @@ func TestJournalReplaysCommittedEventsAndWakesAnIdleReader(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, frames)
 	journal.Record(terminalHistoryTab("terminal"), terminalTitleFact("two"))
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-wake:

@@ -1046,7 +1046,7 @@ func TestCloseQuakeTerminalLeavesEntryAfterShutdownBeginsAndRestartStartsClean(t
 	svc.lifecycleMu.Unlock()
 	svc.Output.SetShuttingDown()
 	svc.Terminals.StopTerminal(terminalID)
-	require.NoError(t, svc.Terminals.WaitForExitContext(testutil.DeadlineContext(t), terminalID))
+	require.NoError(t, svc.Terminals.WaitForExitContext(testutil.WallClockContext(t), terminalID))
 	require.True(t, svc.Terminals.IsExited(terminalID))
 	<-svc.Cleanup.DoneChan()
 
@@ -1226,7 +1226,7 @@ func TestRestartTerminal_ExitedQuakeTerminalReturnsFailedPrecondition(t *testing
 func TestReviewedWorktreeRemovalWaitsForLateQuakeShellAndItsExitCallback(t *testing.T) {
 	t.Parallel()
 	svc, dispatcher, _ := setupTestService(t, withRemoteIPC(&fakeRemoteIPC{}))
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	repo := initRepo(t)
 	checkout := createWorktreeForTest(t, svc, repo, "late-quake-removal")
 	const agentID = "agent-for-late-quake"

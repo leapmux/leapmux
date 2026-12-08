@@ -536,7 +536,7 @@ func TestStopRacingInFlightChildStartProcess(t *testing.T) {
 		sendErr <- agenttest.SendChildInput(root, droidChildConnectionSessionID, agent.ChildInput{Content: "follow up"})
 	}()
 
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	var gateConn net.Conn
 	select {
 	case gateConn = <-accepted:

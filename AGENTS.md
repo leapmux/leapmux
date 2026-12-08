@@ -410,7 +410,10 @@ provider's reader to layer 1's extraction: the Worker's provider packages and
   a `quartz.Clock` (`quartz.NewReal()` in production) driven via
   `internal/util/testutil` (`NewQuartzMock`, `DeadlineContext`,
   `WaitForTimer`), or a gate the test releases. Keep an unasserted deadline
-  generous (30s).
+  generous: a wait on real work, such as a process start, takes
+  `testutil.WallClockContext` (30s), never `DeadlineContext`, whose 10s window
+  only guards against a deadlock. A real PowerShell start on a loaded runner
+  outlasted 10s.
 - **A test writes a program through `testutil.WriteExecutable`**, never a plain
   `os.WriteFile`: a fork in a parallel test inherits the open descriptor, and the
   next start fails at random with `text file busy`. Through a shell, that reads

@@ -507,7 +507,7 @@ func TestProvedChildControlWaitsForDispatcherRelease(t *testing.T) {
 	}()
 	flushed := make(chan error, 1)
 	go func() { flushed <- queue.Flush() }()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case err = <-flushed:
@@ -517,7 +517,7 @@ func TestProvedChildControlWaitsForDispatcherRelease(t *testing.T) {
 		a.dispatcher.mu.Unlock()
 		locked = false
 		// Release the mutex before failing so the old callback can finish.
-		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 30*time.Second)
+		cleanupCtx, cleanupCancel := context.WithCancel(testutil.WallClockContext(t))
 		defer cleanupCancel()
 		select {
 		case err := <-flushed:

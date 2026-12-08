@@ -57,7 +57,7 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 			require.Empty(t, writer.errors)
 			ids := collectTerminalIDs(writer)
 			require.Len(t, ids, 1)
-			guard, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			guard, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			select {
 			case options := <-entered:
@@ -208,7 +208,7 @@ func TestAutomaticWorktreeRollback_RechecksInterruptionAfterIndexWait(t *testing
 					t.Error("automatic rollback did not finish after releasing the index lock")
 				}
 			})
-			guard := testutil.DeadlineContext(t)
+			guard := testutil.WallClockContext(t)
 			waitForGitIndexObservation(t, guard, entered)
 			switch scenario.interruption {
 			case "keep":

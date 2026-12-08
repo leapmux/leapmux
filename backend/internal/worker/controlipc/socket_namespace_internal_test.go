@@ -374,7 +374,7 @@ func TestSocketNamespaceProcessHelper(t *testing.T) {
 func TestSocketNamespaceProcessExitReleasesLockAndLeavesSweepableSocket(t *testing.T) {
 	root := namespaceTestRoot(t)
 	data := namespaceDeepDataDir(t)
-	command := exec.CommandContext(testutil.DeadlineContext(t), os.Args[0], "-test.run=^TestSocketNamespaceProcessHelper$")
+	command := exec.CommandContext(testutil.WallClockContext(t), os.Args[0], "-test.run=^TestSocketNamespaceProcessHelper$")
 	command.Env = append(os.Environ(), "LEAPMUX_NAMESPACE_TEST_DATA="+data, "LEAPMUX_NAMESPACE_TEST_ROOT="+root)
 	stdout, err := command.StdoutPipe()
 	require.NoError(t, err)

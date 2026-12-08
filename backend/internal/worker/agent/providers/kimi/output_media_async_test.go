@@ -19,6 +19,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
@@ -61,7 +62,7 @@ func TestKimiRunningChildSnapshotCapturesMediaInItsActiveScope(t *testing.T) {
 			handled := make(chan struct{})
 			go func() { rig.agent.HandleOutput(frame); close(handled) }()
 			assert.Contains(t, awaitKimiMediaRequest(t, entered), fileID)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			select {
 			case <-handled:
@@ -99,7 +100,7 @@ func kimiMediaTestFile(text string) (string, []byte) {
 
 func awaitKimiMediaRequest(t *testing.T, entered <-chan string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case id := <-entered:
@@ -123,7 +124,7 @@ func awaitKimiMediaPreparation(t *testing.T, a *Agent, callID string) {
 	}
 	service.mu.Unlock()
 	require.NotNil(t, prepared)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case <-prepared.Done():
@@ -540,7 +541,7 @@ func TestKimiNativeMediaRejectsAnAggregateEncodedOverflow(t *testing.T) {
 		}
 		_, _ = w.Write(data)
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	files, err := rig.agent.api.readMediaFiles(ctx, "session_1", []string{firstID, secondID}, 10, make(chan struct{}, kimiMediaConcurrency))
 	require.ErrorContains(t, err, "remaining message size limit")
@@ -553,7 +554,7 @@ func TestKimiNativeMediaCancelsAHeldSiblingAfterFailure(t *testing.T) {
 	badID, _ := kimiMediaTestFile("bad MIME")
 	heldID, _ := kimiMediaTestFile("held sibling")
 	held, canceled := make(chan struct{}), make(chan struct{})
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	rig.agent.api = newKimiTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, badID) {
@@ -864,7 +865,7 @@ func TestKimiNativeMediaCancelsBeforeSendingNativeShutdown(t *testing.T) {
 	}
 	service.mu.Unlock()
 	stop()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	select {
 	case observed := <-shutdownObservation:

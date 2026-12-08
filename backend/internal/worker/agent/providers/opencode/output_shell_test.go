@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -208,7 +207,7 @@ func TestNativeShellOutputIsVisibleBeforeToolCompletion(t *testing.T) {
 	})
 	a, sink := assemblyAgent(t, rpc)
 	updates := beginNativeShellTestTool(t, a)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	for {
 		select {

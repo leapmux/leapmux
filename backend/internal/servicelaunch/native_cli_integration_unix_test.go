@@ -7,15 +7,15 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/leapmux/leapmux/internal/servicelaunch/servicefixture"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/require"
 )
 
 func assertNativeCLIPrerequisites(t *testing.T) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	output, err := exec.CommandContext(ctx, "/usr/bin/sudo", "-n", "-v").CombinedOutput()
 	require.NoError(t, err, "prepare sudo authorization for the disposable account before running native CLI acceptance: %s", output)

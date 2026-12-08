@@ -11,11 +11,12 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/term"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 const nativeCLITestSecret = "synthetic-private-value"
@@ -236,7 +237,7 @@ func readNativeCLIHelperPassword(input io.Reader) ([]byte, error) {
 
 func nativeCLIProcessDeadline(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	t.Cleanup(cancel)
 	return ctx
 }

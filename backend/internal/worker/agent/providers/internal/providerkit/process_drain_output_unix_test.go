@@ -25,7 +25,7 @@ func TestWrappedProcessKeepsTheFinalLineWhileAnEarlierHandlerWaits(t *testing.T)
 	t.Cleanup(stopped.Close)
 	process, pipes := startWrappedProcess(t, prepared, clock, func() {})
 	process.DrainStderr(pipes.Stderr())
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	first := make(chan struct{})
 	release := make(chan struct{})
 	t.Cleanup(func() {
@@ -76,7 +76,7 @@ func TestWrappedProcessRejectsAnIncompleteLineOnForcedDrain(t *testing.T) {
 	connection, child, _ := writer.Accept(t)
 	require.NoError(t, process.WriteStdin([]byte("exit\n")))
 
-	deadline := testutil.DeadlineContext(t)
+	deadline := testutil.WallClockContext(t)
 	require.Equal(t, stderrDrainWait, testutil.WaitForTimer(t, deadline, drain))
 	clock.Advance(stderrDrainWait).MustWait(deadline)
 	awaitProcessDone(t, deadline, process)
@@ -103,7 +103,7 @@ func TestWrappedProcessRequiresAnExactCompleteReadinessRecord(t *testing.T) {
 			go process.ReadLines(process.NewOutputScanner(pipes.Stdout()), func(line []byte) {
 				t.Errorf("unexpected provider output %q", line)
 			})
-			awaitProcessDone(t, testutil.DeadlineContext(t), process)
+			awaitProcessDone(t, testutil.WallClockContext(t), process)
 			assert.False(t, process.Ready())
 		})
 	}

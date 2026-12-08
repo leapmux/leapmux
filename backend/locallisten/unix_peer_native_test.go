@@ -207,7 +207,7 @@ func TestUnixPeerDialHonorsCancellation(t *testing.T) {
 
 func TestUnixPeerQueuedBeforeChmodRequiresCurrentUID(t *testing.T) {
 	if os.Getenv("LEAPMUX_UNIX_PEER_UMASK_CHILD") != "1" {
-		command := exec.CommandContext(testutil.DeadlineContext(t), os.Args[0], "-test.run=^TestUnixPeerQueuedBeforeChmodRequiresCurrentUID$")
+		command := exec.CommandContext(testutil.WallClockContext(t), os.Args[0], "-test.run=^TestUnixPeerQueuedBeforeChmodRequiresCurrentUID$")
 		command.Env = append(os.Environ(), "LEAPMUX_UNIX_PEER_UMASK_CHILD=1")
 		output, err := command.CombinedOutput()
 		require.NoError(t, err, string(output))

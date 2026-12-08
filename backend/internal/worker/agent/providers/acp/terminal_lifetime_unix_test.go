@@ -47,7 +47,7 @@ func TestACPTerminalContextCancellationEndsOnlyItsDetachedChild(t *testing.T) {
 	case err := <-finished:
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr)
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the cancelled ACP terminal root did not exit")
 	}
 	second.RequirePong(t)
@@ -91,7 +91,7 @@ func TestACPTerminalKillEndsOnlyItsDetachedChild(t *testing.T) {
 	require.Nil(t, responses[2]["error"])
 	select {
 	case <-first.done:
-	case <-testutil.DeadlineContext(t).Done():
+	case <-testutil.WallClockContext(t).Done():
 		t.Fatal("the killed ACP terminal root did not exit")
 	}
 	secondTree.RequirePong(t)
