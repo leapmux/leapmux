@@ -107,10 +107,5 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		slog.Warn("confirm the Command Code settings", "error", err)
 		return agent.RestartRequiredSettings(options)
 	}
-	// The host's level of an unchosen effort is no stored value, so the settled
-	// options of the update do not carry it. This refresh publishes the catalog
-	// with the level that the host now runs.
-	snapshot := a.SettingsSnapshot()
-	a.sink.PersistSettingsRefresh(snapshot.SurfacedOptions)
-	return snapshot
+	return a.SettingsSnapshot()
 }

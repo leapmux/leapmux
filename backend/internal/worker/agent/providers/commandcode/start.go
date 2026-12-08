@@ -115,7 +115,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	a.sink.UpdateSessionID(id)
 	a.sink.BroadcastStatusActive(id)
-	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
+	// ConfirmedOptions leaves out an empty value. PersistSettingsRefresh deletes a
+	// key that carries one, so an unchosen effort would delete an effort that the
+	// Worker stored while the agent started.
+	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().ConfirmedOptions())
 	return a, nil
 }
 

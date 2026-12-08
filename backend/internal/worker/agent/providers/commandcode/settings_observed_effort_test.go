@@ -30,21 +30,20 @@ func commandCodeEffortGroup(t *testing.T, a *Agent) *leapmuxv1.AvailableOptionGr
 // effort for. That level comes from the host's configuration, so the agent
 // shows it as observed and never reports it as the effort: a stored level
 // would be stated at every later launch, and the configuration would stop
-// deciding.
+// deciding. Start persists the confirmed options, which then hold no effort
+// key at all: an empty value would delete a stored effort.
 func TestStateOfAnUnchosenEffortIsObservedOnly(t *testing.T) {
-	a, sink := testAgent(t)
+	a, _ := testAgent(t)
 	a.Mu.Lock()
 	a.model, a.models = "model-a", observedEffortModels
 	a.Mu.Unlock()
 
 	require.NoError(t, a.applyState(json.RawMessage(`{"protocolVersion":1,"session":{"id":"native-session","model":"model-a","effort":"medium","permissionMode":"default"}}`)))
-	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 
 	group := commandCodeEffortGroup(t, a)
 	assert.Empty(t, group.GetCurrentValue())
 	assert.Equal(t, "medium", group.GetObservedValue())
 	assert.NotContains(t, a.SettingsSnapshot().ConfirmedOptions(), agent.OptionIDEffort)
-	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the startup persist carries no effort")
 }
 
 // D1: the Worker clears a chosen level that the new model lacks, so the
@@ -68,7 +67,6 @@ func TestSettingsModelSwitchWithoutEffortObservesTheHostLevel(t *testing.T) {
 			chosen := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "model-a", agent.OptionIDEffort: "max"})
 			require.True(t, chosen.AppliedLive)
 			require.Equal(t, "max", chosen.ConfirmedOptions()[agent.OptionIDEffort], "a chosen level is the effort")
-			require.Equal(t, "max", sink.LastSettingsRefresh().Effort)
 			host.calls = nil
 
 			result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "model-b"})
@@ -77,8 +75,10 @@ func TestSettingsModelSwitchWithoutEffortObservesTheHostLevel(t *testing.T) {
 			require.True(t, result.AppliedLive)
 			assert.Equal(t, "model-b", result.ConfirmedOptions()[agent.OptionIDModel])
 			assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
-			assert.Equal(t, "model-b", sink.LastSettingsRefresh().Model, "the refresh publishes the catalog of the new model")
-			assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh stores no level that nobody chose")
+			// The Worker persists and broadcasts the live catalog after a live update. A
+			// refresh from here would carry the unchosen effort as an empty value, which
+			// deletes the effort that the Worker stores.
+			assert.Zero(t, sink.SettingsRefreshCount(), "the update publishes no settings refresh of its own")
 			group := commandCodeEffortGroup(t, a)
 			assert.Empty(t, group.GetCurrentValue())
 			assert.Equal(t, tc.observed, group.GetObservedValue())
