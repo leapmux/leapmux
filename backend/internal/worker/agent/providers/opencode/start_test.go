@@ -13,16 +13,19 @@ import (
 
 // openRootSession states the selections of a new session in its create request,
 // and returns the effort selection that the request applied: a level, Auto, or
-// none. A level that nobody chose never becomes the selection. A chosen Auto must
-// not run the
-// variant that the agent's configuration sets, so the request then pins the
-// agent's configured model without its variant. Without such a variant, the
-// session keeps the native inheritance of the agent's model.
+// none. A level that nobody chose never becomes the selection.
+//
+// A requested model that the primary agent's configuration gives the session
+// anyway is left out, so the session inherits the agent's model and its
+// configured variant. A chosen level pins the model with that variant. A chosen
+// Auto must not run the configured variant, so it pins the model without it;
+// without such a variant, the session keeps the inheritance.
 func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		buildVariant string
+		planModel    *openCodeModelRef
 		options      optionmap.Map
 		model        *openCodeModelRef
 		defaults     map[string]bool
@@ -59,6 +62,38 @@ func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 			selection:    "variant:low",
 		},
 		{
+			name:         "no effort with the agent's configured model inherits it",
+			buildVariant: "high",
+			options:      optionmap.Map{agent.OptionIDModel: "provider/model"},
+		},
+		{
+			name:    "no effort with the default model of an agent that configures none",
+			options: optionmap.Map{agent.OptionIDModel: "provider/model"},
+		},
+		{
+			name:         "no effort with another model pins it",
+			buildVariant: "high",
+			options:      optionmap.Map{agent.OptionIDModel: "other/model/special"},
+			model:        &openCodeModelRef{ProviderID: "other", ID: "model/special"},
+		},
+		{
+			name:      "the configured model of the requested agent",
+			planModel: &openCodeModelRef{ProviderID: "other", ID: "model/special"},
+			options:   optionmap.Map{agent.OptionIDPrimaryAgent: "plan", agent.OptionIDModel: "other/model/special"},
+		},
+		{
+			name:         "a level with the agent's configured model",
+			buildVariant: "high",
+			options:      optionmap.Map{agent.OptionIDModel: "provider/model", agent.OptionIDEffort: "variant:low"},
+			model:        &openCodeModelRef{ProviderID: "provider", ID: "model", Variant: "low"},
+			selection:    "variant:low",
+		},
+		{
+			name:      "Auto with the default model of an agent that configures none",
+			options:   optionmap.Map{agent.OptionIDModel: "provider/model", agent.OptionIDEffort: agent.EffortAuto},
+			selection: agent.EffortAuto,
+		},
+		{
 			name:         "a default level that the model lacks",
 			buildVariant: "high",
 			options:      optionmap.Map{agent.OptionIDEffort: "variant:max"},
@@ -83,6 +118,7 @@ func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 			if tc.buildVariant == "" {
 				a.catalog.agents[0].Model = nil
 			}
+			a.catalog.agents[1].Model = tc.planModel
 
 			info, selection, err := a.openRootSession(t.Context(), agent.Options{WorkingDir: "/work", Options: tc.options, NewSessionDefaultOptionIDs: tc.defaults})
 
@@ -90,6 +126,7 @@ func TestOpenRootSessionStatesTheEffortOfANewSession(t *testing.T) {
 			assert.Equal(t, "ses_new", info.ID)
 			assert.Equal(t, tc.model, created.Model)
 			assert.Equal(t, tc.selection, selection)
+			assert.Equal(t, tc.options[agent.OptionIDPrimaryAgent], created.Agent)
 		})
 	}
 }

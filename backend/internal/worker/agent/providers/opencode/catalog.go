@@ -392,6 +392,15 @@ func (c openCodeCatalog) settleVariant(ref openCodeModelRef) (openCodeModelRef, 
 	return ref, nil
 }
 
+// inheritsModel reports whether a session of primaryAgent that states no model
+// runs ref: the agent's configured model, or the default model for an agent
+// that configures none (`SessionRunnerModel.select` in OpenCode 2.4.3). It
+// compares the models, not their variants.
+func (c openCodeCatalog) inheritsModel(primaryAgent string, ref openCodeModelRef) bool {
+	inherited, err := c.effectiveModel(nil, primaryAgent)
+	return err == nil && openCodeModelKey(inherited) == openCodeModelKey(ref)
+}
+
 func (c openCodeCatalog) effectiveModel(selected *openCodeModelRef, primaryAgent string) (openCodeModelRef, error) {
 	if selected != nil {
 		if c.findModel(openCodeModelKey(*selected)) == nil {

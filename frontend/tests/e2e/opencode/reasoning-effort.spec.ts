@@ -4,6 +4,7 @@ import { MOCK_MODELS, MOCK_PROVIDER_IDS, OPENCODE_FAMILY_PLAIN_MODEL_ID } from '
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
+import { withNativeWorker } from '../helpers/nativeWorker'
 import { chooseSettingsOption, expectSettingsOptionChosen, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { opencodeTest } from '../opencode-fixtures'
 import { nativeContext } from './scenarios'
@@ -13,6 +14,28 @@ import { exercisePlanAndEffort } from './settingsScenario'
 function expectModelDefault(request: MockModelRequestRecord, model: string): void {
   expect(request.body).toMatchObject({ model })
   expect(request.body).not.toHaveProperty('reasoning_effort')
+}
+
+/** The variant that the OpenCode configuration of the private Worker below gives the build agent. */
+const CONFIGURED_VARIANT = 'low'
+
+/**
+ * Return the inline OpenCode configuration `content` with the build agent configured on the fixture model at
+ * {@link CONFIGURED_VARIANT}. A session that states no model inherits the agent's model and runs that variant.
+ */
+function withBuildAgentVariant(content: string | undefined): string {
+  if (!content)
+    throw new Error('The OpenCode agent variant test requires the inline OpenCode configuration of the suite.')
+  const config = JSON.parse(content) as { agents?: Record<string, unknown> }
+  return JSON.stringify({
+    ...config,
+    agents: {
+      ...config.agents,
+      build: {
+        model: { providerID: MOCK_PROVIDER_IDS.openCode, model: MOCK_MODELS.zai, variant: CONFIGURED_VARIANT },
+      },
+    },
+  })
 }
 
 opencodeTest('keeps its Plan mode and effort after a turn and reload', async ({ native }) => {
@@ -112,4 +135,46 @@ opencodeTest('a new agent opened on Auto reports Auto', async ({ authenticatedEm
   await expectSettingsOptionChosen(page, 'effort-auto')
   const request = await sendNativeAnswer(native, 'Reply once at the automatic effort.', 'OpenCode answered at the automatic effort.')
   expectModelDefault(request, MOCK_MODELS.zai)
+})
+
+// A new agent on the build agent's configured model states no model (`opencode/start.go`, `openRootSession`), so the
+// session inherits the model and the variant that the OpenCode configuration gives the agent. Nobody chose an effort,
+// so the agent observes that level and stores none, and the chip reads "Low (configured)". A model switch in LeapMux
+// then pins the new model, which OpenCode runs without the agent's variant.
+opencodeTest('a new agent runs the agent variant of the OpenCode configuration', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
+  })
+  await withNativeWorker(
+    native.leapmuxServer,
+    {
+      dataDirPrefix: 'opencode-agent-variant-worker',
+      workerName: 'OpenCode agent variant Worker',
+      env: {
+        OPENCODE_CONFIG_CONTENT: withBuildAgentVariant(native.leapmuxServer.agentEnv?.OPENCODE_CONFIG_CONTENT),
+      },
+    },
+    async ({ server }) => {
+      const context = { ...native, leapmuxServer: server }
+      await openNativeAgent(context, {
+        directoryPrefix: 'opencode-agent-variant-',
+        overrides: {
+          optionValues: { effort: '' },
+        },
+      })
+      await waitForUnsetEffort(context, `variant:${CONFIGURED_VARIANT}`)
+      await expectUnsetEffortChip(page, 'Low')
+      const configured = await sendNativeAnswer(context, 'Reply once at the configured variant.', 'OpenCode answered at the configured variant.')
+      expect(configured.body).toMatchObject({ model: MOCK_MODELS.zai, reasoning_effort: CONFIGURED_VARIANT })
+
+      await chooseNativeModel(context, `${MOCK_PROVIDER_IDS.openCode}/${MOCK_MODELS.pi}`)
+      await waitForUnsetEffort(context, '')
+      await expectUnsetEffortChip(page)
+      const switched = await sendNativeAnswer(context, 'Reply once after the model switch.', 'OpenCode answered on the new model.')
+      expectModelDefault(switched, MOCK_MODELS.pi)
+    },
+  )
 })

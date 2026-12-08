@@ -221,7 +221,8 @@ func (a *Agent) moveForkedSession(ctx context.Context, sessionID, targetDir stri
 }
 
 // openRootSession forks, resumes or creates the root session. A new session
-// states the requested agent, model and effort in its create request, and
+// states the requested agent, model and effort in its create request, except a
+// model that the agent's configuration gives the session anyway, and
 // openRootSession returns the effort selection that the request applied
 // (openCodeSessionRuntime.effortSelection): a chosen level, Auto, or "" when
 // nobody chose an effort or the model lacks a default level. Start applies the
@@ -271,7 +272,11 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 		if !found && !opts.NewSessionDefaultOptionIDs[agent.OptionIDModel] {
 			return openCodeSessionInfo{}, "", fmt.Errorf("OpenCode does not offer model %q", model)
 		}
-		if found {
+		// A session model overrides the agent's configured model and variant, so
+		// a model that the agent's configuration gives the session anyway stays
+		// out of the request. The session then inherits it and runs the
+		// configured variant. A chosen effort below pins the model again.
+		if found && !a.catalog.inheritsModel(primary, ref) {
 			request.Model = &ref
 		}
 	}
