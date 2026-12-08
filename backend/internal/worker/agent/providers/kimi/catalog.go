@@ -115,6 +115,19 @@ func kimiModelEfforts(item kimiModelItem) []*agent.EffortInfo {
 	return out
 }
 
+// kimiDeclaredDefaultEffort returns the level that a model declares as its default
+// (`default_effort`), when the model offers it, else "". Auto is a choice, not the
+// default of a model.
+func kimiDeclaredDefaultEffort(item kimiModelItem) string {
+	declared := strings.TrimSpace(item.DefaultEffort)
+	if declared == "" || !slices.ContainsFunc(kimiModelEfforts(item), func(level *agent.EffortInfo) bool {
+		return level.GetId() == declared && level.GetId() != agent.EffortAuto
+	}) {
+		return ""
+	}
+	return declared
+}
+
 // buildKimiCatalog projects the server's model list.
 func buildKimiCatalog(items []kimiModelItem, defaultModel string) kimiCatalog {
 	catalog := kimiCatalog{imageModels: make(map[string]bool), managedModels: make(map[string]bool)}
@@ -127,7 +140,7 @@ func buildKimiCatalog(items []kimiModelItem, defaultModel string) kimiCatalog {
 			Id:               id,
 			DisplayName:      agent.NameOrID(strings.TrimSpace(item.DisplayName), id),
 			IsDefault:        id == defaultModel,
-			DefaultEffort:    agent.EffortAuto,
+			DefaultEffort:    kimiDeclaredDefaultEffort(item),
 			SupportedEfforts: kimiModelEfforts(item),
 			ContextWindow:    item.MaxContextSize,
 		})

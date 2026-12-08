@@ -135,7 +135,6 @@ func lettaModelInfo(model lettaModel) *agent.ModelInfo {
 			continue
 		}
 		if len(info.SupportedEfforts) == 0 {
-			info.DefaultEffort = agent.EffortAuto
 			info.SupportedEfforts = append(info.SupportedEfforts, providerkit.EffortTier(agent.EffortAuto))
 		}
 		seen[variant.effort] = true

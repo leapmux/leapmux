@@ -80,7 +80,7 @@ func TestLettaEffortCatalog(t *testing.T) {
 			}
 			assert.Equal(t, tc.wantEfforts, ids)
 			assert.Equal(t, "high", effort.GetCurrentValue())
-			assert.Equal(t, agent.EffortAuto, effort.GetDefaultValue())
+			assert.Empty(t, effort.GetDefaultValue(), "Auto is a choice, not the default of a model")
 			assert.True(t, effort.GetMutable())
 			// A refusal must preserve both model choices and their effort capabilities.
 			a.handleFrame([]byte(`{"type":"list_models_response","request_id":"lm-2","success":false,"entries":[]}`))

@@ -184,7 +184,6 @@ func (e catalogEntry) modelInfo() *agent.ModelInfo {
 	return &agent.ModelInfo{
 		Id:               e.id,
 		DisplayName:      agent.NameOrID(e.name, e.id),
-		DefaultEffort:    agent.EffortAuto,
 		SupportedEfforts: modelEfforts(e.efforts),
 		ContextWindow:    e.contextWindow,
 	}
@@ -208,9 +207,8 @@ func sessionCatalog(provider, configured string) []*agent.ModelInfo {
 	models := providerCatalog(provider)
 	if configured != "" && !slices.ContainsFunc(models, func(m *agent.ModelInfo) bool { return m.Id == configured }) {
 		models = append([]*agent.ModelInfo{{
-			Id:            configured,
-			DisplayName:   configured,
-			DefaultEffort: agent.EffortAuto,
+			Id:          configured,
+			DisplayName: configured,
 		}}, models...)
 	}
 	for _, m := range models {

@@ -84,7 +84,6 @@ func modelInfos(raw json.RawMessage) ([]*agent.ModelInfo, error) {
 			Id:               id,
 			DisplayName:      display,
 			Description:      id,
-			DefaultEffort:    agent.EffortAuto,
 			SupportedEfforts: modelEfforts(m),
 			ContextWindow:    m.ContextWindow,
 		})

@@ -49,6 +49,19 @@ func TestKimiModelEfforts(t *testing.T) {
 	}
 }
 
+// The default of a model is the level that it declares, when it offers that level.
+func TestBuildKimiCatalogMarksTheDeclaredDefaultEffort(t *testing.T) {
+	t.Parallel()
+
+	catalog := buildKimiCatalog([]kimiModelItem{
+		{Model: "declared", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, DefaultEffort: "high"},
+		{Model: "unoffered", Capabilities: []string{"thinking"}, SupportEfforts: []string{"low", "high"}, DefaultEffort: "max"},
+	}, "declared")
+	require.Len(t, catalog.models, 2)
+	assert.Equal(t, "high", catalog.models[0].DefaultEffort)
+	assert.Empty(t, catalog.models[1].DefaultEffort, "a declared level that the model does not offer is no default")
+}
+
 func TestBuildKimiCatalog(t *testing.T) {
 	t.Parallel()
 
@@ -61,7 +74,7 @@ func TestBuildKimiCatalog(t *testing.T) {
 	assert.Equal(t, "kimi-k2", catalog.models[0].Id)
 	assert.Equal(t, "Kimi K2", catalog.models[0].DisplayName)
 	assert.EqualValues(t, 262144, catalog.models[0].ContextWindow)
-	assert.Equal(t, agent.EffortAuto, catalog.models[0].DefaultEffort)
+	assert.Empty(t, catalog.models[0].DefaultEffort, "a model that declares no default has none; Auto is a choice")
 	assert.False(t, catalog.models[0].IsDefault)
 	assert.Equal(t, "kimi-text", catalog.models[1].Id)
 	assert.Equal(t, "kimi-text", catalog.models[1].DisplayName, "a model with no name shows its id")

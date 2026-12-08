@@ -319,8 +319,8 @@ func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {
 			for _, effort := range efforts {
 				effort.Id = openCodeVariantOption(effort.Id)
 			}
-			info.DefaultEffort = agent.EffortAuto
-			// Auto selects the model without a variant (openCodeAutoEffortModel).
+			// Auto selects the model without a variant (openCodeAutoEffortModel). It is a
+			// choice, not the default of the model, so the model declares no default.
 			auto := &agent.EffortInfo{
 				Id: agent.EffortAuto, Name: "Model default",
 				Description: "Use the model's own settings, not the variant that your OpenCode agent configuration sets",

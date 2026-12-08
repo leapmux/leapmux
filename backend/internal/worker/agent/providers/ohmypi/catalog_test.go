@@ -42,7 +42,7 @@ func TestModelInfos(t *testing.T) {
 	assert.Equal(t, "mock/mock-model-2", plain.Id)
 	assert.Equal(t, "Mock Model Two", plain.DisplayName)
 	assert.Equal(t, "mock/mock-model-2", plain.Description, "the description states the provider")
-	assert.Equal(t, agent.EffortAuto, plain.DefaultEffort)
+	assert.Empty(t, plain.DefaultEffort, "Auto is a choice, not the default of a model")
 	assert.Equal(t, int64(32000), plain.ContextWindow)
 	assert.Equal(t, []string{"auto", "off"}, effortIDs(plain.SupportedEfforts), "a model that does not reason offers only off")
 

@@ -55,6 +55,7 @@ func TestOpenCodeCatalogProjectsNativeModelsAndPrimaryAgents(t *testing.T) {
 	assert.False(t, models[0].SupportsAudioInput)
 	assert.True(t, models[1].SupportsAudioInput)
 	assert.Empty(t, models[1].SupportedEfforts)
+	assert.Empty(t, models[0].DefaultEffort, "Auto is a choice, not the default of a model")
 	efforts := map[string]string{}
 	for _, effort := range models[0].SupportedEfforts {
 		efforts[effort.Id] = effort.Name

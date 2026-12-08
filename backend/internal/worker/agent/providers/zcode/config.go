@@ -533,10 +533,8 @@ func zcodeModelInfo(composite, providerLabel, modelID string, model zcodeConfigM
 		// no order at all: ZCode ships GLM-5.3 as `["low", "max", "high"]`, and a
 		// menu built in that order led with the weakest level.
 		info.SupportedEfforts = zcodeEffortsWithAuto(efforts)
+		// The declared default, or none. Auto is a choice, not the default of a model.
 		info.DefaultEffort = r.DefaultVariant
-		if info.DefaultEffort == "" {
-			info.DefaultEffort = agent.EffortAuto
-		}
 	}
 	return info
 }
@@ -613,10 +611,7 @@ func (c zcodeCatalog) defaultThoughtLevel(modelID string) string {
 		if m.GetId() != modelID {
 			continue
 		}
-		if level := m.DefaultEffort; level != "" && level != agent.EffortAuto {
-			return level
-		}
-		return ""
+		return m.DefaultEffort
 	}
 	return ""
 }

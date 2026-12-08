@@ -441,7 +441,7 @@ func TestBuildZCodeCatalog_TellsTwoBuiltinPlansApart(t *testing.T) {
 	assert.ElementsMatch(t, []string{"Z.ai - Coding Plan", "Z.ai - Start Plan"}, labels)
 }
 
-func TestZCodeModelInfo_DefaultEffortFallsBackToAuto(t *testing.T) {
+func TestZCodeModelInfo_DeclaresNoDefaultEffortWithoutOne(t *testing.T) {
 	t.Parallel()
 
 	catalog := zcodeTestCatalog(t, `{
@@ -449,8 +449,8 @@ func TestZCodeModelInfo_DefaultEffortFallsBackToAuto(t *testing.T) {
         "models": {"m": {"reasoning": {"enabled": true, "variants": ["low"]}}}}}
     }`)
 	require.Len(t, catalog.Models, 1)
-	assert.Equal(t, agent.EffortAuto, catalog.Models[0].DefaultEffort,
-		"a variant list with no declared default must not pin one")
+	assert.Empty(t, catalog.Models[0].DefaultEffort,
+		"a variant list with no declared default must not pin one, and Auto is a choice, not a default")
 }
 
 func TestMarkZCodeDefaultModel_FlagsTheFirstEntryOnly(t *testing.T) {

@@ -461,10 +461,8 @@ func (a *Agent) mergeZCodeLiveModelsLocked(available []zcodeAvailableModel, curr
 			}
 			if len(levels) > 0 {
 				info.SupportedEfforts = zcodeEffortsWithAuto(levels)
+				// The declared default, or none. Auto is a choice, not the default of a model.
 				info.DefaultEffort = wire.Reasoning.DefaultLevel
-				if info.DefaultEffort == "" {
-					info.DefaultEffort = agent.EffortAuto
-				}
 			}
 		}
 		input := []string{zcodeModalityText}
@@ -693,9 +691,6 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 func resolveZCodeThoughtLevel(level, defaultLevel string, offered []*agent.EffortInfo) string {
 	if level != "" && level != agent.EffortAuto && zcodeOffersLevel(offered, level) {
 		return level
-	}
-	if defaultLevel == agent.EffortAuto {
-		return ""
 	}
 	return defaultLevel
 }
