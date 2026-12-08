@@ -169,8 +169,8 @@ $account = $null
 # so Windows refuses to open it for this administrator, even for its audit list
 # alone. An open with backup semantics under SeBackupPrivilege is admitted, and
 # SeSecurityPrivilege then grants the audit list. Get-Acl and the .NET access
-# control methods use neither. The kernel object calls read and write the one
-# object, without propagating to existing children.
+# control methods use neither, so the helper reads and writes the audit list
+# through such a handle.
 function Enable-AuditListAccess {
     Add-Type -TypeDefinition @'
 using System;
@@ -179,8 +179,9 @@ using System.Runtime.InteropServices;
 public static class LeapMuxAuditList
 {
     const uint TokenAdjustPrivileges = 0x20, TokenQuery = 0x8, PrivilegeEnabled = 0x2;
-    const uint AccessSystemSecurity = 0x01000000, ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000;
-    const uint SaclSecurityInformation = 0x8;
+    const uint ReadControl = 0x20000, AccessSystemSecurity = 0x01000000, ListDirectory = 0x1, Traverse = 0x20;
+    const uint ShareAll = 0x7, OpenExisting = 3, BackupSemantics = 0x02000000;
+    const uint FileObject = 1, SaclSecurityInformation = 0x8, ProtectedSaclSecurityInformation = 0x40000000;
     const int NotAllAssigned = 1300, InsufficientBuffer = 122;
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -200,8 +201,8 @@ public static class LeapMuxAuditList
     static extern IntPtr CreateFile(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
     [DllImport("advapi32.dll", SetLastError = true)]
     static extern bool GetKernelObjectSecurity(IntPtr handle, uint information, byte[] descriptor, uint length, out uint needed);
-    [DllImport("advapi32.dll", SetLastError = true)]
-    static extern bool SetKernelObjectSecurity(IntPtr handle, uint information, byte[] descriptor);
+    [DllImport("advapi32.dll")]
+    static extern uint SetSecurityInfo(IntPtr handle, uint objectType, uint information, IntPtr owner, IntPtr group, IntPtr dacl, byte[] sacl);
 
     static Exception Failure(string operation)
     {
@@ -223,9 +224,9 @@ public static class LeapMuxAuditList
         finally { CloseHandle(token); }
     }
 
-    static IntPtr Open(string path)
+    static IntPtr Open(string path, uint access)
     {
-        IntPtr handle = CreateFile(path, AccessSystemSecurity, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
+        IntPtr handle = CreateFile(path, access, ShareAll, IntPtr.Zero, OpenExisting, BackupSemantics, IntPtr.Zero);
         if (handle == new IntPtr(-1)) throw Failure("CreateFile " + path);
         return handle;
     }
@@ -233,7 +234,7 @@ public static class LeapMuxAuditList
     // ReadAudit returns a self-relative security descriptor that holds the audit list of path alone.
     public static byte[] ReadAudit(string path)
     {
-        IntPtr handle = Open(path);
+        IntPtr handle = Open(path, AccessSystemSecurity);
         try
         {
             uint needed;
@@ -246,13 +247,21 @@ public static class LeapMuxAuditList
         finally { CloseHandle(handle); }
     }
 
-    // WriteAudit replaces the audit list of path with the audit list of descriptor.
-    public static void WriteAudit(string path, byte[] descriptor)
+    // WriteProtectedAudit replaces the audit list of the directory at path with
+    // acl, and protects the list from the parent directory. SetSecurityInfo
+    // marks the list as auto-inherited, as Set-Acl and Explorer do, and a new
+    // file marks the entries that it inherits from such a list as inherited.
+    // SetKernelObjectSecurity stores the list without that mark. A protected
+    // list takes no entry from the parent, which this administrator cannot
+    // open. SetSecurityInfo propagates the list to existing children, so the
+    // handle also asks for the right to list the directory.
+    public static void WriteProtectedAudit(string path, byte[] acl)
     {
-        IntPtr handle = Open(path);
+        IntPtr handle = Open(path, ReadControl | AccessSystemSecurity | ListDirectory | Traverse);
         try
         {
-            if (!SetKernelObjectSecurity(handle, SaclSecurityInformation, descriptor)) throw Failure("SetKernelObjectSecurity " + path);
+            uint error = SetSecurityInfo(handle, FileObject, SaclSecurityInformation | ProtectedSaclSecurityInformation, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, acl);
+            if (error != 0) throw new InvalidOperationException("SetSecurityInfo " + path + " failed with Windows error " + error + ".");
         }
         finally { CloseHandle(handle); }
     }
@@ -324,15 +333,10 @@ try {
         $parentAcl = [Security.AccessControl.DirectorySecurity]::new()
         $parentAcl.SetSecurityDescriptorBinaryForm([LeapMuxAuditList]::ReadAudit($directory), $auditSection)
         $parentAcl.AddAuditRule($inheritableRule)
-        # Set-Acl and Explorer mark a changed audit list as auto-inherited. A new
-        # file marks the entries that it inherits as inherited only from such a
-        # list. The kernel call stores the control bits as given, so the fixture
-        # sets the mark itself.
-        $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($parentAcl.GetSecurityDescriptorBinaryForm(), 0)
-        $descriptor.SetFlags($descriptor.ControlFlags -bor $autoInherited)
-        $binary = [byte[]]::new($descriptor.BinaryLength)
-        $descriptor.GetBinaryForm($binary, 0)
-        [LeapMuxAuditList]::WriteAudit($directory, $binary)
+        $auditList = [Security.AccessControl.RawSecurityDescriptor]::new($parentAcl.GetSecurityDescriptorBinaryForm(), 0).SystemAcl
+        $binary = [byte[]]::new($auditList.BinaryLength)
+        $auditList.GetBinaryForm($binary, 0)
+        [LeapMuxAuditList]::WriteProtectedAudit($directory, $binary)
         $written = [Security.AccessControl.RawSecurityDescriptor]::new([LeapMuxAuditList]::ReadAudit($directory), 0)
         if (!($written.ControlFlags -band $autoInherited) -or !$written.GetSddlForm($auditSection).Contains($account.SID.Value)) {
             throw "The fixture did not establish an auto-inherited audit rule on $directory. Its audit list is $($written.GetSddlForm($auditSection))."

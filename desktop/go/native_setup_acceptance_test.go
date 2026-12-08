@@ -262,7 +262,7 @@ func nativeSetupPackage(t *testing.T, root string) (string, string) {
 		require.NoError(t, os.MkdirAll(stageRoot, 0o700))
 		stage, err := os.MkdirTemp(stageRoot, "native MSI ")
 		require.NoError(t, err)
-		t.Cleanup(func() { assert.NoError(t, os.RemoveAll(stage)) })
+		t.Cleanup(func() { assert.NoError(t, removeNativeStage(stage)) })
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 		defer cancel()
 		nativeProcessOutput(t, exec.CommandContext(ctx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", filepath.Join("testdata", "native_setup_msi.ps1"), archives[0], stage))
