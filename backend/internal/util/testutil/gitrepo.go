@@ -81,10 +81,19 @@ func NewEmptyGitRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	runGitConfigured(t, dir, []string{"-c", "core.fsmonitor=false", "init", "--initial-branch=main"})
+	PinGitTestConfig(t, dir)
+	return dir
+}
+
+// PinGitTestConfig writes the test configuration of NewGitRepo into the
+// existing repository at dir, such as a bare clone that a test creates. A
+// push or a commit into an unpinned repository can start a background process
+// that outlives the git command.
+func PinGitTestConfig(t *testing.T, dir string) {
+	t.Helper()
 	for _, args := range gitTestConfig {
 		runGitConfigured(t, dir, args)
 	}
-	return dir
 }
 
 func runGitConfigured(t *testing.T, dir string, args []string) {

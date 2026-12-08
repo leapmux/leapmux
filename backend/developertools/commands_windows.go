@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/internal/setupfs"
+	"github.com/leapmux/leapmux/internal/util/execfile"
 	"golang.org/x/sys/windows"
 )
 
@@ -91,20 +92,14 @@ func stageCLIBinaryCopy(source, tmpPath string) (string, error) {
 		return "", fmt.Errorf("CLI source %s is not a regular file", source)
 	}
 
-	tmpFile, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
-	if err != nil {
-		return "", fmt.Errorf("create staged CLI binary: %w", err)
-	}
+	// CreateExclusive keeps every fork of this process out while the program
+	// is open for writing, and removes the staged file when the copy fails.
 	hash := sha256.New()
-	_, copyErr := io.Copy(io.MultiWriter(tmpFile, hash), srcFile)
-	closeErr := tmpFile.Close()
-	if copyErr != nil {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("stage CLI binary from %s: %w", source, copyErr)
-	}
-	if closeErr != nil {
-		_ = os.Remove(tmpPath)
-		return "", fmt.Errorf("close staged CLI binary: %w", closeErr)
+	if err := execfile.CreateExclusive(tmpPath, 0o755, func(w io.Writer) error {
+		_, err := io.Copy(io.MultiWriter(w, hash), srcFile)
+		return err
+	}); err != nil {
+		return "", fmt.Errorf("stage CLI binary from %s: %w", source, err)
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }

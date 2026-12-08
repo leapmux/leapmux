@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,10 +110,14 @@ func TestControlVersionMismatchReportsTheRelayedHubBuild(t *testing.T) {
 	hints := strings.Join(f.Hints, "\n")
 	assert.Contains(t, hints, "CLI build "+version.Format())
 	assert.Contains(t, hints, "Hub build 3.4.5 · relay-hub")
+	// workspace list loads the section index concurrently, so a ListSections
+	// call can reach the Hub after the version probe. The probe only has to
+	// follow the refused call.
 	called := hub.called()
-	require.NotEmpty(t, called)
-	assert.Equal(t, leapmuxv1connect.SystemServiceGetSystemInfoProcedure, called[len(called)-1])
-	assert.Contains(t, called, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure)
+	listed := slices.Index(called, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure)
+	require.NotEqual(t, -1, listed, "the refused call reached the Hub: %v", called)
+	assert.Contains(t, called[listed+1:], leapmuxv1connect.SystemServiceGetSystemInfoProcedure,
+		"the version probe follows the refused call: %v", called)
 }
 
 type versionMismatchWorker struct{ build *leapmuxv1.BuildInfo }

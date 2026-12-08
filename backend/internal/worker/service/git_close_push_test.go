@@ -72,6 +72,7 @@ func TestReviewedPushKeepsTheInspectedCommitAndHTTPSDestination(t *testing.T) {
 	for _, repo := range []string{"selected.git", "other.git"} {
 		path := filepath.Join(remoteRoot, repo)
 		require.NoError(t, gitutil.Run(ctx, source, "clone", "--bare", source, path))
+		testutil.PinGitTestConfig(t, path)
 		require.NoError(t, (gitutil.Repository{GitDir: path}).Run(ctx, "config", "http.receivepack", "true"))
 	}
 	const username, password = "reviewed-test-user", "reviewed-test-password"

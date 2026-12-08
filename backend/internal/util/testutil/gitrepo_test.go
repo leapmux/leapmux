@@ -75,6 +75,24 @@ func TestNewGitRepo_DisablesBackgroundWriters(t *testing.T) {
 	}
 }
 
+// A bare clone that a test creates carries none of those settings until the
+// test pins them, and a push into it runs Git's automatic maintenance.
+func TestPinGitTestConfig_PinsABareClone(t *testing.T) {
+	t.Parallel()
+
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	git(t, NewGitRepo(t), "clone", "--bare", ".", bare)
+	PinGitTestConfig(t, bare)
+	for _, tc := range []struct{ key, want string }{
+		{"core.fsmonitor", "false"},
+		{"gc.auto", "0"},
+		{"maintenance.auto", "false"},
+		{"core.longpaths", "true"},
+	} {
+		assert.Equal(t, tc.want, git(t, bare, "config", "--local", tc.key), tc.key)
+	}
+}
+
 // The repos are handed to tests that add worktrees, so a materialized copy has
 // to be a fully working repo and not merely a directory of the right shape.
 func TestNewGitRepo_SupportsWorktrees(t *testing.T) {
