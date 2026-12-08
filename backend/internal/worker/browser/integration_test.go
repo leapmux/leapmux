@@ -25,8 +25,10 @@ import (
 )
 
 // integrationTimeout limits one wait of an integration test. A cold start of
-// Chrome for Testing takes about a second; a loaded CI runner takes longer.
-const integrationTimeout = 60 * time.Second
+// Chrome for Testing takes about a second; a loaded CI runner takes longer,
+// and several browser tests share one runner, so a popup or a pick can wait
+// well past a minute.
+const integrationTimeout = 90 * time.Second
 
 type harness struct {
 	t       *testing.T
