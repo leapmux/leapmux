@@ -277,7 +277,8 @@ try {
       '--json',
     ]))
     assert.equal(data.destinations.length, 1)
-    const { destination_id: id } = data.destinations[0].status
+    // Each destination reports the GetDeveloperToolsResponse, which holds the DeveloperToolsStatus.
+    const { destination_id: id } = data.destinations[0].status.status
     assert.equal(typeof id, 'string')
     assert(id.length > 0)
     return id
