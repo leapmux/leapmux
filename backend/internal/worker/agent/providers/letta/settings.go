@@ -139,16 +139,12 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	}
 	a.Mu.Lock()
 	modelChanged := a.settings.model != previous.model
-	observedMoved := a.settings.observed() != previous.observed()
 	a.Mu.Unlock()
 	if modelChanged {
 		a.requestQuotaRefresh()
 	}
-	if observedMoved {
-		// The observed level is never stored, so the refresh is empty. It makes the
-		// Worker publish the option groups again, with the level that now runs.
-		a.sink.PersistSettingsRefresh(optionmap.Map{})
-	}
+	// The Worker publishes the live option groups after a live update, so an observed
+	// level that moved needs no refresh of its own here.
 	return a.SettingsSnapshot()
 }
 

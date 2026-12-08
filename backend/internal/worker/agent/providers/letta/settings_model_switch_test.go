@@ -194,10 +194,10 @@ func TestLettaModelSwitchConfirmsNativeEffort(t *testing.T) {
 	}
 }
 
-// The Worker publishes the option groups again only after a settings refresh, so a
-// switch that moves the observed level sends one. It carries no effort, because
-// nobody chose one.
-func TestLettaModelSwitchPublishesTheObservedLevel(t *testing.T) {
+// A switch that moves the observed level reports it in the option groups, and the
+// Worker publishes those after a live update. The update sends no refresh of its own,
+// which could only carry an effort that nobody chose.
+func TestLettaModelSwitchReportsTheObservedLevel(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	fake, a := newLettaModelSwitchAgentWithSink(t, sink, "openai/one", "")
@@ -209,8 +209,7 @@ func TestLettaModelSwitchPublishesTheObservedLevel(t *testing.T) {
 	result := waitModeResult(t, returned)
 	assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
 	assert.Equal(t, "low", lettaObservedEffort(a))
-	require.Equal(t, 1, sink.SettingsRefreshCount(), "the new observed level needs a published catalog")
-	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh stores no level that nobody chose")
+	assert.Zero(t, sink.SettingsRefreshCount(), "the Worker publishes the live catalog after a live update")
 }
 
 // update_model applies a preset of the new model, and the native store replaces the
