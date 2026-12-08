@@ -105,6 +105,16 @@ describe('awaitTabCloseOutcome', () => {
     await expect(waiter.outcome).resolves.toBe(confirmed)
   })
 
+  it('still resolves undefined when the identity ends after a reconnect', async () => {
+    const waiter = awaitTabCloseOutcome('w-1')
+
+    pool.abort()
+    identity.abort()
+
+    await expect(waiter.outcome).resolves.toBeUndefined()
+    expect(pendingTabCloseWorkers()().has('w-1')).toBe(false)
+  })
+
   it('keeps waiting through a pool close without an identity', async () => {
     signedIn = false
     const waiter = awaitTabCloseOutcome('w-1')
