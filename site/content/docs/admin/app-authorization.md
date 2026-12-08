@@ -64,6 +64,10 @@ Every grant is a set of scopes rendered as plain-language sentences on the conse
 | `admin:settings` | Change this Hub's settings, including its security policy and its sign-in providers. |
 | `admin:workers` | Administer every Worker on this Hub. |
 | `admin:apps` | Register, edit, vouch for, retire, and delete the Hub's app registrations. |
+| `browser:read` | See the pages in your browser tabs, including their text, screenshots, console messages, and network requests. |
+| `browser:write` | Take control of your browser tabs, open pages, click, type, upload files, and run scripts in them. |
+
+A connected app can inspect Browser tabs with `browser:read`. With `browser:write`, it can also act in the browser, take control, and hand control back. Uploading files from a Worker's filesystem additionally requires `file:read`, and opening or driving a browser tab routed through another Worker's network additionally requires `tunnel:open`. See [Browser tab permissions](/docs/using/browser/#who-counts-as-the-user).
 
 Four rules govern all grants:
 

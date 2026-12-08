@@ -35,6 +35,9 @@ type mockResponseWriter struct {
 
 func (m *mockResponseWriter) SendResponse(_ *leapmuxv1.InnerRpcResponse) error { return nil }
 func (m *mockResponseWriter) SendError(_ int32, _ string) error                { return nil }
+func (m *mockResponseWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
+	return nil
+}
 func (m *mockResponseWriter) SendStream(_ *leapmuxv1.InnerStreamMessage) error {
 	if fn := m.onSend.Load(); fn != nil {
 		(*fn)()

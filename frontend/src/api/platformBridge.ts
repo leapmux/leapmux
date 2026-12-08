@@ -1,5 +1,6 @@
 import type { DescMessage, MessageInitShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { TunnelBindFailure } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
@@ -62,6 +63,7 @@ import {
   BrowserAuthKind as ProtoBrowserAuthKind,
   ProxyHttpResponseSchema,
   RelayReadResponseSchema,
+  TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import * as setup from '~/generated/proto/leapmux/v1/setup_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
@@ -70,6 +72,7 @@ import { trailingDebounce } from '~/lib/debounce'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
+import { createNotificationClickRouter } from './desktopNotificationClicks'
 
 export type PlatformMode = 'web' | 'tauri-desktop-solo' | 'tauri-desktop-distributed' | 'tauri-mobile-distributed'
 
@@ -297,14 +300,13 @@ export interface TunnelInfo extends TunnelFields {
 }
 
 /**
- * A create's outcome: the created row, or the Worker key mismatch that
- * refused it. A mismatch is a RESULT, not a failure — it carries the two
- * complete bundles the caller compares and acts on. Any other refusal rejects.
- * Mirrors the CreateTunnelResponse oneof.
+ * Mirrors the CreateTunnelResponse oneof. Worker key mismatches carry both
+ * complete key bundles. Classified bind failures carry a reason and display text.
  */
 export type CreateTunnelResult
   = | { kind: 'created', info: TunnelInfo }
     | { kind: 'workerKeyMismatch', keyMismatch: TunnelKeyMismatch }
+    | { kind: 'bindFailure', bindFailure: Pick<TunnelBindFailure, 'reason' | 'message'> }
 
 /** One tunnel listing: the rows and the channel epoch they were read under. */
 export interface ListTunnelsResult {
@@ -895,6 +897,36 @@ function loadTauriOpener() {
 
 function loadTauriNotification() {
   return (cachedTauriNotification ??= import('@tauri-apps/plugin-notification'))
+}
+
+/** A positive 32-bit notification id, which is the range that the plugin takes. */
+function randomNotificationId(): number {
+  return (crypto.getRandomValues(new Uint32Array(1))[0]! % 0x7FFFFFFF) + 1
+}
+
+function newNotificationClickRouter() {
+  return createNotificationClickRouter({
+    listen: async (handler) => {
+      const { onAction } = await loadTauriNotification()
+      return onAction(handler)
+    },
+    nextId: randomNotificationId,
+  })
+}
+
+/** What a click on each desktop notification of this page opens. */
+let notificationClicks = newNotificationClickRouter()
+
+/** A notification that the desktop app shows, and what a click on it opens. */
+export interface DesktopAppNotification {
+  title: string
+  body: string
+  /**
+   * Open what the notification is about. A click on the notification runs it
+   * after the shell brought the main window forward, which it does for every
+   * click (`notification_click.rs`).
+   */
+  open?: (() => void) | undefined
 }
 
 async function tauriInvoke<T>(
@@ -2034,6 +2066,7 @@ export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
 
 export function resetDesktopBridgeStateForTests(): void {
   resetDesktopSessionBindingsForTests()
+  notificationClicks = newNotificationClickRouter()
   tunnelSession.resetForTests()
   localWorkerSession.resetForTests()
   sidecarLogListenerGen++
@@ -2128,8 +2161,8 @@ export const platformBridge = {
   },
   // The sidecar checks the id before acting on a close. It runs open and
   // close requests on separate goroutines, so a stale close can arrive late.
-  async openChannelRelay(relayId: number, receiver: RelayReceiver): Promise<boolean> {
-    return openRelay('open_channel_relay', { relayId }, receiver)
+  async openChannelRelay(relayId: number, receiver: ChannelRelayReceiver): Promise<boolean> {
+    return openRelay({ kind: 'channel', receiver }, relayId)
   },
   async sendChannelMessage(relayId: number, data: ArrayBuffer | Uint8Array): Promise<void> {
     await tauriInvoke('send_channel_message', data, {
@@ -2152,8 +2185,7 @@ export const platformBridge = {
     workspaceIds: string[] = [],
     resume?: { hlc: { physical: bigint, logical: bigint, clientId: string }, epoch: bigint } | null,
   ): Promise<boolean> {
-    return openRelay('open_userevents_relay', {
-      relayId,
+    return openRelay({ kind: 'userEvents', receiver }, relayId, {
       workspaceIds,
       resumeHlc: resume
         ? formatHlcWire(resume.hlc)
@@ -2161,7 +2193,7 @@ export const platformBridge = {
       resumeEpoch: resume
         ? resume.epoch.toString()
         : null,
-    }, receiver)
+    })
   },
   async closeUserEventsRelay(relayId: number): Promise<void> {
     await tauriInvoke('close_userevents_relay', { relayId })
@@ -2275,7 +2307,7 @@ export const platformBridge = {
       const expectedUserId = tunnelSession.requireAccount(scope)
       if (!expectedWorkerKeysHex)
         throw new Error('Could not read a verified Worker key. Try again.')
-      return invokeSidecar<CreateTunnelResult>(invoke, 'create_tunnel', {
+      const result = await invokeSidecar<CreateTunnelResult>(invoke, 'create_tunnel', {
         config: {
           ...config,
           expectedWorkerKeysHex,
@@ -2283,6 +2315,12 @@ export const platformBridge = {
           channelEpoch,
         },
       })
+      if (result.kind === 'bindFailure'
+        && result.bindFailure.reason !== TunnelBindFailureReason.ADDRESS_IN_USE
+        && result.bindFailure.reason !== TunnelBindFailureReason.ADDRESS_UNAVAILABLE) {
+        throw new Error('The desktop returned an unknown tunnel bind failure.')
+      }
+      return result
     })
   },
   deleteTunnel(tunnelId: string, scope: WorkerTrustScope): Promise<void> {
@@ -2394,13 +2432,22 @@ export const platformBridge = {
     const result = await requestPermission()
     return result === 'granted'
   },
-  async showNotification(title: string, body: string, _tag?: string): Promise<void> {
+  async showNotification(notification: DesktopAppNotification): Promise<void> {
     if (!isTauriApp())
       return
     const { isPermissionGranted, sendNotification } = await loadTauriNotification()
     if (!(await isPermissionGranted()))
       throw new Error('notification permission denied')
-    sendNotification({ title, body })
+    const id = notification.open
+      ? await notificationClicks.register(notification.open)
+      : undefined
+    sendNotification({
+      title: notification.title,
+      body: notification.body,
+      ...(id === undefined
+        ? {}
+        : { id }),
+    })
   },
 }
 
@@ -2416,6 +2463,8 @@ function ipcBytes(payload: unknown): ArrayBuffer | null {
   if (payload instanceof ArrayBuffer)
     return payload
   if (ArrayBuffer.isView(payload)) {
+    if (payload.byteOffset === 0 && payload.byteLength === payload.buffer.byteLength && payload.buffer instanceof ArrayBuffer)
+      return payload.buffer
     const view = new Uint8Array(payload.buffer, payload.byteOffset, payload.byteLength)
     return new Uint8Array(view).buffer
   }
@@ -2436,30 +2485,46 @@ export interface RelayReceiver {
   onMessage: (message: RelayMessage) => void
 }
 
+/** The receiver of the channel relay, which carries many channels. */
+export interface ChannelRelayReceiver extends RelayReceiver {
+  /**
+   * The native relay shed this channel because the renderer fell behind: it
+   * dropped the channel's queued frames, and drops its later ones. The relay
+   * itself stays open for every other channel.
+   */
+  onChannelOverflow: (channelId: string) => void
+}
+
+type NativeRelay
+  = | { kind: 'channel', receiver: ChannelRelayReceiver }
+    | { kind: 'userEvents', receiver: RelayReceiver }
+
 async function openRelay(
-  command: 'open_channel_relay' | 'open_userevents_relay',
-  args: Record<string, unknown>,
-  receiver: RelayReceiver,
+  relay: NativeRelay,
+  relayId: number,
+  args?: Record<string, unknown>,
 ): Promise<boolean> {
   const { invoke } = await loadTauriCore()
-  if (receiver.isAbandoned())
+  if (relay.receiver.isAbandoned())
     return false
 
-  await invoke(command, args)
-  const relayId = args.relayId as number
-  const readCommand = command === 'open_channel_relay'
-    ? 'read_channel_relay'
-    : 'read_userevents_relay'
-  void pumpRelay(readCommand, relayId, receiver, invoke)
+  const command = relay.kind === 'channel'
+    ? 'open_channel_relay'
+    : 'open_userevents_relay'
+  await invoke(command, { ...args, relayId })
+  void pumpRelay(relay, relayId, invoke)
   return true
 }
 
 async function pumpRelay(
-  command: 'read_channel_relay' | 'read_userevents_relay',
+  relay: NativeRelay,
   relayId: number,
-  receiver: RelayReceiver,
   invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>,
 ): Promise<void> {
+  const { receiver } = relay
+  const command = relay.kind === 'channel'
+    ? 'read_channel_relay'
+    : 'read_userevents_relay'
   let cursor = 0n
   try {
     while (!receiver.isAbandoned()) {
@@ -2476,7 +2541,18 @@ async function pumpRelay(
       cursor = delivery.cursor
       if (delivery.item.case === 'data') {
         const data = delivery.item.value
-        receiver.onMessage(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+        const buffer = data.byteOffset === 0 && data.byteLength === data.buffer.byteLength && data.buffer instanceof ArrayBuffer
+          ? data.buffer
+          : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer
+        receiver.onMessage(buffer)
+        continue
+      }
+      if (delivery.item.case === 'channelOverflow') {
+        // Only the channel relay carries channels. A shed on any other relay
+        // is a protocol error, which closes it like any other.
+        if (relay.kind !== 'channel')
+          throw new Error('native relay shed a channel on a relay that carries none')
+        relay.receiver.onChannelOverflow(delivery.item.value)
         continue
       }
       if (delivery.item.case === 'close') {

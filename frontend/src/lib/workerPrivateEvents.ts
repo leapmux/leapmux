@@ -47,8 +47,17 @@ export interface WorkerNotification {
 
 // One stream per call, so a single fixed backoff key suffices.
 const RECONNECT_KEY = 'reconnect'
-const RECONNECT_INITIAL_MS = 250
-const RECONNECT_MAX_MS = 8000
+
+/**
+ * The reconnect backoff of a per-Worker E2EE stream that the shell or a pane
+ * keeps open: this module's private events, and a Browser tab's live view
+ * (`openBrowserStream`). One value, so the two streams that share a channel
+ * cannot drift apart in how hard they redial it.
+ */
+export const WORKER_STREAM_RECONNECT_BACKOFF = {
+  initialMs: 250,
+  maxMs: 8000,
+} as const
 
 interface OpenStreamOpts {
   workerId: string
@@ -144,10 +153,7 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
 
   // Shared jittered backoff (matching useUserEvents / useWorkspaceConnection)
   // in place of the previous hand-rolled, jitter-free doubling closure.
-  const reconnectBackoff = createExponentialBackoff<string>({
-    initialMs: RECONNECT_INITIAL_MS,
-    maxMs: RECONNECT_MAX_MS,
-  })
+  const reconnectBackoff = createExponentialBackoff<string>({ ...WORKER_STREAM_RECONNECT_BACKOFF })
 
   const start = async () => {
     // eslint-disable-next-line no-unmodified-loop-condition

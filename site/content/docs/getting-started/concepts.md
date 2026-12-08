@@ -106,9 +106,9 @@ Everything in the LeapMux interface fits into one nested hierarchy:
 - **Owner (user account)** — You own every workspace, agent, and terminal you create. Workspaces are strictly owner-only with no cross-user sharing, even on a multi-user Hub. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
 - **Workspace** — The top-level container for a unit of work, grouped under **In progress** and **Archived** in the left sidebar. See [Workspaces](/docs/using/workspaces/).
 - **Tiling layout and floating windows** — Inside a workspace, the center panel arranges panes into **tiles** (a single tab bar and active view), horizontal or vertical **splits**, multi-pane **grids**, and movable **floating windows**. See [Tabs & Layout](/docs/using/tabs-and-layout/).
-- **Tab** — Holds an **Agent** chat, a **Terminal** shell, a **File** viewer or git diff, or an **Image** viewer. Each tab runs on a specific Worker and can use its own linked git worktree and branch. Creating a tab saves its placement on the Hub, starts the resource on the Worker, and syncs it to your other open clients.
+- **Tab** — Holds an **Agent** chat, a **Terminal** shell, a live **Browser** page, a **File** viewer or git diff, an **Image** viewer, an **Artifact** viewer, or the **Artifacts Library**. Each tab runs on a specific Worker (or reads workspace artifacts from the Hub) and can use its own linked git worktree and branch. Creating a tab saves its placement on the Hub, starts the resource on the Worker, and syncs it to your other open clients.
 
-See [Coding Agents](/docs/using/coding-agents/), [Terminals](/docs/using/terminals/), [File Browser](/docs/using/file-browser/), and [Worktrees & Branches](/docs/using/worktrees-and-branches/).
+See [Coding Agents](/docs/using/coding-agents/), [Terminals](/docs/using/terminals/), [Browser Tabs](/docs/using/browser/), [File Browser](/docs/using/file-browser/), [Interactive Artifacts](/docs/using/interactive-artifacts/), and [Worktrees & Branches](/docs/using/worktrees-and-branches/).
 
 ## End-to-end encrypted channels
 

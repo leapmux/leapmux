@@ -823,7 +823,7 @@ task clean-desktop    # Remove desktop binaries, bundles, the generated contract
 Build Docker images containing the full LeapMux stack:
 
 ```bash
-# Build both Alpine and Ubuntu images
+# Build every image: Alpine and Ubuntu, each without and with a browser
 task docker-build
 
 # Build only Alpine
@@ -831,7 +831,13 @@ task docker-build-alpine
 
 # Build only Ubuntu
 task docker-build-ubuntu
+
+# Build only Alpine or Ubuntu with a browser for browser tabs
+task docker-build-alpine-browser
+task docker-build-ubuntu-browser
 ```
+
+See the [Browser Tabs guide](https://leapmux.dev/docs/using/browser/) for opening and driving a tab. A browser image runs `leapmux daemon worker browser check --stray-traffic` as its last build step, so a browser that cannot start, or that connects to the network by itself, fails the build.
 
 The default build targets `linux/amd64` and `linux/arm64`.
 You can override the platform and tag:
@@ -842,7 +848,7 @@ task docker-build-alpine PLATFORM=linux/amd64 TAG=leapmux:dev
 
 The image uses a multi-stage build (buf, Bun, Go). `versions.env` at the repository root holds the versions of the tools and the base images.
 
-After GitHub Actions publishes both image variants, it deletes untagged versions from `ghcr.io/leapmux/leapmux` that were last updated more than seven days ago.
+After GitHub Actions publishes every image variant, it deletes untagged versions from `ghcr.io/leapmux/leapmux` that were last updated more than seven days ago.
 It preserves tagged versions and every manifest that a tagged or recent version needs.
 Each run deletes up to 300 versions, oldest first, and stops early if it reaches the GitHub API request budget.
 

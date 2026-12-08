@@ -205,6 +205,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
         <Show when={!props.isArchived}>
           {startItem(startLabel('New agent'), 'workspace-repo-new-agent', a => props.startActions?.onNewAgentAt(a))}
           {startItem(startLabel('New terminal'), 'workspace-repo-new-terminal', a => props.startActions?.onNewTerminalAt(a))}
+          {startItem(startLabel('New browser'), 'workspace-repo-new-browser', a => props.startActions?.onNewBrowserAt(a))}
           <hr />
         </Show>
         <RepositoryMenuItems
@@ -248,6 +249,7 @@ export const WorkspaceContextMenu: Component<WorkspaceContextMenuProps> = (props
       <Show when={repos().length === 0 && !props.isArchived}>
         {menuItem('New agent...', () => props.startActions?.onNewAgentAt(startAtWorkspace()), 'workspace-new-agent')}
         {menuItem('New terminal...', () => props.startActions?.onNewTerminalAt(startAtWorkspace()), 'workspace-new-terminal')}
+        {menuItem('New browser...', () => props.startActions?.onNewBrowserAt(startAtWorkspace()), 'workspace-new-browser')}
       </Show>
 
       <RepositoryTargetMenu

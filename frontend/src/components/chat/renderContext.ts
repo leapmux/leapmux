@@ -370,6 +370,10 @@ export interface UserMessageRenderContext extends MarkdownRenderContext {
    * while the host is absent.
    */
   tabTitle?: ((tabId: string) => string | undefined) | undefined
+  /** Focus an open Browser tab referred to by a `leapmux-browser-pick` card. */
+  onFocusBrowserTab?: ((tabId: string) => void) | undefined
+  /** Promote a picked element's crop image from its owning Browser tab into Artifacts. */
+  onSavePickCrop?: ((tabId: string, pickId: string) => Promise<void>) | undefined
 }
 
 /** The capability union that the exhaustive row renderer dispatches. */

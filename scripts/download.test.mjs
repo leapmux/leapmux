@@ -379,6 +379,135 @@ describe('downloadFile', () => {
     expect(failure.message).toBe(`Downloading ${URL_UNDER_TEST} failed: The operation was aborted due to timeout. The next attempt would start after the 900s download deadline.`)
     expect(recorded.lines.at(-1)).toEndWith('Giving up: The next attempt would start after the 900s download deadline.')
   })
+
+  it('cancels the response body on non-OK responses across retries and fatal errors', async () => {
+    const cancelled = []
+    const trackedResponse = (status, label) => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(label))
+      },
+      cancel() {
+        cancelled.push(label)
+      },
+    }), { status })
+
+    const destination = join(fixture(), 'asset')
+    const recorded = recorder()
+    const retryResponses = [
+      trackedResponse(503, 'first-503'),
+      trackedResponse(502, 'second-502'),
+      new Response('ok-bytes'),
+    ]
+    await downloadFile(URL_UNDER_TEST, destination, {
+      fetchImpl: async () => retryResponses.shift(),
+      ...recorded,
+    })
+    expect(readFileSync(destination, 'utf8')).toBe('ok-bytes')
+    expect(cancelled).toEqual(['first-503', 'second-502'])
+
+    await expect(downloadFile(URL_UNDER_TEST, join(fixture(), 'missing'), {
+      fetchImpl: async () => trackedResponse(404, 'fatal-404'),
+      ...recorder(),
+    })).rejects.toThrow('HTTP 404')
+    expect(cancelled).toEqual(['first-503', 'second-502', 'fatal-404'])
+  })
+
+  it('streams response chunks to disk without buffering through arrayBuffer', async () => {
+    const dir = fixture()
+    const destination = join(dir, 'asset')
+    const encoder = new TextEncoder()
+    const chunks = ['first-chunk-', 'second-chunk-', 'third-chunk']
+    const response = new Response(new ReadableStream({
+      start(controller) {
+        for (const chunk of chunks)
+          controller.enqueue(encoder.encode(chunk))
+        controller.close()
+      },
+    }))
+    response.arrayBuffer = () => {
+      throw new Error('must stream')
+    }
+
+    await downloadFile(URL_UNDER_TEST, destination, {
+      fetchImpl: async () => response,
+      retries: 0,
+      log: () => {},
+    })
+    expect(readFileSync(destination, 'utf8')).toBe('first-chunk-second-chunk-third-chunk')
+    expect(readdirSync(dir)).toEqual(['asset'])
+  })
+
+  it('writes an empty destination when the response has no body', async () => {
+    const dir = fixture()
+    const destination = join(dir, 'empty')
+    await downloadFile(URL_UNDER_TEST, destination, {
+      fetchImpl: async () => new Response(null),
+      retries: 0,
+      log: () => {},
+    })
+    expect(readFileSync(destination)).toEqual(new Uint8Array())
+    expect(readdirSync(dir)).toEqual(['empty'])
+  })
+
+  it('retries a mid-stream failure and leaves no temporary file behind', async () => {
+    const dir = fixture()
+    const destination = join(dir, 'asset')
+    const encoder = new TextEncoder()
+    const failingStreamResponse = () => {
+      let sentFirst = false
+      const response = new Response(new ReadableStream({
+        pull(controller) {
+          if (!sentFirst) {
+            sentFirst = true
+            controller.enqueue(encoder.encode('partial-bytes'))
+            return
+          }
+          controller.error(new Error('stream reset'))
+        },
+      }))
+      response.arrayBuffer = () => {
+        throw new Error('must stream')
+      }
+      return response
+    }
+    const successStreamResponse = () => {
+      const response = new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('complete-bytes'))
+          controller.close()
+        },
+      }))
+      response.arrayBuffer = () => {
+        throw new Error('must stream')
+      }
+      return response
+    }
+
+    const partialPresentOnRetry = []
+    const recorded = recorder()
+    const fetched = scriptedFetch(failingStreamResponse, successStreamResponse)
+    await downloadFile(URL_UNDER_TEST, destination, {
+      ...fetched,
+      log: recorded.log,
+      sleep: async (ms) => {
+        recorded.delays.push(ms)
+        partialPresentOnRetry.push(existsSync(`${destination}.partial`))
+      },
+    })
+    expect(fetched.calls).toBe(2)
+    expect(partialPresentOnRetry).toEqual([false])
+    expect(readFileSync(destination, 'utf8')).toBe('complete-bytes')
+    expect(readdirSync(dir)).toEqual(['asset'])
+
+    const exhaustedDir = fixture()
+    const exhaustedDest = join(exhaustedDir, 'asset')
+    await expect(downloadFile(URL_UNDER_TEST, exhaustedDest, {
+      ...scriptedFetch(failingStreamResponse),
+      ...recorder(),
+      retries: 1,
+    })).rejects.toThrow('stream reset')
+    expect(readdirSync(exhaustedDir)).toEqual([])
+  })
 })
 
 describe('retryDelay', () => {

@@ -13,9 +13,11 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"connectrpc.com/connect/v2"
 	"github.com/coder/websocket"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -134,8 +136,20 @@ func AdoptWireMaxMessageSize(wire uint64) (int, error) {
 // instead of in several packages whose tests would only notice the day they
 // disagree.
 func NewErrorResponse(code int32, message string) *leapmuxv1.InnerRpcResponse {
+	return NewDomainErrorResponse(code, message, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED)
+}
+
+// NewDomainErrorResponse constructs an error InnerRpcResponse annotated with
+// the originating subsystem domain.
+func NewDomainErrorResponse(code int32, message string, domain leapmuxv1.RpcErrorDomain) *leapmuxv1.InnerRpcResponse {
+	return NewErrorResponseWithDetails(code, message, domain, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+
+// NewErrorResponseWithDetails constructs an error InnerRpcResponse annotated
+// with the originating subsystem domain and machine-readable reason.
+func NewErrorResponseWithDetails(code int32, message string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) *leapmuxv1.InnerRpcResponse {
 	return &leapmuxv1.InnerRpcResponse{Result: &leapmuxv1.InnerRpcResponse_Error{
-		Error: &leapmuxv1.RpcError{Code: code, Message: message},
+		Error: &leapmuxv1.RpcError{Code: code, Message: message, Domain: domain, Reason: reason},
 	}}
 }
 
@@ -159,6 +173,8 @@ func NewPayloadResponse(payload []byte) *leapmuxv1.InnerRpcResponse {
 type RPCError struct {
 	Code    int32
 	Message string
+	Domain  leapmuxv1.RpcErrorDomain
+	Reason  leapmuxv1.RpcErrorReason
 }
 
 func (e *RPCError) Error() string {
@@ -186,14 +202,31 @@ func ErrorOf(rpcErr *leapmuxv1.RpcError) error {
 	if rpcErr == nil {
 		return nil
 	}
-	return &RPCError{Code: rpcErr.GetCode(), Message: rpcErr.GetMessage()}
+	return &RPCError{
+		Code:    rpcErr.GetCode(),
+		Message: rpcErr.GetMessage(),
+		Domain:  rpcErr.GetDomain(),
+		Reason:  rpcErr.GetReason(),
+	}
 }
 
 // NewStreamError is the single constructor for the InnerStreamMessage that
 // fails a stream. It sets End as well as Error, because the frame ends the
 // stream, and a reader that checks only End must stop too.
 func NewStreamError(code int32, message string) *leapmuxv1.InnerStreamMessage {
-	return &leapmuxv1.InnerStreamMessage{End: true, Error: &leapmuxv1.RpcError{Code: code, Message: message}}
+	return NewStreamDomainError(code, message, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED)
+}
+
+// NewStreamDomainError constructs a stream-ending error annotated with the
+// originating subsystem domain.
+func NewStreamDomainError(code int32, message string, domain leapmuxv1.RpcErrorDomain) *leapmuxv1.InnerStreamMessage {
+	return NewStreamErrorWithDetails(code, message, domain, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+
+// NewStreamErrorWithDetails constructs a stream-ending error annotated with
+// the originating subsystem domain and machine-readable reason.
+func NewStreamErrorWithDetails(code int32, message string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) *leapmuxv1.InnerStreamMessage {
+	return &leapmuxv1.InnerStreamMessage{End: true, Error: &leapmuxv1.RpcError{Code: code, Message: message, Domain: domain, Reason: reason}}
 }
 
 // FrameSealer and FrameOpener are the halves of a Noise session that a frame needs.
@@ -685,6 +718,54 @@ func ReadChannelMessage(ctx context.Context, ws *websocket.Conn) (*leapmuxv1.Cha
 		return nil, err
 	}
 	return msg, nil
+}
+
+// channelMessageChannelIDField is the field number of ChannelMessage.channel_id,
+// read from the generated descriptor, so renumbering channel.proto cannot leave
+// PeekChannelID reading another field.
+var channelMessageChannelIDField = (&leapmuxv1.ChannelMessage{}).ProtoReflect().
+	Descriptor().Fields().ByName("channel_id").Number()
+
+// PeekChannelID reads the channel id of a ChannelMessage frame as /ws/channel
+// carries it -- a 4-byte big-endian length, then the protobuf -- without
+// decoding the rest: the ciphertext is skipped, not copied. It reports false
+// for a frame with no channel id, and for a frame that a full decode would
+// refuse up to that point: a short frame, a length prefix that does not match,
+// a malformed field, or an id that is not UTF-8. A repeated id yields its last
+// value, as a full decode does.
+func PeekChannelID(frame []byte) (string, bool) {
+	if len(frame) < contracts.LengthPrefixBytes {
+		return "", false
+	}
+	payload := frame[contracts.LengthPrefixBytes:]
+	if uint64(binary.BigEndian.Uint32(frame[:contracts.LengthPrefixBytes])) != uint64(len(payload)) {
+		return "", false
+	}
+	var id string
+	for len(payload) > 0 {
+		num, typ, n := protowire.ConsumeTag(payload)
+		if n < 0 || !num.IsValid() {
+			return "", false
+		}
+		payload = payload[n:]
+		if num == channelMessageChannelIDField {
+			if typ != protowire.BytesType {
+				return "", false
+			}
+			value, n := protowire.ConsumeString(payload)
+			if n < 0 || !utf8.ValidString(value) {
+				return "", false
+			}
+			id, payload = value, payload[n:]
+			continue
+		}
+		n = protowire.ConsumeFieldValue(num, typ, payload)
+		if n < 0 {
+			return "", false
+		}
+		payload = payload[n:]
+	}
+	return id, id != ""
 }
 
 // UserEventsReadLimit is the per-message read budget for /ws/userevents

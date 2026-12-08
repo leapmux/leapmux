@@ -68,8 +68,8 @@ func (s *eventStream) syncFeeds() {
 			if wantTerminals {
 				interest.terminals = append(interest.terminals, tab.ID)
 			}
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
-			// File and image tabs produce no WatchEvents traffic, but their
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED:
+			// File, image, artifact, artifacts and browser tabs produce no WatchEvents traffic, but their
 			// Worker stays in want so private events (tab.renamed, tab.status,
 			// notifications) still stream when selected.
 		}

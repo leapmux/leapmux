@@ -111,6 +111,7 @@ export function ArtifactDocument(props: {
   dataOnly?: boolean
   inline?: boolean | undefined
   readiness?: RenderReadiness | undefined
+  onOpenInOfflineBrowserTab?: (() => void) | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
   const view = () => artifactViewState(props.workerId, revisionId())
@@ -157,7 +158,11 @@ export function ArtifactDocument(props: {
             )}
           </Match>
           <Match when={document.kind === 'html'}>
-            <ArtifactHtmlPreview bytes={props.body.bytes} visible={props.visible} />
+            <ArtifactHtmlPreview
+              bytes={props.body.bytes}
+              visible={props.visible}
+              onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
+            />
           </Match>
           <Match when={document.kind === 'image'}>
             <ArtifactRaster

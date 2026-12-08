@@ -1,0 +1,105 @@
+{
+  "_readme": "Differential conformance corpus for leapmux-browser-pick text blocks. Go formats each pick with formatPickBlock and asserts exact equality with expectedBlock; TypeScript parses expectedBlock with parseUserBrowserPickSegments and asserts exact equality with expectedParsed.",
+  "cases": [
+    {
+      "name": "full_pick_with_source_and_errors",
+      "tabId": "tab-1",
+      "pick": {
+        "pageId": "p-1",
+        "pickId": "pick-42",
+        "url": "https://app.example/settings",
+        "role": "button",
+        "name": "Save changes",
+        "ref": "e12",
+        "locator": "css=[data-testid=\"save\"]",
+        "elementPath": "main > form > button",
+        "source": {
+          "file": "src/components/Settings Form.tsx",
+          "line": 48,
+          "column": 9,
+          "component": "SettingsForm",
+          "framework": "react",
+          "approximate": false
+        },
+        "box": { "x": 10.4, "y": 20.6, "width": 120, "height": 36 },
+        "styles": [
+          { "property": "color", "value": "rgb(0, 0, 0)" },
+          { "property": "display", "value": "inline-flex" }
+        ],
+        "recentErrors": [
+          { "text": "TypeError: failed" }
+        ],
+        "outerHtml": "<button data-testid=\"save\">Save changes</button>"
+      },
+      "expectedParsed": {
+        "tabId": "tab-1",
+        "pageId": "p-1",
+        "pickId": "pick-42",
+        "url": "https://app.example/settings",
+        "role": "button",
+        "name": "Save changes",
+        "ref": "e12",
+        "locator": "css=[data-testid=\"save\"]",
+        "path": "main > form > button",
+        "source": "src/components/Settings Form.tsx:48:9 SettingsForm (react)",
+        "sourceLocation": {
+          "fileRef": "src/components/Settings Form.tsx:48:9",
+          "filePath": "src/components/Settings Form.tsx",
+          "line": 48,
+          "column": 9,
+          "component": "SettingsForm",
+          "framework": "react",
+          "approximate": false
+        },
+        "box": "10,21 120x36",
+        "styles": "color: rgb(0, 0, 0); display: inline-flex",
+        "errors": ["TypeError: failed"],
+        "html": "<button data-testid=\"save\">Save changes</button>"
+      }
+    },
+    {
+      "name": "backtick_fence_and_go_unicode_escapes",
+      "tabId": "tab-2",
+      "pick": {
+        "pageId": "p-2",
+        "pickId": "",
+        "url": "https://example.test/docs?q=a+pick:+b",
+        "role": "textbox",
+        "name": "A\u00a0\"quoted\"\\name",
+        "ref": "e3",
+        "locator": "css=textarea",
+        "elementPath": "textarea",
+        "source": {
+          "file": "src/My Components/Editor.tsx",
+          "line": 0,
+          "column": 0,
+          "component": "Editor",
+          "framework": "solid",
+          "approximate": true
+        },
+        "outerHtml": "<pre>```code```</pre>"
+      },
+      "expectedParsed": {
+        "tabId": "tab-2",
+        "pageId": "p-2",
+        "pickId": "",
+        "url": "https://example.test/docs?q=a+pick:+b",
+        "role": "textbox",
+        "name": "A\u00a0\"quoted\"\\name",
+        "ref": "e3",
+        "locator": "css=textarea",
+        "path": "textarea",
+        "source": "src/My Components/Editor.tsx Editor (solid) (approximate: the framework's metadata may be stale)",
+        "sourceLocation": {
+          "fileRef": "src/My Components/Editor.tsx",
+          "filePath": "src/My Components/Editor.tsx",
+          "component": "Editor",
+          "framework": "solid",
+          "approximate": true
+        },
+        "errors": [],
+        "html": "<pre>```code```</pre>"
+      }
+    }
+  ]
+}

@@ -42,6 +42,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -75,10 +76,14 @@ func TestFactoryLeavesDelegationUnsetWhenPinStoreCannotOpen(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "unavailable-directory")
 	require.NoError(t, os.WriteFile(dataDir, nil, 0o600))
 	_, handle := setupTestDBWithHandle(t)
-	factory := newControlIPCFactory(Params{
+	params := Params{
 		Ctx: t.Context(), Client: newTestHubClient(t, "http://127.0.0.1:0"), DB: handle,
 		WorkerID: "worker-1", DataDir: dataDir,
-	}, &service.Service{}, nil, t.Context(), nil)
+	}
+	siblings := newCrossWorker(params, nil)
+	assert.Nil(t, siblings.client, "failed pin setup must leave sibling client unset")
+	assert.Nil(t, siblings.delegation, "failed pin setup must leave delegation unset")
+	factory := newControlIPCFactory(params, &service.Service{}, nil, t.Context(), siblings)
 	t.Cleanup(func() { require.NoError(t, factory.Close()) })
 	assert.NotPanics(t, func() { factory.HoldDelegation(userid.MustNew("owner"))() })
 	assert.True(t, factory.Delegation == nil, "failed pin setup must leave a nil interface")
@@ -174,6 +179,27 @@ func TestBuildTabSync_AgentsFromDB(t *testing.T) {
 	assert.NotContains(t, tabMap, "agent-2")
 	assert.NotContains(t, tabMap, "closed-root-native-child")
 	assert.NotContains(t, tabMap, "closed-root-native-grandchild")
+}
+
+// TestBuildTabSync_ReportsBrowserTabs pins BROWSER in the inventory: the Hub
+// tombstones every owned tab that the report omits, so a missing kind would
+// delete every Browser tab on each reconnect.
+func TestBuildTabSync_ReportsBrowserTabs(t *testing.T) {
+	queries := setupTestDB(t)
+	payload, err := proto.Marshal(&leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "http://localhost:5173/"}}})
+	require.NoError(t, err)
+	require.NoError(t, queries.UpsertWorkerTabPayload(t.Context(), db.UpsertWorkerTabPayloadParams{
+		UserID:  "user-1",
+		TabID:   "browser-1",
+		TabType: int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+		Payload: payload,
+	}))
+
+	sync, err := BuildTabSync(t.Context(), queries, userid.MustNew("user-1"), "worker-1")
+	require.NoError(t, err)
+	require.Len(t, sync.GetTabs(), 1)
+	assert.Equal(t, "browser-1", sync.GetTabs()[0].GetTabId())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, sync.GetTabs()[0].GetTabType())
 }
 
 func TestBuildTabSync_TerminalsFromDB(t *testing.T) {
@@ -436,6 +462,54 @@ func TestWire_PerformsEveryStepAWorkerReliesOn(t *testing.T) {
 	// Construction must not have left the always-non-nil fields nil.
 	assert.NotNil(t, w.Service.PrivateEvents)
 	assert.NotNil(t, w.Service.TabPayloads)
+}
+
+// Wire builds the browser manager from Params.Browser and the Worker's data
+// directory, and installs the one egress dialer. The manager's probe reads
+// the settings back: a missing wiring line leaves the default browser, or a
+// download that the flags turned off.
+func TestWire_BuildsTheBrowserManagerFromTheBrowserSettings(t *testing.T) {
+	t.Run("an explicit executable", func(t *testing.T) {
+		absent := filepath.Join(t.TempDir(), "absent-chrome")
+		w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+			p.Browser = browser.DefaultSettings()
+			p.Browser.Executable = absent
+		})
+
+		assert.True(t, w.Service.BrowserEnabled)
+		assert.NotNil(t, w.Service.BrowserEgress, "every browser egress path dials through the one dialer")
+		require.NotNil(t, w.Service.Browsers)
+		availability := w.Service.Browsers.Availability(t.Context())
+		assert.False(t, availability.Available)
+		assert.Contains(t, availability.Reason, absent, "the manager probes the executable of the settings")
+	})
+
+	t.Run("the pinned browser with the download off", func(t *testing.T) {
+		if _, ok := browser.HostPin(); !ok {
+			t.Skip("Chrome for Testing has no build for this platform")
+		}
+		var dataDir string
+		w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+			p.Browser = browser.DefaultSettings()
+			p.Browser.Download = false
+			dataDir = p.DataDir
+		})
+
+		require.NotNil(t, w.Service.Browsers)
+		availability := w.Service.Browsers.Availability(t.Context())
+		assert.False(t, availability.Available)
+		assert.Contains(t, availability.Reason, "--browser-download=false")
+		assert.Contains(t, availability.Reason, dataDir, "the manager looks for the pinned browser in the Worker's data directory")
+	})
+
+	t.Run("browser tabs turned off", func(t *testing.T) {
+		w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+			p.Browser = browser.DefaultSettings()
+			p.Browser.Enabled = false
+		})
+
+		assert.False(t, w.Service.BrowserEnabled, "--browser-enabled=false refuses every browser tab")
+	})
 }
 
 // TestWire_InstallsTheAgentExitHandler pins the one call that gives a dead
@@ -741,23 +815,129 @@ func TestLiveTabForMint_SkipsAClosedTab(t *testing.T) {
 	assert.Equal(t, "term-b-open", id)
 }
 
-// The picker states an agent or a terminal tab only. A FILE or IMAGE tab is
-// never a mint target, even when it is the only active tab.
-func TestLiveTabForMint_SkipsAPayloadTab(t *testing.T) {
-	queries := setupTestDB(t)
+// openMintTestPayloadTab creates a payload tab of kind, archived or not.
+func openMintTestPayloadTab(t *testing.T, queries *db.Queries, id string, kind leapmuxv1.TabType, archived bool) {
+	t.Helper()
 	require.NoError(t, queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
 		UserID:     "user-1",
-		TabID:      "a-file-active",
-		TabType:    int64(leapmuxv1.TabType_TAB_TYPE_FILE),
+		TabID:      id,
+		TabType:    int64(kind),
 		Payload:    []byte{},
 		WorkingDir: "/tmp",
 	}))
+	if archived {
+		changed, err := queries.SetPayloadTabWorkspaceArchived(t.Context(), db.SetPayloadTabWorkspaceArchivedParams{
+			WorkspaceArchived: true, UserID: "user-1", TabID: id,
+		})
+		require.NoError(t, err)
+		require.EqualValues(t, 1, changed)
+	}
+}
+
+// The picker states an agent, a terminal, or a BROWSER tab only. A FILE or
+// IMAGE tab is never a mint target, even when it is the only active tab.
+func TestLiveTabForMint_SkipsAPayloadTab(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestPayloadTab(t, queries, "a-file-active", leapmuxv1.TabType_TAB_TYPE_FILE, false)
+	openMintTestPayloadTab(t, queries, "a-image-active", leapmuxv1.TabType_TAB_TYPE_IMAGE, false)
 	openMintTestAgent(t, queries, "b-agent-archived")
 	archiveMintTestAgent(t, queries, "b-agent-archived")
 
 	id, ok := liveTabForMint(queries)()
 	require.True(t, ok)
 	assert.Equal(t, "b-agent-archived", id)
+}
+
+// A Worker whose only tab of the user is a routed BROWSER tab must still mint
+// the bearer that the tab's route needs, so a BROWSER tab is a mint target
+// after an agent and a terminal, each active before archived. Each BROWSER tab
+// id sorts first, so a picker that ignores the order returns it.
+func TestLiveTabForMint_FallsBackToABrowserTab(t *testing.T) {
+	for name, tc := range map[string]struct {
+		open func(t *testing.T, queries *db.Queries)
+		want string
+	}{
+		"only a browser tab": {
+			open: func(*testing.T, *db.Queries) {},
+			want: "a-browser",
+		},
+		"an agent and a browser tab": {
+			open: func(t *testing.T, queries *db.Queries) { openMintTestAgent(t, queries, "b-agent") },
+			want: "b-agent",
+		},
+		"a terminal and a browser tab": {
+			open: func(t *testing.T, queries *db.Queries) { openMintTestTerminal(t, queries, "b-term") },
+			want: "b-term",
+		},
+		"an archived agent and an active browser tab": {
+			open: func(t *testing.T, queries *db.Queries) {
+				openMintTestAgent(t, queries, "b-agent-archived")
+				archiveMintTestAgent(t, queries, "b-agent-archived")
+			},
+			want: "a-browser",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			queries := setupTestDB(t)
+			openMintTestPayloadTab(t, queries, "a-browser", leapmuxv1.TabType_TAB_TYPE_BROWSER, false)
+			tc.open(t, queries)
+
+			id, ok := liveTabForMint(queries)()
+			require.True(t, ok)
+			assert.Equal(t, tc.want, id)
+		})
+	}
+}
+
+// An archived BROWSER tab still beats none: an archived tab can be one that
+// the Hub knows.
+func TestLiveTabForMint_FallsBackToAnArchivedBrowserTab(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestPayloadTab(t, queries, "a-file-active", leapmuxv1.TabType_TAB_TYPE_FILE, false)
+	openMintTestPayloadTab(t, queries, "b-browser-archived", leapmuxv1.TabType_TAB_TYPE_BROWSER, true)
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "b-browser-archived", id)
+}
+
+// The browser manager's start sweep keeps the directories of the tabs that
+// this lists: every BROWSER payload row, of every user, and nothing else.
+func TestBrowserLiveTabIDs_ListsEveryBrowserRowAndNoOtherKind(t *testing.T) {
+	queries, sqlDB := setupTestDBWithHandle(t)
+	for _, row := range []struct {
+		user, tab string
+		kind      leapmuxv1.TabType
+	}{
+		{"user-1", "browser-a", leapmuxv1.TabType_TAB_TYPE_BROWSER},
+		{"user-2", "browser-b", leapmuxv1.TabType_TAB_TYPE_BROWSER},
+		{"user-1", "file-a", leapmuxv1.TabType_TAB_TYPE_FILE},
+	} {
+		require.NoError(t, queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
+			UserID: row.user, TabID: row.tab, TabType: int64(row.kind), Payload: []byte{}, WorkingDir: "/tmp",
+		}))
+	}
+
+	live, err := browserLiveTabIDs(queries)(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, map[string]struct{}{"browser-a": {}, "browser-b": {}}, live)
+
+	require.NoError(t, sqlDB.Close())
+	_, err = browserLiveTabIDs(queries)(t.Context())
+	require.Error(t, err, "a failed read is an error, so the sweep keeps every directory")
+}
+
+// A Worker with no BROWSER tab lists none, with no error: its start sweep then
+// removes every per-tab directory, which no tab holds any more.
+func TestBrowserLiveTabIDs_ListsNothingWithoutABrowserRow(t *testing.T) {
+	queries := setupTestDB(t)
+	require.NoError(t, queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
+		UserID: "user-1", TabID: "image-a", TabType: int64(leapmuxv1.TabType_TAB_TYPE_IMAGE), Payload: []byte{}, WorkingDir: "/tmp",
+	}))
+
+	live, err := browserLiveTabIDs(queries)(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, live)
 }
 
 func TestLiveTabForMint_StatesNoTabForAWorkerWithoutTabs(t *testing.T) {
@@ -1087,6 +1267,9 @@ type wiringStubWriter struct{}
 
 func (*wiringStubWriter) SendResponse(*leapmuxv1.InnerRpcResponse) error { return nil }
 func (*wiringStubWriter) SendError(int32, string) error                  { return nil }
+func (*wiringStubWriter) SendErrorWithDetails(int32, string, leapmuxv1.RpcErrorDomain, leapmuxv1.RpcErrorReason) error {
+	return nil
+}
 func (*wiringStubWriter) SendStream(*leapmuxv1.InnerStreamMessage) error { return nil }
 func (*wiringStubWriter) ChannelID() string                              { return "" }
 func (*wiringStubWriter) MaxPayloadBudget() int                          { return 0 }

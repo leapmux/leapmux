@@ -5,7 +5,7 @@ inputs:
     description: The image's SHA-256 digest.
     required: true
   variant:
-    description: The alpine or ubuntu image variant.
+    description: The alpine, ubuntu, alpine-browser, or ubuntu-browser image variant.
     required: true
   arch:
     description: The amd64 or arm64 architecture.
@@ -23,7 +23,7 @@ runs:
         VARIANT: ${{ inputs.variant }}
         ARCH: ${{ inputs.arch }}
       run: |
-        case "$VARIANT" in alpine|ubuntu) ;; *) exit 1 ;; esac
+        case "$VARIANT" in alpine|ubuntu|alpine-browser|ubuntu-browser) ;; *) exit 1 ;; esac
         case "$ARCH" in amd64|arm64) ;; *) exit 1 ;; esac
         if [[ ! $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]; then
           echo '::error::The image digest is invalid.' >&2

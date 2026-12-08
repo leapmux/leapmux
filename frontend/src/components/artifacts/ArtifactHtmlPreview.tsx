@@ -15,6 +15,7 @@ export interface HtmlPreviewProps {
   bytes: Uint8Array
   visible: boolean
   onAnchorHandle?: ((handle: HtmlPreviewAnchorHandle) => void) | undefined
+  onOpenInOfflineBrowserTab?: (() => void) | undefined
 }
 
 export const LOADING_HTML_PREVIEW_ANCHOR_HANDLE: HtmlPreviewAnchorHandle = {
@@ -81,6 +82,7 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
             bytes={props.bytes}
             visible={isVisible()}
             onAnchorHandle={props.onAnchorHandle}
+            onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
           />
         )}
       </Show>

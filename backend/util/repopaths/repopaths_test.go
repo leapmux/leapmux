@@ -54,6 +54,32 @@ func TestGitToplevelAndExclude_RegularRepoAndSubdir(t *testing.T) {
 	runGit(t, repo, "check-ignore", "-q", ".leapmux/tmp/foo")
 }
 
+// TmpDir places a category under the top level of the repository, from any
+// directory inside it, so the exclude entry covers it; outside a repository it
+// uses the directory itself.
+func TestTmpDir(t *testing.T) {
+	t.Parallel()
+
+	repo := testutil.NewGitRepo(t)
+	sub := filepath.Join(repo, "a", "b")
+	require.NoError(t, os.MkdirAll(sub, 0o755))
+	want := filepath.Join(filepath.Clean(repo), ".leapmux", "tmp", "steer-images")
+	assert.Equal(t, want, TmpDir(repo, "steer-images"))
+	assert.Equal(t, want, TmpDir(sub, "steer-images"))
+
+	// The directory lies inside .leapmux/tmp, so EnsureTmpExcludedIfInside
+	// excludes a file in it, and Git ignores that file.
+	file := filepath.Join(TmpDir(sub, "steer-images"), "x", "shot.png")
+	top, ok := IsInsideLeapMuxTmp(file)
+	require.True(t, ok)
+	assert.Equal(t, filepath.Clean(repo), top)
+	require.NoError(t, EnsureTmpExcludedIfInside(file))
+	runGit(t, repo, "check-ignore", "-q", ".leapmux/tmp/steer-images/x/shot.png")
+
+	outside := t.TempDir()
+	assert.Equal(t, filepath.Join(outside, ".leapmux", "tmp", "browser"), TmpDir(outside, "browser"))
+}
+
 func TestGitInfoExcludePathAndEnsureTmpExcluded_LinkedWorktree(t *testing.T) {
 	t.Parallel()
 

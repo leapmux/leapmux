@@ -296,11 +296,11 @@ func TabTunnelLists(t *testing.T, bus *service.PrivateEventsBus, owner userid.Us
 	go func() {
 		defer close(done)
 		_ = bus.SnapshotAndSubscribe(ctx, owner, nil,
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(registered)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if changed := evt.GetTabTunnelsChanged(); changed != nil {
 					lists <- changed.GetSessions()
 				}

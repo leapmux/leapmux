@@ -269,7 +269,7 @@ describe('useTabCreation Git snapshot freshness', () => {
   })
 })
 
-type CreationKind = 'agent' | 'terminal' | 'file' | 'image'
+type CreationKind = 'agent' | 'terminal' | 'file' | 'image' | 'browser'
 function mockFor(kind: CreationKind) {
   return kind === 'agent'
     ? mockOpenAgent
@@ -277,14 +277,16 @@ function mockFor(kind: CreationKind) {
       ? mockOpenTerminal
       : mockRegisterPayload
 }
+// A `Record`, so a new creation kind without its tab type fails to compile.
+const TAB_TYPE_OF_KIND: Record<CreationKind, TabType> = {
+  agent: TabType.AGENT,
+  terminal: TabType.TERMINAL,
+  file: TabType.FILE,
+  image: TabType.IMAGE,
+  browser: TabType.BROWSER,
+}
 function typeFor(kind: CreationKind) {
-  return kind === 'agent'
-    ? TabType.AGENT
-    : kind === 'terminal'
-      ? TabType.TERMINAL
-      : kind === 'file'
-        ? TabType.FILE
-        : TabType.IMAGE
+  return TAB_TYPE_OF_KIND[kind]
 }
 function sentCreation(kind: CreationKind, index = 0): TabCreation {
   const request = mockFor(kind).mock.calls[index]![1]
@@ -332,6 +334,23 @@ function openKind(s: ReturnType<typeof setup>, kind: CreationKind, callbacks: Pa
         },
       },
     })
+    case 'browser': return s.coordinator.registerPayload({
+      ...origin,
+      request: {
+        payload: {
+          workingDir: '/repo',
+          kind: {
+            case: 'browser',
+            value: {
+              url: 'http://localhost:5173/',
+              ownerTabId: '',
+              boundAgentId: '',
+              networkWorkerId: '',
+            },
+          },
+        },
+      },
+    })
   }
 }
 function replyFor(s: ReturnType<typeof setup>, kind: CreationKind, index = 0) {
@@ -345,7 +364,15 @@ function replyFor(s: ReturnType<typeof setup>, kind: CreationKind, index = 0) {
 }
 
 describe('useTabCreation canonical ordering', () => {
-  for (const kind of ['agent', 'terminal', 'file', 'image'] as const) {
+  // `browser` rides here as well: its payload decides the tab type that the
+  // observer waits for, so a wrong type would never see its tab arrive.
+  for (const kind of [
+    'agent',
+    'terminal',
+    'file',
+    'image',
+    'browser',
+  ] as const) {
     it.each(['event-first', 'reply-first'] as const)(`waits for both ${kind} outcomes when %s`, async (order) => {
       const s = setup()
       const held = deferred<unknown>()
@@ -374,9 +401,36 @@ describe('useTabCreation canonical ordering', () => {
       else
         publish()
       expect(await result).toBe(true)
-      expect(observed).toHaveBeenCalledOnce()
+      expect(observed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        id: creation.tabId,
+        type: typeFor(kind),
+      }))
       expect(s.selection.activeTabForWorkspace('ws')?.id).toBe(creation.tabId)
       expect(enqueue).not.toHaveBeenCalled()
+    })
+
+    // A Browser tab's To: menu opens an agent for its picks; the new tab must
+    // not take the Browser tab's place on screen.
+    it(`adds a ${kind} tab beside the tab on screen when the origin does not select it`, async () => {
+      const s = setup()
+      s.publisher.publish(TabType.AGENT, 'on-screen', { workerId: 'worker', position: 'a' })
+      const onScreen = s.view.getAgentTab('on-screen')!
+      s.selection.setActive(onScreen)
+      const held = deferred<unknown>()
+      mockFor(kind).mockReturnValueOnce(held.promise)
+      const observed = vi.fn()
+      const result = openKind(s, kind, { onObserved: observed, select: false })
+      await settle()
+      const creation = sentCreation(kind)
+      held.resolve(replyFor(s, kind))
+      s.publisher.publish(typeFor(kind), creation.tabId, { workerId: 'worker' })
+      expect(await result).toBe(true)
+      expect(observed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: creation.tabId }))
+      expect(s.view.getById(typeFor(kind), creation.tabId)?.tileId).toBe(onScreen.tileId)
+      expect(s.selection.activeTabForWorkspace('ws')?.id).toBe('on-screen')
+      expect(s.selection.activeTabForTile(onScreen.tileId!)?.id).toBe('on-screen')
+      await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)))
+      expect(s.focusEditor).not.toHaveBeenCalled()
     })
 
     it(`ignores a late ${kind} reply after account replacement`, async () => {
@@ -401,6 +455,31 @@ describe('useTabCreation canonical ordering', () => {
       expect(s.focusEditor).not.toHaveBeenCalled()
     })
   }
+})
+
+describe('useTabCreation browser payloads', () => {
+  // The pane reads the URL and the two roles from the tab, so the tab carries
+  // them from its first frame on, before the private stream publishes the
+  // payload again.
+  it('seeds the browser fields of the new tab from its payload, and no title', async () => {
+    const s = setup()
+    const held = deferred<unknown>()
+    mockRegisterPayload.mockReturnValueOnce(held.promise)
+    const result = openKind(s, 'browser')
+    await settle()
+    const creation = sentCreation('browser')
+    held.resolve(replyFor(s, 'browser'))
+    s.publisher.publish(TabType.BROWSER, creation.tabId, { workerId: 'worker' })
+    expect(await result).toBe(true)
+    expect(s.view.getBrowserTab(creation.tabId)).toMatchObject({
+      url: 'http://localhost:5173/',
+      ownerTabId: '',
+      boundAgentId: '',
+      workingDir: '/repo',
+    })
+    // The page names a Browser tab; only a FILE payload seeds a title.
+    expect(s.metadata.get(creation.tabId)?.title).toBeUndefined()
+  })
 })
 
 describe('useTabCreation retry identity', () => {

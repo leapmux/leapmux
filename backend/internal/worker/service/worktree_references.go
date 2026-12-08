@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -31,14 +32,14 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 	}
 	tabs := make([]liveWorktreeTab, 0, len(rows))
 	for _, row := range rows {
-		if !tabTypeParticipatesInGit(row.TabType) {
+		if !tabcreation.TabTypeParticipatesInGit(row.TabType) {
 			continue
 		}
 		tab := liveWorktreeTab{
 			key:        newOwnedTabKey(row.TabType, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
 		}
-		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE {
+		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE || row.TabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			payload, err := decodeTabPayload(row.Payload)
 			tab.err = err
 			if err == nil {
@@ -367,7 +368,7 @@ func (svc *Service) retiringWorktreeTabs(ctx context.Context) ([]liveWorktreeTab
 			key:        newOwnedTabKey(kind, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
 		}
-		if kind == leapmuxv1.TabType_TAB_TYPE_FILE {
+		if kind == leapmuxv1.TabType_TAB_TYPE_FILE || kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			payload, err := decodeTabPayload(row.Payload)
 			if err == nil {
 				var payloadKind leapmuxv1.TabType

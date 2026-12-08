@@ -127,6 +127,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
     })
     useWorkspaceConnection({
       workerOnline,
+      revealTab: vi.fn(),
       chatStore: createChatStore(),
       agentInputQueueStore: createAgentInputQueueStore(),
       view: stores.view,

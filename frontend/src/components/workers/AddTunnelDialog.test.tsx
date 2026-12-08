@@ -7,6 +7,7 @@ import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TunnelKeyApprovalExpiredError, TunnelKeyPinMissingError } from '~/api/workerRpc'
 import { TunnelProvider } from '~/context/TunnelContext'
+import { TunnelBindFailureReason } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { deferred, settle } from '~/test-support/async'
 /// <reference types="vitest/globals" />
@@ -126,6 +127,48 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('AddTunnelDialog', () => {
+  it('shows a native bind failure beside Create and allows another submission', async () => {
+    vi.useFakeTimers()
+    const message = 'The address is already in use.'
+    const info = {
+      id: 't1',
+      workerId: 'w1',
+      type: 'port_forward' as const,
+      targetAddr: '127.0.0.1',
+      targetPort: 3000,
+      bindAddr: '127.0.0.1',
+      bindPort: 3001,
+    }
+    const add = vi.fn<TunnelStore['add']>()
+      .mockResolvedValueOnce({
+        kind: 'bindFailure',
+        bindFailure: { reason: TunnelBindFailureReason.ADDRESS_IN_USE, message },
+      })
+      .mockResolvedValueOnce({ kind: 'created', info })
+    const { onCreated } = renderDialog({
+      store: { add },
+    })
+    fillPortForward()
+    submit()
+
+    await vi.runOnlyPendingTimersAsync()
+    expect(screen.getByTestId('tunnel-create-error')).toHaveTextContent(message)
+    expect(screen.getByTestId('tunnel-create')).toBeEnabled()
+    expect(add).toHaveBeenCalledOnce()
+    expect(onCreated).not.toHaveBeenCalled()
+
+    fireEvent.input(screen.getByTestId('bind-port'), {
+      target: { value: '3001' },
+    })
+    submit()
+
+    await vi.runOnlyPendingTimersAsync()
+    expect(add).toHaveBeenCalledTimes(2)
+    expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ bindPort: 3001 }), authState.scope!(), undefined)
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(info)
+    expect(screen.queryByTestId('tunnel-create-error')).not.toBeInTheDocument()
+  })
+
   it('retires an open form when a new lifetime adopts the same user', () => {
     const { onClose } = renderDialog()
 
@@ -381,12 +424,46 @@ describe('AddTunnelDialog bind address validation', () => {
     expect(screen.getByText(/loopback/i)).toBeInTheDocument()
   })
 
-  it('rejects a bind address that is not an IP address at all', () => {
+  it('rejects a bind address on a non-loopback hostname', () => {
     renderDialog()
+    fireEvent.input(screen.getByTestId('bind-addr'), {
+      target: { value: 'example.test' },
+    })
+    expect(screen.getByText(/loopback/i)).toBeInTheDocument()
+  })
+
+  it('submits localhost for a port forward', async () => {
+    const { store } = renderDialog()
+    fillPortForward()
     fireEvent.input(screen.getByTestId('bind-addr'), {
       target: { value: 'localhost' },
     })
-    expect(screen.getByText(/loopback/i)).toBeInTheDocument()
+    submit()
+
+    await vi.waitFor(() => {
+      expect(store.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        type: 'port_forward',
+        bindAddr: 'localhost',
+      }), authState.scope!(), undefined)
+    })
+  })
+
+  it('submits localhost for SOCKS5 as well as port forwarding', async () => {
+    const { store } = renderDialog()
+    fireEvent.click(screen.getByDisplayValue('socks5'))
+    fireEvent.input(screen.getByTestId('bind-addr'), {
+      target: { value: 'localhost' },
+    })
+    expect(screen.queryByText(/loopback/i)).not.toBeInTheDocument()
+    expect(screen.getByTestId('tunnel-create')).toBeEnabled()
+    submit()
+
+    await vi.waitFor(() => {
+      expect(store.add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        type: 'socks5',
+        bindAddr: 'localhost',
+      }), authState.scope!(), undefined)
+    })
   })
 
   it('accepts a loopback bind address', () => {

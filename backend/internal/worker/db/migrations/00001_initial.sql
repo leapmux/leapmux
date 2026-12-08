@@ -680,7 +680,7 @@ SELECT
 FROM worktree_tabs t;
 
 -- Tab payloads kept E2EE on the worker: everything a FILE, IMAGE, ARTIFACT,
--- or ARTIFACTS tab needs to resolve WHAT IT SHOWS. The hub never sees these
+-- ARTIFACTS, or BROWSER tab needs to resolve WHAT IT SHOWS. The hub never sees these
 -- rows; clients fetch them over WatchWorkerPrivateEvents and GetTabPayload.
 -- tab_id is unique within a user but not across users, so the primary key
 -- includes user_id.
@@ -689,11 +689,11 @@ FROM worktree_tabs t;
 -- requirement, not a tenancy one (see worktree_tab_liveness above).
 --
 -- One table for all payload tab kinds. A FILE tab's path, an IMAGE tab's
--- message reference, an ARTIFACT viewer's revision pin, and an ARTIFACTS
--- library tab are the same class of secret, they are written, replayed, read
--- and deleted at the same points in a tab's life, and shared payload readers
--- treat their storage lifecycle uniformly. A separate table per kind would
--- have to restate each of those and could then disagree with this one.
+-- message reference, an ARTIFACT viewer's revision pin, an ARTIFACTS library
+-- tab, and a BROWSER tab's URL are the same class of secret, they are written,
+-- replayed, read and deleted at the same points in a tab's life, and shared
+-- payload readers treat their storage lifecycle uniformly. A separate table per
+-- kind would have to restate each of those and could then disagree with this one.
 CREATE TABLE worker_tab_payloads (
     -- CHECK (user_id <> ''): the worker's database has no users table, so the
     -- hub's REFERENCES users(id) floor cannot reach here. TabPayloadStore
@@ -706,10 +706,12 @@ CREATE TABLE worker_tab_payloads (
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
-    -- 5 = ARTIFACT, 6 = ARTIFACTS. Stored rather than derived from the payload
-    -- so tab_locations can project it without decoding a blob, and so a row
-    -- whose payload the running binary cannot parse still reports which kind
-    -- of tab it is.
+    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER.
+    -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
+    -- of TabPayload's oneof. Stored rather than derived from the payload so
+    -- tab_locations can project it without decoding a blob, and so a row whose
+    -- payload the running binary cannot parse still reports which kind of tab
+    -- it is.
     --
     -- The CHECK is the floor the Go enum cannot supply, and it is the same
     -- defence the user_id CHECK above states. Readers cast this column straight
@@ -717,11 +719,11 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 6),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 7),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
-    -- specific half belongs to the kind. Adding a third tab kind is a proto
-    -- change and no schema change.
+    -- specific half belongs to the kind. Adding a payload kind is a proto
+    -- change plus the tab_type CHECK above, and no other schema change.
     payload      BLOB NOT NULL,
     -- The tab's git working directory, and the reason such a tab is a
     -- first-class git citizen rather than a type shared code routes around.
@@ -797,6 +799,22 @@ CREATE TABLE artifact_snapshots (
         OR (kind BETWEEN 3 AND 5 AND typeof(markdown_preview) = 'blob' AND length(markdown_preview) > 0
             AND ((markdown_preview_compression = 1 AND length(markdown_preview) = markdown_preview_size)
                 OR (markdown_preview_compression = 2 AND length(markdown_preview) < markdown_preview_size))))
+);
+
+CREATE TABLE artifact_snapshot_provenance (
+    snapshot_id TEXT PRIMARY KEY REFERENCES artifact_snapshots(id) ON DELETE CASCADE,
+    -- ArtifactBrowserCaptureKind ordinal; guarded by enum_column_numbering_test.go.
+    capture_kind INTEGER NOT NULL CHECK (typeof(capture_kind) = 'integer') CHECK (capture_kind BETWEEN 1 AND 6),
+    browser_tab_id TEXT NOT NULL DEFAULT '' CHECK (length(browser_tab_id) <= 128),
+    page_id TEXT NOT NULL DEFAULT '' CHECK (length(page_id) <= 64),
+    sanitized_url TEXT NOT NULL DEFAULT '' CHECK (length(sanitized_url) <= 2048),
+    page_title TEXT NOT NULL DEFAULT '' CHECK (length(page_title) <= 256),
+    viewport_width INTEGER NOT NULL DEFAULT 0 CHECK (typeof(viewport_width) = 'integer') CHECK (viewport_width >= 0),
+    viewport_height INTEGER NOT NULL DEFAULT 0 CHECK (typeof(viewport_height) = 'integer') CHECK (viewport_height >= 0),
+    element_label TEXT NOT NULL DEFAULT '' CHECK (length(element_label) <= 256),
+    captured_at_unix_ms INTEGER NOT NULL DEFAULT 0 CHECK (typeof(captured_at_unix_ms) = 'integer') CHECK (captured_at_unix_ms >= 0),
+    image_width INTEGER NOT NULL DEFAULT 0 CHECK (typeof(image_width) = 'integer') CHECK (image_width >= 0),
+    image_height INTEGER NOT NULL DEFAULT 0 CHECK (typeof(image_height) = 'integer') CHECK (image_height >= 0)
 );
 
 CREATE TABLE artifact_revisions (
@@ -893,6 +911,14 @@ CREATE TABLE artifact_publication_receipts (
 -- through the tab_locations view. Same shape as the agents and terminals
 -- lookups it is unioned with there.
 CREATE INDEX idx_worker_tab_payloads_working_dir ON worker_tab_payloads(working_dir);
+-- Covers ListWorkerTabPayloadsByUserAndType (WHERE user_id = ? AND tab_type = ?
+-- ORDER BY created_at DESC, rowid DESC) via a backward index scan with no temp sort.
+CREATE INDEX idx_worker_tab_payloads_user_type_created_at ON worker_tab_payloads(user_id, tab_type, created_at);
+-- Browser sessions and their directories use the tab ID across Worker owners.
+-- Distinct IDs that share a directory on a case-insensitive volume must fail.
+-- Other payload kinds use NULL, which a unique index allows in multiple rows.
+-- TestBrowserTabIDIndexesUseTheBrowserOrdinal pins the literal below.
+CREATE UNIQUE INDEX idx_worker_tab_payloads_browser_id ON worker_tab_payloads(CASE WHEN tab_type = 7 THEN lower(tab_id) END);
 
 -- Provider-neutral to-do rows. Populated incrementally by the worker
 -- output handler in response to Claude TodoWrite/Task*, Codex
@@ -1010,10 +1036,10 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- and terminals are closed by stamping closed_at, while a payload-backed tab is
 -- HARD DELETED on close, so its presence IS its openness.
 --
--- The projection covers Git-participating payload-backed kinds only (FILE = 3);
--- IMAGE (4), ARTIFACT (5), and ARTIFACTS (6) never participate in worktrees or
--- quake reference counts. TestTabLocationsPayloadFilterMatchesProtoOrdinals
--- pins the literal below.
+-- The projection covers Git-participating payload-backed kinds only (FILE = 3
+-- and BROWSER = 7); IMAGE (4), ARTIFACT (5), and ARTIFACTS (6) never
+-- participate in worktrees or quake reference counts.
+-- TestTabLocationsPayloadFilterMatchesProtoOrdinals pins the literals below.
 --
 -- workspace_archived rides along so the QUAKE REFERENCE COUNT can read this
 -- one relation too, rather than restating the per-type rule. Quake terminals
@@ -1027,7 +1053,7 @@ SELECT 2, id, '', working_dir, workspace_archived
 FROM terminals WHERE closed_at IS NULL
 UNION ALL
 SELECT tab_type, tab_id, user_id, working_dir, workspace_archived
-FROM worker_tab_payloads WHERE tab_type = 3;
+FROM worker_tab_payloads WHERE tab_type IN (3, 7);
 
 -- Pending operations protect resources until Hub publication has a known result.
 CREATE TABLE tab_creations (
@@ -1035,7 +1061,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 6),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 7),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,
@@ -1070,6 +1096,9 @@ CREATE TABLE tab_creations (
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);
 CREATE INDEX idx_tab_creations_resource ON tab_creations(tab_id, tab_type);
 CREATE INDEX idx_tab_creations_teardown_pending ON tab_creations(worker_id, user_id, created_at, tab_id) WHERE teardown_pending = 1;
+-- Keep the browser ID claim after the payload is retired.
+-- TestBrowserTabIDIndexesUseTheBrowserOrdinal pins the literal below.
+CREATE UNIQUE INDEX idx_tab_creations_browser_id ON tab_creations(CASE WHEN tab_type = 7 THEN lower(tab_id) END);
 
 -- One journal per Worker database. The append transaction maintains the counters.
 CREATE TABLE semantic_event_journal (
@@ -1191,6 +1220,7 @@ DROP TABLE IF EXISTS artifact_revision_links;
 DROP TRIGGER IF EXISTS trg_artifact_revisions_after_update_created_at;
 DROP TRIGGER IF EXISTS trg_artifact_revisions_after_insert;
 DROP TABLE IF EXISTS artifact_revisions;
+DROP TABLE IF EXISTS artifact_snapshot_provenance;
 DROP TABLE IF EXISTS artifact_snapshots;
 DROP TABLE IF EXISTS artifact_families;
 DROP TABLE IF EXISTS ssh_hosts;

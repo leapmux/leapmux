@@ -1,3 +1,4 @@
+import type { FileChunks } from '~/lib/fileDownload'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readResp } from '~/test-support/workerRpcMocks'
 
@@ -27,7 +28,7 @@ vi.mock('~/api/platformBridge', () => ({
   },
 }))
 
-const { downloadFileFromWorker, saveBytesFile, saveFileAs, saveFileToDownloads } = await import('~/lib/fileDownload')
+const { downloadFileFromWorker, saveBytesFile, saveFileAs, saveFileToDownloads, saveStreamedFile } = await import('~/lib/fileDownload')
 
 /**
  * Reset every save-stream mock and default the side-effect-free ones
@@ -553,5 +554,222 @@ describe('saveBytesFile', () => {
 
     expect(fileSaveAbortImpl).toHaveBeenCalledWith(22)
     expect(fileSaveCommitImpl).not.toHaveBeenCalled()
+  })
+})
+
+describe('saveStreamedFile', () => {
+  let originalCreate: typeof URL.createObjectURL
+  let originalRevoke: typeof URL.revokeObjectURL
+  const createUrlSpy = vi.fn((_blob: Blob) => 'blob:streamed')
+  const revokeUrlSpy = vi.fn()
+  let anchor: AnchorSpy
+
+  /** The chunks of `parts`, in order, counted as a worker read counts them. */
+  async function* chunksOf(parts: string[], totalSize: number): FileChunks {
+    let received = 0
+    for (const part of parts) {
+      const chunk = new TextEncoder().encode(part)
+      received += chunk.length
+      yield { chunk, received, totalSize }
+    }
+  }
+
+  beforeEach(() => {
+    resetSaveMocks()
+    isTauriAppImpl.mockReset()
+    isTauriAppImpl.mockReturnValue(false)
+    createUrlSpy.mockClear()
+    revokeUrlSpy.mockClear()
+    originalCreate = URL.createObjectURL
+    originalRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createUrlSpy as unknown as typeof URL.createObjectURL
+    URL.revokeObjectURL = revokeUrlSpy as unknown as typeof URL.revokeObjectURL
+    anchor = spyAnchor()
+  })
+
+  afterEach(() => {
+    URL.createObjectURL = originalCreate
+    URL.revokeObjectURL = originalRevoke
+    anchor.restore()
+  })
+
+  it('collects the chunks into one browser download on the web', async () => {
+    const savedPath = await saveStreamedFile(chunksOf(['ab', 'cd'], 4), 'report.pdf')
+
+    expect(savedPath).toBeNull()
+    expect(anchor.downloadName.value).toBe('report.pdf')
+    expect(anchor.clickSpy).toHaveBeenCalledOnce()
+    const blob = createUrlSpy.mock.calls[0]?.[0]
+    expect(await blob?.text()).toBe('abcd')
+    expect(fileSaveOpenImpl).not.toHaveBeenCalled()
+  })
+
+  it('writes each chunk through the platform bridge on desktop', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 31, path: '/Users/alice/Downloads/report.pdf' })
+
+    const savedPath = await saveStreamedFile(chunksOf(['ab', 'cd'], 4), 'report.pdf')
+
+    expect(savedPath).toBe('/Users/alice/Downloads/report.pdf')
+    expect(fileSaveOpenImpl).toHaveBeenCalledWith('report.pdf')
+    expect(fileSaveWriteImpl.mock.calls.map(call => new TextDecoder().decode(call[1] as Uint8Array))).toEqual(['ab', 'cd'])
+    expect(fileSaveCommitImpl).toHaveBeenCalledWith(31)
+    expect(fileSaveAbortImpl).not.toHaveBeenCalled()
+    expect(createUrlSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts the desktop save and rethrows when a read fails', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 32, path: '/Users/alice/Downloads/report.pdf' })
+    async function* failing(): FileChunks {
+      yield {
+        chunk: new TextEncoder().encode('ab'),
+        received: 2,
+        totalSize: 4,
+      }
+      throw new Error('the download is gone')
+    }
+
+    await expect(saveStreamedFile(failing(), 'report.pdf')).rejects.toThrow('the download is gone')
+
+    expect(fileSaveAbortImpl).toHaveBeenCalledWith(32)
+    expect(fileSaveCommitImpl).not.toHaveBeenCalled()
+  })
+
+  // The chunks are read only after the destination opens, so a refused
+  // destination costs no worker read.
+  it('reads nothing when the desktop destination does not open', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockRejectedValue(new Error('no Downloads folder'))
+    const read = vi.fn()
+    async function* counted(): FileChunks {
+      read()
+      yield {
+        chunk: new TextEncoder().encode('ab'),
+        received: 2,
+        totalSize: 2,
+      }
+    }
+
+    await expect(saveStreamedFile(counted(), 'report.pdf')).rejects.toThrow('no Downloads folder')
+
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('reports the progress of the chunks', async () => {
+    const progress = vi.fn()
+
+    await saveStreamedFile(chunksOf(['ab', 'cd'], 4), 'report.pdf', progress)
+
+    expect(progress).toHaveBeenCalledWith(2, 4)
+    expect(progress).toHaveBeenLastCalledWith(4, 4)
+  })
+
+  // A half-read file must not reach the user's Downloads folder as if it were
+  // whole.
+  it('starts no browser download when a read fails on the web', async () => {
+    async function* failing(): FileChunks {
+      yield {
+        chunk: new TextEncoder().encode('ab'),
+        received: 2,
+        totalSize: 4,
+      }
+      throw new Error('the download is gone')
+    }
+
+    await expect(saveStreamedFile(failing(), 'report.pdf')).rejects.toThrow('the download is gone')
+
+    expect(createUrlSpy).not.toHaveBeenCalled()
+    expect(anchor.clickSpy).not.toHaveBeenCalled()
+  })
+
+  it('downloads an empty file for a stream with no chunk on the web', async () => {
+    const savedPath = await saveStreamedFile(chunksOf([], 0), 'empty.txt')
+
+    expect(savedPath).toBeNull()
+    expect(anchor.downloadName.value).toBe('empty.txt')
+    expect(anchor.clickSpy).toHaveBeenCalledOnce()
+    expect(createUrlSpy.mock.calls[0]?.[0].size).toBe(0)
+  })
+
+  it('commits an empty file for a stream with no chunk on desktop', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 33, path: '/Users/alice/Downloads/empty.txt' })
+
+    const savedPath = await saveStreamedFile(chunksOf([], 0), 'empty.txt')
+
+    expect(savedPath).toBe('/Users/alice/Downloads/empty.txt')
+    expect(fileSaveWriteImpl).not.toHaveBeenCalled()
+    expect(fileSaveCommitImpl).toHaveBeenCalledExactlyOnceWith(33)
+    expect(fileSaveAbortImpl).not.toHaveBeenCalled()
+  })
+
+  // A stream that ends before its stated size leaves the throttle's final
+  // report unsent, so the save reports the bytes that it got as the whole.
+  it('reports a stream that ends short as complete at the bytes that it got', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 34, path: '/Users/alice/Downloads/report.pdf' })
+    const progress = vi.fn()
+
+    await saveStreamedFile(chunksOf(['ab'], 10), 'report.pdf', progress)
+
+    expect(progress.mock.calls).toEqual([
+      [2, 10],
+      [2, 2],
+    ])
+    expect(fileSaveCommitImpl).toHaveBeenCalledExactlyOnceWith(34)
+  })
+
+  it('fires a final onProgress when a multi-chunk stream has unknown totalSize (-1) on the web', async () => {
+    const progress = vi.fn()
+
+    await saveStreamedFile(chunksOf(['ab', 'cd', 'ef'], -1), 'stream.bin', progress)
+
+    expect(progress.mock.calls.at(-1)).toEqual([6, 6])
+  })
+
+  it('fires a final onProgress when a multi-chunk stream has unknown totalSize (-1) on desktop', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 35, path: '/Users/alice/Downloads/stream.bin' })
+    const progress = vi.fn()
+
+    await saveStreamedFile(chunksOf(['ab', 'cd', 'ef'], -1), 'stream.bin', progress)
+
+    expect(progress.mock.calls.at(-1)).toEqual([6, 6])
+    expect(fileSaveCommitImpl).toHaveBeenCalledExactlyOnceWith(35)
+  })
+
+  it('closes the chunk generator via return() when a desktop write fails', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 36, path: '/Users/alice/Downloads/report.pdf' })
+    fileSaveWriteImpl.mockRejectedValueOnce(new Error('disk full'))
+    const closed = vi.fn()
+    async function* tracked(): FileChunks {
+      try {
+        yield {
+          chunk: new TextEncoder().encode('ab'),
+          received: 2,
+          totalSize: 6,
+        }
+        yield {
+          chunk: new TextEncoder().encode('cd'),
+          received: 4,
+          totalSize: 6,
+        }
+        yield {
+          chunk: new TextEncoder().encode('ef'),
+          received: 6,
+          totalSize: 6,
+        }
+      }
+      finally {
+        closed()
+      }
+    }
+
+    await expect(saveStreamedFile(tracked(), 'report.pdf')).rejects.toThrow('disk full')
+
+    expect(closed).toHaveBeenCalledOnce()
+    expect(fileSaveAbortImpl).toHaveBeenCalledWith(36)
   })
 })

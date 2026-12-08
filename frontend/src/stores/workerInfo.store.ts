@@ -9,10 +9,10 @@
  */
 
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import { untrack } from 'solid-js'
+import { getOwner, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { workerSystem } from '~/api/workerRpc'
-import { onStorageAccountChange } from '~/lib/browserStorage'
+import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { createInflightCache } from '~/lib/inflightCache'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { getWorkerInfo, setWorkerInfo } from '~/lib/workerInfoCache'
@@ -36,9 +36,16 @@ const FRESH_TTL_MS = 60_000
 // with a concurrent fetch initiated by store B, and the prefetch guard
 // doesn't lose its "already fanned out" memory on store rebuild.
 const processSession = {
+  accountGeneration: 0,
   pending: createInflightCache<string, WorkerInfo | null>(),
   prefetched: new Set<string>(),
 }
+
+onStorageAccountChange(() => {
+  processSession.accountGeneration++
+  processSession.pending.clear()
+  processSession.prefetched.clear()
+})
 
 /** Clears the prefetch guard so the next prefetch fan re-issues RPCs. */
 export function resetOnlinePrefetch(): void {
@@ -61,8 +68,15 @@ export function shouldPrefetchOnline(workerId: string): boolean {
 export interface WorkerInfoStore {
   /** Reactive read of cached info for a worker; null if not yet fetched. */
   workerInfo: (workerId: string) => WorkerInfo | null
-  /** Force a refresh via E2EE; honors {@link FRESH_TTL_MS} and the in-flight cache. */
-  fetchWorkerInfo: (workerId: string) => Promise<WorkerInfo | null>
+  /**
+   * Refresh via E2EE; honors {@link FRESH_TTL_MS} and the in-flight cache.
+   * `force` skips the freshness check, for a user who asks the Worker again
+   * after changing it. A forced call never
+   * takes the answer of a fetch that started before it: it waits for that
+   * fetch to settle, then asks again. Forced calls that wait together share
+   * the one fetch that starts after them.
+   */
+  fetchWorkerInfo: (workerId: string, opts?: { force?: boolean }) => Promise<WorkerInfo | null>
   /** Convenience: cached name, or empty string. */
   getName: (workerId: string) => string
   /** Convenience: cached homeDir, or empty string. */
@@ -106,10 +120,13 @@ export function createWorkerInfoStore(): WorkerInfoStore {
   // so without this the next account reads the previous one's rows.
   // `reconcile` drops every key and notifies the readers of each, which is what
   // makes a still-mounted consumer re-ask rather than sit on a stale row.
-  onStorageAccountChange(() => {
+  const unsubscribe = onStorageAccountChange(() => {
     freshnessByWorker.clear()
+    reading.clear()
     setInfoByWorker(reconcile({}))
   })
+  if (getOwner())
+    onCleanup(unsubscribe)
 
   /**
    * A worker's record as a PLAIN COPY, never the store's own proxy.
@@ -129,6 +146,28 @@ export function createWorkerInfoStore(): WorkerInfoStore {
       : null
   }
 
+  function latestSnapshot(workerId: string): WorkerInfo | null {
+    const info = untrack(() => snapshot(workerId))
+    const updatedAt = freshnessByWorker.get(workerId) ?? 0
+    if (info && info.updatedAt < updatedAt)
+      return { ...info, updatedAt }
+    return info
+  }
+
+  function acceptStoredInfo(workerId: string, stored: WorkerInfo | null, allowStale: boolean): WorkerInfo | null {
+    const current = latestSnapshot(workerId)
+    const next = stored && (!current || stored.updatedAt > current.updatedAt)
+      ? stored
+      : current
+    if (!next || (!allowStale && Date.now() - next.updatedAt >= FRESH_TTL_MS))
+      return null
+    if (next === stored) {
+      freshnessByWorker.set(workerId, next.updatedAt)
+      setInfoByWorker(workerId, reconcile({ ...next }))
+    }
+    return next
+  }
+
   /**
    * Start a persisted read for `workerId` and publish it when it lands.
    *
@@ -142,19 +181,13 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     if (reading.has(workerId))
       return
     reading.add(workerId)
+    const accountGeneration = processSession.accountGeneration
+    const account = storageAccountId()
+    const accountIsCurrent = () => accountGeneration === processSession.accountGeneration && account === storageAccountId()
     void getWorkerInfo(workerId)
       .then((fromStorage) => {
-        if (!fromStorage)
-          return
-        // A newer reading may have landed while this one was in flight -- a
-        // fetch, or another consumer's read. `updatedAt` ranks them, so the
-        // comparison no longer depends on knowing which cache each came from.
-        const current = untrack(() => infoByWorker[workerId])
-        const currentUpdatedAt = Math.max(current?.updatedAt ?? 0, freshnessByWorker.get(workerId) ?? 0)
-        if (current && currentUpdatedAt >= fromStorage.updatedAt)
-          return
-        freshnessByWorker.set(workerId, fromStorage.updatedAt)
-        setInfoByWorker(workerId, fromStorage)
+        if (accountIsCurrent())
+          acceptStoredInfo(workerId, fromStorage, true)
       })
       // A failed read is a MISS, which this store already has an answer for.
       // `localStorageLoad` resolves the account key synchronously and throws for
@@ -166,7 +199,8 @@ export function createWorkerInfoStore(): WorkerInfoStore {
       // null for the rest of the session -- one read poisoning the store for
       // ever, which is the defect the negative-caching rule below exists for.
       .finally(() => {
-        reading.delete(workerId)
+        if (accountIsCurrent())
+          reading.delete(workerId)
       })
   }
 
@@ -191,36 +225,51 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     return null
   }
 
-  async function fetchWorkerInfo(workerId: string): Promise<WorkerInfo | null> {
-    // Warm path: a reading already in the store is fresh enough (this dialog
-    // open, or a sibling dialog open within the TTL window).
-    //
-    // `untrack` keeps a reactive caller (e.g. `createEffect` →
-    // `fetchWorkerInfo`) from subscribing here — only the call sites that
-    // explicitly read `workerInfo(id)` should subscribe.
-    const inMem = untrack(() => snapshot(workerId))
-    const inMemUpdatedAt = Math.max(inMem?.updatedAt ?? 0, freshnessByWorker.get(workerId) ?? 0)
-    if (inMem && Date.now() - inMemUpdatedAt < FRESH_TTL_MS) {
-      return inMem.updatedAt === inMemUpdatedAt
-        ? inMem
-        : { ...inMem, updatedAt: inMemUpdatedAt }
+  async function fetchWorkerInfo(workerId: string, opts?: { force?: boolean }): Promise<WorkerInfo | null> {
+    const accountGeneration = processSession.accountGeneration
+    const account = storageAccountId()
+    const accountIsCurrent = () => accountGeneration === processSession.accountGeneration && account === storageAccountId()
+    const pendingKey = JSON.stringify([accountGeneration, account, workerId])
+    if (!opts?.force) {
+      // Warm path: a reading already in the store is fresh enough (this dialog
+      // open, or a sibling dialog open within the TTL window).
+      //
+      // `untrack` keeps a reactive caller (e.g. `createEffect` →
+      // `fetchWorkerInfo`) from subscribing here — only the call sites that
+      // explicitly read `workerInfo(id)` should subscribe.
+      const inMem = latestSnapshot(workerId)
+      if (inMem && Date.now() - inMem.updatedAt < FRESH_TTL_MS)
+        return inMem
+      // This one AWAITS the persisted read rather than starting it and moving
+      // on: it is already an async function, and its answer decides whether to
+      // spend a worker round trip.
+      if (!inMem) {
+        const stored = await getWorkerInfo(workerId)
+        if (!accountIsCurrent())
+          return null
+        const cached = acceptStoredInfo(workerId, stored, false)
+        if (cached)
+          return cached
+      }
     }
-    // This one AWAITS the persisted read rather than starting it and moving
-    // on: it is already an async function, and its answer decides whether to
-    // spend a worker round trip.
-    const cached = inMem ?? await getWorkerInfo(workerId)
-    if (cached && Date.now() - cached.updatedAt < FRESH_TTL_MS) {
-      freshnessByWorker.set(workerId, cached.updatedAt)
-      setInfoByWorker(workerId, cached)
-      return cached
+    if (opts?.force) {
+      // A fetch that started before this call may have read the Worker before
+      // the change that the user asks about, so its answer is no answer here.
+      const earlier = processSession.pending.get(pendingKey)
+      if (earlier)
+        await earlier.catch(() => null)
     }
+    if (!accountIsCurrent())
+      return null
     // `pending.run` lives at module scope; the body runs once even when
     // multiple stores call in parallel. The persisted write happens inside the
     // body (a process-wide side effect); each store writes its OWN state
     // outside, because the body closes over only the first caller's setter.
-    const info = await processSession.pending.run(workerId, async () => {
+    const info = await processSession.pending.run(pendingKey, async () => {
       try {
         const resp = await workerSystem.getWorkerSystemInfo(workerId)
+        if (!accountIsCurrent())
+          return null
         const next: WorkerInfo = {
           name: resp.name,
           os: resp.os,
@@ -240,6 +289,8 @@ export function createWorkerInfoStore(): WorkerInfoStore {
         return null
       }
     })
+    if (!accountIsCurrent())
+      return null
     if (info) {
       freshnessByWorker.set(workerId, info.updatedAt)
       // `updatedAt` alone is not a change worth notifying about: a re-fetch that
@@ -247,7 +298,7 @@ export function createWorkerInfoStore(): WorkerInfoStore {
       // this worker on the TTL cadence, for a stamp nothing displays.
       const existing = untrack(() => infoByWorker[workerId])
       if (!existing || !shallowEqualExcept(existing, info, ['updatedAt']))
-        setInfoByWorker(workerId, info)
+        setInfoByWorker(workerId, reconcile({ ...info }))
     }
     return info
   }

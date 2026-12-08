@@ -3,6 +3,7 @@ import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
 import type { ControlAnswerHandler } from '~/components/chat/controls/types'
 import type { ProviderSettingChange } from '~/components/chat/providerSettings'
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CloseTabResponse } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { DialogState } from '~/hooks/createDialogState'
@@ -26,7 +27,7 @@ import { PERMISSION_PRESET_SPECS } from '~/components/chat/providerSettings'
 import { optionGroupLabel } from '~/components/chat/settingsGroups'
 import { showWarnToast } from '~/components/common/Toast'
 import { closeTabOnWorker } from '~/components/shell/closeTabOnWorker'
-import { AgentOptionSettlementState, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentOptionSettlementState, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { createAvailableProvidersStore, useAvailableProviders } from '~/hooks/useAvailableProviders'
@@ -62,6 +63,24 @@ export interface UseAgentOperationsProps {
   releaseAgentComposerActionState: (agentId: string) => void
 }
 
+/** An agent for `openAgentInWorkspace` to open, and where. */
+export interface WorkspaceAgentOpen {
+  workspaceId: string
+  workerId: string
+  workingDir: string
+  agentProvider: AgentProvider
+  /** The provider's session to resume; absent starts a new one. */
+  sessionId?: string | undefined
+  /** See `TabCreationOrigin.select`. Default true. */
+  select?: boolean | undefined
+}
+
+/** How `handleOpenAgent` shows the agent that it opens. */
+export interface HandleOpenAgentOptions {
+  /** See `TabCreationOrigin.select`. Default true. */
+  select?: boolean | undefined
+}
+
 export function useAgentOperations(props: UseAgentOperationsProps) {
   const providerStore = createAvailableProvidersStore()
   useAvailableProviders(
@@ -91,29 +110,40 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     return available[0] ?? null
   }
 
-  // Create through Worker publication and return after local observation.
-  // Record account-scoped provider usage after the Worker confirms the commit.
-  const openAgentInWorkspace = (workspaceId: string, workerId: string, workingDir: string, sessionId?: string, agentProvider: AgentProvider = AgentProvider.CLAUDE_CODE): Promise<boolean> => {
-    return props.creation.openAgent({
-      workspaceId,
-      workerId,
+  // Create through Worker publication and return after local observation:
+  // the id of the new agent tab once this window shows it, or undefined when
+  // no agent opened. Record account-scoped provider usage after the Worker
+  // confirms the commit.
+  const openAgentInWorkspace = async (open: WorkspaceAgentOpen): Promise<string | undefined> => {
+    let observedTabId: string | undefined
+    const observed = await props.creation.openAgent({
+      workspaceId: open.workspaceId,
+      workerId: open.workerId,
       retryKey: 'agent-operations',
       request: {
-        agentProvider,
-        workingDir,
-        ...openAgentRequestOptions(agentProvider),
-        ...(sessionId
+        agentProvider: open.agentProvider,
+        workingDir: open.workingDir,
+        ...openAgentRequestOptions(open.agentProvider),
+        ...(open.sessionId
           ? {
               sessionSource: {
                 case: 'resumeSessionId' as const,
-                value: sessionId,
+                value: open.sessionId,
               },
             }
           : {}),
       },
-      onCommitted: () => touchMruProvider(agentProvider),
+      select: open.select,
+      onCommitted: () => touchMruProvider(open.agentProvider),
+      onObserved: (tab) => {
+        if (tab)
+          observedTabId = tab.id
+      },
       onError: error => showWarnToast('Failed to open agent', error),
     })
+    return observed
+      ? observedTabId
+      : undefined
   }
   let openGeneration = 0
 
@@ -130,30 +160,40 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // The target does NOT decide the workspace: the tab is placed on the ACTIVE
   // workspace's focused tile, so a caller acting on another workspace's branch
   // selects that workspace first.
-  const handleOpenAgent = async (providerOverride?: AgentProvider, target?: NewTabTarget) => {
+  //
+  // Resolves with the id of the new agent tab once this window shows it. It
+  // resolves with undefined when no agent opened, and when the new agent
+  // dialog opened instead: the dialog opens the agent, if any, on its own.
+  const handleOpenAgent = async (providerOverride?: AgentProvider, target?: NewTabTarget, options: HandleOpenAgentOptions = {}): Promise<string | undefined> => {
     if (!props.isActiveWorkspaceMutatable())
-      return
+      return undefined
     const ws = props.activeWorkspace()
     if (!ws)
-      return
+      return undefined
     const ctx = props.getCurrentTabContext()
     const workerId = target?.workerId || ctx.workerId
     const workingDir = target?.workingDir || ctx.workingDir
     if (!workerId || !workingDir) {
       props.newAgentDialog.open(target ?? {})
-      return
+      return undefined
     }
     const provider = providerOverride ?? resolvePreferredProvider(workerId)
     if (provider === null) {
       props.newAgentDialog.open(target ?? {})
-      return
+      return undefined
     }
     const requestGeneration = ++openGeneration
     props.setNewAgentLoadingProvider(provider)
     try {
       // Only a successful open counts as a use: a refused or failed open
       // records nothing, so the MRU list keeps reflecting real usage.
-      await openAgentInWorkspace(ws.id, workerId, workingDir, undefined, provider)
+      return await openAgentInWorkspace({
+        workspaceId: ws.id,
+        workerId,
+        workingDir,
+        agentProvider: provider,
+        select: options.select,
+      })
     }
     finally {
       if (requestGeneration === openGeneration)

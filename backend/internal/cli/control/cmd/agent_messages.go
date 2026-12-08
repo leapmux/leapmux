@@ -959,7 +959,7 @@ func newWorkerWatchTransport(ctx context.Context, p control.Peer, workerID strin
 		}
 		return &workerWatchTransport{
 			transport: streamevents.NewChannelTransport(ch, slog.Default()),
-			caller:    workerCall{hub: c, workerID: workerID, ch: ch},
+			caller:    workerCall{workerID: workerID, ch: ch},
 			close: func() {
 				ch.Close()
 			},

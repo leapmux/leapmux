@@ -102,13 +102,17 @@ vi.mock('~/api/workerRpc', () => ({
       const activePublisher = publisher
       const result = await mockRegisterTabPayload(...args)
       const [workerId, request] = args as [string, import('~/generated/proto/leapmux/v1/worker_private_pb').RegisterTabPayloadRequest]
-      const type = request.payload?.kind.case === 'file'
-        ? TabType.FILE
-        : request.payload?.kind.case === 'artifact'
-          ? TabType.ARTIFACT
-          : request.payload?.kind.case === 'artifactLibrary'
-            ? TabType.ARTIFACTS
-            : TabType.IMAGE
+      const kinds = {
+        file: TabType.FILE,
+        image: TabType.IMAGE,
+        artifact: TabType.ARTIFACT,
+        artifactLibrary: TabType.ARTIFACTS,
+        browser: TabType.BROWSER,
+      } as const
+      const kind = request.payload?.kind.case
+      const type = kind === undefined
+        ? TabType.UNSPECIFIED
+        : kinds[kind]
       return {
         ...result,
         publication: activePublisher.publishCreation(type, workerId, request.creation),
@@ -192,11 +196,16 @@ function setup(
   // default) means nothing is running, which is the normal case.
   opts: {
     unbootstrapped?: boolean
+    emptyWorkspace?: boolean
     busyReason?: TabBusyReason | null
     getActiveWorkspaceId?: () => string | undefined
     creation?: TabCreationCoordinator
     isWorkspaceArchived?: (workspaceId: string) => boolean
     onArchivedPreview?: (preview: ArchivedPreviewState) => void
+    /** The Worker and directory of the current tab; defaults to `w-1` at `/tmp`. */
+    tabContext?: { workerId: string, workingDir: string }
+    /** The online Workers of the account; defaults to `w-1` alone. */
+    onlineWorkerIds?: readonly string[]
   } = {},
 ) {
   // Override the global test bridge with a known tile id so the
@@ -210,9 +219,11 @@ function setup(
   const tileId = 'tile-1'
   layoutStore.setFocusedTile(tileId)
 
-  addAgent(stores, 'agent-a', tileId, 'a')
-  addAgent(stores, 'agent-b', tileId, 'b')
-  selection.setActiveById(TabType.AGENT, 'agent-a')
+  if (!opts.emptyWorkspace) {
+    addAgent(stores, 'agent-a', tileId, 'a')
+    addAgent(stores, 'agent-b', tileId, 'b')
+    selection.setActiveById(TabType.AGENT, 'agent-a')
+  }
 
   // handleAgentClose / handleTerminalClose return Promise<CloseTabResponse |
   // undefined>, but these tests only assert how they're invoked (call args),
@@ -239,8 +250,8 @@ function setup(
     } as never,
     activeTab: () => selection.activeTabForWorkspace('ws-test'),
     getCurrentTabContext: () => ({
-      workerId: 'w-1',
-      workingDir: '/tmp',
+      workerId: opts.tabContext?.workerId ?? 'w-1',
+      workingDir: opts.tabContext?.workingDir ?? '/tmp',
       homeDir: '/home/test',
       gitToplevel: '',
     }),
@@ -252,6 +263,7 @@ function setup(
       checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState,
+    onlineWorkerIds: () => opts.onlineWorkerIds ?? ['w-1'],
     creation,
     isWorkspaceArchived: opts.isWorkspaceArchived,
     onArchivedPreview: opts.onArchivedPreview,
@@ -424,6 +436,532 @@ describe('useTabOperations', () => {
         finally {
           dispose()
         }
+      })
+    })
+
+    describe('requestBrowserOpen', () => {
+      it('registers a browser payload with no owner at the current tab\'s Worker and directory', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops, view } = setup()
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-1')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '/tmp',
+                kind: {
+                  case: 'browser',
+                  value: {
+                    url: 'about:blank',
+                    ownerTabId: '',
+                    boundAgentId: '',
+                    networkWorkerId: '',
+                  },
+                },
+              },
+              // After the tile's selected tab, as every other new tab lands.
+              creation: {
+                placement: { relativeTabId: 'agent-a' },
+              },
+            })
+            expect(view.all().filter(t => t.type === TabType.BROWSER)).toHaveLength(1)
+            expect(ops.newBrowserTabDialog.value()).toBeNull()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // The branch and repository menus pass their checkout, which is often on
+      // another machine than the focused tab.
+      it('runs the browser where the target says, not where the current tab is', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-2')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '/srv/repo',
+                kind: { case: 'browser' },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it('shares one attempt between clicks while the open is pending', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops, view } = setup()
+            const pending = deferred<object>()
+            mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
+            ops.requestBrowserOpen()
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+            pending.resolve({})
+            await settle()
+            expect(view.all().filter(t => t.type === TabType.BROWSER)).toHaveLength(1)
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // The empty tile has no tab of its own, so the workspace's other tabs
+      // answer.
+      it('falls back to a Worker of the workspace when the current tab context has none', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops, metadata } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              tabContext: { workerId: '', workingDir: '' },
+            })
+            // The most recently used tab with a Worker answers for both.
+            metadata.patch('agent-a', { workingDir: '/srv/app' })
+            ops.requestBrowserOpen()
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-1')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '/srv/app',
+                kind: { case: 'browser' },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it.each([
+        {
+          onlineWorkerIds: ['w-1'],
+          choice: 'one Worker',
+        },
+        {
+          onlineWorkerIds: ['w-1', 'w-2'],
+          choice: 'two Workers',
+        },
+      ])('opens the first browser with $choice online', async ({ onlineWorkerIds }) => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              tabContext: { workerId: '', workingDir: '' },
+              emptyWorkspace: true,
+              onlineWorkerIds,
+            })
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockShowWarnToast).not.toHaveBeenCalled()
+            if (onlineWorkerIds.length === 1) {
+              expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
+              const [workerId, request] = mockRegisterTabPayload.mock.calls[0]!
+              expect(workerId).toBe('w-1')
+              expect(request).toMatchObject({
+                payload: {
+                  workingDir: '',
+                  kind: {
+                    case: 'browser',
+                    value: { url: 'about:blank' },
+                  },
+                },
+              })
+            }
+            else {
+              expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+              expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-1', workingDir: '' })
+            }
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it('warns and registers nothing when no Worker is known at all', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              tabContext: { workerId: '', workingDir: '' },
+              emptyWorkspace: true,
+              onlineWorkerIds: [],
+            })
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no Worker'))
+            expect(ops.newBrowserTabDialog.value()).toBeNull()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // With a choice of Workers, the dialog asks where the browser runs and
+      // starts from the target.
+      it('opens the New browser tab dialog when more than one Worker is online', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: ['w-1', 'w-2'],
+            })
+            ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
+            await settle()
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // A target that states a Worker and no directory opens at no directory.
+      // The current tab's directory is not borrowed, because it may be a path
+      // on another machine.
+      it('opens at no working directory when the target states a Worker alone', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            ops.requestBrowserOpen({ workerId: 'w-2' })
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-2')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '',
+                kind: { case: 'browser' },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // Before the hub reports any Worker online, there is no choice to ask
+      // about: the tab opens where the context says, and states the Worker's
+      // answer itself.
+      it('opens a tab at once when no Worker is reported online yet', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: [],
+            })
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+            expect(mockRegisterTabPayload.mock.calls[0]?.[0]).toBe('w-1')
+            expect(ops.newBrowserTabDialog.value()).toBeNull()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // An offline Worker is no choice: the hub reports one Worker online.
+      it('opens a tab at once when one Worker is online', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: ['w-1'],
+            })
+            ops.requestBrowserOpen()
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+            expect(ops.newBrowserTabDialog.value()).toBeNull()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+    })
+
+    describe('openBrowserFromDialog', () => {
+      it('keeps the target\'s working directory on the target\'s Worker', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: ['w-1', 'w-2'],
+            })
+            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/srv/repo' })
+            ops.openBrowserFromDialog(
+              ops.newBrowserTabDialog.value()!,
+              {
+                hostWorkerId: 'w-1',
+                networkWorkerId: 'w-2',
+                url: 'http://localhost:5173',
+
+              },
+            )
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-1')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '/srv/repo',
+                kind: {
+                  case: 'browser',
+                  value: { url: 'http://localhost:5173', networkWorkerId: 'w-2' },
+                },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // The target's directory is a path on its own machine, and means
+      // nothing on another Worker.
+      it('drops the target\'s working directory on another Worker', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
+              onlineWorkerIds: ['w-1', 'w-2'],
+            })
+            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/srv/repo' })
+            ops.openBrowserFromDialog(
+              ops.newBrowserTabDialog.value()!,
+              {
+                hostWorkerId: 'w-2',
+                networkWorkerId: '',
+                url: '',
+
+              },
+            )
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-2')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '',
+                kind: {
+                  case: 'browser',
+                  value: { url: 'about:blank' },
+                },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+    })
+
+    describe('handleBrowserOpen', () => {
+      it('opens the URL that it is given on the host Worker', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            ops.handleBrowserOpen({ hostWorkerId: 'w-2', workingDir: '', url: 'http://localhost:5173/' })
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-2')
+            expect(req).toMatchObject({
+              payload: {
+                workingDir: '',
+                kind: {
+                  case: 'browser',
+                  value: { url: 'http://localhost:5173/', networkWorkerId: '' },
+                },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it('states the network Worker of a routed tab', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp', networkWorkerId: 'w-2' })
+            await settle()
+            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(workerId).toBe('w-1')
+            expect(req).toMatchObject({
+              payload: {
+                kind: {
+                  case: 'browser',
+                  value: { url: 'about:blank', networkWorkerId: 'w-2' },
+                },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // The Worker refuses its own id as the network Worker, so the host's own
+      // network states no route.
+      it('states no route when the network Worker is the host', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp', networkWorkerId: 'w-1' })
+            await settle()
+            const [, req] = mockRegisterTabPayload.mock.calls[0] ?? []
+            expect(req).toMatchObject({
+              payload: {
+                kind: {
+                  case: 'browser',
+                  value: { networkWorkerId: '' },
+                },
+              },
+            })
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // Two opens that differ only in their network are two tabs, not one
+      // pending attempt.
+      it('keeps two opens apart that differ in their network Worker', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            const pending = deferred<object>()
+            mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
+            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp' })
+            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp', networkWorkerId: 'w-2' })
+            await flush()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+            pending.resolve({})
+            await settle()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      // A refused open identifies the kind of tab that failed, and leaves the next
+      // click free to try again.
+      it('warns that the browser tab did not open, and lets the next click try again', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops, view } = setup()
+            const refusal = new Error('browsers are disabled on this Worker')
+            mockRegisterTabPayload.mockRejectedValueOnce(refusal)
+            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp' })
+            await settle()
+            expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Cannot open a browser tab', expect.anything())
+            expect(view.all().some(t => t.type === TabType.BROWSER)).toBe(false)
+
+            ops.handleBrowserOpen({ hostWorkerId: 'w-1', workingDir: '/tmp' })
+            await settle()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+            expect(view.all().filter(t => t.type === TabType.BROWSER)).toHaveLength(1)
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it('warns and registers nothing without a host Worker', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            ops.handleBrowserOpen({ hostWorkerId: '', workingDir: '' })
+            await settle()
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+            expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no Worker was chosen'))
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
+      it('opens offline artifact browser tabs with empty url, empty networkWorkerId, offline true, and distinct dedup keys', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            const pending = deferred<Record<string, unknown>>()
+            mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
+            ops.handleBrowserOpen({
+              hostWorkerId: 'w-1',
+              workingDir: '/tmp',
+              offline: true,
+              initialDocument: {
+                source: {
+                  case: 'address',
+                  value: {
+                    ref: { artifactId: 'html-1', revisionId: 'rev-1' },
+                    source: {
+                      reference: { case: 'library', value: true },
+                    },
+                  },
+                },
+                title: 'Mockup A',
+              },
+            })
+            ops.handleBrowserOpen({
+              hostWorkerId: 'w-1',
+              workingDir: '/tmp',
+              offline: true,
+              initialDocument: {
+                source: {
+                  case: 'address',
+                  value: {
+                    ref: { artifactId: 'html-2', revisionId: 'rev-2' },
+                    source: {
+                      reference: { case: 'library', value: true },
+                    },
+                  },
+                },
+                title: 'Mockup B',
+              },
+            })
+            await flush()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+            expect(mockRegisterTabPayload.mock.calls[0]?.[1]).toMatchObject({
+              payload: {
+                kind: {
+                  case: 'browser',
+                  value: {
+                    url: '',
+                    networkWorkerId: '',
+                    offline: true,
+                    initialDocument: { title: 'Mockup A' },
+                  },
+                },
+              },
+            })
+            pending.resolve({})
+            await settle()
+          }
+          finally {
+            dispose()
+          }
+        })
       })
     })
 
@@ -884,7 +1422,7 @@ describe('useTabOperations', () => {
           metadata.patch('previous-file', {
             filePath: '/shared/file.go',
             workingDir: '/previous',
-            fileCheckoutRoot: state === 'replaced'
+            checkoutRoot: state === 'replaced'
               ? '/healthy'
               : undefined,
           })
@@ -2076,6 +2614,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
         checkMany: async () => ({ busyTabs: [], errors: [] }),
       },
       workerOnlineState: () => true,
+      onlineWorkerIds: () => ['w-1'],
       creation: createTestTabCreation(stores),
     })
 
@@ -2227,6 +2766,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
           checkMany: async () => ({ busyTabs: [], errors: [] }),
         },
         workerOnlineState: () => true,
+        onlineWorkerIds: () => ['w-1'],
         creation: createTestTabCreation(stores),
       })
 
@@ -2292,6 +2832,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
           checkMany: async () => ({ busyTabs: [], errors: [] }),
         },
         workerOnlineState: () => true,
+        onlineWorkerIds: () => ['w-1'],
         creation: createTestTabCreation(stores),
       })
 
@@ -2352,6 +2893,7 @@ function setupWithFloatingWindow() {
       checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState: () => true,
+    onlineWorkerIds: () => ['w-1'],
     creation: createTestTabCreation(stores),
   })
 
@@ -3647,6 +4189,7 @@ describe('useTabOperations.closeTabWithAction', () => {
         checkMany: async () => ({ busyTabs: [], errors: [] }),
       },
       workerOnlineState: () => true,
+      onlineWorkerIds: () => ['w-1'],
       creation: createTestTabCreation(stores),
     })
     return {
@@ -3754,6 +4297,7 @@ function setupForFocusMigration() {
       checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState: () => true,
+    onlineWorkerIds: () => ['w-1'],
     creation: createTestTabCreation(stores),
   })
   return {

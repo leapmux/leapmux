@@ -193,7 +193,7 @@ func (p *persistentWorkerChannel) open(ctx context.Context) (workerCall, error) 
 		if err != nil {
 			return workerCall{}, err
 		}
-		opened = workerCall{hub: c, workerID: p.workerID, ch: ch}
+		opened = workerCall{workerID: p.workerID, ch: ch}
 	default:
 		return workerCall{}, fmt.Errorf("unsupported control peer %T", p.peer)
 	}

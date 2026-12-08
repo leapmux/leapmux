@@ -28,6 +28,8 @@ export interface NewTabActions {
   onNewTerminalWithShell: (shell: string) => void
   /** Open the New terminal dialog, pre-filled with this location. */
   onNewTerminalAdvanced: () => void
+  /** Open a Browser tab on this Worker, in this location. */
+  onNewBrowser: () => void
 }
 
 /**
@@ -49,6 +51,8 @@ export interface WorkspaceStartActions {
   onNewTerminalAt: (at: WorkspaceStartAt) => void
   /** Start a terminal with the chosen shell directly at this location. */
   onNewTerminalWithShellAt: (at: WorkspaceStartAt, shell: string) => void
+  /** Open a Browser tab on this Worker, at this location. */
+  onNewBrowserAt: (at: WorkspaceStartAt) => void
 }
 
 /**
@@ -69,5 +73,6 @@ export function bindNewTabActions(
     onNewAgentAdvanced: () => run(at => actions.onNewAgentAt(at)),
     onNewTerminalWithShell: shell => run(at => actions.onNewTerminalWithShellAt(at, shell)),
     onNewTerminalAdvanced: () => run(at => actions.onNewTerminalAt(at)),
+    onNewBrowser: () => run(at => actions.onNewBrowserAt(at)),
   }
 }

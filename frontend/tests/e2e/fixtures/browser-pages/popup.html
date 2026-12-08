@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test popup</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; }
+    button { font: inherit; padding: 4px 16px; }
+  </style>
+</head>
+<body>
+  <!--
+    Open a popup adds a page to the Browser tab. It opens form.html by default and dialogs.html with the confirm
+    query parameter. The Popup result region states whether the browser opened it.
+  -->
+  <h1>Test popup</h1>
+  <button type="button" id="open">Open a popup</button>
+  <section id="result" aria-label="Popup result" aria-live="polite">No popup yet</section>
+  <script>
+    document.getElementById('open').addEventListener('click', () => {
+      const asksForConfirmation = new URLSearchParams(location.search).has('confirm')
+      const popup = window.open(asksForConfirmation ? 'dialogs.html' : 'form.html', '_blank')
+      document.getElementById('result').textContent = popup
+        ? 'Opened a popup'
+        : 'The browser blocked the popup'
+    })
+  </script>
+</body>
+</html>

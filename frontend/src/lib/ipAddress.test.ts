@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { formatHostPort, isLoopbackAddress, normalizeBindAddr } from './ipAddress'
+import { formatHostPort, isLocalhostName, isLocalOrPrivateIP, isLoopbackAddress, normalizeBindAddr } from './ipAddress'
 
 /**
  * A case from the cross-language conformance fixture. See that file's `_readme` for the
@@ -240,4 +240,103 @@ describe('tunnel bind-address conformance fixture', () => {
       expect(isLoopbackAddress(c.normalized)).toBe(c.loopback)
     })
   }
+})
+
+describe('isLocalhostName', () => {
+  it.each([
+    'localhost',
+    'LOCALHOST',
+    'localhost.',
+    'app.localhost',
+    'a.b.localhost',
+    'App.LocalHost.',
+    ' localhost ',
+  ])('accepts %j', (host) => {
+    expect(isLocalhostName(host)).toBe(true)
+  })
+
+  it.each([
+    '',
+    '   ',
+    '.localhost',
+    'notlocalhost',
+    'localhost.example.com',
+    'localhost..',
+    '127.0.0.1',
+    '::1',
+  ])('rejects %j', (host) => {
+    expect(isLocalhostName(host)).toBe(false)
+  })
+})
+
+describe('isLocalOrPrivateIP', () => {
+  it.each([
+    // Loopback & unspecified
+    ['127.0.0.1', 'IPv4 loopback'],
+    ['127.255.255.254', 'IPv4 loopback upper end'],
+    ['0.0.0.0', 'IPv4 unspecified'],
+    ['::1', 'IPv6 loopback'],
+    ['[::1]', 'bracketed IPv6 loopback'],
+    ['::', 'IPv6 unspecified'],
+    // RFC 1918
+    ['10.0.0.1', '10/8 lower'],
+    ['10.255.255.255', '10/8 upper'],
+    ['172.16.0.1', '172.16/12 lower'],
+    ['172.31.255.254', '172.16/12 upper'],
+    ['192.168.0.1', '192.168/16 lower'],
+    ['192.168.255.254', '192.168/16 upper'],
+    // RFC 6598 CGNAT
+    ['100.64.0.1', '100.64/10 lower'],
+    ['100.127.255.254', '100.64/10 upper'],
+    // Link-local
+    ['169.254.0.1', 'IPv4 link-local'],
+    ['169.254.169.254', 'IPv4 link-local metadata'],
+    ['fe80::1', 'IPv6 link-local lower'],
+    ['febf::ffff', 'IPv6 link-local upper'],
+    ['[fe80::1]', 'bracketed IPv6 link-local'],
+    // RFC 4193 ULA
+    ['fc00::1', 'IPv6 ULA fc00::/8'],
+    ['fd12:3456:789a::1', 'IPv6 ULA fd00::/8'],
+    ['[fd00::1]', 'bracketed IPv6 ULA'],
+    // IPv4-mapped IPv6
+    ['::ffff:127.0.0.1', 'IPv4-mapped loopback'],
+    ['::ffff:10.0.0.1', 'IPv4-mapped RFC 1918'],
+    ['::ffff:100.64.0.5', 'IPv4-mapped CGNAT'],
+    ['::ffff:169.254.1.1', 'IPv4-mapped link-local'],
+    ['::ffff:172.16.0.1', 'IPv4-mapped 172.16/12'],
+    ['::ffff:192.168.1.5', 'IPv4-mapped 192.168/16'],
+    ['[::ffff:192.168.1.5]', 'bracketed IPv4-mapped private'],
+    ['::ffff:c0a8:105', 'hex-form IPv4-mapped 192.168.1.5'],
+  ])('accepts %s (%s)', (addr) => {
+    expect(isLocalOrPrivateIP(addr)).toBe(true)
+  })
+
+  it.each([
+    ['1.1.1.1', 'public IPv4'],
+    ['8.8.8.8', 'public IPv4'],
+    ['93.184.216.34', 'public IPv4'],
+    ['100.63.255.255', 'just below CGNAT'],
+    ['100.128.0.0', 'just above CGNAT'],
+    ['172.15.255.255', 'just below 172.16/12'],
+    ['172.32.0.0', 'just above 172.16/12'],
+    ['192.167.1.1', 'just below 192.168/16'],
+    ['192.169.1.1', 'just above 192.168/16'],
+    ['169.253.255.255', 'just below IPv4 link-local'],
+    ['169.255.0.0', 'just above IPv4 link-local'],
+    ['2606:4700:4700::1111', 'public IPv6'],
+    ['[2606:4700:4700::1111]', 'bracketed public IPv6'],
+    ['2001:4860:4860::8888', 'public IPv6'],
+    ['fbff::1', 'just below IPv6 ULA'],
+    ['fe00::1', 'between ULA and link-local'],
+    ['fec0::1', 'just above IPv6 link-local'],
+    ['::ffff:1.1.1.1', 'IPv4-mapped public'],
+    ['::ffff:8.8.8.8', 'IPv4-mapped public'],
+    ['[::ffff:8.8.8.8]', 'bracketed IPv4-mapped public'],
+    ['localhost', 'hostname'],
+    ['example.com', 'hostname'],
+    ['', 'empty'],
+    ['999.999.999.999', 'invalid IPv4'],
+  ])('rejects %s (%s)', (addr) => {
+    expect(isLocalOrPrivateIP(addr)).toBe(false)
+  })
 })

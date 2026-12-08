@@ -805,6 +805,37 @@ func TestApplyTabArchiveState_AnArchivedFileTabStopsHoldingTheQuakeTerminal(t *t
 	assert.False(t, svc.QuakeTerminals.Has(terminalID), "every tab in the directory is archived, so the shell ends")
 }
 
+// A BROWSER tab refers to its working directory as a FILE tab does: it keeps
+// the quake terminal while it is the last live tab there, and its archive
+// alone ends the shell. The archive set does not record a payload's kind, so
+// the sweep must match the BROWSER row too.
+func TestApplyTabArchiveState_AnArchivedBrowserTabStopsHoldingTheQuakeTerminal(t *testing.T) {
+	t.Parallel()
+
+	svc, d, _ := setupTestService(t, withRemoteIPC(&fakeRemoteIPC{}))
+	defer drainAllInFlight(svc)
+	dir := t.TempDir()
+	createAgentForPath(t, svc, "agent-1", dir)
+	payload := browserTabPayload("http://localhost:5173/", "", "")
+	payload.WorkingDir = dir
+	require.NoError(t, svc.TabPayloads.Register(context.Background(), RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-1", Payload: payload}))
+	terminalID, _ := openQuakeTerminal(t, svc, d, dir)
+	waitForTerminalSpawn(t, svc, terminalID, "spawn")
+
+	closeAgent := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent("agent-1")}, closeAgent)
+	require.Empty(t, closeAgent.errors)
+	require.True(t, svc.QuakeTerminals.Has(terminalID), "the browser tab still refers to the directory")
+
+	_, err := svc.ApplyTabArchiveState(context.Background(),
+		leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED,
+		userid.MustNew("user-1"),
+		[]*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_BROWSER, TabId: "browser-1"}},
+	)
+	require.NoError(t, err)
+	assert.False(t, svc.QuakeTerminals.Has(terminalID), "the archive emptied the directory, so the shell ends")
+}
+
 // A payload-backed tab id is unique only within one account, so the archive
 // REFUSES one with no owner rather than writing a blank user_id -- which would
 // match no row on a write and another account's row on a read.

@@ -16,6 +16,10 @@ import (
 const (
 	maxMagnitude   = 1e150
 	maxChartSeries = 24
+	// MaxReportImageAlt caps the rune length of an ArtifactReportImage alt text.
+	MaxReportImageAlt = 256
+	// MaxReportImageCaption caps the rune length of an ArtifactReportImage caption.
+	MaxReportImageCaption = 500
 )
 
 var stableID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -203,8 +207,26 @@ func validateBlock(block *leapmuxv1.ArtifactReportBlock, tables map[string]repor
 		}
 	case *leapmuxv1.ArtifactReportBlock_Graph:
 		return validateGraph(body.Graph, tables, field+" graph")
+	case *leapmuxv1.ArtifactReportBlock_Image:
+		return validateReportImage(body.Image, field+" image")
 	default:
 		return invalid("%s requires a body", field)
+	}
+	return nil
+}
+
+func validateReportImage(img *leapmuxv1.ArtifactReportImage, field string) error {
+	if len(img.GetData()) == 0 {
+		return invalid("%s requires raster data", field)
+	}
+	if _, err := inspectRaster(img.GetData()); err != nil {
+		return invalid("%s: %v", field, err)
+	}
+	if utf8.RuneCountInString(img.GetAlt()) > MaxReportImageAlt {
+		return invalid("%s alt exceeds %d characters", field, MaxReportImageAlt)
+	}
+	if utf8.RuneCountInString(img.GetCaption()) > MaxReportImageCaption {
+		return invalid("%s caption exceeds %d characters", field, MaxReportImageCaption)
 	}
 	return nil
 }

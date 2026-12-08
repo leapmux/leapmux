@@ -322,8 +322,8 @@ body {
 }
 
 .lm-scene-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
   width: 100%;
   max-width: 52rem;
@@ -336,6 +336,8 @@ body {
 
 .lm-scene-tab {
   position: relative;
+  flex: 1 1 calc(25% - 0.25rem);
+  min-width: 0;
   overflow: hidden;
   appearance: none;
   display: flex;
@@ -385,14 +387,14 @@ body {
   opacity: 1;
 }
 
-/* On narrow viewports switch the 3x2 grid to a 2x3 grid on the same radius ladder. */
+/* Use two tabs per row on narrow viewports. A partial row fills the width. */
 @media (max-width: 54rem) {
   .lm-scene-tabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
     max-width: 34rem;
   }
 
   .lm-scene-tab {
+    flex-basis: calc(50% - 0.25rem);
     padding: 0.5rem 0.625rem;
     font-size: 0.8125rem;
   }

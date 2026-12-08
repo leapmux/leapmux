@@ -20,7 +20,12 @@
     "maxArtifactGraphEdges",
     "maxArtifactTimelineSteps",
     "maxArtifactTitleChars",
-    "maxArtifactSummaryChars"
+    "maxArtifactSummaryChars",
+    "maxArtifactProvenanceTabIdChars",
+    "maxArtifactProvenancePageIdChars",
+    "maxArtifactProvenanceUrlChars",
+    "maxArtifactProvenancePageTitleChars",
+    "maxArtifactProvenanceElementLabelChars"
   ],
   "properties": {
     "_readme": {
@@ -84,6 +89,26 @@
       "minimum": 1
     },
     "maxArtifactSummaryChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactProvenanceTabIdChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactProvenancePageIdChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactProvenanceUrlChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactProvenancePageTitleChars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maxArtifactProvenanceElementLabelChars": {
       "type": "integer",
       "minimum": 1
     }

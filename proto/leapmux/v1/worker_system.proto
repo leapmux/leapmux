@@ -17,6 +17,10 @@ service WorkerSystemService {
   rpc GetWorkerSystemInfo(GetWorkerSystemInfoRequest) returns (GetWorkerSystemInfoResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
+  // Probes whether the Worker can run a browser without downloading one.
+  rpc GetBrowserAvailability(GetBrowserAvailabilityRequest) returns (GetBrowserAvailabilityResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
   rpc GetWorkerSkills(GetWorkerSkillsRequest) returns (GetWorkerSkillsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
@@ -50,6 +54,25 @@ message GetWorkerSystemInfoResponse {
   bool ssh_hosts_enabled = 6;
   // Whether an OpenSSH client executable was found on PATH at probe time.
   bool ssh_available = 7;
+}
+
+message GetBrowserAvailabilityRequest {}
+
+message GetBrowserAvailabilityResponse {
+  // A browser was found, or this platform can download Chrome for Testing.
+  bool available = 1;
+  // The executable found at probe time; empty when the Worker would download one.
+  string executable = 2;
+  // The executable's version, such as "143.0.7499.40"; empty when unknown.
+  string version = 3;
+  // Why no browser is available and how to install one; empty when available.
+  string reason = 4;
+  // Whether --browser-enabled allows browser tabs on this Worker.
+  bool enabled = 5;
+  // A shell command that installs what reason says is missing, such as
+  // "sudo apt-get install --no-install-recommends libnss3 ..."; empty when no
+  // single command applies.
+  string install_command = 6;
 }
 
 message GetWorkerSkillsRequest {

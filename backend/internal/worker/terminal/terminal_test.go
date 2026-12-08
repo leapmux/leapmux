@@ -1983,3 +1983,26 @@ func TestTerminalAndManagerExitCode(t *testing.T) {
 	assert.True(t, ok)
 	assert.Equal(t, wantCode, code)
 }
+
+func TestManagerRootPIDs(t *testing.T) {
+	m := NewManager()
+	assert.Empty(t, m.RootPIDs(), "no terminal runs")
+
+	const id = "tm-root-pids"
+	require.NoError(t, m.StartTerminal(context.Background(), Options{
+		ID:         id,
+		Shell:      testutil.TestShell(),
+		WorkingDir: t.TempDir(),
+		Cols:       80,
+		Rows:       24,
+	}, func(Output) {}, nil))
+	testutil.RegisterTerminalCleanup(t, m, id)
+	shellPID := terminalOf(t, m, id).ShellPID()
+	require.Positive(t, shellPID)
+	assert.Equal(t, map[string]int32{id: int32(shellPID)}, m.RootPIDs())
+
+	m.StopTerminal(id)
+	require.NoError(t, m.WaitForExitContext(testutil.DeadlineContext(t), id))
+	assert.True(t, m.HasTerminal(id), "the exited terminal stays registered")
+	assert.Empty(t, m.RootPIDs(), "an exited shell's PID can belong to another process")
+}

@@ -1279,6 +1279,34 @@ func (m *Manager) AgentAlive(agentID string) bool {
 	return !entry.exiting
 }
 
+// RootPIDs returns the root PID of each agent whose process runs, keyed by
+// agent id. An agent whose process exited, or that runs no process now, is
+// absent: the OS can give an exited process's PID to a new process.
+func (m *Manager) RootPIDs() map[string]int32 {
+	type running struct {
+		id       string
+		provider Agent
+	}
+	m.mu.RLock()
+	agents := make([]running, 0, len(m.agents))
+	for id, entry := range m.agents {
+		if !entry.exiting {
+			agents = append(agents, running{id: id, provider: entry.provider})
+		}
+	}
+	m.mu.RUnlock()
+	// RootPID runs outside m.mu. A provider can take its own lock there, and
+	// a provider that calls the manager while it holds that lock would
+	// otherwise deadlock against this read.
+	pids := make(map[string]int32, len(agents))
+	for _, a := range agents {
+		if pid := a.provider.RootPID(); pid > 0 {
+			pids[a.id] = int32(pid)
+		}
+	}
+	return pids
+}
+
 // ListAgentIDs returns the IDs of all currently tracked agents.
 func (m *Manager) ListAgentIDs() []string {
 	m.mu.RLock()

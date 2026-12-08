@@ -1,10 +1,15 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,11 +21,13 @@ import (
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -239,6 +246,19 @@ func resolveArtifactHead(
 	artifactID string,
 	source *leapmuxv1.ArtifactSource,
 ) (string, leapmuxv1.ArtifactKind, error) {
+	head, err := resolveArtifactHeadRevision(ctx, call, artifactID, source)
+	if err != nil {
+		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
+	}
+	return head.GetRef().GetRevisionId(), head.GetKind(), nil
+}
+
+func resolveArtifactHeadRevision(
+	ctx context.Context,
+	call func(ctx context.Context, method string, req, resp proto.Message) error,
+	artifactID string,
+	source *leapmuxv1.ArtifactSource,
+) (*leapmuxv1.ArtifactRevision, error) {
 	var resp leapmuxv1.ListArtifactRevisionsResponse
 	if err := call(ctx, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, &leapmuxv1.ListArtifactRevisionsRequest{
 		Address: &leapmuxv1.ArtifactAddress{
@@ -247,13 +267,350 @@ func resolveArtifactHead(
 		},
 		Limit: 1,
 	}, &resp); err != nil {
-		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, err
+		return nil, err
 	}
 	if len(resp.GetRevisions()) == 0 || resp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId() == "" {
-		return "", leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED, connect.NewError(connect.CodeNotFound, "artifact has no revisions")
+		return nil, connect.NewError(connect.CodeNotFound, "artifact has no revisions")
 	}
-	head := resp.GetRevisions()[0].GetRevision()
-	return head.GetRef().GetRevisionId(), head.GetKind(), nil
+	return resp.GetRevisions()[0].GetRevision(), nil
+}
+
+const browserArtifactFlagGroup = "Artifact"
+
+func addBrowserArtifactMetadataFlags(fs *pflag.FlagSet, condition string, leadFlags ...string) {
+	fs.String("title", "", "title for the published artifact ("+condition+")")
+	fs.String("summary", "", "short description for the published artifact ("+condition+")")
+	fs.String(requestIDFlag, "", "publication request ID for idempotent retries ("+condition+")")
+	for _, name := range append(leadFlags, "title", "summary", requestIDFlag) {
+		cli.SetFlagGroup(fs, name, browserArtifactFlagGroup)
+	}
+}
+
+func addBrowserArtifactPublishFlags(fs *pflag.FlagSet) {
+	fs.Bool("publish", false, "publish the capture as an artifact instead of writing a scratch file")
+	fs.String("revise", "", "publish the capture as a new revision of this artifact ID")
+	addBrowserArtifactMetadataFlags(fs, "with --publish or --revise", "publish", "revise")
+}
+
+func addBrowserPickArtifactPublishFlags(fs *pflag.FlagSet) {
+	fs.String("publish-crop", "", "publish the image crop of this pick ID as an artifact")
+	fs.String("revise", "", "publish the crop as a new revision of this artifact ID (with --publish-crop)")
+	addBrowserArtifactMetadataFlags(fs, "with --publish-crop", "publish-crop", "revise")
+}
+
+type browserArtifactPublishOpts struct {
+	enabled   bool
+	reviseID  string
+	title     string
+	summary   string
+	requestID string
+}
+
+func finalizeBrowserPublishOpts(inv *cli.Invocation, reviseID, scope string) (browserArtifactPublishOpts, error) {
+	reqID := strings.TrimSpace(stringFlag(inv, requestIDFlag))
+	if inv.Changed(requestIDFlag) && reqID == "" {
+		return browserArtifactPublishOpts{}, cli.Usagef("--request-id must not be empty")
+	}
+	if reqID == "" {
+		reqID = requestScopedID("", scope)
+	}
+	return browserArtifactPublishOpts{
+		enabled:   true,
+		reviseID:  reviseID,
+		title:     stringFlag(inv, "title"),
+		summary:   stringFlag(inv, "summary"),
+		requestID: reqID,
+	}, nil
+}
+
+func parseBrowserArtifactPublishOpts(inv *cli.Invocation, scope string) (browserArtifactPublishOpts, error) {
+	publish := inv.Command.Flags().Lookup("publish") != nil && boolFlag(inv, "publish")
+	reviseChanged := inv.Changed("revise")
+	reviseID := strings.TrimSpace(stringFlag(inv, "revise"))
+	if reviseChanged && reviseID == "" {
+		return browserArtifactPublishOpts{}, cli.Usagef("--revise must not be empty")
+	}
+	if publish && reviseChanged {
+		return browserArtifactPublishOpts{}, cli.Usagef("specify either --publish or --revise, not both")
+	}
+	enabled := publish || reviseID != ""
+	for _, name := range []string{"title", "summary", requestIDFlag} {
+		if inv.Changed(name) && !enabled {
+			return browserArtifactPublishOpts{}, cli.Usagef("--%s requires --publish or --revise", name)
+		}
+	}
+	if !enabled {
+		return browserArtifactPublishOpts{}, nil
+	}
+	return finalizeBrowserPublishOpts(inv, reviseID, scope)
+}
+
+func parseBrowserPickPublishOpts(inv *cli.Invocation) (string, browserArtifactPublishOpts, error) {
+	pickID := strings.TrimSpace(stringFlag(inv, "publish-crop"))
+	if inv.Changed("publish-crop") && pickID == "" {
+		return "", browserArtifactPublishOpts{}, cli.Usagef("--publish-crop must not be empty")
+	}
+	reviseChanged := inv.Changed("revise")
+	reviseID := strings.TrimSpace(stringFlag(inv, "revise"))
+	if reviseChanged && reviseID == "" {
+		return "", browserArtifactPublishOpts{}, cli.Usagef("--revise must not be empty")
+	}
+	enabled := pickID != ""
+	for _, name := range []string{"revise", "title", "summary", requestIDFlag} {
+		if inv.Changed(name) && !enabled {
+			return "", browserArtifactPublishOpts{}, cli.Usagef("--%s requires --publish-crop", name)
+		}
+	}
+	if !enabled {
+		return "", browserArtifactPublishOpts{}, nil
+	}
+	opts, err := finalizeBrowserPublishOpts(inv, reviseID, "browser picks publish-crop")
+	if err != nil {
+		return "", browserArtifactPublishOpts{}, err
+	}
+	return pickID, opts, nil
+}
+
+type browserInlineCapture struct {
+	data             []byte
+	kind             leapmuxv1.ArtifactKind
+	fallbackToBinary bool
+	mediaType        string
+	fileName         string
+	title            string
+	summary          string
+	target           *leapmuxv1.BrowserTargetInfo
+	width            int32
+	height           int32
+	provenance       *leapmuxv1.ArtifactBrowserProvenance
+}
+
+type browserArtifactPublishResult struct {
+	receipt artifactCLIReceipt
+	view    *leapmuxv1.ArtifactRevisionView
+	bytes   []byte
+	target  browserTargetView
+	width   int32
+	height  int32
+}
+
+func isLocalBrowserWorker(b *browserCall) bool {
+	if b.workerID == "" || (b.target.GetTabId() == "" && !b.s.hasExplicitWorker()) {
+		return true
+	}
+	localWorkerID := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable))
+	if localWorkerID != "" {
+		return b.workerID == localWorkerID
+	}
+	if selfTabID := strings.TrimSpace(os.Getenv(controlenv.TabIDVariable)); selfTabID != "" {
+		if selfTab, err := b.s.resolveTab(resolve.KindTab, "id:"+selfTabID, resolve.Need{WorkerID: true}); err == nil && selfTab.WorkerID != "" {
+			return b.workerID == selfTab.WorkerID
+		}
+	}
+	return false
+}
+
+func openLocalArtifactPublisher(inv *cli.Invocation) (*control.WorkerIPCClient, error) {
+	if explicitHub(inv.Command) != "" || inv.Changed("ssh") || inv.Changed(viaWorkerFlag) {
+		return nil, cli.Usagef("artifact publication uses the current tab's local control socket")
+	}
+	socket, token := os.Getenv(controlenv.SocketVariable), os.Getenv(controlenv.TokenVariable)
+	if socket == "" || token == "" {
+		return nil, cli.Newf(cli.CodeUnavailable, "artifact publication requires a LeapMux agent or workspace terminal tab's local control socket and token (quake terminals are not supported)")
+	}
+	peer, err := control.NewLocalClient(socket, token)
+	if err != nil {
+		return nil, err
+	}
+	configurePeer(peer, inv)
+	return peer, nil
+}
+
+func artifactCLIReceiptFromView(view *leapmuxv1.ArtifactRevisionView) (artifactCLIReceipt, error) {
+	revision := view.GetRevision()
+	ref, origin := revision.GetRef(), view.GetOrigin()
+	if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" || revision.GetOrdinal() == 0 {
+		return artifactCLIReceipt{}, errors.New("the Worker returned an incomplete publication receipt")
+	}
+	receipt := artifactCLIReceipt{
+		ArtifactID: ref.ArtifactId,
+		RevisionID: ref.RevisionId,
+		Revision:   revision.Ordinal,
+		Kind:       artifact.KindToken(revision.Kind),
+		MediaType:  revision.MediaType,
+		SourceSize: revision.SourceSize,
+	}
+	if origin != nil && origin.GetMessageId() != "" {
+		receipt.MessageID = origin.GetMessageId()
+		receipt.Seq = strconv.FormatInt(origin.GetMessageSeq(), 10)
+	}
+	return receipt, nil
+}
+
+// publishBrowserCaptureOrInline publishes a browser capture either via the
+// zero-copy Worker-local PublishArtifact(browser_capture) path (when the
+// browser runs on the calling tab's local Worker) or via a two-hop fallback
+// (fetching bytes from the remote browser Worker and publishing inline to the
+// calling tab's local socket).
+func publishBrowserCaptureOrInline(
+	inv *cli.Invocation,
+	b *browserCall,
+	opts browserArtifactPublishOpts,
+	localCapture *leapmuxv1.ArtifactBrowserCapture,
+	wantBytes bool,
+	fetchRemote func() (browserInlineCapture, error),
+) (browserArtifactPublishResult, error) {
+	peer, ok := b.s.c.(*control.WorkerIPCClient)
+	if !ok {
+		return browserArtifactPublishResult{}, cli.Newf(cli.CodeUnavailable, "artifact publication requires a LeapMux agent or workspace terminal tab's local control socket and token (quake terminals are not supported)")
+	}
+
+	ctx, cancel := browserLimit(browserActionTimeout)(inv.Context)
+	defer cancel()
+
+	var base *leapmuxv1.ArtifactAddress
+	title := opts.title
+	hintKind := leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED
+	if opts.reviseID != "" {
+		src := &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
+		head, headErr := resolveArtifactHeadRevision(ctx, func(ctx context.Context, method string, req, resp proto.Message) error {
+			return callInnerRPC(ctx, peer, "", method, req, resp)
+		}, opts.reviseID, src)
+		if headErr != nil {
+			return browserArtifactPublishResult{}, artifactHintError(inv, headErr, hintKind)
+		}
+		base = &leapmuxv1.ArtifactAddress{
+			Ref:    &leapmuxv1.ArtifactRef{ArtifactId: opts.reviseID, RevisionId: head.GetRef().GetRevisionId()},
+			Source: src,
+		}
+		hintKind = head.GetKind()
+		if title == "" {
+			title = head.GetTitle()
+		}
+	}
+
+	var (
+		pubReq = &leapmuxv1.PublishArtifactRequest{
+			RequestId: opts.requestID,
+			Title:     title,
+			Summary:   opts.summary,
+			Base:      base,
+		}
+		remoteData       []byte
+		remoteTarget     *leapmuxv1.BrowserTargetInfo
+		remoteWidth      int32
+		remoteHeight     int32
+		fallbackToBinary bool
+	)
+	if isLocalBrowserWorker(b) {
+		pubReq.BrowserCapture = localCapture
+	} else {
+		remote, fetchErr := fetchRemote()
+		if fetchErr != nil {
+			return browserArtifactPublishResult{}, fetchErr
+		}
+		remoteData = remote.data
+		remoteTarget = remote.target
+		remoteWidth = remote.width
+		remoteHeight = remote.height
+		pubReq.Source = remote.data
+		pubReq.MediaType = remote.mediaType
+		pubReq.FileName = remote.fileName
+		pubReq.BrowserProvenance = remote.provenance
+		if base == nil {
+			pubReq.Kind = remote.kind
+			fallbackToBinary = remote.fallbackToBinary && remote.kind != leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
+		}
+		if pubReq.Title == "" {
+			pubReq.Title = remote.title
+		}
+		if pubReq.Summary == "" {
+			pubReq.Summary = remote.summary
+		}
+		if hintKind == leapmuxv1.ArtifactKind_ARTIFACT_KIND_UNSPECIFIED {
+			hintKind = remote.kind
+		}
+	}
+
+	var result leapmuxv1.ArtifactRevisionView
+	err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, pubReq, &result, untimedIPCLane)
+	if err != nil && fallbackToBinary && connect.CodeOf(err) == connect.CodeInvalidArgument {
+		var rpcErr *channelwire.RPCError
+		if !errors.As(err, &rpcErr) || rpcErr.Domain != leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER {
+			pubReq.Kind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
+			pubReq.MediaType = ""
+			hintKind = leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY
+			result = leapmuxv1.ArtifactRevisionView{}
+			err = callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, pubReq, &result, untimedIPCLane)
+		}
+	}
+	if err != nil {
+		var rpcErr *channelwire.RPCError
+		if errors.As(err, &rpcErr) && rpcErr.Domain == leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER {
+			return browserArtifactPublishResult{}, browserWorkerError(err)
+		}
+		return browserArtifactPublishResult{}, artifactHintError(inv, err, hintKind)
+	}
+	receipt, err := artifactCLIReceiptFromView(&result)
+	if err != nil {
+		return browserArtifactPublishResult{}, err
+	}
+	revision := result.GetRevision()
+	ref := revision.GetRef()
+
+	out := browserArtifactPublishResult{
+		receipt: receipt,
+		view:    &result,
+		width:   remoteWidth,
+		height:  remoteHeight,
+	}
+	if prov := revision.GetProvenance().GetBrowser(); prov != nil {
+		out.target = browserTargetView{
+			TabID:  prov.GetTabId(),
+			PageID: prov.GetPageId(),
+			URL:    prov.GetSanitizedUrl(),
+			Title:  prov.GetPageTitle(),
+		}
+		if out.width == 0 && prov.GetImageWidth() > 0 {
+			out.width = prov.GetImageWidth()
+		}
+		if out.height == 0 && prov.GetImageHeight() > 0 {
+			out.height = prov.GetImageHeight()
+		}
+	} else if remoteTarget != nil {
+		out.target = browserTargetViewOf(remoteTarget)
+	} else {
+		out.target = browserTargetView{TabID: b.target.GetTabId(), PageID: b.target.GetPageId()}
+	}
+
+	if wantBytes {
+		if len(remoteData) > 0 {
+			out.bytes = remoteData
+		} else {
+			addr := &leapmuxv1.ArtifactAddress{Ref: ref, Source: result.GetSource()}
+			if addr.GetSource() == nil {
+				addr.Source = &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
+			}
+			fetched, readErr := readArtifactTransfer(addr, func(req *leapmuxv1.GetArtifactRequest) (*leapmuxv1.GetArtifactResponse, error) {
+				var resp leapmuxv1.GetArtifactResponse
+				err := callInnerRPC(ctx, peer, "", leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, req, &resp)
+				return &resp, err
+			})
+			if readErr != nil {
+				return browserArtifactPublishResult{}, artifactHintError(inv, readErr, revision.GetKind())
+			}
+			out.bytes = fetched
+		}
+		if len(out.bytes) > 0 && (out.width == 0 || out.height == 0) {
+			if cfg, _, decErr := image.DecodeConfig(bytes.NewReader(out.bytes)); decErr == nil &&
+				cfg.Width > 0 && cfg.Width <= math.MaxInt32 &&
+				cfg.Height > 0 && cfg.Height <= math.MaxInt32 {
+				out.width = int32(cfg.Width)
+				out.height = int32(cfg.Height)
+			}
+		}
+	}
+	return out, nil
 }
 
 func withArtifactWorker(inv *cli.Invocation, fn func(ctx context.Context, worker workerCall) error) error {
@@ -314,18 +671,10 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 		}
 		requestID = requestScopedID("", scope)
 	}
-	if explicitHub(inv.Command) != "" || inv.Changed("ssh") || inv.Changed(viaWorkerFlag) {
-		return nil, cli.Usagef("artifact publication uses the current tab's local control socket")
-	}
-	socket, token := os.Getenv(controlenv.SocketVariable), os.Getenv(controlenv.TokenVariable)
-	if socket == "" || token == "" {
-		return nil, cli.Newf(cli.CodeUnavailable, "artifact publication requires a LeapMux agent or workspace terminal tab's local control socket and token (quake terminals are not supported)")
-	}
-	peer, err := control.NewLocalClient(socket, token)
+	peer, err := openLocalArtifactPublisher(inv)
 	if err != nil {
 		return nil, err
 	}
-	configurePeer(peer, inv)
 	data, err := readArtifactInput(inv.Stdin, input)
 	if err != nil {
 		return nil, err
@@ -363,20 +712,7 @@ func publishArtifact(inv *cli.Invocation, isRevise bool) (any, error) {
 	}, &result); err != nil {
 		return nil, artifactHintError(inv, err, hintKind)
 	}
-	revision := result.GetRevision()
-	ref, origin := revision.GetRef(), result.GetOrigin()
-	if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" || revision.GetOrdinal() == 0 {
-		return nil, errors.New("the Worker returned an incomplete publication receipt")
-	}
-	receipt := artifactCLIReceipt{
-		ArtifactID: ref.ArtifactId, RevisionID: ref.RevisionId, Revision: revision.Ordinal,
-		Kind: artifact.KindToken(revision.Kind), MediaType: revision.MediaType, SourceSize: revision.SourceSize,
-	}
-	if origin != nil && origin.GetMessageId() != "" {
-		receipt.MessageID = origin.GetMessageId()
-		receipt.Seq = strconv.FormatInt(origin.GetMessageSeq(), 10)
-	}
-	return receipt, nil
+	return artifactCLIReceiptFromView(&result)
 }
 
 type artifactCLIReceipt struct {
@@ -390,12 +726,15 @@ type artifactCLIReceipt struct {
 	SourceSize uint64 `json:"sourceSize"`
 }
 
-func (r artifactCLIReceipt) RenderText(w io.Writer) error {
+func (r artifactCLIReceipt) summary() string {
 	if r.MessageID != "" {
-		_, err := fmt.Fprintf(w, "%s · revision %d (%s) · message %s\n", r.ArtifactID, r.Revision, r.RevisionID, r.MessageID)
-		return err
+		return fmt.Sprintf("%s · revision %d (%s) · message %s", r.ArtifactID, r.Revision, r.RevisionID, r.MessageID)
 	}
-	_, err := fmt.Fprintf(w, "%s · revision %d (%s)\n", r.ArtifactID, r.Revision, r.RevisionID)
+	return fmt.Sprintf("%s · revision %d (%s)", r.ArtifactID, r.Revision, r.RevisionID)
+}
+
+func (r artifactCLIReceipt) RenderText(w io.Writer) error {
+	_, err := fmt.Fprintln(w, r.summary())
 	return err
 }
 

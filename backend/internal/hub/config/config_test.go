@@ -459,6 +459,44 @@ encryption_key_path: "/tmp/leapmux-enc.key"
 		})
 		require.Error(t, err, "a bool extra refuses a value that is not a bool")
 	})
+
+	t.Run("DurationExtraFlag parses CLI flags, env vars, and YAML with internalconfig.ParseDuration", func(t *testing.T) {
+		extras := []ExtraFlagDef{
+			DurationExtraFlag("browser-idle-timeout", "browser_idle_timeout", "Browser options", "idle timeout", 15*time.Minute),
+		}
+
+		// Default value.
+		cfg, err := LoadWithOptions(nil, LoadOptions{ExtraFlags: extras})
+		require.NoError(t, err)
+		assert.Equal(t, 15*time.Minute, cfg.ExtraDuration("browser_idle_timeout", 0))
+
+		// CLI flag with bare seconds and extended day unit.
+		cfg, err = LoadWithOptions([]string{"--browser-idle-timeout", "900"}, LoadOptions{ExtraFlags: extras})
+		require.NoError(t, err)
+		assert.Equal(t, 15*time.Minute, cfg.ExtraDuration("browser_idle_timeout", 0))
+
+		cfg, err = LoadWithOptions([]string{"--browser-idle-timeout", "1d"}, LoadOptions{ExtraFlags: extras})
+		require.NoError(t, err)
+		assert.Equal(t, 24*time.Hour, cfg.ExtraDuration("browser_idle_timeout", 0))
+
+		// YAML config file integer seconds and string duration.
+		tmpDir := t.TempDir()
+		yamlInt := filepath.Join(tmpDir, "int.yaml")
+		require.NoError(t, os.WriteFile(yamlInt, []byte("browser_idle_timeout: 120\n"), 0o644))
+		cfg, err = LoadWithOptions([]string{"--config", yamlInt}, LoadOptions{ExtraFlags: extras})
+		require.NoError(t, err)
+		assert.Equal(t, 2*time.Minute, cfg.ExtraDuration("browser_idle_timeout", 0))
+
+		yamlBad := filepath.Join(tmpDir, "bad.yaml")
+		require.NoError(t, os.WriteFile(yamlBad, []byte("browser_idle_timeout: soon\n"), 0o644))
+		_, err = LoadWithOptions([]string{"--config", yamlBad}, LoadOptions{ExtraFlags: extras})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "browser_idle_timeout")
+
+		// Invalid CLI flag fails at parse time.
+		_, err = LoadWithOptions([]string{"--browser-idle-timeout", "soon"}, LoadOptions{ExtraFlags: extras})
+		require.Error(t, err)
+	})
 }
 
 func TestLoadRejectsPositionalArguments(t *testing.T) {

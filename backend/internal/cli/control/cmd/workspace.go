@@ -523,18 +523,21 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 	if err := guardWorkspaceDelete(s.ctx, s.c, target.ID, boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}
-	if !boolFlag(inv, "allow-busy") {
-		cc, err := s.openCRDT(target.ID)
-		if err != nil {
-			return nil, err
-		}
-		wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
-		wsTabs = slices.DeleteFunc(wsTabs, func(tab crdt.TabRef) bool {
-			return !ordinaryTabRecord(cc.bs.State.GetTabs()[tab.TabID])
-		})
-		if _, err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false, false); err != nil {
-			return nil, err
-		}
+	// The CRDT opens even under --allow-busy: the guard always applies the
+	// Browser close rule, which the flag does not override.
+	cc, err := s.openCRDT(target.ID)
+	if err != nil {
+		return nil, err
+	}
+	wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
+	wsTabs = slices.DeleteFunc(wsTabs, func(tab crdt.TabRef) bool {
+		return !ordinaryTabRecord(cc.bs.State.GetTabs()[tab.TabID])
+	})
+	if _, err := guardBulkCloseTabsWithOptions(inv.Printer, cc, wsTabs, bulkCloseGuardOptions{
+		allowBusy:            boolFlag(inv, "allow-busy"),
+		allowArchivedBrowser: true,
+	}); err != nil {
+		return nil, err
 	}
 	var resp leapmuxv1.DeleteWorkspaceResponse
 	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: target.ID}, &resp); err != nil {

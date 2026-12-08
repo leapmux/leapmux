@@ -278,11 +278,30 @@ message CallSource {
   AgentProvider agent_provider = 2;
 }
 
+// RpcErrorDomain identifies which subsystem produced a refusal when one RPC
+// spans multiple subsystems (for example, PublishArtifact capturing from a
+// browser tab). UNSPECIFIED means no subsystem disambiguation was attached.
+enum RpcErrorDomain {
+  RPC_ERROR_DOMAIN_UNSPECIFIED = 0;
+  RPC_ERROR_DOMAIN_ARTIFACT = 1;
+  RPC_ERROR_DOMAIN_BROWSER = 2;
+}
+
+// RpcErrorReason gives a machine-readable reason for a refusal when callers
+// branch on it without matching English error text.
+enum RpcErrorReason {
+  RPC_ERROR_REASON_UNSPECIFIED = 0;
+  RPC_ERROR_REASON_NO_DEFAULT_BROWSER = 1;
+  RPC_ERROR_REASON_BROWSER_ARCHIVED = 2;
+}
+
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;
 // gRPC and ConnectRPC share that numbering.
 message RpcError {
   int32 code = 1;
   string message = 2;
+  RpcErrorDomain domain = 3;
+  RpcErrorReason reason = 4;
 }
 
 // Unary response from Worker to Frontend (encrypted). It carries the

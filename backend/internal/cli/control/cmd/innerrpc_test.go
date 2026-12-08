@@ -466,7 +466,7 @@ func TestPeerDispatch_HubClientWorkerIPCAndUnsupportedPeer(t *testing.T) {
 		err = withBestEffortWorkerChannel(t.Context(), ipcPeer, "worker-A", func(w workerCall) error {
 			ipcBodyCalled = true
 			assert.NotNil(t, w.ipc)
-			assert.Nil(t, w.hub)
+			assert.Nil(t, w.ch)
 			return nil
 		})
 		require.NoError(t, err)
@@ -516,4 +516,59 @@ func TestPeerDispatch_HubClientWorkerIPCAndUnsupportedPeer(t *testing.T) {
 		require.NotNil(t, wt)
 		wt.close()
 	})
+}
+
+// heldAnswerDispatcher answers every call only after release closes, so a
+// test controls how long the Worker takes without sleeping.
+type heldAnswerDispatcher struct {
+	release <-chan struct{}
+}
+
+func (d heldAnswerDispatcher) DispatchWith(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	<-d.release
+	writeProtoResponse(w, &leapmuxv1.ListAvailableShellsResponse{})
+}
+
+// callInnerRPC with untimedIPCLane sends the call through the tab socket's
+// untimed lane, so it outlasts the http.Client.Timeout of the timed lane. The
+// test caps the timed lane at 100 ms and holds the Worker's answer: the same
+// call without the option fails at the cap, while the call with it, which
+// started first, is still waiting, and succeeds once the Worker answers.
+func TestCallInnerRPC_UntimedLaneOutlastsTheTimedLane(t *testing.T) {
+	release := make(chan struct{})
+	startSpawnIPC(t, &recordingHub{}, heldAnswerDispatcher{release: release})
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	peer, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	ipc, ok := peer.(*control.WorkerIPCClient)
+	require.True(t, ok, "the spawn harness must select the local-IPC transport")
+	capped := *ipc.HTTPClient
+	capped.Timeout = 100 * time.Millisecond
+	ipc.HTTPClient = &capped
+
+	untimed := make(chan error, 1)
+	go func() {
+		var resp leapmuxv1.ListAvailableShellsResponse
+		untimed <- callInnerRPC(t.Context(), ipc, "worker-A", leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure,
+			&leapmuxv1.ListAvailableShellsRequest{}, &resp, untimedIPCLane)
+	}()
+
+	var resp leapmuxv1.ListAvailableShellsResponse
+	err = callInnerRPC(t.Context(), ipc, "worker-A", leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure,
+		&leapmuxv1.ListAvailableShellsRequest{}, &resp)
+	require.Error(t, err, "the timed lane gives up at its 100 ms limit")
+	assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code, "the limit reads as a peer that did not answer in time")
+	select {
+	case err := <-untimed:
+		t.Fatalf("the call on the untimed lane ended before the Worker answered: %v", err)
+	default:
+	}
+	close(release)
+	require.NoError(t, <-untimed)
 }

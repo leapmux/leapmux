@@ -134,9 +134,12 @@ func TestDiracSteerClearSessionMarksPendingUncertain(t *testing.T) {
 	}, sink.SteerResolutions()[0])
 }
 
+// A text file alone makes no whisper: the whisper carries text alone, and only
+// an image becomes a file that the text states.
 func TestDiracSteerAttachmentOnlyReturnsUnsupported(t *testing.T) {
 	t.Parallel()
-	a, _, _ := newDiracSteerReplyAgent(t)
+	a, sink, _ := newDiracSteerReplyAgent(t)
+	a.SetWorkingDirForTest(t.TempDir())
 	a.SetPromptActiveForTest(true)
 
 	_, err := a.SteerInput(agent.SteerRequest{
@@ -144,10 +147,11 @@ func TestDiracSteerAttachmentOnlyReturnsUnsupported(t *testing.T) {
 		AttemptID: "attempt-att",
 		Content:   "",
 		Attachments: []*leapmuxv1.Attachment{
-			{Filename: "shot.png", MimeType: "image/png", Data: []byte{1, 2, 3}},
+			{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("the notes")},
 		},
 	})
 	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+	assert.Empty(t, sink.SteerResolutions(), "a refused steer registers nothing to resolve")
 }
 
 func TestDiracSteerRejectedStatusDropsImmediately(t *testing.T) {

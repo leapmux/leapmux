@@ -24,16 +24,34 @@ import (
 // Clients that use local interprocess communication (IPC) call CallInner on the agent's socket.
 //
 // Hub clients require workerID. The caller resolves it from the target first.
-func callInnerRPC(ctx context.Context, c control.Peer, workerID, method string, in proto.Message, out proto.Message) error {
+//
+// Each option changes how this one call travels; see untimedIPCLane.
+func callInnerRPC(ctx context.Context, c control.Peer, workerID, method string, in proto.Message, out proto.Message, opts ...innerRPCOption) error {
 	// Validate serialization once before a malformed request can start a Noise_NK handshake.
 	payload, err := proto.Marshal(in)
 	if err != nil {
 		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
 	}
 	return withWorkerChannel(ctx, c, workerID, func(w workerCall) error {
+		for _, apply := range opts {
+			apply(&w)
+		}
 		return w.callPayloadWithVersion(ctx, method, payload, out)
 	})
 }
+
+// innerRPCOption changes how callInnerRPC sends one call.
+type innerRPCOption func(*workerCall)
+
+// untimedIPCLane sends a call over the tab socket through the socket's
+// untimed lane, WorkerIPCClient.StreamHTTPClient. The default lane,
+// WorkerIPCClient.HTTPClient, has a fixed http.Client.Timeout of
+// hubtransport.DefaultUnaryTimeout (60 s), and that timeout ends a call that
+// legitimately lasts longer, such as `browser wait`, before the call's own
+// deadline. A call on this lane ends only with its context, so the caller must
+// put the deadline on the context. An E2EE channel through the hub has no such
+// timeout, so the option changes nothing there.
+func untimedIPCLane(w *workerCall) { w.untimedIPC = true }
 
 // rpcStage states which stage of an inner call failed. It is a closed set, so
 // a producer cannot misspell a stage and lose its classification.
@@ -154,7 +172,6 @@ func (e *codedRPCError) Unwrap() error { return e.Cause }
 //
 // Each call supplies its context, so callers control cancellation independently for separate RPCs.
 type workerCall struct {
-	hub      *control.HubClient
 	ipc      *control.WorkerIPCClient
 	workerID string
 	// ch holds the shared channel. A nil channel selects local IPC or reports openErr.
@@ -162,6 +179,9 @@ type workerCall struct {
 	// openErr records a channel-open failure in best-effort mode so each Call
 	// returns it immediately without re-dialing the Hub.
 	openErr error
+	// untimedIPC sends each call on the tab socket's untimed lane (see
+	// untimedIPCLane). It has no effect on an E2EE channel.
+	untimedIPC bool
 }
 
 // Call invokes method and returns errors with their original codes for callers that combine operation results.
@@ -218,7 +238,7 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 		return w.openErr
 	}
 	if w.ipc != nil {
-		return localIPCCallInnerBest(ctx, w.ipc, w.workerID, method, payload, out)
+		return localIPCCallInnerBest(ctx, w.ipc, w.untimedIPC, w.workerID, method, payload, out)
 	}
 	if w.ch == nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
@@ -299,6 +319,21 @@ func withWorkerChannelMode(ctx context.Context, p control.Peer, workerID string,
 	case *control.WorkerIPCClient:
 		return body(workerCall{ipc: c, workerID: workerID})
 	case *control.HubClient:
+		if pool := browserRunPoolFromContext(ctx); pool != nil {
+			ch, err := pool.channel(ctx, c, workerID)
+			if err != nil {
+				if bestEffort {
+					return body(workerCall{workerID: workerID, openErr: err})
+				}
+				return err
+			}
+			callErr := body(workerCall{workerID: workerID, ch: ch})
+			var coded *codedRPCError
+			if errors.As(callErr, &coded) && coded.Code == stageRPCFailed {
+				pool.evictChannel(workerID, ch)
+			}
+			return callErr
+		}
 		lifeCtx := context.WithoutCancel(ctx)
 		if bestEffort {
 			lifeCtx = ctx
@@ -306,12 +341,12 @@ func withWorkerChannelMode(ctx context.Context, p control.Peer, workerID string,
 		ch, err := openHubE2EEChannel(ctx, lifeCtx, c, workerID)
 		if err != nil {
 			if bestEffort {
-				return body(workerCall{hub: c, workerID: workerID, openErr: err})
+				return body(workerCall{workerID: workerID, openErr: err})
 			}
 			return err
 		}
 		defer ch.Close()
-		return body(workerCall{hub: c, workerID: workerID, ch: ch})
+		return body(workerCall{workerID: workerID, ch: ch})
 	default:
 		return fmt.Errorf("unsupported control peer %T", p)
 	}
@@ -322,8 +357,12 @@ func withWorkerChannelMode(ctx context.Context, p control.Peer, workerID string,
 // The request carries no workspace, because controlipc.Router.CallInner selects the handler by method alone.
 // Calls to another worker use a DELEGATION bearer token, which that worker validates.
 // Local calls require no additional token because the caller already holds the agent's socket.
-func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, workerID, method string, payload []byte, out proto.Message) error {
-	ipc, err := c.ControlIPCService()
+func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, untimed bool, workerID, method string, payload []byte, out proto.Message) error {
+	ipcService := c.ControlIPCService
+	if untimed {
+		ipcService = c.ControlIPCStreamService
+	}
+	ipc, err := ipcService()
 	if err != nil {
 		return &codedRPCError{Code: stageInvalidRequest, Cause: err}
 	}

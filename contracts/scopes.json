@@ -115,6 +115,16 @@
       "token": "artifact:write",
       "description": "Publish, revise, link, hide, or restore saved artifacts, and open or close artifact viewer tabs.",
       "consentSentence": "Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs."
+    },
+    "SCOPE_BROWSER_READ": {
+      "token": "browser:read",
+      "description": "Watch browser tabs on a worker and read their pages.",
+      "consentSentence": "See the pages in your browser tabs, including their text, screenshots, console messages and network requests."
+    },
+    "SCOPE_BROWSER_WRITE": {
+      "token": "browser:write",
+      "description": "Drive browser tabs on a worker.",
+      "consentSentence": "Take control of your browser tabs, open pages, click, type, upload files and run scripts in them."
     }
   },
   "categories": [
@@ -178,6 +188,13 @@
       "label": "Tunnel",
       "scopes": [
         "SCOPE_TUNNEL_OPEN"
+      ]
+    },
+    {
+      "label": "Browser",
+      "scopes": [
+        "SCOPE_BROWSER_READ",
+        "SCOPE_BROWSER_WRITE"
       ]
     },
     {
@@ -249,6 +266,13 @@
     "SCOPE_ARTIFACT_WRITE": [
       "SCOPE_WORKER_READ",
       "SCOPE_ARTIFACT_READ"
+    ],
+    "SCOPE_BROWSER_READ": [
+      "SCOPE_WORKER_READ"
+    ],
+    "SCOPE_BROWSER_WRITE": [
+      "SCOPE_WORKER_READ",
+      "SCOPE_BROWSER_READ"
     ]
   }
 }

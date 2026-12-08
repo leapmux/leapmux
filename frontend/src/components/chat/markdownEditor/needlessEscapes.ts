@@ -11,25 +11,42 @@
  * the backslash in its name. That is the right action for the name that they got.
  * See RL-021.
  *
- * Two escapes are needless. A measurement shows each one, not an assumption.
+ * Four escapes are needless. A measurement shows each one, not an assumption.
  *
- * ## A dot after `w`
+ * ## The escapes of the autolink rule
  *
- * `mdast-util-gfm-autolink-literal` carries this rule:
+ * `mdast-util-gfm-autolink-literal` carries three rules:
  *
  * ```js
+ * { character: '@', before: '[+\\-.\\w]', after: '[\\-.\\w]', inConstruct: 'phrasing' }
  * { character: '.', before: '[Ww]', after: '[\\-.\\w]', inConstruct: 'phrasing' }
+ * { character: ':', before: '[ps]', after: '\\/', inConstruct: 'phrasing' }
  * ```
  *
- * The rule escapes EVERY dot that follows a `w` or a `W` and precedes a word
- * character. It does this so that a bare `www.example.com` cannot become an
- * autolink on a second read. The rule cannot tell `www.` from the end of an ordinary
- * word, so `new.txt`, `raw.json`, `show.me` and `draw.io` all leave the editor with
- * a backslash in them.
+ * Each rule escapes one character of ordinary text, so that the text cannot become
+ * an autolink on a second read: the `@` of `ops@example.com`, the dot of
+ * `www.example.com`, and the colon of `http://`. No rule looks further than one
+ * character on each side:
  *
- * A URL never reaches this rule. The parser turns a typed `www.example.com` into a
- * LINK node, and that node serializes as `[www.example.com](http://www.example.com)`.
- * The escape lands only on text that is not a URL.
+ * - The dot rule escapes EVERY dot that follows a `w` or a `W` and precedes a word
+ *   character. It cannot tell `www.` from the end of an ordinary word, so `new.txt`,
+ *   `raw.json`, `show.me` and `draw.io` all leave the editor with a backslash in
+ *   them.
+ * - The colon rule escapes the colon between a lower-case `p` or `s` and a slash, so
+ *   a typed `http://localhost:5173` left the editor as `http\://localhost:5173`,
+ *   which is not the URL.
+ * - The `@` rule escapes an `@` that has a word character, a dot or a `-` on both
+ *   sides, so a typed `ops@example.com` left the editor as `ops\@example.com`.
+ *
+ * The editor has no input rule that turns typed text into a link, so a typed URL or
+ * address stays text, and these escapes land on it. The agent reads the text as it
+ * is, so the escapes protect nothing for it. A Markdown reader, such as the
+ * transcript, shows the unescaped URL as a link, which is what the reader typed.
+ *
+ * Text that the parser reads as Markdown, such as a restored draft, is different: a
+ * URL or an address there becomes a LINK node. That node serializes as
+ * `<http://example.com>` or `[www.example.com](http://www.example.com)`, and none of
+ * these rules applies to it.
  *
  * ## An underscore inside a word
  *
@@ -51,8 +68,10 @@
  * A backslash of the reader survives as two characters. The document holds what the
  * reader typed, so a literal backslash before a dot serializes as `\\.`. A literal
  * backslash before an underscore leaves `\\\_`, and the escape of that underscore
- * has a backslash on its left, not a letter. This module matches a SINGLE
- * backslash that has the right neighbors, so both cases stay.
+ * has a backslash on its left, not a letter. A literal backslash before the colon of
+ * `http://` or before an `@` leaves `\\:` or `\\@`: the rule sees the backslash
+ * on the left and adds no escape. This module matches a SINGLE backslash that has
+ * the right neighbors, so each of these cases stays.
  *
  * Code is the exception, and it is why this is not one regular expression. The
  * serializer writes a fenced block and an inline code span verbatim, so a backslash
@@ -68,8 +87,18 @@
  * that the scan sees then differ from the spans that the reader typed.
  */
 
-/** A dot that the autolink rule escaped: one backslash, after `w`, before a word character. */
-const ESCAPED_DOT = /(W)\\\.(?=[\w.-])/gi
+/** A dot that the autolink rule escaped: one backslash, after `w`, before a word character (including an escaped `_`). */
+const ESCAPED_DOT = /(W)\\\.(?=[\w.-]|\\_)/gi
+
+/** A colon that the autolink rule escaped: one backslash, after a lower-case `p` or `s`, before a slash. */
+const ESCAPED_URL_COLON = /(?<=[ps])\\:(?=\/)/g
+
+/**
+ * An `@` that the autolink rule escaped: one backslash, after a word character, a
+ * `+`, a `-` or a dot, and before a word character, a `-` or a dot. `\w` is ASCII
+ * here, as it is in the rule.
+ */
+const ESCAPED_AT = /(?<=[+\-.\w])\\@(?=[\-.\w]|\\_)/g
 
 /**
  * A run of underscores that the serializer escaped one by one, with a letter or a
@@ -109,6 +138,8 @@ function indexOfCodeDelimiter(line: string, from: number): number {
 function stripSegment(text: string): string {
   return text
     .replace(ESCAPED_DOT, '$1.')
+    .replace(ESCAPED_URL_COLON, ':')
+    .replace(ESCAPED_AT, '@')
     .replace(ESCAPED_INTRAWORD_UNDERSCORES, run => run.replaceAll('\\', ''))
 }
 
@@ -116,9 +147,9 @@ function stripSegment(text: string): string {
  * Rewrites one line and leaves its inline code spans untouched.
  *
  * A backtick run opens a span that ends at the next run of the SAME length. This is
- * the CommonMark rule. A run with no partner opens nothing, so the rest of the line
- * is ordinary text. A backtick that a backslash escapes is a literal backtick and
- * opens nothing.
+ * the CommonMark rule. From a run with no exact partner, the rest of the line is
+ * copied as it is: the rewrite never touches text that may be code. A backtick that
+ * a backslash escapes is a literal backtick and opens nothing.
  */
 function stripLine(line: string): string {
   let out = ''

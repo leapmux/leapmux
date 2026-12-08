@@ -61,6 +61,10 @@ func (d *tabMetadataDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 			payload.Kind = &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{FilePath: `/src/notes\archived.md`}}
 		case "image-chart":
 			payload.Kind = &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{Title: "Chart "}}
+		case "browser-dev":
+			payload.Kind = &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "http://ada:s3cret@localhost:5173/settings?token=abc"}}
+		case "browser-blank":
+			payload.Kind = &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: "about:blank"}}
 		default:
 			_ = writer.SendError(int32(codes.NotFound), "no viewer payload")
 			return
@@ -106,9 +110,48 @@ func TestRunTabList_UsesBatchedAgentDetailsAndWorkerViewerTitles(t *testing.T) {
 	assert.ElementsMatch(t, []string{"file-win", "file-posix", "image-chart"}, dispatcher.viewerRequests)
 }
 
+// `tab list` asks the Worker for the payload of each Browser tab, as it does
+// for a file or an image tab, and titles the tab with the host of its page.
+// The title never shows the credentials or the query of the URL.
+func TestRunTabList_TitlesABrowserTabByTheHostOfItsPage(t *testing.T) {
+	hub := &recordingHub{materialized: newStateBuilder().
+		workspace("ws-1", "root-1").
+		leafNode("root-1", "", "m").
+		tab("browser-dev", "root-1", leapmuxv1.TabType_TAB_TYPE_BROWSER).
+		tab("browser-blank", "root-1", leapmuxv1.TabType_TAB_TYPE_BROWSER).st}
+	dispatcher := &tabMetadataDispatcher{}
+	startSpawnIPC(t, hub, dispatcher)
+
+	o := runControl(t, "tab", "list")
+	data := o.Data(t)
+	list, ok := data["tabs"].([]any)
+	require.True(t, ok)
+	require.Len(t, list, 2)
+	rows := make(map[string]map[string]any, len(list))
+	for _, item := range list {
+		row := item.(map[string]any)
+		rows[row["id"].(string)] = row
+	}
+	assert.Equal(t, "localhost:5173", rows["browser-dev"]["title"])
+	assert.Equal(t, "Browser", rows["browser-blank"]["title"])
+	assert.NotContains(t, o.Stdout, "s3cret")
+	assert.NotContains(t, o.Stdout, "token=abc")
+
+	dispatcher.mu.Lock()
+	defer dispatcher.mu.Unlock()
+	assert.ElementsMatch(t, []string{"browser-dev", "browser-blank"}, dispatcher.viewerRequests)
+	assert.Empty(t, dispatcher.agentRequests, "a Browser tab is no agent")
+}
+
 func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 	file := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_File{File: &leapmuxv1.FileTabPayload{}}}
 	image := &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Image{Image: &leapmuxv1.ImageTabPayload{}}}
+	browserAt := func(url string) *leapmuxv1.TabPayload {
+		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Url: url}}}
+	}
+	browserTitled := func(title, url string) *leapmuxv1.TabPayload {
+		return &leapmuxv1.TabPayload{Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{Title: title, Url: url}}}
+	}
 	for _, tc := range []struct {
 		name    string
 		kind    leapmuxv1.TabType
@@ -120,6 +163,20 @@ func TestViewerTabTitleDistinguishesEmptyAndUnknownPayloads(t *testing.T) {
 		{name: "wrong payload", kind: leapmuxv1.TabType_TAB_TYPE_FILE, payload: image},
 		{name: "empty file path", kind: leapmuxv1.TabType_TAB_TYPE_FILE, payload: file, title: "File", known: true},
 		{name: "empty image title", kind: leapmuxv1.TabType_TAB_TYPE_IMAGE, payload: image, title: "Image", known: true},
+		{name: "browser offline artifact title", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserTitled("Design Preview", "http://d0123456789abcdef.doc.leapmux.invalid/index.html"), title: "Design Preview", known: true},
+		{name: "browser untitled offline document hides synthetic host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("https://d0123456789abcdef.doc.leapmux.invalid/index.html"), title: "Browser", known: true},
+		{name: "browser untitled offline internal host hides synthetic host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("https://d0123456789abcdef.doc.leapmux.internal/index.html"), title: "Browser", known: true},
+		{name: "browser untitled bare offline host hides synthetic host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("https://doc.leapmux.invalid./"), title: "Browser", known: true},
+		{name: "browser trimmed page title", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserTitled("  Dashboard  ", "http://localhost:5173/x"), title: "Dashboard", known: true},
+		{name: "browser whitespace title falls back to host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserTitled("   ", "http://localhost:5173/x"), title: "localhost:5173", known: true},
+		{name: "browser page host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("http://localhost:5173/x"), title: "localhost:5173", known: true},
+		{name: "browser about:blank", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("about:blank"), title: "Browser", known: true},
+		{name: "browser with no URL", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt(""), title: "Browser", known: true},
+		{name: "browser URL with credentials", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("https://ada:s3cret@example.com:8443/x?q=1"), title: "example.com:8443", known: true},
+		{name: "browser IPv6 host", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("http://[::1]:5173/"), title: "[::1]:5173", known: true},
+		{name: "browser URL that does not parse", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: browserAt("http://[::1"), title: "Browser", known: true},
+		{name: "browser kind with no payload", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: &leapmuxv1.TabPayload{}},
+		{name: "browser kind with a file payload", kind: leapmuxv1.TabType_TAB_TYPE_BROWSER, payload: file},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			title, known := viewerTabTitle(tc.kind, tc.payload)

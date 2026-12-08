@@ -218,7 +218,7 @@ func readEncryptedStream(ctx context.Context, ch semanticWatchChannel, procedure
 				End: message.GetEnd(), Payload: bytes.Clone(message.GetPayload()),
 			}
 			if rpcError := message.GetError(); rpcError != nil {
-				owned.Error = &leapmuxv1.RpcError{Code: rpcError.GetCode(), Message: rpcError.GetMessage()}
+				owned.Error = &leapmuxv1.RpcError{Code: rpcError.GetCode(), Message: rpcError.GetMessage(), Domain: rpcError.GetDomain()}
 			}
 			deliver(delivery{message: owned})
 		},

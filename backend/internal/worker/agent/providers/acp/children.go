@@ -616,7 +616,7 @@ func (b *Base) LoadChildSession(target ChildSessionTarget) (ChildSessionSettings
 		}
 		params, err := json.Marshal(map[string]any{
 			"sessionId":  target.SessionID,
-			"cwd":        b.currentWorkingDir(),
+			"cwd":        b.WorkingDir(),
 			"mcpServers": []any{},
 		})
 		if err != nil {

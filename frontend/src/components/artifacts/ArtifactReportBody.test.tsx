@@ -1,13 +1,18 @@
 import { create, fromJson } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
-import { afterEach, describe, expect, it } from 'vitest'
+import { createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactChartShape, ArtifactReportSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import * as rasterSource from './artifactRasterSource'
 import { ArtifactReportBody } from './ArtifactReportBody'
 import { compareArtifactCells } from './ArtifactTable'
 import { artifactViewState } from './artifactViewState'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
 
 describe('compareArtifactCells', () => {
   it('orders mixed numbers, strings, booleans and blanks consistently', () => {
@@ -400,5 +405,58 @@ describe('ArtifactReportBody', () => {
     first.unmount()
     render(body)
     expect(screen.getByRole('status')).toHaveTextContent('Assign')
+  })
+
+  it('renders an ArtifactReportImage block with caption via ArtifactRaster', async () => {
+    const pngBytes = new Uint8Array(45)
+    pngBytes.set([
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+    ], 0)
+    const pngView = new DataView(pngBytes.buffer)
+    pngView.setUint32(8, 13)
+    pngBytes.set([0x49, 0x48, 0x44, 0x52], 12)
+    pngView.setUint32(16, 100)
+    pngView.setUint32(20, 60)
+    pngView.setUint32(33, 0)
+    pngBytes.set([0x49, 0x44, 0x41, 0x54], 37)
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:report-img')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const report = create(ArtifactReportSchema, {
+      version: 1,
+      title: 'Diagnostic Report',
+      blocks: [
+        {
+          id: 'shot',
+          title: 'Settings screenshot',
+          body: {
+            case: 'image',
+            value: {
+              data: pngBytes,
+              alt: 'Settings page',
+              caption: 'Captured at http://localhost:5173/settings (1440×900)',
+            },
+          },
+        },
+      ],
+    })
+    const view = artifactViewState('img-report', 'r1')
+    const inspectSpy = vi.spyOn(rasterSource, 'inspectArtifactRaster')
+    const [visible, setVisible] = createSignal(false)
+    render(() => <ArtifactReportBody report={report} revisionOrdinal={1n} visible={visible()} view={view} />)
+    expect(inspectSpy).not.toHaveBeenCalled()
+
+    setVisible(true)
+    expect(await screen.findByAltText('Settings page')).toHaveAttribute('src', 'blob:report-img')
+    expect(inspectSpy).toHaveBeenCalledOnce()
+    expect(screen.getByText('Captured at http://localhost:5173/settings (1440×900)')).toBeVisible()
   })
 })

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test select</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; }
+    select { font: inherit; padding: 4px 8px; }
+  </style>
+</head>
+<body>
+  <!--
+    The <select> page of the browser specs. Chromium draws the open menu of a <select> outside the page, so the
+    Browser tab draws it itself. The Chosen theme region shows the value of each change.
+  -->
+  <h1>Test select</h1>
+  <label for="theme">Theme</label>
+  <select id="theme" name="theme">
+    <option value="dark" selected>Dark</option>
+    <option value="light">Light</option>
+    <option value="system">System</option>
+  </select>
+  <section id="chosen" aria-label="Chosen theme" aria-live="polite">dark</section>
+  <script>
+    const theme = document.getElementById('theme')
+    theme.addEventListener('change', () => {
+      document.getElementById('chosen').textContent = theme.value
+    })
+  </script>
+</body>
+</html>

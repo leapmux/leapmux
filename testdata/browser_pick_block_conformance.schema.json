@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "browser_pick_block_conformance.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "cases"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "tabId", "pick", "expectedParsed"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "tabId": { "type": "string", "minLength": 1 },
+          "pick": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pageId", "url", "role", "ref"],
+            "properties": {
+              "pageId": { "type": "string" },
+              "pickId": { "type": "string" },
+              "url": { "type": "string" },
+              "role": { "type": "string" },
+              "name": { "type": "string" },
+              "ref": { "type": "string" },
+              "locator": { "type": "string" },
+              "elementPath": { "type": "string" },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file"],
+                "properties": {
+                  "file": { "type": "string" },
+                  "line": { "type": "integer", "minimum": 0 },
+                  "column": { "type": "integer", "minimum": 0 },
+                  "component": { "type": "string" },
+                  "framework": { "type": "string" },
+                  "approximate": { "type": "boolean" }
+                }
+              },
+              "box": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["x", "y", "width", "height"],
+                "properties": {
+                  "x": { "type": "number" },
+                  "y": { "type": "number" },
+                  "width": { "type": "number" },
+                  "height": { "type": "number" }
+                }
+              },
+              "styles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["property", "value"],
+                  "properties": {
+                    "property": { "type": "string" },
+                    "value": { "type": "string" }
+                  }
+                }
+              },
+              "recentErrors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["text"],
+                  "properties": {
+                    "text": { "type": "string" }
+                  }
+                }
+              },
+              "outerHtml": { "type": "string" }
+            }
+          },
+          "expectedParsed": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tabId", "pageId", "pickId", "url", "role", "name", "ref", "errors"],
+            "properties": {
+              "tabId": { "type": "string" },
+              "pageId": { "type": "string" },
+              "pickId": { "type": "string" },
+              "url": { "type": "string" },
+              "role": { "type": "string" },
+              "name": { "type": "string" },
+              "ref": { "type": "string" },
+              "locator": { "type": "string" },
+              "path": { "type": "string" },
+              "source": { "type": "string" },
+              "sourceLocation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["fileRef", "filePath", "approximate"],
+                "properties": {
+                  "fileRef": { "type": "string" },
+                  "filePath": { "type": "string" },
+                  "line": { "type": "integer", "minimum": 1 },
+                  "column": { "type": "integer", "minimum": 1 },
+                  "component": { "type": "string" },
+                  "framework": { "type": "string" },
+                  "approximate": { "type": "boolean" }
+                }
+              },
+              "box": { "type": "string" },
+              "styles": { "type": "string" },
+              "errors": { "type": "array", "items": { "type": "string" } },
+              "html": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

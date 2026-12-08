@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { controlReset } from '~/styles/shared.css'
+import { controlReset, fieldTrigger } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 export const artifactSurface = style({
@@ -765,4 +765,142 @@ export const artifactGraphCanvas = style({
   minWidth: '20rem',
   color: 'var(--foreground)',
   fontFamily: 'inherit',
+})
+
+export const artifactCompareShell = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  flex: 1,
+  minHeight: 0,
+  minWidth: 0,
+})
+
+export const artifactCompareBar = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  flexWrap: 'wrap',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-1) var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--faint)',
+  fontSize: 'var(--text-8)',
+})
+
+export const artifactCompareGroup = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  flexWrap: 'wrap',
+})
+
+export const artifactCompareSelect = style([
+  controlReset,
+  fieldTrigger,
+  {
+    display: 'inline-flex',
+    gap: 'var(--space-1)',
+    maxWidth: '18rem',
+    height: '26px',
+    padding: '0 var(--space-2)',
+    backgroundColor: 'var(--card)',
+    fontSize: 'var(--text-8)',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundColor: 'var(--faint)',
+        borderColor: 'var(--muted-foreground)',
+      },
+    },
+  },
+])
+
+export const artifactCompareDelta = style({
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})
+
+export const artifactCompareOpacity = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  color: 'var(--muted-foreground)',
+})
+
+export const artifactCompareFrame = style({
+  position: 'relative',
+  display: 'inline-block',
+  lineHeight: 0,
+  userSelect: 'none',
+})
+
+export const artifactCompareLayer = style({
+  display: 'block',
+  width: '100%',
+  height: '100%',
+  objectFit: 'contain',
+  pointerEvents: 'none',
+})
+
+export const artifactCompareOverlayLayer = style({
+  position: 'absolute',
+  inset: 0,
+  width: '100%',
+  height: '100%',
+  objectFit: 'contain',
+  pointerEvents: 'none',
+})
+
+export const artifactCompareDivider = style({
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  width: '24px',
+  transform: 'translateX(-50%)',
+  cursor: 'ew-resize',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  touchAction: 'none',
+  zIndex: 2,
+})
+
+export const artifactCompareDividerLine = style({
+  width: '2px',
+  height: '100%',
+  backgroundColor: 'var(--primary)',
+  boxShadow: '0 0 0 1px var(--background)',
+})
+
+export const artifactCompareDividerKnob = style({
+  position: 'absolute',
+  width: '20px',
+  height: '28px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--primary)',
+  color: 'var(--primary-foreground)',
+  border: '2px solid var(--background)',
+  boxShadow: 'var(--shadow-small)',
+})
+
+export const artifactCompareSplit = style({
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 'var(--space-3)',
+})
+
+export const artifactCompareSplitPane = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+})
+
+export const artifactCompareSplitCaption = style({
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontFamily: 'var(--font-mono)',
+  textAlign: 'center',
 })

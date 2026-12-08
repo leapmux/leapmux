@@ -415,6 +415,135 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     expect(viewers[0]?.nodes.map(n => n.tab.id)).toEqual(['lib-1', 'art-1', 'img-1'])
   })
 
+  it('places live Browser tabs without a workingDir in Viewers while keeping directory and checkout Browser tabs in their places', () => {
+    seedRepo('w1', '/home/dev/repo-a', {
+      originUrl: 'git@github.com:org/repo-a.git',
+      branch: 'main',
+    })
+    const gitBrowser: Tab = {
+      type: TabType.BROWSER,
+      id: 'b-git',
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      position: 'a',
+      parentTabId: '',
+      workerId: 'w1',
+      workingDir: '/home/dev/repo-a',
+      gitToplevel: '/home/dev/repo-a',
+      url: 'http://localhost:5173',
+      ownerTabId: '',
+      boundAgentId: '',
+      networkWorkerId: 'w1',
+      offline: false,
+    }
+    const dirBrowser: Tab = {
+      type: TabType.BROWSER,
+      id: 'b-dir',
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      position: 'b',
+      parentTabId: '',
+      workerId: 'w1',
+      workingDir: '/home/dev/notes',
+      url: 'http://localhost:3000',
+      ownerTabId: '',
+      boundAgentId: '',
+      networkWorkerId: 'w1',
+      offline: false,
+    }
+    const emptyDirBrowser: Tab = {
+      type: TabType.BROWSER,
+      id: 'b-viewer',
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      position: 'c',
+      parentTabId: '',
+      workerId: 'w1',
+      workingDir: '',
+      url: 'http://doc-1.doc.leapmux.invalid/index.html',
+      ownerTabId: '',
+      boundAgentId: '',
+      networkWorkerId: 'w1',
+      offline: true,
+    }
+    const offlineWorkerBrowser: Tab = {
+      type: TabType.BROWSER,
+      id: 'b-offline-worker',
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      position: 'd',
+      parentTabId: '',
+      workerId: 'w-off',
+      workingDir: '',
+      url: 'about:blank',
+      ownerTabId: '',
+      boundAgentId: '',
+      networkWorkerId: 'w-off',
+      offline: false,
+    }
+
+    const tree = buildTree(
+      [
+        gitBrowser,
+        dirBrowser,
+        emptyDirBrowser,
+        offlineWorkerBrowser,
+      ],
+      repoGitStore,
+      ['tile-1'],
+      id => makeWorkerInfo({
+        name: id === 'w-off'
+          ? 'gpu-box'
+          : 'dev',
+      }),
+      id => id !== 'w-off',
+    )
+
+    expect(checkoutsOf(tree).map(p => p.nodes.map(n => n.tab.id))).toEqual([
+      ['b-git'],
+    ])
+    expect(directoriesOf(tree).map(p => p.nodes.map(n => n.tab.id))).toEqual([
+      ['b-dir'],
+    ])
+    expect(viewersOf(tree).map(p => p.nodes.map(n => n.tab.id))).toEqual([
+      ['b-viewer'],
+    ])
+    expect(pendingsOf(tree)).toHaveLength(1)
+    expect(pendingsOf(tree)[0]).toMatchObject({
+      offline: true,
+      displayLabel: 'Offline (gpu-box)',
+    })
+    expect(pendingsOf(tree)[0]?.nodes.map(n => n.tab.id)).toEqual(['b-offline-worker'])
+  })
+
+  it('keeps an unhydrated online Browser tab in Pending until its payload arrives', () => {
+    const unhydratedBrowser: Tab = {
+      type: TabType.BROWSER,
+      id: 'b-unhydrated',
+      workspaceId: 'ws-1',
+      tileId: 'tile-1',
+      position: 'a',
+      parentTabId: '',
+      workerId: 'w1',
+      url: '',
+      ownerTabId: '',
+      boundAgentId: '',
+      networkWorkerId: '',
+      offline: false,
+    }
+    const tree = buildTree(
+      [unhydratedBrowser],
+      repoGitStore,
+      ['tile-1'],
+      () => makeWorkerInfo({ name: 'dev' }),
+      () => true,
+    )
+    expect(viewersOf(tree)).toHaveLength(0)
+    expect(pendingsOf(tree)).toHaveLength(1)
+    expect(pendingsOf(tree)[0]?.offline).toBe(false)
+    expect(pendingsOf(tree)[0]?.nodes.map(n => n.tab.id)).toEqual(['b-unhydrated'])
+  })
+
   it('labels offline pending places with the worker name when worker is known offline', () => {
     const tab = makeAgent({ id: 'a-off', workerId: 'w-off' })
     const tree = buildTree(

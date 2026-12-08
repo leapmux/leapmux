@@ -51,6 +51,19 @@ function terminal(overrides: Partial<Extract<Tab, { type: TabType.TERMINAL }>> =
   }
 }
 
+function browser(overrides: Partial<Extract<Tab, { type: TabType.BROWSER }>> = {}): Tab {
+  return {
+    type: TabType.BROWSER,
+    id: 'b1',
+    workspaceId: 'ws-1',
+    url: '',
+    ownerTabId: '',
+    boundAgentId: '',
+    networkWorkerId: '',
+    ...overrides,
+  }
+}
+
 describe('tabDisplayLabel', () => {
   it('prefers an explicit title over every fallback', () => {
     expect(tabDisplayLabel(file({ title: 'Renamed', filePath: '/repo/notes.txt' }))).toBe('Renamed')
@@ -127,6 +140,40 @@ describe('tabDisplayLabel', () => {
 
     it('handles a bare filename with no separators', () => {
       expect(tabDisplayLabel(file({ filePath: 'standalone.md' }))).toBe('standalone.md')
+    })
+  })
+
+  describe('browser fallback', () => {
+    it('uses the host of the URL, with its port', () => {
+      expect(tabDisplayLabel(browser({ url: 'http://localhost:5173/settings' }))).toBe('localhost:5173')
+      expect(tabDisplayLabel(browser({ url: 'https://example.com/a?b=c' }))).toBe('example.com')
+    })
+
+    it('returns "Browser" for about:blank, which has no host', () => {
+      expect(tabDisplayLabel(browser({ url: 'about:blank' }))).toBe('Browser')
+    })
+
+    it('returns "Browser" for an empty URL', () => {
+      expect(tabDisplayLabel(browser({ url: '' }))).toBe('Browser')
+    })
+
+    it('returns "Browser" before the payload arrives', () => {
+      expect(tabDisplayLabel(browser())).toBe('Browser')
+    })
+
+    it('returns "Browser" for a URL that does not parse', () => {
+      expect(tabDisplayLabel(browser({ url: 'not a url' }))).toBe('Browser')
+    })
+
+    it('uses the title from the private payload before the live stream starts', () => {
+      expect(tabDisplayLabel(browser({ url: 'http://localhost:5173/settings', title: 'Settings' }))).toBe('Settings')
+    })
+
+    it('hides synthetic offline document hosts and falls back to Browser', () => {
+      expect(tabDisplayLabel(browser({ url: 'http://doc-abc.doc.leapmux.invalid/index.html' }))).toBe('Browser')
+      expect(tabDisplayLabel(browser({ url: 'https://doc-xyz.doc.leapmux.internal/diagram.svg' }))).toBe('Browser')
+      expect(tabDisplayLabel(browser({ url: 'http://doc.leapmux.invalid/index.html' }))).toBe('Browser')
+      expect(tabDisplayLabel(browser({ url: 'https://doc.leapmux.internal./index.html' }))).toBe('Browser')
     })
   })
 
@@ -1462,6 +1509,7 @@ describe('canCloseTab and canRenameTab', () => {
   const terminal = { type: TabType.TERMINAL, id: 't-1' } as Tab
   const file = { type: TabType.FILE, id: 'f-1' } as Tab
   const image = { type: TabType.IMAGE, id: 'i-1' } as Tab
+  const browserTab = { type: TabType.BROWSER, id: 'b-1' } as Tab
 
   it('closes every kind while the workspace is not archived', () => {
     expect(canCloseTab(false)).toBe(true)
@@ -1485,6 +1533,13 @@ describe('canCloseTab and canRenameTab', () => {
     expect(canRenameTab(false, file)).toBe(false)
     expect(canRenameTab(false, image)).toBe(false)
     expect(canRenameTab(true, file)).toBe(false)
+  })
+
+  // A Browser tab is named by its page, so a typed name would hide the page
+  // that the user looks at.
+  it('never renames a browser tab', () => {
+    expect(canRenameTab(false, browserTab)).toBe(false)
+    expect(canRenameTab(undefined, browserTab)).toBe(false)
   })
 
   it('refuses every rename in an archived workspace', () => {

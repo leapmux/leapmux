@@ -1,9 +1,12 @@
 import type { AgentEvent, WatchAgentState, WatchEventsResponse } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import type { FakeStream } from '~/test-support/channelStreamFake'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fakeChannelStream } from '~/test-support/channelStreamFake'
+import { fakeStreamChannel } from '~/test-support/channelStreamFake'
 import { AgentEventSchema, WatchAgentStateSchema, WatchEventsRequestSchema, WatchEventsResponseSchema, WatchMode, WatchReplayMode, WorkerWatchService } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import { AGENT_WATCH_UPDATE_ID, AgentEventCollector, agentWatchRequest, readAgentWatchFrame, watchAgentEvents } from './agentEventWatch'
+
+type WatchEventsStream = FakeStream<typeof WatchEventsRequestSchema, typeof WatchEventsResponseSchema>
 
 const { getTestChannel } = vi.hoisted(() => ({
   getTestChannel: vi.fn(),
@@ -312,13 +315,13 @@ describe('AgentEventCollector', () => {
 
 describe('watchAgentEvents', () => {
   it('sends the subscription, resolves on its acknowledgement, and keeps the selected events', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const watching = watchAgentEvents(server, 'agent-1', { label: 'test watch', select: queueRevision })
-    await stream.ready
+    const stream = await channel.opened()
     expect(getTestChannel).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken)
-    expect(stream.channel.getOrOpenChannel).toHaveBeenCalledExactlyOnceWith(server.workerId)
-    expect(stream.channel.stream).toHaveBeenCalledExactlyOnceWith('native-channel', WorkerWatchService.method.watchEvents, agentWatchRequest('agent-1'))
+    expect(channel.channel.getOrOpenChannel).toHaveBeenCalledExactlyOnceWith(server.workerId)
+    expect(channel.channel.stream).toHaveBeenCalledExactlyOnceWith('native-channel', WorkerWatchService.method.watchEvents, agentWatchRequest('agent-1'))
     stream.message(acknowledgement())
     const watch = await watching
     stream.message(queueEvent('agent-1', 4n))
@@ -329,10 +332,10 @@ describe('watchAgentEvents', () => {
   })
 
   it('fails the read of the items after the stream ends', async () => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const watching = watchAgentEvents(server, 'agent-1', { label: 'test watch', select: queueRevision })
-    await stream.ready
+    const stream = await channel.opened()
     stream.message(acknowledgement())
     const watch = await watching
     stream.end()
@@ -342,29 +345,29 @@ describe('watchAgentEvents', () => {
   it.each([
     {
       label: 'an unregistered identity',
-      act: (stream: ReturnType<typeof fakeChannelStream>) => stream.message(acknowledgement(AGENT_WATCH_UPDATE_ID, undefined, [])),
+      act: (stream: WatchEventsStream) => stream.message(acknowledgement(AGENT_WATCH_UPDATE_ID, undefined, [])),
       message: 'The Worker did not register the test watch',
     },
     {
       label: 'a refused subscription',
-      act: (stream: ReturnType<typeof fakeChannelStream>) => stream.message(acknowledgement(AGENT_WATCH_UPDATE_ID, 'agent-1')),
+      act: (stream: WatchEventsStream) => stream.message(acknowledgement(AGENT_WATCH_UPDATE_ID, 'agent-1')),
       message: 'The Worker refused the test watch',
     },
     {
       label: 'a stream end',
-      act: (stream: ReturnType<typeof fakeChannelStream>) => stream.end(),
+      act: (stream: WatchEventsStream) => stream.end(),
       message: 'The test watch ended before its assertion.',
     },
     {
       label: 'a stream error',
-      act: (stream: ReturnType<typeof fakeChannelStream>) => stream.error(new Error('The native transport disconnected.')),
+      act: (stream: WatchEventsStream) => stream.error(new Error('The native transport disconnected.')),
       message: 'The native transport disconnected.',
     },
   ])('rejects $label before the acknowledgement, and cancels the stream', async ({ act, message }) => {
-    const stream = fakeChannelStream()
-    getTestChannel.mockResolvedValue(stream.channel)
+    const channel = fakeStreamChannel(WorkerWatchService.method.watchEvents)
+    getTestChannel.mockResolvedValue(channel.channel)
     const watching = watchAgentEvents(server, 'agent-1', { label: 'test watch', select: queueRevision })
-    await stream.ready
+    const stream = await channel.opened()
     act(stream)
     await expect(watching).rejects.toThrow(message)
     expect(stream.cancel).toHaveBeenCalledOnce()

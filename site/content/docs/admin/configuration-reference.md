@@ -1,6 +1,6 @@
 ---
 title: "Configuration Reference"
-description: "Complete reference of LeapMux Hub and Worker YAML keys, environment variables, CLI flags, database instance settings, storage backends, and all 21 Prometheus metrics."
+description: "Complete reference of LeapMux Hub and Worker YAML keys, environment variables, CLI flags, database instance settings, storage backends, and all 22 Prometheus metrics."
 type: docs
 weight: 5
 ---
@@ -86,6 +86,13 @@ The following settings remain **active in solo mode**: `public_url`, `open_app_r
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap the bundled Worker's agent invocation in the user's login shell. |
 | `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Maximum in-flight chunked sequences per channel (`0` = 4 default). |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Maximum agents restarted simultaneously after a restart (`0` = 4, or CPU count when lower). |
+| `browser_enabled` | `--browser-enabled` | `true` | Allow browser tabs on the bundled Worker (`LEAPMUX_HUB_BROWSER_ENABLED`). |
+| `browser_executable` | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the bundled Worker runs for browser tabs (`LEAPMUX_HUB_BROWSER_EXECUTABLE`). |
+| `browser_download` | `--browser-download` | `true` | Download the pinned Chrome for Testing when no browser is installed (`LEAPMUX_HUB_BROWSER_DOWNLOAD`). |
+| `browser_idle_timeout` | `--browser-idle-timeout` | `15m` | Stop the bundled Worker's browser when no browser tab is used for this long (`LEAPMUX_HUB_BROWSER_IDLE_TIMEOUT`). A value that does not parse as a duration fails the start. |
+| `browser_max_sessions` | `--browser-max-sessions` | `16` | Maximum browser tabs that run at once (`LEAPMUX_HUB_BROWSER_MAX_SESSIONS`). |
+| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Run the browser without its sandbox (`LEAPMUX_HUB_BROWSER_NO_SANDBOX`). A container that runs the Worker as root needs it; an exploit of a page then runs as the Worker's user. |
+| `browser_window` | `--browser-window` | `auto` | Give each page of the bundled Worker's browser a window on this computer's display, hidden until you open it (`LEAPMUX_HUB_BROWSER_WINDOW`): `auto`, `on`, or `off`. `auto` is `on` for the bundled Worker. For now, the window works on macOS only. See [Open in a window](/docs/using/browser/#open-in-a-window). A value other than these three fails the start. |
 
 ## Worker configuration
 
@@ -101,6 +108,20 @@ Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` foll
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | Supported E2EE handshake mode. Aliases are `pq` and `post_quantum`. An empty value selects the default. An unrecognized value fails validation. See [Cryptography & Key Architecture](/docs/admin/cryptography/). |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap agent invocation in your login shell. |
 | `ssh_enabled` | `--ssh-enabled` | `true` | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (`LEAPMUX_WORKER_SSH_ENABLED`). Applies to standalone Workers only; Solo/Dev bundled Workers and Desktop Distributed's local Worker always enable SSH, and SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`. |
+
+### Browser options
+
+The browser that runs the Worker's browser tabs. See [Browser tabs](/docs/using/browser/).
+
+| Config key | CLI flag | Default | Meaning |
+| --- | --- | --- | --- |
+| `browser_enabled` | `--browser-enabled` | `true` | Allow browser tabs on this Worker (`LEAPMUX_WORKER_BROWSER_ENABLED`). |
+| `browser_executable` | `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser to run (`LEAPMUX_WORKER_BROWSER_EXECUTABLE`). Without it, the Worker runs the pinned Chrome for Testing from `<data_dir>/browser/chrome/`. |
+| `browser_download` | `--browser-download` | `true` | Download the pinned Chrome for Testing when no browser is installed (`LEAPMUX_WORKER_BROWSER_DOWNLOAD`). |
+| `browser_idle_timeout` | `--browser-idle-timeout` | `15m` | Stop the browser when no browser tab is used for this long (`LEAPMUX_WORKER_BROWSER_IDLE_TIMEOUT`). The next use starts it again and reloads each tab's page. |
+| `browser_max_sessions` | `--browser-max-sessions` | `16` | Maximum browser tabs that run at once (`LEAPMUX_WORKER_BROWSER_MAX_SESSIONS`). 16 tabs take about 1.3 GB. |
+| `browser_no_sandbox` | `--browser-no-sandbox` | `false` | Run the browser without its sandbox (`LEAPMUX_WORKER_BROWSER_NO_SANDBOX`). A container that runs the Worker as root needs it; an exploit of a page then runs as the Worker's user. |
+| `browser_window` | `--browser-window` | `auto` | Give each page of the browser a window on this computer's display, hidden until the user opens it (`LEAPMUX_WORKER_BROWSER_WINDOW`): `auto`, `on`, or `off`. `auto` is `off` for a standalone Worker. For now, the window works on macOS only. See [Open in a window](/docs/using/browser/#open-in-a-window). A value other than these three fails the start. |
 
 ### Timeout and limit options
 
@@ -170,7 +191,7 @@ Both backends share the MySQL driver, keys, and defaults (`storage.<name>.*` / `
 
 ## Prometheus metrics
 
-The Hub exposes **21** `leapmux_*` Prometheus metrics at `/metrics`. Block `/metrics` at your reverse proxy and scrape `http://127.0.0.1:4327/metrics` locally on the Hub host.
+The Hub exposes **22** `leapmux_*` Prometheus metrics at `/metrics`. Block `/metrics` at your reverse proxy and scrape `http://127.0.0.1:4327/metrics` locally on the Hub host.
 
 ### HTTP and RPC metrics
 
@@ -209,7 +230,8 @@ Pool gauges and counters carry `pool="relay"`, `pool="worker"`, or `pool="userev
 | `leapmux_sendq_pool_capacity_bytes` | Gauge | `pool` | Resolved pool byte budget. |
 | `leapmux_sendq_pool_used_bytes` | Gauge | `pool` | Currently queued bytes across the pool. |
 | `leapmux_sendq_pool_members` | Gauge | `pool` | Active connections drawing from the pool. |
-| `leapmux_sendq_pool_evictions_total` | Counter | `pool` | Connections disconnected to reclaim pool memory. |
+| `leapmux_sendq_pool_evictions_total` | Counter | `pool` | Connections disconnected to reclaim pool memory. A connection that frees enough by closing its largest channels stays connected and is not counted here; each channel it closes counts in `leapmux_sendq_lane_sheds_total`. |
+| `leapmux_sendq_lane_sheds_total` | Counter | `pool` | Channels closed because they held the most queued bytes when a queue went over its budget or the pool reclaimed its memory (`relay`, `worker`). The connection stays open if the sheds free enough memory. If the pool still evicts it, that connection also counts in `leapmux_sendq_pool_evictions_total`. |
 | `leapmux_sendq_pool_overcommits_total` | Counter | `pool` | Guaranteed per-connection floors granted without spare pool room. Sustained growth means the budget is undersized. |
 | `leapmux_sendq_giveups_total` | Counter | `pool`, `reason` | Outbound queues torn down by pool (`relay`, `worker`, `userevents`, plus `worker_client` for a Worker's private outbound queue to the Hub) and cause (`over_budget`, `pool_pressure`, `stall`, `write_timeout`, `write_error`). |
 

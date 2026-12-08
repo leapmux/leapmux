@@ -34,9 +34,9 @@ func TestPrivateEventsBus_SnapshotPanicCleansUpSubscriber(t *testing.T) {
 
 	owner := userid.MustNew("user-1")
 	require.Panics(t, func() {
-		_ = bus.SnapshotAndSubscribe(context.Background(), owner, nil, func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+		_ = bus.SnapshotAndSubscribe(context.Background(), owner, nil, func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 			panic("snapshot boom")
-		}, func(*leapmuxv1.WorkerPrivateEvent) error {
+		}, func(context.Context, *leapmuxv1.WorkerPrivateEvent) error {
 			return nil
 		})
 	})

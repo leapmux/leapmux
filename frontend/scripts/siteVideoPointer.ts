@@ -1,0 +1,313 @@
+import type { Page } from '@playwright/test'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Resvg } from '@resvg/resvg-js'
+
+interface Point {
+  x: number
+  y: number
+}
+
+export interface VideoPointerEvent extends Point {
+  tMs: number
+  kind: 'move' | 'click' | 'wheel'
+  glide: number
+}
+
+interface PointerCapture {
+  position: () => Point | undefined
+  setGliding: (gliding: boolean) => void
+  finish: () => VideoPointerEvent[]
+}
+
+interface PointerCaptureWindow extends Window {
+  __lmVideoPointer?: PointerCapture
+}
+
+/** Record input events without painting graphics into Chromium's screencast. */
+export async function installVideoPointerCapture(page: Page, initialPosition?: Point): Promise<void> {
+  await page.evaluate((initial) => {
+    const win = window as PointerCaptureWindow
+    win.__lmVideoPointer?.finish()
+    const events: VideoPointerEvent[] = []
+    let position = initial
+    let nextGlide = 0
+    let glide = 0
+
+    const record = (kind: VideoPointerEvent['kind'], point: Point) => {
+      events.push({
+        ...point,
+        tMs: performance.timeOrigin + performance.now(),
+        kind,
+        glide,
+      })
+    }
+    if (position)
+      record('move', position)
+    const onMove = (event: MouseEvent) => {
+      if (position?.x === event.clientX && position.y === event.clientY)
+        return
+      position = { x: event.clientX, y: event.clientY }
+      record('move', position)
+    }
+    const onDown = (event: MouseEvent) => {
+      position = { x: event.clientX, y: event.clientY }
+      record('click', position)
+    }
+    const onWheel = (event: WheelEvent) => {
+      const x = event.clientX > 0
+        ? event.clientX
+        : position?.x
+      const y = event.clientY > 0
+        ? event.clientY
+        : position?.y
+      if (x !== undefined && y !== undefined)
+        record('wheel', { x, y })
+    }
+    window.addEventListener('pointermove', onMove, { capture: true, passive: true })
+    window.addEventListener('mousemove', onMove, { capture: true, passive: true })
+    window.addEventListener('mousedown', onDown, { capture: true, passive: true })
+    window.addEventListener('wheel', onWheel, { capture: true, passive: true })
+
+    win.__lmVideoPointer = {
+      position: () => position,
+      setGliding: (gliding) => {
+        glide = gliding
+          ? ++nextGlide
+          : 0
+        if (gliding && position)
+          record('move', position)
+      },
+      finish: () => {
+        window.removeEventListener('pointermove', onMove, { capture: true })
+        window.removeEventListener('mousemove', onMove, { capture: true })
+        window.removeEventListener('mousedown', onDown, { capture: true })
+        window.removeEventListener('wheel', onWheel, { capture: true })
+        delete win.__lmVideoPointer
+        return events
+      },
+    }
+  }, initialPosition)
+}
+
+export function setVideoPointerGliding(page: Page, gliding: boolean): Promise<void> {
+  return page.evaluate(value => (window as PointerCaptureWindow).__lmVideoPointer?.setGliding(value), gliding)
+}
+
+export function readVideoPointerPosition(page: Page): Promise<Point | undefined> {
+  return page.evaluate(() => (window as PointerCaptureWindow).__lmVideoPointer?.position())
+}
+
+export function finishVideoPointerCapture(page: Page): Promise<VideoPointerEvent[]> {
+  return page.evaluate(() => (window as PointerCaptureWindow).__lmVideoPointer?.finish() ?? [])
+}
+
+const CLICK_RIPPLE_MS = 340
+const WHEEL_RIPPLE_MS = 280
+const MAX_RIPPLE_MS = Math.max(CLICK_RIPPLE_MS, WHEEL_RIPPLE_MS)
+export const DEFAULT_POINTER_GLIDE_MS = 300
+export const POINTER_PIXELS_PER_MS = 2
+const SPRITE_SIZE = 72
+const CENTER = SPRITE_SIZE / 2
+
+interface Ripple extends Point {
+  kind: 'click' | 'wheel'
+  progress: number
+}
+
+interface PointerFrame {
+  cursor: Point | undefined
+  ripples: Ripple[]
+}
+
+/** Sample cursor motion and ripples on the output frame clock. */
+export function samplePointerFrames(events: readonly VideoPointerEvent[], durationMs: number, fps: number): PointerFrame[] {
+  const positions = events.filter(event => event.kind !== 'wheel')
+  const pulses = events.filter((event): event is VideoPointerEvent & { kind: 'click' | 'wheel' } => event.kind !== 'move')
+  const glides = new Map<number, { start: VideoPointerEvent, end: VideoPointerEvent }>()
+  for (const position of positions) {
+    if (position.glide === 0)
+      continue
+    const glide = glides.get(position.glide)
+    if (glide)
+      glide.end = position
+    else
+      glides.set(position.glide, { start: position, end: position })
+  }
+  let nextPosition = 0
+  let nextPulse = 0
+  let firstPulse = 0
+  let displayedCursor: Point | undefined
+  // Smoothstep peaks at 1.5 times the average glide speed.
+  const maxStep = 1.5 * POINTER_PIXELS_PER_MS * 1000 / fps
+  return Array.from({
+    length: Math.ceil(durationMs * fps / 1000),
+  }, (_, index) => {
+    const tMs = index * 1000 / fps
+    while (nextPosition < positions.length && positions[nextPosition]!.tMs <= tMs)
+      ++nextPosition
+    const last = positions[nextPosition - 1]
+    const next = positions[nextPosition]
+    let cursor = last && { x: last.x, y: last.y }
+    if (last && next) {
+      const glide = last.glide === next.glide
+        ? glides.get(last.glide)
+        : undefined
+      const start = glide?.start ?? last
+      const end = glide?.end ?? next
+      // Playwright can move directly to a click target. Glide into the
+      // recorded position and leave the click ripple at its original time.
+      const distance = Math.hypot(end.x - start.x, end.y - start.y)
+      const durationMs = Math.max(DEFAULT_POINTER_GLIDE_MS, distance / POINTER_PIXELS_PER_MS)
+      const startMs = glide
+        ? start.tMs
+        : Math.max(start.tMs, end.tMs - durationMs)
+      if (tMs > startMs && end.tMs > startMs) {
+        const fraction = (tMs - startMs) / (end.tMs - startMs)
+        const eased = fraction * fraction * (3 - 2 * fraction)
+        cursor = {
+          x: start.x + (end.x - start.x) * eased,
+          y: start.y + (end.y - start.y) * eased,
+        }
+      }
+    }
+    if (displayedCursor && cursor) {
+      const dx = cursor.x - displayedCursor.x
+      const dy = cursor.y - displayedCursor.y
+      const distance = Math.hypot(dx, dy)
+      if (distance > maxStep)
+        cursor = { x: displayedCursor.x + dx * maxStep / distance, y: displayedCursor.y + dy * maxStep / distance }
+    }
+    displayedCursor = cursor
+    while (nextPulse < pulses.length && pulses[nextPulse]!.tMs <= tMs)
+      ++nextPulse
+    while (firstPulse < nextPulse && tMs - pulses[firstPulse]!.tMs >= MAX_RIPPLE_MS)
+      ++firstPulse
+    const ripples: Ripple[] = []
+    for (let pulseIndex = firstPulse; pulseIndex < nextPulse; ++pulseIndex) {
+      const { x, y, kind, tMs: started } = pulses[pulseIndex]!
+      const progress = (tMs - started) / (kind === 'click'
+        ? CLICK_RIPPLE_MS
+        : WHEEL_RIPPLE_MS)
+      if (progress < 1)
+        ripples.push({ x, y, kind, progress })
+    }
+    return { cursor, ripples }
+  })
+}
+
+/** Evaluate the easing of the original ripple, cubic-bezier(0.22, 1, 0.36, 1). */
+function rippleEase(progress: number): number {
+  let low = 0
+  let high = 1
+  for (let step = 0; step < 12; ++step) {
+    const t = (low + high) / 2
+    const inverse = 1 - t
+    const x = 3 * inverse * t * (0.22 * inverse + 0.36 * t) + t ** 3
+    if (x < progress)
+      low = t
+    else
+      high = t
+  }
+  return 1 - (1 - (low + high) / 2) ** 3
+}
+
+const CURSOR = `<svg x="${CENTER - 6}" y="${CENTER - 4}" width="33" height="33" viewBox="0 0 24 24" overflow="visible">
+  <path filter="url(#shadow)" d="M4.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L4.5 3.2Z" fill="#0f172a" stroke="#fff" stroke-width="1.65" stroke-linejoin="round"/>
+</svg>`
+
+function rippleSVG(ripple: Ripple, layer: number): string {
+  const click = ripple.kind === 'click'
+  const eased = rippleEase(ripple.progress)
+  const scale = (click ? 0.35 : 0.5) * (1 - eased) + (click ? 1.45 : 1.5) * eased
+  const color = click ? '#2563eb' : '#0ea5e9'
+  const radius = (click ? 19.5 : 15) * scale
+  const opacity = (click ? 0.95 : 0.85) * (1 - ripple.progress)
+  return `<circle cx="${CENTER}" cy="${layer * SPRITE_SIZE + CENTER}" r="${radius}" opacity="${opacity}" fill="${color}" fill-opacity="${click ? 0.16 : 0.14}" stroke="${color}" stroke-width="${3 * scale}"/>`
+}
+
+interface PositionChange {
+  frame: number
+  value: number
+}
+
+function positionExpression(points: readonly PositionChange[], start = 0, end = points.length): string {
+  if (end - start === 1)
+    return String(points[start]!.value)
+  const middle = Math.floor((start + end) / 2)
+  return `if(lt(n,${points[middle]!.frame}),${positionExpression(points, start, middle)},${positionExpression(points, middle, end)})`
+}
+
+export interface PointerOverlayLayout {
+  layers: ReadonlyArray<{ x: string, y: string }>
+  spriteSize: number
+}
+
+export interface PointerOverlay extends PointerOverlayLayout {
+  sequencePath: string
+}
+
+/** Rasterize small sprites and record their placement for each output frame. */
+export function writePointerOverlay(workDir: string, frames: readonly PointerFrame[], scaleFactor: number): PointerOverlay {
+  if (frames.length === 0)
+    throw new RangeError('A pointer overlay requires at least one output frame.')
+  const frameDir = join(workDir, 'pointer')
+  mkdirSync(frameDir, { recursive: true })
+  const layers = frames.reduce((max, frame) => Math.max(max, 1 + frame.ripples.length), 1)
+  const spriteSize = Math.round(SPRITE_SIZE * scaleFactor)
+  const placements = Array.from({ length: layers }, () => ({ x: [] as PositionChange[], y: [] as PositionChange[] }))
+  let previousMarkup: string | undefined
+  let previousImage: string | undefined
+  for (const [index, frame] of frames.entries()) {
+    const sprites: string[] = []
+    for (const [layer, placement] of placements.entries()) {
+      const point = layer === 0
+        ? frame.cursor
+        : frame.ripples[layer - 1]
+      const x = point
+        ? Math.round(point.x * scaleFactor - spriteSize / 2)
+        : -spriteSize
+      const y = point
+        ? Math.round(point.y * scaleFactor - spriteSize / 2)
+        : 0
+      // FFmpeg's overlay filter counts its first frame as one.
+      const outputFrame = index + 1
+      if (placement.x.at(-1)?.value !== x)
+        placement.x.push({ frame: outputFrame, value: x })
+      if (placement.y.at(-1)?.value !== y)
+        placement.y.push({ frame: outputFrame, value: y })
+      if (point) {
+        // Keep the fractional part in the artwork after rounding its placement
+        // to a device pixel. Slow motion still changes the antialiased edges.
+        const offsetX = (point.x - CENTER - x / scaleFactor).toFixed(4)
+        const offsetY = (point.y - CENTER - y / scaleFactor).toFixed(4)
+        const sprite = layer === 0
+          ? CURSOR
+          : rippleSVG(frame.ripples[layer - 1]!, layer)
+        sprites.push(`<g transform="translate(${offsetX} ${offsetY})">${sprite}</g>`)
+      }
+    }
+    const markup = sprites.join('')
+    const imagePath = join(frameDir, `frame_${String(index).padStart(6, '0')}.png`)
+    if (previousImage && previousMarkup === markup) {
+      copyFileSync(previousImage, imagePath)
+    }
+    else {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${spriteSize}" height="${spriteSize * layers}" viewBox="0 0 ${SPRITE_SIZE} ${SPRITE_SIZE * layers}">
+        <defs><filter id="shadow" x="-50%" y="-50%" width="200%" height="200%"><feDropShadow dy="2" stdDeviation="3" flood-opacity="0.38"/></filter></defs>
+        ${markup}
+      </svg>`
+      writeFileSync(imagePath, new Resvg(svg).render().asPng())
+      previousMarkup = markup
+      previousImage = imagePath
+    }
+  }
+  return {
+    layers: placements.map(({ x, y }) => ({
+      x: positionExpression(x),
+      y: positionExpression(y),
+    })),
+    spriteSize,
+    sequencePath: join(frameDir, 'frame_%06d.png'),
+  }
+}

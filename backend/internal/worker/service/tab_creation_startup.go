@@ -528,25 +528,26 @@ func (op *creationOperation) resourcePresent(ctx context.Context, q *db.Queries)
 		return false, errCreationOwnerMissing
 	}
 	validatedOwner := ownerID.String()
-	switch op.publication.GetTabType() {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+	tabType := op.publication.GetTabType()
+	switch {
+	case tabType == leapmuxv1.TabType_TAB_TYPE_AGENT:
 		row, err := q.GetAgentByID(ctx, op.key().tabID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return err == nil && !row.ParentAgentID.Valid && !row.ClosedAt.Valid, err
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+	case tabType == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		row, err := q.GetTerminal(ctx, op.key().tabID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 		return err == nil && !row.ClosedAt.Valid, err
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+	case isPayloadTabType(tabType):
 		row, err := q.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: validatedOwner, TabID: op.key().tabID})
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
-		if err == nil && row.TabType != int64(op.publication.GetTabType()) {
+		if err == nil && row.TabType != int64(tabType) {
 			return false, errors.New("the stored payload has a different tab type")
 		}
 		return err == nil, err

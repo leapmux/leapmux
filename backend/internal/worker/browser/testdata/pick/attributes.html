@@ -1,0 +1,10 @@
+<!doctype html>
+<title>attributes</title>
+<div id="card" class="card" data-source-loc="src/Card.tsx:3:6">Card body</div>
+<div id="outside" data-source-loc="/etc/hosts:1:1">Outside</div>
+<script>
+// solid-devtools with locator.jsxLocation: its column is one past the "<",
+// and the dev server's directory is in $sdt_projectPath.
+window.$sdt_projectPath = '%WORKING_DIR%'
+document.title = 'attributes ready'
+</script>

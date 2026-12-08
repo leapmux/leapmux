@@ -1,3 +1,4 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Accessor, Component } from 'solid-js'
 import type { NewTabTarget } from './AppShellDialogs'
 import type { LocalLinkActivationSource } from './localLinkActivation'
@@ -5,9 +6,11 @@ import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
-import type { StructuralClose } from './useTabOperations'
+import type { PayloadOpenOrigin } from './useTabCreation'
+import type { BrowserOpen, StructuralClose } from './useTabOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
+import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
@@ -16,7 +19,7 @@ import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timelin
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -34,7 +37,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -42,9 +45,11 @@ import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
-import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers } from '~/components/artifacts/artifactCatalog'
+import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
+import { BrowserPane } from '~/components/browser/BrowserPane'
+import { publishBrowserCaptureArtifact } from '~/components/browser/publishBrowserCaptureArtifact'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
 import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
 import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
@@ -57,6 +62,7 @@ import { pluginFor } from '~/components/chat/providers/registry'
 import { readWorkerImage, readWorkerImageSize } from '~/components/chat/readWorkerImage'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
@@ -66,6 +72,7 @@ import { bindNewTabActions } from '~/components/workspace/workspaceStartActions'
 import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import { isTabOnScreen } from '~/hooks/watchPlan'
 import { descendantsLeavesFirst, hlcIsZero } from '~/lib/crdt'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { setNodeKind, tombstoneFloatingWindow } from '~/lib/crdt/ops'
@@ -74,15 +81,18 @@ import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
 import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
+import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitReassignTabsToTile } from '~/stores/tabOps'
 import { buildCloseSubtreeOps, buildCloseTileOps } from '~/stores/tileOps'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import * as styles from './AppShell.css'
+import { createBrowserAgentDirectory } from './browserAgentDirectory'
 import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
 import { renameTab } from './renameTab'
 import { createSelectionDestinationResolver } from './selectionDestination'
@@ -97,6 +107,22 @@ import { cleanupAfterWindowDisposal, focusTile as focusTileShared } from './tile
  * never writable in the first place.
  */
 const SUBAGENT_NO_MESSAGES_HINT = 'This subagent doesn\'t accept messages.'
+
+/**
+ * Whether `rawUrl` targets one of the Worker's reserved synthetic offline
+ * document hosts (`.doc.leapmux.invalid` / `.doc.leapmux.internal`), which an
+ * online Browser tab unconditionally refuses with HTTP 403.
+ */
+function isSyntheticOfflineDocumentUrl(rawUrl: string): boolean {
+  if (!rawUrl)
+    return false
+  try {
+    return isReservedOfflineDocumentHost(new URL(rawUrl).hostname)
+  }
+  catch {
+    return false
+  }
+}
 
 /**
  * Options for {@link createTileRenderer}. Grouped by concern so a single
@@ -157,6 +183,14 @@ interface TileRendererOpts {
     newShellLoading: () => boolean
     newAgentDialog: DialogState<NewTabTarget>
     newTerminalDialog: DialogState<NewTabTarget>
+    /**
+     * Open a Browser tab, or the New browser tab dialog when there is a Worker
+     * to choose. An empty target follows the current tab context, as the agent
+     * and terminal actions do; see `requestBrowserOpen`.
+     */
+    openBrowser: (target?: NewTabTarget) => void
+    /** Online Worker IDs eligible to host a browser in the multi-Worker dialog. */
+    onlineWorkerIds?: () => readonly string[]
   }
   /** Shell chrome state and the mobile overlay owner. */
   chrome: {
@@ -187,8 +221,9 @@ interface TileRendererOpts {
   onGoalAction?: (agentId: string, action: GoalAction) => void
   onOpenArtifact?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string, parentTabId?: string | undefined, title?: string | undefined }, mode?: ArtifactViewMode) => void
   onOpenArtifactAsChild?: (address: ArtifactAddress, origin: { workerId: string, tileId: string, workspaceId: string }, title?: string, mode?: ArtifactViewMode) => void
+  onOpenBrowserTab?: (open: BrowserOpen, origin?: PayloadOpenOrigin) => void
   originalViewerCloseFor?: (tab: ArtifactTab | undefined) => (() => Promise<boolean>) | undefined
-  onRevealArtifactOrigin?: (tab: AgentTab | ArtifactTab | ArtifactsTab) => void
+  onRevealArtifactOrigin?: (tab: Tab) => void
   artifacts?: {
     workers: Accessor<readonly ArtifactCatalogWorkerTarget[]>
     openArtifacts: Accessor<ReadonlyMap<string, OpenArtifactTabInfo>>
@@ -227,6 +262,12 @@ interface TileRendererOpts {
   /** Activate a local Markdown link or standalone local image clicked inside a tab pane. */
   onActivateLocalLink?: (rawHref: string, source: LocalLinkActivationSource) => void
   /**
+   * Open a Browser tab's page in the system's browser. The Desktop app
+   * supplies it; omit it in the web client, whose Browser tabs then offer no
+   * Open in system browser.
+   */
+  openInSystemBrowser?: ((target: SystemBrowserTarget) => void) | undefined
+  /**
    * Shared landmark-label cache instantiated by the shell alongside `chatStore`
    * so store invalidations and rail/outline reads observe the same cache.
    * Defaults to an isolated per-renderer cache when omitted in standalone tests.
@@ -251,6 +292,25 @@ export function createTileRenderer(opts: TileRendererOpts) {
   } = opts.stores
   const { agentOps, termOps } = opts.ops
   const mruEditorDeps = opts.mruEditorDeps
+  const openBrowserPage = opts.openInSystemBrowser
+  const openOfflineArtifactTab = (
+    hostWorkerId: string,
+    workingDir: string,
+    address: MessageInitShape<typeof ArtifactAddressSchema>,
+    title?: string,
+  ) => {
+    opts.onOpenBrowserTab?.({
+      hostWorkerId,
+      workingDir,
+      offline: true,
+      initialDocument: {
+        source: { case: 'address', value: address },
+        ...(title
+          ? { title }
+          : {}),
+      },
+    })
+  }
 
   // The title of an agent tab in any workspace, by its id. A message from
   // another agent states its sender by it, in the transcript and in the queue.
@@ -287,12 +347,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return tab.startupPrompt
   }
   const { handleTabSelect, handleTabClose, setIsTabEditing, isTabEditing, closingTabKeys } = opts.tab
+  const revealTab = (tab: Tab) => (opts.onRevealArtifactOrigin ?? handleTabSelect)(tab)
   const {
     newAgentLoadingProvider,
     newTerminalLoading,
     newShellLoading,
     newAgentDialog,
     newTerminalDialog,
+    openBrowser,
   } = opts.newTab
   const { isMobileLayout, mobileOverlay } = opts.chrome
   const { focusEditorRef, getScrollStateRef, forceScrollToBottomRef } = opts.refs
@@ -1014,6 +1076,20 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         newTerminalDialog.open({})
       },
+      onNewBrowser: () => {
+        activateTile(tileId)
+        openBrowser()
+      },
+      ...optionalProp(
+        'browserInfo',
+        isActiveWorkspaceMutatable() && workerId && workerOnline.isOnline(workerId)
+          ? resolveBrowserMenuInfo(
+              workerId,
+              (opts.newTab.onlineWorkerIds?.() ?? []).filter(id => workerOnline.isOnline(id)),
+              id => workerBrowserInfoStore.browserInfo(id),
+            )
+          : undefined,
+      ),
       ...(providers !== undefined
         ? { availableProviders: providers }
         : {}),
@@ -1120,6 +1196,24 @@ export function createTileRenderer(opts: TileRendererOpts) {
       if (current)
         selection.setActive(current)
     }
+    const openTileArtifact = (
+      workerId: string,
+      workspaceId: string,
+      address: ArtifactAddress,
+      extra?: { parentTabId?: string | undefined, title?: string | undefined },
+    ) => {
+      opts.onOpenArtifact?.(address, {
+        workerId,
+        workspaceId,
+        tileId,
+        ...(extra?.parentTabId
+          ? { parentTabId: extra.parentTabId }
+          : {}),
+        ...(extra?.title
+          ? { title: extra.title }
+          : {}),
+      })
+    }
     const terminalTab = () => {
       const t = tab()
       return t?.type === TabType.TERMINAL
@@ -1145,9 +1239,15 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ? t
         : null
     }
-    // One pass over the tile's tabs produces buckets for the four For loops
-    // below. The source `getTabsForTile` is itself memoised, so this memo only
-    // re-runs when something in the tile actually changed.
+    const browserTab = () => {
+      const t = tab()
+      return t?.type === TabType.BROWSER
+        ? t
+        : null
+    }
+    // One pass over the tile's tabs produces buckets for the For loops below.
+    // The source `getTabsForTile` is itself memoised, so this memo only re-runs
+    // when something in the tile actually changed.
     const tabsByType = createMemo(() => {
       const agent: AgentTab[] = []
       const file: FileTab[] = []
@@ -1155,6 +1255,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const artifact: ArtifactTab[] = []
       const artifacts: ArtifactsTab[] = []
       const terminal: TerminalTab[] = []
+      const browser: BrowserTab[] = []
       for (const t of view.forTile(tileId)) {
         if (t.type === TabType.AGENT)
           agent.push(t)
@@ -1168,6 +1269,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           artifacts.push(t)
         else if (t.type === TabType.TERMINAL)
           terminal.push(t)
+        else if (t.type === TabType.BROWSER)
+          browser.push(t)
       }
       return {
         agent,
@@ -1176,6 +1279,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         artifact,
         artifacts,
         terminal,
+        browser,
       }
     })
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
@@ -1199,6 +1303,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileImageTabIds = createStableKeys(() => tabsByType().image, t => t.id)
     const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
     const tileArtifactsTabIds = createStableKeys(() => tabsByType().artifacts, t => t.id)
+    const tileBrowserTabIds = createStableKeys(() => tabsByType().browser, t => t.id)
     const tileTerminals = () => tabsByType().terminal
     const agentScrollStates = new Map<string, () => SavedViewportScroll | undefined>()
     const agentScrollToBottoms = new Map<string, () => void>()
@@ -1500,6 +1605,39 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       }}
                       {...optionalProp('messageContext', messages())}
                       tabTitle={agentTabTitle}
+                      onFocusBrowserTab={(tabId) => {
+                        const existing = view.getBrowserTab(tabId)
+                        if (!existing) {
+                          showWarnToast('Browser tab is closed', 'The originating browser tab is no longer open.')
+                          return
+                        }
+                        revealTab(existing)
+                      }}
+                      {...(!isActiveWorkspaceArchived()
+                        ? {
+                            onSavePickCrop: async (tabId: string, pickId: string) => {
+                              const existing = view.getBrowserTab(tabId)
+                              const targetWorkerId = existing?.workerId
+                              if (!existing || !targetWorkerId) {
+                                showWarnToast('Cannot save element crop', 'The originating browser tab is no longer open.')
+                                return
+                              }
+                              const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
+                              await publishBrowserCaptureArtifact({
+                                workerId: targetWorkerId,
+                                tabId,
+                                pageId: '',
+                                workingDir: existing.workingDir ?? '',
+                                capture: { case: 'pickId', value: pickId },
+                                toastMessage: 'Saved element crop to Artifacts',
+                                errorTitle: 'Cannot save element crop',
+                                onOpenArtifact: opts.onOpenArtifact
+                                  ? (address, title) => openTileArtifact(targetWorkerId, cropWorkspaceId, address, { title })
+                                  : undefined,
+                              })
+                            },
+                          }
+                        : {})}
                       selectionDestination={selectionDestination()}
                       agentLifecycle={agentLifecycle}
                     />
@@ -1581,14 +1719,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     workspaceArchived={isActiveWorkspaceArchived()}
                     onOpenArtifact={(address) => {
                       const current = ft()
-                      if (current?.workerId) {
-                        opts.onOpenArtifact?.(address, {
-                          workerId: current.workerId,
-                          workspaceId: current.workspaceId,
-                          tileId,
-                          parentTabId: current.parentTabId || undefined,
-                        })
-                      }
+                      if (current?.workerId)
+                        openTileArtifact(current.workerId, current.workspaceId, address, { parentTabId: current.parentTabId || undefined })
                     }}
                     {...optionalProp('displayMode', ft()?.displayMode)}
                     onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
@@ -1711,21 +1843,56 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         }}
                         onRevision={(next) => {
                           const origin = artifact()
-                          if (origin?.workerId) {
-                            opts.onOpenArtifact?.(next, {
-                              workerId: origin.workerId,
-                              workspaceId: origin.workspaceId,
-                              tileId,
-                              parentTabId: origin.parentTabId || undefined,
+                          if (origin?.workerId)
+                            openTileArtifact(origin.workerId, origin.workspaceId, next, { parentTabId: origin.parentTabId || undefined })
+                        }}
+                        backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
+                        onOpenProvenanceInBrowser={(prov) => {
+                          const existing = prov.tabId
+                            ? view.getBrowserTab(prov.tabId)
+                            : undefined
+                          if (existing) {
+                            revealTab(existing)
+                            return
+                          }
+                          if (isSyntheticOfflineDocumentUrl(prov.sanitizedUrl)) {
+                            showWarnToast(
+                              'Cannot reopen offline preview',
+                              'The originating offline preview tab is closed.',
+                            )
+                            return
+                          }
+                          const current = artifact()
+                          if (current?.workerId) {
+                            opts.onOpenBrowserTab?.({
+                              hostWorkerId: current.workerId,
+                              workingDir: artifactWorkingDir(),
+                              ...(prov.sanitizedUrl
+                                ? { url: prov.sanitizedUrl }
+                                : {}),
                             })
                           }
                         }}
-                        backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
+                        onOpenInOfflineBrowserTab={(info) => {
+                          const current = artifact()
+                          const address = info?.address ?? current?.artifactAddress
+                          if (current?.workerId && address)
+                            openOfflineArtifactTab(current.workerId, artifactWorkingDir(), address, info?.title)
+                        }}
                         closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
                         selectionDestination={(agentId) => {
                           const source = artifact()
+                          const workingDir = artifactWorkingDir()
                           return source?.workerId
-                            ? resolveSelectionDestination({ workerId: source.workerId, agentId })
+                            ? resolveSelectionDestination({
+                                workerId: source.workerId,
+                                ...(agentId
+                                  ? { agentId }
+                                  : {}),
+                                ...(workingDir
+                                  ? { workingDir }
+                                  : {}),
+                              })
                             : undefined
                         }}
                       />
@@ -1787,16 +1954,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                   openArtifacts={libraryOpenArtifacts()}
                   onOpenArtifact={(workerId, address, title) => {
                     const current = libraryTab()
-                    if (current?.workspaceId && workerId) {
-                      opts.onOpenArtifact?.(address, {
-                        workerId,
-                        workspaceId: current.workspaceId,
-                        tileId,
-                        ...(title
-                          ? { title }
-                          : {}),
-                      })
-                    }
+                    if (current?.workspaceId && workerId)
+                      openTileArtifact(workerId, current.workspaceId, address, { title })
                   }}
                   onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
                     ? (workerId, address, title) => {
@@ -1813,6 +1972,76 @@ export function createTileRenderer(opts: TileRendererOpts) {
           }}
         </For>
 
+        <For each={tileBrowserTabIds()}>
+          {(browserTabId) => {
+            // Resolved reactively from the id, for the reason the FILE pane
+            // gives: the pane must survive a metadata change -- a new page
+            // URL, a binding -- instead of remounting, which would drop its
+            // stream and its drawn frame.
+            const bt = createMemo(() => view.getBrowserTab(browserTabId))
+            const networkWorkerId = () => bt()?.networkWorkerId || bt()?.workerId || ''
+            const agents = createBrowserAgentDirectory({
+              view,
+              repoGitStore,
+              agentActivityStore,
+              // The tile of the Browser tab takes the new agent, and its tab
+              // context fills a target that the tab leaves open. The Browser
+              // tab stays on screen, so its pick popover stays too.
+              openAgent: (target) => {
+                activateTile(tileId)
+                return agentOps.handleOpenAgent(undefined, target, { select: false })
+              },
+            }, bt)
+            const browserOnScreen = () => isTabOnScreen(bt(), activeWorkspace()?.id ?? null, selection.activeKeyForTile)
+            return (
+              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: browserTab()?.id !== browserTabId }}>
+                <BrowserPane
+                  tabId={browserTabId}
+                  workspaceId={bt()?.workspaceId ?? ''}
+                  workingDir={bt()?.workingDir}
+                  workerId={bt()?.workerId ?? ''}
+                  networkWorkerId={networkWorkerId()}
+                  ownerTabId={bt()?.ownerTabId ?? ''}
+                  boundAgentId={bt()?.boundAgentId ?? ''}
+                  onScreen={browserOnScreen()}
+                  archived={isActiveWorkspaceArchived()}
+                  offline={bt()?.offline ?? false}
+                  resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
+                  agents={agents}
+                  onShowAgent={(id) => {
+                    const agent = view.getAgentTab(id)
+                    if (agent && browserOnScreen())
+                      revealTab(agent)
+                  }}
+                  onOpenOfflineArtifact={(summary) => {
+                    const current = bt()
+                    const rev = summary.latest?.revision
+                    const ref = rev?.ref
+                    if (current?.workerId && ref?.artifactId && ref.revisionId) {
+                      openOfflineArtifactTab(
+                        current.workerId,
+                        current.workingDir ?? '',
+                        libraryArtifactAddress(ref.artifactId, ref.revisionId),
+                        rev?.title,
+                      )
+                    }
+                  }}
+                  onOpenArtifact={(workerId, address, title) => {
+                    const current = bt()
+                    if (current?.workspaceId && workerId)
+                      openTileArtifact(workerId, current.workspaceId, address, { title })
+                  }}
+                  onOpenInSystemBrowser={openBrowserPage === undefined
+                    ? undefined
+                    : page => openBrowserPage({
+                      workerId: networkWorkerId(),
+                      ...page,
+                    })}
+                />
+              </div>
+            )
+          }}
+        </For>
         <Show when={!tab() && activeWorkspace()}>
           <EmptyTilePlaceholder
             archived={isActiveWorkspaceArchived()}
@@ -1824,6 +2053,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
             onOpenTerminal={() => {
               focusTile(tileId)
               termOps.handleOpenTerminal()
+            }}
+            onOpenBrowser={() => {
+              focusTile(tileId)
+              openBrowser()
             }}
           />
         </Show>

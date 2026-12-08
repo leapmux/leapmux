@@ -28,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/logging"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -1044,6 +1045,7 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 			workerLease:      workerLease,
 			hubCfg:           hubCfg,
 			encryptionMode:   prepared.encryptionMode,
+			browserSettings:  prepared.browserSettings,
 			listenURL:        listenURL,
 			controlCLI:       cfg.ControlCLI,
 			sshAuthBroker:    cfg.SshAuthBroker,
@@ -1211,10 +1213,11 @@ type workerBringUp struct {
 	// TRANSFERS it into worker.Run when the worker goroutine launches;
 	// until then the Instance retains it, and the combined shutdown
 	// closes it. Paths derive from lease.Path().
-	workerLease    *lifecycle.DirectoryLease
-	hubCfg         *hubconfig.Config
-	encryptionMode leapmuxv1.EncryptionMode
-	listenURL      string
+	workerLease     *lifecycle.DirectoryLease
+	hubCfg          *hubconfig.Config
+	encryptionMode  leapmuxv1.EncryptionMode
+	browserSettings browser.Settings
+	listenURL       string
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
 	controlCLI      string
 	sshAuthBroker   sshworker.InteractiveAuthBroker
@@ -1246,6 +1249,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 	// running hub's settings snapshot rather than the launcher's config.
 	snap := p.server.SettingsManager().Snapshot(ctx)
 	workerTimeouts := settings.KeyTimeouts
+	browserSettings := p.browserSettings
 
 	// readiness carries the worker's own verdict to this bring-up: nil
 	// after local initialization and Hub identity acceptance, or its failure
@@ -1318,6 +1322,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			AgentStartupConcurrency: p.hubCfg.ExtraInt("agent_startup_concurrency", 0),
 			EncryptionMode:          p.encryptionMode,
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
+			Browser:                 browserSettings,
 			SshEnabled:              true,
 			SshAuthBroker:           p.sshAuthBroker,
 			HubBridgeDial:           p.server.BridgeDial,
@@ -1683,12 +1688,56 @@ func shouldWarnNonLoopback(cfg Config, exposed bool) bool {
 // reassembly budget in session.go), which is what this forwards to. Do not "restore"
 // it as a hub flag -- it would be dead there.
 func defaultExtraFlags() []hubconfig.ExtraFlagDef {
-	return []hubconfig.ExtraFlagDef{
+	flags := []hubconfig.ExtraFlagDef{
 		hubconfig.StringExtraFlag("encryption-mode", "encryption_mode", "", "encryption mode (post-quantum)", workerconfig.DefaultEncryptionMode),
 		hubconfig.BoolExtraFlag("use-login-shell", "use_login_shell", "", "wrap each agent invocation in the user's login shell", true),
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),
 	}
+	for _, spec := range workerconfig.BrowserFlagSpecs(true) {
+		flags = append(flags, browserExtraFlagDef(spec))
+	}
+	return flags
+}
+
+func browserExtraFlagDef(spec workerconfig.BrowserFlagSpec) hubconfig.ExtraFlagDef {
+	switch spec.Kind {
+	case workerconfig.BrowserFlagBool:
+		return hubconfig.BoolExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(bool))
+	case workerconfig.BrowserFlagString:
+		return hubconfig.StringExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(string))
+	case workerconfig.BrowserFlagInt:
+		return hubconfig.IntExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(int))
+	case workerconfig.BrowserFlagDuration:
+		return hubconfig.DurationExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(time.Duration))
+	default:
+		panic(fmt.Sprintf("solo: unsupported browser flag kind %d for %q", spec.Kind, spec.Name))
+	}
+}
+
+// browserSettingsFromExtras reads the embedded Worker's browser flags from
+// the Hub's extras. An idle timeout that does not parse, and a browser_window
+// other than auto, on, or off, fail the start, with a message that states the
+// extra. The embedded Worker runs on the user's own machine, so its auto
+// browser_window is on.
+func browserSettingsFromExtras(cfg *hubconfig.Config) (browser.Settings, error) {
+	settings := browser.DefaultSettings()
+	settings.Enabled = cfg.ExtraBool("browser_enabled", settings.Enabled)
+	settings.Executable = cfg.ExtraString("browser_executable", settings.Executable)
+	settings.Download = cfg.ExtraBool("browser_download", settings.Download)
+	settings.MaxSessions = cfg.ExtraInt("browser_max_sessions", settings.MaxSessions)
+	settings.NoSandbox = cfg.ExtraBool("browser_no_sandbox", settings.NoSandbox)
+	window, err := workerconfig.ParseBrowserWindow(cfg.ExtraString("browser_window", ""))
+	if err != nil {
+		return browser.Settings{}, fmt.Errorf("%w (LEAPMUX_HUB_BROWSER_WINDOW, --browser-window)", err)
+	}
+	settings.Window = window.Enabled(true)
+	idle := cfg.ExtraDuration("browser_idle_timeout", settings.IdleTimeout)
+	if idle <= 0 {
+		return browser.Settings{}, fmt.Errorf("browser_idle_timeout (LEAPMUX_HUB_BROWSER_IDLE_TIMEOUT, --browser-idle-timeout) must be a positive duration such as 15m, got %q", idle)
+	}
+	settings.IdleTimeout = idle
+	return settings, nil
 }
 
 // defaultCLIFlags lists the subset of the HUB's own flags a solo or dev launcher

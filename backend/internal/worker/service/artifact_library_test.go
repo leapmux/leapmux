@@ -475,11 +475,11 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 		defer close(subDone)
 		_ = svc.PrivateEvents.SnapshotAndSubscribe(subCtx, direct.UserID,
 			func(*leapmuxv1.WorkerPrivateEvent) bool { return true },
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+			func(context.Context, userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 				close(subReady)
 				return nil
 			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+			func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 				if changed := evt.GetArtifactRevisionsChanged(); changed != nil {
 					eventCh <- changed.GetArtifactId()
 				}

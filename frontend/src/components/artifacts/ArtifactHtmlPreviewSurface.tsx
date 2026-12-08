@@ -221,11 +221,25 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       </Show>
       <Show when={diagnostic()}>
         {problem => (
-          <p role="status">
-            {`${problem().line === undefined
-              ? ''
-              : `Line ${problem().line}: `}${problem().reason}`}
-          </p>
+          <div class={artifactToolbar} role="status" data-testid="artifact-html-diagnostic">
+            <span>
+              {`${problem().line === undefined
+                ? ''
+                : `Line ${problem().line}: `}${problem().reason}`}
+            </span>
+            <Show when={props.onOpenInOfflineBrowserTab}>
+              {open => (
+                <button
+                  type="button"
+                  class={artifactActionOutline}
+                  data-testid="artifact-html-open-offline-browser"
+                  onClick={() => open()()}
+                >
+                  Open in offline Browser tab
+                </button>
+              )}
+            </Show>
+          </div>
         )}
       </Show>
       <Show when={imageUnavailable()}><p role="status">An embedded image exceeds the preview limits or could not be verified.</p></Show>

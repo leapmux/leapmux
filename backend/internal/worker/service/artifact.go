@@ -54,37 +54,70 @@ func registerArtifactHandler[T any, PT decodedRequest[T], R proto.Message](
 	})
 }
 
-type artifactRequestError struct {
+type rpcStatusError struct {
 	code    codes.Code
 	message string
+	domain  leapmuxv1.RpcErrorDomain
+	reason  leapmuxv1.RpcErrorReason
 }
 
-func (e *artifactRequestError) Error() string { return e.message }
+func (e *rpcStatusError) Error() string { return e.message }
 
 func artifactInvalid(message string) error {
-	return &artifactRequestError{code: codes.InvalidArgument, message: message}
+	return &rpcStatusError{
+		code:    codes.InvalidArgument,
+		message: message,
+		domain:  leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT,
+	}
+}
+
+type rpcErrorFallback struct {
+	canceled string
+	timedOut string
+	internal string
 }
 
 func sendArtifactError(sender channel.ResponseWriter, err error) {
-	var request *artifactRequestError
+	sendArtifactOrBrowserError(sender, err, rpcErrorFallback{
+		canceled: "artifact request cancelled",
+		timedOut: "artifact request timed out",
+		internal: "artifact storage is unavailable",
+	})
+}
+
+func sendArtifactOrBrowserError(sender channel.ResponseWriter, err error, fallback rpcErrorFallback) {
+	var status *rpcStatusError
 	var input *artifact.InputError
 	switch {
 	case errors.Is(err, errArtifactAccess):
-		sendPermissionDenied(sender, errArtifactAccess.Error())
+		_ = sender.SendErrorWithDetails(int32(codes.PermissionDenied), errArtifactAccess.Error(), leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
 	case errors.Is(err, errArtifactNotFound):
-		sendNotFoundError(sender, errArtifactNotFound.Error())
+		_ = sender.SendErrorWithDetails(int32(codes.NotFound), errArtifactNotFound.Error(), leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
 	case errors.Is(err, errArtifactPrecondition):
-		sendFailedPrecondition(sender, errArtifactPrecondition.Error())
-	case errors.As(err, &request):
-		_ = sender.SendError(int32(request.code), request.message)
+		_ = sender.SendErrorWithDetails(int32(codes.FailedPrecondition), errArtifactPrecondition.Error(), leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+	case errors.As(err, &status):
+		domain := status.domain
+		if domain == leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED {
+			domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT
+		}
+		_ = sender.SendErrorWithDetails(int32(status.code), status.message, domain, status.reason)
 	case errors.As(err, &input):
-		sendInvalidArgument(sender, input.Error())
-	case errors.Is(err, context.Canceled):
-		_ = sender.SendError(int32(codes.Canceled), "artifact request cancelled")
-	case errors.Is(err, context.DeadlineExceeded):
-		_ = sender.SendError(int32(codes.DeadlineExceeded), "artifact request timed out")
+		_ = sender.SendErrorWithDetails(int32(codes.InvalidArgument), input.Error(), leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
 	default:
-		sendInternalError(sender, "artifact storage is unavailable")
+		// Check typed/sentinel browser errors BEFORE context errors so wrapped
+		// *browser.startError or *browser.RouteError timeouts keep codes.Unavailable.
+		if code := browserErrorCode(err); code != codes.Internal && code != codes.Canceled && code != codes.DeadlineExceeded {
+			_ = sender.SendErrorWithDetails(int32(code), err.Error(), leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_BROWSER, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+			return
+		}
+		switch {
+		case errors.Is(err, context.Canceled):
+			_ = sender.SendError(int32(codes.Canceled), fallback.canceled)
+		case errors.Is(err, context.DeadlineExceeded):
+			_ = sender.SendError(int32(codes.DeadlineExceeded), fallback.timedOut)
+		default:
+			sendInternalError(sender, fallback.internal)
+		}
 	}
 }
 
@@ -92,25 +125,89 @@ func artifactLibrarySource() *leapmuxv1.ArtifactSource {
 	return &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}}
 }
 
+type artifactProvenanceColumns struct {
+	captureKind      sql.NullInt64
+	browserTabID     sql.NullString
+	pageID           sql.NullString
+	sanitizedURL     sql.NullString
+	pageTitle        sql.NullString
+	viewportWidth    sql.NullInt64
+	viewportHeight   sql.NullInt64
+	elementLabel     sql.NullString
+	capturedAtUnixMs sql.NullInt64
+	imageWidth       sql.NullInt64
+	imageHeight      sql.NullInt64
+}
+
+func artifactProvenanceFromColumns(cols artifactProvenanceColumns) *leapmuxv1.ArtifactProvenance {
+	if !cols.captureKind.Valid {
+		return nil
+	}
+	return &leapmuxv1.ArtifactProvenance{
+		Source: &leapmuxv1.ArtifactProvenance_Browser{
+			Browser: &leapmuxv1.ArtifactBrowserProvenance{
+				CaptureKind:      leapmuxv1.ArtifactBrowserCaptureKind(cols.captureKind.Int64),
+				TabId:            cols.browserTabID.String,
+				PageId:           cols.pageID.String,
+				SanitizedUrl:     cols.sanitizedURL.String,
+				PageTitle:        cols.pageTitle.String,
+				ViewportWidth:    int32(cols.viewportWidth.Int64),
+				ViewportHeight:   int32(cols.viewportHeight.Int64),
+				ElementLabel:     cols.elementLabel.String,
+				CapturedAtUnixMs: cols.capturedAtUnixMs.Int64,
+				ImageWidth:       int32(cols.imageWidth.Int64),
+				ImageHeight:      int32(cols.imageHeight.Int64),
+			},
+		},
+	}
+}
+
 func artifactMessageView(row db.GetArtifactRevisionMetadataRow, agentID, messageID string, seq int64) *leapmuxv1.ArtifactRevisionView {
+	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+		captureKind:      row.CaptureKind,
+		browserTabID:     row.BrowserTabID,
+		pageID:           row.PageID,
+		sanitizedURL:     row.SanitizedUrl,
+		pageTitle:        row.PageTitle,
+		viewportWidth:    row.ViewportWidth,
+		viewportHeight:   row.ViewportHeight,
+		elementLabel:     row.ElementLabel,
+		capturedAtUnixMs: row.CapturedAtUnixMs,
+		imageWidth:       row.ImageWidth,
+		imageHeight:      row.ImageHeight,
+	})
 	return &leapmuxv1.ArtifactRevisionView{
 		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID),
+			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID, prov),
 		Source: artifactMessageSource(messageID),
 		Origin: &leapmuxv1.ArtifactOrigin{AgentId: agentID, MessageId: messageID, MessageSeq: seq},
 	}
 }
 
 func artifactLibraryView(row db.GetArtifactRevisionMetadataRow) *leapmuxv1.ArtifactRevisionView {
+	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+		captureKind:      row.CaptureKind,
+		browserTabID:     row.BrowserTabID,
+		pageID:           row.PageID,
+		sanitizedURL:     row.SanitizedUrl,
+		pageTitle:        row.PageTitle,
+		viewportWidth:    row.ViewportWidth,
+		viewportHeight:   row.ViewportHeight,
+		elementLabel:     row.ElementLabel,
+		capturedAtUnixMs: row.CapturedAtUnixMs,
+		imageWidth:       row.ImageWidth,
+		imageHeight:      row.ImageHeight,
+	})
 	return &leapmuxv1.ArtifactRevisionView{
 		Revision: revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID),
+			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID, prov),
 		Source: artifactLibrarySource(),
 	}
 }
 
 func revisionMeta(row db.ArtifactRevision, kind leapmuxv1.ArtifactKind,
 	schemaVersion int64, mediaType, fileName string, size int64, derivedFrom string,
+	provenance *leapmuxv1.ArtifactProvenance,
 ) *leapmuxv1.ArtifactRevision {
 	return &leapmuxv1.ArtifactRevision{
 		Ref:     &leapmuxv1.ArtifactRef{ArtifactId: row.ArtifactID, RevisionId: row.ID},
@@ -118,6 +215,7 @@ func revisionMeta(row db.ArtifactRevision, kind leapmuxv1.ArtifactKind,
 		Title: row.Title, Summary: row.Summary, CreatedAt: timefmt.Format(row.CreatedAt.Time),
 		MediaType: mediaType, FileName: fileName, SourceSize: uint64(size),
 		DerivedFromRevisionId: derivedFrom,
+		Provenance:            provenance,
 	}
 }
 
@@ -239,8 +337,21 @@ func (svc *Service) getArtifact(ctx context.Context, caller channel.Caller, req 
 		return nil, err
 	}
 	snapshot := row.ArtifactSnapshot
+	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+		captureKind:      row.CaptureKind,
+		browserTabID:     row.BrowserTabID,
+		pageID:           row.PageID,
+		sanitizedURL:     row.SanitizedUrl,
+		pageTitle:        row.PageTitle,
+		viewportWidth:    row.ViewportWidth,
+		viewportHeight:   row.ViewportHeight,
+		elementLabel:     row.ElementLabel,
+		capturedAtUnixMs: row.CapturedAtUnixMs,
+		imageWidth:       row.ImageWidth,
+		imageHeight:      row.ImageHeight,
+	})
 	meta := revisionMeta(row.ArtifactRevision, snapshot.Kind, snapshot.SchemaVersion,
-		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
+		snapshot.MediaType, snapshot.FileName, snapshot.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID, prov)
 	response := &leapmuxv1.GetArtifactResponse{
 		View: &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: address.GetSource(), Origin: origin},
 	}
@@ -326,7 +437,7 @@ func artifactChunk(response *leapmuxv1.GetArtifactResponse, body artifactReadBod
 			count--
 		}
 	}
-	return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "channel has insufficient space for an artifact range"}
+	return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "channel has insufficient space for an artifact range"}
 }
 
 func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactRevisionsRequest, sender channel.ResponseWriter) (*leapmuxv1.ListArtifactRevisionsResponse, error) {
@@ -383,8 +494,21 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	const cursorOverhead = 1 + 10
 	var used int64
 	for _, row := range pageRows {
+		prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+			captureKind:      row.CaptureKind,
+			browserTabID:     row.BrowserTabID,
+			pageID:           row.PageID,
+			sanitizedURL:     row.SanitizedUrl,
+			pageTitle:        row.PageTitle,
+			viewportWidth:    row.ViewportWidth,
+			viewportHeight:   row.ViewportHeight,
+			elementLabel:     row.ElementLabel,
+			capturedAtUnixMs: row.CapturedAtUnixMs,
+			imageWidth:       row.ImageWidth,
+			imageHeight:      row.ImageHeight,
+		})
 		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID)
+			row.MediaType, row.FileName, row.UncompressedSize, row.DerivedFromRevisionID, prov)
 		origin := origins[row.ArtifactRevision.ID]
 		view := &leapmuxv1.ArtifactRevisionView{Revision: meta, Source: source, Origin: origin}
 		size := int64(protowire.SizeTag(1) + protowire.SizeBytes(proto.Size(view)))
@@ -396,7 +520,7 @@ func (svc *Service) listArtifactRevisions(ctx context.Context, caller channel.Ca
 	}
 	if len(response.Revisions) < len(rows) {
 		if len(response.Revisions) == 0 {
-			return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact history"}
+			return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact history"}
 		}
 		response.NextBeforeOrdinal = response.Revisions[len(response.Revisions)-1].GetRevision().GetOrdinal()
 	}
@@ -688,8 +812,21 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	}
 	for i := range pageRows {
 		row := pageRows[i]
+		prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+			captureKind:      row.CaptureKind,
+			browserTabID:     row.BrowserTabID,
+			pageID:           row.PageID,
+			sanitizedURL:     row.SanitizedUrl,
+			pageTitle:        row.PageTitle,
+			viewportWidth:    row.ViewportWidth,
+			viewportHeight:   row.ViewportHeight,
+			elementLabel:     row.ElementLabel,
+			capturedAtUnixMs: row.CapturedAtUnixMs,
+			imageWidth:       row.ImageWidth,
+			imageHeight:      row.ImageHeight,
+		})
 		meta := revisionMeta(row.ArtifactRevision, row.Kind, row.SchemaVersion,
-			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID)
+			row.MediaType, row.FileName, row.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID, prov)
 		origin := origins[row.ArtifactRevision.ID]
 		summary := &leapmuxv1.ArtifactSummary{
 			Latest: &leapmuxv1.ArtifactRevisionView{
@@ -714,7 +851,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	}
 	if len(response.Artifacts) < len(rows) {
 		if len(response.Artifacts) == 0 {
-			return nil, &artifactRequestError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact listing"}
+			return nil, &rpcStatusError{code: codes.ResourceExhausted, message: "channel has insufficient space for artifact listing"}
 		}
 		response.NextCursor = encodeArtifactListCursor(lastEmitted.ArtifactFamily.LatestRevisionCreatedAt.Time, lastEmitted.ArtifactFamily.ID)
 	}

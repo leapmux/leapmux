@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "browser-files.schema.json",
+  "title": "cross-language Browser tab contract",
+  "description": "The limits of the files that the user gives a page of a Browser tab. See the _readme in browser-files.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "providedFilesMax", "providedBytesMax"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "providedFilesMax": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The most files that one ProvideBrowserFiles request carries."
+    },
+    "providedBytesMax": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The most bytes, all files together, that one ProvideBrowserFiles request carries."
+    }
+  }
+}

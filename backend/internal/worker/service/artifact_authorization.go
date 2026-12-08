@@ -7,6 +7,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -18,8 +19,7 @@ var (
 )
 
 func isDirectArtifactCaller(caller channel.Caller) bool {
-	return !caller.LocalControl && caller.RelayWorkerID == "" && caller.SourceTabID == "" &&
-		caller.ChannelLifetime != nil && caller.ChannelLifetime.Context().Err() == nil
+	return caller.IsLiveDirectAccount()
 }
 
 func canWriteArtifactViewer(caller channel.Caller) bool {
@@ -105,7 +105,7 @@ func (l artifactLaunch) tabID() string {
 }
 
 func (r *cleanupRegistry) artifactLaunchLocked(caller channel.Caller) artifactLaunch {
-	if !caller.LocalControl || caller.RelayWorkerID != "" || caller.SourceTabID == "" ||
+	if !caller.IsLocalIPC() || caller.RelayWorkerID != "" || caller.SourceTabID == "" ||
 		caller.ControlLaunchID == "" || r.m[caller.SourceTabID].launchID != caller.ControlLaunchID {
 		return artifactLaunch{}
 	}
@@ -120,7 +120,7 @@ func (r *cleanupRegistry) artifactLaunchLocked(caller channel.Caller) artifactLa
 }
 
 func (svc *Service) artifactLaunch(caller channel.Caller) artifactLaunch {
-	if !caller.LocalControl {
+	if !caller.IsLocalIPC() {
 		return artifactLaunch{}
 	}
 	switch caller.SourceTabType {
@@ -342,4 +342,89 @@ func loadArtifactRevisionMetadata(ctx context.Context, q *db.Queries, owner user
 		return db.GetArtifactRevisionMetadataRow{}, errArtifactNotFound
 	}
 	return row, err
+}
+
+// readDirectUserArtifactBytes authorizes and decodes one owned, unarchived
+// artifact revision for a direct human user caller (e.g. BrowserFileChooser
+// upload or Offline Browser preview). When checkMeta is non-nil, it validates
+// snapshot metadata before decompression, and maxBytes caps the uncompressed
+// snapshot size before decoding.
+func (svc *Service) readDirectUserArtifactBytes(
+	ctx context.Context,
+	caller channel.Caller,
+	addr *leapmuxv1.ArtifactAddress,
+	maxBytes int64,
+	checkMeta func(db.ArtifactSnapshot) error,
+) ([]byte, *leapmuxv1.ArtifactRevision, error) {
+	if !isDirectArtifactCaller(caller) || !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) {
+		return nil, nil, errArtifactAccess
+	}
+	if svc.Queries == nil {
+		return nil, nil, errArtifactAccess
+	}
+	var (
+		row db.GetArtifactRevisionRow
+		err error
+	)
+	if lib, isLib := addr.GetSource().GetReference().(*leapmuxv1.ArtifactSource_Library); isLib {
+		if _, err := svc.authorizeArtifactCallerIdentity(caller, artifactLaunch{}); err != nil {
+			return nil, nil, err
+		}
+		ref := addr.GetRef()
+		if ref.GetArtifactId() == "" || ref.GetRevisionId() == "" || !lib.Library {
+			return nil, nil, errArtifactAccess
+		}
+		row, err = loadArtifactRevision(ctx, svc.Queries, caller.UserID, ref)
+		if err != nil {
+			return nil, nil, err
+		}
+	} else {
+		if err := svc.authorizeArtifactAddressWithOptions(ctx, svc.Queries, caller, addr, artifactLaunch{}, true, true); err != nil {
+			return nil, nil, err
+		}
+		row, err = loadArtifactRevision(ctx, svc.Queries, caller.UserID, addr.GetRef())
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	// Enforce the archive boundary using the family already joined by
+	// GetArtifactRevision instead of running redundant artifact_families queries.
+	if err := verifyArtifactFamilyNotArchived(ctx, svc.Queries, row.ArtifactFamily); err != nil {
+		return nil, nil, err
+	}
+	snap := row.ArtifactSnapshot
+	if checkMeta != nil {
+		if err := checkMeta(snap); err != nil {
+			return nil, nil, err
+		}
+	}
+	if snap.UncompressedSize < 0 || snap.UncompressedSize > maxBytes {
+		return nil, nil, artifactInvalid("artifact exceeds the remaining byte limit")
+	}
+	data, err := artifact.DecodeSnapshot(artifact.Snapshot{
+		Source:           snap.Source,
+		Compression:      snap.ContentCompression,
+		UncompressedSize: int(snap.UncompressedSize),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	prov := artifactProvenanceFromColumns(artifactProvenanceColumns{
+		captureKind:      row.CaptureKind,
+		browserTabID:     row.BrowserTabID,
+		pageID:           row.PageID,
+		sanitizedURL:     row.SanitizedUrl,
+		pageTitle:        row.PageTitle,
+		viewportWidth:    row.ViewportWidth,
+		viewportHeight:   row.ViewportHeight,
+		elementLabel:     row.ElementLabel,
+		capturedAtUnixMs: row.CapturedAtUnixMs,
+		imageWidth:       row.ImageWidth,
+		imageHeight:      row.ImageHeight,
+	})
+	rev := revisionMeta(
+		row.ArtifactRevision, snap.Kind, snap.SchemaVersion,
+		snap.MediaType, snap.FileName, snap.UncompressedSize, row.ArtifactFamily.DerivedFromRevisionID, prov,
+	)
+	return data, rev, nil
 }

@@ -161,26 +161,36 @@ SELECT tab_type, tab_id, working_dir, workspace_archived FROM tab_locations
 WHERE working_dir IN (sqlc.slice('working_dirs'));
 
 -- GetOpenTabIDForMint returns the tab that a delegation mint or renewal states
--- as its issued_for_tab_id: an agent or a terminal tab, never a FILE or IMAGE
--- tab. It answers sql.ErrNoRows when this Worker hosts neither.
+-- as its issued_for_tab_id: an agent, a terminal, or a BROWSER tab, never a
+-- FILE or IMAGE tab. A Worker whose only tab of the user is a routed BROWSER
+-- tab must still mint the bearer that the tab's route to its network Worker
+-- needs. It answers sql.ErrNoRows when this Worker hosts none of them.
 --
--- It reads tab_locations, which lists open tabs and root agents only. The Hub
+-- It queries the underlying tables directly rather than tab_locations:
+-- tab_locations includes both FILE and BROWSER among payload tabs, whereas
+-- this query wants only BROWSER among payload tabs and never FILE. The Hub
 -- refuses a child agent id, because a child agent is not a tab.
 --
 -- The tabs of a workspace that is not archived come first: the Hub purges a
 -- deleted workspace without telling this Worker, and the orphan reconciler
 -- closes its rows only on its next pass, so an archived tab can be one that
--- the Hub no longer knows. Inside each group an agent comes before a terminal.
--- is_agent states that order, so the order does not depend on the ordinals of
--- TabType. The comparison sits in a subquery because sqlc does not replace a
--- sqlc.arg in an ORDER BY clause and sends it to SQLite unchanged.
+-- the Hub no longer knows. Inside each group an agent comes first, then a
+-- terminal, then a BROWSER tab.
 -- name: GetOpenTabIDForMint :one
 SELECT tab_id FROM (
-  SELECT tab_id, workspace_archived, tab_type = sqlc.arg(agent_tab_type) AS is_agent
-  FROM tab_locations
-  WHERE tab_type IN (sqlc.arg(agent_tab_type), sqlc.arg(terminal_tab_type))
+  SELECT id AS tab_id, workspace_archived, 1 AS is_agent, 0 AS is_terminal
+  FROM agents
+  WHERE closed_at IS NULL AND parent_agent_id IS NULL
+  UNION ALL
+  SELECT id AS tab_id, workspace_archived, 0 AS is_agent, 1 AS is_terminal
+  FROM terminals
+  WHERE closed_at IS NULL
+  UNION ALL
+  SELECT tab_id, workspace_archived, 0 AS is_agent, 0 AS is_terminal
+  FROM worker_tab_payloads
+  WHERE tab_type = sqlc.arg(browser_tab_type)
 )
-ORDER BY workspace_archived, is_agent DESC
+ORDER BY workspace_archived, is_agent DESC, is_terminal DESC
 LIMIT 1;
 
 -- name: CreateTerminal :exec

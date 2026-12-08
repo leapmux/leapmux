@@ -20,7 +20,10 @@ import { agentMessageSenderLabel } from './agentMessageSender'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
 import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
 import { MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
+import { parseUserBrowserPickSegments } from './model/browserPickBlock'
 import { CONTROL_RESPONSE_FEEDBACK_LEAD } from './persistedControlResponse'
+import { withBlockKeyScope } from './renderContext'
+import { BrowserPickCard } from './results/BrowserPickCard'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextForDisplay } from './safeTextDisplay'
 import {
   toolInputText,
@@ -198,6 +201,17 @@ export function UserContentMessage(props: {
   const hasText = (): boolean => props.text.trim().length > 0
   const hasAttachments = (): boolean => props.attachments.length > 0
   const hasAny = (): boolean => hasText() || hasAttachments()
+  // Only human user messages (sender === undefined) render structured browser
+  // pick cards; messages relayed from another agent (sender !== undefined)
+  // always render as plain markdown so peer agents cannot forge pick cards.
+  const pickSegments = createMemo(() => {
+    if (props.sender !== undefined || !hasText())
+      return null
+    const segments = parseUserBrowserPickSegments(props.text)
+    return segments.some(seg => seg.kind === 'pick')
+      ? segments
+      : null
+  })
 
   return (
     <Show when={hasAny()}>
@@ -222,7 +236,32 @@ export function UserContentMessage(props: {
         </div>
       </Show>
       <Show when={hasText()}>
-        <MarkdownText text={props.text} context={props.context} />
+        <Show
+          when={pickSegments()}
+          fallback={<MarkdownText text={props.text} context={props.context} />}
+        >
+          {segments => (
+            <For each={segments()}>
+              {(seg, index) => (
+                seg.kind === 'pick'
+                  ? (
+                      <BrowserPickCard
+                        pick={seg.pick}
+                        premeasureMode={props.context?.premeasureMode === true}
+                        onFocusBrowserTab={props.context?.onFocusBrowserTab}
+                        onSavePickCrop={props.context?.onSavePickCrop}
+                      />
+                    )
+                  : (
+                      <MarkdownText
+                        text={seg.text}
+                        context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
+                      />
+                    )
+              )}
+            </For>
+          )}
+        </Show>
       </Show>
     </Show>
   )

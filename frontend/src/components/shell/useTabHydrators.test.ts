@@ -1592,6 +1592,84 @@ describe('useTabHydrators', () => {
       d()
     })
 
+    // A Browser tab is payload-backed too: without the payload its pane knows
+    // no URL, no owner and no binding, so the label and the banner stay blank.
+    it('fetches the URL and the two roles for a browser tab', async () => {
+      mockGetTabPayload.mockResolvedValueOnce({
+        payload: {
+          workingDir: '/repo',
+          kind: {
+            case: 'browser',
+            value: {
+              url: 'http://localhost:5173/settings',
+              ownerTabId: 'agent-1',
+              boundAgentId: '',
+              networkWorkerId: '',
+              profile: '',
+            },
+          },
+        },
+      })
+      const s = setup()
+      const d = createRoot((dispose) => {
+        s.add(TabType.BROWSER, 'b1')
+        s.mount()
+        return dispose
+      })
+      await flush()
+      await flush()
+
+      expect(mockGetTabPayload).toHaveBeenCalledTimes(1)
+      expect(mockGetTabPayload.mock.calls[0]?.[0]).toBe('w1')
+      expect(s.view.getBrowserTab('b1')).toMatchObject({
+        url: 'http://localhost:5173/settings',
+        ownerTabId: 'agent-1',
+        boundAgentId: '',
+        workingDir: '/repo',
+      })
+      expect(s.metadata.get('b1')?.hydrated).toBe(true)
+      d()
+    })
+
+    it('hydrates the working checkout for a browser tab in a Git repository', async () => {
+      mockGetTabPayload.mockResolvedValueOnce({
+        payload: {
+          workingDir: '/linked/app',
+          kind: {
+            case: 'browser',
+            value: {
+              url: 'http://localhost:5173',
+              ownerTabId: '',
+              boundAgentId: '',
+              networkWorkerId: 'w1',
+              profile: '',
+            },
+          },
+        },
+      })
+      mockGetGitInfo.mockResolvedValue({
+        isGitRepo: true,
+        checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+        repoRoot: '/main',
+        checkoutRoot: '/linked',
+      })
+      const s = setup()
+      const dispose = createRoot((dispose) => {
+        s.add(TabType.BROWSER, 'b1')
+        s.mount()
+        return dispose
+      })
+
+      await settle()
+
+      expect(mockGetGitInfo).toHaveBeenCalledExactlyOnceWith('w1', { path: '/linked/app' })
+      expect(s.view.getBrowserTab('b1')).toMatchObject({
+        workingDir: '/linked/app',
+        gitToplevel: '/linked',
+      })
+      dispose()
+    })
+
     /**
      * A tab the private-event stream already answered for is not fetched at
      * all. `TabPayloadRegistered` carries the same `(file_path, working_dir)`
@@ -1886,6 +1964,54 @@ describe('useTabHydrators', () => {
         expect(mockListTerminals.mock.calls.length, 'coming back is worth one more ask')
           .toBeGreaterThan(exhausted)
         expect(s.view.getTerminalTab('t1')?.title, 'and the tab finally hydrates').toBe('zsh')
+        d()
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('resets exhausted per-tab hydrator budgets on worker reconnect so subsequent retries still fire', async () => {
+      vi.useFakeTimers()
+      try {
+        mockGetTabPayload.mockRejectedValue(new Error('worker unreachable'))
+        const s = setup()
+        const [online, setOnline] = createSignal<ReadonlySet<string>>(new Set())
+        const d = createRoot((dispose) => {
+          s.add(TabType.BROWSER, 'b1')
+          s.mount(() => online())
+          return dispose
+        })
+        await vi.advanceTimersByTimeAsync(120_000)
+        const exhausted = mockGetTabPayload.mock.calls.length
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(mockGetTabPayload, 'the per-tab budget really is spent').toHaveBeenCalledTimes(exhausted)
+
+        // Worker reconnects: first ask fails transiently, second ask succeeds.
+        // Without resetting `hydrationKey(tab)`, the exhausted budget suppresses
+        // the second ask and the tab stays unhydrated forever.
+        mockGetTabPayload
+          .mockRejectedValueOnce(new Error('still booting'))
+          .mockResolvedValueOnce({
+            payload: {
+              workingDir: '/repo',
+              kind: {
+                case: 'browser',
+                value: {
+                  url: 'http://localhost:5173/',
+                  ownerTabId: '',
+                  boundAgentId: '',
+                  networkWorkerId: '',
+                  profile: '',
+                },
+              },
+            },
+          })
+        setOnline(new Set(['w1']))
+        await vi.advanceTimersByTimeAsync(2_000)
+
+        expect(mockGetTabPayload.mock.calls.length).toBeGreaterThanOrEqual(exhausted + 2)
+        expect(s.metadata.get('b1')?.hydrated).toBe(true)
         d()
       }
       finally {

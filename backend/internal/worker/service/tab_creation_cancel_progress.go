@@ -133,6 +133,17 @@ func (j *creationCancelJournal) prepare(ctx context.Context, row db.TabCreation)
 	return nil
 }
 
+func (j *creationCancelJournal) retireAndApplyEffects(ctx context.Context) error {
+	snapshot := j.progress.Snapshot
+	key := newOwnedTabKey(snapshot.TabType, snapshot.TabID, snapshot.UserID)
+	unlock := j.svc.lockBrowserTabForRetirement(key)
+	defer unlock()
+	if err := j.retire(ctx); err != nil {
+		return err
+	}
+	return j.svc.applyTabCloseEffects(ctx, key, *j.progress.Retirement)
+}
+
 func (j *creationCancelJournal) retire(ctx context.Context) error {
 	if j.progress.Retirement != nil {
 		return nil
@@ -207,8 +218,9 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 	if !ownerOK {
 		return nil, errCreationOwnerMissing
 	}
-	switch kind := leapmuxv1.TabType(row.TabType); kind {
-	case leapmuxv1.TabType_TAB_TYPE_AGENT:
+	kind := leapmuxv1.TabType(row.TabType)
+	switch {
+	case kind == leapmuxv1.TabType_TAB_TYPE_AGENT:
 		resource, err := svc.Queries.GetAgentByID(ctx, row.TabID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -217,7 +229,7 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 			return nil, errors.New("a creation cancellation cannot retire a virtual child")
 		}
 		return func() { svc.stopRootAgentTabForClose(ctx, row.UserID, row.TabID, resource, action) }, nil
-	case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
+	case kind == leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 		workingDir, err := svc.Queries.GetTerminalWorkingDir(ctx, row.TabID)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
@@ -226,7 +238,7 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		return func() {
 			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action)
 		}, nil
-	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+	case isPayloadTabType(kind):
 		resource, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID.String(), TabID: row.TabID})
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err

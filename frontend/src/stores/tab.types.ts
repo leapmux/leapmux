@@ -45,11 +45,11 @@ export interface TabAttentionEvent {
  */
 
 /**
- * Fields every tab carries regardless of kind. The AGENT/TERMINAL/FILE/IMAGE
- * variants extend BaseTab with their own kind-specific fields and
- * narrow `type` to a literal so consumers can `switch (tab.type)` or
- * use the `isAgentTab` / `isTerminalTab` / `isFileTab` / `isImageTab`
- * guards below.
+ * Fields every tab carries regardless of kind. The
+ * AGENT/TERMINAL/FILE/IMAGE/BROWSER variants extend BaseTab with their own
+ * kind-specific fields and narrow `type` to a literal so consumers can
+ * `switch (tab.type)` or use the `isAgentTab` / `isTerminalTab` / `isFileTab`
+ * / `isImageTab` / `isBrowserTab` guards below.
  */
 export interface BaseTab {
   id: string
@@ -214,7 +214,7 @@ export interface ImageTab extends BaseTab {
   imageIndex?: number | undefined
 }
 
-export type ArtifactViewMode = 'preview' | 'data' | 'source'
+export type ArtifactViewMode = 'preview' | 'data' | 'source' | 'compare'
 
 export interface ArtifactTab extends BaseTab {
   type: TabType.ARTIFACT
@@ -232,8 +232,33 @@ export interface ArtifactsTab extends BaseTab {
   type: TabType.ARTIFACTS
 }
 
-/** A tab narrows by its type or through the per-kind guards below. */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactsTab
+/**
+ * BROWSER tab. One browser session that its Worker runs: a Chromium browser
+ * context with one or more pages. The live page reaches the pane through the
+ * Worker's WatchBrowser stream, never through this record.
+ *
+ * These fields come from `BrowserTabPayload`. The Worker publishes the
+ * payload again when the page navigates or the user binds an agent.
+ */
+export interface BrowserTab extends BaseTab {
+  type: TabType.BROWSER
+  /** The URL that the tab opened, and later the last committed URL of its active page. */
+  url?: string | undefined
+  /** The agent or terminal tab that opened this tab; empty or absent when a user opened it. */
+  ownerTabId?: string | undefined
+  /** The agent that may drive this tab besides its owner; empty or absent when none is bound. */
+  boundAgentId?: string | undefined
+  /** The network Worker, or empty or absent for the Worker that runs the browser. */
+  networkWorkerId?: string | undefined
+  /** True when the tab runs in hermetic offline artifact preview mode. */
+  offline?: boolean | undefined
+}
+
+/**
+ * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
+ * or the per-kind guards below.
+ */
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactsTab | BrowserTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -255,6 +280,9 @@ export function isArtifactsTab(t: Tab): t is ArtifactsTab {
   return t.type === TabType.ARTIFACTS
 }
 
+export function isBrowserTab(t: Tab): t is BrowserTab {
+  return t.type === TabType.BROWSER
+}
 /**
  * True for the tab kinds whose contents live in a worker-side `TabPayload`
  * rather than in the CRDT.
@@ -262,14 +290,16 @@ export function isArtifactsTab(t: Tab): t is ArtifactsTab {
  * AGENT and TERMINAL metadata comes from their dedicated Worker RPCs,
  * ListAgents and ListTerminals. Ordinary creation supplies its identity in the
  * creation descriptor. The Hub must never receive a private payload in plaintext.
- * FILE, IMAGE and ARTIFACT resolve their private payloads through shared registration,
- * replay, read, and revocation behavior. Consumers use this predicate to select
- * that behavior.
+ * FILE, IMAGE, ARTIFACT and BROWSER resolve their private payloads through shared
+ * registration, replay, read, and revocation behavior. Consumers use this
+ * predicate to select that behavior.
  *
  * Two user-facing rules follow from the same property. Such a tab has no
  * server-side name to rename, because its title comes from the payload. And it
- * owns no process, so a close drops a viewer and stops nothing -- which is why
- * `LastTabCloseDialog` reads `willStop` from this predicate.
+ * owns no process, so a close stops nothing: a FILE or IMAGE close drops a
+ * viewer, and a BROWSER close ends a browser session that holds no work of a
+ * process -- which is why `LastTabCloseDialog` reads `willStop` from this
+ * predicate.
  *
  * File closes call Worker CloseTab, which can also remove a worktree; image closes
  * release the payload without touching any worktree.
@@ -277,7 +307,7 @@ export function isArtifactsTab(t: Tab): t is ArtifactsTab {
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS
+  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS || type === TabType.BROWSER
 }
 
 export interface TabItemOps {

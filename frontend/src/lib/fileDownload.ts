@@ -9,8 +9,9 @@ import { triggerBlobDownload } from './blobDownload'
 // 1 MiB chunks: large enough to keep round-trip count manageable for
 // multi-megabyte files, small enough to stay well under the worker's
 // max-message ceiling and to bound the IPC clone peak when each chunk
-// is piped through `platformBridge.fileSaveWrite`.
-const DOWNLOAD_CHUNK_SIZE = 1 << 20
+// is piped through `platformBridge.fileSaveWrite`. Exported so another
+// worker read that streams into these saves asks for the same size.
+export const DOWNLOAD_CHUNK_SIZE = 1 << 20
 
 /**
  * `total` is `-1` until the worker's first response delivers `totalSize`;
@@ -36,7 +37,12 @@ export type DownloadProgress = (received: number, total: number) => void
  * precedes the burst, so the "stat then read" signature is absent.
  */
 
-interface FileChunk {
+/**
+ * One chunk of a file that a save streams. `streamFileChunks` yields the
+ * chunks of a worker file; another worker read, such as a browser tab's
+ * download, yields its own and hands them to `saveStreamedFile`.
+ */
+export interface FileChunk {
   /**
    * Newly read bytes (not concatenated with prior chunks). Backed by a
    * plain `ArrayBuffer` (not `SharedArrayBuffer`) so consumers can hand
@@ -49,6 +55,9 @@ interface FileChunk {
   totalSize: number
 }
 
+/** The chunks of one file, in order, as a save reads them. */
+export type FileChunks = AsyncGenerator<FileChunk, void, void>
+
 /**
  * Stream `filePath` from the worker, yielding each `readFile` response
  * as a `FileChunk`. The first response carries `totalSize`; once known
@@ -60,7 +69,7 @@ interface FileChunk {
 async function* streamFileChunks(
   workerId: string,
   filePath: string,
-): AsyncGenerator<FileChunk, void, void> {
+): FileChunks {
   let received = 0
   let totalSize = -1
   while (totalSize < 0 || received < totalSize) {
@@ -134,23 +143,56 @@ export async function downloadFileFromWorker(
   flavor?: PathFlavor,
   onProgress?: DownloadProgress,
 ): Promise<void> {
+  await downloadChunks(streamFileChunks(workerId, filePath), basename(filePath, flavor), onProgress)
+}
+
+/** Collect `chunks` into a `Blob` and trigger a browser download of it as `filename`. */
+async function downloadChunks(
+  chunks: FileChunks,
+  filename: string,
+  onProgress: DownloadProgress | undefined,
+): Promise<void> {
   const emit = throttleProgress(onProgress, PROGRESS_THROTTLE_MS)
   const parts: BlobPart[] = []
   let lastReceived = 0
   let lastTotalSize = 0
-  for await (const { chunk, received, totalSize } of streamFileChunks(workerId, filePath)) {
+  for await (const { chunk, received, totalSize } of chunks) {
     parts.push(chunk)
     emit?.(received, totalSize)
     lastReceived = received
     lastTotalSize = totalSize
   }
-  // Truncation: worker stopped before delivering `totalSize` bytes, so
-  // the throttle's isFinal trigger never fired. Force a final emit at
-  // (received, received) — total=received makes isFinal true and the
-  // spinner reaches 100% for the actual bytes we got.
-  if (lastReceived < lastTotalSize)
+  // Truncation or indeterminate totalSize (-1): the throttle's isFinal trigger
+  // never fired (it requires total >= 0 && received >= total). Force a final
+  // emit at (received, received) so the spinner reaches 100% for the actual
+  // bytes received.
+  if (lastReceived > 0 && (lastTotalSize < 0 || lastReceived < lastTotalSize))
     emit?.(lastReceived, lastReceived)
-  triggerBlobDownload(new Blob(parts), basename(filePath, flavor))
+  triggerBlobDownload(new Blob(parts), filename)
+}
+
+/**
+ * Save a streamed file as `filename`, as `saveBytesFile` saves bytes that are
+ * already in memory: in the Tauri desktop app through `platformBridge.fileSave*`
+ * into the OS Downloads directory, one chunk at a time, and in web browsers as
+ * a browser download of the collected chunks. Returns the saved file path on
+ * desktop or `null` in browsers.
+ *
+ * `chunks` is read only after the destination opens, so a destination that
+ * fails to open costs no worker read.
+ */
+export async function saveStreamedFile(
+  chunks: FileChunks,
+  filename: string,
+  onProgress?: DownloadProgress,
+): Promise<string | null> {
+  if (!isTauriApp()) {
+    await downloadChunks(chunks, filename, onProgress)
+    return null
+  }
+  const handle = await platformBridge.fileSaveOpen(filename)
+  await pumpChunksToHandle(chunks, handle, onProgress)
+  return handle.path
 }
 
 /**
@@ -189,12 +231,12 @@ export async function saveBytesFile(
 
 /**
  * Pipe streamed chunks into an already-open save handle. Keeps at most
- * one outstanding `fileSaveWrite` while the next worker `readFile` is
- * in flight — bounds peak memory to two chunks (~2 MiB) while halving
+ * one outstanding `fileSaveWrite` while the next worker read of `reader`
+ * is in flight — limits peak memory to two chunks (~2 MiB) while halving
  * the round-trip stalls of strictly sequential issue/await.
  *
  * Async generators are pull-based, so a plain `for await` would only
- * start the next `readFile` after awaiting the previous `fileSaveWrite`
+ * start the next worker read after awaiting the previous `fileSaveWrite`
  * — defeating the overlap. We pre-issue `iterator.next()` *before*
  * awaiting the pending write so the worker read and the disk write run
  * concurrently.
@@ -206,13 +248,11 @@ export async function saveBytesFile(
  * (a rename failure is itself a save failure).
  */
 async function pumpChunksToHandle(
-  workerId: string,
-  filePath: string,
+  reader: FileChunks,
   handle: SaveStreamHandle,
   onProgress: DownloadProgress | undefined,
 ): Promise<void> {
   const emit = throttleProgress(onProgress, PROGRESS_THROTTLE_MS)
-  const reader = streamFileChunks(workerId, filePath)
   let pendingWrite: Promise<void> | undefined
   let nextRead = reader.next()
   let lastReceived = 0
@@ -236,19 +276,22 @@ async function pumpChunksToHandle(
     // Drain the final outstanding write before declaring success.
     if (pendingWrite)
       await pendingWrite
-    // Truncation: worker stopped early so throttle's isFinal trigger
-    // never fired. Force a final emit at (received, received) so the
-    // spinner reaches 100% for the bytes we actually wrote.
-    if (lastReceived < lastTotalSize)
+    // Truncation or indeterminate totalSize (-1): the throttle's isFinal
+    // trigger never fired. Force a final emit at (received, received) so the
+    // spinner reaches 100% for the bytes actually written.
+    if (lastReceived > 0 && (lastTotalSize < 0 || lastReceived < lastTotalSize))
       emit?.(lastReceived, lastReceived)
     await platformBridge.fileSaveCommit(handle.id)
   }
   catch (err) {
     // Drain any still-in-flight read and write before abort — otherwise
     // `fileSaveAbort` races with `fileSaveWrite` on the Rust side, and
-    // a stray `readFile` rejection becomes an unhandled promise. Swallow
-    // both drains and the abort error so they don't mask the cause.
+    // a stray `readFile` rejection becomes an unhandled promise. Close
+    // `reader` so any `finally` cleanup in the caller's generator runs on
+    // write or commit failures too. Swallow cleanup errors so they don't
+    // mask the cause.
     await nextRead.catch(() => {})
+    await reader.return?.().catch(() => {})
     if (pendingWrite)
       await pendingWrite.catch(() => {})
     await platformBridge.fileSaveAbort(handle.id).catch(() => {})
@@ -274,7 +317,7 @@ export async function saveFileToDownloads(
   onProgress?: DownloadProgress,
 ): Promise<string> {
   const handle = await platformBridge.fileSaveOpen(basename(filePath, flavor))
-  await pumpChunksToHandle(workerId, filePath, handle, onProgress)
+  await pumpChunksToHandle(streamFileChunks(workerId, filePath), handle, onProgress)
   return handle.path
 }
 
@@ -293,6 +336,6 @@ export async function saveFileAs(
   const handle = await platformBridge.fileSaveOpenDialog(basename(filePath, flavor))
   if (handle === null)
     return null
-  await pumpChunksToHandle(workerId, filePath, handle, onProgress)
+  await pumpChunksToHandle(streamFileChunks(workerId, filePath), handle, onProgress)
   return handle.path
 }

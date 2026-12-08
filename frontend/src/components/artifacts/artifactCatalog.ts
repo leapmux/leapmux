@@ -1099,7 +1099,7 @@ export async function hideCatalogArtifacts(
       sourceTabTitle: undefined,
       destination: {
         label: 'Undo',
-        open: () => {
+        run: () => {
           void unhideCatalogArtifacts(workerId, succeeded.map(i => i.artifactId)).catch((err: unknown) => {
             showWarnToast('Could not restore hidden artifacts.', err)
           })

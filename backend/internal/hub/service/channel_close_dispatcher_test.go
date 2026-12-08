@@ -103,10 +103,16 @@ func TestWorkerCloseDispatcher_SaturationDoesNotStopHealthyWorkers(t *testing.T)
 	pool := sendq.NewPool(sendq.PoolConfig{Capacity: capacity, MinFloor: capacity, MaxFloor: capacity})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	saturated, _ := workermgr.NewConn(ctx, cancel, "saturated", "", pool, func(context.Context, *leapmuxv1.ConnectResponse) error {
-		t.Error("an oversized close reached the writer")
-		return nil
-	}, nil, workermgrtest.TestHello())
+	saturated, _ := workermgr.NewConn(ctx, cancel, workermgr.ConnConfig{
+		WorkerID: "saturated",
+		Pool:     pool,
+		Write: func(context.Context, *leapmuxv1.ConnectResponse) error {
+			t.Error("an oversized close reached the writer")
+			return nil
+		},
+		OnChannelShed: ignoreShedChannel,
+		Hello:         workermgrtest.TestHello(),
+	})
 	t.Cleanup(saturated.Fence)
 	delivered := make(chan string, 1)
 	healthy := workermgrtest.NewConnWithWrite(t, "healthy", func(m *leapmuxv1.ConnectResponse) error { delivered <- m.GetChannelClose().GetChannelId(); return nil })

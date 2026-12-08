@@ -1,10 +1,11 @@
-import type { AgentTab, ArtifactsTab, ArtifactTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { TabRecord, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { Projection, RenderedTab } from '~/lib/crdt'
 import { createMemo, mapArray } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { assertNever } from '~/lib/assertNever'
 import { cmpStr, hlcIsZero } from '~/lib/crdt'
 import { shallowEqual, shallowEqualArraysDeep } from '~/lib/shallowEqual'
 import { tabKey } from './tab.helpers'
@@ -416,7 +417,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       mru: m.mru,
       workingDir: m.workingDir,
       createdAt: m.createdAt,
-      gitToplevel: m.gitToplevel,
+      gitToplevel: m.checkoutRoot ?? m.gitToplevel,
       tabStatus: opts.statuses.get(r.tabId),
     }
     switch (r.tabType) {
@@ -483,13 +484,12 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.ARTIFACTS,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactsTab>
-      default: {
+      case TabType.FILE: {
         const initialFileViewMode = decodeFileViewMode(r.fileViewMode)
         const initialFileDiffBase = decodeFileDiffBase(r.fileDiffBase)
         return {
           ...base,
           type: TabType.FILE,
-          gitToplevel: m.fileCheckoutRoot ?? base.gitToplevel,
           filePath: m.filePath,
           // Canonical creation preferences supply the initial view. Later
           // viewer controls write this client's overrides to metadata.
@@ -501,6 +501,26 @@ export function createTabView(opts: CreateTabViewOpts) {
           fileOpenSource: m.fileOpenSource,
         } satisfies Complete<FileTab>
       }
+      case TabType.BROWSER:
+        return {
+          ...base,
+          type: TabType.BROWSER,
+          url: m.browserUrl,
+          title: m.browserTitle,
+          ownerTabId: m.browserOwnerTabId,
+          boundAgentId: m.browserBoundAgentId,
+          networkWorkerId: m.browserNetworkWorkerId,
+          offline: m.browserOffline === true,
+        } satisfies Complete<BrowserTab>
+      case TabType.UNSPECIFIED:
+        // Unreachable through a valid record: the Hub's validator and
+        // `applyOp` both refuse a tab op whose type is UNSPECIFIED
+        // (`opHasIdentity`), and the Hub's CHECK stores no 0. A kind that this
+        // build does not know reaches `assertNever` below. Neither one renders
+        // as a tab of some other kind.
+        throw new Error(`tab ${r.tabId} has no tab type`)
+      default:
+        return assertNever(r.tabType)
     }
   }
 
@@ -720,6 +740,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getArtifactsTab(id: string): ArtifactsTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.ARTIFACTS, id }))
       return t?.type === TabType.ARTIFACTS
+        ? t
+        : undefined
+    },
+    getBrowserTab(id: string): BrowserTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.BROWSER, id }))
+      return t && t.type === TabType.BROWSER
         ? t
         : undefined
     },

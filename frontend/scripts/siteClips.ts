@@ -15,14 +15,14 @@ import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgent
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_NEXT_PROMPT, EPISODE_HEADER_PREVIOUS_PROMPT, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { cssAttributeValue } from '../tests/e2e/helpers/cssAttribute'
-import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { deliberateWorkingDir } from '../tests/e2e/helpers/providerWorkingDir'
 import { queuedInputRow } from '../tests/e2e/helpers/steer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
-import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
+import { assistantBubbles, chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
-import { FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleMermaidCards, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
+import { BROWSER_PICK_TURN, BROWSER_WORKFLOW_TURN, FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
+import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, openSiteMediaPage, OUT_DIR, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleMermaidCards, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -48,19 +48,23 @@ async function startClipRecording(
   theme: 'light' | 'dark',
   workDir: string,
   settleMs: number,
-  initialPointer?: { x: number, y: number },
+  initialPointer?: { x: number, y: number } | (() => Promise<{ x: number, y: number }>),
 ): Promise<SiteVideoRecorder> {
   await waitForTheme(page, theme)
   await resetLeftSidebarScroll(page)
-  await page.waitForTimeout(settleMs)
+  if (settleMs > 0)
+    await page.waitForTimeout(settleMs)
   await settleMermaidCards(page, `${basename(outputs.smallVideo, '.mp4')} clip`)
   await settleSyntaxColors(page, `${basename(outputs.smallVideo, '.mp4')} clip`)
+  const resolvedPointer = typeof initialPointer === 'function'
+    ? await initialPointer()
+    : initialPointer
   return SiteVideoRecorder.start(page, {
     workDir,
     viewport: CLIP_VIEWPORT,
     scaleFactor: 2,
-    ...(initialPointer
-      ? { initialPointer }
+    ...(resolvedPointer
+      ? { initialPointer: resolvedPointer }
       : {}),
   })
 }
@@ -87,26 +91,110 @@ async function openVideoPage(
   adminToken: string,
   theme: 'light' | 'dark',
 ): Promise<{ ctx: BrowserContext, page: Page }> {
-  const adminCookie = parseSessionCookie(adminToken)
-  const ctx = await videoBrowser.newContext({
-    baseURL: hubUrl,
+  return openSiteMediaPage(videoBrowser, hubUrl, adminToken, {
+    theme,
     viewport: CLIP_VIEWPORT,
-    deviceScaleFactor: 2,
-    colorScheme: theme,
   })
-  await usePlainBusyText(ctx)
-  await hideSiteMediaTooltips(ctx)
-  await ctx.addCookies([
-    {
-      name: adminCookie.name,
-      value: adminCookie.value,
-      domain: E2E_BROWSER_HOST,
-      path: '/',
-      httpOnly: true,
-    },
-  ])
-  const page = await ctx.newPage()
-  return { ctx, page }
+}
+
+/** Show the agent arranging and editing a Browser tab, then receiving a pick. */
+export async function captureBrowserTabClip(
+  videoBrowser: Browser,
+  server: { hubUrl: string, adminToken: string, workerId: string },
+  repos: FixtureRepos,
+  runDir: string,
+): Promise<void> {
+  if (!await hasFfmpeg())
+    throw new Error('The Browser tab clip requires ffmpeg on PATH.')
+
+  console.log('Capturing Browser tab workflow clips (light & dark) ...')
+  for (const theme of ['light', 'dark'] as const) {
+    const outputs = clipOutputs('browser-tab-workflow', theme)
+    const workDir = join(runDir, `clip-browser-${theme}`)
+    await withBrowserTabScene(videoBrowser, server, repos.billingWebRepo, { theme, viewport: CLIP_VIEWPORT }, async ({ page, agentId, pageUrl, waitForOpenedTab }) => {
+      const rightSidebar = page.getByTestId('sidebar-right')
+      await rightSidebar.first().waitFor({ state: 'attached', timeout: 5_000 })
+      const expandedRightSidebar = visibleOnly(rightSidebar).first()
+      if (await expandedRightSidebar.isVisible())
+        await page.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
+      await expandedRightSidebar.waitFor({ state: 'hidden', timeout: 5_000 })
+      const editor = composer(page)
+      const input = editor.locator(':scope > :first-child')
+      await input.click()
+      const inputBox = await requireBox(input, 'agent composer')
+      const recorder = await startClipRecording(page, outputs, theme, workDir, 250, {
+        x: inputBox.x + inputBox.width / 2,
+        y: inputBox.y + inputBox.height / 2,
+      })
+      const click = (locator: Locator) => recorder.clickLocator(locator, 500)
+      await recorder.wait(550)
+      await editor.pressSequentially(BROWSER_WORKFLOW_TURN.prompt(pageUrl), { delay: 20 })
+      await recorder.wait(850)
+      await page.keyboard.press(`${MOD_KEY}+Enter`)
+      const { pane } = await recorder.shortenWait(2200, async () => {
+        const tiles = page.getByTestId('tile')
+        await waitFor('the agent splits the workspace', async () => (await tiles.count()) === 2, 20_000)
+        await tiles.nth(1).getByTestId('browser-pane').waitFor({ state: 'visible', timeout: 15_000 })
+        const opened = await waitForOpenedTab()
+        await waitForBrowserPaneFrame(opened.pane)
+        if (await expandedRightSidebar.isVisible())
+          throw new Error('The Files sidebar reopened after the agent split the tile.')
+        await waitFor('the agent controls the browser in the right tile', async () => {
+          return (await opened.pane.getByTestId('browser-control-banner').getAttribute('data-controller')) === 'agent'
+        }, 15_000)
+        const editReply = assistantBubbles(page).filter({ hasText: BROWSER_WORKFLOW_TURN.marker }).last()
+        await editReply.waitFor({ state: 'visible', timeout: 30_000 })
+        return opened
+      })
+      await recorder.wait(1500)
+
+      await switchBrowserController(pane, 'user', click)
+      await recorder.shortenWait(800, () => waitForFittedBrowserPage(pane))
+      await recorder.wait(500)
+
+      const picker = pane.getByTestId('browser-pick')
+      await click(picker)
+      const save = await recorder.shortenWait(800, async () => {
+        await waitFor('the element picker is on', async () => (await picker.getAttribute('aria-pressed')) === 'true', 10_000)
+        return browserSaveButtonPoint(pane)
+      })
+      await recorder.movePointer(save.x, save.y, 18, 900)
+      await recorder.wait(950)
+      await page.mouse.down()
+      await page.mouse.up()
+      const popover = await recorder.shortenWait(900, async () => {
+        const picked = await waitForSaveButtonPick(pane)
+        await waitFor('the element picker is off', async () => (await picker.getAttribute('aria-pressed')) === 'false', 10_000)
+        return picked
+      })
+      await recorder.wait(750)
+      await chooseBrowserPickOwner(page, popover, agentId, click)
+      const note = popover.getByTestId('browser-pick-note')
+      await click(note)
+      await note.fill(BROWSER_PICK_TURN.note)
+      await recorder.wait(1000)
+
+      const send = popover.getByTestId('browser-pick-send')
+      await waitFor('the pick can be sent', () => locatorIsEnabledQuick(send), 10_000)
+      await click(send)
+      await recorder.shortenWait(2000, async () => {
+        await popover.waitFor({ state: 'hidden', timeout: 10_000 })
+        await waitFor('Send returns focus to the agent composer', () => editor.evaluate(element => element.contains(element.ownerDocument.activeElement)), 10_000)
+        const thinking = page.getByTestId('thinking-indicator').filter({ visible: true })
+        await waitFor('the model reports thinking tokens', async () => {
+          const counts = await thinking.locator('[data-animated-count] > :first-child').allTextContents()
+          return counts.some(count => /\btokens?$/.test(count.trim()))
+        }, 10_000)
+        const reply = assistantBubbles(page).filter({ hasText: BROWSER_PICK_TURN.marker }).last()
+        await reply.waitFor({ state: 'visible', timeout: 30_000 })
+        await thinking.waitFor({ state: 'hidden', timeout: 30_000 })
+      })
+      await recorder.captureFrame()
+      // The last second blends into the first frame.
+      await recorder.wait(2250)
+      await finishClipRecording(recorder, outputs)
+    })
+  }
 }
 
 /**
@@ -858,7 +946,7 @@ export async function captureRemoteWorkersClip(
         const val = await pathInput.inputValue().catch(() => '')
         if (val.includes('ml-service'))
           return true
-        await mlServiceDir.click().catch(() => {})
+        await recorder.clickLocator(mlServiceDir, 300).catch(() => {})
         return false
       }, 10_000, 200)
       await recorder.wait(700)
@@ -1160,18 +1248,14 @@ export async function captureTranscriptNavigationClip(
 
         // Settle theme and syntax colors first, then scroll slightly so frame 0 (poster) captures the lit rail.
         const outputs = clipOutputs('transcript-navigation', theme)
-        await waitForTheme(p, theme)
-        await resetLeftSidebarScroll(p)
-        await settleSyntaxColors(p, `${basename(outputs.smallVideo, '.mp4')} clip`)
-
-        const scroller = chatScrollContainer(p)
-        const scrollerBox = await requireBox(scroller, 'transcript navigation chat scroller')
-        await lightScrollRail(p, rail, scrollerBox, 'scroll rail lit before frame 0')
-
-        const recorder = await SiteVideoRecorder.start(p, {
-          workDir,
-          viewport: CLIP_VIEWPORT,
-          scaleFactor: 2,
+        const recorder = await startClipRecording(p, outputs, theme, workDir, 0, async () => {
+          const scroller = chatScrollContainer(p)
+          const scrollerBox = await requireBox(scroller, 'transcript navigation chat scroller')
+          await lightScrollRail(p, rail, scrollerBox, 'scroll rail lit before frame 0')
+          return {
+            x: scrollerBox.x + scrollerBox.width / 2,
+            y: scrollerBox.y + scrollerBox.height / 2,
+          }
         })
         await recorder.wait(1000)
 

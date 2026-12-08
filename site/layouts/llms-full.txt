@@ -13,7 +13,7 @@
 This file bundles the core LeapMux documentation guides (Getting Started, Workflow Recipes, Using LeapMux, Administration, and Reference) in a single plain-Markdown document.
 
 - For generated per-command CLI flag tables and examples, open the individual pages under [`/docs/reference/commands/`]({{ "docs/reference/commands/index.md" | absURL }}) or run `leapmux <cmd> --help` locally.
-- For machine-readable Hub and Worker configuration keys, storage backends, and all 21 Prometheus metrics (`jq`-queryable JSON), fetch [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
+- For machine-readable Hub and Worker configuration keys, storage backends, and all 22 Prometheus metrics (`jq`-queryable JSON), fetch [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
 - For the compact or full page index with links to individual Markdown files and Agent Skills, see [`/llms-small.txt`]({{ "llms-small.txt" | absURL }}) or [`/llms.txt`]({{ "llms.txt" | absURL }}).
 {{- $docs := site.GetPage "/docs" -}}
 {{- if not $docs -}}

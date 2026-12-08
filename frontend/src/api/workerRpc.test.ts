@@ -8,6 +8,7 @@ import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } f
 import { host, ServiceHost } from '~/generated/proto/leapmux/v1/access_pb'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { EncryptionMode, GetWorkerHandshakeParamsResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
@@ -254,11 +255,12 @@ function isService(value: unknown): value is DescService {
 
 describe('worker service clients', () => {
   async function clientsByService(): Promise<ReadonlyArray<[string, DescService, Record<string, unknown>]>> {
-    const { workerAgent, workerAgentInput, workerArtifact, workerFile, workerGit, workerPrivate, workerSshHost, workerSystem, workerTab, workerTerminal } = await import('./workerRpc')
+    const { workerAgent, workerAgentInput, workerArtifact, workerBrowser, workerFile, workerGit, workerPrivate, workerSshHost, workerSystem, workerTab, workerTerminal } = await import('./workerRpc')
     return [
       ['workerAgent', WorkerAgentService, workerAgent],
       ['workerAgentInput', WorkerAgentInputService, workerAgentInput],
       ['workerArtifact', WorkerArtifactService, workerArtifact],
+      ['workerBrowser', WorkerBrowserService, workerBrowser],
       ['workerFile', WorkerFileService, workerFile],
       ['workerGit', WorkerGitService, workerGit],
       ['workerPrivate', WorkerPrivateService, workerPrivate],

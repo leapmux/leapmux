@@ -637,4 +637,30 @@ describe('ArtifactHtmlPreview', () => {
     const surface = Array.from(previewRoot().children).find(el => el.tagName === 'DIV')
     expect(surface?.firstElementChild?.className).toBe('card')
   })
+
+  it('offers Open in offline Browser tab on diagnostic when callback is provided, and omits it when unset', async () => {
+    const onOpenInOfflineBrowserTab = vi.fn()
+    // Invalid UTF-8 bytes trigger an immediate diagnostic without starting a worker.
+    const invalidUtf8 = new Uint8Array([0xFF, 0xFE, 0x00])
+    const first = render(() => (
+      <ArtifactHtmlPreviewSurface
+        bytes={invalidUtf8}
+        visible
+        onOpenInOfflineBrowserTab={onOpenInOfflineBrowserTab}
+      />
+    ))
+    const openBtn = await screen.findByTestId('artifact-html-open-offline-browser')
+    fireEvent.click(openBtn)
+    expect(onOpenInOfflineBrowserTab).toHaveBeenCalledOnce()
+    first.unmount()
+
+    render(() => (
+      <ArtifactHtmlPreviewSurface
+        bytes={invalidUtf8}
+        visible
+      />
+    ))
+    await screen.findByTestId('artifact-html-diagnostic')
+    expect(screen.queryByTestId('artifact-html-open-offline-browser')).toBeNull()
+  })
 })

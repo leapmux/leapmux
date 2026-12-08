@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test dialogs</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; }
+    button { font: inherit; display: block; margin-top: 12px; padding: 4px 16px; }
+  </style>
+</head>
+<body>
+  <!--
+    The JavaScript dialog page of the browser specs: one button for each kind of dialog. The Dialog result region
+    shows how each dialog ended:
+    - alert: "alerted"
+    - confirm: "confirmed" or "cancelled"
+    - prompt: "prompted: <text>" or "prompt cancelled"
+  -->
+  <h1>Test dialogs</h1>
+  <button type="button" id="alert">Show an alert</button>
+  <button type="button" id="confirm">Ask to confirm</button>
+  <button type="button" id="prompt">Ask for a name</button>
+  <section id="result" aria-label="Dialog result" aria-live="polite">No dialog yet</section>
+  <script>
+    const result = document.getElementById('result')
+    document.getElementById('alert').addEventListener('click', () => {
+      alert('The test page shows an alert.')
+      result.textContent = 'alerted'
+    })
+    document.getElementById('confirm').addEventListener('click', () => {
+      result.textContent = confirm('Discard the unsaved changes?')
+        ? 'confirmed'
+        : 'cancelled'
+    })
+    document.getElementById('prompt').addEventListener('click', () => {
+      const name = prompt('What is your name?', 'Ada')
+      result.textContent = name === null
+        ? 'prompt cancelled'
+        : `prompted: ${name}`
+    })
+  </script>
+</body>
+</html>

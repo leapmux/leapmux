@@ -2,7 +2,7 @@ name: Setup Docker build
 description: Prepare the native Docker builder and cache inputs.
 inputs:
   variant:
-    description: The alpine or ubuntu image variant.
+    description: The alpine or ubuntu image OS family.
     required: true
   arch:
     description: The amd64 or arm64 native architecture.

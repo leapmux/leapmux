@@ -25,6 +25,9 @@ func (m *turnEndCapturingWriter) SendResponse(_ *leapmuxv1.InnerRpcResponse) err
 	return nil
 }
 func (m *turnEndCapturingWriter) SendError(_ int32, _ string) error { return nil }
+func (m *turnEndCapturingWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
+	return nil
+}
 func (m *turnEndCapturingWriter) SendStream(s *leapmuxv1.InnerStreamMessage) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

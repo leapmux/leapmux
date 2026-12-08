@@ -465,6 +465,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		EncryptionMode:             "classic",
 		SshEnabled:                 true,
 		SshAuthBroker:              newRecordingServiceAuthBroker(),
+		BrowserEnabled:             true,
 		HubBridgeDial:              func(context.Context) (net.Conn, error) { return nil, nil },
 		DirectHubURL:               func(context.Context) string { return "https://hub.example.test" },
 		SeedRegisteredBy:           "user-1",
@@ -517,6 +518,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "classic", svc.EncryptionMode)
 	assert.True(t, svc.SshEnabled)
 	assert.Same(t, cfg.SshAuthBroker, svc.SshAuthBroker)
+	assert.True(t, svc.BrowserEnabled)
 	assert.NotNil(t, svc.HubBridgeDial)
 	assert.NotNil(t, svc.DirectHubURL)
 	assert.NotNil(t, svc.sshSupervisor)

@@ -493,16 +493,6 @@ func TestParseTabCloseWorktree_RejectsUnknown(t *testing.T) {
 	}
 }
 
-// TestTabCloseWorktree_WorktreeAction maps each parsed choice to the
-// CloseTab WorktreeAction enum. push collapses to KEEP
-// because the push side-effect ran before close — the worktree stays.
-func TestTabCloseWorktree_WorktreeAction(t *testing.T) {
-	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, closeWorktreeUnspecified.worktreeAction())
-	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, closeWorktreeKeep.worktreeAction())
-	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, closeWorktreePush.worktreeAction())
-	assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, closeWorktreeDiscard.worktreeAction())
-}
-
 // TestLastTabPromptMessage_WorktreeWithDirty surfaces the worktree
 // path and diff stats so the user can decide whether to push or
 // discard without re-running inspect manually.

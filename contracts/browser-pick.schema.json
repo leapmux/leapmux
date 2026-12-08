@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "browser-pick.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "fenceInfo", "approximateNote", "instructionPrefix", "maxErrors"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "fenceInfo": { "type": "string", "minLength": 1 },
+    "approximateNote": { "type": "string", "minLength": 1 },
+    "instructionPrefix": { "type": "string", "minLength": 1 },
+    "maxErrors": { "type": "integer", "minimum": 1 }
+  }
+}

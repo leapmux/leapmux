@@ -142,7 +142,7 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 			return r.dispatchLocal(ctx, info, bare, payload), nil
 		}
 		if bare == leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure {
-			return channelwire.NewErrorResponse(int32(codes.PermissionDenied), "artifact publication requires a local agent or workspace terminal launch"), nil
+			return channelwire.NewDomainErrorResponse(int32(codes.PermissionDenied), "artifact publication requires a local agent or workspace terminal launch", leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT), nil
 		}
 		if r.CrossWorker == nil {
 			return nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
@@ -153,11 +153,11 @@ func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, p
 		}
 		out, err := r.CrossWorker.CallInner(ctx, targetWorkerID, r.UserID, req)
 		// The sibling's handler answered the call with an error. Keep it
-		// in-band with its code, as dispatchLocal keeps a local handler's: the
-		// caller reads a Connect error as a failure to reach the worker.
+		// in-band with its code, domain, and reason, as dispatchLocal keeps a
+		// local handler's: the caller reads a Connect error as a failure to reach the worker.
 		var siblingErr *channelwire.RPCError
 		if errors.As(err, &siblingErr) {
-			return channelwire.NewErrorResponse(siblingErr.Code, siblingErr.Message), nil
+			return channelwire.NewErrorResponseWithDetails(siblingErr.Code, siblingErr.Message, siblingErr.Domain, siblingErr.Reason), nil
 		}
 		if err != nil {
 			return nil, relayError(err)
@@ -486,8 +486,10 @@ type responseCollector struct {
 	mu       sync.Mutex
 	resp     *leapmuxv1.InnerRpcResponse
 	errSent  *struct {
-		code int32
-		msg  string
+		code   int32
+		msg    string
+		domain leapmuxv1.RpcErrorDomain
+		reason leapmuxv1.RpcErrorReason
 	}
 }
 
@@ -499,11 +501,17 @@ func (c *responseCollector) SendResponse(resp *leapmuxv1.InnerRpcResponse) error
 }
 
 func (c *responseCollector) SendError(code int32, msg string) error {
+	return c.SendErrorWithDetails(code, msg, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+
+func (c *responseCollector) SendErrorWithDetails(code int32, msg string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) error {
 	c.mu.Lock()
 	c.errSent = &struct {
-		code int32
-		msg  string
-	}{code: code, msg: msg}
+		code   int32
+		msg    string
+		domain leapmuxv1.RpcErrorDomain
+		reason leapmuxv1.RpcErrorReason
+	}{code: code, msg: msg, domain: domain, reason: reason}
 	c.mu.Unlock()
 	return nil
 }
@@ -522,7 +530,7 @@ func (c *responseCollector) toResponse() *leapmuxv1.InnerRpcResponse {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.errSent != nil {
-		return channelwire.NewErrorResponse(c.errSent.code, c.errSent.msg)
+		return channelwire.NewErrorResponseWithDetails(c.errSent.code, c.errSent.msg, c.errSent.domain, c.errSent.reason)
 	}
 	if c.resp == nil {
 		return &leapmuxv1.InnerRpcResponse{}
@@ -617,10 +625,14 @@ func (c *streamCollector) SendResponse(resp *leapmuxv1.InnerRpcResponse) error {
 }
 
 func (c *streamCollector) SendError(code int32, msg string) error {
+	return c.SendErrorWithDetails(code, msg, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED)
+}
+
+func (c *streamCollector) SendErrorWithDetails(code int32, msg string, domain leapmuxv1.RpcErrorDomain, reason leapmuxv1.RpcErrorReason) error {
 	if !c.claim() {
 		return nil
 	}
-	c.settle(&channelwire.RPCError{Code: code, Message: msg})
+	c.settle(&channelwire.RPCError{Code: code, Message: msg, Domain: domain, Reason: reason})
 	return nil
 }
 

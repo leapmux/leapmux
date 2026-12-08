@@ -1,8 +1,10 @@
 import type { Component } from 'solid-js'
 import type { NewTabActions } from './workspaceStartActions'
-import { NewTabMenuItems } from '~/components/common/NewTabMenuItems'
+import { NewTabMenuItems, resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useAvailableShells } from '~/hooks/useAvailableShells'
+import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 
 export interface WorkerNewTabMenuItemsProps {
   workerId: string
@@ -17,6 +19,7 @@ export interface WorkerNewTabMenuItemsProps {
  * true so closed row menus never trigger scans.
  */
 export const WorkerNewTabMenuItems: Component<WorkerNewTabMenuItemsProps> = (props) => {
+  const registry = useWorkerRegistry()
   const { providers } = useAvailableProviders(() => props.workerId, () => props.enabled)
   const { shells, defaultShell } = useAvailableShells(() => props.workerId, () => props.enabled)
 
@@ -31,6 +34,15 @@ export const WorkerNewTabMenuItems: Component<WorkerNewTabMenuItemsProps> = (pro
       : {}
   }
 
+  const browserInfo = () => {
+    if (!props.enabled)
+      return undefined
+    const onlineIds = registry
+      ? registry.workers().filter(w => w.online).map(w => w.id)
+      : []
+    return resolveBrowserMenuInfo(props.workerId, onlineIds, id => workerBrowserInfoStore.browserInfo(id))
+  }
+
   return (
     <NewTabMenuItems
       {...providerProps()}
@@ -43,6 +55,8 @@ export const WorkerNewTabMenuItems: Component<WorkerNewTabMenuItemsProps> = (pro
       onNewAgentAdvanced={() => props.actions.onNewAgentAdvanced()}
       onNewTerminalWithShell={shell => props.actions.onNewTerminalWithShell(shell)}
       onNewTerminalAdvanced={() => props.actions.onNewTerminalAdvanced()}
+      onNewBrowser={() => props.actions.onNewBrowser()}
+      browserInfo={browserInfo()}
     />
   )
 }

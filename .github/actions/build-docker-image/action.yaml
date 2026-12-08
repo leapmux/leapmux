@@ -1,17 +1,19 @@
 name: Build Docker image
-description: Build one prepared native Docker image and export its Go cache.
+description: Build and test one OS family's lean and browser Docker images and export its Go cache.
 # setup-docker-build supplies the builder and inputs; the restore-only cache
 # action runs before this composite. This action injects dependency downloads,
-# imports the Go snapshot, builds and tests the image, then exports the Go
-# cache mount of the current build for a writer that missed
-# its exact key. The caller trims and saves the exported snapshot through
-# save-cache-snapshot and registers the pruner after that save, so a failed
-# build, test, or export prevents the publication.
+# imports the Go snapshot, builds both the lean `runtime` and `runtime-browser`
+# stages sequentially on the same Buildx daemon so `builder` and `runtime-base`
+# run once per OS family, tests both images, then exports the Go cache mount of
+# the current build for a writer that missed its exact key. The caller trims and
+# saves the exported snapshot through save-cache-snapshot and registers the
+# pruner after that save, so a failed build, test, or export prevents the
+# publication.
 # The tools stage uses mode=max. Final images use mode=min to exclude changing builder layers.
 # Layer-cache transport failures must not block image publication.
 inputs:
   variant:
-    description: The alpine or ubuntu image variant.
+    description: The alpine or ubuntu image OS family.
     required: true
   arch:
     description: The amd64 or arm64 native architecture.
@@ -42,8 +44,11 @@ inputs:
     default: 'false'
 outputs:
   digest:
-    description: The digest of the built image.
+    description: The digest of the built lean runtime image.
     value: ${{ steps.image.outputs.digest }}
+  browser-digest:
+    description: The digest of the built runtime-browser image.
+    value: ${{ steps.browser-image.outputs.digest }}
 runs:
   using: composite
   steps:
@@ -113,6 +118,7 @@ runs:
         builder: ${{ inputs.builder }}
         context: .
         file: docker/Dockerfile
+        target: runtime
         platforms: linux/${{ inputs.arch }}
         push: false
         load: true
@@ -122,6 +128,27 @@ runs:
           type=gha,scope=tools-${{ inputs.arch }}
           type=gha,scope=${{ inputs.variant }}-${{ inputs.arch }}
         cache-to: ${{ inputs.save-caches == 'true' && format('type=gha,mode=min,ignore-error=true,scope={0}-{1}', inputs.variant, inputs.arch) || '' }}
+
+    - name: Build the browser image
+      # Runs sequentially on the same Buildx daemon so `builder` and
+      # `runtime-base` are reused locally without rebuilding Go or frontend.
+      id: browser-image
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        builder: ${{ inputs.builder }}
+        context: .
+        file: docker/Dockerfile
+        target: runtime-browser
+        platforms: linux/${{ inputs.arch }}
+        push: false
+        load: true
+        outputs: ${{ inputs.outputs }}
+        build-args: ${{ inputs.build-args }}
+        cache-from: |
+          type=gha,scope=tools-${{ inputs.arch }}
+          type=gha,scope=${{ inputs.variant }}-browser-${{ inputs.arch }}
+          type=gha,scope=${{ inputs.variant }}-${{ inputs.arch }}
+        cache-to: ${{ inputs.save-caches == 'true' && format('type=gha,mode=min,ignore-error=true,scope={0}-browser-{1}', inputs.variant, inputs.arch) || '' }}
 
     - name: Setup Node.js for image tests
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -138,6 +165,12 @@ runs:
       env:
         IMAGE: ${{ steps.image.outputs.imageid }}
       run: node scripts/run-test-suite.mjs docker-image task test-docker IMAGE="$IMAGE"
+
+    - name: Test the browser image
+      shell: bash
+      env:
+        IMAGE: ${{ steps.browser-image.outputs.imageid }}
+      run: node scripts/run-test-suite.mjs docker-image-browser task test-docker IMAGE="$IMAGE"
 
     - name: Upload test results
       if: always()

@@ -14,7 +14,7 @@ import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { WorkerDialogShell } from '~/components/shell/WorkerDialogShell'
 import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSelect'
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
-import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
+import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
@@ -23,7 +23,6 @@ import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { formatErrorMessage } from '~/lib/errors'
 import { flavorFromOs } from '~/lib/paths'
-import { isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
 
@@ -31,24 +30,6 @@ type ActivityCheck
   = | { status: 'checking' }
     | { status: 'ready', tabs: BusyTab[] }
     | { status: 'failed', tabs: BusyTab[], message: string }
-
-function countTabs(tabs: readonly Tab[]): { agents: number, terminals: number, files: number, images: number } {
-  let agents = 0
-  let terminals = 0
-  let files = 0
-  let images = 0
-  for (const t of tabs) {
-    if (isAgentTab(t))
-      agents++
-    else if (isTerminalTab(t))
-      terminals++
-    else if (t.type === TabType.FILE)
-      files++
-    else if (t.type === TabType.IMAGE)
-      images++
-  }
-  return { agents, terminals, files, images }
-}
 
 interface DeleteBranchDialogProps {
   workerId: string
@@ -185,7 +166,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // props.tabs is a snapshot frozen at dialog-open time per the
   // DeleteBranchDialogProps contract, so a one-shot read is correct.
   // eslint-disable-next-line solid/reactivity
-  const tabCounts = countTabs(props.affectedTabs ?? props.tabs)
+  const tabCounts = countAffectedTabs(props.affectedTabs ?? props.tabs)
   // The dir the group shares, taken from any tab in it. `workingDir` is
   // client-side metadata on the joined tab, so this needs no worker row -- which
   // is what retires the old anchor-tab dance: an anchor's worker-side row could
@@ -466,18 +447,14 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 ...gitStateProps(),
               }}
               affectedTabs={{
-                agents: isOnlyBranch()
-                  ? 0
-                  : tabCounts.agents,
-                terminals: isOnlyBranch()
-                  ? 0
-                  : tabCounts.terminals,
-                files: isWorktree()
-                  ? tabCounts.files
-                  : 0,
-                images: isWorktree()
-                  ? tabCounts.images
-                  : 0,
+                counts: isWorktree()
+                  ? tabCounts
+                  : isOnlyBranch()
+                    ? {}
+                    : {
+                        [TabType.AGENT]: tabCounts[TabType.AGENT] ?? 0,
+                        [TabType.TERMINAL]: tabCounts[TabType.TERMINAL] ?? 0,
+                      },
                 willStop: isWorktree(),
               }}
             />

@@ -9,6 +9,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 )
@@ -19,8 +20,9 @@ import (
 // component -- so a caller can inspect what a launch would use before
 // it commits anything.
 type PreparedConfig struct {
-	hubCfg         *hubconfig.Config
-	encryptionMode leapmuxv1.EncryptionMode
+	hubCfg          *hubconfig.Config
+	encryptionMode  leapmuxv1.EncryptionMode
+	browserSettings browser.Settings
 	// role is the containing mode this launch runs as.
 	role lifecycle.Role
 	// dataDir is the canonical containing data root.
@@ -98,11 +100,22 @@ func prepared(cfg Config, hubCfg *hubconfig.Config) (*PreparedConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	browserSettings, err := browserSettingsFromExtras(hubCfg)
+	if err != nil {
+		return nil, err
+	}
 	canonical, err := lifecycle.CanonicalDir(hubCfg.DataDir)
 	if err != nil {
 		return nil, err
 	}
-	return &PreparedConfig{hubCfg: hubCfg, encryptionMode: mode, role: soloRole(cfg.DevMode), dataDir: canonical, config: cfg}, nil
+	return &PreparedConfig{
+		hubCfg:          hubCfg,
+		encryptionMode:  mode,
+		browserSettings: browserSettings,
+		role:            soloRole(cfg.DevMode),
+		dataDir:         canonical,
+		config:          cfg,
+	}, nil
 }
 
 // Start launches a Hub and Worker in-process, as one combined instance

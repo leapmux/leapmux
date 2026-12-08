@@ -1,0 +1,4 @@
+{
+  "_readme": "The Worker retains this many browser activity entries. The activity drawer can request all retained entries in a single reply.",
+  "maxEntries": 1000
+}

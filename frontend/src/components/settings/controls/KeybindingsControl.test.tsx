@@ -62,7 +62,7 @@ describe('buildCommandRows', () => {
     ])
     const advance = rows.find(r => r.command === 'chat.advanceInputQueue')
     expect(advance?.keys).toContain('$mod+Enter')
-    expect(advance?.when).toBe('activeTabType == "agent" && chatInputEmpty && !terminalFocused && !dialogOpen')
+    expect(advance?.when).toBe('activeTabType == "agent" && chatInputEmpty && !terminalFocused && !browserFocused && !dialogOpen')
   })
 
   // `chat.sendMessage` gave up $mod+j and kept no default chord, but it stays

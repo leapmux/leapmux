@@ -299,7 +299,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
             label: tab
               ? `Open ${tabDisplayLabel(tab)}`
               : 'Open tab',
-            open: () => {
+            run: () => {
               if (!isCurrent())
                 return
               const current = findTab()
@@ -311,7 +311,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
         if (target?.case === 'workspaceId') {
           return {
             label: 'Open workspace',
-            open: () => {
+            run: () => {
               if (!isCurrent())
                 return
               if (opts.state()?.workspaces[target.value])
@@ -443,8 +443,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
             invalidateArtifactHistory(workerId, artifactId)
         },
         onTabPayloadRegistered: (evt) => {
-          const type = tabPayloadTypeForView(evt.payload)
-          if (!acceptsMetadata(evt.tabId, type))
+          if (!acceptsMetadata(evt.tabId, tabPayloadTypeForView(evt.payload)))
             return
           // Mirror onto the joined tab so existing file-tab rendering (which
           // reads `tab.filePath`) and the branch grouping (which reads
@@ -456,7 +455,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
           // canonical publication. Unknown peer IDs wait for canonical publication
           // and the hydrator, so a lost revoke cannot leave unowned private data.
           // The shared mapper marks this complete Worker answer as hydrated.
-          opts.metadata.patch(evt.tabId, tabPayloadMetadata(evt.payload))
+          opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload))
         },
       })
       streamEntry.close = () => {

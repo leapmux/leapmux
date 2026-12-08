@@ -209,6 +209,22 @@ func InferKindFromPath(filePath string) (leapmuxv1.ArtifactKind, bool) {
 	return kind, ok
 }
 
+// InferValidatedKind infers an ArtifactKind from fileName and validates data
+// against that kind with an empty claimed media type. When the extension is
+// unknown or validation fails, it falls back to ARTIFACT_KIND_BINARY and
+// returns a nil Document.
+func InferValidatedKind(fileName string, data []byte, suppliedFileName string) (leapmuxv1.ArtifactKind, *Document) {
+	inferred, ok := InferKindFromPath(fileName)
+	if !ok {
+		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, nil
+	}
+	doc, err := ValidateSource(inferred, data, "", suppliedFileName)
+	if err != nil {
+		return leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY, nil
+	}
+	return inferred, &doc
+}
+
 // KindToken returns the lowercase CLI/display token for an ArtifactKind.
 func KindToken(kind leapmuxv1.ArtifactKind) string {
 	return strings.ToLower(strings.TrimPrefix(kind.String(), "ARTIFACT_KIND_"))

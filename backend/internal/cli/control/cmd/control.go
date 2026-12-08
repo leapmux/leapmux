@@ -73,6 +73,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newAgentCommand(),
 		newArtifactCommand(),
 		newTerminalCommand(),
+		newBrowserCommand(),
 		newEventsCommand(),
 		newNotifyCommand(),
 		newNotificationCommand(),
@@ -98,6 +99,15 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newVersionCommandWithOverride(versionOverride),
 	}
 	root.AddCommand(controlCmds...)
+	attachControlPersistentFlags(root)
+	for _, c := range controlCmds {
+		configureTargetArguments(c)
+	}
+}
+
+// attachControlPersistentFlags registers the control tree's root persistent
+// flags (--hub, --ssh, --via-worker, and output flags) on root.
+func attachControlPersistentFlags(root *cobra.Command) {
 	flags := root.PersistentFlags()
 	flags.String("hub", "", "hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)")
 	_ = root.RegisterFlagCompletionFunc("hub", completeHubFlag)
@@ -106,9 +116,6 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 	flags.String(viaWorkerFlag, "", "SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts")
 	_ = root.RegisterFlagCompletionFunc(viaWorkerFlag, completeViaWorkerFlag)
 	cli.AddOutputFlags(root)
-	for _, c := range controlCmds {
-		configureTargetArguments(c)
-	}
 }
 
 // NewCommand builds a standalone command tree containing all control commands.
@@ -1267,15 +1274,43 @@ func openSessionWith(inv *cli.Invocation, limit func(context.Context) (context.C
 func openSessionForIntent(inv *cli.Invocation, intent workerTargetIntent, limit func(context.Context) (context.Context, context.CancelFunc), allowEphemeral bool) (*session, error) {
 	needSsh := intent.isSSH() && (intent.isExplicit() || commandUsesAmbientWorker(inv.Command))
 
-	c, clientErr := newClient(inv)
-	if clientErr != nil {
-		if needSsh && canFallbackToEphemeralHub(inv, clientErr) {
-			if !allowEphemeral {
-				return nil, cli.Usagef("select a persistent Worker before writing developer tools so the receipt remains accessible")
+	pool := browserRunPoolFromContext(inv.Context)
+	var (
+		c         control.Peer
+		clientErr error
+	)
+	if pool != nil {
+		pool.mu.Lock()
+		c = pool.peer
+		pool.mu.Unlock()
+	}
+	if c == nil {
+		c, clientErr = newClient(inv)
+		if clientErr != nil {
+			if needSsh && canFallbackToEphemeralHub(inv, clientErr) {
+				if !allowEphemeral {
+					return nil, cli.Usagef("select a persistent Worker before writing developer tools so the receipt remains accessible")
+				}
+				return openEphemeralSshSession(inv, intent, limit)
 			}
-			return openEphemeralSshSession(inv, intent, limit)
+			return nil, clientErr
 		}
-		return nil, clientErr
+		if pool != nil {
+			pool.mu.Lock()
+			if pool.peer == nil {
+				pool.peer = c
+			} else {
+				c = pool.peer
+			}
+			pool.mu.Unlock()
+		}
+	} else {
+		configurePeer(c, inv)
+	}
+
+	located := newLocatedTabCache()
+	if pool != nil {
+		located = pool.located
 	}
 
 	var (
@@ -1284,15 +1319,25 @@ func openSessionForIntent(inv *cli.Invocation, intent workerTargetIntent, limit 
 		cleanup       func()
 	)
 	if needSsh {
-		bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
-		wid, hostTarget, cl, rErr := resolveSshTargetForPeer(bootCtx, inv, c, intent.sshTarget(), false)
-		bootCancel()
-		if rErr != nil {
-			return nil, rErr
+		if cached, ok := (&session{located: located}).lookupCachedSshWorker(intent.sshTarget()); ok {
+			sshWorkerID = cached
+		} else {
+			bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
+			wid, hostTarget, cl, rErr := resolveSshTargetForPeer(bootCtx, inv, c, intent.sshTarget(), false)
+			bootCancel()
+			if rErr != nil {
+				return nil, rErr
+			}
+			sshWorkerID = wid
+			sshHostTarget = hostTarget
+			if pool != nil && cl != nil {
+				pool.mu.Lock()
+				pool.cleanups = append(pool.cleanups, cl)
+				pool.mu.Unlock()
+			} else {
+				cleanup = cl
+			}
 		}
-		sshWorkerID = wid
-		sshHostTarget = hostTarget
-		cleanup = cl
 	}
 
 	ctx, cancel := limit(inv.Context)
@@ -1301,13 +1346,13 @@ func openSessionForIntent(inv *cli.Invocation, intent workerTargetIntent, limit 
 		c:               c,
 		ctx:             ctx,
 		cancel:          cancel,
-		located:         newLocatedTabCache(),
+		located:         located,
 		sshWorkerID:     sshWorkerID,
 		targetIntent:    intent,
 		targetIntentSet: true,
 		cleanup:         cleanup,
 	}
-	if sshWorkerID != "" {
+	if sshWorkerID != "" && sshHostTarget != "" {
 		sess.cacheResolvedSsh(intent.sshTarget(), sshHostTarget, sshWorkerID)
 	}
 	return sess, nil

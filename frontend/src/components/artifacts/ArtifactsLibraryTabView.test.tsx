@@ -223,7 +223,7 @@ describe('ArtifactsLibraryTabView', () => {
     await waitFor(() => expect(notifSpy).toHaveBeenCalledOnce())
 
     // Trigger Undo from the toast.
-    notifSpy.mock.calls[0]![0].destination!.open()
+    notifSpy.mock.calls[0]![0].destination!.run()
     await waitFor(() => expect(unhideSpy).toHaveBeenCalledTimes(3))
 
     // Refresh button triggers a fresh fetch.
@@ -339,5 +339,46 @@ describe('ArtifactsLibraryTabView', () => {
       />
     ))
     await screen.findByText('No online Worker is connected to this workspace.')
+  })
+
+  it('displays Browser host in the Source column for browser-captured artifacts', async () => {
+    const item = summary({ id: 'a-browser', title: 'Login Screen', kind: ArtifactKind.IMAGE })
+    item.latest!.revision!.provenance = {
+      $typeName: 'leapmux.v1.ArtifactProvenance',
+      source: {
+        case: 'browser',
+        value: {
+          $typeName: 'leapmux.v1.ArtifactBrowserProvenance',
+          tabId: 'b-1',
+          pageId: 'p1',
+          sanitizedUrl: 'http://localhost:5173/login',
+          pageTitle: 'Login',
+          captureKind: 1,
+          viewportWidth: 1280,
+          viewportHeight: 800,
+          imageWidth: 1280,
+          imageHeight: 800,
+          elementLabel: '',
+          capturedAtUnixMs: 1n,
+        },
+      },
+    }
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [item],
+      nextCursor: '',
+    }))
+
+    render(() => (
+      <ArtifactsLibraryTabView
+        workers={[
+          { workerId: 'w-1', workerName: 'Laptop' },
+        ]}
+        workspaceId="ws-1"
+        visible
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+
+    expect(await screen.findByText('Browser · localhost:5173')).toBeVisible()
   })
 })

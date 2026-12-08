@@ -1,5 +1,7 @@
-import type { RelayReceiver } from '~/api/platformBridge'
+import type { ChannelRelayReceiver } from '~/api/platformBridge'
+import type { ChannelOverflowEvent } from '~/lib/channelRelay'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CHANNEL_OVERFLOW_EVENT } from '~/lib/channelRelay'
 import { deferred } from '~/test-support/async'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
@@ -7,7 +9,7 @@ const bridgeMocks = vi.hoisted(() => ({
   openChannelRelay: vi.fn<(relayId: number) => Promise<void>>(),
   closeChannelRelay: vi.fn<(relayId: number) => Promise<void>>(),
   sendChannelMessage: vi.fn(),
-  receivers: [] as RelayReceiver[],
+  receivers: [] as ChannelRelayReceiver[],
 }))
 
 vi.mock('~/api/platformBridge', () => ({
@@ -24,7 +26,7 @@ vi.mock('~/api/platformBridge', () => ({
   isTauriApp: () => true,
   platformBridge: {
     closeChannelRelay: bridgeMocks.closeChannelRelay,
-    openChannelRelay: async (relayId: number, receiver: RelayReceiver) => {
+    openChannelRelay: async (relayId: number, receiver: ChannelRelayReceiver) => {
       await Promise.resolve()
       if (receiver.isAbandoned())
         return false
@@ -73,6 +75,34 @@ describe('TauriRelayWebSocket', () => {
     // only the surviving normal listener runs.
     expect(() => channel.onMessage(new ArrayBuffer(0))).not.toThrow()
     expect(calls).toEqual(['throwing', 'normal', 'normal'])
+  })
+
+  // The native relay sheds one channel when the page falls behind, and the
+  // socket stays open for the others. The shed is an event of its own: as a
+  // message, ChannelManager would decode it as a frame. After the close, every
+  // channel is already retired, so a late shed must reach no one.
+  it('dispatches a channel overflow as its own event, never as a message, and not after its close', async () => {
+    bridgeMocks.openChannelRelay.mockResolvedValue(undefined)
+    const socket = new TauriRelayWebSocket()
+    await vi.waitFor(() => expect(socket.readyState).toBe(WebSocket.OPEN))
+    const receiver = bridgeMocks.receivers[0]!
+
+    const overflows: string[] = []
+    const messages: unknown[] = []
+    socket.addEventListener(CHANNEL_OVERFLOW_EVENT, (event) => {
+      overflows.push((event as Event & ChannelOverflowEvent).channelId)
+    })
+    socket.addEventListener('message', event => messages.push(event))
+    socket.onmessage = event => messages.push(event)
+
+    receiver.onChannelOverflow('ch-1')
+    expect(overflows).toEqual(['ch-1'])
+    expect(messages).toEqual([])
+    expect(socket.readyState).toBe(WebSocket.OPEN)
+
+    socket.close()
+    receiver.onChannelOverflow('ch-2')
+    expect(overflows).toEqual(['ch-1'])
   })
 
   it('does not reopen after a close arrives during relay setup', async () => {

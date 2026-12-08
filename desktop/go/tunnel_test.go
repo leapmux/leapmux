@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -200,9 +201,9 @@ func TestTunnelManager_ListAndDelete(t *testing.T) {
 			TargetAddr: "10.0.0.1",
 			TargetPort: 8080,
 		},
-		expect:   channelExpectation{userID: testTunnelOwner},
-		listener: ln,
-		cancel:   cancel,
+		expect:    channelExpectation{userID: testTunnelOwner},
+		listeners: []net.Listener{ln},
+		cancel:    cancel,
 	}
 	m.mu.Unlock()
 
@@ -326,10 +327,10 @@ func installTestTunnel(t *testing.T, m *TunnelManager, id string, ln net.Listene
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	tn := &tunnel{
-		info:     TunnelInfo{ID: id, WorkerID: "w1", Type: tunnelTypePortForward},
-		expect:   channelExpectation{userID: testTunnelOwner},
-		listener: ln,
-		cancel:   cancel,
+		info:      TunnelInfo{ID: id, WorkerID: "w1", Type: tunnelTypePortForward},
+		expect:    channelExpectation{userID: testTunnelOwner},
+		listeners: []net.Listener{ln},
+		cancel:    cancel,
 	}
 	m.mu.Lock()
 	m.tunnels[id] = tn
@@ -498,10 +499,10 @@ func TestTunnelManager_CloseAll(t *testing.T) {
 		id := "t-" + string(rune('a'+i))
 		m.mu.Lock()
 		m.tunnels[id] = &tunnel{
-			info:     TunnelInfo{ID: id, WorkerID: "w1", Type: tunnelTypePortForward},
-			expect:   channelExpectation{userID: testTunnelOwner},
-			listener: ln,
-			cancel:   cancel,
+			info:      TunnelInfo{ID: id, WorkerID: "w1", Type: tunnelTypePortForward},
+			expect:    channelExpectation{userID: testTunnelOwner},
+			listeners: []net.Listener{ln},
+			cancel:    cancel,
 		}
 		m.mu.Unlock()
 	}
@@ -614,8 +615,8 @@ func TestTunnelManager_TeardownClosesPortForwardConnections(t *testing.T) {
 					ID: "tunnel", WorkerID: "worker", Type: tunnelTypePortForward,
 					TargetAddr: "target", TargetPort: 80,
 				},
-				listener: listener,
-				cancel:   cancel,
+				listeners: []net.Listener{listener},
+				cancel:    cancel,
 				// Match CreateTunnel: ownConnection creates the map when the first
 				// connection arrives, so an idle live tunnel can leave it nil.
 
@@ -696,9 +697,9 @@ func TestTunnelManager_DeleteClosesSocks5Connections(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	tun := &tunnel{
-		info:     TunnelInfo{ID: "socks", WorkerID: "worker", Type: tunnelTypeSocks5},
-		listener: listener,
-		cancel:   cancel,
+		info:      TunnelInfo{ID: "socks", WorkerID: "worker", Type: tunnelTypeSocks5},
+		listeners: []net.Listener{listener},
+		cancel:    cancel,
 	}
 	m.tunnels[tun.info.ID] = tun
 	target, targetPeer := net.Pipe()
@@ -840,46 +841,391 @@ func newTestManagedChannel() (*managedChannel, *atomic.Bool) {
 	return &managedChannel{transport: fake}, &fake.closed
 }
 
-func TestTunnelManager_DefaultBindPort_PortForward(t *testing.T) {
-	// Verify that CreateTunnel uses TargetPort as default BindPort.
-	// We can't fully create (no channel), but we can check validation passes.
-	m := NewTunnelManager()
-	defer m.CloseAll()
-
-	cfg := withTestExpectation(TunnelConfig{
-		WorkerID:   "w1",
-		Type:       "port_forward",
-		TargetAddr: "10.0.0.1",
-		TargetPort: 3000,
-		BindAddr:   "127.0.0.1",
-		// BindPort: 0 — should default to 3000
-	})
-	cfg.ChannelEpoch = m.currentEpoch()
-
-	// This will fail at getOrOpenChannel (no Hub), but the validation should pass.
-	ctx := context.Background()
-	_, err := m.CreateTunnel(ctx, ctx, cfg)
-	require.Error(t, err)
-	// The error should be about channel, not about validation.
-	assert.Contains(t, err.Error(), "open channel")
+func stubTestOpenChannel(m *TunnelManager) {
+	m.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+		ch, _ := newTestManagedChannel()
+		return ch, nil
+	}
 }
 
-func TestTunnelManager_DefaultBindPort_Socks5(t *testing.T) {
-	m := NewTunnelManager()
-	defer m.CloseAll()
+func assertListenerClosed(t *testing.T, listener net.Listener) {
+	t.Helper()
+	if tcp, ok := listener.(*net.TCPListener); ok {
+		_ = tcp.SetDeadline(time.Now().Add(30 * time.Second))
+	}
+	_, err := listener.Accept()
+	assert.ErrorIs(t, err, net.ErrClosed)
+}
 
+// TestTunnelManager_BindPortZeroBindsAFreePort: bind port 0 asks the OS for
+// a free port, and the created row reports the port that the listener bound.
+// Open in system browser relies on it when the page's own port is taken on
+// this computer.
+func TestTunnelManager_BindPortZeroBindsAFreePort(t *testing.T) {
+	for _, tunnelType := range []string{tunnelTypePortForward, tunnelTypeSocks5} {
+		t.Run(tunnelType, func(t *testing.T) {
+			m := NewTunnelManager()
+			t.Cleanup(m.CloseAll)
+			stubTestOpenChannel(m)
+			var listener net.Listener
+			m.listen = func(network, address string) (net.Listener, error) {
+				assert.Equal(t, "127.0.0.1:0", address, "the bind asks for port 0")
+				l, err := net.Listen(network, address)
+				listener = l
+				return l, err
+			}
+			type dialedTarget struct {
+				addr string
+				port uint32
+			}
+			dialed := make(chan dialedTarget, 1)
+			m.dial = func(_ context.Context, _ *managedChannel, addr string, port uint32) (net.Conn, error) {
+				dialed <- dialedTarget{addr: addr, port: port}
+				target, peer := net.Pipe()
+				t.Cleanup(func() { _ = peer.Close() })
+				return target, nil
+			}
+			cfg := withTestExpectation(TunnelConfig{HubURL: "http://hub", WorkerID: "w1", Type: tunnelType, BindAddr: "127.0.0.1"})
+			if tunnelType == tunnelTypePortForward {
+				cfg.TargetAddr, cfg.TargetPort = "localhost", 5173
+			}
+			cfg.ChannelEpoch = m.currentEpoch()
+
+			ctx := context.Background()
+			info, err := m.CreateTunnel(ctx, ctx, cfg)
+			require.NoError(t, err)
+			require.NotNil(t, listener)
+			bound := listener.Addr().(*net.TCPAddr).Port
+			assert.NotZero(t, info.BindPort, "the row reports the port that the OS chose")
+			assert.Equal(t, bound, info.BindPort, "the row reports the listener's own port")
+			rows := listTunnelRows(t, m, testTunnelOwner)
+			require.Len(t, rows, 1)
+			assert.Equal(t, bound, rows[0].BindPort, "the listing reports the bound port too")
+			if tunnelType != tunnelTypePortForward {
+				return
+			}
+			client, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(bound)))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = client.Close() })
+			select {
+			case got := <-dialed:
+				assert.Equal(t, dialedTarget{addr: "localhost", port: 5173}, got, "the bound port forwards to the target")
+			case <-time.After(30 * time.Second):
+				t.Fatal("a connection to the bound port reached no dial")
+			}
+		})
+	}
+}
+
+func TestTunnelManager_LocalhostPortForwardOwnsBothLoopbackListeners(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	stubTestOpenChannel(m)
+	var binds []string
+	var listeners []net.Listener
+	m.listen = func(network, address string) (net.Listener, error) {
+		binds = append(binds, network+" "+address)
+		// Each test listener can accept independently of the host's IPv6
+		// configuration. The requested addresses are asserted below.
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err == nil {
+			listeners = append(listeners, listener)
+			t.Cleanup(func() { _ = listener.Close() })
+		}
+		return listener, err
+	}
+	dials := make(chan string, 2)
+	m.dial = func(_ context.Context, _ *managedChannel, host string, port uint32) (net.Conn, error) {
+		dials <- net.JoinHostPort(host, strconv.Itoa(int(port)))
+		return nil, errors.New("the test recorded the target")
+	}
 	cfg := withTestExpectation(TunnelConfig{
-		WorkerID: "w1",
-		Type:     tunnelTypeSocks5,
-		BindAddr: "127.0.0.1",
-		// BindPort: 0 — should default to 1080
+		WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "localhost", TargetPort: 5173, BindAddr: "localhost",
 	})
 	cfg.ChannelEpoch = m.currentEpoch()
 
-	ctx := context.Background()
-	_, err := m.CreateTunnel(ctx, ctx, cfg)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "open channel")
+	info, err := m.CreateTunnel(t.Context(), t.Context(), cfg)
+	require.NoError(t, err)
+	require.Len(t, listeners, 2)
+	port := listeners[0].Addr().(*net.TCPAddr).Port
+	assert.Equal(t, []string{"tcp4 127.0.0.1:0", "tcp6 [::1]:" + strconv.Itoa(port)}, binds)
+	assert.Equal(t, "localhost", info.BindAddr)
+	assert.Equal(t, port, info.BindPort)
+	require.Len(t, listTunnelRows(t, m, testTunnelOwner), 1)
+
+	for _, listener := range listeners {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		require.NoError(t, err)
+		_ = conn.Close()
+		select {
+		case dial := <-dials:
+			assert.Equal(t, "localhost:5173", dial)
+		case <-time.After(30 * time.Second):
+			t.Fatal("a loopback listener did not start a target dial")
+		}
+	}
+
+	require.NoError(t, m.DeleteTunnel(info.ID, cfg.ChannelEpoch, testTunnelOwner))
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+	for _, listener := range listeners {
+		assertListenerClosed(t, listener)
+	}
+}
+
+func TestTunnelManager_LocalhostSocks5OwnsBothLoopbackListeners(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	stubTestOpenChannel(m)
+	var binds []string
+	var listeners []net.Listener
+	m.listen = func(network, address string) (net.Listener, error) {
+		binds = append(binds, network+" "+address)
+		// Each test listener can accept independently of the host's IPv6
+		// configuration. The requested addresses are asserted below.
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err == nil {
+			listeners = append(listeners, listener)
+			t.Cleanup(func() { _ = listener.Close() })
+		}
+		return listener, err
+	}
+	dials := make(chan string, 2)
+	m.dial = func(_ context.Context, _ *managedChannel, host string, port uint32) (net.Conn, error) {
+		dials <- net.JoinHostPort(host, strconv.Itoa(int(port)))
+		target, peer := net.Pipe()
+		t.Cleanup(func() {
+			_ = target.Close()
+			_ = peer.Close()
+		})
+		return testAddrConn{
+			Conn:      target,
+			localAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345},
+		}, nil
+	}
+	cfg := withTestExpectation(TunnelConfig{
+		WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "localhost",
+	})
+	cfg.ChannelEpoch = m.currentEpoch()
+
+	info, err := m.CreateTunnel(t.Context(), t.Context(), cfg)
+	require.NoError(t, err)
+	require.Len(t, listeners, 2)
+	port := listeners[0].Addr().(*net.TCPAddr).Port
+	assert.Equal(t, []string{"tcp4 127.0.0.1:0", "tcp6 [::1]:" + strconv.Itoa(port)}, binds)
+	assert.Equal(t, "localhost", info.BindAddr)
+	assert.Equal(t, port, info.BindPort)
+	require.Len(t, listTunnelRows(t, m, testTunnelOwner), 1)
+
+	for _, listener := range listeners {
+		client, err := net.Dial("tcp", listener.Addr().String())
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() })
+		require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
+		_, err = client.Write([]byte{5, 1, 0})
+		require.NoError(t, err)
+		greeting := make([]byte, 2)
+		_, err = io.ReadFull(client, greeting)
+		require.NoError(t, err)
+		require.Equal(t, []byte{5, 0}, greeting)
+		// CONNECT 127.0.0.1:8080 (0x1f90)
+		_, err = client.Write([]byte{5, 1, 0, 1, 127, 0, 0, 1, 0x1f, 0x90})
+		require.NoError(t, err)
+		reply := make([]byte, 10)
+		_, err = io.ReadFull(client, reply)
+		require.NoError(t, err)
+		require.Zero(t, reply[1], "SOCKS5 CONNECT failed")
+		select {
+		case dial := <-dials:
+			assert.Equal(t, "127.0.0.1:8080", dial)
+		case <-time.After(30 * time.Second):
+			t.Fatal("a SOCKS5 loopback listener did not start a target dial")
+		}
+	}
+
+	require.NoError(t, m.DeleteTunnel(info.ID, cfg.ChannelEpoch, testTunnelOwner))
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+	for _, listener := range listeners {
+		assertListenerClosed(t, listener)
+	}
+}
+
+func TestTunnelManager_Socks5ListenerFailureClosesSiblingAndJoinsAllLoops(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+
+	failing := newScriptedListener(errors.New("listener is broken"))
+	healthy := newScriptedListener()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	tun := &tunnel{
+		info:      TunnelInfo{ID: "socks-dual-fail", WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "localhost"},
+		expect:    channelExpectation{userID: testTunnelOwner},
+		listeners: []net.Listener{healthy, failing},
+		cancel:    cancel,
+	}
+	m.mu.Lock()
+	m.tunnels[tun.info.ID] = tun
+	m.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		m.serveSocks5(ctx, tun, nil)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("serveSocks5 did not exit after a sibling listener failed")
+	}
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+	_, err := healthy.Accept()
+	assert.ErrorIs(t, err, net.ErrClosed, "the surviving sibling listener must be closed on failure")
+}
+
+func TestTunnelManager_LocalhostPortForwardClosesPartialBindOnCollision(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	stubTestOpenChannel(m)
+	first, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close() })
+	port := first.Addr().(*net.TCPAddr).Port
+	m.listen = func(network, address string) (net.Listener, error) {
+		switch network {
+		case "tcp4":
+			assert.Equal(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), address)
+			return first, nil
+		case "tcp6":
+			assert.Equal(t, net.JoinHostPort("::1", strconv.Itoa(port)), address)
+			return nil, syscall.EADDRINUSE
+		default:
+			return nil, errors.New("unexpected listen network")
+		}
+	}
+	cfg := withTestExpectation(TunnelConfig{
+		WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "localhost", TargetPort: 5173, BindAddr: "localhost", BindPort: port,
+	})
+	cfg.ChannelEpoch = m.currentEpoch()
+
+	info, err := m.CreateTunnel(t.Context(), t.Context(), cfg)
+	require.ErrorIs(t, err, syscall.EADDRINUSE)
+	assert.Nil(t, info)
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+	assertListenerClosed(t, first)
+}
+
+func TestTunnelManager_CreateReturnsCancellationDuringFailedBind(t *testing.T) {
+	m := NewTunnelManager()
+	t.Cleanup(m.CloseAll)
+	stubTestOpenChannel(m)
+	operationCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	m.listen = func(_, _ string) (net.Listener, error) {
+		cancel()
+		return nil, syscall.EADDRINUSE
+	}
+	cfg := withTestExpectation(TunnelConfig{
+		WorkerID: "w1", Type: tunnelTypeSocks5, BindPort: 1080,
+	})
+	cfg.ChannelEpoch = m.currentEpoch()
+
+	info, err := m.CreateTunnel(operationCtx, t.Context(), cfg)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotErrorIs(t, err, syscall.EADDRINUSE)
+	assert.Nil(t, info)
+	assert.Empty(t, listTunnelRows(t, m, testTunnelOwner))
+}
+
+func TestTunnelManager_LocalhostPortForwardUsesTheAvailableFamily(t *testing.T) {
+	errs := []struct {
+		name string
+		err  error
+	}{
+		{name: "EAFNOSUPPORT", err: syscall.EAFNOSUPPORT},
+		{name: "EPROTONOSUPPORT", err: syscall.EPROTONOSUPPORT},
+		{name: "EADDRNOTAVAIL", err: syscall.EADDRNOTAVAIL},
+		{name: "WSAEPROTONOSUPPORT", err: winsockProtocolUnsupported},
+		{name: "WSAEAFNOSUPPORT", err: winsockFamilyUnsupported},
+		{name: "WSAEADDRNOTAVAIL", err: winsockAddressUnavailable},
+	}
+	for _, unavailable := range []string{"tcp4", "tcp6"} {
+		for _, tc := range errs {
+			t.Run(unavailable+"/"+tc.name, func(t *testing.T) {
+				m := NewTunnelManager()
+				listener, err := net.Listen("tcp4", "127.0.0.1:0")
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = listener.Close() })
+				var networks []string
+				m.listen = func(network, _ string) (net.Listener, error) {
+					networks = append(networks, network)
+					if network == unavailable {
+						return nil, &net.OpError{Op: "listen", Net: network, Err: tc.err}
+					}
+					return listener, nil
+				}
+
+				listeners, err := m.listenForTunnel(TunnelConfig{Type: tunnelTypePortForward, BindAddr: "localhost"})
+				require.NoError(t, err)
+				require.Len(t, listeners, 1)
+				assert.Same(t, listener, listeners[0])
+				assert.Equal(t, []string{"tcp4", "tcp6"}, networks)
+			})
+		}
+	}
+}
+
+type trackingListener struct {
+	net.Listener
+	closed atomic.Bool
+}
+
+func (l *trackingListener) Close() error {
+	l.closed.Store(true)
+	return l.Listener.Close()
+}
+
+func TestTunnelManager_LocalhostPortForwardRetriesAnEphemeralCollision(t *testing.T) {
+	m := NewTunnelManager()
+	var ipv4 []*trackingListener
+	var ipv6Ports []string
+	var firstStillOpenOnRetry bool
+	second, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Close() })
+	m.listen = func(network, address string) (net.Listener, error) {
+		if network == "tcp6" {
+			ipv6Ports = append(ipv6Ports, address)
+			if len(ipv6Ports) == 1 {
+				return nil, syscall.EADDRINUSE
+			}
+			return second, nil
+		}
+		if len(ipv4) == 1 {
+			firstStillOpenOnRetry = !ipv4[0].closed.Load()
+		}
+		l, err := net.Listen(network, address)
+		if err == nil {
+			tracked := &trackingListener{Listener: l}
+			ipv4 = append(ipv4, tracked)
+			t.Cleanup(func() { _ = tracked.Close() })
+			return tracked, nil
+		}
+		return nil, err
+	}
+
+	listeners, err := m.listenForTunnel(TunnelConfig{Type: tunnelTypePortForward, BindAddr: "localhost"})
+	require.NoError(t, err)
+	require.Len(t, ipv4, 2)
+	assert.True(t, firstStillOpenOnRetry, "the rejected IPv4 listener stays open during retry so the OS cannot hand back the same colliding port")
+	require.Len(t, listeners, 2)
+	assert.Same(t, ipv4[1], listeners[0])
+	assert.Same(t, second, listeners[1])
+	assert.Equal(t, []string{
+		net.JoinHostPort("::1", strconv.Itoa(ipv4[0].Addr().(*net.TCPAddr).Port)),
+		net.JoinHostPort("::1", strconv.Itoa(ipv4[1].Addr().(*net.TCPAddr).Port)),
+	}, ipv6Ports)
+	assertListenerClosed(t, ipv4[0].Listener)
 }
 
 func TestTunnelManager_DefaultBindAddr(t *testing.T) {
@@ -904,9 +1250,10 @@ func TestTunnelManager_DefaultBindAddr(t *testing.T) {
 // TestTunnelConfig_ValidateAndNormalize asserts the config defaulting and
 // validation rules DIRECTLY, without binding a socket or opening a channel --
 // the seam CreateTunnel's extracted validateAndNormalize provides. The
-// CreateTunnel-level tests above can only assert defaulting indirectly (they
-// infer it from reaching the "open channel" failure); here the normalized values
-// and the loopback-only invariant are checked at their source.
+// CreateTunnel-level TestTunnelManager_DefaultBindAddr can only assert the bind
+// address default indirectly (it infers it from reaching the "open channel"
+// failure); here the normalized values and the loopback-only invariant are
+// checked at their source.
 func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 	t.Run("defaults", func(t *testing.T) {
 		cases := []struct {
@@ -916,28 +1263,46 @@ func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 			wantBindPort int
 		}{
 			{
-				name:         "port_forward defaults bind port to target port",
+				name:         "port_forward keeps bind port 0, which asks the OS for a free port",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000, BindAddr: "127.0.0.1"}),
 				wantBindAddr: "127.0.0.1",
-				wantBindPort: 3000,
+				wantBindPort: 0,
 			},
 			{
-				name:         "socks5 defaults bind port to 1080",
+				name:         "socks5 keeps bind port 0, which asks the OS for a free port",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1"}),
 				wantBindAddr: "127.0.0.1",
-				wantBindPort: 1080,
+				wantBindPort: 0,
 			},
 			{
 				name:         "empty bind addr defaults to loopback",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000}),
 				wantBindAddr: defaultTunnelBindAddr,
-				wantBindPort: 3000,
+				wantBindPort: 0,
 			},
 			{
 				name:         "explicit bind port is preserved",
 				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 9999}),
 				wantBindAddr: "127.0.0.1",
 				wantBindPort: 9999,
+			},
+			{
+				name:         "the highest port is preserved",
+				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 65535}),
+				wantBindAddr: "127.0.0.1",
+				wantBindPort: 65535,
+			},
+			{
+				name:         "port_forward accepts localhost for dual-stack loopback",
+				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000, BindAddr: "localhost"}),
+				wantBindAddr: "localhost",
+				wantBindPort: 0,
+			},
+			{
+				name:         "socks5 accepts localhost for dual-stack loopback",
+				cfg:          withTestExpectation(TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "localhost"}),
+				wantBindAddr: "localhost",
+				wantBindPort: 0,
 			},
 		}
 		for _, tc := range cases {
@@ -946,6 +1311,7 @@ func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 				require.NoError(t, cfg.validateAndNormalize())
 				assert.Equal(t, tc.wantBindAddr, cfg.BindAddr)
 				assert.Equal(t, tc.wantBindPort, cfg.BindPort)
+				assert.Equal(t, tc.wantBindAddr == dualLoopbackAddress, cfg.usesDualLoopback())
 			})
 		}
 	})
@@ -960,8 +1326,14 @@ func TestTunnelConfig_ValidateAndNormalize(t *testing.T) {
 			{"bad type", TunnelConfig{WorkerID: "w1", Type: "bogus", BindAddr: "127.0.0.1"}, "type must be"},
 			{"port_forward missing target addr", TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetPort: 3000, BindAddr: "127.0.0.1"}, "targetAddr is required"},
 			{"port_forward target port out of range", TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 70000, BindAddr: "127.0.0.1"}, "targetPort must be 1-65535"},
-			{"non-loopback bind addr", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "0.0.0.0"}, "loopback"},
-			{"bind port out of range", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 70000}, "bindPort must be 1-65535"},
+			{"non-loopback bind addr for port_forward", TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000, BindAddr: "0.0.0.0"}, "loopback"},
+			{"non-loopback bind addr for socks5", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "0.0.0.0"}, "loopback"},
+			{"non-localhost hostname for port_forward", TunnelConfig{WorkerID: "w1", Type: tunnelTypePortForward, TargetAddr: "10.0.0.1", TargetPort: 3000, BindAddr: "example.com"}, "IP address"},
+			{"non-localhost hostname for socks5", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "example.com"}, "IP address"},
+			{"dotted localhost hostname for socks5", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "localhost."}, "IP address"},
+			{"bind port out of range", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 70000}, "bindPort must be 0-65535"},
+			{"bind port one past the highest port", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: 65536}, "bindPort must be 0-65535"},
+			{"negative bind port", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", BindPort: -1}, "bindPort must be 0-65535"},
 			{"missing channel epoch", TunnelConfig{WorkerID: "w1", Type: tunnelTypeSocks5, BindAddr: "127.0.0.1", ExpectedUserID: testTunnelOwner, ExpectedWorkerKeysHex: testExpectedWorkerKeysHex}, "channelEpoch is required"},
 		}
 		for _, tc := range cases {
@@ -990,9 +1362,9 @@ func TestPortForwardDeliversResponseAfterClientHalfClose(t *testing.T) {
 			TargetAddr: "target", TargetPort: 80,
 			BindAddr: "127.0.0.1", BindPort: listener.Addr().(*net.TCPAddr).Port,
 		},
-		hubURL:   "http://hub",
-		listener: listener,
-		cancel:   cancel,
+		hubURL:    "http://hub",
+		listeners: []net.Listener{listener},
+		cancel:    cancel,
 	}
 	m.mu.Lock()
 	m.tunnels[tun.info.ID] = tun
@@ -1056,9 +1428,9 @@ func TestPortForwardReleasesConnWhenClientAborts(t *testing.T) {
 			TargetAddr: "target", TargetPort: 80,
 			BindAddr: "127.0.0.1", BindPort: listener.Addr().(*net.TCPAddr).Port,
 		},
-		hubURL:   "http://hub",
-		listener: listener,
-		cancel:   cancel,
+		hubURL:    "http://hub",
+		listeners: []net.Listener{listener},
+		cancel:    cancel,
 	}
 	m.mu.Lock()
 	m.tunnels[tun.info.ID] = tun
@@ -1144,9 +1516,9 @@ func TestPortForwardReleasesConnsOnLifetimeCancel(t *testing.T) {
 			TargetAddr: "target", TargetPort: 80,
 			BindAddr: "127.0.0.1", BindPort: listener.Addr().(*net.TCPAddr).Port,
 		},
-		hubURL:   "http://hub",
-		listener: listener,
-		cancel:   cancel,
+		hubURL:    "http://hub",
+		listeners: []net.Listener{listener},
+		cancel:    cancel,
 	}
 	m.mu.Lock()
 	m.tunnels[tun.info.ID] = tun
@@ -2216,7 +2588,7 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 		t.Skip("requires a real solo Worker")
 	}
 	instance := solotest.Start(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	endpoint, err := hubtransport.New(instance.LocalListenURL)
 	require.NoError(t, err)
@@ -2271,7 +2643,7 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 		binds.Add(1)
 		return net.Listen(network, "127.0.0.1:0")
 	}
-	opts := &tunnelpkg.OpenChannelOptions{HTTPClient: endpoint.UnaryClient(10 * time.Second), WebSocketHTTPClient: endpoint.WebSocketClient()}
+	opts := &tunnelpkg.OpenChannelOptions{HTTPClient: endpoint.UnaryClient(hubtransport.DefaultUnaryTimeout), WebSocketHTTPClient: endpoint.WebSocketClient()}
 	manager.SetChannelOptions(opts)
 	config := TunnelConfig{
 		WorkerID: instance.WorkerID, Type: tunnelTypePortForward,

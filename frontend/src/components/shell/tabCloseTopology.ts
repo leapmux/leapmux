@@ -132,18 +132,25 @@ export function topologyTabs(view: TabView, topology: TabCloseTopology, state: U
     const workspaceId = workspaceOf(tileId ?? '')
     if (!workspaceId || type === TabType.UNSPECIFIED)
       return []
+    const shared = {
+      id: record.tabId,
+      workspaceId,
+      tileId,
+      workerId: record.workerId?.value,
+      parentTabId: record.parentTabId?.value,
+      nativeRootAgentId: record.nativeRootAgentId?.value,
+    }
     const local = view.getById(type, record.tabId)
+    if (local) {
+      return [
+        {
+          ...local,
+          ...shared,
+        },
+      ]
+    }
     return [
-      {
-        ...local,
-        type,
-        id: record.tabId,
-        workspaceId,
-        tileId,
-        workerId: record.workerId?.value,
-        parentTabId: record.parentTabId?.value,
-        nativeRootAgentId: record.nativeRootAgentId?.value,
-      },
+      { ...shared, type },
     ]
   })
 }

@@ -2,6 +2,7 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
+import "leapmux/v1/browser.proto";
 
 service WorkerArtifactService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
@@ -54,6 +55,49 @@ enum ArtifactKind {
   ARTIFACT_KIND_PDF = 13;
 }
 
+enum ArtifactBrowserCaptureKind {
+  ARTIFACT_BROWSER_CAPTURE_KIND_UNSPECIFIED = 0;
+  ARTIFACT_BROWSER_CAPTURE_KIND_SCREENSHOT = 1;
+  ARTIFACT_BROWSER_CAPTURE_KIND_DOWNLOAD = 2;
+  ARTIFACT_BROWSER_CAPTURE_KIND_PICK_CROP = 3;
+  ARTIFACT_BROWSER_CAPTURE_KIND_RECORDING_FRAME = 4;
+  ARTIFACT_BROWSER_CAPTURE_KIND_DIAGNOSTIC_REPORT = 5;
+  ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX = 6;
+}
+
+message ArtifactBrowserProvenance {
+  ArtifactBrowserCaptureKind capture_kind = 1;
+  string tab_id = 2;
+  string page_id = 3;
+  // Sanitized URL: scheme://host[:port]/path only (userinfo, query, fragment stripped).
+  string sanitized_url = 4;
+  string page_title = 5;
+  int32 viewport_width = 6;
+  int32 viewport_height = 7;
+  string element_label = 8;
+  int64 captured_at_unix_ms = 9;
+  int32 image_width = 10;
+  int32 image_height = 11;
+}
+
+message ArtifactProvenance {
+  oneof source {
+    ArtifactBrowserProvenance browser = 1;
+  }
+}
+
+message ArtifactBrowserCapture {
+  BrowserTarget target = 1;
+  oneof capture {
+    BrowserScreenshotQuery screenshot = 2;
+    string download_id = 3;
+    string pick_id = 4;
+    BrowserRecordingFrameQuery recording_frame = 5;
+    BrowserDiagnosticReportQuery diagnostic_report = 6;
+    BrowserViewportMatrixQuery viewport_matrix = 7;
+  }
+}
+
 message ArtifactRef { string artifact_id = 1; string revision_id = 2; }
 message ArtifactSource {
   oneof reference { string message_id = 1; string tab_id = 2; bool library = 3; }
@@ -72,6 +116,7 @@ message ArtifactRevision {
   string media_type = 9;
   string file_name = 10;
   uint64 source_size = 11;
+  ArtifactProvenance provenance = 12;
 }
 message ArtifactOrigin {
   string agent_id = 1;
@@ -101,6 +146,15 @@ message PublishArtifactRequest {
   // Optional working directory for workspace-scoped library filtering when
   // published outside an agent transcript (FileViewer or terminal tab).
   string working_dir = 10;
+  // Worker-local browser capture input. Mutually exclusive with non-empty `source`
+  // and with `source_path`. Requires SCOPE_BROWSER_READ in addition to
+  // SCOPE_ARTIFACT_WRITE. Capturing a `viewport_matrix` also requires
+  // SCOPE_BROWSER_WRITE.
+  ArtifactBrowserCapture browser_capture = 11;
+  // Optional browser provenance attached when publishing bytes captured from a
+  // sibling Worker. Mutually exclusive with `browser_capture`; requires
+  // SCOPE_BROWSER_READ and is sanitized by the publishing Worker.
+  ArtifactBrowserProvenance browser_provenance = 12;
 }
 message DiscoveredArtifact {
   string block_locator = 1;

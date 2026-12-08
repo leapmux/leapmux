@@ -66,7 +66,7 @@ func TestMyAPITokenToProto(t *testing.T) {
 	// connected-app list can see what the app can actually do.
 	assert.Equal(t, []string{
 		"account:read", "account:write", "agent:read", "agent:write",
-		"artifact:read", "artifact:write",
+		"artifact:read", "artifact:write", "browser:read", "browser:write",
 		"file:read", "git:read", "git:write", "terminal:read", "terminal:write",
 		"tunnel:open", "worker:admin", "worker:read", "worker:setup",
 		"workspace:read", "workspace:write",

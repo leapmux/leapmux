@@ -55,6 +55,13 @@ const (
 	// CodeAgentWaiting is a message to an agent that waits for an answer to
 	// a permission prompt.
 	CodeAgentWaiting Code = "agent_waiting"
+	// CodeBrowserRefused is a `leapmux browser` command that the Worker
+	// refused: the user controls the browser tab, the tab belongs to another
+	// agent, a JavaScript dialog is open, a limit or the policy refuses, or
+	// an approval was denied or timed out. The message gives the reason. Only
+	// the browser commands produce it; every other command reports the same
+	// Worker refusal as CodeConflict.
+	CodeBrowserRefused Code = "browser_refused"
 	// CodeTimeout is a wait that ended before its condition held.
 	CodeTimeout Code = "timeout"
 	// CodeWorkerOffline is a Worker that the hub cannot reach now.
@@ -94,7 +101,7 @@ func ExitCode(code Code) int {
 		return ExitAuth
 	case CodeNotFound, CodeAmbiguousTarget:
 		return ExitNotFound
-	case CodeSelfTargetRefused, CodeTabBusyRefused, CodeAgentWaiting:
+	case CodeSelfTargetRefused, CodeTabBusyRefused, CodeAgentWaiting, CodeBrowserRefused:
 		return ExitRefused
 	case CodeTimeout:
 		return ExitWaitEnded

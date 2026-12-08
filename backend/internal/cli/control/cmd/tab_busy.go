@@ -157,7 +157,8 @@ func inspectTabsBusy(call workerCaller, tabs []tabRef) ([]tabBusyReason, error) 
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			terminalIDs = append(terminalIDs, t.tabID)
 		default:
-			// A FILE or IMAGE tab is a viewer: closing it stops nothing.
+			// A FILE, IMAGE or BROWSER tab is a viewer: closing it loses no
+			// work that a process holds.
 		}
 	}
 

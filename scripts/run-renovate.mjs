@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
+import { serveChromeForTestingRelease } from './renovate-chrome-for-testing.mjs'
 import { writeToolShims } from './renovate-shims.mjs'
 
 const nativeRuntime = {
@@ -215,21 +216,36 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const root = resolve(import.meta.dirname, '..')
     writeFileSync(resolve(root, '.tmp/renovate-pr-details.jsonl'), '')
     // The configuration puts these shims first on the PATH of Renovate's child processes.
+    const prepared = JSON.parse(readFileSync(resolve(root, '.tmp/renovate-prepared.json'), 'utf8'))
     const shims = writeToolShims({
       root,
       policy: JSON.parse(readFileSync(resolve(root, 'renovate.json'), 'utf8')),
-      prepared: JSON.parse(readFileSync(resolve(root, '.tmp/renovate-prepared.json'), 'utf8')),
+      prepared,
     })
+    const env = { ...process.env, LEAPMUX_TOOL_SHIMS: shims.bin }
+    delete env.LEAPMUX_RENOVATE_CHROME_PORT
+    const datasource = prepared.chromeForTesting && env.RENOVATE_DRY_RUN !== 'extract'
+      ? await serveChromeForTestingRelease(prepared.chromeForTesting)
+      : null
+    if (datasource)
+      env.LEAPMUX_RENOVATE_CHROME_PORT = String(datasource.port)
     const output = {
       write: data => appendFileSync(resolve(root, '.tmp/renovate-cli.log'), data),
     }
-    const result = await runWithTimeout(process.execPath, [
-      resolve(root, '.github/renovate/node_modules/renovate/dist/renovate.js'),
-    ], {
-      env: { ...process.env, LEAPMUX_TOOL_SHIMS: shims.bin },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      output,
-    })
+    let result
+    try {
+      result = await runWithTimeout(process.execPath, [
+        resolve(root, '.github/renovate/node_modules/renovate/dist/renovate.js'),
+      ], {
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        output,
+      })
+    }
+    finally {
+      datasource?.server.close()
+      datasource?.server.closeAllConnections()
+    }
     appendFileSync(resolve(root, '.tmp/renovate-execution.jsonl'), `${JSON.stringify(result)}\n`)
     if (result.timedOut)
       reportFailure('Renovate exceeded its 50-minute execution limit.')

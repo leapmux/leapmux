@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "browser-viewport.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "minSizePx", "maxSizePx", "maxDeviceScaleFactor"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "minSizePx": { "type": "integer", "minimum": 1 },
+    "maxSizePx": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+    "maxDeviceScaleFactor": { "type": "integer", "minimum": 1 }
+  }
+}

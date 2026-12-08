@@ -1,7 +1,8 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { ArtifactBody } from './artifactData'
+import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
-import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import Copy from 'lucide-solid/icons/copy'
@@ -9,6 +10,7 @@ import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import FileCode from 'lucide-solid/icons/file-code'
+import Globe from 'lucide-solid/icons/globe'
 import Link2 from 'lucide-solid/icons/link-2'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
@@ -30,6 +32,7 @@ import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } f
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { copyArtifactRevisionLink } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
+import { ArtifactRasterCompare } from './ArtifactRasterCompare'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
   artifactActionOutline,
@@ -47,6 +50,7 @@ import {
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
 import { artifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
+import { useArtifactRevisions } from './useArtifactRevisions'
 
 export interface ArtifactRevisionMeta {
   title: string
@@ -64,9 +68,11 @@ export function ArtifactTabView(props: {
   onViewModeChange?: (mode: ArtifactViewMode) => void
   onRevision: (address: ArtifactAddress) => void
   onRevisionMeta?: (meta: ArtifactRevisionMeta) => void
-  selectionDestination?: (agentId: string) => SelectionDestination | undefined
+  selectionDestination?: (agentId?: string) => SelectionDestination | undefined
   closeOriginalViewer?: (() => Promise<boolean>) | undefined
   backToMessage?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal: AbortSignal) => Promise<boolean>) | undefined
+  onOpenProvenanceInBrowser?: ((provenance: ArtifactBrowserProvenance) => void) | undefined
+  onOpenInOfflineBrowserTab?: ((info?: { address: ArtifactAddress, title: string }) => void) | undefined
 }) {
   const [localView, setLocalView] = createSignal<ArtifactViewMode>('preview')
   const requestedView = () => props.viewMode ?? localView()
@@ -96,18 +102,33 @@ export function ArtifactTabView(props: {
   }
   const revision = () => currentKnown()?.revision
   const origin = () => currentKnown()?.origin
-  const linkOrigin = () => browserLinkOrigin()
-  const quoteDestination = () => {
-    const agentId = origin()?.agentId
-    return props.visible && agentId
-      ? props.selectionDestination?.(agentId)
+  const hydratedFamily = createMemo(() => {
+    const entry = known()
+    const artifactId = props.address.ref?.artifactId
+    return Boolean(entry && artifactId && entry.workerId === props.workerId && entry.revision.ref?.artifactId === artifactId)
+  })
+  const revisions = useArtifactRevisions({
+    workerId: () => props.workerId,
+    address: () => props.address,
+    active: () => props.visible && hydratedFamily(),
+  })
+  const browserProvenance = () => {
+    const prov = revision()?.provenance?.source
+    return prov?.case === 'browser'
+      ? prov.value
       : undefined
   }
+  const linkOrigin = () => browserLinkOrigin()
+  const quoteDestination = () => props.visible && !props.workspaceArchived
+    ? props.selectionDestination?.(origin()?.agentId || undefined)
+    : undefined
   const kind = () => revision()?.kind
   const isText = () => kind() !== undefined
     && kind() !== ArtifactKind.BINARY
     && kind() !== ArtifactKind.IMAGE
     && kind() !== ArtifactKind.PDF
+  const supportsCompare = () => (kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG)
+    && revisions.versions().length >= 2
   const representation = createMemo(() => requestedView() === 'source'
     ? ArtifactRepresentation.SOURCE
     : ArtifactRepresentation.PREVIEW)
@@ -157,20 +178,29 @@ export function ArtifactTabView(props: {
     return { workerId, revisionId, available: delimitedSource || artifactDocumentHasData(document()) }
   })
   const showsData = () => dataAvailability()?.available === true
-  const view = () => requestedView() === 'data' && !showsData()
-    ? 'preview'
-    : requestedView()
-  const viewOptions = createMemo(() => {
+  const viewOptions = createMemo<PillOptions<ArtifactViewMode>>(() => {
     const preview = { key: 'preview', label: 'Preview' } as const
+    const compare = { key: 'compare', label: 'Compare' } as const
+    const data = { key: 'data', label: 'Data' } as const
     const source = { key: 'source', label: 'Source' } as const
+    if (!isText()) {
+      return supportsCompare()
+        ? [preview, compare]
+        : [preview]
+    }
+    if (supportsCompare())
+      return [preview, compare, source]
     return showsData()
-      ? [
-          preview,
-          { key: 'data', label: 'Data' },
-          source,
-        ] as const
-      : [preview, source] as const
+      ? [preview, data, source]
+      : [preview, source]
   })
+  const hasViewToggle = () => viewOptions().length > 1
+  const view = (): ArtifactViewMode => {
+    const requested = requestedView()
+    return viewOptions().some(option => option.key === requested)
+      ? requested
+      : 'preview'
+  }
   let writing: AbortController | undefined
   onCleanup(() => writing?.abort())
 
@@ -360,10 +390,28 @@ export function ArtifactTabView(props: {
       return undefined
     return 'Unarchive this workspace to save revisions.'
   }
+  const canOpenInOfflineBrowser = () => {
+    if (props.workspaceArchived || !props.onOpenInOfflineBrowserTab)
+      return false
+    const k = kind()
+    return k === ArtifactKind.HTML || k === ArtifactKind.SVG
+  }
+
+  const openInOfflineBrowserTab = () => {
+    if (!canOpenInOfflineBrowser())
+      return
+    const rev = revision()
+    props.onOpenInOfflineBrowserTab?.({
+      address: props.address,
+      title: rev?.title ?? '',
+    })
+  }
+
   interface ReaderAction {
     key: string
     label: () => string
     icon: LucideIcon
+    testId?: string
     visible: () => boolean
     disabled?: () => boolean
     ref?: (el: HTMLButtonElement) => void
@@ -371,6 +419,15 @@ export function ArtifactTabView(props: {
   }
 
   const readerActions: readonly ReaderAction[] = [
+    {
+      key: 'open-offline-browser',
+      label: () => 'Open in offline Browser tab',
+      icon: Globe,
+      testId: 'artifact-open-offline-browser',
+      visible: () => canOpenInOfflineBrowser(),
+      disabled: () => !revision(),
+      onClick: openInOfflineBrowserTab,
+    },
     {
       key: 'save-revision',
       label: () => 'Save as revision',
@@ -423,6 +480,7 @@ export function ArtifactTabView(props: {
                 <button
                   type="button"
                   role="menuitem"
+                  data-testid={action.testId}
                   disabled={action.disabled?.()}
                   onClick={action.onClick}
                 >
@@ -435,6 +493,7 @@ export function ArtifactTabView(props: {
                   icon={action.icon}
                   size="lg"
                   title={action.label()}
+                  data-testid={action.testId}
                   state={action.disabled?.()
                     ? IconButtonState.Disabled
                     : IconButtonState.Enabled}
@@ -459,6 +518,10 @@ export function ArtifactTabView(props: {
         data-artifact-revision={props.address.ref?.revisionId}
         data-artifact-title={title()}
         data-artifact-ordinal={revision()?.ordinal.toString()}
+        data-artifact-origin-kind={browserProvenance()
+          ? 'browser'
+          : undefined}
+        data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
       >
         <header class={artifactReaderHeader} data-testid="artifact-tab-header">
           <div class={artifactHeaderLeading}>
@@ -466,21 +529,24 @@ export function ArtifactTabView(props: {
             <Show when={revision()}>
               {metadata => (
                 <ArtifactVersionMenu
-                  workerId={props.workerId}
-                  address={props.address}
+                  versions={revisions.versions()}
                   current={metadata().ordinal}
                   currentTitle={metadata().title}
-                  visible={props.visible}
-                  open={props.onRevision}
+                  earlier={revisions.earlier()}
+                  loading={revisions.loading()}
+                  failed={revisions.failed()}
+                  onOpen={props.onRevision}
+                  onLoadMore={revisions.loadMore}
+                  onRetry={revisions.retry}
                 />
               )}
             </Show>
           </div>
           <div class={artifactHeaderControls}>
-            <Show when={isText()}>
+            <Show when={hasViewToggle()}>
               <PillGroup label="Artifact view" options={viewOptions()} selectedKey={view()} onSelect={setView} small />
             </Show>
-            <Show when={!compact() && isText()}>
+            <Show when={!compact() && hasViewToggle()}>
               <span class={artifactHeaderDivider} aria-hidden="true" />
             </Show>
             <Show when={view() === 'source' && body()?.representation === ArtifactRepresentation.SOURCE}>
@@ -491,25 +557,30 @@ export function ArtifactTabView(props: {
                 onClick={() => void copySource().catch(() => setNotice('Could not copy the source.'))}
               />
             </Show>
+            <Show when={!props.workspaceArchived && browserProvenance() && props.onOpenProvenanceInBrowser}>
+              <HeaderLinkButton
+                compact={compact()}
+                icon={Globe}
+                label="Browser"
+                tooltip={browserProvenance()?.sanitizedUrl
+                  ? `Open in Browser (${browserProvenance()!.sanitizedUrl})`
+                  : 'Open in Browser'}
+                testId="artifact-open-provenance-browser"
+                onClick={() => {
+                  const prov = browserProvenance()
+                  if (prov)
+                    props.onOpenProvenanceInBrowser?.(prov)
+                }}
+              />
+            </Show>
             <Show when={origin()?.agentId && props.backToMessage}>
-              <Show
-                when={compact()}
-                fallback={(
-                  <Tooltip text="Back to message" ariaLabel>
-                    <button type="button" class={artifactHeaderTextButton} onClick={() => void backToMessage()}>
-                      <Icon icon={CornerUpLeft} size="sm" />
-                      <span>Message</span>
-                    </button>
-                  </Tooltip>
-                )}
-              >
-                <IconButton
-                  icon={CornerUpLeft}
-                  size="lg"
-                  title="Back to message"
-                  onClick={() => void backToMessage()}
-                />
-              </Show>
+              <HeaderLinkButton
+                compact={compact()}
+                icon={CornerUpLeft}
+                label="Message"
+                tooltip="Back to message"
+                onClick={() => void backToMessage()}
+              />
             </Show>
             <Show when={compact()} fallback={renderReaderActions(false)}>
               <DropdownMenu trigger={trigger => (
@@ -569,19 +640,73 @@ export function ArtifactTabView(props: {
             </Match>
             <Match when={body()} keyed>
               {loaded => (
-                <Show
-                  when={view() === 'source'}
+                <Switch
                   fallback={(
-                    <ArtifactDocument body={loaded} document={document()} workerId={props.workerId} visible={props.visible} dataOnly={view() === 'data'} />
+                    <ArtifactDocument
+                      body={loaded}
+                      document={document()}
+                      workerId={props.workerId}
+                      visible={props.visible}
+                      dataOnly={view() === 'data'}
+                      onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
+                        ? openInOfflineBrowserTab
+                        : undefined}
+                    />
                   )}
                 >
-                  <pre class={artifactSource}>{artifactSourceText(loaded.bytes)}</pre>
-                </Show>
+                  <Match when={view() === 'source'}>
+                    <pre class={artifactSource}>{artifactSourceText(loaded.bytes)}</pre>
+                  </Match>
+                  <Match when={view() === 'compare' && supportsCompare()}>
+                    <ArtifactRasterCompare
+                      workerId={props.workerId}
+                      body={loaded}
+                      versions={revisions.versions()}
+                      visible={props.visible}
+                    />
+                  </Match>
+                </Switch>
               )}
             </Match>
           </Switch>
         </div>
       </section>
     </SelectionQuotePopover>
+  )
+}
+
+function HeaderLinkButton(props: {
+  compact: boolean
+  icon: LucideIcon
+  label: string
+  tooltip: string
+  testId?: string
+  onClick: () => void
+}) {
+  return (
+    <Show
+      when={props.compact}
+      fallback={(
+        <Tooltip text={props.tooltip} ariaLabel>
+          <button
+            type="button"
+            class={artifactHeaderTextButton}
+            data-testid={props.testId}
+            onClick={props.onClick}
+          >
+            <Icon icon={props.icon} size="sm" />
+            <span>{props.label}</span>
+          </button>
+        </Tooltip>
+      )}
+    >
+      <IconButton
+        icon={props.icon}
+        size="lg"
+        title={props.tooltip}
+        data-testid={props.testId}
+        onClick={props.onClick}
+      />
+    </Show>
   )
 }

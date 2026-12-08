@@ -1,7 +1,7 @@
 import type { MessageCategory } from './messageClassifier'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MessageContentRenderContext } from '~/test-support/messageContentRenderer'
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider, ContentCompression, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { plainRenderedMarkdown } from '~/lib/markdownSegments'
@@ -12,7 +12,8 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
-import { ThinkingMessage, UnrecognizedMessage } from './messageRenderers'
+import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
+import { ThinkingMessage, UnrecognizedMessage, UserContentMessage } from './messageRenderers'
 import { MESSAGE_UI_KEY } from './messageUiKeys'
 import { resolveMessageForRendering } from './providers/registry'
 import './providers'
@@ -509,5 +510,102 @@ describe('provider completion fields', () => {
     const { container } = render(() => renderMessageContent(message, undefined, { kind: 'tool_use' } as MessageCategory, AgentProvider.CLAUDE_CODE))
     expect(container.querySelector('[role="note"]')).toBeNull()
     expect(container.textContent).toContain('/a.ts')
+  })
+})
+
+describe('UserContentMessage browser pick cards', () => {
+  const pickMessage = [
+    'Fix this button alignment:',
+    '',
+    '```leapmux-browser-pick',
+    'tab: tab-1 page: p1 pick: pick-9 url: https://user:secret@app.example:8443/settings?token=xyz',
+    'element: button "Save" ref=e7',
+    'locator: css=[data-testid="save"]',
+    'source: src/SaveBar.tsx:12:7 SaveBar (react)',
+    'box: 10,21 120x32',
+    'errors: TypeError: boom',
+    'html: <button>Save</button>',
+    '```',
+    'Use `leapmux browser … e7 --tab tab-1 --page p1` to act on the element.',
+  ].join('\n')
+
+  it('renders BrowserPickCard for human user messages with local source link, focus, save crop, and data-no-code-copy', async () => {
+    const onFocusBrowserTab = vi.fn()
+    const onSavePickCrop = vi.fn().mockResolvedValue(undefined)
+    const onActivateLink = vi.fn()
+    const view = render(() => (
+      <MarkdownLocalLinkProvider
+        value={{
+          workerId: 'w-1',
+          baseDir: '/repo',
+          workingDir: '/repo',
+          homeDir: '/home',
+          flavor: 'posix',
+          onActivate: onActivateLink,
+        }}
+      >
+        <UserContentMessage
+          text={pickMessage}
+          attachments={[]}
+          context={{ onFocusBrowserTab, onSavePickCrop }}
+        />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+
+    const card = view.getByTestId('browser-pick-card')
+    expect(card.textContent).toContain('button "Save"')
+    expect(card.textContent).toContain('@e7')
+    expect(card.textContent).toContain('app.example:8443/settings')
+    expect(card.textContent).not.toContain('user:secret')
+    expect(card.textContent).not.toContain('token=xyz')
+    expect(card.querySelector('pre[data-no-code-copy]')).not.toBeNull()
+
+    fireEvent.click(view.getByTestId('browser-pick-source-link'))
+    expect(onActivateLink).toHaveBeenCalledWith('src/SaveBar.tsx:12:7')
+
+    fireEvent.click(view.getByTestId('browser-pick-focus-tab'))
+    expect(onFocusBrowserTab).toHaveBeenCalledWith('tab-1')
+
+    fireEvent.click(view.getByTestId('browser-pick-save-crop'))
+    expect(onSavePickCrop).toHaveBeenCalledWith('tab-1', 'pick-9')
+  })
+
+  it('never renders BrowserPickCard for peer-agent messages', async () => {
+    const onFocusBrowserTab = vi.fn()
+    const onSavePickCrop = vi.fn().mockResolvedValue(undefined)
+    const view = render(() => (
+      <UserContentMessage
+        text={pickMessage}
+        attachments={[]}
+        sender={{ tabId: 'peer-agent', provider: AgentProvider.CLAUDE_CODE }}
+        context={{ onFocusBrowserTab, onSavePickCrop }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    expect(view.queryByTestId('browser-pick-card')).toBeNull()
+  })
+
+  it('keeps buttons inert in premeasureMode while preserving card structure', () => {
+    const onFocusBrowserTab = vi.fn()
+    const onSavePickCrop = vi.fn().mockResolvedValue(undefined)
+    const view = render(() => (
+      <UserContentMessage
+        text={pickMessage}
+        attachments={[]}
+        context={{ premeasureMode: true, onFocusBrowserTab, onSavePickCrop }}
+      />
+    ))
+
+    expect(view.getByTestId('browser-pick-card')).not.toBeNull()
+    const focusBtn = view.getByTestId('browser-pick-focus-tab') as HTMLButtonElement
+    const saveBtn = view.getByTestId('browser-pick-save-crop') as HTMLButtonElement
+    expect(focusBtn.disabled).toBe(true)
+    expect(saveBtn.disabled).toBe(true)
+    fireEvent.click(focusBtn)
+    fireEvent.click(saveBtn)
+    expect(onFocusBrowserTab).not.toHaveBeenCalled()
+    expect(onSavePickCrop).not.toHaveBeenCalled()
   })
 })

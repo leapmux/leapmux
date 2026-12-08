@@ -40,7 +40,7 @@ describe('cache snapshot core', () => {
     })
     it('defines one policy for every supported kind', () => {
       const kinds = cacheKinds()
-      expect(kinds).toHaveLength(15)
+      expect(kinds).toHaveLength(16)
       for (const kind of kinds) {
         const policy = cachePolicy(kind)
         expect(policy.kind).toBe(kind)
@@ -52,6 +52,7 @@ describe('cache snapshot core', () => {
         'apt-packages',
         'bun-packages',
         'cargo-downloads',
+        'chrome-for-testing',
         'cli-tools',
         'docker-go',
         'go-modules',
@@ -124,6 +125,7 @@ describe('cache snapshot core', () => {
       expect(partitionPrefix('renovate-re2', linux)).toBe(`renovate-re2-${CACHE_SNAPSHOT_VERSION}-Linux-X64-ubuntu24-node24-bun1.4.4-task3.46.0-`)
       expect(partitionPrefix('spinners', linux)).toBe(`spinners-${CACHE_SNAPSHOT_VERSION}-Linux-`)
       expect(partitionPrefix('cli-tools', linux)).toBe(`cli-tools-${CACHE_SNAPSHOT_VERSION}-Linux-X64-`)
+      expect(partitionPrefix('chrome-for-testing', linux)).toBe(`chrome-for-testing-${CACHE_SNAPSHOT_VERSION}-Linux-X64-`)
     })
 
     it('refuses a partition whose environment inputs are missing', () => {
@@ -175,6 +177,9 @@ describe('cache snapshot core', () => {
       expect(cacheKey('cli-tools', { hash }, linux)).toBe(`cli-tools-${CACHE_SNAPSHOT_VERSION}-Linux-X64-${hash}`)
       expect(() => cacheKey('cli-tools', { hash, week: '2027-W01' }, linux)).toThrow('carries no weekly epoch')
       expect(() => cacheKey('tauri-tools', {}, linux)).toThrow('sha256')
+      expect(cacheKey('chrome-for-testing', { hash }, linux)).toBe(`chrome-for-testing-${CACHE_SNAPSHOT_VERSION}-Linux-X64-${hash}`)
+      expect(() => cacheKey('chrome-for-testing', { hash, week: '2027-W01' }, linux)).toThrow('carries no weekly epoch')
+      expect(() => cacheKey('chrome-for-testing', {}, linux)).toThrow('sha256')
     })
 
     it('accepts the two hash segments of the Renovate RE2 key', () => {
@@ -230,6 +235,10 @@ describe('cache snapshot core', () => {
         ],
         [
           'cli-tools',
+          { hash },
+        ],
+        [
+          'chrome-for-testing',
           { hash },
         ],
         [
@@ -291,6 +300,7 @@ describe('cache snapshot core', () => {
         'bun-packages',
         'cargo-downloads',
         'cli-tools',
+        'chrome-for-testing',
         'spinners',
         'apt-packages',
         'homebrew-downloads',
@@ -456,6 +466,17 @@ describe('cache snapshot core', () => {
       expect(activeRootsFor('cli-tools', windows, '/work').map(root => root.active)).toEqual([
         join('/c/fixture', 'AppData', 'Local', 'leapmux-cli-tools'),
       ])
+    })
+
+    it('resolves the test browser directory under the runner temporary directory', () => {
+      const roots = activeRootsFor('chrome-for-testing', linux, '/work')
+      expect(roots.map(root => root.active)).toEqual([
+        join('/runner/temp', 'chrome-for-testing'),
+      ])
+      expect(roots[0].requiredNonEmpty).toBe(true)
+      const env = { ...linux }
+      delete env.RUNNER_TEMP
+      expect(() => activeRootsFor('chrome-for-testing', env, '/work')).toThrow('RUNNER_TEMP')
     })
 
     it('resolves the spinner subtree inside the clone that Task owns', () => {

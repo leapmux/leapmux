@@ -1101,6 +1101,36 @@
           { "tabType": "TAB_TYPE_AGENT", "tabId": "t1", "workspaceId": "w1", "tileId": "shared-root", "workerId": "", "position": "m" }
         ]
       }
+    },
+    {
+      "name": "an IMAGE tab and a BROWSER tab project like any other kind",
+      "why": "IMAGE and BROWSER are payload-backed kinds like FILE: the CRDT knows only their identity and placement, and their type survives in the projected rows. The schema's tabType enum must list every kind that a tab can carry, or a valid log fails validation",
+      "ops": [
+        { "canonicalHlc": { "physical": "1", "logical": "0", "clientId": "a" },
+          "createWorkspace": { "workspaceId": "w1", "rootNodeId": "root" } },
+        { "canonicalHlc": { "physical": "2", "logical": "0", "clientId": "a" },
+          "setNodeRegister": { "nodeId": "root", "kind": "NODE_KIND_LEAF" } },
+        { "canonicalHlc": { "physical": "3", "logical": "0", "clientId": "a" },
+          "setTabRegister": { "tab": { "tabType": "TAB_TYPE_IMAGE", "tabId": "i1" }, "tileId": "root" } },
+        { "canonicalHlc": { "physical": "4", "logical": "0", "clientId": "a" },
+          "setTabRegister": { "tab": { "tabType": "TAB_TYPE_IMAGE", "tabId": "i1" }, "position": "M" } },
+        { "canonicalHlc": { "physical": "5", "logical": "0", "clientId": "a" },
+          "setTabRegister": { "tab": { "tabType": "TAB_TYPE_BROWSER", "tabId": "b1" }, "tileId": "root" } },
+        { "canonicalHlc": { "physical": "6", "logical": "0", "clientId": "a" },
+          "setTabRegister": { "tab": { "tabType": "TAB_TYPE_BROWSER", "tabId": "b1" }, "position": "N" } },
+        { "canonicalHlc": { "physical": "7", "logical": "0", "clientId": "a" },
+          "setTabRegister": { "tab": { "tabType": "TAB_TYPE_BROWSER", "tabId": "b1" }, "workerId": "wkr-1" } }
+      ],
+      "expect": {
+        "owned": [
+          { "tabType": "TAB_TYPE_BROWSER", "tabId": "b1", "workspaceId": "w1", "tileId": "root", "workerId": "wkr-1", "position": "N" },
+          { "tabType": "TAB_TYPE_IMAGE", "tabId": "i1", "workspaceId": "w1", "tileId": "root", "workerId": "", "position": "M" }
+        ],
+        "rendered": [
+          { "tabType": "TAB_TYPE_BROWSER", "tabId": "b1", "workspaceId": "w1", "tileId": "root", "workerId": "wkr-1", "position": "N" },
+          { "tabType": "TAB_TYPE_IMAGE", "tabId": "i1", "workspaceId": "w1", "tileId": "root", "workerId": "", "position": "M" }
+        ]
+      }
     }
   ]
 }

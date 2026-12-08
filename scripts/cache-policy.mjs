@@ -132,6 +132,9 @@ const activeRoots = {
     ? null
     : tauriCache(env),
   cliTools: env => cliToolsDir(env),
+  // The --dir of `leapmux daemon worker browser install` in the native test
+  // jobs: .github/actions/install-test-browser reads it from this resolver.
+  testBrowser: env => join(requireEnv(env, 'RUNNER_TEMP'), 'chrome-for-testing'),
   spinnersSubtree: env => join(spinnersClone(env), 'spinners'),
   renovateRe2Node: (env, workspace) => join(workspaceRoot(env, workspace), '.github', 'renovate', 'node_modules', 're2', 'build', 'Release', 're2.node'),
   renovateTaskChecksum: (env, workspace) => join(workspaceRoot(env, workspace), '.task', 'checksum', 'build-renovate-re2'),
@@ -165,6 +168,7 @@ const prefixBuilders = {
   'homebrew-downloads': osArchPrefix('homebrew-downloads'),
   'tauri-tools': osArchPrefix('tauri'),
   'cli-tools': osArchPrefix('cli-tools'),
+  'chrome-for-testing': osArchPrefix('chrome-for-testing'),
   'spinners': osPrefix('spinners'),
   'renovate-re2': env => `renovate-re2-${CACHE_SNAPSHOT_VERSION}-${requireEnv(env, 'RUNNER_OS')}-${requireEnv(env, 'RUNNER_ARCH')}-${requireEnv(env, 'CACHE_IMAGE')}-node24-bun${requireEnv(env, 'BUN_VERSION')}-task${requireEnv(env, 'TASK_VERSION')}-`,
 }
@@ -445,6 +449,35 @@ const CACHE_POLICIES = {
         mode: 'replace',
         clearOnWriterMiss: true,
         active: activeRoots.cliTools,
+      },
+    ],
+  },
+  'chrome-for-testing': {
+    kind: 'chrome-for-testing',
+    category: 'tool',
+    description: 'The pinned Chrome for Testing build that `leapmux daemon worker browser install` unpacks for the browser integration tests.',
+    population: POPULATION_ACTIVATE_THEN_PRODUCE,
+    trim: TRIM_NONE,
+    writerScope: WRITER_SCOPE_ANY,
+    writers: 'Any native test job after its browser install completes.',
+    // The key hash covers the pinned archive digests
+    // (chrome-for-testing.sha256) and the installer that lays the archive
+    // out, so a new pin or a new layout rotates the archive. The key carries
+    // no weekly epoch: an unchanged pin never needs a new download.
+    keyedByWeek: false,
+    hashSegment: 'required',
+    // Every job that restores also publishes after its install, so the kind
+    // has no reader role and permits no fallback.
+    fallback: 'none',
+    roots: [
+      {
+        name: 'browser',
+        type: 'tree',
+        required: true,
+        requiredNonEmpty: true,
+        mode: 'replace',
+        clearOnWriterMiss: true,
+        active: activeRoots.testBrowser,
       },
     ],
   },

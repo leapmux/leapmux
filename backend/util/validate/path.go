@@ -168,15 +168,16 @@ func checkWindowsPath(s, volume string) error {
 	return nil
 }
 
-// IsReservedDeviceName reports whether comp names a DOS reserved device
-// (CON/PRN/AUX/NUL/COM0-9/LPT0-9), case-insensitively, after stripping the
-// extension and any trailing dots or spaces — so NUL, nul.txt, CON., and
-// "aux .log" all match.
+// IsReservedDeviceName reports whether comp specifies a Windows reserved device
+// (CON, PRN, AUX, NUL, CONIN$, CONOUT$, COM0-9, LPT0-9, COM¹²³, LPT¹²³),
+// case-insensitively, after stripping the extension and any trailing dots or
+// spaces — so NUL, nul.txt, CON., CONIN$, com¹, and "aux .log" all match.
 //
 // Exported because a path is not the only thing Windows resolves this way. Any
 // code that MINTS a file name has to ask, and Windows resolves the name in every
 // directory and with any extension, so `con.md` opens the console device rather
-// than a file. `agent.SanitizePlanFilenameTitle` is the other caller.
+// than a file. `agent.SanitizePlanFilenameTitle` and browser download/upload
+// sanitization are callers.
 func IsReservedDeviceName(comp string) bool {
 	stem := comp
 	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
@@ -186,16 +187,24 @@ func IsReservedDeviceName(comp string) bool {
 	if stem == "" {
 		return false
 	}
-	switch strings.ToUpper(stem) {
-	case "CON", "PRN", "AUX", "NUL":
+	upper := strings.ToUpper(stem)
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	if len(stem) == 4 {
-		prefix := strings.ToUpper(stem[:3])
-		last := stem[3]
-		if (prefix == "COM" || prefix == "LPT") && last >= '0' && last <= '9' {
-			return true
-		}
+	if rest, ok := strings.CutPrefix(upper, "COM"); ok {
+		return isReservedDeviceDigit(rest)
+	}
+	if rest, ok := strings.CutPrefix(upper, "LPT"); ok {
+		return isReservedDeviceDigit(rest)
+	}
+	return false
+}
+
+func isReservedDeviceDigit(s string) bool {
+	switch s {
+	case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³":
+		return true
 	}
 	return false
 }

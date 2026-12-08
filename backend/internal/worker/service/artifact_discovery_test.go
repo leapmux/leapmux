@@ -705,7 +705,7 @@ func TestListMessageArtifactsReturnsSavedBlocksOnly(t *testing.T) {
 
 	// Local control IPC caller is denied.
 	scoped := caller
-	scoped.LocalControl = true
+	scoped.Origin = channel.CallerOriginLocalIPC
 	_, err = svc.listMessageArtifacts(t.Context(), scoped, &leapmuxv1.ListMessageArtifactsRequest{MessageIds: []string{row.ID}}, nil)
 	require.ErrorIs(t, err, errArtifactAccess)
 }

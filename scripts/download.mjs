@@ -6,7 +6,8 @@
 // installer actions that download-cli-tools.mjs replaced retried such
 // failures too.
 import { Buffer } from 'node:buffer'
-import { renameSync, rmSync, writeFileSync } from 'node:fs'
+import { renameSync, rmSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseRetryAfter, TRANSIENT_STATUSES } from './http-retry.mjs'
 
@@ -73,22 +74,85 @@ function seconds(ms) {
   return `${Number((ms / 1000).toFixed(1))}s`
 }
 
-/**
- * Write a complete body to the destination. The body lands in a temporary
- * file first and replaces the destination in one rename, so the destination
- * never holds a partial download, and a caller may treat an existing
- * destination as complete. A failed write is not transient: it propagates
- * at once, and the temporary file is removed.
- */
-function writeDownloadedFile(destination, body) {
-  const partial = `${destination}.partial`
-  try {
-    writeFileSync(partial, body)
-    renameSync(partial, destination)
+const LOCAL_WRITE_ERROR = Symbol('localWriteError')
+
+function markLocalWriteError(error) {
+  if (error !== null && typeof error === 'object')
+    error[LOCAL_WRITE_ERROR] = true
+  return error
+}
+
+async function writeAll(handle, chunk) {
+  const bytes = chunk instanceof Uint8Array
+    ? chunk
+    : Buffer.from(chunk)
+  let written = 0
+  while (written < bytes.byteLength) {
+    const { bytesWritten } = await handle.write(bytes, written, bytes.byteLength - written)
+    if (bytesWritten === 0)
+      throw new Error('Writing the downloaded file made no progress.')
+    written += bytesWritten
   }
-  catch (error) {
-    rmSync(partial, { force: true })
-    throw error
+}
+
+/**
+ * Stream a response body to the destination. Chunks land in a temporary file
+ * first and replace the destination in one rename, so the destination never
+ * holds a partial download, and a caller may treat an existing destination as
+ * complete. Local filesystem failures are marked so the caller propagates them
+ * at once without retrying; stream read failures propagate unmarked so the
+ * caller can retry. Either failure removes the temporary file.
+ */
+async function streamDownloadedFile(response, destination) {
+  const partial = `${destination}.partial`
+  let handle = null
+  let reader = null
+  let bodyDrained = false
+  let completed = false
+  try {
+    try {
+      handle = await open(partial, 'w')
+    }
+    catch (error) {
+      throw markLocalWriteError(error)
+    }
+    if (response.body) {
+      reader = response.body.getReader()
+      for (let next = await reader.read(); !next.done; next = await reader.read()) {
+        try {
+          await writeAll(handle, next.value)
+        }
+        catch (error) {
+          throw markLocalWriteError(error)
+        }
+      }
+      bodyDrained = true
+      reader.releaseLock()
+      reader = null
+    }
+    else {
+      bodyDrained = true
+    }
+    try {
+      const toClose = handle
+      handle = null
+      await toClose.close()
+      renameSync(partial, destination)
+      completed = true
+    }
+    catch (error) {
+      throw markLocalWriteError(error)
+    }
+  }
+  finally {
+    if (reader !== null)
+      await reader.cancel().catch(() => {})
+    else if (!bodyDrained)
+      await response.body?.cancel?.().catch(() => {})
+    if (handle !== null)
+      await handle.close().catch(() => {})
+    if (!completed)
+      rmSync(partial, { force: true })
   }
 }
 
@@ -100,11 +164,13 @@ function writeDownloadedFile(destination, body) {
  * failure is not transient, when a wait would exceed what is left of the
  * retry budget, or when the next attempt would start after the download
  * deadline. Each scheduled retry and each give-up writes one log line. The
- * fetch follows the server's redirects. A malformed URL and a failed write
- * of the destination fail at once.
+ * fetch follows the server's redirects by default. If the caller disables
+ * redirects, a redirect fails as an HTTP error. A malformed URL and a
+ * failed write of the destination fail at once.
  */
 export async function downloadFile(url, destination, {
   fetchImpl = fetch,
+  followRedirects = true,
   sleep = wait,
   random = Math.random,
   retries = DOWNLOAD_RETRIES,
@@ -122,29 +188,33 @@ export async function downloadFile(url, destination, {
     let error
     let retryable = false
     let retryAfterMs = null
-    let body = null
+    let completed = false
     try {
       const response = await fetchImpl(url, {
-        redirect: 'follow',
+        redirect: followRedirects ? 'follow' : 'manual',
         signal: AbortSignal.timeout(Math.max(1, Math.min(FETCH_TIMEOUT_MS, deadline - now()))),
       })
       if (response.ok) {
-        body = Buffer.from(await response.arrayBuffer())
+        await streamDownloadedFile(response, destination)
+        completed = true
       }
       else {
+        await response.body?.cancel?.().catch(() => {})
         error = new Error(`Downloading ${url} failed with HTTP ${response.status}.`)
         retryable = TRANSIENT_STATUSES.has(response.status)
         retryAfterMs = parseRetryAfter(response.headers.get('retry-after'), now())
       }
     }
     catch (thrown) {
+      if (thrown?.[LOCAL_WRITE_ERROR]) {
+        delete thrown[LOCAL_WRITE_ERROR]
+        throw thrown
+      }
       error = new Error(sentence(`Downloading ${url} failed: ${describeFailure(thrown)}`), { cause: thrown })
       retryable = true
     }
-    if (body !== null) {
-      writeDownloadedFile(destination, body)
+    if (completed)
       return
-    }
     if (!retryable) {
       log(`${error.message} Giving up: the failure is not transient.`)
       throw error

@@ -50,6 +50,7 @@ mod sidecar;
 
 mod login_item;
 mod quit_guard;
+mod relay_queue;
 mod session_lock;
 mod shutdown;
 mod ssh_auth;
@@ -72,6 +73,9 @@ mod tray;
 // webview the shell serves.
 mod navigation;
 
+// A click on a desktop notification brings the main window forward.
+mod notification_click;
+
 #[cfg(target_os = "linux")]
 mod tabfix_linux;
 
@@ -86,6 +90,7 @@ use crate::file_save::{
     SAVE_HANDLE_IDLE_TIMEOUT,
 };
 use crate::frame::{get_sidecar_info_request, read_frame, write_frame};
+use crate::relay_queue::RelaySlots;
 use crate::sidecar::bootstrap_sidecar;
 use crate::ssh_auth::{
     begin_ssh_sign_in, cancel_ssh_sign_in, forget_ssh_host_credentials, get_ssh_auth_settings,
@@ -442,8 +447,8 @@ struct TunnelInfoResponse {
     key_mismatch: Option<TunnelKeyMismatchResponse>,
 }
 
-/// A create's outcome: the created row, or the Worker key mismatch that
-/// refused it. Mirrors the CreateTunnelResponse oneof.
+/// The created row, Worker key mismatch or listener bind failure.
+/// Mirrors the CreateTunnelResponse oneof.
 #[derive(Serialize)]
 #[serde(tag = "kind")]
 enum CreateTunnelOutcome {
@@ -454,6 +459,17 @@ enum CreateTunnelOutcome {
         #[serde(rename = "keyMismatch")]
         key_mismatch: TunnelKeyMismatchResponse,
     },
+    #[serde(rename = "bindFailure")]
+    BindFailure {
+        #[serde(rename = "bindFailure")]
+        bind_failure: TunnelBindFailureResponse,
+    },
+}
+
+#[derive(Serialize)]
+struct TunnelBindFailureResponse {
+    reason: i32,
+    message: String,
 }
 
 /// One tunnel listing: the rows and the channel epoch they were read under.
@@ -503,7 +519,7 @@ struct TunnelConfigInput {
 /// the FIRST recovery across the process emits one stderr line via
 /// `POISON_WARNED` so a degraded shell is at least observable in logs without
 /// spamming on every subsequent access.
-fn recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| {
         if !POISON_WARNED.swap(true, Ordering::Relaxed) {
             shell_log!(
@@ -1121,7 +1137,7 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
             app_handle
                 .state::<RelaySlots>()
                 .channel
-                .send_raw(relay_id, msg.data);
+                .send_raw(relay_id, &msg.channel_id, msg.data);
         }
         proto::event::Payload::ChannelClose(close) => {
             app_handle.state::<RelaySlots>().channel.send_close(
@@ -1134,10 +1150,11 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
         proto::event::Payload::UserEventsMessage(msg) => {
             // Forward the length-prefixed WatchUserEvent frame verbatim. The
             // frontend decodes it the same way as a native WebSocket frame.
+            // A user-event frame belongs to no channel.
             app_handle
                 .state::<RelaySlots>()
                 .user_events
-                .send_raw(relay_id, msg.data);
+                .send_raw(relay_id, "", msg.data);
         }
         proto::event::Payload::UserEventsClose(close) => {
             app_handle.state::<RelaySlots>().user_events.send_close(
@@ -1722,241 +1739,7 @@ async fn open_notice_window(window: WebviewWindow) -> Result<(), String> {
 }
 
 // --- Relay frame delivery ---
-
-const RELAY_QUEUE_MAX_BYTES: usize = MAX_FRAME_SIZE_BYTES as usize * 2;
-
-#[derive(Clone)]
-enum RelayReadItem {
-    Data(Vec<u8>),
-    Close(proto::RelayClose),
-}
-
-struct QueuedRelayRead {
-    cursor: u64,
-    bytes: usize,
-    item: RelayReadItem,
-}
-
-#[derive(Default)]
-struct RelayOwnerQueue {
-    next_cursor: u64,
-    queued_bytes: usize,
-    closed: bool,
-    items: VecDeque<QueuedRelayRead>,
-}
-
-impl RelayOwnerQueue {
-    fn push(&mut self, item: RelayReadItem, bytes: usize) {
-        self.next_cursor += 1;
-        self.queued_bytes += bytes;
-        self.items.push_back(QueuedRelayRead {
-            cursor: self.next_cursor,
-            bytes,
-            item,
-        });
-    }
-
-    fn acknowledge(&mut self, cursor: u64) {
-        while self.items.front().is_some_and(|item| item.cursor <= cursor) {
-            let item = self.items.pop_front().expect("front item exists");
-            self.queued_bytes -= item.bytes;
-        }
-    }
-}
-
-#[derive(Default)]
-struct RelayReceivers {
-    accepted: Option<u64>,
-    closed_through: u64,
-    owners: HashMap<u64, RelayOwnerQueue>,
-}
-
-/// The active receiver and pending candidates for one relay kind. Sidecar
-/// events enqueue by exact owner. The renderer acknowledges one cursor per
-/// read, so a failed invoke can repeat without losing or reordering an item.
-struct RelayChannelSlot {
-    receivers: Mutex<RelayReceivers>,
-    changed: tokio::sync::Notify,
-    max_bytes: usize,
-}
-
-impl Default for RelayChannelSlot {
-    fn default() -> Self {
-        Self {
-            receivers: Mutex::new(RelayReceivers::default()),
-            changed: tokio::sync::Notify::new(),
-            max_bytes: RELAY_QUEUE_MAX_BYTES,
-        }
-    }
-}
-
-impl RelayChannelSlot {
-    fn is_accepted(&self, relay_id: u64) -> bool {
-        recover(&self.receivers).accepted == Some(relay_id)
-    }
-
-    fn register(&self, relay_id: u64) -> bool {
-        let mut receivers = recover(&self.receivers);
-        if relay_id == 0
-            || relay_id <= receivers.closed_through
-            || receivers.accepted.is_some_and(|active| active >= relay_id)
-            || receivers.owners.contains_key(&relay_id)
-        {
-            return false;
-        }
-        receivers
-            .owners
-            .insert(relay_id, RelayOwnerQueue::default());
-        true
-    }
-
-    fn accept(&self, relay_id: u64) -> bool {
-        let mut receivers = recover(&self.receivers);
-        if !receivers.owners.contains_key(&relay_id) {
-            return false;
-        }
-        receivers.owners.retain(|id, _| *id >= relay_id);
-        receivers.accepted = Some(relay_id);
-        self.changed.notify_waiters();
-        true
-    }
-
-    async fn open(
-        &self,
-        relay_id: u64,
-        request: impl std::future::Future<Output = Result<proto::Response, String>>,
-        repeat_close: impl std::future::Future<Output = Result<proto::Response, String>>,
-    ) -> Result<(), String> {
-        if !self.register(relay_id) {
-            return Err("relay receiver could not be registered".to_string());
-        }
-        if let Err(error) = request.await.and_then(check_response) {
-            self.close_if_owner(relay_id);
-            return Err(error);
-        }
-        if self.accept(relay_id) {
-            return Ok(());
-        }
-        if let Err(error) = repeat_close.await.and_then(check_response) {
-            shell_log!("relay {relay_id} cleanup after open failed: {error}");
-        }
-        Err("relay receiver closed or superseded during open".to_string())
-    }
-
-    fn send_raw(&self, relay_id: u64, data: Vec<u8>) {
-        let mut receivers = recover(&self.receivers);
-        let Some(owner) = receivers.owners.get_mut(&relay_id) else {
-            return;
-        };
-        if owner.closed {
-            return;
-        }
-        if data.len() > self.max_bytes || owner.queued_bytes + data.len() > self.max_bytes {
-            owner.items.clear();
-            owner.queued_bytes = 0;
-            owner.closed = true;
-            owner.push(
-                RelayReadItem::Close(proto::RelayClose {
-                    code: 1006,
-                    reason: "the renderer fell behind the native relay".to_string(),
-                    was_clean: false,
-                }),
-                0,
-            );
-        } else {
-            let bytes = data.len();
-            owner.push(RelayReadItem::Data(data), bytes);
-        }
-        drop(receivers);
-        self.changed.notify_waiters();
-    }
-
-    fn send_close(&self, relay_id: u64, code: u32, reason: String, was_clean: bool) {
-        let mut receivers = recover(&self.receivers);
-        let Some(owner) = receivers.owners.get_mut(&relay_id) else {
-            return;
-        };
-        if owner.closed {
-            return;
-        }
-        owner.closed = true;
-        owner.push(
-            RelayReadItem::Close(proto::RelayClose {
-                code,
-                reason,
-                was_clean,
-            }),
-            0,
-        );
-        drop(receivers);
-        self.changed.notify_waiters();
-    }
-
-    async fn read(
-        &self,
-        relay_id: u64,
-        after_cursor: u64,
-    ) -> Result<proto::RelayReadResponse, String> {
-        loop {
-            let notified = self.changed.notified();
-            {
-                let mut receivers = recover(&self.receivers);
-                let owner = receivers
-                    .owners
-                    .get_mut(&relay_id)
-                    .ok_or_else(|| "relay receiver is closed or superseded".to_string())?;
-                owner.acknowledge(after_cursor);
-                if let Some(item) = owner.items.front() {
-                    let item = match &item.item {
-                        RelayReadItem::Data(data) => {
-                            proto::relay_read_response::Item::Data(data.clone())
-                        }
-                        RelayReadItem::Close(close) => {
-                            proto::relay_read_response::Item::Close(close.clone())
-                        }
-                    };
-                    return Ok(proto::RelayReadResponse {
-                        cursor: owner.items.front().expect("front item exists").cursor,
-                        item: Some(item),
-                    });
-                }
-            }
-            notified.await;
-        }
-    }
-
-    #[cfg(test)]
-    fn has_receiver(&self, relay_id: u64) -> bool {
-        recover(&self.receivers).owners.contains_key(&relay_id)
-    }
-
-    #[cfg(test)]
-    fn with_max_bytes(max_bytes: usize) -> Self {
-        Self {
-            max_bytes,
-            ..Self::default()
-        }
-    }
-
-    fn close_if_owner(&self, relay_id: u64) -> bool {
-        let mut receivers = recover(&self.receivers);
-        receivers.closed_through = receivers.closed_through.max(relay_id);
-        if receivers.accepted == Some(relay_id) {
-            receivers.accepted = None;
-        }
-        let removed = receivers.owners.remove(&relay_id).is_some();
-        drop(receivers);
-        self.changed.notify_waiters();
-        removed
-    }
-}
-
-/// Both relays' delivery slots: the channel relay and the user-events relay.
-#[derive(Default)]
-struct RelaySlots {
-    channel: RelayChannelSlot,
-    user_events: RelayChannelSlot,
-}
+// The per-owner acknowledged delivery queue lives in `relay_queue`.
 
 // The sidecar uses relay_id to ignore a close after a newer open takes
 // ownership. See the comment on OpenChannelRelayRequest.
@@ -1992,8 +1775,8 @@ async fn read_channel_relay(
     let cursor = after_cursor
         .parse::<u64>()
         .map_err(|error| format!("parse relay cursor: {error}"))?;
-    let response = slots.channel.read(relay_id, cursor).await?;
-    Ok(raw_response(response.encode_to_vec()))
+    let encoded = slots.channel.read_encoded(relay_id, cursor).await?;
+    Ok(raw_response(encoded))
 }
 
 #[tauri::command]
@@ -2105,8 +1888,8 @@ async fn read_userevents_relay(
     let cursor = after_cursor
         .parse::<u64>()
         .map_err(|error| format!("parse relay cursor: {error}"))?;
-    let response = slots.user_events.read(relay_id, cursor).await?;
-    Ok(raw_response(response.encode_to_vec()))
+    let encoded = slots.user_events.read_encoded(relay_id, cursor).await?;
+    Ok(raw_response(encoded))
 }
 
 #[tauri::command]
@@ -2185,6 +1968,22 @@ fn create_tunnel_outcome(
                 Ok(CreateTunnelOutcome::KeyMismatch {
                     key_mismatch: proto_to_tunnel_mismatch(m),
                 })
+            }
+            Some(proto::create_tunnel_response::Result::BindFailure(failure)) => {
+                match proto::TunnelBindFailureReason::try_from(failure.reason) {
+                    Ok(
+                        proto::TunnelBindFailureReason::AddressInUse
+                        | proto::TunnelBindFailureReason::AddressUnavailable,
+                    ) => Ok(CreateTunnelOutcome::BindFailure {
+                        bind_failure: TunnelBindFailureResponse {
+                            reason: failure.reason,
+                            message: failure.message,
+                        },
+                    }),
+                    Ok(proto::TunnelBindFailureReason::Unspecified) | Err(_) => {
+                        Err("The desktop returned an unknown tunnel bind failure.".into())
+                    }
+                }
             }
             None => Err("missing result in create_tunnel response".to_string()),
         },
@@ -3381,6 +3180,14 @@ fn main() {
             }
         })
         .setup(|app| {
+            // Before the webview loads: the notification plugin reports no
+            // click on a notification that it showed while nothing listened.
+            // A click that brings no window forward is no reason to refuse
+            // the launch, so a failure is logged and the app starts.
+            if let Err(err) = notification_click::install(app.handle()) {
+                shell_log!("{err}");
+            }
+
             // The `main` window is declared with `"create": false`, so the
             // shell builds it here. `on_new_window` refuses every new window
             // the PAGE requests (`window.open`, a `target="_blank"` link).
@@ -3869,229 +3676,6 @@ mod tests {
         assert_eq!(cache.completed_bytes, 5);
     }
 
-    #[test]
-    fn relay_close_before_registration_refuses_that_open() {
-        let slot = RelayChannelSlot::default();
-        assert!(!slot.close_if_owner(7));
-        assert!(!slot.register(7));
-        assert!(slot.register(8));
-    }
-
-    #[tokio::test]
-    async fn relay_open_retains_one_shot_bootstrap_before_the_reply() {
-        let slots = RelaySlots::default();
-        let slot = &slots.user_events;
-        let one_shot = vec![0, 0, 0, 3, 9, 8, 7];
-
-        slot.open(
-            1,
-            async {
-                slot.send_raw(1, one_shot.clone());
-                Ok(proto::Response::default())
-            },
-            async { panic!("a successful open needs no cleanup") },
-        )
-        .await
-        .expect("the relay open should succeed");
-
-        let delivery = slot.read(1, 0).await.expect("read bootstrap");
-        assert_eq!(delivery.cursor, 1);
-        assert_eq!(
-            delivery.item,
-            Some(proto::relay_read_response::Item::Data(one_shot))
-        );
-    }
-
-    #[tokio::test]
-    async fn relay_routes_frames_to_their_owner_while_a_new_open_is_pending() {
-        let slots = RelaySlots::default();
-        for slot in [&slots.channel, &slots.user_events] {
-            assert!(slot.register(1));
-            assert!(slot.accept(1));
-
-            slot.open(
-                2,
-                async {
-                    slot.send_raw(1, vec![10]);
-                    slot.send_raw(2, vec![20]);
-                    assert_eq!(
-                        slot.read(1, 0).await.expect("read predecessor").item,
-                        Some(proto::relay_read_response::Item::Data(vec![10]))
-                    );
-                    assert_eq!(
-                        slot.read(2, 0).await.expect("read pending successor").item,
-                        Some(proto::relay_read_response::Item::Data(vec![20]))
-                    );
-                    Ok(proto::Response::default())
-                },
-                async { panic!("a successful open needs no cleanup") },
-            )
-            .await
-            .expect("the successor open should succeed");
-
-            slot.send_raw(1, vec![12]);
-            slot.send_raw(2, vec![22]);
-            assert!(!slot.has_receiver(1));
-            assert_eq!(
-                slot.read(2, 1).await.expect("read successor").item,
-                Some(proto::relay_read_response::Item::Data(vec![22]))
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn relay_repeats_unacknowledged_data_then_delivers_close_in_order() {
-        let slots = RelaySlots::default();
-        for slot in [&slots.channel, &slots.user_events] {
-            assert!(slot.register(2));
-            assert!(slot.accept(2));
-
-            let frame = vec![0xff; 1024];
-            slot.send_raw(2, frame.clone());
-            slot.send_close(1, 1011, "stale close".to_string(), false);
-            slot.send_close(2, 1000, "done".to_string(), true);
-
-            let first = slot.read(2, 0).await.expect("read frame");
-            let repeated = slot.read(2, 0).await.expect("repeat frame");
-            assert_eq!(first, repeated);
-            assert_eq!(
-                first.item,
-                Some(proto::relay_read_response::Item::Data(frame))
-            );
-            let close = slot.read(2, first.cursor).await.expect("read close");
-            assert_eq!(
-                close.item,
-                Some(proto::relay_read_response::Item::Close(proto::RelayClose {
-                    code: 1000,
-                    reason: "done".to_string(),
-                    was_clean: true,
-                }))
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn relay_overflow_closes_only_the_slow_owner() {
-        let slot = RelayChannelSlot::with_max_bytes(4);
-        assert!(slot.register(1));
-        assert!(slot.accept(1));
-        assert!(slot.register(2));
-        slot.send_raw(1, vec![1, 2, 3]);
-        slot.send_raw(2, vec![9]);
-        slot.send_raw(1, vec![4, 5]);
-
-        let overflow = slot.read(1, 0).await.expect("read overflow close");
-        let Some(proto::relay_read_response::Item::Close(close)) = overflow.item else {
-            panic!("overflow must close the slow owner")
-        };
-        assert_eq!(close.code, 1006);
-        assert!(!close.was_clean);
-        assert_eq!(
-            slot.read(2, 0).await.expect("read other owner").item,
-            Some(proto::relay_read_response::Item::Data(vec![9]))
-        );
-    }
-
-    #[tokio::test]
-    async fn relay_preserves_the_predecessor_when_a_new_open_fails() {
-        let slot = RelayChannelSlot::default();
-        assert!(slot.register(1));
-        assert!(slot.accept(1));
-
-        assert_eq!(
-            slot.open(2, async { Err("dial failed".to_string()) }, async {
-                panic!("a rejected open needs no cleanup")
-            },)
-                .await,
-            Err("dial failed".to_string())
-        );
-        assert!(!slot.has_receiver(2));
-        slot.send_raw(2, vec![20]);
-        slot.send_raw(1, vec![10]);
-        assert_eq!(
-            slot.read(1, 0).await.expect("read predecessor").item,
-            Some(proto::relay_read_response::Item::Data(vec![10]))
-        );
-    }
-
-    #[tokio::test]
-    async fn relay_repeats_an_owner_close_that_raced_its_open() {
-        let slot = RelayChannelSlot::default();
-        let repeated = AtomicBool::new(false);
-
-        assert!(slot
-            .open(
-                1,
-                async {
-                    assert!(slot.close_if_owner(1));
-                    assert!(!slot.has_receiver(1));
-                    Ok(proto::Response::default())
-                },
-                async {
-                    repeated.store(true, Ordering::Relaxed);
-                    Ok(proto::Response::default())
-                },
-            )
-            .await
-            .is_err());
-        assert!(repeated.load(Ordering::Relaxed));
-        assert!(!slot.has_receiver(1));
-    }
-
-    #[tokio::test]
-    async fn relay_keeps_the_newer_receiver_when_open_replies_arrive_out_of_order() {
-        let slot = RelayChannelSlot::default();
-        let closed_older = AtomicBool::new(false);
-
-        let result = slot
-            .open(
-                1,
-                async {
-                    slot.open(2, async { Ok(proto::Response::default()) }, async {
-                        panic!("the newer open needs no cleanup")
-                    })
-                    .await
-                    .expect("the newer open should succeed");
-                    Ok(proto::Response::default())
-                },
-                async {
-                    closed_older.store(true, Ordering::Relaxed);
-                    Ok(proto::Response::default())
-                },
-            )
-            .await;
-
-        assert!(result.is_err());
-        assert!(closed_older.load(Ordering::Relaxed));
-        slot.send_raw(1, vec![10]);
-        slot.send_raw(2, vec![20]);
-        assert!(!slot.has_receiver(1));
-        assert_eq!(
-            slot.read(2, 0).await.expect("read newer owner").item,
-            Some(proto::relay_read_response::Item::Data(vec![20]))
-        );
-    }
-
-    #[tokio::test]
-    async fn relay_slot_rejects_a_stale_open_and_close() {
-        let slot = RelayChannelSlot::default();
-        assert!(slot.register(2));
-        assert!(slot.accept(2));
-        assert!(!slot.register(1));
-        assert!(!slot.close_if_owner(1));
-        slot.send_raw(1, vec![10]);
-        slot.send_raw(2, vec![20]);
-        let delivered = slot.read(2, 0).await.expect("read current owner");
-        assert_eq!(
-            delivered.item,
-            Some(proto::relay_read_response::Item::Data(vec![20]))
-        );
-
-        assert!(slot.close_if_owner(2));
-        slot.send_raw(2, vec![21]);
-        assert!(!slot.has_receiver(2));
-    }
-
     // The sidecar sends its build in the shared leapmux.v1.BuildInfo message;
     // the webview still reads the snake_case `build_info` object.
     #[test]
@@ -4367,6 +3951,44 @@ mod tests {
             )))
             .is_err()
         );
+    }
+
+    #[test]
+    fn create_tunnel_maps_only_known_bind_failure_reasons() {
+        let result_for = |reason| {
+            create_tunnel_outcome(Some(proto::response::Result::CreateTunnel(
+                proto::CreateTunnelResponse {
+                    result: Some(proto::create_tunnel_response::Result::BindFailure(
+                        proto::TunnelBindFailure {
+                            reason,
+                            message: "Could not listen on the requested address.".into(),
+                        },
+                    )),
+                },
+            )))
+        };
+        for reason in [
+            proto::TunnelBindFailureReason::AddressInUse,
+            proto::TunnelBindFailureReason::AddressUnavailable,
+        ] {
+            let result = result_for(reason as i32).expect("map the bind failure");
+            assert_eq!(
+                serde_json::to_value(result).expect("serialize the bind failure"),
+                json!({
+                    "kind": "bindFailure",
+                    "bindFailure": {
+                        "reason": reason as i32,
+                        "message": "Could not listen on the requested address."
+                    }
+                })
+            );
+        }
+        for reason in [proto::TunnelBindFailureReason::Unspecified as i32, 999] {
+            assert!(matches!(
+                result_for(reason),
+                Err(message) if message == "The desktop returned an unknown tunnel bind failure."
+            ));
+        }
     }
 
     #[test]

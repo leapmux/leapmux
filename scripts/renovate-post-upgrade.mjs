@@ -97,11 +97,14 @@ export async function postUpgrade(upgrades, { root = process.cwd(), trusted = pr
     return result.stdout ?? ''
   })
   // A toolchain branch only rewrites the documented versions, and for a CLI tool the
-  // pinned digests of its release assets. CI installs and validates the proposed toolchain.
+  // pinned digests of its release assets, and for Chrome for Testing the pinned
+  // digests of its archives. CI installs and validates the proposed toolchain.
   if (toolchain) {
     run('task', ['sync-versions'])
     if (cliToolVersionEnvs().includes(upgrades[0].depType))
       run('task', ['sync-cli-tool-digests'])
+    if (upgrades[0].depType === 'CHROME_FOR_TESTING_VERSION')
+      run('task', ['sync-chrome-for-testing'])
     return
   }
   if (!trusted)

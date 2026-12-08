@@ -348,15 +348,15 @@ func TestArtifactPrivateEventsFilterBeforeOverflow(t *testing.T) {
 		go func() {
 			sub.done <- bus.SnapshotAndSubscribe(ctx, owner,
 				func(evt *leapmuxv1.WorkerPrivateEvent) bool { return privateEventVisible(caller, evt) },
-				func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				func(snapshotCtx context.Context, _ userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 					close(sub.ready)
 					select {
 					case <-releaseSnapshot:
-					case <-ctx.Done():
+					case <-snapshotCtx.Done():
 					}
 					return nil
 				},
-				func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				func(_ context.Context, evt *leapmuxv1.WorkerPrivateEvent) error {
 					sub.events <- evt
 					return nil
 				})

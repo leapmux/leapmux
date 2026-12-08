@@ -138,7 +138,7 @@ func TestArtifactCLIGetUsesTheExactSourceTab(t *testing.T) {
 	assert.Equal(t, "tab", calls[0].Address.GetSource().GetTabId())
 	assert.Empty(t, calls[0].Address.GetSource().GetMessageId())
 	require.Len(t, callers, 1)
-	assert.True(t, callers[0].LocalControl)
+	assert.True(t, callers[0].IsLocalIPC())
 	assert.Equal(t, "agent-1", callers[0].SourceTabID)
 }
 
@@ -628,4 +628,21 @@ func TestArtifactHintErrorGating(t *testing.T) {
 	assert.Contains(t, hp.CLIHints()[0], "leapmux artifact report-schema")
 	errPlain := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad markdown"), leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
 	assert.False(t, errors.As(errPlain, &hp))
+}
+
+func TestArtifactReportSchemaIncludesImageBlock(t *testing.T) {
+	out := runControlText(t, "artifact", "report-schema")
+	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out.Stdout), &schema))
+	defs, ok := schema["$defs"].(map[string]any)
+	require.True(t, ok)
+	imgDef, ok := defs["leapmux.v1.ArtifactReportImage"].(map[string]any)
+	require.True(t, ok, "schema must define ArtifactReportImage")
+	props, ok := imgDef["properties"].(map[string]any)
+	require.True(t, ok)
+	dataProp, ok := props["data"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "string", dataProp["type"])
+	assert.Equal(t, "base64", dataProp["contentEncoding"])
 }

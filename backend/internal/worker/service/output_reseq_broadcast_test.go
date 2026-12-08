@@ -26,8 +26,11 @@ type agentMessageCapturingWriter struct {
 
 func (w *agentMessageCapturingWriter) SendResponse(_ *leapmuxv1.InnerRpcResponse) error { return nil }
 func (w *agentMessageCapturingWriter) SendError(_ int32, _ string) error                { return nil }
-func (w *agentMessageCapturingWriter) ChannelID() string                                { return w.channelID }
-func (*agentMessageCapturingWriter) MaxPayloadBudget() int                              { return 0 }
+func (w *agentMessageCapturingWriter) SendErrorWithDetails(_ int32, _ string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
+	return nil
+}
+func (w *agentMessageCapturingWriter) ChannelID() string   { return w.channelID }
+func (*agentMessageCapturingWriter) MaxPayloadBudget() int { return 0 }
 func (*agentMessageCapturingWriter) BindStream(channel.StreamController) (func(), bool) {
 	return func() {}, false
 }

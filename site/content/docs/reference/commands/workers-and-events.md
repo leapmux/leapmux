@@ -2,7 +2,7 @@
 title: "Workers & Events"
 description: "Reference for leapmux worker, ssh, tunnel, events, notify, and notification commands."
 type: docs
-weight: 6
+weight: 7
 ---
 
 <!-- The command tree generates this page. Do not edit it by hand: change the command, then run

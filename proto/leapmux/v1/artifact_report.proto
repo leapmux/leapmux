@@ -29,6 +29,13 @@ message ArtifactReportFilter {
   string column_id = 4;
 }
 message ArtifactReportMetric { string label = 1; string value = 2; string detail = 3; }
+message ArtifactReportImage {
+  // Raster bytes (PNG, JPEG, GIF, or WebP). MIME type and pixel dimensions are
+  // derived authoritatively from `data` and checked against raster contract limits.
+  bytes data = 1;
+  string alt = 2;
+  string caption = 3;
+}
 message ArtifactReportBlock {
   string id = 1;
   string title = 2;
@@ -39,6 +46,7 @@ message ArtifactReportBlock {
     ArtifactReportChart chart = 6;
     string mermaid = 7;
     ArtifactReportGraph graph = 8;
+    ArtifactReportImage image = 9;
   }
 }
 message ArtifactReportChart {

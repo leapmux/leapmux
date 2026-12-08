@@ -98,6 +98,20 @@ func GitToplevel(dir string) (string, bool) {
 	return loc.toplevel, true
 }
 
+// TmpDir returns <git-toplevel>/.leapmux/tmp/<category> for the Git repository
+// that encloses dir, or <dir>/.leapmux/tmp/<category> when dir lies outside a
+// Git repository. The result is absolute when dir is absolute.
+//
+// It uses the top level, not dir itself, because the entry that
+// EnsureTmpExcluded writes, ".leapmux/tmp/", matches only at the top level of
+// the repository.
+func TmpDir(dir, category string) string {
+	if top, ok := GitToplevel(dir); ok {
+		dir = top
+	}
+	return filepath.Join(dir, leapmuxDirName, tmpCategory, category)
+}
+
 // GitInfoExcludePath resolves the local Git info/exclude file path for dir.
 // For linked worktrees (whose gitdir contains a commondir file), it resolves
 // commondir and returns <commondir>/info/exclude; for regular repositories and

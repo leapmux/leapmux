@@ -1,9 +1,12 @@
 import type { Component } from 'solid-js'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
+import Globe from 'lucide-solid/icons/globe'
 import { For, Show } from 'solid-js'
 import { AgentProviderIcon, agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
 import { menuSectionHeader } from '~/styles/shared.css'
@@ -29,6 +32,18 @@ export interface NewTabMenuItemsProps {
   /** Open the New terminal dialog, pre-filled for the target. */
   onNewTerminalAdvanced: () => void
   /**
+   * Open a Browser tab on the target Worker, or the New browser tab dialog
+   * when the account has more than one online Worker to choose from.
+   */
+  onNewBrowser: () => void
+  /**
+   * The target Worker's browser availability. The Browser item is disabled when it reports that the
+   * Worker cannot run one, or that `--browser-enabled` turns them off. Absent
+   * while the info has not arrived, which leaves the item enabled: the tab
+   * itself then states the Worker's answer.
+   */
+  browserInfo?: WorkerBrowserInfo | undefined
+  /**
    * Show the app-level keyboard-shortcut hints on the two dialog items.
    *
    * True only where the items act on the CURRENT tab context, which is what
@@ -48,19 +63,71 @@ export interface NewTabMenuItemsProps {
 }
 
 /**
- * The `Agents` and `Terminals` sections of a new-tab menu.
+ * Why a Worker cannot open a Browser tab, or undefined when it can or when its
+ * availability is unknown.
  *
- * Two menus render this: the tab bar's `+` / overflow menu, which opens a tab
- * at the current tab's working directory, and the branch context menu, which
- * opens one at that branch's checkout. The two used to be the tab bar's private
- * closure, so a branch menu that copied it would have been a second copy to
- * keep in step.
+ * `browserEnabled` false wins: the Worker's owner turned Browser tabs off, so
+ * whether a browser could run there is moot.
+ */
+function browserUnavailableReason(info: WorkerBrowserInfo | undefined): string | undefined {
+  if (info?.browserEnabled === false)
+    return info.browserReason || 'Browser tabs are turned off on this Worker (--browser-enabled=false).'
+  if (info?.browserAvailable === false)
+    return info.browserReason || 'This Worker cannot run a browser.'
+  return undefined
+}
+
+/**
+ * Resolve the effective `browserInfo` for a new-tab menu's Browser item.
  *
- * The component is presentational. It neither fetches the two lists nor decides
- * where the new tab lands: the caller resolves both for the worker it means.
+ * When the target Worker cannot host a browser, the item stays enabled if
+ * another online Worker can host one (or has not reported yet), because
+ * clicking Browser opens the multi-Worker dialog where the user can pick that
+ * host Worker. Only disable when no online Worker can host a browser.
+ */
+export function resolveBrowserMenuInfo(
+  targetWorkerId: string,
+  onlineWorkerIds: readonly string[],
+  readBrowserInfo: (workerId: string) => WorkerBrowserInfo | undefined,
+): WorkerBrowserInfo | undefined {
+  const targetInfo = readBrowserInfo(targetWorkerId)
+  if (!browserUnavailableReason(targetInfo))
+    return targetInfo
+  const others = onlineWorkerIds.filter(id => id !== '' && id !== targetWorkerId)
+  if (others.length === 0)
+    return targetInfo
+  for (const id of others) {
+    if (!browserUnavailableReason(readBrowserInfo(id)))
+      return undefined
+  }
+  return {
+    browserAvailable: false,
+    browserReason: 'No online Worker can run a browser.',
+  }
+}
+
+/**
+ * The `Agents`, `Terminals` and `Browser` sections of a new-tab menu.
+ *
+ * Three menus render this:
+ * - The tab bar's `+` / overflow menu, which opens a tab at the current tab's
+ *   working directory.
+ * - The branch context menu, which opens one at that branch's checkout.
+ * - The repository context menu, which opens one at one checkout of that
+ *   repository.
+ *
+ * The sections used to be the tab bar's private closure, so a menu that copied
+ * them would have been a second copy to keep in step.
+ *
+ * The component is presentational. It fetches neither the two lists nor the
+ * Worker's browser facts, and it does not decide where the new tab lands: the
+ * caller resolves all of these for the worker it means.
  */
 export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
   const disabled = () => Boolean(props.disabledReason)
+  // The block's own reason first: an unreachable Worker answers nothing about
+  // its browser either.
+  const browserDisabledReason = () => props.disabledReason ?? browserUnavailableReason(props.browserInfo)
 
   // Spread-ready shortcut hints, read ONCE each: `getShortcutHintsText`
   // answers undefined when the command has no binding, and the spread keeps
@@ -142,6 +209,18 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
           </DisabledReasonMenuItem>
         )}
       </For>
+      <hr />
+      <li class={menuSectionHeader}>Browser</li>
+      <DisabledReasonMenuItem
+        reason={browserDisabledReason()}
+        data-testid="menu-new-browser"
+        onClick={() => props.onNewBrowser()}
+      >
+        <span class={styles.browserItem}>
+          <Icon icon={Globe} size="sm" />
+          Browser
+        </span>
+      </DisabledReasonMenuItem>
     </>
   )
 }

@@ -11,7 +11,6 @@ import { Dialog } from '~/components/common/Dialog'
 import { showWarnToast } from '~/components/common/Toast'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { createLogger } from '~/lib/logger'
@@ -181,20 +180,9 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
               : {}),
           }}
           affectedTabs={{
-            agents: props.state.tabType === TabType.AGENT
-              ? 1
-              : 0,
-            terminals: props.state.tabType === TabType.TERMINAL
-              ? 1
-              : 0,
-            files: props.state.tabType === TabType.FILE
-              ? 1
-              : 0,
-            images: props.state.tabType === TabType.IMAGE
-              ? 1
-              : 0,
-            // AGENT / TERMINAL closes stop a running process; a FILE or
-            // IMAGE close only drops a viewer. The dialog uses willStop
+            counts: { [props.state.tabType]: 1 },
+            // AGENT / TERMINAL closes stop a running process; a FILE, IMAGE
+            // or BROWSER close stops none. The dialog uses willStop
             // to pick the verb ("will be stopped" vs. "will keep
             // running"), and a closed viewer tab is just gone — there's
             // no process to stop or keep — so the more accurate phrasing

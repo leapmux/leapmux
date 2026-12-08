@@ -18,7 +18,7 @@ import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { repoGitView } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
-import { isAgentTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
+import { isAgentTab, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
 import {
   branchKey,
   checkoutPlaceKey,
@@ -589,6 +589,14 @@ export function buildTree(
 
     // 4. Transient Pending / Offline Place.
     const offline = Boolean(workerId && isWorkerKnownOnline && !isWorkerKnownOnline(workerId))
+    // A hydrated live Browser tab with no workingDir (such as an offline
+    // artifact preview opened from an Artifact tab) has no directory to place
+    // it under, so route it to Viewers. Unhydrated tabs (no payload URL and
+    // not offline yet) stay in Pending until GetTabPayload supplies workingDir.
+    if (isBrowserTab(tab) && !offline && (Boolean(tab.url) || tab.offline)) {
+      viewerNodes.push(root)
+      continue
+    }
     const pKey = offline
       ? compositeKey('pending', 'offline', workerId)
       : 'pending'

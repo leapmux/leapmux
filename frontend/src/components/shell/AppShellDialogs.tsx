@@ -7,7 +7,7 @@ import type { SectionNamePayload } from './SectionNameDialog'
 import type { TabBusyProbe } from './tabBusyProbe'
 import type { TabContext } from './tabContext'
 import type { AgentCreationSubmission, TabCreationCoordinator, TerminalCreationSubmission } from './useTabCreation'
-import type { useTabOperations, WorktreeTabReview } from './useTabOperations'
+import type { NewBrowserTabDialogState, useTabOperations, WorktreeTabReview } from './useTabOperations'
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -23,6 +23,7 @@ import type { RepoRef } from '~/stores/tab.helpers'
 import type { ArtifactViewMode, FileOpenSource, Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
+import { NewBrowserTabDialog } from '~/components/browser/NewBrowserTabDialog'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { KeyPinMismatchDialog } from '~/components/common/KeyPinMismatchDialog'
 import { showWarnToast } from '~/components/common/Toast'
@@ -31,6 +32,7 @@ import { SetGoalDialog } from '~/components/goal/SetGoalDialog'
 import { ChangeBranchDialog } from '~/components/workspace/ChangeBranchDialog'
 import { DeleteBranchDialog } from '~/components/workspace/DeleteBranchDialog'
 import { NewWorkspaceDialog } from '~/components/workspace/NewWorkspaceDialog'
+import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { tabKey } from '~/stores/tab.helpers'
@@ -196,6 +198,7 @@ export interface AppShellDialogStates {
   // a status refresh. That capability is what keeps its <Show> non-keyed.
   lastTabConfirm: UpdatableDialogState<LastTabConfirmState>
   busyTabConfirm: DialogState<BusyTabConfirmState>
+  newBrowserTab: DialogState<NewBrowserTabDialogState>
   keyPinConfirm: DialogState<KeyPinConfirmState>
   confirmLink: DialogState<LinkConfirmState>
   setGoal: DialogState<SetGoalState>
@@ -269,6 +272,10 @@ function createDialogViewIdentity(current: () => unknown) {
 }
 
 export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
+  // The New browser tab dialog offers the online Workers of the account. The
+  // registry is absent only in an isolated test, which has none.
+  const workerRegistry = useWorkerRegistry()
+  const onlineWorkers = () => workerRegistry?.workers().filter(w => w.online) ?? []
   const sectionOps = useSectionOperations({
     // eslint-disable-next-line solid/reactivity -- the store is a stable object, and loadSections a stable callback
     sectionStore: props.sectionStore,
@@ -539,6 +546,17 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             initialObjective={state.initialObjective}
             onSubmit={objective => props.onSetGoal(state.agentId, objective)}
             onClose={() => props.dialogs.setGoal.close()}
+          />
+        )}
+      </Show>
+
+      <Show when={props.dialogs.newBrowserTab.value()} keyed>
+        {state => (
+          <NewBrowserTabDialog
+            initialWorkerId={state.hostWorkerId}
+            workers={onlineWorkers}
+            onOpen={choice => props.tabOps.openBrowserFromDialog(state, choice)}
+            onClose={() => props.dialogs.newBrowserTab.close()}
           />
         )}
       </Show>

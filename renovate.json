@@ -88,6 +88,11 @@
     ],
     "pinDigests": true
   },
+  "customDatasources": {
+    "chrome-for-testing": {
+      "format": "json"
+    }
+  },
   "customManagers": [
     {
       "customType": "regex",

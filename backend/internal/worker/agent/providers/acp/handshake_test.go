@@ -255,6 +255,41 @@ func TestStartACPHandshake_AResumeCarriesTheSessionParams(t *testing.T) {
 	assert.False(t, b.closesSessions, "an agent that advertises no close takes none")
 }
 
+// WorkingDir is empty until the handshake opens the session, and then it is
+// the working directory that the agent started with. A steer of Kiro or Dirac
+// writes its images under it, so a handshake that fails leaves it empty.
+func TestStartACPHandshake_SetsTheWorkingDirOnlyWithTheSession(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		sessionResponse string
+		wantErr         bool
+		wantWorkingDir  string
+	}{
+		"a session that opens":                {sessionResponse: `{"sessionId":"session-9"}`, wantWorkingDir: "/work"},
+		"an answer that holds no session id":  {sessionResponse: `{}`, wantErr: true},
+		"an answer that is no session result": {sessionResponse: `[]`, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newHandshakeRig(t, &handshakePeer{}, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					return json.RawMessage(`{"protocolVersion":1}`)
+				}
+				return json.RawMessage(tc.sessionResponse)
+			})
+			assert.Empty(t, rig.base.WorkingDir(), "no session runs before the handshake")
+
+			_, err := rig.handshake(agent.Options{WorkingDir: "/work"}, acpDefaultSessionConfig)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantWorkingDir, rig.base.WorkingDir())
+		})
+	}
+}
+
 // An agent can raise a control request while it opens the session, before its
 // answer to session/new gives the session id. Grok Build does so for folder
 // trust. The sink learns the session only after that answer, so a request

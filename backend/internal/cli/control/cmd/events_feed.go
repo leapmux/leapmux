@@ -213,7 +213,7 @@ func workerFeedSourceWithChannels(c control.Peer, workerID string, channels *sha
 				}
 				t := &workerWatchTransport{
 					transport: streamevents.NewChannelTransport(ch, slog.Default()),
-					caller:    workerCall{hub: channels.hub, workerID: workerID, ch: ch},
+					caller:    workerCall{workerID: workerID, ch: ch},
 					close:     releaseChannel,
 				}
 				active.Store(t)

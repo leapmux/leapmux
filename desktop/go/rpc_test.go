@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +153,112 @@ func TestHandleCreateTunnelRejectsMissingConfig(t *testing.T) {
 	require.ErrorContains(t, errors.New(response.GetResponse().GetError()), "config is required")
 }
 
+func TestRPCCreateTunnelClassifiesOnlyListenerBindFailures(t *testing.T) {
+	occupied, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = occupied.Close() })
+
+	for _, tc := range []struct {
+		name        string
+		channelErr  error
+		listenerErr error
+		wantReason  desktoppb.TunnelBindFailureReason
+		wantError   string
+	}{
+		{
+			name:       "occupied TCP port",
+			wantReason: desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_IN_USE,
+		},
+		{
+			name:        "address unavailable",
+			listenerErr: syscall.EADDRNOTAVAIL,
+			wantReason:  desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE,
+		},
+		{
+			name:        "protocol not supported",
+			listenerErr: syscall.EPROTONOSUPPORT,
+			wantReason:  desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE,
+		},
+		{
+			name:        "Winsock protocol unavailable",
+			listenerErr: winsockProtocolUnsupported,
+			wantReason:  desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE,
+		},
+		{
+			name:        "Winsock family unavailable",
+			listenerErr: winsockFamilyUnsupported,
+			wantReason:  desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE,
+		},
+		{
+			name:        "Winsock address unavailable",
+			listenerErr: winsockAddressUnavailable,
+			wantReason:  desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_UNAVAILABLE,
+		},
+		{
+			name:        "Winsock port occupied",
+			listenerErr: winsockAddressInUse,
+			wantReason:  desktoppb.TunnelBindFailureReason_TUNNEL_BIND_FAILURE_REASON_ADDRESS_IN_USE,
+		},
+		{
+			name:        "listener permission denied",
+			listenerErr: syscall.EACCES,
+			wantError:   "bind 127.0.0.1:",
+		},
+		{
+			name:       "channel open returns the same errno",
+			channelErr: syscall.EADDRINUSE,
+			wantError:  "open channel to worker",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &App{ctx: t.Context(), tunnels: NewTunnelManager()}
+			connection := installTestConnection(app, mustNewProxy(t, "http://localhost"), nil, "")
+			t.Cleanup(connection.stop)
+			t.Cleanup(app.tunnels.CloseAll)
+			app.tunnels.pool.openCh = func(context.Context, string, string, *tunnelpkg.OpenChannelOptions) (*managedChannel, error) {
+				if tc.channelErr != nil {
+					return nil, tc.channelErr
+				}
+				channel, _ := newTestManagedChannel()
+				return channel, nil
+			}
+			if tc.listenerErr != nil {
+				app.tunnels.listen = func(network, _ string) (net.Listener, error) {
+					return nil, &net.OpError{Op: "listen", Net: network, Err: tc.listenerErr}
+				}
+			}
+			var output bytes.Buffer
+			session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
+			session.handleRequest(t.Context(), &desktoppb.Request{
+				Id: 1,
+				Method: &desktoppb.Request_CreateTunnel{
+					CreateTunnel: &desktoppb.CreateTunnelRequest{Config: &desktoppb.TunnelConfig{
+						WorkerId: "worker", Type: tunnelTypeSocks5,
+						BindAddr: "127.0.0.1", BindPort: int32(occupied.Addr().(*net.TCPAddr).Port),
+						ExpectedUserId: testTunnelOwner, ExpectedWorkerKeysHex: testExpectedWorkerKeysHex,
+						ChannelEpoch: app.tunnels.currentEpoch(),
+					}},
+				},
+			}, nil)
+			frame, err := ReadFrame(&output)
+			require.NoError(t, err)
+			response := frame.GetResponse()
+			require.NotNil(t, response)
+			assert.Empty(t, listTunnelRows(t, app.tunnels, testTunnelOwner))
+			if tc.wantError != "" {
+				assert.Nil(t, response.GetCreateTunnel())
+				assert.Contains(t, response.GetError(), tc.wantError)
+				return
+			}
+			require.Empty(t, response.GetError())
+			failure := response.GetCreateTunnel().GetBindFailure()
+			require.NotNil(t, failure)
+			assert.Equal(t, tc.wantReason, failure.GetReason())
+			assert.Contains(t, failure.GetMessage(), "bind "+occupied.Addr().String())
+		})
+	}
+}
+
 func TestHandleResetTunnelsAcksOK(t *testing.T) {
 	setTestHome(t)
 	app := NewApp("")
@@ -264,9 +371,9 @@ func TestHandleListTunnelsMapsTunnelInfos(t *testing.T) {
 			BindAddr: "127.0.0.1", BindPort: ln.Addr().(*net.TCPAddr).Port,
 			TargetAddr: "10.0.0.9", TargetPort: 8080,
 		},
-		expect:   channelExpectation{userID: testTunnelOwner},
-		listener: ln,
-		cancel:   cancel,
+		expect:    channelExpectation{userID: testTunnelOwner},
+		listeners: []net.Listener{ln},
+		cancel:    cancel,
 	}
 	app.tunnels.mu.Unlock()
 

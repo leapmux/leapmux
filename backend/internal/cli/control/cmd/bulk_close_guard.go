@@ -7,12 +7,15 @@ import (
 	"slices"
 	"strings"
 
+	"connectrpc.com/connect/v2"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
+	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
@@ -21,15 +24,39 @@ type bulkTabCloseReview struct {
 	BusyOverride bool                                `json:"busy_override,omitempty"`
 }
 
+type bulkCloseGuardOptions struct {
+	allowBusy            bool
+	keep                 bool
+	allowArchivedBrowser bool
+	skipGitInspect       bool
+}
+
 // guardBulkCloseTabs reviews the complete ordinary close set on each Worker.
 // A Keep choice preserves dirty checkouts. The busy override allows the
 // operation to proceed after reviewing busy, dirty, or unavailable results.
+//
+// Browser close refusals come from WorkerBrowserService.CheckBrowserClose and
+// take precedence whatever allowBusy says: an agent may close only a Browser
+// tab that it has permission and control to close. FailedPrecondition or
+// PermissionDenied from CheckBrowserClose are refusals, not probe failures
+// that --allow-busy overrides.
 func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy, keep bool) (bulkTabCloseReview, error) {
-	// Non-Git tabs (image viewers, artifact viewers, and the artifact library)
-	// have no process or checkout. Keep them in the caller's canonical close
-	// batch without contacting their Workers for busy/dirty probes.
+	return guardBulkCloseTabsWithOptions(printer, cc, tabs, bulkCloseGuardOptions{
+		allowBusy: allowBusy,
+		keep:      keep,
+	})
+}
+
+func guardBulkCloseTabsWithOptions(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, opts bulkCloseGuardOptions) (bulkTabCloseReview, error) {
+	if len(tabs) == 0 {
+		return bulkTabCloseReview{}, nil
+	}
+	// Non-Git viewer tabs (image viewers, artifact viewers, and the artifact
+	// library) have no process, checkout, or Worker close guard. Keep them in
+	// the caller's canonical close batch without contacting their Workers for
+	// busy/dirty probes.
 	probeTabs := slices.DeleteFunc(slices.Clone(tabs), func(tab crdt.TabRef) bool {
-		return !tabTypeParticipatesInGit(tab.TabType)
+		return !tabcreation.TabTypeParticipatesInGit(tab.TabType)
 	})
 	byWorker, order, workerless := groupTabsByWorker(probeTabs, cc.bs.State)
 
@@ -39,33 +66,55 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 	}
 
 	type workerGuardResult struct {
-		busy     []tabBusyReason
-		review   *leapmuxv1.InspectTabsCloseResponse
-		probeErr error
+		busy           []tabBusyReason
+		review         *leapmuxv1.InspectTabsCloseResponse
+		probeErr       error
+		browserRefusal error
 	}
 	results := make([]workerGuardResult, len(order))
 	var g errgroup.Group
 	g.SetLimit(detailFanoutLimit)
 	for i, workerID := range order {
 		refs := byWorker[workerID]
+		var browserTabIDs []string
+		for _, ref := range refs {
+			if ref.TabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+				browserTabIDs = append(browserTabIDs, ref.TabID)
+			}
+		}
 		g.Go(func() error {
 			chanErr := withBestEffortWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
 				if w.openErr != nil {
 					return w.openErr
 				}
 				result := &results[i]
-				var busyErr, reviewErr error
+				var busyErr, reviewErr, browserCloseErr error
 				var wg errgroup.Group
 				wg.Go(func() error {
 					result.busy, busyErr = inspectTabsBusyOnChannel(cc.ctx, w, refs)
 					return nil
 				})
-				wg.Go(func() error {
-					result.review, reviewErr = inspectTabsCloseOnChannel(cc.ctx, w, refs)
-					return nil
-				})
+				if !opts.skipGitInspect {
+					wg.Go(func() error {
+						result.review, reviewErr = inspectTabsCloseOnChannel(cc.ctx, w, refs)
+						return nil
+					})
+				}
+				if len(browserTabIDs) > 0 {
+					wg.Go(func() error {
+						browserCloseErr = checkBrowserCloseOnChannel(cc.ctx, w, browserTabIDs)
+						return nil
+					})
+				}
 				_ = wg.Wait()
-				result.probeErr = errors.Join(busyErr, reviewErr)
+				if browserCloseErr != nil {
+					if isBrowserCloseRefusal(browserCloseErr, opts.allowArchivedBrowser) {
+						result.browserRefusal = browserCloseErr
+					} else if opts.allowArchivedBrowser && isBrowserArchivedError(browserCloseErr) {
+						browserCloseErr = nil
+					}
+				}
+				result.probeErr = errors.Join(busyErr, reviewErr, browserCloseErr)
 				return nil
 			})
 			if chanErr != nil {
@@ -75,6 +124,12 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 		})
 	}
 	_ = g.Wait()
+
+	for _, result := range results {
+		if result.browserRefusal != nil {
+			return bulkTabCloseReview{}, result.browserRefusal
+		}
+	}
 
 	var review bulkTabCloseReview
 	var busy, dirty []tabBusyReason
@@ -101,17 +156,45 @@ func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, 
 	switch {
 	case len(busy) > 0:
 		refusal = errTabBusyRefused(busy)
-	case !keep && len(dirty) > 0:
+	case !opts.keep && len(dirty) > 0:
 		refusal = errTabBusyRefused(dirty)
 	default:
 		refusal = busyCloseRefusal(nil, errors.Join(probeErrors...))
 	}
-	if refusal != nil && allowBusy {
+	if refusal != nil && opts.allowBusy {
 		review.BusyOverride = true
 		_ = printer.Notice("warning: --allow-busy overrides the close review. %s", termsanitize.SingleLine(refusal.Error()))
 		refusal = nil
 	}
 	return review, refusal
+}
+
+func isBrowserArchivedError(err error) bool {
+	var rpcErr *channelwire.RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Reason == leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_BROWSER_ARCHIVED
+}
+
+func isBrowserCloseRefusal(err error, allowArchivedBrowser bool) bool {
+	switch connect.CodeOf(err) {
+	case connect.CodeFailedPrecondition:
+		return !allowArchivedBrowser || !isBrowserArchivedError(err)
+	case connect.CodePermissionDenied:
+		return true
+	default:
+		return false
+	}
+}
+
+// checkBrowserCloseOnChannel calls WorkerBrowserService.CheckBrowserClose over
+// an already-open Worker channel for the listed browser tab IDs.
+func checkBrowserCloseOnChannel(ctx context.Context, w workerCall, tabIDs []string) error {
+	if len(tabIDs) == 0 {
+		return nil
+	}
+	var resp leapmuxv1.CheckBrowserCloseResponse
+	return w.Call(ctx, leapmuxv1connect.WorkerBrowserServiceCheckBrowserCloseProcedure, &leapmuxv1.CheckBrowserCloseRequest{
+		TabIds: tabIDs,
+	}, &resp)
 }
 
 func checkoutLabel(checkout *leapmuxv1.TabCloseCheckoutReview) string {
@@ -133,7 +216,7 @@ func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.Ta
 func inspectTabsCloseWithOptions(ctx context.Context, w workerCall, refs []crdt.TabRef, prepareCheckoutActions bool) (*leapmuxv1.InspectTabsCloseResponse, error) {
 	idents := make([]*leapmuxv1.TabIdent, 0, len(refs))
 	for _, ref := range refs {
-		if !tabTypeParticipatesInGit(ref.TabType) {
+		if !tabcreation.TabTypeParticipatesInGit(ref.TabType) {
 			continue
 		}
 		idents = append(idents, &leapmuxv1.TabIdent{

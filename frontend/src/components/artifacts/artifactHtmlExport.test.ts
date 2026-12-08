@@ -2,7 +2,8 @@ import type { ArtifactBody } from './artifactData'
 import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { ArtifactChartShape, ArtifactChartSnapshotSchema, ArtifactReportSchema, ArtifactReportTableSchema } from '~/generated/proto/leapmux/v1/artifact_report_pb'
+import { renderPlainOrSource } from '~/lib/markdownProcessor'
 import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_CLASS } from '~/lib/markdownSourceFallback'
 import * as markdownWorkerClient from '~/lib/markdownWorkerClient'
@@ -251,6 +252,11 @@ describe('buildPortableArtifactHtml', () => {
   })
 
   it('exports CAROUSEL, TABLE, CHART, CSV, TSV, IMAGE, and SVG (SVG via base64 img, never inline)', async () => {
+    vi.spyOn(markdownWorkerClient, 'renderMarkdownInWorker').mockImplementation(async (markdown, _themes, _cacheKey, options) => ({
+      document: renderPlainOrSource(markdown, options).document,
+      retryable: false,
+      styles: {},
+    }))
     const carouselHtml = await buildPortableArtifactHtml({
       body: makeBody(ArtifactKind.CAROUSEL, new TextEncoder().encode('Slide one\n<!-- slide -->\nSlide two'), { title: 'Deck' }),
     })
@@ -415,5 +421,50 @@ describe('buildPortableArtifactHtml', () => {
         body: makeBody(kind, Uint8Array.of(1, 2, 3)),
       })).rejects.toThrow(/does not support portable HTML export/u)
     }
+  })
+
+  it('embeds validated ArtifactReportImage blocks as base64 data URIs with escaped captions', async () => {
+    const pngBytes = new Uint8Array(24)
+    pngBytes.set([
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+    ], 0)
+    const pngView = new DataView(pngBytes.buffer)
+    pngView.setUint32(8, 13)
+    pngBytes.set([0x49, 0x48, 0x44, 0x52], 12)
+    pngView.setUint32(16, 100)
+    pngView.setUint32(20, 60)
+
+    const reportJson = toJsonString(ArtifactReportSchema, create(ArtifactReportSchema, {
+      version: 1,
+      title: 'Visual QA',
+      blocks: [
+        {
+          id: 'shot',
+          title: 'Screenshot',
+          body: {
+            case: 'image',
+            value: {
+              data: pngBytes,
+              alt: 'Login "screen"',
+              caption: 'Captured <script>x</script>',
+            },
+          },
+        },
+      ],
+    }))
+    const html = await buildPortableArtifactHtml({
+      body: makeBody(ArtifactKind.REPORT, new TextEncoder().encode(reportJson), { title: 'Visual QA' }),
+    })
+    expect(html).toContain('src="data:image/png;base64,')
+    expect(html).toContain('alt="Login &quot;screen&quot;"')
+    expect(html).toContain('<figcaption>Captured &lt;script&gt;x&lt;/script&gt;</figcaption>')
+    expect(html).not.toContain('<script>x</script>')
   })
 })

@@ -2,7 +2,7 @@
 title: "Agent Skills"
 description: "Install and auto-sync curated LeapMux Agent Skills so your coding agents can delegate parallel worktrees, run cross-provider reviews, hold councils, and hand off tasks."
 type: docs
-weight: 8
+weight: 9
 ---
 
 Install the bundled Agent Skills to teach your coding agents how to use LeapMux. Choose the skill for the task. For example, install `leapmux` for CLI control, `leapmux-artifacts` for plans, Markdown documents, screenshots, UI mockups, visualizations, reports, and interactive HTML previews, or `leapmux-help` for setup and troubleshooting. The app recognizes supported Markdown artifacts in replies with or without an installed skill.

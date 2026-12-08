@@ -28,7 +28,8 @@ service WorkerPrivateService {
   // followed by live events.
   // Each event on the stream is filtered by the caller's per-kind scope
   // (file:read for FILE tabs and quake directories, agent:read for AGENT/IMAGE,
-  // artifact:read for ARTIFACT/ARTIFACTS, terminal:read for TERMINAL, etc.).
+  // artifact:read for ARTIFACT/ARTIFACTS, browser:read for BROWSER,
+  // terminal:read for TERMINAL, etc.).
   rpc WatchWorkerPrivateEvents(WatchWorkerPrivateEventsRequest) returns (stream WorkerPrivateEvent) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
@@ -36,15 +37,20 @@ service WorkerPrivateService {
   // RegisterTabPayload persists (tab_id, payload) on the worker (user is
   // implied by the authenticated principal). The payload is plaintext on the
   // wire -- this RPC must travel via E2EE. Emits TabPayloadRegistered.
-  // Handlers enforce per-kind read/write scopes (file:read for FILE, agent:read
-  // for IMAGE, artifact:read for ARTIFACTS, artifact:write for ARTIFACT).
+  // The method requires worker:read; the handler then requires workspace:write
+  // plus the tab kind's own scope (file:read for FILE, agent:read for IMAGE,
+  // artifact:read for ARTIFACTS, artifact:write for ARTIFACT, browser:write
+  // for BROWSER, and tunnel:open when a BROWSER tab routes through another
+  // Worker).
   rpc RegisterTabPayload(RegisterTabPayloadRequest) returns (RegisterTabPayloadResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
 
   // GetTabPayload returns the worker-stored payload for a tab. Used by
   // late-joining clients that received a TabRecord via the CRDT before the
-  // corresponding TabPayloadRegistered event. Enforces the tab kind's read scope.
+  // corresponding TabPayloadRegistered event.
+  // The method requires worker:read; the handler then enforces the stored
+  // payload kind's read scope and answers NotFound when ungranted.
   rpc GetTabPayload(GetTabPayloadRequest) returns (GetTabPayloadResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
@@ -189,10 +195,11 @@ message TabPayload {
   string working_dir = 1;
 
   oneof kind {
-    FileTabPayload  file  = 2;
-    ImageTabPayload image = 3;
-    ArtifactAddress artifact = 4;
+    FileTabPayload            file             = 2;
+    ImageTabPayload           image            = 3;
+    ArtifactAddress           artifact         = 4;
     ArtifactLibraryTabPayload artifact_library = 5;
+    BrowserTabPayload         browser          = 6;
   }
 }
 
@@ -230,6 +237,60 @@ message ImageTabPayload {
   // the provider knew (a tool name, a file basename); there is nothing on the
   // resolve path that could recover it.
   string title = 4;
+}
+
+// InlineBrowserArtifactDocument carries UTF-8 HTML or SVG bytes directly when
+// the source artifact lives on another Worker.
+message InlineBrowserArtifactDocument {
+  // Raw UTF-8 bytes (<= maxArtifactSourceBytes).
+  bytes content = 1;
+  // Allowlisted to text/html or image/svg+xml.
+  string media_type = 2;
+}
+
+message BrowserArtifactDocument {
+  oneof source {
+    // Same-Worker artifact reference resolved locally on open (HTML or SVG only).
+    ArtifactAddress address = 1;
+    // Cross-Worker fallback when the artifact lives on another Worker.
+    InlineBrowserArtifactDocument inline = 2;
+  }
+  string title = 3;
+}
+
+// BrowserTabPayload is the creation data of a BROWSER tab. The Worker rewrites
+// url, title and bound_agent_id in place (UpdateWorkerTabPayload) and publishes
+// TabPayloadRegistered again, so that a restarted Worker and a late client
+// read the current values.
+message BrowserTabPayload {
+  // The URL that the tab opens, and later the last committed main-frame URL of
+  // its active page. "about:blank" when a user opened the tab without one.
+  // Its scheme is http or https, or it is about:blank.
+  string url = 1;
+  // The agent or terminal tab that opened this tab; empty when a user opened
+  // it. The Worker sets it from the caller's SourceTabID; a request must leave
+  // it empty.
+  string owner_tab_id = 2;
+  // The agent that uses this tab as a default and receives the user's
+  // element picks by default. Empty when none is bound. The agent
+  // may run on another Worker of the user.
+  string bound_agent_id = 3;
+  // The Worker whose network carries this tab's traffic; empty is this Worker.
+  // A routed tab's proxy dials every destination through that Worker, which
+  // applies the browser egress policy.
+  string network_worker_id = 4;
+  // The title of the active page. Clients can label a background tab from
+  // this payload before they open a WatchBrowser stream.
+  string title = 5;
+  // The Worker starts at 1 and increments this on every payload edit.
+  // A creation request and its optimistic client state use 0.
+  uint64 revision = 6;
+  // When true, the tab's EgressProxy denies all external/LAN/loopback dials
+  // and serves only its own staged .doc.leapmux.invalid documents.
+  bool offline = 7;
+  // Initial HTML/SVG artifact document staged into <DataDir>/browser/documents/<tab_id>/
+  // on tab creation. Requires `offline == true`, `url == ""`, and `network_worker_id == ""`.
+  BrowserArtifactDocument initial_document = 8;
 }
 
 message TabPayloadRegistered {

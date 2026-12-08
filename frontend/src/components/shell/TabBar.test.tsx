@@ -1049,9 +1049,12 @@ describe('tabBar mobile variant', () => {
       [
         ...screen.getByTestId('tab-bar').querySelectorAll('button'),
       ]
+        // The "+" dropdown's menu items render inline (the mock above draws
+        // its children in place) -- they are not bar chrome, labelled or not.
+        // Each one carries a menu item role; only the controls without one
+        // carry the layout.
+        .filter(b => !b.getAttribute('role')?.startsWith('menuitem'))
         .map(b => b.getAttribute('aria-label') ?? b.dataset.testid ?? '')
-        // The "+" dropdown's menu items render inline with no label — they are
-        // not bar chrome; only the labelled controls carry the layout.
         .filter(label => label !== '')
 
     const rendered = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)

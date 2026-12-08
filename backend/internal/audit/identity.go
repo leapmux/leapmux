@@ -30,6 +30,9 @@ package audit
 var identityComparisonSites = map[string]string{
 	// Recovery accepts only a nonzero row owner matching the delivered Worker identity.
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
+	// Browser call cancellation requires a matching, nonzero owner.
+	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
+	"internal/worker/service.browserSessionOwnedBy":         "TestBrowserSessionRequiresMatchingOwner",
 	// ---- hub/service: grant polarity (false means "deny") ----
 
 	// Workspace access is owner-only, and this is the single door onto it.
@@ -178,8 +181,8 @@ var identityComparisonSites = map[string]string{
 	// a zero identity on either side: an unnamed caller must not consume a
 	// stored selection, and a selection that was stored for no owner must
 	// authorize nobody.
-	"internal/worker/service.(*reviewedGitSelections).read":          "TestReviewedGitSelectionsRejectZeroOwners",
-	"internal/worker/service.(*Service).closeRetiredTabWithPreproof": "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
+	"internal/worker/service.(*reviewedGitSelections).read":        "TestReviewedGitSelectionsRejectZeroOwners",
+	"internal/worker/service.(*Service).closeRetiredTabWithCaller": "TestTabRetirementWorkspaceCleanupRequiresProofBeforeRevoking",
 	// The artifact gates admit only the Worker owner, on top of the dispatcher's
 	// owner gate. The publication commits compare again because the owner can
 	// change between admission and commit. A zero id on either side refuses.

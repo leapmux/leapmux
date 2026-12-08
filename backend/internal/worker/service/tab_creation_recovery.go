@@ -164,6 +164,11 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 			return errors.New("pending payload creation has no creation grant")
 		}
 		request = &leapmuxv1.RegisterTabPayloadRequest{}
+	case leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		if !callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_BROWSER) || !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE) {
+			return errors.New("pending browser creation has no creation grant")
+		}
+		request = &leapmuxv1.RegisterTabPayloadRequest{}
 	case leapmuxv1.TabType_TAB_TYPE_ARTIFACT:
 		if !caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ) ||
 			!caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_WRITE) ||
@@ -193,8 +198,15 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 		if err != nil || int64(kind) != row.TabType || request.GetCreation().GetTabId() != row.TabID {
 			return errors.New("pending tab payload does not match its creation record")
 		}
+		if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+			if err := svc.authorizeBrowserPayloadGrants(caller, request.GetPayload()); err != nil {
+				return err
+			}
+		}
 		if kind != leapmuxv1.TabType_TAB_TYPE_ARTIFACT {
-			svc.handleRegisterTabPayload(ctx, caller, request, private)
+			// The inner function, not the RPC entry: the stored request already
+			// holds the owner that the entry stamped.
+			svc.registerTabPayloadCreation(ctx, caller, request, kind, private)
 			break
 		}
 		// The pending row, payload and pin committed together after direct

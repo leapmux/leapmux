@@ -59,7 +59,7 @@ describe('parseMarkdownTableRow', () => {
 })
 
 describe('parseConfigReferenceMarkdown', () => {
-  it('parses the real configuration-reference.md into all sections and 21 Prometheus metrics', () => {
+  it('parses the real configuration-reference.md into all sections and 22 Prometheus metrics', () => {
     const markdown = readFileSync(REAL_CONFIG_REF_PATH, 'utf8')
     const data = parseConfigReferenceMarkdown(markdown)
 
@@ -103,11 +103,22 @@ describe('parseConfigReferenceMarkdown', () => {
     const workerSection = data.sections.find(section => section.id === 'worker-configuration')
     expect(workerSection.groups.map(group => group.id)).toEqual([
       'worker-options',
+      'browser-options',
       'timeout-and-limit-options',
       'worker-sqlite-options',
     ])
     const workerOptions = workerSection.groups.find(group => group.id === 'worker-options')
     expect(workerOptions.entries.map(entry => entry.config_key)).toContain('ssh_enabled')
+    const browserOptions = workerSection.groups.find(group => group.id === 'browser-options')
+    expect(browserOptions.entries.map(entry => entry.config_key)).toEqual([
+      'browser_enabled',
+      'browser_executable',
+      'browser_download',
+      'browser_idle_timeout',
+      'browser_max_sessions',
+      'browser_no_sandbox',
+      'browser_window',
+    ])
 
     const storageSection = data.sections.find(section => section.id === 'storage-backends')
     expect(storageSection.groups.map(group => group.id)).toEqual([
@@ -118,7 +129,7 @@ describe('parseConfigReferenceMarkdown', () => {
     const pgGroup = storageSection.groups.find(group => group.id === 'postgresql-cockroachdb-and-yugabytedb')
     expect(pgGroup.key_prefix).toBe('storage.<name>.*')
 
-    expect(data.metrics).toHaveLength(21)
+    expect(data.metrics).toHaveLength(22)
     for (const metric of data.metrics) {
       expect(metric.name.startsWith('leapmux_')).toBe(true)
       expect(['Counter', 'Gauge', 'Histogram']).toContain(metric.type)
@@ -211,7 +222,7 @@ describe('generateConfigReference', () => {
       expect(textA.endsWith('\n')).toBe(true)
       const parsed = JSON.parse(textA)
       expect(parsed.schema_version).toBe(1)
-      expect(parsed.metrics).toHaveLength(21)
+      expect(parsed.metrics).toHaveLength(22)
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

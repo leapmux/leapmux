@@ -262,16 +262,45 @@ export const HEADERS_TS_NAMES = {
   credentialRejected: 'CREDENTIAL_REJECTED_HEADER',
 }
 
+/** Session cookie spelling -> the Go constant the Hub and the desktop sidecar read. */
+export const SESSION_COOKIE_GO_NAMES = {
+  plain: 'SessionCookieName',
+  secure: 'SecureSessionCookieName',
+}
+
+/** Session cookie spelling -> the TS constant the E2E helpers read. */
+export const SESSION_COOKIE_TS_NAMES = {
+  plain: 'SESSION_COOKIE_NAME',
+  secure: 'SECURE_SESSION_COOKIE_NAME',
+}
+
 export function checkHeaders(h) {
+  const { sessionCookies, ...headers } = h
   for (const key of Object.keys(HEADERS_GO_NAMES)) {
-    const value = h[key]
+    const value = headers[key]
     mustBe(value != null, 'headers.json', `${key} is missing from headers.json`)
     mustBe(/^Leapmux-[A-Za-z-]+$/.test(value), 'headers.json', `${key} must be a Leapmux-Namespaced-Header token (got ${JSON.stringify(value)})`)
   }
-  checkTableCoverage('headers.json', 'headers', Object.keys(h), [
+  checkTableCoverage('headers.json', 'headers', Object.keys(headers), [
     ['HEADERS_GO_NAMES', HEADERS_GO_NAMES],
     ['HEADERS_TS_NAMES', HEADERS_TS_NAMES],
   ])
+  mustBe(
+    sessionCookies && typeof sessionCookies === 'object' && !Array.isArray(sessionCookies),
+    'headers.json',
+    'sessionCookies must be an object',
+  )
+  checkTableCoverage('headers.json', 'sessionCookies', Object.keys(sessionCookies), [
+    ['SESSION_COOKIE_GO_NAMES', SESSION_COOKIE_GO_NAMES],
+    ['SESSION_COOKIE_TS_NAMES', SESSION_COOKIE_TS_NAMES],
+  ])
+  // A browser accepts a __Host- cookie only with Secure, Path=/ and no Domain,
+  // so the TLS spelling is the plain name with that prefix and nothing else.
+  mustBe(
+    sessionCookies.secure === `__Host-${sessionCookies.plain}`,
+    'headers.json',
+    `sessionCookies.secure must be "__Host-" plus sessionCookies.plain (got ${JSON.stringify(sessionCookies.secure)})`,
+  )
   return {}
 }
 
@@ -611,6 +640,54 @@ export function checkPagination(v) {
 }
 
 // ---------------------------------------------------------------------------
+// browser-activity: retained capacity of a Browser tab's activity log
+// ---------------------------------------------------------------------------
+
+export function checkBrowserActivity(v) {
+  mustBe(Number.isSafeInteger(v.maxEntries) && v.maxEntries > 0, 'browser-activity.json', 'maxEntries must be a positive safe integer')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
+// browser-viewport: dimension and scale limits of a Browser tab viewport
+// ---------------------------------------------------------------------------
+
+export function checkBrowserViewport(v) {
+  mustBe(Number.isSafeInteger(v.minSizePx) && v.minSizePx > 0, 'browser-viewport.json', 'minSizePx must be a positive safe integer')
+  mustBe(Number.isSafeInteger(v.maxSizePx) && v.maxSizePx > 0, 'browser-viewport.json', 'maxSizePx must be a positive safe integer')
+  mustBe(v.minSizePx <= v.maxSizePx, 'browser-viewport.json', 'minSizePx must not exceed maxSizePx')
+  mustBe(Number.isFinite(v.maxDeviceScaleFactor) && v.maxDeviceScaleFactor > 0, 'browser-viewport.json', 'maxDeviceScaleFactor must be a positive finite number')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
+// browser-documents: reserved synthetic host suffixes for offline documents
+// ---------------------------------------------------------------------------
+
+export function checkBrowserDocuments(v) {
+  mustBe(typeof v.primaryHostSuffix === 'string' && v.primaryHostSuffix.startsWith('.'), 'browser-documents.json', 'primaryHostSuffix must start with a dot')
+  mustBe(Array.isArray(v.reservedHostSuffixes) && v.reservedHostSuffixes.length > 0, 'browser-documents.json', 'reservedHostSuffixes must be a non-empty array')
+  for (const suffix of v.reservedHostSuffixes) {
+    mustBe(typeof suffix === 'string' && suffix.startsWith('.'), 'browser-documents.json', 'each reservedHostSuffixes entry must start with a dot')
+    mustBe(suffix === suffix.toLowerCase(), 'browser-documents.json', 'each reservedHostSuffixes entry must be lowercase')
+  }
+  mustBe(v.reservedHostSuffixes.includes(v.primaryHostSuffix), 'browser-documents.json', 'reservedHostSuffixes must contain primaryHostSuffix')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
+// browser-pick: shared wire tokens for fenced browser-pick chat blocks
+// ---------------------------------------------------------------------------
+
+export function checkBrowserPick(v) {
+  mustBe(typeof v.fenceInfo === 'string' && v.fenceInfo.length > 0, 'browser-pick.json', 'fenceInfo must be a non-empty string')
+  mustBe(typeof v.approximateNote === 'string' && v.approximateNote.length > 0, 'browser-pick.json', 'approximateNote must be a non-empty string')
+  mustBe(typeof v.instructionPrefix === 'string' && v.instructionPrefix.length > 0, 'browser-pick.json', 'instructionPrefix must be a non-empty string')
+  mustBe(Number.isSafeInteger(v.maxErrors) && v.maxErrors > 0, 'browser-pick.json', 'maxErrors must be a positive safe integer')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
 // terminal: the scrollback of a rendered terminal
 // ---------------------------------------------------------------------------
 
@@ -630,6 +707,26 @@ export function checkFileRead(v, wire) {
   // max_message_size, and the stated default never applies.
   mustBe(v.readLimitBytes <= wire.maxMessageSizeBytes, 'file-read.json', `readLimitBytes must be <= maxMessageSizeBytes in wire.json (${wire.maxMessageSizeBytes}), the default payload budget that caps every read`)
   mustBe(v.readLimitBytes % 1024 === 0, 'file-read.json', 'readLimitBytes must be a whole number of KiB, because the help text of `leapmux file read --limit` and `git read --limit` states the default in KiB')
+  return {}
+}
+
+// ---------------------------------------------------------------------------
+// browser-files: the limits of the files that the user gives a page
+// ---------------------------------------------------------------------------
+
+/**
+ * The envelope that a ProvideBrowserFiles request needs beside its file bytes: the tab, the chooser, and each file's
+ * name and field tags. 1 MiB holds 8 names of 255 bytes many times over.
+ */
+const PROVIDED_FILES_ENVELOPE_BYTES = 1 << 20
+
+export function checkBrowserFiles(v, wire) {
+  mustBe(Number.isSafeInteger(v.providedFilesMax) && v.providedFilesMax > 0, 'browser-files.json', 'providedFilesMax must be a positive safe integer')
+  mustBe(Number.isSafeInteger(v.providedBytesMax) && v.providedBytesMax > 0, 'browser-files.json', 'providedBytesMax must be a positive safe integer')
+  mustBe(v.providedBytesMax % (1 << 20) === 0, 'browser-files.json', 'providedBytesMax must be a whole number of MiB, because the worker\'s refusal states it in MiB')
+  // The files travel in one request, which the default payload budget caps;
+  // without room for the envelope, a request at the limit would not fit.
+  mustBe(v.providedBytesMax + PROVIDED_FILES_ENVELOPE_BYTES <= wire.maxMessageSizeBytes, 'browser-files.json', `providedBytesMax must leave ${PROVIDED_FILES_ENVELOPE_BYTES} bytes of maxMessageSizeBytes in wire.json (${wire.maxMessageSizeBytes}) for the request's envelope`)
   return {}
 }
 
@@ -2018,6 +2115,8 @@ ${block('light')}
 ${block('dark')}
 \t}
 }`
+  const primary = /^rgb\((\d+) (\d+) (\d+)\)$/.exec(t.light['--primary'] ?? '')?.slice(1).map(Number)
+  mustBe(primary != null && primary.every(channel => channel <= 255), 'theme-default.json', 'light --primary must be an rgb(R G B) color')
   return `${GO_HEADER('theme-default.json')}package contracts
 
 // OAuthPagePaletteCSS is the default palette's curated subset for the
@@ -2027,6 +2126,11 @@ ${block('dark')}
 // --success-subtle are the palette's --lm-danger-subtle and
 // --lm-success-subtle: the pages have no lm- namespace to keep).
 const OAuthPagePaletteCSS = ${goRawString(css)}
+
+// PrimaryLightRGB is the light palette's --primary, the teal of primary
+// actions, as red, green, and blue. The Worker's element picker draws its
+// highlight in it.
+var PrimaryLightRGB = [3]uint8{${primary.join(', ')}}
 `
 }
 
@@ -2606,11 +2710,6 @@ export const DESKTOP_RS_EVENT_NAMES = {
   sshAuthStateChanged: 'EVENT_SSH_AUTH_STATE_CHANGED',
 }
 
-export const DESKTOP_GO_SESSION_COOKIE_NAMES = {
-  plain: 'SessionCookieName',
-  secure: 'SecureSessionCookieName',
-}
-
 // Tauri events whose only Rust emission sites sit inside
 // #[cfg(target_os = "macos")] code (the native app menu; Linux and Windows
 // render the menu in the webview). Their consts carry a non-macOS
@@ -2824,9 +2923,6 @@ export function checkDesktop(d) {
     ['DESKTOP_RS_EVENT_NAMES', DESKTOP_RS_EVENT_NAMES],
     ['DESKTOP_TS_EVENT_NAMES', DESKTOP_TS_EVENT_NAMES],
   ])
-  checkTableCoverage('desktop.json', 'sessionCookies', Object.keys(d.sessionCookies), [
-    ['DESKTOP_GO_SESSION_COOKIE_NAMES', DESKTOP_GO_SESSION_COOKIE_NAMES],
-  ])
   mustBe(
     d.ipcHeaders && typeof d.ipcHeaders === 'object' && !Array.isArray(d.ipcHeaders),
     'desktop.json',
@@ -2903,13 +2999,6 @@ const (
 ${goConstBlock(Object.keys(DESKTOP_GO_ENV_NAMES).map(k => ({
   name: DESKTOP_GO_ENV_NAMES[k],
   value: jsonString(d.envVars[k]),
-})))}
-)
-
-const (
-${goConstBlock(Object.keys(DESKTOP_GO_SESSION_COOKIE_NAMES).map(k => ({
-  name: DESKTOP_GO_SESSION_COOKIE_NAMES[k],
-  value: jsonString(d.sessionCookies[k]),
 })))}
 )
 
@@ -8190,6 +8279,15 @@ ${goConstBlock(Object.keys(HEADERS_GO_NAMES).map(k => ({
   value: jsonString(h[k]),
 })))}
 )
+
+// The Hub session cookie: the plain name without TLS, the __Host- name with
+// TLS. The Hub sets it, and the desktop sidecar filters its jar by it.
+const (
+${goConstBlock(Object.keys(SESSION_COOKIE_GO_NAMES).map(k => ({
+  name: SESSION_COOKIE_GO_NAMES[k],
+  value: jsonString(h.sessionCookies[k]),
+})))}
+)
 `
 }
 
@@ -8197,7 +8295,10 @@ export function emitTsHeaders(h) {
   const lines = Object.keys(HEADERS_TS_NAMES)
     .map(k => `export const ${HEADERS_TS_NAMES[k]} = ${jsonString(h[k])} as const\n`)
     .join('')
-  return `${TS_HEADER('headers.json')}\n// HTTP headers the hub sets and the browser reads (fetch lowercases them).\n${lines}`
+  const cookies = Object.keys(SESSION_COOKIE_TS_NAMES)
+    .map(k => `export const ${SESSION_COOKIE_TS_NAMES[k]} = ${jsonString(h.sessionCookies[k])} as const\n`)
+    .join('')
+  return `${TS_HEADER('headers.json')}\n// HTTP headers the hub sets and the browser reads (fetch lowercases them).\n${lines}\n// The Hub session cookie: the plain name without TLS, the __Host- name with TLS.\n${cookies}`
 }
 
 export function emitGoListen(l) {
@@ -8414,6 +8515,118 @@ export const MAX_PAGE_LIMIT = ${v.maxPageLimit} as const
 `
 }
 
+export function emitGoBrowserActivity(v) {
+  return `${GO_HEADER('browser-activity.json')}package contracts
+
+// BrowserActivityMaxEntries is the capacity of a Browser tab's activity log.
+const BrowserActivityMaxEntries = ${v.maxEntries}
+`
+}
+
+export function emitTsBrowserActivity(v) {
+  return `${TS_HEADER('browser-activity.json')}
+/** The capacity of a Browser tab's activity log. */
+export const BROWSER_ACTIVITY_MAX_ENTRIES = ${v.maxEntries} as const
+`
+}
+
+export function emitGoBrowserViewport(v) {
+  return `${GO_HEADER('browser-viewport.json')}package contracts
+
+const (
+${goConstBlock([
+  {
+    name: 'BrowserViewportMinSizePx',
+    value: String(v.minSizePx),
+  },
+  {
+    name: 'BrowserViewportMaxSizePx',
+    value: String(v.maxSizePx),
+  },
+  {
+    name: 'BrowserViewportMaxDeviceScaleFactor',
+    value: String(v.maxDeviceScaleFactor),
+  },
+])}
+)
+`
+}
+
+export function emitTsBrowserViewport(v) {
+  return `${TS_HEADER('browser-viewport.json')}
+export const BROWSER_VIEWPORT_MIN_SIZE_PX = ${v.minSizePx} as const
+export const BROWSER_VIEWPORT_MAX_SIZE_PX = ${v.maxSizePx} as const
+export const BROWSER_VIEWPORT_MAX_DEVICE_SCALE_FACTOR = ${v.maxDeviceScaleFactor} as const
+`
+}
+
+export function emitGoBrowserDocuments(v) {
+  const list = v.reservedHostSuffixes.map(s => `\t${jsonString(s)},`).join('\n')
+  return `${GO_HEADER('browser-documents.json')}package contracts
+
+// BrowserOfflineDocumentHostSuffix is the primary synthetic domain suffix for
+// staged offline artifact documents served exclusively inside EgressProxy.
+const BrowserOfflineDocumentHostSuffix = ${jsonString(v.primaryHostSuffix)}
+
+// BrowserOfflineDocumentReservedHostSuffixes lists every synthetic domain
+// suffix reserved for offline Browser documents.
+var BrowserOfflineDocumentReservedHostSuffixes = []string{
+${list}
+}
+`
+}
+
+export function emitTsBrowserDocuments(v) {
+  const list = v.reservedHostSuffixes.map(s => `  ${jsonString(s)},`).join('\n')
+  return `${TS_HEADER('browser-documents.json')}
+/** Primary synthetic domain suffix for staged offline Browser documents. */
+export const BROWSER_OFFLINE_DOCUMENT_HOST_SUFFIX = ${jsonString(v.primaryHostSuffix)} as const
+
+/** Every synthetic domain suffix reserved for offline Browser documents. */
+export const BROWSER_OFFLINE_DOCUMENT_RESERVED_HOST_SUFFIXES = [
+${list}
+] as const
+`
+}
+
+export function emitGoBrowserPick(v) {
+  return `${GO_HEADER('browser-pick.json')}package contracts
+
+const (
+${goConstBlock([
+  {
+    name: 'BrowserPickFenceInfo',
+    value: jsonString(v.fenceInfo),
+  },
+
+  {
+    name: 'BrowserPickApproximateNote',
+    value: jsonString(v.approximateNote),
+  },
+
+  {
+    name: 'BrowserPickInstructionPrefix',
+    value: jsonString(v.instructionPrefix),
+  },
+
+  {
+    name: 'BrowserPickMaxErrors',
+    value: String(v.maxErrors),
+  },
+])}
+)
+`
+}
+
+export function emitTsBrowserPick(v) {
+  return `${TS_HEADER('browser-pick.json')}
+export const BROWSER_PICK_FENCE_INFO = ${jsonString(v.fenceInfo)} as const
+export const BROWSER_PICK_APPROXIMATE_NOTE = ${jsonString(v.approximateNote)} as const
+export const BROWSER_PICK_INSTRUCTION_PREFIX = ${jsonString(v.instructionPrefix)} as const
+export const BROWSER_PICK_MAX_ERRORS = ${v.maxErrors} as const
+`
+}
+
 export function emitGoTerminal(v) {
   return `${GO_HEADER('terminal.json')}package contracts
 
@@ -8428,6 +8641,33 @@ export function emitTsTerminal(v) {
   return `${TS_HEADER('terminal.json')}
 /** How many lines above the screen a terminal keeps, in the browser and in the CLI's rendered read. */
 export const TERMINAL_SCROLLBACK_LINES = ${v.scrollbackLines} as const
+`
+}
+
+export function emitGoBrowserFiles(v) {
+  return `${GO_HEADER('browser-files.json')}package contracts
+
+// BrowserProvidedFilesMax and BrowserProvidedBytesMax cap the files of one
+// ProvideBrowserFiles request: the files that the user gives a page's file
+// chooser, which fit the default payload budget together.
+const (
+${goConstBlock([
+  { name: 'BrowserProvidedFilesMax', value: v.providedFilesMax },
+  { name: 'BrowserProvidedBytesMax', value: v.providedBytesMax },
+])}
+)
+`
+}
+
+export function emitTsBrowserFiles(v) {
+  return `${TS_HEADER('browser-files.json')}
+/**
+ * The most files, and the most bytes in total, of one \`ProvideBrowserFiles\`
+ * request: the files that the user gives a page's file chooser, which fit the
+ * default payload budget together.
+ */
+export const BROWSER_PROVIDED_FILES_MAX = ${v.providedFilesMax} as const
+export const BROWSER_PROVIDED_BYTES_MAX = ${v.providedBytesMax} as const
 `
 }
 
@@ -8760,12 +9000,60 @@ const DOMAINS = [
     },
   },
   {
+    name: 'browser-activity',
+    emit(out, read) {
+      const v = read('browser-activity')
+      checkBrowserActivity(v)
+      out['backend/generated/contracts/browser-activity.go'] = emitGoBrowserActivity(v)
+      out['frontend/src/generated/contracts/browser-activity.ts'] = emitTsBrowserActivity(v)
+    },
+  },
+  {
+    name: 'browser-viewport',
+    emit(out, read) {
+      const v = read('browser-viewport')
+      checkBrowserViewport(v)
+      out['backend/generated/contracts/browser-viewport.go'] = emitGoBrowserViewport(v)
+      out['frontend/src/generated/contracts/browser-viewport.ts'] = emitTsBrowserViewport(v)
+    },
+  },
+  {
+    name: 'browser-documents',
+    emit(out, read) {
+      const v = read('browser-documents')
+      checkBrowserDocuments(v)
+      out['backend/generated/contracts/browser-documents.go'] = emitGoBrowserDocuments(v)
+      out['frontend/src/generated/contracts/browser-documents.ts'] = emitTsBrowserDocuments(v)
+    },
+  },
+  {
+    name: 'browser-pick',
+    emit(out, read) {
+      const v = read('browser-pick')
+      checkBrowserPick(v)
+      out['backend/generated/contracts/browser-pick.go'] = emitGoBrowserPick(v)
+      out['frontend/src/generated/contracts/browser-pick.ts'] = emitTsBrowserPick(v)
+    },
+  },
+  {
     name: 'terminal',
     emit(out, read) {
       const v = read('terminal')
       checkTerminal(v)
       out['backend/generated/contracts/terminal.go'] = emitGoTerminal(v)
       out['frontend/src/generated/contracts/terminal.ts'] = emitTsTerminal(v)
+    },
+  },
+  {
+    name: 'browser-files',
+    reads: ['wire'],
+    emit(out, read) {
+      const v = read('browser-files')
+      // wire.json is read here too: the files of one request must fit the
+      // default payload budget.
+      checkBrowserFiles(v, read('wire'))
+      out['backend/generated/contracts/browser-files.go'] = emitGoBrowserFiles(v)
+      out['frontend/src/generated/contracts/browser-files.ts'] = emitTsBrowserFiles(v)
     },
   },
   {

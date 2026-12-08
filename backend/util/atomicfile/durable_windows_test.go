@@ -97,3 +97,25 @@ func TestCreateFileDurableWindowsUsesExclusiveWriteThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "original ring", string(data))
 }
+
+func TestRenameNoReplaceWindowsDirectoryCollisionMapsAccessDeniedToErrExist(t *testing.T) {
+	t.Run("real directory collision returns os.ErrExist", func(t *testing.T) {
+		dir := t.TempDir()
+		src := filepath.Join(dir, "src")
+		dst := filepath.Join(dir, "dst")
+		require.NoError(t, os.Mkdir(src, 0o755))
+		require.NoError(t, os.Mkdir(dst, 0o755))
+
+		err := RenameNoReplace(src, dst)
+		require.ErrorIs(t, err, os.ErrExist)
+	})
+
+	t.Run("ERROR_ACCESS_DENIED maps to os.ErrExist only when destination exists", func(t *testing.T) {
+		err := mapRenameNoReplaceErr("src", "dst", windows.ERROR_ACCESS_DENIED, func(string) bool { return true })
+		require.ErrorIs(t, err, os.ErrExist)
+
+		err = mapRenameNoReplaceErr("src", "dst", windows.ERROR_ACCESS_DENIED, func(string) bool { return false })
+		require.ErrorIs(t, err, windows.ERROR_ACCESS_DENIED)
+		assert.NotErrorIs(t, err, os.ErrExist)
+	})
+}

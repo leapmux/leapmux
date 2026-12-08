@@ -139,7 +139,7 @@ describe('artifactCatalog', () => {
 
     const toastArg = notifSpy.mock.calls[0]![0]
     expect(toastArg.destination?.label).toBe('Undo')
-    toastArg.destination!.open()
+    toastArg.destination!.run()
 
     await vi.waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a1' }, undefined))
     await vi.waitFor(() => expect(wildcardRefresh).toHaveBeenCalledTimes(2))

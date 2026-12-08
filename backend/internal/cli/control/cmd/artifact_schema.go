@@ -95,6 +95,8 @@ func (definitions reportSchemaBuilder) value(field protoreflect.FieldDescriptor)
 		return reportSchemaObject{"$ref": "#/$defs/" + string(field.Message().FullName())}
 	case protoreflect.StringKind:
 		return reportSchemaObject{"type": "string"}
+	case protoreflect.BytesKind:
+		return reportSchemaObject{"type": "string", "contentEncoding": "base64"}
 	case protoreflect.DoubleKind:
 		return reportSchemaObject{"type": "number"}
 	case protoreflect.Uint32Kind:

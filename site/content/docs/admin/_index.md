@@ -32,7 +32,7 @@ LeapMux exposes three administration surfaces. Choose the surface that matches w
   {{< card link="/docs/admin/running-leapmux/" title="Running LeapMux" icon="server" subtitle="Run modes, capability matrix, ports, data directories, and Docker." >}}
   {{< card link="/docs/admin/starting-and-stopping/" title="Starting and Stopping" icon="play" subtitle="Start, stop, and check LeapMux as an OS service at login or boot." >}}
   {{< card link="/docs/admin/configuration/" title="Configuration Guide" icon="cog" subtitle="Precedence, deployment profiles, listen addresses, storage matrix, and defaults." >}}
-  {{< card link="/docs/admin/configuration-reference/" title="Configuration Reference" icon="document-text" subtitle="Complete reference of Hub and Worker keys, flags, storage backends, and all 21 metrics." >}}
+  {{< card link="/docs/admin/configuration-reference/" title="Configuration Reference" icon="document-text" subtitle="Complete reference of Hub and Worker keys, flags, storage backends, and all 22 metrics." >}}
   {{< card link="/docs/admin/reverse-proxy/" title="Reverse Proxy" icon="globe-alt" subtitle="Serve LeapMux over HTTPS behind Caddy, nginx, Traefik, HAProxy, or Apache." >}}
   {{< card link="/docs/admin/managing-workers/" title="Managing Workers" icon="chip" subtitle="Register Workers, handle reconnects and deregistration, and verify TOFU key pins." >}}
   {{< card link="/docs/admin/sign-in-providers/" title="Sign-in Providers" icon="key" subtitle="Configure GitHub, Google, Apple, or generic OIDC single sign-on." >}}

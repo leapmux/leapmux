@@ -839,6 +839,23 @@ func (m *Manager) GetMeta(terminalID string) (TerminalMeta, bool) {
 	return registration.meta, true
 }
 
+// RootPIDs returns the PID of each running terminal's login shell, the root of
+// the terminal's process tree, keyed by terminal id. A terminal whose shell
+// exited is absent: the OS can give an exited shell's PID to a new process.
+func (m *Manager) RootPIDs() map[string]int32 {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	pids := make(map[string]int32, len(m.current))
+	for id, registration := range m.current {
+		t := registration.terminal
+		if t.IsExited() || t.ShellPID() <= 0 {
+			continue
+		}
+		pids[id] = int32(t.ShellPID())
+	}
+	return pids
+}
+
 // ListTerminalIDs returns the IDs of all currently tracked terminals.
 func (m *Manager) ListTerminalIDs() []string {
 	m.mu.RLock()

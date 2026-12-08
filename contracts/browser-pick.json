@@ -1,0 +1,7 @@
+{
+  "_readme": "Shared wire tokens for the fenced leapmux-browser-pick text block formatted by the Go Worker (backend/internal/worker/browser/pickblock.go) and parsed by the TypeScript frontend (frontend/src/components/chat/model/browserPickBlock.ts).",
+  "fenceInfo": "leapmux-browser-pick",
+  "approximateNote": " (approximate: the framework's metadata may be stale)",
+  "instructionPrefix": "Use `leapmux browser ",
+  "maxErrors": 5
+}
