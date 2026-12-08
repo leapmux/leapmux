@@ -411,10 +411,11 @@ func TestPersistSettingsRefresh_PreservesExtrasWhenUnreported(t *testing.T) {
 		"nil extras preserves the stored value rather than clearing it")
 }
 
-// An empty effort means "unreported": it must leave the stored effort intact,
+// An absent effort means "unreported": it must leave the stored effort intact,
 // even when another field (the model) changes and forces a write. A provider
-// whose model reports no effort passes ""; without this, a runtime model switch
-// would clobber a stored effort (e.g. an Auto that the user chose) down to "".
+// that holds no chosen effort omits the key (an explicit "" would delete the
+// stored value); without this, a runtime model switch would clobber a stored
+// effort (e.g. an Auto that the user chose).
 func TestPersistSettingsRefresh_PreservesEffortWhenUnreported(t *testing.T) {
 	t.Parallel()
 

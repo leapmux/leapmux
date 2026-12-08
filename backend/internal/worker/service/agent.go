@@ -3120,6 +3120,13 @@ func (svc *Service) applySettingsLive(dbAgent db.Agent, newOptions, storedOption
 			slog.Warn("failed to persist settled options after live update", "agent_id", agentID, "error", err)
 		}
 	}
+	// A live update can change the catalog without changing a stored option: the level that
+	// an effort that nobody chose runs (its observed value) moves with the model. The response
+	// carries option values only, so persist the live catalog and broadcast it when it changed,
+	// as a provider's own settings refresh does. The restart path broadcasts its catalog itself.
+	if sink := svc.Output.sinkForAgent(agentID); sink != nil {
+		sink.broadcastChangedCatalog()
+	}
 	return settledOptions, result
 }
 

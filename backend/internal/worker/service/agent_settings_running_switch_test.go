@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,6 +14,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -20,10 +22,11 @@ import (
 )
 
 // switchingAgent is a running provider that follows the rule that every provider which manages its
-// effort shares. It always holds an effort when its model offers an effort axis: the requested tier
-// when the model offers it, else the default tier of the model. It holds none for a model with no
-// effort axis. Auto is a tier like any other: a model that lists it holds it live, after a model
-// switch and at a launch, because the provider keeps a record of the choice. It reports every
+// effort shares. Its effort is the selection: the requested tier while the model offers it, else
+// none, and it never turns a level that runs into the selection (D7). While it holds no selection,
+// it reports the model's default tier as the observed value, the level that the CLI's own
+// configuration runs. Auto is a tier like any other: a model that lists it holds it live, after a
+// model switch and at a launch, because the provider keeps a record of the choice. It reports every
 // change through the real snapshot shape, and it records each request that it receives.
 type switchingAgent struct {
 	agenttest.IdleAgent
@@ -75,11 +78,11 @@ func (a *switchingAgent) offersEffortLocked(effort string) bool {
 	return false
 }
 
-// settleEffortLocked keeps the held tier when the model offers it, and otherwise takes the
-// default tier of the model. A model with no effort axis has no default tier, so it holds none.
+// settleEffortLocked keeps the held tier when the model offers it, and otherwise holds none, so
+// the configuration decides the level that runs.
 func (a *switchingAgent) settleEffortLocked() {
 	if !a.offersEffortLocked(a.effort) {
-		a.effort = modelInfo(a.models, a.model).DefaultEffort
+		a.effort = ""
 	}
 }
 
@@ -94,6 +97,7 @@ func (a *switchingAgent) optionGroupsLocked() []*leapmuxv1.AvailableOptionGroup 
 	if effort := agent.EffortGroupForModel(agent.FindAvailableModel(a.models, a.model), a.effort, agent.EffortGroupLabel); effort != nil {
 		groups = append(groups, effort)
 	}
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, modelInfo(a.models, a.model).DefaultEffort)
 	if a.permission != "" {
 		groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 			Id: agent.OptionIDPermissionMode, CurrentValue: a.permission, Mutable: true,
@@ -431,8 +435,9 @@ func TestUpdateAgentSettings_RunningModelSwitchKeepsAClearedEffortUnderAnOperato
 
 // TestUpdateAgentSettings_RunningModelSwitchesInARow pins two switches in a row. The first switch
 // drops the effort, because the model offers none. The second switch returns to a model that offers
-// tiers, and the client again sends the model alone. The row holds no tier any more, so the
-// provider reports the default tier of the model. The first tier does not come back.
+// tiers, and the client again sends the model alone. Nobody chose a tier any more, so the row and
+// the provider hold none, and the provider reports the default tier of the model as the observed
+// value only. The first tier does not come back, and no tier that nobody chose is stored (D7).
 func TestUpdateAgentSettings_RunningModelSwitchesInARow(t *testing.T) {
 	t.Parallel()
 
@@ -449,9 +454,47 @@ func TestUpdateAgentSettings_RunningModelSwitchesInARow(t *testing.T) {
 
 			stored := storedOptions(t, svc, provider)
 			assert.Equal(t, fixtureModelA, stored[agent.OptionIDModel])
-			assert.Equal(t, "high", stored[agent.OptionIDEffort], "the default tier of the model, as the provider reports it")
-			assert.Equal(t, stored[agent.OptionIDEffort], starter.process().effort, "the row and the provider agree")
+			assert.Empty(t, stored[agent.OptionIDEffort], "nobody chose a tier for the model")
+			assert.Empty(t, starter.process().effort, "the row and the provider agree")
 			assert.Equal(t, fixtureModelA, starter.process().model)
+			effort := optionids.GroupByID(starter.process().OptionGroups(), agent.OptionIDEffort)
+			require.NotNil(t, effort)
+			assert.Equal(t, "high", effort.GetObservedValue(), "the default tier of the model runs, as an observed value")
+		})
+	}
+}
+
+// TestUpdateAgentSettings_RunningModelSwitchBroadcastsTheObservedEffort pins that a live update
+// publishes the live catalog when only an observed value moved. The switch back to a model with
+// tiers stores no effort and changes no stored option beside the model, but the level that runs
+// moves, and the browser shows it only from a broadcast catalog. The row's catalog holds it too, so
+// a stopped agent shows the level that ran last.
+func TestUpdateAgentSettings_RunningModelSwitchBroadcastsTheObservedEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, provider := range effortManagingProviders(t) {
+		t.Run(provider.String(), func(t *testing.T) {
+			t.Parallel()
+
+			svc, w, switchTo, _ := runningSwitchFixture(t, provider, runningSwitchSetup{})
+
+			switchTo(fixtureModelPlain)
+			switchTo(fixtureModelA)
+
+			observed := func(groups []*leapmuxv1.AvailableOptionGroup) string {
+				return optionids.GroupByID(groups, agent.OptionIDEffort).GetObservedValue()
+			}
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				changes := agentStatusChanges(t, w, "agent-1")
+				if !assert.NotEmpty(c, changes) {
+					return
+				}
+				assert.Equal(c, "high", observed(changes[len(changes)-1].GetOptionGroups()), "the broadcast catalog carries the level that runs")
+			}, 30*time.Second, 10*time.Millisecond)
+			row, err := svc.Queries.GetAgentByID(context.Background(), "agent-1")
+			require.NoError(t, err)
+			assert.Equal(t, "high", observed(parseOptionGroups(row.OptionGroups)), "the row's catalog holds the level that runs")
+			assert.Empty(t, parseOptions(row.Options)[agent.OptionIDEffort], "the row stores no effort that nobody chose")
 		})
 	}
 }
