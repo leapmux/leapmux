@@ -34,6 +34,20 @@ const (
 	ThinkingXHigh   = "xhigh"
 )
 
+// nativeThinkingLevel returns the level that set_thinking_level sends for a selected
+// effort.
+//
+// Pi has no Auto level and no default level per model: with no level from LeapMux, it
+// runs the level of its settings files (modelThinkingLevels, then defaultThinkingLevel),
+// or of the session it resumes. Auto runs Pi's built-in default, DefaultThinkingLevel,
+// which Pi clamps to the model, and ignores the settings files.
+func nativeThinkingLevel(selection string) string {
+	if selection == agent.EffortAuto {
+		return DefaultThinkingLevel
+	}
+	return selection
+}
+
 // applyModel sends set_model, then reads Pi's own state back so the local
 // model, provider and thinking level hold what Pi settled on.
 //
@@ -64,23 +78,44 @@ func (a *Agent) applyModel(modelID, providerID string, timeout time.Duration) er
 	return nil
 }
 
-// applyThinkingLevel sends set_thinking_level, then reads Pi's own state back so the
-// local thinking level holds what Pi settled on.
+// applyThinkingLevel states a selected effort with stateThinkingLevel, then reads Pi's
+// own state back so the local level holds what Pi settled on.
 //
 // The request is not the answer here either. Pi clamps a level to what the model
 // supports (xhigh becomes high on a model without xhigh), and set_thinking_level
 // answers no level. The catalog offers xhigh for every reasoning model, so a request
-// can name a level that Pi runs as another one. The requested level goes in FIRST,
-// so a failed state read still moves off the prior level.
-func (a *Agent) applyThinkingLevel(level string, timeout time.Duration) error {
-	params := map[string]any{"level": level}
-	if _, err := a.sendPiCommand(CommandSetThinkingLevel, params, timeout); err != nil {
+// can name a level that Pi runs as another one.
+func (a *Agent) applyThinkingLevel(selection string, timeout time.Duration) error {
+	if err := a.stateThinkingLevel(selection, timeout); err != nil {
 		return err
 	}
-	a.Mu.Lock()
-	a.thinkingLevel = level
-	a.Mu.Unlock()
 	a.refreshStateAfter(CommandSetThinkingLevel, timeout)
+	return nil
+}
+
+// stateThinkingLevel records a selected effort and sends its level (see
+// nativeThinkingLevel) with set_thinking_level. The caller reads the level that Pi then
+// runs.
+//
+// The selection goes in BEFORE the command, so a failed state read still moves off the
+// prior selection. It must also precede the thinking_level_changed event, which Pi sends
+// before it answers: the event handler keeps a selected Auto, but it would publish the
+// level that Auto runs over a selection recorded later. A refused command restores the
+// prior selection, because Pi keeps the prior level.
+func (a *Agent) stateThinkingLevel(selection string, timeout time.Duration) error {
+	a.Mu.Lock()
+	prior := a.thinkingLevel
+	a.thinkingLevel = selection
+	a.Mu.Unlock()
+	params := map[string]any{"level": nativeThinkingLevel(selection)}
+	if _, err := a.sendPiCommand(CommandSetThinkingLevel, params, timeout); err != nil {
+		a.Mu.Lock()
+		if a.thinkingLevel == selection {
+			a.thinkingLevel = prior
+		}
+		a.Mu.Unlock()
+		return err
+	}
 	return nil
 }
 
@@ -122,13 +157,6 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	curProvider := a.provider
 	a.Mu.Unlock()
 
-	// Switching effort to "auto" is a LeapMux sentinel that means "let Pi
-	// pick its own default" — the wire protocol has no equivalent, so a
-	// restart is required (return false to signal the caller to restart).
-	if agent.IsEffortAutoTransition(options[agent.OptionIDEffort], curEffort) {
-		return agent.RestartRequiredSettings(options)
-	}
-
 	timeout := a.APITimeout()
 
 	// A live apply that fails leaves the agent on its prior value. Reporting success
@@ -137,6 +165,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	// false): the caller relaunches with the requested settings as launch options, so the
 	// change actually takes effect rather than being silently dropped.
 	applied := true
+	modelChanged := false
 	if model := options[agent.OptionIDModel]; model != "" && model != curModel {
 		providerID := curProvider
 		if v := options[OptionProvider]; v != "" {
@@ -145,6 +174,8 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		if err := a.applyModel(model, providerID, timeout); err != nil {
 			slog.Warn("pi UpdateSettings set_model failed; restarting to apply", "agent_id", a.AgentID(), "model", model, "error", err)
 			applied = false
+		} else {
+			modelChanged = true
 		}
 	} else if v := options[OptionProvider]; v != "" && v != curProvider {
 		// Agent changed without a model change — re-send set_model so Pi
@@ -152,24 +183,35 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		if err := a.applyModel(curModel, v, timeout); err != nil {
 			slog.Warn("pi UpdateSettings provider switch failed; restarting to apply", "agent_id", a.AgentID(), "provider", v, "error", err)
 			applied = false
+		} else {
+			modelChanged = true
 		}
 	}
 
-	if effort := options[agent.OptionIDEffort]; effort != "" && effort != agent.EffortAuto {
-		// Compare with the level that Pi holds NOW, not with curEffort. set_model can move
-		// the level: Pi takes the level for the new model from settings.defaultThinkingLevel
-		// before it takes the current level (verified against Pi 1.0.0). The worker keeps
-		// the held level when the new model offers it, so the request then equals curEffort
-		// while Pi runs another level. curEffort still serves the checks above and the
-		// rollback below, which refer to the state before this update.
-		a.Mu.Lock()
-		held := a.thinkingLevel
-		a.Mu.Unlock()
-		if effort != held {
-			if err := a.applyThinkingLevel(effort, timeout); err != nil {
-				slog.Warn("pi UpdateSettings set_thinking_level failed; restarting to apply", "agent_id", a.AgentID(), "level", effort, "error", err)
-				applied = false
-			}
+	// The selection that this update leaves is the requested effort, else a held Auto. A
+	// held level that the request omits is not stated again: on a model switch, the Worker
+	// drops a level that the new model does not offer, and the level that Pi then runs
+	// becomes the selection.
+	//
+	// Compare with the selection that the agent holds NOW, not with curEffort. set_model can
+	// move the level: Pi takes the level for the new model from its settings
+	// (modelThinkingLevels, then defaultThinkingLevel) before it takes the current level
+	// (verified against Pi 1.0.0 and the source of Pi 1.7.0), and the state read after the
+	// switch records that level. The worker keeps the held level when the new model offers
+	// it, so the request then equals curEffort while Pi runs another level. A held Auto
+	// survives that read, so Auto is stated again after every switch instead. curEffort
+	// still serves the rollback below, which refers to the state before this update.
+	a.Mu.Lock()
+	held := a.thinkingLevel
+	a.Mu.Unlock()
+	effort := options[agent.OptionIDEffort]
+	if effort == "" && held == agent.EffortAuto {
+		effort = agent.EffortAuto
+	}
+	if effort != "" && (effort != held || (effort == agent.EffortAuto && modelChanged)) {
+		if err := a.applyThinkingLevel(effort, timeout); err != nil {
+			slog.Warn("pi UpdateSettings set_thinking_level failed; restarting to apply", "agent_id", a.AgentID(), "level", effort, "error", err)
+			applied = false
 		}
 	}
 

@@ -1104,6 +1104,7 @@ func (a *Agent) persistIncompletePiTools(completion agent.MessageCompletion) {
 // setModel calls setThinkingLevel, which lowers an unsupported level and announces the new value.
 // A native model switch can therefore change the level without a LeapMux request.
 // Keeping the old thinkingLevel would show a value that the active model no longer uses.
+// A selected Auto stays: Pi announces the level that Auto runs, which nobody chose.
 //
 // The row itself stays out of the transcript. `PersistSettingsRefresh` announces the
 // change through the same settings pipeline every other axis uses, and a raw event row
@@ -1117,7 +1118,8 @@ func (a *Agent) handlePiThinkingLevelChanged(raw []byte) {
 		return
 	}
 	a.publishPiSettings(func() map[string]string {
-		if a.thinkingLevel == env.Level {
+		a.effectiveThinkingLevel = env.Level
+		if a.thinkingLevel == agent.EffortAuto || a.thinkingLevel == env.Level {
 			return nil
 		}
 		a.thinkingLevel = env.Level

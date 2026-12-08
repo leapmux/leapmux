@@ -74,17 +74,21 @@ type sessionState struct {
 		ID       string `json:"id"`
 		Provider string `json:"provider"`
 	} `json:"model"`
-	ThinkingLevel   string `json:"thinkingLevel"`
-	FastModeEnabled *bool  `json:"fastModeEnabled"`
-	SessionID       string `json:"sessionId"`
-	SessionFile     string `json:"sessionFile"`
+	ThinkingLevel string `json:"thinkingLevel"`
+	// ConfiguredThinkingLevel is the level that omp is configured to: "auto" while
+	// it runs its own auto, else the level that it runs.
+	ConfiguredThinkingLevel string `json:"configuredThinkingLevel"`
+	FastModeEnabled         *bool  `json:"fastModeEnabled"`
+	SessionID               string `json:"sessionId"`
+	SessionFile             string `json:"sessionFile"`
 }
 
 // applyState records the native model, thinking level, fast-mode state, and session identity.
 //
-// A reader's thinking level of Auto stays Auto: omp reports the level it
-// resolved, and the reader chose omp's own default rather than that level. omp
-// states no level for a model that does not reason, which runs "off".
+// The selection is the level that omp is configured to, so omp's own auto reads as
+// Auto, whoever selected it. omp states no level for a model that does not reason,
+// which runs "off". A state that states no configured level cannot tell omp's auto
+// apart from a level, so a held Auto stays.
 func (a *Agent) applyState(raw json.RawMessage) sessionIdentityUpdate {
 	if len(raw) == 0 {
 		return sessionIdentityUpdate{}
@@ -109,7 +113,10 @@ func (a *Agent) applyState(raw json.RawMessage) sessionIdentityUpdate {
 	}
 	if level != "" {
 		a.effectiveThinking = level
-		if a.thinkingLevel != agent.EffortAuto {
+		switch {
+		case state.ConfiguredThinkingLevel != "":
+			a.thinkingLevel = state.ConfiguredThinkingLevel
+		case a.thinkingLevel != agent.EffortAuto:
 			a.thinkingLevel = level
 		}
 	}

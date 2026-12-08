@@ -35,8 +35,13 @@ func TestLaunchArgs(t *testing.T) {
 			want:    []string{"--mode", "rpc-ui", "--cwd", "/work", "--model", "anthropic/claude-sonnet-4-5", "--thinking", "high", "--approval-mode", "always-ask", "--resume", "/s/a.jsonl"},
 		},
 		{
-			name:    "Auto sends no level",
+			name:    "Auto states omp's own auto",
 			options: optionmap.Map{agent.OptionIDEffort: agent.EffortAuto},
+			want:    []string{"--mode", "rpc-ui", "--cwd", "/work", "--thinking", "auto", "--approval-mode", "write"},
+		},
+		{
+			name:    "an absent effort states no level",
+			options: optionmap.Map{agent.OptionIDEffort: ""},
 			want:    []string{"--mode", "rpc-ui", "--cwd", "/work", "--approval-mode", "write"},
 		},
 		{

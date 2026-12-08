@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -160,15 +161,16 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
+	// The thinking level starts empty. The first get_state fills it with the level that
+	// the session runs, and applyLaunchSettings then states the stored effort.
 	a := &Agent{
-		Process:       providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
-		model:         opts.Model(),
-		thinkingLevel: opts.Effort(),
-		provider:      cmp.Or(opts.Options[OptionProvider], DefaultProvider),
-		workingDir:    opts.WorkingDir,
-		sink:          sink,
-		directory:     directory,
-		steerBridge:   steerBridge,
+		Process:     providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
+		model:       opts.Model(),
+		provider:    cmp.Or(opts.Options[OptionProvider], DefaultProvider),
+		workingDir:  opts.WorkingDir,
+		sink:        sink,
+		directory:   directory,
+		steerBridge: steerBridge,
 	}
 	a.sink = agent.NewModelProgressResetSink(a.sink)
 
@@ -210,19 +212,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		a.applyAvailableModels(modelsRaw)
 	}
 
-	// 3. set_model if the requested model differs from current.
-	if model := opts.Model(); model != "" && model != a.model {
-		if err := a.applyModel(model, a.providerForModel(model), timeout); err != nil {
-			slog.Warn("pi set_model on startup failed", "agent_id", a.AgentID(), "model", model, "error", err)
-		}
-	}
-
-	// 4. set_thinking_level if the requested effort is concrete.
-	if effort := opts.Effort(); effort != "" && effort != agent.EffortAuto && effort != a.thinkingLevel {
-		if err := a.applyThinkingLevel(effort, timeout); err != nil {
-			slog.Warn("pi set_thinking_level on startup failed", "agent_id", a.AgentID(), "level", effort, "error", err)
-		}
-	}
+	// 3. The stored model and effort.
+	a.applyLaunchSettings(opts.Model(), opts.Effort(), timeout)
 
 	a.Mu.Lock()
 	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
@@ -246,4 +237,34 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}()
 
 	return a, nil
+}
+
+// applyLaunchSettings makes the new session run the stored model and effort.
+//
+// The launch passes no thinking level, so a resumed session restores its last level,
+// and a new one takes the level of the Pi settings. An empty effort states no level:
+// nobody chose one, so the level that Pi runs stays the selection. A stored Auto is
+// always stated, because no level that Pi reports tells Auto apart. The model goes
+// first, because set_model takes the level of the Pi settings.
+func (a *Agent) applyLaunchSettings(model, effort string, timeout time.Duration) {
+	a.Mu.Lock()
+	running := a.model
+	a.Mu.Unlock()
+	if model != "" && model != running {
+		if err := a.applyModel(model, a.providerForModel(model), timeout); err != nil {
+			slog.Warn("pi set_model on startup failed", "agent_id", a.AgentID(), "model", model, "error", err)
+		}
+	}
+
+	a.Mu.Lock()
+	effective := a.effectiveThinkingLevel
+	a.Mu.Unlock()
+	if effort == "" || (effort != agent.EffortAuto && effort == effective) {
+		return
+	}
+	// A refused level leaves the selection at the level that Pi runs, which the startup
+	// handoff then stores.
+	if err := a.applyThinkingLevel(effort, timeout); err != nil {
+		slog.Warn("pi set_thinking_level on startup failed", "agent_id", a.AgentID(), "level", effort, "error", err)
+	}
 }

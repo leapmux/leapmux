@@ -35,10 +35,18 @@ type Agent struct {
 	provider string
 
 	model         string
-	thinkingLevel string // stored as the agent's "effort"
+	thinkingLevel string // the selected level, stored as the agent's "effort"; see effectiveThinkingLevel
 	workingDir    string
 	sink          agent.ProviderServices
 	directory     *agentdir.Dir
+
+	// effectiveThinkingLevel is the level that Pi runs, as get_state and the
+	// thinking_level_changed event report it. thinkingLevel is the selection:
+	// agent.EffortAuto, a level that the user chose, or the level that Pi reports
+	// when nobody chose one. The two differ only while Auto is selected, because Pi
+	// has no Auto level: Pi reports the level that Auto sends (see
+	// nativeThinkingLevel), clamped to the model. Mu guards both.
+	effectiveThinkingLevel string
 
 	sessionID   string // Pi's immutable sessionId for this session lifetime (rotates on new_session)
 	sessionFile string // Pi's persistent session file path (mutable resume handle)
@@ -170,6 +178,9 @@ func (u piSessionIdentityUpdate) publish(sink agent.SessionServices) {
 }
 
 // applyStateResponse populates session/model fields from a get_state response.
+//
+// The reported thinking level is the level that Pi runs. It becomes the selection too,
+// unless Auto is selected: Pi reports the level that Auto runs, which nobody chose.
 func (a *Agent) applyStateResponse(raw json.RawMessage) piSessionIdentityUpdate {
 	if len(raw) == 0 {
 		return piSessionIdentityUpdate{}
@@ -198,7 +209,10 @@ func (a *Agent) applyStateResponse(raw json.RawMessage) piSessionIdentityUpdate 
 		a.provider = state.Model.Provider
 	}
 	if state.ThinkingLevel != "" {
-		a.thinkingLevel = state.ThinkingLevel
+		a.effectiveThinkingLevel = state.ThinkingLevel
+		if a.thinkingLevel != agent.EffortAuto {
+			a.thinkingLevel = state.ThinkingLevel
+		}
 	}
 	return a.applyPiSessionIdentityLocked(state.SessionID, state.SessionFile)
 }
@@ -468,6 +482,10 @@ func (a *Agent) handlePiPromptFailure(err error) {
 //
 // Pi's new_session response only includes a cancellation flag; we follow it
 // with a get_state to pick up the new sessionFile path.
+//
+// The new session takes its thinking level from the Pi settings, as a new process
+// does, so the selected level is stated again before that read (see
+// restateThinkingLevel).
 func (a *Agent) ClearContext() (string, error) {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
@@ -491,6 +509,7 @@ func (a *Agent) ClearContext() (string, error) {
 	a.steers.Settle(a.orderedSink())
 	a.dropIdentifiedPiSteers()
 	a.endPiCompaction()
+	restated := a.restateThinkingLevel()
 	stateRaw, err := a.sendPiCommand(CommandGetState, nil, a.APITimeout())
 	if err != nil {
 		return "", fmt.Errorf("read the new Pi session: %w", err)
@@ -500,6 +519,11 @@ func (a *Agent) ClearContext() (string, error) {
 	a.closeOpenBgTasks(bgtask.StatusStopped)
 	a.settleHeldPiTurn(agent.MessageCompletionInterrupted)
 	a.applyStateResponse(stateRaw)
+	if !restated {
+		a.publishPiSettings(func() map[string]string {
+			return map[string]string{agent.OptionIDEffort: a.thinkingLevel}
+		})
+	}
 	a.Mu.Lock()
 	a.currentTurnActive = false
 	a.interruptRequests = nil
@@ -541,6 +565,31 @@ func (a *Agent) ClearContext() (string, error) {
 	// stale with the session.
 	go a.refreshPiGoalControl()
 	return sessionID, nil
+}
+
+// restateThinkingLevel sends the selected level to a new session, which runs the level
+// of the Pi settings. It reports false when Pi refused the level: it then drops the
+// selection, so the next state read adopts the level that Pi runs, and the caller
+// publishes that level. A selected Auto must not stay on a session that does not run it.
+// The caller holds sessionMu, so this sends no state read of its own.
+func (a *Agent) restateThinkingLevel() bool {
+	a.Mu.Lock()
+	selection := a.thinkingLevel
+	a.Mu.Unlock()
+	if selection == "" {
+		return true
+	}
+	if err := a.stateThinkingLevel(selection, a.APITimeout()); err != nil {
+		slog.Warn("pi set_thinking_level for the new session failed; showing the level that Pi runs",
+			"agent_id", a.AgentID(), "level", selection, "error", err)
+		a.Mu.Lock()
+		if a.thinkingLevel == selection {
+			a.thinkingLevel = ""
+		}
+		a.Mu.Unlock()
+		return false
+	}
+	return true
 }
 
 func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {

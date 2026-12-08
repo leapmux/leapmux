@@ -47,15 +47,6 @@ func launchApprovalMode(opts agent.Options) string {
 	return Registration().PermissionDefaults.Fallback
 }
 
-// launchEffort is the thinking level an agent launches with, or agent.EffortAuto
-// for omp's configured level.
-func launchEffort(opts agent.Options) string {
-	if effort := opts.Effort(); effort != "" {
-		return effort
-	}
-	return agent.EffortAuto
-}
-
 // launchOutputStyle validates the native personality choice before starting a process.
 func launchOutputStyle(opts agent.Options) (string, error) {
 	style := opts.Options[OptionOutputStyle]
@@ -75,6 +66,9 @@ func launchOutputStyle(opts agent.Options) (string, error) {
 //   - --mode rpc-ui supplies the UI context that enables the ask tool.
 //   - --cwd prevents omp from moving to a temporary directory when it starts in HOME.
 //   - --model and --thinking select explicit options. Omit them for native defaults.
+//     --thinking states every stored effort, agent.EffortAuto included, which is omp's
+//     own `auto` level. An agent that nobody chose an effort for states none, so omp
+//     decides: the session it resumes, its configuration, and the model's own default.
 //   - --approval-mode always selects the session's mode because omp applies it at launch only.
 //   - --resume reopens a stored session. resumeArgs supplies its validated handle.
 func launchArgs(opts agent.Options, resume []string) []string {
@@ -82,7 +76,7 @@ func launchArgs(opts agent.Options, resume []string) []string {
 	if model := opts.Model(); model != "" && model != agent.DefaultModelSentinel {
 		args = append(args, "--model", model)
 	}
-	if effort := launchEffort(opts); effort != agent.EffortAuto {
+	if effort := opts.Effort(); effort != "" {
 		args = append(args, "--thinking", effort)
 	}
 	args = append(args, "--approval-mode", launchApprovalMode(opts))
@@ -209,7 +203,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 		workingDir:    opts.WorkingDir,
 		ready:         make(chan readyFrame, 1),
 		model:         opts.Model(),
-		thinkingLevel: launchEffort(opts),
+		thinkingLevel: opts.Effort(),
 		approvalMode:  launchApprovalMode(opts),
 		outputStyle:   outputStyle,
 		steerBridge:   steerBridge,

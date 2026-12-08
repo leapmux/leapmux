@@ -41,10 +41,11 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 }
 
 // UpdateSettings applies model, thinking-level, fast-mode, and Yolo changes live.
-// Other approval-mode changes, output-style changes, and a move to Auto restart the agent.
+// Other approval-mode changes and output-style changes restart the agent.
 //
 // omp applies its native approval mode at launch. The Worker grants Yolo tool approvals itself.
-// No RPC command removes a thinking level, which is what Auto requires.
+// Auto is omp's own `auto` level, which set_thinking_level selects like any level. omp keeps
+// it across a model switch, so a held Auto needs no command then.
 // A failed model or thinking-level change requires a restart. A refused fast-mode choice stays unresolved.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	defer a.approvePendingDialogs()
@@ -64,9 +65,6 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	if mode := options[agent.OptionIDPermissionMode]; mode != "" && mode != curApproval && mode != contracts.OhMyPiApprovalModeYolo {
 		return agent.RestartRequiredSettings(options)
 	}
-	if agent.IsEffortAutoTransition(options[agent.OptionIDEffort], curEffort) {
-		return agent.RestartRequiredSettings(options)
-	}
 
 	timeout := a.APITimeout()
 	applied := true
@@ -77,7 +75,7 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		}
 	}
 	if applied {
-		if effort := options[agent.OptionIDEffort]; effort != "" && effort != agent.EffortAuto && effort != curEffort {
+		if effort := options[agent.OptionIDEffort]; effort != "" && effort != curEffort {
 			if err := a.applyThinkingLevel(effort, timeout); err != nil {
 				slog.Warn("omp set_thinking_level failed; restarting to apply", "agent_id", a.AgentID(), "level", effort, "error", err)
 				applied = false
@@ -196,14 +194,16 @@ func (a *Agent) applyModel(model string, timeout time.Duration) error {
 // becomes "off" on a model that does not reason), and it states a level only
 // when the level MOVED, in a thinking_level_changed frame that arrives before the
 // command's response. So the settled level is effectiveThinking once the response
-// arrives: the frame's level, or the unchanged level when no frame came.
+// arrives: the frame's level, or the unchanged level when no frame came. omp
+// accepts its own `auto` as it is, and then runs a level that it resolves for
+// each prompt, so an accepted Auto settles on Auto.
 func (a *Agent) applyThinkingLevel(level string, timeout time.Duration) error {
 	if _, err := a.sendCommand(CommandSetThinkingLevel, map[string]any{"level": level}, timeout); err != nil {
 		return err
 	}
 	a.Mu.Lock()
 	settled := a.effectiveThinking
-	if settled == "" {
+	if level == agent.EffortAuto || settled == "" {
 		settled = level
 	}
 	a.thinkingLevel = settled
@@ -216,11 +216,11 @@ func (a *Agent) applyThinkingLevel(level string, timeout time.Duration) error {
 //
 // omp CLAMPS a level to what the model offers, so a model switch alone can move
 // it, and it announces the level it settled on. The frame states the effective
-// level, and `configured` when the reader's selector differs from it -- omp's own
-// `auto`. A model with no thinking states neither, and runs "off".
-//
-// While the worker runs on Auto -- it sent no level at all -- the frame reports
-// omp's own default, and the reader's choice stays Auto.
+// level, and `configured: "auto"` while omp runs its own auto: when it enters
+// auto, after a model switch in auto, and for the level that it resolves for
+// each prompt. omp states `configured` in no other frame, so a frame without it
+// means a level, even for a reader on Auto. A model with no thinking states
+// neither, and runs "off".
 func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 	var frame struct {
 		ThinkingLevel string `json:"thinkingLevel"`
@@ -240,7 +240,7 @@ func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 	}
 	a.publishSettings(func() bool {
 		a.effectiveThinking = effective
-		if a.thinkingLevel == agent.EffortAuto || a.thinkingLevel == level {
+		if a.thinkingLevel == level {
 			return false
 		}
 		a.thinkingLevel = level
@@ -250,6 +250,10 @@ func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 
 // handleConfigUpdate folds the model and the level that a slash command such as
 // `/model` or `/switch` set back into the settings.
+//
+// The frame states only the level that omp runs, which cannot tell omp's own auto
+// apart from a level, so a held Auto stays. A slash command that leaves omp's auto
+// also sends a thinking_level_changed frame, which moves the selection.
 func (a *Agent) handleConfigUpdate(raw []byte) {
 	var frame struct {
 		Model *struct {

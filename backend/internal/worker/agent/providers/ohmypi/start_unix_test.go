@@ -91,6 +91,9 @@ const (
 	// ompScenarioGoal reports the resumed session's goal before it answers
 	// get_state, and a goal change during the run of a prompt.
 	ompScenarioGoal = "goal"
+	// ompScenarioConfigAuto runs omp's own auto when the launch states no level, as
+	// omp does for a user whose configuration sets `defaultThinkingLevel: auto`.
+	ompScenarioConfigAuto = "config-auto"
 )
 
 // ompTerminalPaneEnv is one of the terminal identity variables that the worker
@@ -138,6 +141,7 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 		_, _ = out.WriteString(frame + "\n")
 		_ = out.Flush()
 	}
+	thinking := fakeOmpLaunchThinking(scenario, args)
 	write(frameReady)
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
@@ -150,7 +154,7 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 		if json.Unmarshal(scanner.Bytes(), &command) != nil || command.ID == "" {
 			continue
 		}
-		for _, frame := range fakeOmpReply(scenario, command.ID, command.Type, command.Enabled) {
+		for _, frame := range fakeOmpReply(scenario, thinking, command.ID, command.Type, command.Enabled) {
 			write(frame)
 		}
 	}
@@ -158,9 +162,34 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 	return 0
 }
 
+// fakeOmpThinking is the thinking level that the fake omp runs, and the level
+// that it is configured to: a level, or omp's own auto.
+type fakeOmpThinking struct {
+	level, configured string
+}
+
+// fakeOmpLaunchThinking resolves the fake's thinking level as omp does at
+// startup: `--thinking` wins, and without it the configuration decides. The
+// fake's configuration states medium, or omp's own auto in
+// ompScenarioConfigAuto. In its auto, omp runs the model's default level, high
+// for the fake's model, until a prompt resolves another one.
+func fakeOmpLaunchThinking(scenario string, args []string) fakeOmpThinking {
+	configured := "medium"
+	if scenario == ompScenarioConfigAuto {
+		configured = agent.EffortAuto
+	}
+	if index := slices.Index(args, "--thinking"); index >= 0 && index+1 < len(args) {
+		configured = args[index+1]
+	}
+	if configured == agent.EffortAuto {
+		return fakeOmpThinking{level: "high", configured: configured}
+	}
+	return fakeOmpThinking{level: configured, configured: configured}
+}
+
 // fakeOmpReply returns the frames that the fake writes for one command, in
 // order.
-func fakeOmpReply(scenario, id, command string, enabled bool) []string {
+func fakeOmpReply(scenario string, thinking fakeOmpThinking, id, command string, enabled bool) []string {
 	response := func(data string) string {
 		frame := map[string]any{"type": "response", "id": id, "command": command, "success": true}
 		if data != "" {
@@ -173,7 +202,8 @@ func fakeOmpReply(scenario, id, command string, enabled bool) []string {
 	case CommandSetFastMode:
 		return []string{response(fmt.Sprintf(`{"enabled":%t,"active":%t}`, enabled, enabled))}
 	case CommandGetState:
-		state := response(`{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium",` +
+		state := response(`{"model":{"id":"mock-model","provider":"mock"},` +
+			`"thinkingLevel":"` + thinking.level + `","configuredThinkingLevel":"` + thinking.configured + `",` +
 			`"sessionId":"` + fakeOmpSessionID + `","sessionFile":"` + fakeOmpSessionFile + `"}`)
 		if scenario == ompScenarioGoal {
 			return []string{`{"type":"goal_updated","goal":{"id":"g1","objective":"Ship the release","status":"active","createdAt":1790187118735}}`, state}
@@ -284,8 +314,8 @@ func TestStartRunsTheHandshake(t *testing.T) {
 	groups := a.OptionGroups()
 	assert.Equal(t, "mock/mock-model", groupByID(groups, agent.OptionIDModel).GetCurrentValue())
 	assert.Equal(t, []string{"mock/mock-model-2", "mock/mock-model"}, optionIDs(groupByID(groups, agent.OptionIDModel)), "the catalog loaded")
-	assert.Equal(t, agent.EffortAuto, groupByID(groups, agent.OptionIDEffort).GetCurrentValue(),
-		"the reader chose omp's own level, whatever level omp resolved")
+	assert.Equal(t, "medium", groupByID(groups, agent.OptionIDEffort).GetCurrentValue(),
+		"nobody chose a level, so the agent shows the level that omp runs")
 
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	waitFor(t, func() bool {
@@ -304,6 +334,41 @@ func TestStartRunsTheHandshake(t *testing.T) {
 	}
 	require.NoError(t, a.Wait())
 	assert.NoDirExists(t, filepath.Dir(configPath), "the process no longer needs the private overlay")
+}
+
+// The launch states the stored effort, omp's own auto included, and the agent shows the level
+// that omp then reports. A new agent states none, so omp decides, and the agent shows Auto only
+// when omp runs its own auto, as it does for a configuration that selects it.
+func TestStartStatesTheStoredEffort(t *testing.T) {
+	for _, tc := range []struct {
+		name, scenario, stored string
+		// flag is the `--thinking` value of the launch, or "" for none.
+		flag, shown string
+	}{
+		{name: "a new agent shows the level that omp runs", scenario: ompScenarioServe, shown: "medium"},
+		{name: "a stored Auto states omp's own auto", scenario: ompScenarioServe, stored: agent.EffortAuto, flag: agent.EffortAuto, shown: agent.EffortAuto},
+		{name: "omp's own auto from its configuration is Auto", scenario: ompScenarioConfigAuto, shown: agent.EffortAuto},
+		{name: "a stored level is stated", scenario: ompScenarioConfigAuto, stored: "low", flag: "low", shown: "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recordDir := installFakeOmp(t, tc.scenario)
+			opts := ompStartOptions(t)
+			opts.Options = optionmap.Map{agent.OptionIDEffort: tc.stored}
+
+			a, _ := startFakeOmp(t, opts)
+
+			args := readOmpRecord(t, recordDir).Args
+			index := slices.Index(args, "--thinking")
+			if tc.flag == "" {
+				assert.Equal(t, -1, index, "the launch states no level")
+			} else {
+				require.GreaterOrEqual(t, index, 0)
+				require.Greater(t, len(args), index+1)
+				assert.Equal(t, tc.flag, args[index+1])
+			}
+			assert.Equal(t, tc.shown, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+		})
+	}
 }
 
 func TestOutputStyleNativeConfiguration(t *testing.T) {
@@ -376,7 +441,7 @@ func TestStartLaunchesWithTheOptionsAndTheResumeHandle(t *testing.T) {
 	assert.Equal(t, []string{"--mode", "rpc-ui", "--cwd", opts.WorkingDir, "--model", "mock/mock-model", "--thinking", "high",
 		"--approval-mode", "always-ask", "--resume", file, "--config", args[configIndex+1], "--extension", extensionPath}, args)
 	groups := a.OptionGroups()
-	assert.Equal(t, "medium", groupByID(groups, agent.OptionIDEffort).GetCurrentValue(), "omp states the level it runs")
+	assert.Equal(t, "high", groupByID(groups, agent.OptionIDEffort).GetCurrentValue(), "omp runs the level that the launch states")
 	assert.Equal(t, "always-ask", groupByID(groups, agent.OptionIDPermissionMode).GetCurrentValue())
 }
 

@@ -61,6 +61,29 @@ func TestClearContext(t *testing.T) {
 		assert.Equal(t, agent.MessageCompletionInterrupted, last.Completion)
 	})
 
+	// omp's new session keeps the configured level of the session it replaces, its own auto
+	// included, so a held Auto needs no command.
+	t.Run("keeps Auto", func(t *testing.T) {
+		r := withCatalog(newRig(t))
+		r.agent.Mu.Lock()
+		r.agent.thinkingLevel = agent.EffortAuto
+		r.agent.Mu.Unlock()
+		r.respond(func(command recordedCommand) *rigReply {
+			switch command.Type {
+			case CommandNewSession:
+				return &rigReply{Data: json.RawMessage(`{"cancelled":false}`)}
+			case CommandGetState:
+				return &rigReply{Data: json.RawMessage(`{"sessionId":"new-id","sessionFile":"/sessions/new.jsonl","model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`)}
+			}
+			return nil
+		})
+
+		_, err := r.agent.ClearContext()
+		require.NoError(t, err)
+		assert.Empty(t, r.commandsOfType(CommandSetThinkingLevel))
+		assert.Equal(t, agent.EffortAuto, r.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+	})
+
 	t.Run("a cancelled clear keeps the session", func(t *testing.T) {
 		r := newRig(t)
 		r.respond(func(command recordedCommand) *rigReply {
@@ -197,8 +220,16 @@ func TestApplyState(t *testing.T) {
 			want: state{"mock/mock-model", "low", "low", id, file}},
 		{name: "no model and no level states no level", level: "high", raw: `{"model":{"id":"","provider":"mock"}}`,
 			want: state{"mock/mock-model", "high", "", id, file}},
-		{name: "the reader's Auto stays", level: agent.EffortAuto, raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium"}`,
+		{name: "a state with no configured level keeps Auto", level: agent.EffortAuto, raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium"}`,
 			want: state{"mock/mock-model", agent.EffortAuto, "medium", id, file}},
+		{name: "omp's auto stays Auto", level: agent.EffortAuto, raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`,
+			want: state{"mock/mock-model", agent.EffortAuto, "high", id, file}},
+		{name: "omp's auto from its configuration is Auto", level: "", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`,
+			want: state{"mock/mock-model", agent.EffortAuto, "high", id, file}},
+		{name: "a configured level replaces Auto that omp left", level: agent.EffortAuto, raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"low","configuredThinkingLevel":"low"}`,
+			want: state{"mock/mock-model", "low", "low", id, file}},
+		{name: "a new agent takes the level that omp runs", level: "", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium","configuredThinkingLevel":"medium"}`,
+			want: state{"mock/mock-model", "medium", "medium", id, file}},
 		{name: "a new session replaces the id and the file", level: "high", raw: `{"sessionId":"s-new","sessionFile":"/sessions/s-new.jsonl"}`,
 			want: state{"mock/mock-model", "high", "", "s-new", "/sessions/s-new.jsonl"}, changed: true},
 		{name: "a new session with no file yet drops the old file", level: "high", raw: `{"sessionId":"s-new"}`,

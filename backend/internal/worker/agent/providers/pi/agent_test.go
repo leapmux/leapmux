@@ -2,10 +2,12 @@ package pi
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -54,6 +56,9 @@ type piTestRig struct {
 	holdReply     <-chan struct{}
 	stdoutPipe    *os.File
 	recordingDone chan struct{}
+	// events returns the event lines that the peer writes before its response to a request,
+	// as Pi writes thinking_level_changed before it answers the command that moved the level.
+	events func(req piRecordedRequest) []string
 }
 
 // newPiTestRig sets up an Agent suitable for unit tests. The agent's stdin is
@@ -125,6 +130,7 @@ func newPiTestRigWithClock(t *testing.T, sink agent.ProviderServices, clock quar
 
 			rig.respondMu.Lock()
 			responder := rig.responder
+			events := rig.events
 			hold := rig.holdMethod == method && rig.holdReply != nil
 			release := rig.holdReply
 			rig.respondMu.Unlock()
@@ -134,6 +140,10 @@ func newPiTestRigWithClock(t *testing.T, sink agent.ProviderServices, clock quar
 			errMsg := ""
 			if responder != nil {
 				data, success, errMsg = responder(rec)
+			}
+			var eventLines []string
+			if events != nil {
+				eventLines = events(rec)
 			}
 
 			resp := map[string]interface{}{
@@ -153,6 +163,11 @@ func newPiTestRigWithClock(t *testing.T, sink agent.ProviderServices, clock quar
 			writeResponse := func() error {
 				stdoutMu.Lock()
 				defer stdoutMu.Unlock()
+				for _, line := range eventLines {
+					if _, err := stdoutWriter.Write([]byte(line + "\n")); err != nil {
+						return err
+					}
+				}
 				_, err := stdoutWriter.Write(respBytes)
 				return err
 			}
@@ -658,8 +673,21 @@ func TestPi_ApplyStateResponse_PopulatesFields(t *testing.T) {
 	assert.Equal(t, "gpt-5.5", a.model)
 	assert.Equal(t, "openai-codex", a.provider)
 	assert.Equal(t, "high", a.thinkingLevel)
+	assert.Equal(t, "high", a.effectiveThinkingLevel)
 	assert.Equal(t, "sess-1", a.sessionID)
 	assert.Equal(t, "/tmp/foo.jsonl", a.sessionFile)
+}
+
+// The state read keeps a selected Auto. Pi reports the level that Auto runs, which is not a
+// level that the user chose.
+func TestPi_ApplyStateResponse_KeepsAuto(t *testing.T) {
+	t.Parallel()
+
+	a := &Agent{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent"}), thinkingLevel: agent.EffortAuto}
+	a.applyStateResponse(json.RawMessage(`{"model":{"id":"gpt-5.5","provider":"openai"},"thinkingLevel":"off"}`))
+
+	assert.Equal(t, agent.EffortAuto, a.thinkingLevel)
+	assert.Equal(t, ThinkingOff, a.effectiveThinkingLevel)
 }
 
 func TestPi_ApplyAvailableModels_BuildsCatalog(t *testing.T) {
@@ -783,15 +811,121 @@ func TestPi_UpdateSettings_AppliesModelAndThinking(t *testing.T) {
 	assert.Equal(t, "high", rig.agent.thinkingLevel)
 }
 
-func TestPi_UpdateSettings_EffortAutoRequiresRestart(t *testing.T) {
+// Auto applies live. Pi has no Auto level, so the agent sends Pi's built-in default and keeps
+// Auto selected while Pi reports that level. The user's settings state Low, which Auto ignores.
+func TestPi_UpdateSettings_AppliesAutoLive(t *testing.T) {
 	t.Parallel()
 
-	a := &Agent{
-		Process:       providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "test-agent"}),
-		thinkingLevel: "medium",
+	rig, sink, peer := newPiThinkingRigWithPeer(t, ThinkingLow, ThinkingLow, noClamp)
+
+	result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+	require.True(t, result.AppliedLive, "Auto needs no restart")
+
+	assert.Equal(t, []string{DefaultThinkingLevel}, thinkingLevelCommands(rig.requests()), "Auto sends Pi's built-in default")
+	assert.Equal(t, DefaultThinkingLevel, peer.runningLevel())
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	require.Equal(t, 1, sink.SettingsRefreshCount(), "the level that Pi announces is not published in place of Auto")
+	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+	rig.agent.Mu.Lock()
+	defer rig.agent.Mu.Unlock()
+	assert.Equal(t, agent.EffortAuto, rig.agent.thinkingLevel)
+	assert.Equal(t, DefaultThinkingLevel, rig.agent.effectiveThinkingLevel)
+}
+
+// set_model takes the level of the Pi settings for the new model, so a held Auto is sent again
+// after the switch. The Worker sends the full option map on a settings edit, and a plan sends
+// only its own axes, so both shapes of the request keep Auto.
+func TestPi_UpdateSettings_StatesAutoAgainAfterAModelSwitch(t *testing.T) {
+	t.Parallel()
+
+	for name, options := range map[string]map[string]string{
+		"the request carries Auto":  {agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: agent.EffortAuto},
+		"the request has no effort": {agent.OptionIDModel: "gpt-5.5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, sink, peer := newPiThinkingRigWithPeer(t, agent.EffortAuto, ThinkingLow, noClamp)
+
+			result := rig.agent.UpdateSettings(options)
+			require.True(t, result.AppliedLive)
+
+			assert.Equal(t, []string{CommandSetModel, CommandGetState, CommandSetThinkingLevel, CommandGetState}, piRequestTypes(rig.requests()))
+			assert.Equal(t, []string{DefaultThinkingLevel}, thinkingLevelCommands(rig.requests()))
+			assert.Equal(t, DefaultThinkingLevel, peer.runningLevel(), "Pi runs Auto's level, not the level of the settings")
+			assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+			require.Equal(t, 1, sink.SettingsRefreshCount(), "the level of the settings is never published in place of Auto")
+			assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
+		})
 	}
-	ok := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
-	assert.False(t, ok.AppliedLive, "switching to auto should signal a restart")
+}
+
+// A held Auto with no model switch needs no command.
+func TestPi_UpdateSettings_SendsNothingForAHeldAuto(t *testing.T) {
+	t.Parallel()
+
+	rig, _ := newPiThinkingRig(t, agent.EffortAuto, ThinkingLow, noClamp)
+
+	result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+	require.True(t, result.AppliedLive)
+	assert.Empty(t, rig.requests())
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+}
+
+// A level after Auto is sent and reported as itself.
+func TestPi_UpdateSettings_AppliesALevelAfterAuto(t *testing.T) {
+	t.Parallel()
+
+	for _, level := range []string{ThinkingLow, DefaultThinkingLevel} {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			rig, sink := newPiThinkingRig(t, agent.EffortAuto, "", noClamp)
+
+			result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDEffort: level})
+			require.True(t, result.AppliedLive)
+
+			assert.Equal(t, []string{level}, thinkingLevelCommands(rig.requests()), "the level is sent even when Pi already runs it")
+			assert.Equal(t, level, result.ConfirmedOptions()[agent.OptionIDEffort])
+			assert.Equal(t, level, sink.LastSettingsRefresh().Effort)
+		})
+	}
+}
+
+// On a model switch, the Worker drops a held level that the new model does not offer, so the
+// request carries no effort. The agent states no level, and the level that Pi then runs is the
+// selection.
+func TestPi_UpdateSettings_LetsPiDecideWhenTheWorkerClearsTheLevel(t *testing.T) {
+	t.Parallel()
+
+	plain := func(model, level string) string {
+		if model == "plain" {
+			return ThinkingOff
+		}
+		return level
+	}
+	rig, sink := newPiThinkingRig(t, ThinkingLow, "", plain)
+
+	result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDModel: "plain"})
+	require.True(t, result.AppliedLive)
+
+	assert.Empty(t, thinkingLevelCommands(rig.requests()), "the cleared level is not stated again")
+	assert.Equal(t, ThinkingOff, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, ThinkingOff, sink.LastSettingsRefresh().Effort)
+}
+
+// A refused Auto takes the existing failure path: a restart, with the prior level in place
+// until it runs. Auto is never reported for a level that Pi did not take.
+func TestPi_UpdateSettings_RefusedAutoRequestsRestart(t *testing.T) {
+	t.Parallel()
+
+	rig, sink, peer := newPiThinkingRigWithPeer(t, ThinkingLow, "", noClamp)
+	peer.refuseLevel = true
+
+	result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+	assert.False(t, result.AppliedLive)
+	assert.Zero(t, sink.SettingsRefreshCount())
+	rig.agent.Mu.Lock()
+	defer rig.agent.Mu.Unlock()
+	assert.Equal(t, ThinkingLow, rig.agent.thinkingLevel)
 }
 
 // A live apply that fails must signal a restart (return false) rather than silently
@@ -964,6 +1098,57 @@ func TestPi_ClearContext_RoundtripsNewSessionAndGetState(t *testing.T) {
 	assert.Nil(t, rig.agent.latestContextUsage)
 	assert.Contains(t, sink.SessionIDs(), "new-sess")
 	assert.Contains(t, sink.ResumeHandles(), "/tmp/pi-new.jsonl")
+}
+
+// new_session starts a session at the level of the Pi settings, so ClearContext states the
+// selection again before it reads the new session. Auto sends Pi's built-in default.
+func TestPi_ClearContext_StatesTheSelectionAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		held, sent string
+	}{
+		{held: agent.EffortAuto, sent: DefaultThinkingLevel},
+		{held: ThinkingHigh, sent: ThinkingHigh},
+	} {
+		t.Run(tc.held, func(t *testing.T) {
+			t.Parallel()
+			rig, sink, peer := newPiThinkingRigWithPeer(t, tc.held, ThinkingLow, noClamp)
+
+			id, err := rig.agent.ClearContext()
+			require.NoError(t, err)
+			assert.Equal(t, "pi-session-1", id)
+
+			types := piRequestTypes(rig.requests())
+			require.GreaterOrEqual(t, len(types), 3)
+			assert.Equal(t, []string{CommandNewSession, CommandSetThinkingLevel, CommandGetState}, types[:3])
+			assert.Equal(t, []string{tc.sent}, thinkingLevelCommands(rig.requests()))
+			assert.Equal(t, tc.sent, peer.runningLevel(), "the new session runs the selection, not the level of the settings")
+			assert.Zero(t, sink.SettingsRefreshCount(), "the selection did not change")
+			rig.agent.Mu.Lock()
+			defer rig.agent.Mu.Unlock()
+			assert.Equal(t, tc.held, rig.agent.thinkingLevel)
+			assert.Equal(t, tc.sent, rig.agent.effectiveThinkingLevel)
+		})
+	}
+}
+
+// A restatement that Pi refuses leaves the new session at the level of the Pi settings. The
+// agent then reports that level, and never a selection that Pi does not run.
+func TestPi_ClearContext_ReportsPisLevelWhenTheRestatementFails(t *testing.T) {
+	t.Parallel()
+
+	rig, sink, peer := newPiThinkingRigWithPeer(t, agent.EffortAuto, ThinkingLow, noClamp)
+	peer.refuseLevel = true
+
+	_, err := rig.agent.ClearContext()
+	require.NoError(t, err, "the session was replaced, so the context clear succeeded")
+
+	require.Equal(t, 1, sink.SettingsRefreshCount())
+	assert.Equal(t, ThinkingLow, sink.LastSettingsRefresh().Effort)
+	rig.agent.Mu.Lock()
+	defer rig.agent.Mu.Unlock()
+	assert.Equal(t, ThinkingLow, rig.agent.thinkingLevel)
 }
 
 func TestPiClearContextPreservesTheSessionWhenCancelled(t *testing.T) {
@@ -1151,44 +1336,90 @@ func TestPi_UpdateSettings_KeepsTheRequestedModelWhenTheStateReadFails(t *testin
 	assert.Equal(t, "openai", rig.agent.provider)
 }
 
-// piThinkingPeer answers the commands that touch Pi's thinking level the way Pi 1.0.0 does. An
-// isolated-agent-dir probe verified each rule:
+// piThinkingPeer answers the commands that touch Pi's thinking level the way Pi does. An
+// isolated-agent-dir probe verified each rule against Pi 1.0.0, and the source of Pi 1.7.0
+// (dist/core/agent-session.js, dist/core/sdk.js) states the same rules:
 //   - set_model takes the level from settings.defaultThinkingLevel when the user configured one,
 //     and keeps the current level otherwise (AgentSession._getThinkingLevelForModelSwitch);
 //   - set_thinking_level clamps the level to what the model supports (xhigh becomes high);
+//   - a level that moves is announced in a thinking_level_changed event before the response;
+//   - new_session starts a session at the settings level, or at Pi's built-in medium;
 //   - get_state reports the level that results.
 //
 // settingsDefault is "" when the user configured no default. clamp maps (model, level) to the
-// level that the model runs.
+// level that the model runs. refuseLevel makes set_thinking_level fail.
 type piThinkingPeer struct {
 	mu              sync.Mutex
 	model           string
 	level           string
 	settingsDefault string
 	clamp           func(model, level string) string
+	refuseLevel     bool
+	// sessions counts new_session, which names each new session.
+	sessions int
+	// pending holds the events of the request that respond answered last.
+	pending []string
 }
 
 func (p *piThinkingPeer) respond(req piRecordedRequest) (json.RawMessage, bool, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.pending = nil
 	switch req.Type {
 	case CommandSetModel:
 		p.model, _ = req.Payload["modelId"].(string)
 		if p.settingsDefault != "" {
-			p.level = p.settingsDefault
+			p.moveLocked(p.settingsDefault)
+		} else {
+			p.moveLocked(p.level)
 		}
-		p.level = p.clamp(p.model, p.level)
 	case CommandSetThinkingLevel:
+		if p.refuseLevel {
+			return nil, false, "thinking level rejected"
+		}
 		level, _ := req.Payload["level"].(string)
-		p.level = p.clamp(p.model, level)
+		p.moveLocked(level)
+	case CommandNewSession:
+		p.sessions++
+		// A new session announces no level: it starts at the level of the settings.
+		p.level = p.clamp(p.model, cmp.Or(p.settingsDefault, DefaultThinkingLevel))
+		return json.RawMessage(`{"cancelled":false}`), true, ""
 	case CommandGetState:
-		state, _ := json.Marshal(map[string]any{
+		state := map[string]any{
 			"model":         map[string]any{"id": p.model, "provider": "openai"},
 			"thinkingLevel": p.level,
-		})
-		return state, true, ""
+		}
+		if p.sessions > 0 {
+			state["sessionId"] = fmt.Sprintf("pi-session-%d", p.sessions)
+		}
+		encoded, _ := json.Marshal(state)
+		return encoded, true, ""
 	}
 	return nil, true, ""
+}
+
+// moveLocked clamps level to the model and announces it when the level moves.
+func (p *piThinkingPeer) moveLocked(level string) {
+	level = p.clamp(p.model, level)
+	if level == p.level {
+		return
+	}
+	p.level = level
+	p.pending = append(p.pending, fmt.Sprintf(`{"type":"thinking_level_changed","level":%q}`, level))
+}
+
+// events returns the events of the request that respond answered last.
+func (p *piThinkingPeer) events(piRecordedRequest) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.pending
+}
+
+// runningLevel returns the level that the peer runs.
+func (p *piThinkingPeer) runningLevel() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.level
 }
 
 // thinkingLevelCommands returns the set_thinking_level levels that the peer received, in order.
@@ -1213,18 +1444,39 @@ func xhighClamp(_, level string) string {
 	return level
 }
 
+// piThinkingCatalog is the get_available_models answer of the thinking rig: two models that
+// reason, and one that does not.
+const piThinkingCatalog = `{"models":[` +
+	`{"id":"gpt-5.4","provider":"openai","reasoning":true},` +
+	`{"id":"gpt-5.5","provider":"openai","reasoning":true},` +
+	`{"id":"plain","provider":"openai","reasoning":false}]}`
+
 // newPiThinkingRig returns a rig whose agent runs gpt-5.4 at heldLevel against a peer that follows
 // Pi's thinking-level rules.
 func newPiThinkingRig(t *testing.T, heldLevel, settingsDefault string, clamp func(model, level string) string) (*piTestRig, *agenttest.Sink) {
 	t.Helper()
+	rig, sink, _ := newPiThinkingRigWithPeer(t, heldLevel, settingsDefault, clamp)
+	return rig, sink
+}
+
+// newPiThinkingRigWithPeer is newPiThinkingRig that also returns the peer. heldLevel is the
+// level that the agent selected; the peer runs it, or Pi's built-in medium for Auto.
+func newPiThinkingRigWithPeer(t *testing.T, heldLevel, settingsDefault string, clamp func(model, level string) string) (*piTestRig, *agenttest.Sink, *piThinkingPeer) {
+	t.Helper()
 	sink := &agenttest.Sink{}
 	rig := newPiTestRig(t, agent.NewProviderServices(sink))
+	rig.agent.applyAvailableModels(json.RawMessage(piThinkingCatalog))
 	rig.agent.model = "gpt-5.4"
 	rig.agent.provider = "openai"
 	rig.agent.thinkingLevel = heldLevel
-	peer := &piThinkingPeer{model: "gpt-5.4", level: heldLevel, settingsDefault: settingsDefault, clamp: clamp}
+	running := nativeThinkingLevel(heldLevel)
+	rig.agent.effectiveThinkingLevel = running
+	peer := &piThinkingPeer{model: "gpt-5.4", level: running, settingsDefault: settingsDefault, clamp: clamp}
 	rig.setResponder(peer.respond)
-	return rig, sink
+	rig.respondMu.Lock()
+	rig.events = peer.events
+	rig.respondMu.Unlock()
+	return rig, sink, peer
 }
 
 // TestPi_UpdateSettings_KeepsTheHeldLevelAcrossAModelSwitch is the regression guard for a model

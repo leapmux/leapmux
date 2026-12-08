@@ -372,12 +372,114 @@ func TestUpdateSettingsKeepsALevelOmpDidNotMove(t *testing.T) {
 	assert.Equal(t, "off", result.ConfirmedOptions()[agent.OptionIDEffort])
 }
 
-func TestUpdateSettingsLeavesAutoByRestarting(t *testing.T) {
+// Auto is omp's own `auto` level, which set_thinking_level selects live. omp enters it and
+// announces the level that it runs for the model, with `configured: "auto"`, before it answers.
+func TestUpdateSettingsAppliesAutoLive(t *testing.T) {
 	t.Parallel()
 	r := withCatalog(newRig(t))
+	r.agent.Mu.Lock()
+	r.agent.effectiveThinking = "high"
+	r.agent.Mu.Unlock()
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type != CommandSetThinkingLevel {
+			return nil
+		}
+		return &rigReply{Before: []string{`{"type":"thinking_level_changed","thinkingLevel":"high","configured":"auto"}`}}
+	})
+
 	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
-	assert.False(t, result.AppliedLive, "no command unsets a level; the launch sends none")
+	require.True(t, result.AppliedLive, "Auto needs no restart")
+	assert.Equal(t, agent.EffortAuto, r.waitForCommand(CommandSetThinkingLevel, 1)[0].Payload["level"])
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, r.sink.LastSettingsRefresh().Effort)
+	r.agent.Mu.Lock()
+	defer r.agent.Mu.Unlock()
+	assert.Equal(t, "high", r.agent.effectiveThinking)
+}
+
+// omp answers a level that did not move with no frame. Auto stays Auto then too.
+func TestUpdateSettingsAppliesAutoThatOmpAnnouncesNoLevelFor(t *testing.T) {
+	t.Parallel()
+	r := withCatalog(newRig(t))
+	r.agent.Mu.Lock()
+	r.agent.effectiveThinking = "high"
+	r.agent.Mu.Unlock()
+
+	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+}
+
+// omp keeps its own auto across a model switch (setModel re-enters it), so a held Auto needs no
+// command, and the frame that omp sends for the new model keeps it.
+func TestUpdateSettingsKeepsAutoAcrossAModelSwitch(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	r.agent.Mu.Lock()
+	r.agent.thinkingLevel = agent.EffortAuto
+	r.agent.effectiveThinking = "xhigh"
+	r.agent.Mu.Unlock()
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type != CommandSetModel {
+			return nil
+		}
+		return &rigReply{
+			Before: []string{`{"type":"model_changed"}`, `{"type":"thinking_level_changed","thinkingLevel":"high","configured":"auto"}`},
+			Data:   json.RawMessage(`{"id":"mock-model-3","provider":"mock","reasoning":true}`),
+		}
+	})
+
+	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "mock/mock-model-3", agent.OptionIDEffort: agent.EffortAuto})
+	require.True(t, result.AppliedLive)
+	assert.Empty(t, r.commandsOfType(CommandSetThinkingLevel), "omp keeps its auto, so none is sent")
+	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, agent.EffortAuto, r.sink.LastSettingsRefresh().Effort)
+}
+
+// A refused Auto takes the existing failure path: a restart, with the prior level in place
+// until it runs. Auto is never reported for a level that omp did not take.
+func TestUpdateSettingsRestartsForARefusedAuto(t *testing.T) {
+	t.Parallel()
+	r := withCatalog(newRig(t))
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type == CommandSetThinkingLevel {
+			return &rigReply{Error: "busy"}
+		}
+		return nil
+	})
+
+	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDEffort: agent.EffortAuto})
+	assert.False(t, result.AppliedLive)
+	assert.Equal(t, agent.EffortAuto, r.waitForCommand(CommandSetThinkingLevel, 1)[0].Payload["level"])
+	assert.Equal(t, "high", r.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Zero(t, r.sink.SettingsRefreshCount())
+}
+
+// A model switch that states no effort leaves the level to omp, which keeps its level and
+// clamps it to the new model. The level that omp reports is the selection.
+func TestUpdateSettingsLetsOmpKeepItsLevelOnASwitchWithoutEffort(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	r.agent.Mu.Lock()
+	r.agent.thinkingLevel = "xhigh"
+	r.agent.effectiveThinking = "xhigh"
+	r.agent.Mu.Unlock()
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type != CommandSetModel {
+			return nil
+		}
+		return &rigReply{
+			Before: []string{`{"type":"model_changed"}`, `{"type":"thinking_level_changed","thinkingLevel":"high"}`},
+			Data:   json.RawMessage(`{"id":"mock-model-3","provider":"mock","reasoning":true}`),
+		}
+	})
+
+	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "mock/mock-model-3"})
+	require.True(t, result.AppliedLive)
 	assert.Empty(t, r.commandsOfType(CommandSetThinkingLevel))
+	assert.Equal(t, "high", result.ConfirmedOptions()[agent.OptionIDEffort])
 }
 
 func TestUpdateSettingsFromAutoToALevelAppliesLive(t *testing.T) {
@@ -510,7 +612,8 @@ func TestThinkingLevelChanged(t *testing.T) {
 		{name: "a model with no thinking", current: "high", frame: `{"type":"thinking_level_changed"}`, want: "off", effective: "off", published: true},
 		{name: "omp's own auto", current: "high", frame: `{"type":"thinking_level_changed","thinkingLevel":"high","configured":"auto"}`, want: agent.EffortAuto, effective: "high", published: true},
 		{name: "the level it already runs", current: "high", frame: `{"type":"thinking_level_changed","thinkingLevel":"high"}`, want: "high", effective: "high"},
-		{name: "the reader's Auto stays", current: agent.EffortAuto, frame: `{"type":"thinking_level_changed","thinkingLevel":"medium"}`, want: agent.EffortAuto, effective: "medium"},
+		{name: "the level of one prompt keeps Auto", current: agent.EffortAuto, frame: `{"type":"thinking_level_changed","thinkingLevel":"low","configured":"auto","resolved":"low"}`, want: agent.EffortAuto, effective: "low"},
+		{name: "a level that omp runs outside its auto replaces Auto", current: agent.EffortAuto, frame: `{"type":"thinking_level_changed","thinkingLevel":"medium"}`, want: "medium", effective: "medium", published: true},
 		{name: "a garbled frame changes nothing", current: "high", frame: `{"type":"thinking_level_changed","thinkingLevel":7}`, want: "high", effective: ""},
 	}
 	for _, tc := range cases {

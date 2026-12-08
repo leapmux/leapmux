@@ -1820,6 +1820,25 @@ func TestHandlePiOutput_ThinkingLevelChanged_RefreshesTheEffortSetting(t *testin
 	assert.Empty(t, sink.Messages(), "the settings notification states the change; a raw row would repeat it")
 }
 
+// Pi has no Auto level, so it announces the level that Auto runs, clamped to the model.
+// That level is not a choice: the selection stays Auto, and nothing is published.
+func TestHandlePiOutput_ThinkingLevelChanged_KeepsAuto(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.ControlSink{}
+	a := newPiAgentWithSink(agent.NewProviderServices(sink))
+	a.thinkingLevel = agent.EffortAuto
+
+	handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"thinking_level_changed","level":"off"}`)))
+
+	a.Mu.Lock()
+	selected, running := a.thinkingLevel, a.effectiveThinkingLevel
+	a.Mu.Unlock()
+	assert.Equal(t, agent.EffortAuto, selected)
+	assert.Equal(t, ThinkingOff, running)
+	assert.Zero(t, sink.SettingsRefreshCount())
+}
+
 // Pi sends a thinking event before set_model replies. The local model still holds
 // the previous model. An effort event must not overwrite the requested model.
 func TestHandlePiOutput_ThinkingLevelChanged_ReportsOnlyTheConfirmedAxis(t *testing.T) {

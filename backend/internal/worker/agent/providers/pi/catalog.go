@@ -11,17 +11,21 @@ import (
 // These values seed the model catalog before Pi reports its live models.
 // Pi sends the provider and model as one pair to set_model at startup.
 // An unknown pair makes Pi stop answering, so this pair must match Pi's catalog.
+//
+// DefaultThinkingLevel is also the level that Auto sends. It must equal Pi's
+// built-in default, DEFAULT_THINKING_LEVEL in Pi's dist/core/defaults.js (medium
+// in Pi 1.7.0).
 const (
 	DefaultThinkingLevel = "medium"
 	DefaultProvider      = "zai"
 	DefaultModel         = "glm-5.3"
 )
 
-// piAutoEffort is the LeapMux-side sentinel: when selected we omit the
-// set_thinking_level RPC and let Pi keep its current level (typically driven
-// by ~/.pi/agent/settings.json).
+// piAutoEffort is the Auto effort. Pi has no Auto level and no default level per
+// model, so Auto sends Pi's built-in default, DefaultThinkingLevel, and ignores the
+// levels of the Pi settings files (see nativeThinkingLevel).
 var piAutoEffort = &agent.EffortInfo{
-	Id: agent.EffortAuto, Name: providerkit.EffortLabel(agent.EffortAuto), Description: "Use Pi's configured default thinking level",
+	Id: agent.EffortAuto, Name: providerkit.EffortLabel(agent.EffortAuto), Description: "Use Pi's built-in default level (" + providerkit.EffortLabel(DefaultThinkingLevel) + "), not the level in your Pi settings",
 }
 
 // piDefaultEfforts is the static fallback list of thinking levels surfaced to

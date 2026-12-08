@@ -81,8 +81,9 @@ type Agent struct {
 	fallbackModel string
 	// effectiveModel is the model that the latest native state reports.
 	effectiveModel string
-	// thinkingLevel is the reader's thinking level, stored as the agent's effort.
-	// agent.EffortAuto means "omp's configured default": the worker sent none.
+	// thinkingLevel is the reader's thinking level, stored as the agent's effort: the
+	// level that omp is configured to. agent.EffortAuto is omp's own `auto`, which
+	// runs a level that omp resolves for each prompt.
 	thinkingLevel string
 	// effectiveThinking is the level omp runs now, as its get_state response and
 	// its thinking_level_changed frames state it. omp clamps a requested level to
