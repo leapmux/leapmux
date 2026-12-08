@@ -493,7 +493,76 @@ func TestUpdateSettingsLetsOmpKeepItsLevelOnASwitchWithoutEffort(t *testing.T) {
 	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "mock/mock-model-3"})
 	require.True(t, result.AppliedLive)
 	assert.Empty(t, r.commandsOfType(CommandSetThinkingLevel))
-	assert.Equal(t, "high", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Empty(t, result.ConfirmedOptions()[agent.OptionIDEffort], "the new model lacks xhigh, so the held level is dropped")
+	effort := groupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+	assert.Equal(t, "high", effort.GetObservedValue(), "the level that omp runs is observed")
+	assert.Empty(t, r.sink.LastSettingsRefresh().Effort)
+}
+
+// A held level that the new model offers stays chosen on a switch whose request states no effort.
+func TestUpdateSettingsKeepsAnOfferedLevelOnASwitchWithoutEffort(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.applyAvailableModels(json.RawMessage(reasoningModels))
+	r.agent.Mu.Lock()
+	r.agent.thinkingLevel = "low"
+	r.agent.effectiveThinking = "low"
+	r.agent.Mu.Unlock()
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type != CommandSetModel {
+			return nil
+		}
+		return &rigReply{Data: json.RawMessage(`{"id":"mock-model-3","provider":"mock","reasoning":true}`)}
+	})
+
+	result := r.agent.UpdateSettings(optionmap.Map{agent.OptionIDModel: "mock/mock-model-3"})
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+}
+
+// The effort group reports the selection as its current value, and the level that omp is
+// configured to as the observed value only while nobody chose an effort.
+func TestOptionGroupsReportTheConfiguredLevelOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		selection, configured, current, observed string
+	}{
+		{selection: "", configured: agent.EffortAuto, current: "", observed: agent.EffortAuto},
+		{selection: "", configured: "low", current: "", observed: "low"},
+		{selection: "high", configured: "high", current: "high", observed: ""},
+		{selection: agent.EffortAuto, configured: agent.EffortAuto, current: agent.EffortAuto, observed: ""},
+	} {
+		t.Run(tc.selection+"/"+tc.configured, func(t *testing.T) {
+			t.Parallel()
+			r := withCatalog(newRig(t))
+			r.emit(`{"type":"thinking_level_changed","thinkingLevel":"medium","configured":"` + tc.configured + `"}`)
+			r.agent.Mu.Lock()
+			r.agent.thinkingLevel = tc.selection
+			r.agent.Mu.Unlock()
+
+			effort := groupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+			assert.Equal(t, tc.current, effort.GetCurrentValue())
+			assert.Equal(t, tc.observed, effort.GetObservedValue())
+		})
+	}
+}
+
+// A level that a slash command sets moves the observed level of an unset effort, and the
+// selection stays unset.
+func TestConfigUpdateObservesTheLevelOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+	r := withCatalog(newRig(t))
+	r.agent.Mu.Lock()
+	r.agent.thinkingLevel = ""
+	r.agent.Mu.Unlock()
+
+	r.emit(`{"type":"config_update","thinkingLevel":"low"}`)
+
+	require.Equal(t, 1, r.sink.SettingsRefreshCount())
+	assert.Empty(t, r.sink.LastSettingsRefresh().Effort)
+	effort := groupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Equal(t, "low", effort.GetObservedValue())
 }
 
 func TestUpdateSettingsFromAutoToALevelAppliesLive(t *testing.T) {
@@ -628,6 +697,8 @@ func TestThinkingLevelChanged(t *testing.T) {
 		{name: "the level it already runs", current: "high", frame: `{"type":"thinking_level_changed","thinkingLevel":"high"}`, want: "high", effective: "high"},
 		{name: "the level of one prompt keeps Auto", current: agent.EffortAuto, frame: `{"type":"thinking_level_changed","thinkingLevel":"low","configured":"auto","resolved":"low"}`, want: agent.EffortAuto, effective: "low"},
 		{name: "a level that omp runs outside its auto replaces Auto", current: agent.EffortAuto, frame: `{"type":"thinking_level_changed","thinkingLevel":"medium"}`, want: "medium", effective: "medium", published: true},
+		{name: "omp's own auto stays unchosen", current: "", frame: `{"type":"thinking_level_changed","thinkingLevel":"high","configured":"auto"}`, want: "", effective: "high", published: true},
+		{name: "a level stays unchosen", current: "", frame: `{"type":"thinking_level_changed","thinkingLevel":"low"}`, want: "", effective: "low", published: true},
 		{name: "a garbled frame changes nothing", current: "high", frame: `{"type":"thinking_level_changed","thinkingLevel":7}`, want: "high", effective: ""},
 	}
 	for _, tc := range cases {

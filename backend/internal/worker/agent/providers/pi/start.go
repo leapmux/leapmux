@@ -161,8 +161,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
-	// The thinking level starts empty. The first get_state fills it with the level that
-	// the session runs, and applyLaunchSettings then states the stored effort.
+	// The thinking level starts empty. The first get_state records the level that the
+	// session runs (effectiveThinkingLevel), and applyLaunchSettings then states the
+	// stored effort.
 	a := &Agent{
 		Process:     providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		model:       opts.Model(),
@@ -243,9 +244,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 //
 // The launch passes no thinking level, so a resumed session restores its last level,
 // and a new one takes the level of the Pi settings. An empty effort states no level:
-// nobody chose one, so the level that Pi runs stays the selection. A stored Auto is
-// always stated, because no level that Pi reports tells Auto apart. The model goes
-// first, because set_model takes the level of the Pi settings.
+// nobody chose one, so the selection stays empty and the agent observes the level that
+// Pi runs, which LeapMux never stores. A stored level that Pi already runs becomes the
+// selection without a command. A stored Auto is always stated, because no level that
+// Pi reports tells Auto apart. The model goes first, because set_model takes the level
+// of the Pi settings.
 func (a *Agent) applyLaunchSettings(model, effort string, timeout time.Duration) {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
@@ -260,14 +263,20 @@ func (a *Agent) applyLaunchSettings(model, effort string, timeout time.Duration)
 		}
 	}
 
-	a.Mu.Lock()
-	effective := a.effectiveThinkingLevel
-	a.Mu.Unlock()
-	if effort == "" || (effort != agent.EffortAuto && effort == effective) {
+	if effort == "" {
 		return
 	}
-	// A refused level leaves the selection at the level that Pi runs, which the startup
-	// handoff then stores.
+	a.Mu.Lock()
+	runs := effort != agent.EffortAuto && effort == a.effectiveThinkingLevel
+	if runs {
+		a.thinkingLevel = effort
+	}
+	a.Mu.Unlock()
+	if runs {
+		return
+	}
+	// A refused level leaves the selection empty, as startup began, and the agent then
+	// observes the level that Pi runs.
 	if err := a.applyThinkingLevel(effort, timeout); err != nil {
 		slog.Warn("pi set_thinking_level on startup failed", "agent_id", a.AgentID(), "level", effort, "error", err)
 	}

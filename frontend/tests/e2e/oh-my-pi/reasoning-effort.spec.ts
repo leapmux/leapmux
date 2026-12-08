@@ -9,7 +9,7 @@ import { MOCK_MODELS, MOCK_PROVIDER_IDS, OH_MY_PI_ALT_MODEL_ID, OH_MY_PI_ALT_MOD
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeOptionValue } from '../helpers/nativeScenario'
+import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
 import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
@@ -164,7 +164,8 @@ ohMyPiProcessTest('runs omp\'s own auto live, and keeps it over a model switch a
 })
 
 // An agent that nobody chose an effort for states no level, so omp chooses the level from its configuration and the
-// model. The menu shows the level that omp reports, never Auto, and the next request runs it.
+// model. The agent shows that level as the one that runs ("<Level> (configured)"), selects no option, never stores it,
+// and the next request runs it.
 ohMyPiTest('shows the thinking level that omp runs for a new agent', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
   const native = await nativeContext({
     page,
@@ -174,20 +175,18 @@ ohMyPiTest('shows the thinking level that omp runs for a new agent', async ({ pa
   })
   await withUnsetEffortWorker(native, async (context) => {
     await openNativeAgent(context, { overrides: UNSET_EFFORT })
-    const level = await retryUntilPass(async () => {
-      const shown = nativeOptionValue(await currentNativeAgent(context), 'effort') ?? ''
-      expect(shown, 'the Worker shows the level that omp reports').toMatch(OH_MY_PI_LEVEL)
-      return shown
-    })
-    await expectSettingsOptionChosen(page, `effort-${level}`)
+    const { level, name } = await waitForObservedEffort(context, OH_MY_PI_LEVEL)
+    await expectSettingsChip(page, `${name} (configured)`)
     const request = await sendNativeAnswer(context, 'Reply once at the level that omp chose.', 'omp answered at its own level.')
     expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: level })
+    await waitForObservedEffort(context, OH_MY_PI_LEVEL)
   })
 })
 
 // A configuration of omp that selects its own auto makes omp run its auto for an agent that states no level. omp then
-// reports `auto`, so the menu shows Auto, which is the truth, and each prompt runs the level that the judge chose.
-ohMyPiTest('shows Auto for a new agent when the omp configuration selects omp\'s own auto', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+// reports `auto`, which nobody chose in LeapMux, so the agent shows "Auto (configured)", selects no option and stores
+// nothing, and each prompt runs the level that the judge chose.
+ohMyPiTest('shows Auto as configured for a new agent when the omp configuration selects omp\'s own auto', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
   const native = await nativeContext({
     page,
     modelScript,
@@ -198,14 +197,29 @@ ohMyPiTest('shows Auto for a new agent when the omp configuration selects omp\'s
   await withOhMyPiConfiguration(leapmuxServer.agentEnv, { defaultThinkingLevel: 'auto' }, async () => {
     await withUnsetEffortWorker(native, async (context) => {
       await openNativeAgent(context, { overrides: UNSET_EFFORT })
-      await waitForNativeOptionApplied(context, 'effort', 'auto')
-      await expectSettingsOptionChosen(page, 'effort-auto')
+      await waitForObservedEffort(context, /^auto$/)
+      await expectSettingsChip(page, 'Auto (configured)')
       const request = await sendNativeAnswer(context, 'Reply once at the level that omp judged.', 'omp answered at the judged level.')
       expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: 'low' })
       expect(await judgedPrompts(), 'omp asked the judge before the prompt').toBe(1)
+      await waitForObservedEffort(context, /^auto$/)
     })
   })
 })
+
+/**
+ * Wait until the Worker reports a level that matches `level` as the one that runs for an effort that nobody chose,
+ * and return it with its menu name. The effort stays unstored: the group has no current value, only the observed one.
+ */
+async function waitForObservedEffort(context: ManagedNativeScenarioContext, level: RegExp): Promise<{ level: string, name: string }> {
+  return retryUntilPass(async () => {
+    const effort = nativeOptionGroup(await currentNativeAgent(context), 'effort')
+    expect(effort?.currentValue ?? '', 'the Worker stores no effort that nobody chose').toBe('')
+    const observed = effort?.observedValue ?? ''
+    expect(observed, 'the Worker reports the level that omp runs').toMatch(level)
+    return { level: observed, name: effort?.options.find(option => option.id === observed)?.name ?? observed }
+  })
+}
 
 /**
  * Answer the judge of omp's own auto for the prompts of `modelScript`, and return a function that counts the questions

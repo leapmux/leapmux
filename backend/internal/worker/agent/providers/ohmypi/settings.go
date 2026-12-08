@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	model, effort, approval := a.model, a.thinkingLevel, a.approvalMode
+	configured := a.configuredThinking
 	style := a.outputStyle
 	fastMode := strconv.FormatBool(a.fastMode)
 	models := a.availableModels
@@ -32,7 +34,21 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 		// No catalog yet: the running values read back, and nothing can be picked.
 		groups = providerkit.ReadOnlyModelAndEffortGroups(model, model, effort)
 	}
+	// An effort that nobody chose reports the level that omp is configured to, omp's own
+	// auto included, without making it a value.
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, configured)
 	return append(groups, providerkit.LiveGroup(approvalModeGroup, approval), providerkit.LiveGroup(outputStyleGroup, style), providerkit.LiveGroup(fastModeGroup, fastMode))
+}
+
+// modelOffersEffortLocked reports whether the running model offers effort. A model that
+// the catalog does not list offers every effort, because its levels are unknown. The
+// caller holds Process.Mu.
+func (a *Agent) modelOffersEffortLocked(effort string) bool {
+	m := agent.FindAvailableModel(a.availableModels, a.model)
+	if m == nil || len(m.SupportedEfforts) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(m.SupportedEfforts, func(e *agent.EffortInfo) bool { return e.GetId() == effort })
 }
 
 // SettingsSnapshot confirms the settings applied to the running agent.
@@ -72,6 +88,15 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		if err := a.applyModel(model, timeout); err != nil {
 			slog.Warn("omp set_model failed; restarting to apply", "agent_id", a.AgentID(), "model", model, "error", err)
 			applied = false
+		} else if options[agent.OptionIDEffort] == "" {
+			// A switch whose request states no effort keeps a held level that the new model
+			// offers: omp keeps it too. A held level that the new model lacks is dropped (D1):
+			// omp then runs its clamp of it, which the agent only observes.
+			a.Mu.Lock()
+			if curEffort != "" && !a.modelOffersEffortLocked(curEffort) {
+				a.thinkingLevel = ""
+			}
+			a.Mu.Unlock()
 		}
 	}
 	if applied {
@@ -207,6 +232,7 @@ func (a *Agent) applyThinkingLevel(level string, timeout time.Duration) error {
 		settled = level
 	}
 	a.thinkingLevel = settled
+	a.configuredThinking = settled
 	a.Mu.Unlock()
 	return nil
 }
@@ -220,7 +246,9 @@ func (a *Agent) applyThinkingLevel(level string, timeout time.Duration) error {
 // auto, after a model switch in auto, and for the level that it resolves for
 // each prompt. omp states `configured` in no other frame, so a frame without it
 // means a level, even for a reader on Auto. A model with no thinking states
-// neither, and runs "off".
+// neither, and runs "off". An effort that nobody chose stays unset: the agent
+// observes the configured level, omp's own auto included, and publishes the
+// settings with an empty effort, which keeps the stored effort absent.
 func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 	var frame struct {
 		ThinkingLevel string `json:"thinkingLevel"`
@@ -240,6 +268,11 @@ func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 	}
 	a.publishSettings(func() bool {
 		a.effectiveThinking = effective
+		observedMoved := a.configuredThinking != level
+		a.configuredThinking = level
+		if a.thinkingLevel == "" {
+			return observedMoved
+		}
 		if a.thinkingLevel == level {
 			return false
 		}
@@ -252,8 +285,9 @@ func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 // `/model` or `/switch` set back into the settings.
 //
 // The frame states only the level that omp runs, which cannot tell omp's own auto
-// apart from a level, so a held Auto stays. A slash command that leaves omp's auto
-// also sends a thinking_level_changed frame, which moves the selection.
+// apart from a level, so a held or configured Auto stays. A slash command that leaves
+// omp's auto also sends a thinking_level_changed frame, which moves the selection. An
+// effort that nobody chose stays unset, and the agent observes the level.
 func (a *Agent) handleConfigUpdate(raw []byte) {
 	var frame struct {
 		Model *struct {
@@ -273,8 +307,13 @@ func (a *Agent) handleConfigUpdate(raw []byte) {
 		}
 		if frame.ThinkingLevel != "" {
 			a.effectiveThinking = frame.ThinkingLevel
-			if a.thinkingLevel != agent.EffortAuto && frame.ThinkingLevel != a.thinkingLevel {
-				a.thinkingLevel = frame.ThinkingLevel
+			configured := a.configuredWithoutReportLocked(frame.ThinkingLevel)
+			if configured != a.configuredThinking {
+				a.configuredThinking = configured
+				changed = changed || a.thinkingLevel == ""
+			}
+			if a.thinkingLevel != "" && configured != a.thinkingLevel {
+				a.thinkingLevel = configured
 				changed = true
 			}
 		}

@@ -35,17 +35,19 @@ type Agent struct {
 	provider string
 
 	model         string
-	thinkingLevel string // the selected level, stored as the agent's "effort"; see effectiveThinkingLevel
+	thinkingLevel string // the selected level, stored as the agent's "effort", or ""; see effectiveThinkingLevel
 	workingDir    string
 	sink          agent.ProviderServices
 	directory     *agentdir.Dir
 
 	// effectiveThinkingLevel is the level that Pi runs, as get_state and the
 	// thinking_level_changed event report it. thinkingLevel is the selection:
-	// agent.EffortAuto, a level that the user chose, or the level that Pi reports
-	// when nobody chose one. The two differ only while Auto is selected, because Pi
-	// has no Auto level: Pi reports the level that Auto sends (see
-	// nativeThinkingLevel), clamped to the model. Mu guards both.
+	// agent.EffortAuto, a level that someone chose, or "" when nobody chose one. An
+	// empty selection stays empty, and the effort group reports this level as its
+	// observed value instead, so LeapMux never stores it and Pi's settings keep
+	// deciding. Pi has no Auto level, so while Auto is selected Pi reports the level
+	// that Auto sends (see nativeThinkingLevel), clamped to the model. A chosen level
+	// follows Pi's report, which clamps it to the model. Mu guards both.
 	effectiveThinkingLevel string
 	// autoRestate runs restateAuto off the reader goroutine. See scheduleAutoRestate.
 	autoRestate providerkit.CoalescingWork
@@ -184,8 +186,10 @@ func (u piSessionIdentityUpdate) publish(sink agent.SessionServices) {
 
 // applyStateResponse populates session/model fields from a get_state response.
 //
-// The reported thinking level is the level that Pi runs. It becomes the selection too,
-// unless Auto is selected: Pi reports the level that Auto runs, which nobody chose.
+// The reported thinking level is the level that Pi runs. A chosen level follows it,
+// because Pi clamps a level to the model. A selected Auto stays: Pi reports the level
+// that Auto runs. An empty selection stays empty: nobody chose the reported level, so
+// the agent only observes it (OptionGroups).
 func (a *Agent) applyStateResponse(raw json.RawMessage) piSessionIdentityUpdate {
 	if len(raw) == 0 {
 		return piSessionIdentityUpdate{}
@@ -215,7 +219,7 @@ func (a *Agent) applyStateResponse(raw json.RawMessage) piSessionIdentityUpdate 
 	}
 	if state.ThinkingLevel != "" {
 		a.effectiveThinkingLevel = state.ThinkingLevel
-		if a.thinkingLevel != agent.EffortAuto {
+		if a.thinkingLevel != "" && a.thinkingLevel != agent.EffortAuto {
 			a.thinkingLevel = state.ThinkingLevel
 		}
 	}
@@ -576,9 +580,11 @@ func (a *Agent) ClearContext() (string, error) {
 // restateSelection states the selected model and level to a new session, which runs
 // the model and the level of the Pi settings. The model goes first, because set_model
 // takes the level of the settings. A refused model leaves the model of the settings,
-// which the next state read records. A refused level drops the selection, so that read
-// adopts the level that Pi runs: a selected Auto must not stay on a session that does
-// not run it. The caller holds sessionMu, so this sends no state read of its own.
+// which the next state read records. An empty selection states no level, so the new
+// session runs the level of the settings, which the agent observes. A refused level
+// drops the selection, and the agent then observes the level that Pi runs: a selected
+// Auto must not stay on a session that does not run it. The caller holds sessionMu, so
+// this sends no state read of its own.
 func (a *Agent) restateSelection(selected piSettingsValues) {
 	timeout := a.APITimeout()
 	if selected.model != "" {

@@ -1,3 +1,4 @@
+import type { AgentInfo } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { readFileSync } from 'node:fs'
@@ -8,9 +9,11 @@ import { MOCK_MODELS, PI_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
+import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
+import { retryUntilPass } from '../helpers/retryUntilPass'
 import { getGlobalState } from '../helpers/server'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { piTest } from '../pi-fixtures'
@@ -49,24 +52,34 @@ piTest('keeps the chosen effort after a model switch and a reload', async ({ nat
 // Pi offers a model that does not reason only Auto and Off (`pi/catalog.go`), and the static fallback lists one
 // ladder for every model until Pi reports its live catalog. The menu of the default model must be the same before
 // and after the trip. The plain model does not offer Low, so the Worker clears it on the switch
-// (`clearEffortUnsupportedByModel`) and states no level for the plain model. Pi runs it at Off and reports Off, and
-// the default model offers Off too, so the switch back keeps it, and the next request turns thinking off.
+// (`clearEffortUnsupportedByModel`), and the agent holds no effort from then on: it states no level, Pi runs the plain
+// model at Off and keeps Off after the switch back, and the agent shows Off as the level that runs without storing it.
 piTest('keeps one effort menu over a round trip through a model without the chosen level', async ({ native }) => {
-  await exerciseEffortModelRoundTrip(native, {
-    effortGroupId: 'effort',
-    model: MOCK_MODELS.pi,
-    chosen: 'low',
-    via: PI_PLAIN_MODEL_ID,
-    viaEfforts: ['auto', 'off'],
-    settled: 'off',
-    nativeProof: (request) => {
-      expect(request.body).toMatchObject({
-        model: MOCK_MODELS.pi,
-        thinking: { type: 'disabled' },
-      })
-      expect(request.body).not.toHaveProperty('reasoning_effort')
-    },
+  const { page } = native
+  const levelsOf = (agent: AgentInfo): string[] => nativeOptionGroup(agent, 'effort')?.options.map(option => option.id) ?? []
+  await waitForNativeSettingsHydrated(page)
+  await chooseNativeModel(native, MOCK_MODELS.pi)
+  await chooseSettingsOption(page, 'effort-low')
+  await waitForSettingsIdle(page)
+  const before = levelsOf(await waitForNativeOptionApplied(native, 'effort', 'low'))
+
+  await chooseNativeModel(native, PI_PLAIN_MODEL_ID)
+  await retryUntilPass(async () => {
+    expect([
+      ...levelsOf(await currentNativeAgent(native)),
+    ].sort(), 'the plain model offers Auto and Off').toEqual(['auto', 'off'])
   })
+
+  await chooseNativeModel(native, MOCK_MODELS.pi)
+  const after = await waitForObservedEffort(native, 'off')
+  expect(levelsOf(after), 'the default model offers its levels again').toEqual(before)
+  await expectSettingsChip(page, 'Off (configured)')
+  const request = await sendNativeAnswer(native, 'Reply once after the model round trip.', 'Pi answered after the round trip.')
+  expect(request.body).toMatchObject({
+    model: MOCK_MODELS.pi,
+    thinking: { type: 'disabled' },
+  })
+  expect(request.body).not.toHaveProperty('reasoning_effort')
 })
 
 /** The Pi settings of these tests state Low, which is neither the pinned High nor Pi's built-in Medium. */
@@ -109,8 +122,8 @@ piProcessTest('runs Pi\'s built-in level for Auto live, and keeps Auto over a Wo
   })
 })
 
-// An agent that nobody chose an effort for states no level, so Pi runs the level of its settings. The menu shows that
-// level, not Auto.
+// An agent that nobody chose an effort for states no level, so Pi runs the level of its settings. The agent shows that
+// level as the one that runs ("Low (configured)"), selects no option, and never stores it, also after a turn.
 piTest('runs the thinking level of the Pi settings for a new agent', async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
   const native = await nativeContext({
     page,
@@ -126,13 +139,28 @@ piTest('runs the thinking level of the Pi settings for a new agent', async ({ pa
           optionValues: { effort: '' },
         },
       })
-      await waitForNativeOptionApplied(context, 'effort', PI_SETTINGS_LEVEL)
-      await expectSettingsOptionChosen(page, `effort-${PI_SETTINGS_LEVEL}`)
+      await waitForObservedEffort(context, PI_SETTINGS_LEVEL)
+      await expectSettingsChip(page, 'Low (configured)')
       const request = await sendNativeAnswer(context, 'Reply once at the level of the settings.', 'Pi answered at the settings level.')
       expect(request.body).toMatchObject({ model: MOCK_MODELS.zai, reasoning_effort: PI_SETTINGS_LEVEL })
+      await waitForObservedEffort(context, PI_SETTINGS_LEVEL)
     })
   })
 })
+
+/**
+ * Wait until the Worker reports `level` as the level that runs for an effort that nobody chose, and return the agent.
+ * The effort stays unstored: the group has no current value, only the observed one.
+ */
+async function waitForObservedEffort(context: ManagedNativeScenarioContext, level: string): Promise<AgentInfo> {
+  return retryUntilPass(async () => {
+    const agent = await currentNativeAgent(context)
+    const effort = nativeOptionGroup(agent, 'effort')
+    expect(effort?.currentValue ?? '', 'the Worker stores no effort that nobody chose').toBe('')
+    expect(effort?.observedValue, 'the Worker reports the level that Pi runs').toBe(level)
+    return agent
+  })
+}
 
 /**
  * Run `use` while the Pi settings hold `changes` over their run values. Pi reads the file when it starts.

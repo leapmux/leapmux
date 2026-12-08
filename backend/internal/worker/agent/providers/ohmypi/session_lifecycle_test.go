@@ -224,12 +224,12 @@ func TestApplyState(t *testing.T) {
 			want: state{"mock/mock-model", agent.EffortAuto, "medium", id, file}},
 		{name: "omp's auto stays Auto", level: agent.EffortAuto, raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`,
 			want: state{"mock/mock-model", agent.EffortAuto, "high", id, file}},
-		{name: "omp's auto from its configuration is Auto", level: "", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`,
-			want: state{"mock/mock-model", agent.EffortAuto, "high", id, file}},
+		{name: "omp's auto from its configuration stays unchosen", level: "", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`,
+			want: state{"mock/mock-model", "", "high", id, file}},
 		{name: "a configured level replaces Auto that omp left", level: agent.EffortAuto, raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"low","configuredThinkingLevel":"low"}`,
 			want: state{"mock/mock-model", "low", "low", id, file}},
-		{name: "a new agent takes the level that omp runs", level: "", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium","configuredThinkingLevel":"medium"}`,
-			want: state{"mock/mock-model", "medium", "medium", id, file}},
+		{name: "a new agent takes no level from omp", level: "", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium","configuredThinkingLevel":"medium"}`,
+			want: state{"mock/mock-model", "", "medium", id, file}},
 		{name: "a new session replaces the id and the file", level: "high", raw: `{"sessionId":"s-new","sessionFile":"/sessions/s-new.jsonl"}`,
 			want: state{"mock/mock-model", "high", "", "s-new", "/sessions/s-new.jsonl"}, changed: true},
 		{name: "a new session with no file yet drops the old file", level: "high", raw: `{"sessionId":"s-new"}`,
@@ -252,6 +252,35 @@ func TestApplyState(t *testing.T) {
 			r.agent.Mu.Lock()
 			defer r.agent.Mu.Unlock()
 			assert.Equal(t, tc.want, state{r.agent.model, r.agent.thinkingLevel, r.agent.effectiveThinking, r.agent.sessionID, r.agent.sessionFile})
+		})
+	}
+}
+
+// An effort that nobody chose stays unset after a state read. The effort group reports the level
+// that omp is configured to as its observed value: omp's own auto when its configuration selects
+// it, else the level that omp runs.
+func TestApplyStateObservesTheLevelOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, raw, observed string
+	}{
+		{name: "a configured level", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"medium","configuredThinkingLevel":"medium"}`, observed: "medium"},
+		{name: "omp's own auto", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","configuredThinkingLevel":"auto"}`, observed: agent.EffortAuto},
+		{name: "a state with no configured level", raw: `{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"low"}`, observed: "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := withCatalog(newRig(t))
+			r.agent.Mu.Lock()
+			r.agent.thinkingLevel = ""
+			r.agent.Mu.Unlock()
+
+			r.agent.applyState(json.RawMessage(tc.raw))
+
+			effort := groupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+			assert.Empty(t, effort.GetCurrentValue())
+			assert.Equal(t, tc.observed, effort.GetObservedValue())
+			assert.Empty(t, r.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
 		})
 	}
 }

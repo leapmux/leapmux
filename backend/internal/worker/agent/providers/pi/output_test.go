@@ -1840,6 +1840,30 @@ func TestHandlePiOutput_ThinkingLevelChanged_KeepsAuto(t *testing.T) {
 	assert.True(t, a.autoRestate.Idle(), "Pi runs the level of Auto, so nothing is sent again")
 }
 
+// An effort that nobody chose stays unset when Pi announces a level: the level is observed, and
+// the refresh carries an empty effort, which keeps the stored effort absent and makes the Worker
+// broadcast the observed level.
+func TestHandlePiOutput_ThinkingLevelChanged_ObservesTheLevelOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.ControlSink{}
+	a := newPiAgentWithSink(agent.NewProviderServices(sink))
+	a.effectiveThinkingLevel = DefaultThinkingLevel
+
+	handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"thinking_level_changed","level":"low"}`)))
+
+	a.Mu.Lock()
+	selected, running := a.thinkingLevel, a.effectiveThinkingLevel
+	a.Mu.Unlock()
+	assert.Empty(t, selected)
+	assert.Equal(t, ThinkingLow, running)
+	require.Equal(t, 1, sink.SettingsRefreshCount())
+	assert.Empty(t, sink.LastSettingsRefresh().Effort)
+
+	handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"thinking_level_changed","level":"low"}`)))
+	assert.Equal(t, 1, sink.SettingsRefreshCount(), "a level that did not move publishes nothing")
+}
+
 // Pi sends a thinking event before set_model replies. The local model still holds
 // the previous model. An effort event must not overwrite the requested model.
 func TestHandlePiOutput_ThinkingLevelChanged_ReportsOnlyTheConfirmedAxis(t *testing.T) {

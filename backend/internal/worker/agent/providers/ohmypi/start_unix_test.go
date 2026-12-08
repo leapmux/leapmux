@@ -314,8 +314,9 @@ func TestStartRunsTheHandshake(t *testing.T) {
 	groups := a.OptionGroups()
 	assert.Equal(t, "mock/mock-model", groupByID(groups, agent.OptionIDModel).GetCurrentValue())
 	assert.Equal(t, []string{"mock/mock-model-2", "mock/mock-model"}, optionIDs(groupByID(groups, agent.OptionIDModel)), "the catalog loaded")
-	assert.Equal(t, "medium", groupByID(groups, agent.OptionIDEffort).GetCurrentValue(),
-		"nobody chose a level, so the agent shows the level that omp runs")
+	assert.Empty(t, groupByID(groups, agent.OptionIDEffort).GetCurrentValue(), "nobody chose a level")
+	assert.Equal(t, "medium", groupByID(groups, agent.OptionIDEffort).GetObservedValue(),
+		"the agent shows the level that omp runs, without making it a value")
 
 	require.NoError(t, agenttest.SendInput(a, "hello", nil))
 	waitFor(t, func() bool {
@@ -336,19 +337,22 @@ func TestStartRunsTheHandshake(t *testing.T) {
 	assert.NoDirExists(t, filepath.Dir(configPath), "the process no longer needs the private overlay")
 }
 
-// The launch states the stored effort, omp's own auto included, and the agent shows the level
-// that omp then reports. A new agent states none, so omp decides, and the agent shows Auto only
-// when omp runs its own auto, as it does for a configuration that selects it.
+// The launch states the stored effort, omp's own auto included, and the agent reports it. A new
+// agent states none, so omp decides: the agent observes the level that omp is configured to,
+// omp's own auto included when its configuration selects it, and confirms no effort, so the
+// startup handoff stores none.
 func TestStartStatesTheStoredEffort(t *testing.T) {
 	for _, tc := range []struct {
 		name, scenario, stored string
 		// flag is the `--thinking` value of the launch, or "" for none.
-		flag, shown string
+		flag string
+		// selected is the current value of the effort group, and observed its observed value.
+		selected, observed string
 	}{
-		{name: "a new agent shows the level that omp runs", scenario: ompScenarioServe, shown: "medium"},
-		{name: "a stored Auto states omp's own auto", scenario: ompScenarioServe, stored: agent.EffortAuto, flag: agent.EffortAuto, shown: agent.EffortAuto},
-		{name: "omp's own auto from its configuration is Auto", scenario: ompScenarioConfigAuto, shown: agent.EffortAuto},
-		{name: "a stored level is stated", scenario: ompScenarioConfigAuto, stored: "low", flag: "low", shown: "low"},
+		{name: "a new agent observes the level that omp runs", scenario: ompScenarioServe, observed: "medium"},
+		{name: "a stored Auto states omp's own auto", scenario: ompScenarioServe, stored: agent.EffortAuto, flag: agent.EffortAuto, selected: agent.EffortAuto},
+		{name: "omp's own auto from its configuration is observed", scenario: ompScenarioConfigAuto, observed: agent.EffortAuto},
+		{name: "a stored level is stated", scenario: ompScenarioConfigAuto, stored: "low", flag: "low", selected: "low"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recordDir := installFakeOmp(t, tc.scenario)
@@ -366,7 +370,10 @@ func TestStartStatesTheStoredEffort(t *testing.T) {
 				require.Greater(t, len(args), index+1)
 				assert.Equal(t, tc.flag, args[index+1])
 			}
-			assert.Equal(t, tc.shown, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+			assert.Equal(t, tc.selected, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+			effort := groupByID(a.OptionGroups(), agent.OptionIDEffort)
+			assert.Equal(t, tc.selected, effort.GetCurrentValue())
+			assert.Equal(t, tc.observed, effort.GetObservedValue())
 		})
 	}
 }

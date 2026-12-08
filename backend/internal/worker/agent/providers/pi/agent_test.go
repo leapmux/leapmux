@@ -681,7 +681,7 @@ func TestPi_ApplyStateResponse_PopulatesFields(t *testing.T) {
 
 	assert.Equal(t, "gpt-5.5", a.model)
 	assert.Equal(t, "openai-codex", a.provider)
-	assert.Equal(t, "high", a.thinkingLevel)
+	assert.Empty(t, a.thinkingLevel, "nobody chose a level, so the reported one is observed only")
 	assert.Equal(t, "high", a.effectiveThinkingLevel)
 	assert.Equal(t, "sess-1", a.sessionID)
 	assert.Equal(t, "/tmp/foo.jsonl", a.sessionFile)
@@ -917,8 +917,73 @@ func TestPi_UpdateSettings_LetsPiDecideWhenTheWorkerClearsTheLevel(t *testing.T)
 	require.True(t, result.AppliedLive)
 
 	assert.Empty(t, thinkingLevelCommands(rig.requests()), "the cleared level is not stated again")
-	assert.Equal(t, ThinkingOff, result.ConfirmedOptions()[agent.OptionIDEffort])
-	assert.Equal(t, ThinkingOff, sink.LastSettingsRefresh().Effort)
+	assert.Empty(t, result.ConfirmedOptions()[agent.OptionIDEffort], "the cleared level leaves no selection")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort)
+	effort := optionids.GroupByID(rig.agent.OptionGroups(), agent.OptionIDEffort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Equal(t, ThinkingOff, effort.GetObservedValue(), "the level that Pi runs is observed")
+}
+
+// A model switch keeps an effort that nobody chose unset: the agent states no level, Pi takes the
+// level of its settings for the new model, and the agent observes that level without storing it.
+func TestPi_UpdateSettings_KeepsAnUnsetEffortUnsetAcrossAModelSwitch(t *testing.T) {
+	t.Parallel()
+
+	rig, sink := newPiThinkingRig(t, DefaultThinkingLevel, ThinkingLow, noClamp)
+	rig.agent.thinkingLevel = ""
+
+	result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDModel: "gpt-5.5"})
+	require.True(t, result.AppliedLive)
+
+	assert.Empty(t, thinkingLevelCommands(rig.requests()), "an unset effort is never stated")
+	assert.Empty(t, result.ConfirmedOptions()[agent.OptionIDEffort])
+	require.Equal(t, 1, sink.SettingsRefreshCount())
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "nothing is stored for the effort")
+	effort := optionids.GroupByID(rig.agent.OptionGroups(), agent.OptionIDEffort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Equal(t, ThinkingLow, effort.GetObservedValue(), "the observed level follows the new model")
+}
+
+// A plan sends only its own axes, so a model switch can carry no effort for a held level that the
+// new model offers. set_model takes the level of the settings, so the held level is stated again:
+// no readback replaces it with the level that the settings set.
+func TestPi_UpdateSettings_StatesAHeldLevelAgainForASwitchWithoutEffort(t *testing.T) {
+	t.Parallel()
+
+	rig, sink, peer := newPiThinkingRigWithPeer(t, ThinkingHigh, ThinkingLow, noClamp)
+
+	result := rig.agent.UpdateSettings(map[string]string{agent.OptionIDModel: "gpt-5.5"})
+	require.True(t, result.AppliedLive)
+
+	assert.Equal(t, []string{ThinkingHigh}, thinkingLevelCommands(rig.requests()))
+	assert.Equal(t, ThinkingHigh, peer.runningLevel())
+	assert.Equal(t, ThinkingHigh, result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.Equal(t, ThinkingHigh, sink.LastSettingsRefresh().Effort)
+}
+
+// The effort group reports the selection as its current value, and the level that Pi runs as the
+// observed value only while nobody chose an effort.
+func TestPi_OptionGroups_ReportsTheRunningLevelOfAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		selection, current, observed string
+	}{
+		{selection: "", current: "", observed: ThinkingLow},
+		{selection: ThinkingHigh, current: ThinkingHigh, observed: ""},
+		{selection: agent.EffortAuto, current: agent.EffortAuto, observed: ""},
+	} {
+		t.Run(tc.selection, func(t *testing.T) {
+			t.Parallel()
+			rig, _ := newPiThinkingRig(t, ThinkingLow, "", noClamp)
+			rig.agent.thinkingLevel = tc.selection
+
+			effort := optionids.GroupByID(rig.agent.OptionGroups(), agent.OptionIDEffort)
+			assert.Equal(t, tc.current, effort.GetCurrentValue())
+			assert.Equal(t, tc.observed, effort.GetObservedValue())
+			assert.Equal(t, tc.current, rig.agent.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+		})
+	}
 }
 
 // A refused Auto takes the existing failure path: a restart, with the prior level in place
@@ -1156,10 +1221,30 @@ func TestPi_ClearContext_ReportsPisLevelWhenTheRestatementFails(t *testing.T) {
 	require.NoError(t, err, "the session was replaced, so the context clear succeeded")
 
 	require.Equal(t, 1, sink.SettingsRefreshCount())
-	assert.Equal(t, ThinkingLow, sink.LastSettingsRefresh().Effort)
-	rig.agent.Mu.Lock()
-	defer rig.agent.Mu.Unlock()
-	assert.Equal(t, ThinkingLow, rig.agent.thinkingLevel)
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "Auto no longer runs, and no level becomes the selection")
+	effort := optionids.GroupByID(rig.agent.OptionGroups(), agent.OptionIDEffort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Equal(t, ThinkingLow, effort.GetObservedValue())
+}
+
+// A new session of an agent that nobody chose an effort for runs the level of the Pi settings.
+// ClearContext states no level, observes that level, and publishes no effort.
+func TestPi_ClearContext_StatesNoLevelForAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	rig, sink, peer := newPiThinkingRigWithPeer(t, DefaultThinkingLevel, ThinkingLow, noClamp)
+	rig.agent.thinkingLevel = ""
+
+	_, err := rig.agent.ClearContext()
+	require.NoError(t, err)
+
+	assert.Empty(t, thinkingLevelCommands(rig.requests()))
+	assert.Equal(t, ThinkingLow, peer.runningLevel(), "the new session runs the level of the settings")
+	require.Equal(t, 1, sink.SettingsRefreshCount(), "the observed level moved, so the Worker broadcasts it")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "nothing is stored for the effort")
+	effort := optionids.GroupByID(rig.agent.OptionGroups(), agent.OptionIDEffort)
+	assert.Empty(t, effort.GetCurrentValue())
+	assert.Equal(t, ThinkingLow, effort.GetObservedValue())
 }
 
 // new_session starts a session on the default model of the Pi settings, so ClearContext states

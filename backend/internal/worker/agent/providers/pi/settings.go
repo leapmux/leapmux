@@ -2,6 +2,7 @@ package pi
 
 import (
 	"log/slog"
+	"slices"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -165,18 +166,21 @@ func (a *Agent) beginSettingsChange() func() {
 }
 
 // piSettingsValues are the axes that the agent publishes: the model, its provider,
-// and the selected thinking level.
+// and the selected thinking level, with the level that Pi runs, which the agent
+// observes while nobody chose one.
 type piSettingsValues struct {
-	model, provider, effort string
+	model, provider, effort, running string
 }
 
 // settingsValuesLocked returns the axes that the agent holds now. The caller holds Mu.
 func (a *Agent) settingsValuesLocked() piSettingsValues {
-	return piSettingsValues{model: a.model, provider: a.provider, effort: a.thinkingLevel}
+	return piSettingsValues{model: a.model, provider: a.provider, effort: a.thinkingLevel, running: a.effectiveThinkingLevel}
 }
 
 // publishSettingsSince publishes each axis that moved since prior, and nothing when
-// none moved.
+// none moved. The observed level of an effort that nobody chose publishes an empty
+// effort when it moved, which keeps the stored effort absent and makes the Worker
+// broadcast the observed level.
 func (a *Agent) publishSettingsSince(prior piSettingsValues) {
 	a.publishPiSettings(func() map[string]string {
 		refresh := map[string]string{}
@@ -186,7 +190,7 @@ func (a *Agent) publishSettingsSince(prior piSettingsValues) {
 		if a.provider != prior.provider {
 			refresh[OptionProvider] = a.provider
 		}
-		if a.thinkingLevel != prior.effort {
+		if a.thinkingLevel != prior.effort || (a.thinkingLevel == "" && a.effectiveThinkingLevel != prior.running) {
 			refresh[agent.OptionIDEffort] = a.thinkingLevel
 		}
 		return refresh
@@ -240,11 +244,24 @@ func (a *Agent) restateAuto() {
 // only as a persisted option, not a visible group.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
-	model, effort := a.model, a.thinkingLevel
+	model, effort, running := a.model, a.thinkingLevel, a.effectiveThinkingLevel
 	models := a.availableModels
 	a.Mu.Unlock()
 
-	return providerkit.ModelAndEffortGroups(models, model, effort, ThinkingLevelLabel, nil)
+	groups := providerkit.ModelAndEffortGroups(models, model, effort, ThinkingLevelLabel, nil)
+	// An effort that nobody chose reports the level that Pi runs, without making it a value.
+	return agent.WithObservedValue(groups, agent.OptionIDEffort, running)
+}
+
+// modelOffersEffortLocked reports whether the running model offers effort. A model that
+// the catalog does not list offers every effort, because its levels are unknown. The
+// caller holds Mu.
+func (a *Agent) modelOffersEffortLocked(effort string) bool {
+	m := agent.FindAvailableModel(a.availableModels, a.model)
+	if m == nil || len(m.SupportedEfforts) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(m.SupportedEfforts, func(e *agent.EffortInfo) bool { return e.GetId() == effort })
 }
 
 // UpdateSettings applies model, thinking-level, and provider changes live so
@@ -294,29 +311,34 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		}
 	}
 
-	// The selection that this update leaves is the requested effort, else a held Auto. A
-	// held level that the request omits is not stated again: on a model switch, the Worker
-	// drops a level that the new model does not offer, and the level that Pi then runs
-	// becomes the selection.
+	// The selection that this update leaves is the requested effort, else the held one. A
+	// request that names no effort keeps the held selection, except on a switch to a model
+	// that does not offer it (D1): the Worker drops it then, so the selection becomes "",
+	// and Pi's settings decide the level, which the agent only observes. A plan sends only
+	// its own axes, so a held selection can reach this point without a request too.
 	//
-	// Compare with the selection that the agent holds NOW, not with curEffort. set_model can
-	// move the level: Pi takes the level for the new model from its settings
-	// (modelThinkingLevels, then defaultThinkingLevel) before it takes the current level
-	// (verified against Pi 1.0.0 and the source of Pi 1.7.0), and the state read after the
-	// switch records that level. The worker keeps the held level when the new model offers
-	// it, so the request then equals curEffort while Pi runs another level. A held Auto
-	// survives that read, so Auto is stated again after every switch instead. curEffort
-	// still serves the rollback below, which refers to the state before this update.
+	// set_model can move the level: Pi takes the level for the new model from its settings
+	// (modelThinkingLevels, then defaultThinkingLevel) before it keeps the current level
+	// (verified against Pi 1.0.0 and the source of Pi 1.7.0). So a selection is stated
+	// whenever it changes, or whenever Pi runs another level than the selection sends;
+	// Auto sends Pi's built-in default. An empty selection is never stated. curEffort
+	// serves the rollback below, which refers to the state before this update.
+	selection := options[agent.OptionIDEffort]
 	a.Mu.Lock()
-	held := a.thinkingLevel
-	a.Mu.Unlock()
-	effort := options[agent.OptionIDEffort]
-	if effort == "" && held == agent.EffortAuto {
-		effort = agent.EffortAuto
+	if selection == "" {
+		selection = curEffort
+		if modelChanged && selection != "" && !a.modelOffersEffortLocked(selection) {
+			selection = ""
+		}
 	}
-	if effort != "" && (effort != held || (effort == agent.EffortAuto && modelChanged)) {
-		if err := a.applyThinkingLevel(effort, timeout); err != nil {
-			slog.Warn("pi UpdateSettings set_thinking_level failed; restarting to apply", "agent_id", a.AgentID(), "level", effort, "error", err)
+	if selection == "" {
+		a.thinkingLevel = ""
+	}
+	running := a.effectiveThinkingLevel
+	a.Mu.Unlock()
+	if selection != "" && (selection != curEffort || nativeThinkingLevel(selection) != running) {
+		if err := a.applyThinkingLevel(selection, timeout); err != nil {
+			slog.Warn("pi UpdateSettings set_thinking_level failed; restarting to apply", "agent_id", a.AgentID(), "level", selection, "error", err)
 			applied = false
 		}
 	}

@@ -1104,6 +1104,9 @@ func (a *Agent) persistIncompletePiTools(completion agent.MessageCompletion) {
 // setModel calls setThinkingLevel, which lowers an unsupported level and announces the new value.
 // A native model switch can therefore change the level without a LeapMux request.
 // Keeping the old thinkingLevel would show a value that the active model no longer uses.
+// An empty selection stays empty: nobody chose the announced level, so the agent observes
+// it (OptionGroups) and publishes an empty effort, which keeps the stored effort absent
+// and makes the Worker broadcast the observed level.
 // A selected Auto stays: Pi announces the level that Auto runs, which nobody chose. A
 // level other than Auto's means that a change LeapMux did not make, such as an
 // extension's model switch, moved Pi off Auto, so Auto is stated again
@@ -1124,12 +1127,18 @@ func (a *Agent) handlePiThinkingLevelChanged(raw []byte) {
 	}
 	restateAuto := false
 	a.publishPiSettings(func() map[string]string {
+		moved := a.effectiveThinkingLevel != env.Level
 		a.effectiveThinkingLevel = env.Level
-		if a.thinkingLevel == agent.EffortAuto {
+		switch a.thinkingLevel {
+		case agent.EffortAuto:
 			restateAuto = !a.applyingSettings && env.Level != nativeThinkingLevel(agent.EffortAuto)
 			return nil
-		}
-		if a.thinkingLevel == env.Level {
+		case "":
+			if !moved || a.applyingSettings {
+				return nil
+			}
+			return map[string]string{agent.OptionIDEffort: ""}
+		case env.Level:
 			return nil
 		}
 		a.thinkingLevel = env.Level

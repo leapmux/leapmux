@@ -81,10 +81,17 @@ type Agent struct {
 	fallbackModel string
 	// effectiveModel is the model that the latest native state reports.
 	effectiveModel string
-	// thinkingLevel is the reader's thinking level, stored as the agent's effort: the
-	// level that omp is configured to. agent.EffortAuto is omp's own `auto`, which
-	// runs a level that omp resolves for each prompt.
+	// thinkingLevel is the reader's thinking level, stored as the agent's effort, or ""
+	// when nobody chose one. A chosen level follows the level that omp is configured
+	// to, which clamps it to the model. agent.EffortAuto is omp's own `auto`, which runs
+	// a level that omp resolves for each prompt. An empty selection stays empty: the
+	// effort group reports configuredThinking as its observed value instead, so
+	// LeapMux never stores it and omp's configuration keeps deciding.
 	thinkingLevel string
+	// configuredThinking is the level that omp is configured to: its own `auto`, or a
+	// level. get_state states it as configuredThinkingLevel, and a
+	// thinking_level_changed frame as `configured`, else as its level.
+	configuredThinking string
 	// effectiveThinking is the level omp runs now, as its get_state response and
 	// its thinking_level_changed frames state it. omp clamps a requested level to
 	// what the model offers and reports only a level that MOVED, so this is the
