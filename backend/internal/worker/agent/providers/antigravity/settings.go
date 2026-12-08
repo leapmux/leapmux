@@ -92,14 +92,31 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	} else if requestedMode == contracts.AntigravityModeAuto && mode == contracts.AntigravityModeAuto {
 		mode = contracts.AntigravityModeDefault
 	}
+	previousEffort := a.effort
 	model, settledEffort := catalog.settleSelection(model, effort)
 	a.model, a.effort, a.mode = model, settledEffort, mode
 	a.Mu.Unlock()
-	a.sink.PersistSettingsRefresh(optionmap.Map{
-		agent.OptionIDModel: model, agent.OptionIDEffort: settledEffort, agent.OptionIDPermissionMode: mode,
-	})
+	a.sink.PersistSettingsRefresh(withEffortSelection(optionmap.Map{
+		agent.OptionIDModel: model, agent.OptionIDPermissionMode: mode,
+	}, previousEffort, settledEffort))
 	a.queuePermissionApprovals()
 	return a.SettingsSnapshot()
+}
+
+// withEffortSelection adds the effort selection to a settings delta and returns
+// the delta. The delta merges into the stored options, where an empty value
+// deletes the key and an absent key keeps the stored value.
+//
+//   - A held selection is sent as it is.
+//   - A selection that this change dropped is sent as "", which deletes the
+//     stored effort.
+//   - A selection that was empty before and after is left out, so the delta
+//     keeps a choice that the Worker stored meanwhile.
+func withEffortSelection(delta optionmap.Map, previous, selection string) optionmap.Map {
+	if selection != "" || previous != "" {
+		delta[agent.OptionIDEffort] = selection
+	}
+	return delta
 }
 
 // lockCascadePolicy reads current Auto rules without holding the agent lock

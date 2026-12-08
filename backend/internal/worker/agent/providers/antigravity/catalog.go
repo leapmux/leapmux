@@ -438,14 +438,14 @@ func (a *Agent) refreshAccountCatalog() {
 		a.Mu.Unlock()
 		return
 	}
+	previousEffort := a.effort
 	model, effort := catalog.settleSelection(a.model, a.effort)
 	changed := model != a.model || effort != a.effort || !agent.ModelInfosEqual(a.catalog.models, catalog.models)
 	a.catalog, a.model, a.effort = catalog, model, effort
 	a.Mu.Unlock()
 	if changed {
-		// The map carries the selection. An empty one deletes a stored effort, as
-		// when the model that held it left the catalog, and stores no level that
-		// nobody chose.
-		a.sink.PersistSettingsRefresh(optionmap.Map{agent.OptionIDModel: model, agent.OptionIDEffort: effort})
+		// The delta deletes a stored effort only when this refresh dropped the
+		// selection, as when the model that held it left the catalog.
+		a.sink.PersistSettingsRefresh(withEffortSelection(optionmap.Map{agent.OptionIDModel: model}, previousEffort, effort))
 	}
 }

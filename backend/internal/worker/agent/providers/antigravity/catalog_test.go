@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -161,6 +162,67 @@ func TestAntigravityCatalogRefreshSettlesUnavailableSelection(t *testing.T) {
 	requireEffortReport(t, a, "", "low")
 	require.Positive(t, sink.SettingsRefreshCount())
 	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh clears the held level and stores none")
+}
+
+// A settings delta merges into the stored options: an absent key keeps the
+// stored value, and an empty one deletes it. A selection that was empty before
+// and after the change stays out of the delta, so a choice that the Worker
+// stored meanwhile survives.
+func TestAntigravitySettingsDeltasLeaveAnEmptySelectionOut(t *testing.T) {
+	t.Run("a catalog refresh", func(t *testing.T) {
+		a, recorder := testAgentRecordingRefreshes(t)
+		a.model = "gemini-test"
+		rpc, _ := testCatalogSendRPC(t, `{"clientModelConfigs":[
+			{"modelId":"gemini-test-high","modelOrAlias":{"model":"MODEL_TEST"}},
+			{"modelId":"gemini-test-low","modelOrAlias":{"model":"MODEL_TEST_LOW"}}
+		]}`)
+		a.rpc = rpc
+		a.refreshAccountCatalog()
+		delta := recorder.last(t)
+		assert.Equal(t, "gemini-test", delta[agent.OptionIDModel])
+		assert.NotContains(t, delta, agent.OptionIDEffort)
+	})
+	t.Run("a settings update", func(t *testing.T) {
+		a, recorder := testAgentRecordingRefreshes(t)
+		a.model = "gemini-test"
+		a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: contracts.AntigravityModeAcceptEdits})
+		delta := recorder.last(t)
+		assert.Equal(t, contracts.AntigravityModeAcceptEdits, delta[agent.OptionIDPermissionMode])
+		assert.NotContains(t, delta, agent.OptionIDEffort)
+	})
+}
+
+// A change that drops a held selection sends it as "", which deletes the stored
+// effort, and a held selection is sent as it is.
+func TestAntigravitySettingsDeltasCarryAHeldOrDroppedSelection(t *testing.T) {
+	requireEffortDelta := func(t *testing.T, delta optionmap.Map, want string) {
+		t.Helper()
+		value, present := delta[agent.OptionIDEffort]
+		require.True(t, present, "the delta carries the effort")
+		assert.Equal(t, want, value)
+	}
+	t.Run("a refresh that removes the model", func(t *testing.T) {
+		a, recorder := testAgentRecordingRefreshes(t)
+		a.model, a.effort = "gemini-test", "high"
+		rpc, _ := testCatalogSendRPC(t, `{"clientModelConfigs":[{"modelId":"gemini-new-low","modelOrAlias":{"model":"NEW_LOW"}}]}`)
+		a.rpc = rpc
+		a.refreshAccountCatalog()
+		requireEffortDelta(t, recorder.last(t), "")
+	})
+	t.Run("a model switch that drops the level", func(t *testing.T) {
+		a, recorder := testAgentRecordingRefreshes(t)
+		a.catalog = mustBuildCatalogJSON(t, `{"clientModelConfigs":`+neonCarbonConfigs+`}`)
+		a.model, a.effort = "gemini-4-neon", "xhigh"
+		a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gemini-4-carbon"})
+		requireEffortDelta(t, recorder.last(t), "")
+	})
+	t.Run("a chosen level", func(t *testing.T) {
+		a, recorder := testAgentRecordingRefreshes(t)
+		a.catalog = mustBuildCatalogJSON(t, `{"clientModelConfigs":`+neonCarbonConfigs+`}`)
+		a.model = "gemini-4-neon"
+		a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "low"})
+		requireEffortDelta(t, recorder.last(t), "low")
+	})
 }
 
 // requireEffortReport requires the effort group of a to report current as its
