@@ -1105,8 +1105,9 @@ func (a *Agent) persistIncompletePiTools(completion agent.MessageCompletion) {
 // A native model switch can therefore change the level without a LeapMux request.
 // Keeping the old thinkingLevel would show a value that the active model no longer uses.
 // An empty selection stays empty: nobody chose the announced level, so the agent observes
-// it (OptionGroups) and publishes an empty effort, which keeps the stored effort absent
-// and makes the Worker broadcast the observed level.
+// it (OptionGroups) and publishes a refresh with no axis, which makes the Worker
+// broadcast the observed level. An empty effort would delete a level that the Worker
+// stored for a request before it called the agent.
 // A selected Auto stays: Pi announces the level that Auto runs, which nobody chose. A
 // level other than Auto's means that a change LeapMux did not make, such as an
 // extension's model switch, moved Pi off Auto, so Auto is stated again
@@ -1137,7 +1138,7 @@ func (a *Agent) handlePiThinkingLevelChanged(raw []byte) {
 			if !moved || a.applyingSettings {
 				return nil
 			}
-			return map[string]string{agent.OptionIDEffort: ""}
+			return map[string]string{}
 		case env.Level:
 			return nil
 		}
@@ -1153,15 +1154,18 @@ func (a *Agent) handlePiThinkingLevelChanged(raw []byte) {
 }
 
 // publishPiSettings applies one event and publishes only the axes that the event confirms.
-// The settings pipeline preserves each absent axis.
+// The settings pipeline merges the refresh as a delta: it preserves each absent axis, and
+// an empty value deletes the stored one.
 // Pi can send a thinking event before set_model replies, while the local model still holds
 // the previous model. A complete local snapshot would overwrite the requested model during startup.
-// apply runs under Mu and returns nil when the event changes nothing.
+// apply runs under Mu. It returns nil when the event changes nothing, and an empty map when
+// only the catalog changed, such as the observed level of an unset effort: the Worker then
+// broadcasts the changed catalog and stores nothing.
 func (a *Agent) publishPiSettings(apply func() map[string]string) {
 	a.Mu.Lock()
 	refresh := apply()
 	a.Mu.Unlock()
-	if len(refresh) == 0 {
+	if refresh == nil {
 		return
 	}
 	a.sink.PersistSettingsRefresh(refresh)

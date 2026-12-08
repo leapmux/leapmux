@@ -178,9 +178,10 @@ func (a *Agent) settingsValuesLocked() piSettingsValues {
 }
 
 // publishSettingsSince publishes each axis that moved since prior, and nothing when
-// none moved. The observed level of an effort that nobody chose publishes an empty
-// effort when it moved, which keeps the stored effort absent and makes the Worker
-// broadcast the observed level.
+// nothing moved. The effort is in the refresh only when the selection itself moved;
+// it is empty only for a selection that Pi refused and that the agent dropped on
+// purpose. When only the observed level of an unset effort moved, the refresh holds no
+// axis, and the Worker broadcasts the changed catalog.
 func (a *Agent) publishSettingsSince(prior piSettingsValues) {
 	a.publishPiSettings(func() map[string]string {
 		refresh := map[string]string{}
@@ -190,8 +191,11 @@ func (a *Agent) publishSettingsSince(prior piSettingsValues) {
 		if a.provider != prior.provider {
 			refresh[OptionProvider] = a.provider
 		}
-		if a.thinkingLevel != prior.effort || (a.thinkingLevel == "" && a.effectiveThinkingLevel != prior.running) {
+		if a.thinkingLevel != prior.effort {
 			refresh[agent.OptionIDEffort] = a.thinkingLevel
+		}
+		if len(refresh) == 0 && (a.thinkingLevel != "" || a.effectiveThinkingLevel == prior.running) {
+			return nil
 		}
 		return refresh
 	})
@@ -358,12 +362,18 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.Mu.Lock()
 	model, eff, prov := a.model, a.thinkingLevel, a.provider
 	a.Mu.Unlock()
-	// Pi has no permission-mode axis, so omit it (preserves any stored value).
-	a.sink.PersistSettingsRefresh(map[string]string{
-		agent.OptionIDModel:  model,
-		agent.OptionIDEffort: eff,
-		OptionProvider:       prov,
-	})
+	// Pi has no permission-mode axis, so omit it (preserves any stored value). An empty
+	// selection omits the effort too: an empty value would delete a stored effort, and a
+	// level that the Worker dropped (D1) leaves this update unsurfaced, which the Worker's
+	// settlement removes itself.
+	refresh := map[string]string{
+		agent.OptionIDModel: model,
+		OptionProvider:      prov,
+	}
+	if eff != "" {
+		refresh[agent.OptionIDEffort] = eff
+	}
+	a.sink.PersistSettingsRefresh(refresh)
 	return a.SettingsSnapshot()
 }
 

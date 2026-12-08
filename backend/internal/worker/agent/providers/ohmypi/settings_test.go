@@ -2,6 +2,7 @@ package ohmypi
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -544,6 +545,45 @@ func TestOptionGroupsReportTheConfiguredLevelOfAnUnsetEffort(t *testing.T) {
 			assert.Equal(t, tc.current, effort.GetCurrentValue())
 			assert.Equal(t, tc.observed, effort.GetObservedValue())
 		})
+	}
+}
+
+// ompRefreshRecorder records each settings refresh as the agent sent it. The Worker merges a
+// refresh as a delta: an empty value deletes the stored option, and an absent key keeps it. So a
+// test must tell an absent effort from an empty one, which agenttest.ControlSink cannot.
+type ompRefreshRecorder struct {
+	*agenttest.ControlSink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (r *ompRefreshRecorder) PersistSettingsRefresh(refresh optionmap.Map) {
+	r.mu.Lock()
+	r.refreshes = append(r.refreshes, refresh.Clone())
+	r.mu.Unlock()
+	r.ControlSink.PersistSettingsRefresh(refresh)
+}
+
+// An effort that nobody chose is absent from every refresh: an empty effort would delete a level
+// that the Worker stored for a request before it called the agent.
+func TestUnsetEffortPublishesNoEmptyEffort(t *testing.T) {
+	t.Parallel()
+	r := withCatalog(newRig(t))
+	recorder := &ompRefreshRecorder{ControlSink: r.sink}
+	r.agent.sink = agent.NewModelProgressResetSink(agent.NewProviderServices(recorder))
+	r.agent.Mu.Lock()
+	r.agent.thinkingLevel = ""
+	r.agent.Mu.Unlock()
+
+	r.emit(`{"type":"thinking_level_changed","thinkingLevel":"high","configured":"auto"}`)
+	r.emit(`{"type":"config_update","model":{"id":"mock-model-2","provider":"mock"},"thinkingLevel":"low"}`)
+
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	require.Len(t, recorder.refreshes, 2)
+	for index, refresh := range recorder.refreshes {
+		_, stated := refresh[agent.OptionIDEffort]
+		assert.False(t, stated, "refresh %d states the effort of an unset selection: %v", index, refresh)
 	}
 }
 

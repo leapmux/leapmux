@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/coder/quartz"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -1216,12 +1218,14 @@ func TestPi_ClearContext_ReportsPisLevelWhenTheRestatementFails(t *testing.T) {
 
 	rig, sink, peer := newPiThinkingRigWithPeer(t, agent.EffortAuto, ThinkingLow, noClamp)
 	peer.refuseLevel = true
+	recorder := recordPiRefreshes(rig.agent, sink)
 
 	_, err := rig.agent.ClearContext()
 	require.NoError(t, err, "the session was replaced, so the context clear succeeded")
 
 	require.Equal(t, 1, sink.SettingsRefreshCount())
-	assert.Empty(t, sink.LastSettingsRefresh().Effort, "Auto no longer runs, and no level becomes the selection")
+	effortValue, stated := recorder.recorded()[0][agent.OptionIDEffort]
+	assert.True(t, stated && effortValue == "", "the refused Auto is dropped on purpose, so the refresh deletes it")
 	effort := optionids.GroupByID(rig.agent.OptionGroups(), agent.OptionIDEffort)
 	assert.Empty(t, effort.GetCurrentValue())
 	assert.Equal(t, ThinkingLow, effort.GetObservedValue())
@@ -1717,6 +1721,85 @@ func xhighClamp(_, level string) string {
 		return ThinkingHigh
 	}
 	return level
+}
+
+// piRefreshRecorder records each settings refresh as the agent sent it. The Worker merges a
+// refresh as a delta: an empty value deletes the stored option, and an absent key keeps it. So a
+// test must tell an absent effort from an empty one, which agenttest.Sink cannot.
+type piRefreshRecorder struct {
+	*agenttest.Sink
+	mu        sync.Mutex
+	refreshes []optionmap.Map
+}
+
+func (r *piRefreshRecorder) PersistSettingsRefresh(refresh optionmap.Map) {
+	r.mu.Lock()
+	r.refreshes = append(r.refreshes, refresh.Clone())
+	r.mu.Unlock()
+	r.Sink.PersistSettingsRefresh(refresh)
+}
+
+// recorded returns the refreshes that the agent sent, in order.
+func (r *piRefreshRecorder) recorded() []optionmap.Map {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.refreshes)
+}
+
+// recordPiRefreshes routes the settings refreshes of a through a recorder on sink.
+func recordPiRefreshes(a *Agent, sink *agenttest.Sink) *piRefreshRecorder {
+	recorder := &piRefreshRecorder{Sink: sink}
+	a.sink = agent.NewProviderServices(recorder)
+	return recorder
+}
+
+// assertNoEmptyEffort fails for a refresh that states an empty effort. Such a refresh deletes the
+// stored effort, which can be a level that the Worker wrote for a request a moment earlier.
+func assertNoEmptyEffort(t *testing.T, refreshes []optionmap.Map) {
+	t.Helper()
+	for index, refresh := range refreshes {
+		effort, stated := refresh[agent.OptionIDEffort]
+		assert.False(t, stated && effort == "", "refresh %d states an empty effort: %v", index, refresh)
+	}
+}
+
+// An effort that nobody chose is absent from every refresh: an empty effort would delete a level
+// that the Worker stored for a request before it called the agent. A refresh whose only change is
+// the observed level carries no axis at all; the Worker still broadcasts the changed catalog.
+func TestPi_UnsetEffortPublishesNoEmptyEffort(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an announced level", func(t *testing.T) {
+		t.Parallel()
+		rig, sink, peer := newPiThinkingRigWithPeer(t, DefaultThinkingLevel, ThinkingLow, noClamp)
+		rig.agent.thinkingLevel = ""
+		recorder := recordPiRefreshes(rig.agent, sink)
+		for _, line := range peer.switchModelNatively("gpt-5.5") {
+			rig.emit(line)
+		}
+		require.Eventually(t, func() bool { return len(recorder.recorded()) > 0 }, 10*time.Second, time.Millisecond)
+		assertNoEmptyEffort(t, recorder.recorded())
+		assert.Empty(t, recorder.recorded()[0], "the observed level moved, and no axis did")
+	})
+	t.Run("a model switch", func(t *testing.T) {
+		t.Parallel()
+		rig, sink, _ := newPiThinkingRigWithPeer(t, DefaultThinkingLevel, ThinkingLow, noClamp)
+		rig.agent.thinkingLevel = ""
+		recorder := recordPiRefreshes(rig.agent, sink)
+		require.True(t, rig.agent.UpdateSettings(map[string]string{agent.OptionIDModel: "gpt-5.5"}).AppliedLive)
+		require.NotEmpty(t, recorder.recorded())
+		assertNoEmptyEffort(t, recorder.recorded())
+	})
+	t.Run("a context clear", func(t *testing.T) {
+		t.Parallel()
+		rig, sink, _ := newPiThinkingRigWithPeer(t, DefaultThinkingLevel, ThinkingLow, noClamp)
+		rig.agent.thinkingLevel = ""
+		recorder := recordPiRefreshes(rig.agent, sink)
+		_, err := rig.agent.ClearContext()
+		require.NoError(t, err)
+		require.NotEmpty(t, recorder.recorded(), "the observed level moved, so the Worker broadcasts the catalog")
+		assertNoEmptyEffort(t, recorder.recorded())
+	})
 }
 
 // piThinkingCatalog is the get_available_models answer of the thinking rig: two models that

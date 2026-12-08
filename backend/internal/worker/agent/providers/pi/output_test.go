@@ -1857,7 +1857,7 @@ func TestHandlePiOutput_ThinkingLevelChanged_ObservesTheLevelOfAnUnsetEffort(t *
 	a.Mu.Unlock()
 	assert.Empty(t, selected)
 	assert.Equal(t, ThinkingLow, running)
-	require.Equal(t, 1, sink.SettingsRefreshCount())
+	require.Equal(t, 1, sink.SettingsRefreshCount(), "the observed level moved, so the Worker broadcasts the catalog")
 	assert.Empty(t, sink.LastSettingsRefresh().Effort)
 
 	handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"thinking_level_changed","level":"low"}`)))

@@ -170,15 +170,20 @@ func (a *Agent) applyFastMode(value string, timeout time.Duration) error {
 }
 
 // currentSettingsLocked retains every option when a native event changes only one.
-// The caller holds Process.Mu.
+// An effort that nobody chose is absent: the Worker merges the refresh as a delta, and an
+// empty effort would delete a level that it stored for a request before it called the
+// agent. The caller holds Process.Mu.
 func (a *Agent) currentSettingsLocked() map[string]string {
-	return map[string]string{
+	settings := map[string]string{
 		agent.OptionIDModel:          a.model,
-		agent.OptionIDEffort:         a.thinkingLevel,
 		agent.OptionIDPermissionMode: a.approvalMode,
 		OptionOutputStyle:            a.outputStyle,
 		OptionFastMode:               strconv.FormatBool(a.fastMode),
 	}
+	if a.thinkingLevel != "" {
+		settings[agent.OptionIDEffort] = a.thinkingLevel
+	}
+	return settings
 }
 
 // applyModel switches the model with set_model. omp answers with the model it
@@ -248,7 +253,7 @@ func (a *Agent) applyThinkingLevel(level string, timeout time.Duration) error {
 // means a level, even for a reader on Auto. A model with no thinking states
 // neither, and runs "off". An effort that nobody chose stays unset: the agent
 // observes the configured level, omp's own auto included, and publishes the
-// settings with an empty effort, which keeps the stored effort absent.
+// settings without an effort, so the Worker broadcasts the observed level.
 func (a *Agent) handleThinkingLevelChanged(raw []byte) {
 	var frame struct {
 		ThinkingLevel string `json:"thinkingLevel"`
