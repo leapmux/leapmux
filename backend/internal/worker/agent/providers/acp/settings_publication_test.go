@@ -41,7 +41,7 @@ func TestACPSettingsPublicationCannotOverwriteALaterSessionRefresh(t *testing.T)
 	a := newTestAgent()
 	a.sink = agent.NewProviderServices(sink)
 	a.sessionID, a.model, a.permissionMode = "native-session", "old-model", "plan"
-	seedThinkingEffort(a, "low")
+	seedChosenThinkingEffort(a, "low")
 	a.Mu.Lock()
 	a.options.markSessionStart()
 	a.Mu.Unlock()
@@ -157,7 +157,7 @@ func TestACPSettingsPublicationDeletesTheOptionRemovedByTheNewModel(t *testing.T
 func TestACPSettingsSnapshotKeepsNativeValuesAndSettlementsTogether(t *testing.T) {
 	t.Parallel()
 	a := newTestAgent()
-	seedThinkingEffort(a, "medium")
+	seedChosenThinkingEffort(a, "medium")
 	var once sync.Once
 	a.hooks.LocalOptionGroups = func() []*leapmuxv1.AvailableOptionGroup {
 		once.Do(func() {

@@ -224,7 +224,9 @@ func newGrokSwitchServer(levelsOfB ...string) *acptest.ModelSwitchServer {
 	return server
 }
 
-func TestGrokModelSwitchShowsTheEffortThatTheServerKeptEvenWhenTheNewListOmitsIt(t *testing.T) {
+// The new model does not offer the stored level, so the choice ends, although Grok
+// keeps running that level. The effort group reports it as observed.
+func TestGrokModelSwitchObservesTheEffortThatTheServerKeptWhenTheNewListOmitsIt(t *testing.T) {
 	t.Parallel()
 	server := newGrokSwitchServer("low", "medium")
 	a, _, requests := newGrokAgent(t, agent.Options{}, server.Respond)
@@ -234,9 +236,10 @@ func TestGrokModelSwitchShowsTheEffortThatTheServerKeptEvenWhenTheNewListOmitsIt
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, []string{"model=model-b"}, acptest.ConfigWrites(requests()))
-	require.NotNil(t, result.Settlements[contracts.GrokConfigReasoningEffort].Value)
-	assert.Equal(t, "high", *result.Settlements[contracts.GrokConfigReasoningEffort].Value,
-		"the settled value is the effort that the session runs")
+	assert.NotContains(t, result.Settlements, contracts.GrokConfigReasoningEffort, "no level is the choice after the switch")
+	group := optionids.GroupByID(a.OptionGroups(), contracts.GrokConfigReasoningEffort)
+	require.NotNil(t, group)
+	assert.Equal(t, "high", group.GetObservedValue(), "the group reports the effort that the session runs")
 }
 
 // A model without a reasoning capability has no reasoning_effort option, and the

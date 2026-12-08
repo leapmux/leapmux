@@ -29,16 +29,19 @@ grokTest('keeps the chosen effort after a model switch and a reload', async ({ n
   })
 })
 
-// The alternate model states no reasoning effort, so Grok offers no `reasoning_effort` option for it. When the model
-// returns, Grok starts it at its configured default, Medium, and the ACP base shows the level that Grok reports.
-grokTest('hides the effort for a model without levels and settles a defined effort after the round trip', async ({ native }) => {
+// The alternate model states no reasoning effort, so Grok offers no `reasoning_effort` option for it, and the Worker
+// drops the chosen level. When the model returns, Grok runs the level that its process used last, High. LeapMux no
+// longer states that level, so the ACP base reports it as observed and the Worker stores no effort; the next launch
+// runs the level of Grok's own configuration. The chip cannot name an observed level of a group whose id is not
+// `effort`, so the spec checks none.
+grokTest('hides the effort for a model without levels and observes the level that runs after the round trip', async ({ native }) => {
   await exerciseEffortModelRoundTrip(native, {
     effortGroupId: 'reasoning_effort',
     model: MOCK_MODELS.grok,
     chosen: 'high',
     via: GROK_ALT_MODEL_ID,
     viaEfforts: 'hidden',
-    settled: 'medium',
-    nativeProof: request => expectModelAtEffort(request, MOCK_MODELS.grok, 'medium'),
+    settled: { observed: 'high' },
+    nativeProof: request => expectModelAtEffort(request, MOCK_MODELS.grok, 'high'),
   })
 })

@@ -686,8 +686,10 @@ func TestStartKiroKeepsKirosEffortWhenNoneIsRequested(t *testing.T) {
 	a, requests, _ := startFakeKiroOn(t, "mock-sonnet", agent.Options{})
 
 	assert.Equal(t, []string{"model=mock-sonnet"}, configWrites(requests()))
-	assert.Equal(t, "high", agent.CurrentOptions(a.OptionGroups())[contracts.KiroConfigEffortLevel],
-		"the effort axis shows Kiro's own default")
+	assert.NotContains(t, agent.CurrentOptions(a.OptionGroups()), contracts.KiroConfigEffortLevel,
+		"nobody chose an effort, so the launch stores none")
+	assert.Equal(t, "high", optionids.GroupByID(a.OptionGroups(), contracts.KiroConfigEffortLevel).GetObservedValue(),
+		"the effort axis shows Kiro's own default as observed")
 }
 
 func TestStartKiroOnAModelWithNoEffortShowsNoEffortAxis(t *testing.T) {

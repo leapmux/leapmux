@@ -10,6 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// junieAgentWithEffort returns an agent whose session reports currentEffort. A
+// launchEffort is the --effort of the launch, which a stored effort states, so
+// the launch chooses it as a real launch does. Without one, nobody chose the
+// effort, and the agent reports currentEffort as observed.
 func junieAgentWithEffort(t *testing.T, currentEffort, launchEffort string) (*Agent, func() int) {
 	t.Helper()
 	a, requests := newJunieAgentForRPC(t)
@@ -21,6 +25,9 @@ func junieAgentWithEffort(t *testing.T, currentEffort, launchEffort string) (*Ag
 		Options: []acp.ConfigOptionValue{{Value: "low", Name: "Low"}, {Value: "high", Name: "High"}},
 	}})
 	a.Mu.Unlock()
+	if launchEffort != "" {
+		a.ApplyStartupOptionsForTest(agent.Options{Options: map[string]string{agent.OptionIDEffort: launchEffort}})
+	}
 	return a, func() int { return len(requests()) }
 }
 
@@ -104,12 +111,12 @@ func TestJunieUpdateSettingsKeepsDefaultEffortOnModeChange(t *testing.T) {
 	assert.Equal(t, 1, requestCount(), "only the mode change reaches Junie's ACP session")
 }
 
-// The worker persists the effort that Junie reports (confirmedOptions at the
-// startup handoff), so the merged map of every later edit carries it back. With
-// no --effort at launch, that value is Junie's own default and the effort that
-// the running process uses already. An edit of another axis must not restart the
-// agent. The probe of a real Junie 26.9.22 showed a live mode write and a live
-// model write that the next prompt follows at once.
+// With no --effort at launch, Junie runs its own default, which the agent
+// reports as observed because nobody chose it. An edit that states that level,
+// alone or beside another axis, chooses the effort that the running process
+// uses already, so it must not restart the agent, and the level becomes the
+// current value. The probe of a real Junie 26.9.22 showed a live mode write and
+// a live model write that the next prompt follows at once.
 func TestJunieUpdateSettingsKeepsTheReportedDefaultEffortLive(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

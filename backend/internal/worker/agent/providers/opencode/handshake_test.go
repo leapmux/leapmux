@@ -77,10 +77,11 @@ func TestHelperProcessOpenCodeACP(t *testing.T) {
 			writeResult(req.ID, `{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`)
 		case acp.MethodSessionNew:
 			if scenario == "generic-option" {
-				// A third axis (thought_level) the model/mode channels don't claim. It
-				// must surface as a mutable option group alongside the primary-agent
-				// group (which is the claimed `mode`).
-				writeResult(req.ID, `{"sessionId":"opencode-new","modes":{"currentModeId":"build","availableModes":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"mode","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]},{"id":"model","currentValue":"anthropic/claude-sonnet-4","options":[{"value":"anthropic/claude-sonnet-4","name":"Claude Sonnet 4"}]},{"id":"thoughtLevel","category":"thought_level","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}`)
+				// A third axis the model/mode channels don't claim. It must surface as
+				// a mutable option group alongside the primary-agent group (which is the
+				// claimed `mode`). It carries no thought_level category: an effort axis
+				// persists its value only while someone chose it.
+				writeResult(req.ID, `{"sessionId":"opencode-new","modes":{"currentModeId":"build","availableModes":[{"id":"build","name":"Build"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"mode","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]},{"id":"model","currentValue":"anthropic/claude-sonnet-4","options":[{"value":"anthropic/claude-sonnet-4","name":"Claude Sonnet 4"}]},{"id":"thoughtLevel","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}`)
 				continue
 			}
 			if scenario == "effort-on-model-switch" {
@@ -288,12 +289,14 @@ func TestStartOpenCode_ModelChangeSurfacesEffort(t *testing.T) {
 	// Switch to the variant-bearing model.
 	require.True(t, ag.UpdateSettings(optionmap.Map{agent.OptionIDModel: "openai/gpt-5.5"}).AppliedLive)
 
-	// The refreshed configOptions surfaced the effort axis.
+	// The refreshed configOptions surfaced the effort axis. Nobody chose its level, so the
+	// group reports it as observed.
 	groups := ag.OptionGroups()
 	effort := optionids.GroupByID(groups, agent.OptionIDEffort)
 	require.NotNil(t, effort, "effort group must surface after switching to a variant-bearing model")
 	require.Len(t, effort.GetOptions(), 3)
-	assert.Equal(t, "medium", agent.CurrentOptions(groups)[agent.OptionIDEffort])
+	assert.Equal(t, "medium", effort.GetObservedValue())
+	assert.NotContains(t, agent.CurrentOptions(groups), agent.OptionIDEffort)
 
 	// The option-group set changed, so a status refresh must be broadcast -- the frontend
 	// rebuilds its option-group catalog only from statusChange events, so without this the

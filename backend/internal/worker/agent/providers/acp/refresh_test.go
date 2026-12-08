@@ -161,7 +161,7 @@ func TestACPClearContextReappliesOption(t *testing.T) {
 	a.reapplySettings = a.reapplyModelAndSecondary
 	a.refreshFromSession = a.applySessionRefresh
 	// The user had picked "high" in the prior session.
-	seedThinkingEffort(a, "high")
+	seedChosenThinkingEffort(a, "high")
 
 	_, clearErr := a.ClearContext()
 	require.NoError(t, clearErr)
@@ -203,7 +203,7 @@ func TestACPClearContextKeepsReappliedOptionOverSessionDefault(t *testing.T) {
 	a.reapplySettings = a.reapplyModelAndSecondary
 	a.refreshFromSession = a.applySessionRefresh
 	// The user had picked "high" in the prior session.
-	seedThinkingEffort(a, "high")
+	seedChosenThinkingEffort(a, "high")
 
 	_, clearErr := a.ClearContext()
 	require.NoError(t, clearErr)
@@ -253,7 +253,7 @@ func TestACPClearContextKeepsNonHighEffortOverModelRaise(t *testing.T) {
 	ag.reapplySettings = ag.reapplyModelAndSecondary
 	ag.refreshFromSession = ag.applySessionRefresh
 	// The user had picked "low" -- a real level below the raise's "high".
-	seedThinkingEffort(ag, "low")
+	seedChosenThinkingEffort(ag, "low")
 
 	_, clearErr := ag.ClearContext()
 	require.NoError(t, clearErr)
@@ -305,7 +305,7 @@ func TestACPClearContextKeepsAnOptionThatTheReapplyRevealed(t *testing.T) {
 	ag.sink = agent.NewProviderServices(sink)
 	ag.reapplySettings = ag.reapplyModelAndSecondary
 	ag.refreshFromSession = ag.applySessionRefresh
-	seedThinkingEffort(ag, "low")
+	seedChosenThinkingEffort(ag, "low")
 
 	_, clearErr := ag.ClearContext()
 	require.NoError(t, clearErr)
@@ -380,7 +380,7 @@ func TestACPClearContextListOnlyChangeBroadcastsStatus(t *testing.T) {
 	ag.reapplySettings = ag.reapplyModelAndSecondary
 	ag.refreshFromSession = ag.applySessionRefresh
 	// The user had picked "high" in the prior session, surfaced with the full list.
-	seedThinkingEffort(ag, "high")
+	seedChosenThinkingEffort(ag, "high")
 
 	_, clearErr := ag.ClearContext()
 	require.NoError(t, clearErr)
@@ -414,7 +414,7 @@ func TestACPClearContextListOnlyChangeFromTheSessionResponseBroadcastsStatus(t *
 	ag.sink = agent.NewProviderServices(sink)
 	ag.reapplySettings = ag.reapplyModelAndSecondary
 	ag.refreshFromSession = ag.applySessionRefresh
-	seedThinkingEffort(ag, "high")
+	seedChosenThinkingEffort(ag, "high")
 
 	_, clearErr := ag.ClearContext()
 	require.NoError(t, clearErr)

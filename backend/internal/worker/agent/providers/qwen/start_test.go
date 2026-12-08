@@ -17,6 +17,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -166,7 +167,9 @@ func TestStartQwenStatesTheApprovalModeAndTheProcessLayer(t *testing.T) {
 	assert.Equal(t, "qwen-new", a.SessionIDForTest())
 	current := agent.CurrentOptions(a.OptionGroups())
 	assert.Equal(t, contracts.QwenModeDefault, current[agent.OptionIDPermissionMode])
-	assert.Equal(t, "high", current[contracts.QwenConfigReasoningEffort])
+	// The launch stored no effort, so the agent reports Qwen's level as observed.
+	assert.NotContains(t, current, contracts.QwenConfigReasoningEffort)
+	assert.Equal(t, "high", optionids.GroupByID(a.OptionGroups(), contracts.QwenConfigReasoningEffort).GetObservedValue())
 	windows := map[string]int64{}
 	for _, model := range a.AvailableModelsForTest() {
 		windows[model.Id] = model.ContextWindow

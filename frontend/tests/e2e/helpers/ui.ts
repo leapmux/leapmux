@@ -1890,6 +1890,19 @@ export async function expectSettingsOptionChosen(page: Page, testId: string) {
 }
 
 /**
+ * Require that the settings menu of `groupId` offers options and selects none of them, as it shows an effort that
+ * nobody chose. The options must be present first, because a menu that has not rendered them selects none either.
+ */
+export async function expectNoSettingsOptionChosen(page: Page, groupId: string) {
+  await expect(async () => {
+    const menu = await openSettingsMenu(page, groupId)
+    await expect(menu.locator('[role="menuitemradio"], [role="option"]')).not.toHaveCount(0)
+    await expect(menu.locator('[role="menuitemradio"][aria-checked="true"], [role="option"][aria-selected="true"]')).toHaveCount(0)
+  }).toPass()
+  await closeComposerMenus(page)
+}
+
+/**
  * Locate a directory-tree row by its displayed name and row test ID.
  * A Tooltip duplicates truncated text, so a text-only locator can match twice.
  * Apply :visible before first() because the sidebar has another mounted copy. The other copy can intercept or reject pointer actions.

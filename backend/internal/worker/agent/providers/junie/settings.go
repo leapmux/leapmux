@@ -10,9 +10,10 @@ import (
 // option, but model turns read launch flags or a separate settings store.
 // Restart passes the full option map through --effort without a partial write.
 //
-// The worker stores the effort that Junie reports, so the merged map of every
-// edit carries it. That value is not a change request, and an edit of another
-// axis keeps the agent running.
+// The worker stores only a chosen effort, so the merged map of every edit
+// carries the chosen effort, or no effort. A carried effort that the process
+// runs already is not a change request, and an edit of another axis keeps the
+// agent running.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	if a.effortNeedsRestart(options[agent.OptionIDEffort]) {
 		return agent.RestartRequiredSettings(options)
@@ -32,14 +33,16 @@ func (a *Agent) effortNeedsRestart(requested string) bool {
 
 // runningEffort returns the effort that the process uses for its model turns.
 // A launch flag wins. Without it, the process uses the default that Junie
-// reports in its session. No ACP effort write follows a launch, because a
-// different effort restarts the agent, so the reported value stays the one that
-// the process uses.
+// reports in its session, whether or not someone chose it since. While nobody
+// chose it, the effort group reports it as an observed value, not a current
+// one. No ACP effort write follows a launch, because a different effort
+// restarts the agent, so the reported value stays the one that the process
+// uses.
 func (a *Agent) runningEffort() string {
 	if a.launchEffortOverride != "" {
 		return a.launchEffortOverride
 	}
-	return agent.CurrentOptions(a.OptionGroups())[agent.OptionIDEffort]
+	return a.SessionOptionValue(agent.OptionIDEffort)
 }
 
 // setJunieModel writes the selected config-option ID. Custom profiles need a

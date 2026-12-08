@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
@@ -63,8 +64,9 @@ func TestGooseModelSwitchKeepsTheEffortThatTheServerKept(t *testing.T) {
 }
 
 // A model that does not reason shows only `off`. The base cannot write the stored
-// level there, and it settles on what the session shows.
-func TestGooseModelSwitchToAModelThatDoesNotReasonSettlesOnWhatTheSessionShows(t *testing.T) {
+// level there, so the choice ends, and the effort group reports what the session
+// shows as observed.
+func TestGooseModelSwitchToAModelThatDoesNotReasonObservesWhatTheSessionShows(t *testing.T) {
 	t.Parallel()
 	server := newGooseSwitchServer("off")
 	// The server masks the shown value and keeps the raw one.
@@ -75,6 +77,9 @@ func TestGooseModelSwitchToAModelThatDoesNotReasonSettlesOnWhatTheSessionShows(t
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, []string{"model=model-b"}, acptest.ConfigWrites(requests()))
-	require.NotNil(t, result.Settlements[contracts.GooseConfigThinkingEffort].Value)
-	assert.Equal(t, "off", *result.Settlements[contracts.GooseConfigThinkingEffort].Value)
+	assert.NotContains(t, result.Settlements, contracts.GooseConfigThinkingEffort, "no level is the choice after the switch")
+	group := optionids.GroupByID(ag.OptionGroups(), contracts.GooseConfigThinkingEffort)
+	require.NotNil(t, group)
+	assert.Empty(t, group.GetCurrentValue())
+	assert.Equal(t, "off", group.GetObservedValue())
 }

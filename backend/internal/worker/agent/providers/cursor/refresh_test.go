@@ -50,6 +50,8 @@ func TestCursorClearContextRefreshesWithNormalization(t *testing.T) {
 // ClearContext refresh. Regression guard for the parity fix that routed Cursor's
 // session refresh through the shared extras merge (applySessionRefresh) instead of
 // passing nil extras -- previously a Cursor option would be dropped on a context clear.
+// The option carries no thought_level category: an effort axis persists its value only
+// while someone chose it.
 func TestCursorClearContextRefreshesOptions(t *testing.T) {
 	t.Parallel()
 
@@ -61,7 +63,7 @@ func TestCursorClearContextRefreshesOptions(t *testing.T) {
 				"modes":  {"currentModeId": "agent"},
 				"configOptions": [
 					{"id":"mode","currentValue":"agent","options":[{"value":"agent","name":"Agent"},{"value":"plan","name":"Plan"}]},
-					{"id":"thoughtLevel","category":"thought_level","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}
+					{"id":"thoughtLevel","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}
 				]
 			}`)}
 		}

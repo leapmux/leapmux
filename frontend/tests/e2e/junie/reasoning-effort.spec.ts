@@ -143,9 +143,11 @@ junieTest('keeps the chosen effort after a model switch and a reload', async ({ 
 
 // Every model that Junie offers has an effort ladder: each proxy model has its own, and a custom profile states no
 // effort field, so Junie gives it High, Medium, and Low. No model hides the control. The proxy ladders differ, so a
-// round trip can pass through a model without the chosen level: gpt-6-astra lacks None. Junie runs that model at Low,
-// the lowest level that it offers, and keeps Low when the model returns.
-junieTest('settles a defined effort after a round trip through a model without the chosen level', async ({ authenticatedNativeEffortJunieWorkspace, page, modelScript, leapmuxServer }) => {
+// round trip can pass through a model without the chosen level: gpt-6-astra lacks None, so the Worker drops the
+// chosen level. When the model returns, the edit carries no effort, so Junie relaunches without `--effort` and runs
+// the level of its own configuration for that model, Low. Nobody chose that level, so the Worker stores no effort and
+// reports it as observed.
+junieTest('observes the configured effort after a round trip through a model without the chosen level', async ({ authenticatedNativeEffortJunieWorkspace, page, modelScript, leapmuxServer }) => {
   const context = await nativeEffortContext({
     page,
     modelScript,
@@ -164,7 +166,8 @@ junieTest('settles a defined effort after a round trip through a model without t
       'medium',
       'low',
     ],
-    settled: 'low',
+    // Junie names the level "Low effort".
+    settled: { observed: 'low', chip: 'Low effort (configured)' },
     nativeProof: request => expectProxyRequest(request, MOCK_MODELS.openai, 'low'),
   })
 })

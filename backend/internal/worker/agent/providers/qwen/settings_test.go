@@ -50,8 +50,9 @@ func TestQwenModelSwitchKeepsTheTierThatTheServerKept(t *testing.T) {
 }
 
 // A tier that the new model does not support is dropped by the server, which shows the
-// default of the model. The base does not push the stale tier.
-func TestQwenModelSwitchSettlesOnTheTierOfAModelThatDroppedTheStoredOne(t *testing.T) {
+// default of the model. The base does not push the stale tier, and the choice ends, so
+// the effort group reports the default as observed.
+func TestQwenModelSwitchObservesTheTierOfAModelThatDroppedTheStoredOne(t *testing.T) {
 	t.Parallel()
 	server := newQwenSwitchServer("none", "default")
 	server.Reset = func(string, string) string { return "default" }
@@ -62,8 +63,10 @@ func TestQwenModelSwitchSettlesOnTheTierOfAModelThatDroppedTheStoredOne(t *testi
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, []string{"model=model-b"}, acptest.ConfigWrites(requests()))
-	require.NotNil(t, result.Settlements[contracts.QwenConfigReasoningEffort].Value)
-	assert.Equal(t, "default", *result.Settlements[contracts.QwenConfigReasoningEffort].Value)
+	assert.NotContains(t, result.Settlements, contracts.QwenConfigReasoningEffort, "no tier is the choice after the switch")
+	group := optionids.GroupByID(a.OptionGroups(), contracts.QwenConfigReasoningEffort)
+	require.NotNil(t, group)
+	assert.Equal(t, qwenEffortDefault, group.GetObservedValue())
 }
 
 // A model without a reasoning capability has no reasoning_effort option, and the

@@ -896,7 +896,8 @@ func (b *Base) reapplyModelAndSecondary() {
 	// raiseEffortOffNone can also change "none" to "high".
 	// A later snapshot would replace the user's stored effort with those defaults.
 	// This snapshot preserves the stored selections through a context clear.
-	storedOptions := b.options.selectedValues()
+	// An effort that nobody chose is no selection, so the new session runs the level of its own configuration.
+	storedOptions := b.options.chosenValues(b.effortAxis())
 	b.Mu.Unlock()
 	acpApplySetting(b.ProviderName(), b.AgentID(), "model", model, b.effectiveSetModel())
 	acpApplySetting(b.ProviderName(), b.AgentID(), sc.logKey, sec, sc.set)
@@ -976,6 +977,9 @@ func (b *Base) UpdateSettings(options optionmap.Map) agentapi.SettingsApplyResul
 	// Comparing those snapshots could report the reader's change as ours or omit our change after a reader update.
 	// The monotonic generation detects either change and permits an idempotent broadcast of the current catalog.
 	structureGenBefore := b.options.structureGen
+	// Hold the selections from before any write. A model write can replace the server's effort
+	// with a level of the new model, and applyOptionUpdates must still know the chosen level.
+	held := b.options.chosenValues(b.effortAxis())
 	b.Mu.Unlock()
 
 	ok := true
@@ -985,7 +989,8 @@ func (b *Base) UpdateSettings(options optionmap.Map) agentapi.SettingsApplyResul
 	if secondary != "" && secondary != curSecondary {
 		ok = acpApplySetting(b.ProviderName(), b.AgentID(), sc.logKey, secondary, sc.set) && ok
 	}
-	ok = b.applyOptionUpdates(options) && ok
+	optionsOK, endedEfforts := b.applyOptionUpdates(options, held)
+	ok = optionsOK && ok
 	ok = b.applyLocalOptions(options) && ok
 
 	// A model change can add or remove option groups or change their available effort values.
@@ -1010,6 +1015,11 @@ func (b *Base) UpdateSettings(options optionmap.Map) agentapi.SettingsApplyResul
 	b.Mu.Lock()
 	snapshotModel, _, persistMode, optionValues := b.snapshotRefreshForPersistLocked(sc)
 	refresh := acpRefreshMap(snapshotModel, persistMode, optionValues)
+	// The refresh omits an effort that nobody chose. Delete the stored level of a choice that this
+	// update ended (D1): a plan persists only its own axes, so nothing else would remove it.
+	for _, id := range endedEfforts {
+		refresh[id] = ""
+	}
 	for _, id := range b.options.unresolved.keys() {
 		// Preserve the caller's requested value without confirming its readback.
 		// An absent request supplies no value or removal for this unresolved axis.
@@ -1178,7 +1188,7 @@ func (b *Base) snapshotRefreshForPersistLocked(sc acpSecondaryChannel) (snapshot
 	snapshotModel = b.model
 	snapshotSecondary = *sc.field
 	optionsBase, persistMode := sc.persistShape(snapshotSecondary)
-	optionValues = b.options.mergeOptionValues(optionsBase)
+	optionValues = b.options.mergeOptionValues(optionsBase, b.effortAxis())
 	return snapshotModel, snapshotSecondary, persistMode, optionValues
 }
 
@@ -2344,14 +2354,34 @@ func (b *Base) optionGroupsLocked() []*leapmuxv1.AvailableOptionGroup {
 	if group := b.secondaryOptionGroupLocked(); group != nil {
 		groups = append(groups, group)
 	}
+	axis := b.effortAxis()
 	for _, group := range b.options.groups {
 		if requested, deferred := b.options.deferredWrites[group.GetId()]; deferred {
 			group = proto.CloneOf(group)
 			group.CurrentValue = requested
 		}
+		// The level of an effort that nobody chose is observed, never a current value. Every
+		// reader of the settings (SettingsSnapshot, the startup handoff) reads through here.
+		if b.options.isUnchosenEffort(group.GetId(), axis) {
+			group = observedEffortGroup(group)
+		}
 		groups = append(groups, group)
 	}
 	return groups
+}
+
+// SessionOptionValue returns the value that the session holds for the config option id, whether
+// or not someone chose it: a requested value that waits for an idle session, else the value that
+// the server reports. A provider reads it where the value that runs matters, not who chose it,
+// such as a restart decision or a prompt that the provider sends outside ACP. It returns "" when
+// the session reports no value for id.
+func (b *Base) SessionOptionValue(id string) string {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	if requested, deferred := b.options.deferredWrites[id]; deferred {
+		return requested
+	}
+	return b.options.values[id]
 }
 
 // applyLocalOptions writes each changed value in a local option group from Hooks.LocalOptionGroups.
@@ -3245,8 +3275,8 @@ func (b *Base) syncConfigOptionPrimaryAgentLocked(options []ConfigOption) (strin
 // are OMITTED when empty so the stored value is preserved (an ACP agent can't report a mode it
 // doesn't track, or a model the server never advertised). An effort axis is a config option, so
 // it is one of the option values. The option values (nil when nothing is surfaced) are overlaid
-// verbatim, carrying cleared options as explicit "" entries -- the optionmap.Map merge contract
-// then deletes them.
+// verbatim, carrying cleared options and an effort that nobody chose as explicit "" entries --
+// the optionmap.Map merge contract then deletes them.
 func acpRefreshMap(model, mode string, optionValues optionmap.Map) optionmap.Map {
 	refresh := make(optionmap.Map, len(optionValues)+2)
 	for k, v := range optionValues {
@@ -3272,7 +3302,7 @@ func (b *Base) BroadcastSettingsRefresh() {
 	// Carry the live option values too: a model/primary-agent change that did not
 	// also touch the options must still re-include them or the refresh would not
 	// reflect them.
-	optionValues := b.options.mergeOptionValues(primaryAgentOptions(b.currentPrimaryAgent))
+	optionValues := b.options.mergeOptionValues(primaryAgentOptions(b.currentPrimaryAgent), b.effortAxis())
 	b.queueSettingsRefreshLocked(acpRefreshMap(model, mode, optionValues))
 	b.Mu.Unlock()
 	_ = b.settingsPublications.Flush()
@@ -3551,6 +3581,7 @@ func (b *Base) setConfigOptionForSession(sessionID, configID, value string, stil
 	//
 	// Treat the skipped write as success.
 	// The running session keeps its actual value, and applySettingsLive reads that value back into storage.
+	// A settings request never reaches this branch with an effort: selectEffort keeps or drops the choice instead (D1).
 	// offersValue accepts a stored preference when no offered list exists, so this branch skips only an explicitly unavailable value.
 	if !offered {
 		slog.Info("config option value not offered by current option list; skipping write",
@@ -3671,11 +3702,28 @@ func (b *Base) applyConfigOptionGuarded(id, value string, stillWanted func() boo
 // It sends session/set_config_option requests in sorted ID order for deterministic logs.
 // Return false when any write fails, which the caller interprets as an incomplete update.
 // The agent remains usable, and a rejected option keeps its preceding value.
-func (b *Base) applyOptionUpdates(options map[string]string) bool {
-	return b.forEachOption(func(id, current string) (string, bool) {
+// An effort axis takes the value that selectEffort decides from the update and from held, the selections before the update.
+// ended lists each effort axis whose choice the update ended, so the caller can delete its stored level.
+func (b *Base) applyOptionUpdates(options, held map[string]string) (ok bool, ended []string) {
+	axis := b.effortAxis()
+	ok = b.forEachOption(func(id, current string) (string, bool) {
+		b.Mu.Lock()
+		effort := b.options.isEffortID(id, axis)
+		target, endedChoice := "", false
+		if effort {
+			target, endedChoice = b.options.selectEffort(id, options, held)
+		}
+		b.Mu.Unlock()
+		if endedChoice {
+			ended = append(ended, id)
+		}
+		if effort {
+			return target, target != current
+		}
 		v, present := options[id]
 		return v, present && v != current
 	})
+	return ok, ended
 }
 
 // reapplyOptions restores the user's stored config options after ClearContext sends session/new.
@@ -3694,12 +3742,14 @@ func (b *Base) reapplyOptions(stored map[string]string) {
 // applyStartupOptions attempts requested config-option values after the handshake exposes the server's options.
 // A fresh process starts with server defaults, so this step restores persisted preferences such as reasoning effort.
 // Like trySetStartupModel, it logs and skips a rejected value without stopping an otherwise valid session.
+// A stored effort is a choice, and an absent one states nothing, so the server's own configuration decides that effort.
 func (b *Base) applyStartupOptions(opts agentapi.Options) {
 	// A daemon can use a reasoning-effort ID other than effort, such as Goose's thinking_effort or a custom thought_level category.
 	// resolveProviderDefaults and EffortEnvOverride store the operator's environment override under the known effort ID.
 	// Resolve the native channel ID once so the loop maps that override onto the actual channel.
 	// This matches the model and mode ID fallback and restores the default regardless of the daemon's ID.
 	effortID := b.startupEffortConfigID()
+	axis := b.effortAxis()
 
 	// Iterate every advertised option, not only options with exposed current values.
 	// An option with an empty current value at handshake still needs its stored preference applied.
@@ -3712,7 +3762,19 @@ func (b *Base) applyStartupOptions(opts agentapi.Options) {
 			if requested == "" && id == effortID {
 				requested = opts.Get(agentapi.OptionIDEffort)
 			}
-			if requested == "" || requested == values[id] {
+			if requested == "" {
+				continue
+			}
+			// The stored effort stays the choice when the session runs it already, and also when the
+			// session refuses it or does not offer it: then the session's own level stays as the
+			// clamped choice, as for a chosen level that a server clamps. The startup handoff keeps
+			// every launch value, so dropping the choice here would leave the refused level stored.
+			b.Mu.Lock()
+			if b.options.isEffortID(id, axis) {
+				b.options.chooseEffort(id)
+			}
+			b.Mu.Unlock()
+			if requested == values[id] {
 				continue
 			}
 			if err := b.setConfigOption(id, requested); err != nil {

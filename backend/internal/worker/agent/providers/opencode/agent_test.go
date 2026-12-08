@@ -258,8 +258,23 @@ func TestOpenCodeModelSwitchRaisesNoneEffortToHigh(t *testing.T) {
 	require.Len(t, writes, 1, "a none default must be raised via exactly one effort write")
 	assert.Equal(t, "high", writes[0].Params["value"])
 
-	// Both the running session and the surfaced group now agree on "high".
-	assert.Equal(t, "high", agent.CurrentOptions(ag.OptionGroups())[agent.OptionIDEffort])
+	// Both the running session and the surfaced group now agree on "high". The raised level is
+	// LeapMux's, not a choice, so the group reports it as observed.
+	assertObservedOpenCodeEffort(t, ag, "high")
+}
+
+// assertObservedOpenCodeEffort requires an effort that nobody chose: the group reports level as
+// its observed value, and the settings carry no current effort.
+func assertObservedOpenCodeEffort(t *testing.T, ag interface {
+	OptionGroups() []*leapmuxv1.AvailableOptionGroup
+}, level string,
+) {
+	t.Helper()
+	groups := ag.OptionGroups()
+	assert.NotContains(t, agent.CurrentOptions(groups), agent.OptionIDEffort, "nobody chose the effort")
+	group := optionids.GroupByID(groups, agent.OptionIDEffort)
+	require.NotNil(t, group)
+	assert.Equal(t, level, group.GetObservedValue())
 }
 
 // TestOpenCodeModelSwitchRaisesNoneEffortByIDWithoutCategory guards the effort id-fallback in
@@ -301,7 +316,7 @@ func TestOpenCodeModelSwitchRaisesNoneEffortByIDWithoutCategory(t *testing.T) {
 	writes := openCodeEffortWrites(requests())
 	require.Len(t, writes, 1, "a category-less effort axis matched by id is still raised via one effort write")
 	assert.Equal(t, "high", writes[0].Params["value"])
-	assert.Equal(t, "high", agent.CurrentOptions(ag.OptionGroups())[agent.OptionIDEffort])
+	assertObservedOpenCodeEffort(t, ag, "high")
 }
 
 // TestOpenCodeModelSwitchKeepsReportedEffort verifies the override only rescues a "none"
@@ -323,7 +338,7 @@ func TestOpenCodeModelSwitchKeepsReportedEffort(t *testing.T) {
 
 	assert.Empty(t, openCodeEffortWrites(requests()),
 		"a real reported level is the daemon's choice and must not trigger an override write")
-	assert.Equal(t, "low", agent.CurrentOptions(ag.OptionGroups())[agent.OptionIDEffort])
+	assertObservedOpenCodeEffort(t, ag, "low")
 }
 
 // TestOpenCodeModelSwitchLeavesNoneWhenNoRealLevel verifies the override leaves the daemon's
@@ -346,7 +361,7 @@ func TestOpenCodeModelSwitchLeavesNoneWhenNoRealLevel(t *testing.T) {
 
 	assert.Empty(t, openCodeEffortWrites(requests()),
 		"no ranked level above none means nothing to install -- no override write")
-	assert.Equal(t, "none", agent.CurrentOptions(a.OptionGroups())[agent.OptionIDEffort])
+	assertObservedOpenCodeEffort(t, a, "none")
 }
 
 // TestOpenCodeExplicitNoneEffortNotRaised locks the override's scope: it fires only on the

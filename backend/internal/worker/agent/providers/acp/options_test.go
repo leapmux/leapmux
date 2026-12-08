@@ -359,7 +359,7 @@ func TestOptionStateApply_ACompletePayloadForgetsAnOptionThatItOmits(t *testing.
 	assert.NotContains(t, g.templates, "reasoning_effort", "the template goes with the id")
 	assert.True(t, g.known.has("autopilot"), "an option advertised with an empty current stays writable")
 	assert.Contains(t, g.templates, "autopilot")
-	assert.Equal(t, optionmap.Map{"reasoning_effort": ""}, g.mergeOptionValues(nil),
+	assert.Equal(t, optionmap.Map{"reasoning_effort": ""}, g.mergeOptionValues(nil, effortAxis{}),
 		"the stored value of the omitted option is still deleted")
 }
 

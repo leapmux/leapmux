@@ -20,16 +20,18 @@ kiloTest('keeps the chosen effort after a model switch and a reload', async ({ n
   })
 })
 
-// Kilo 7.8.3 states no effort option for a model that declares no reasoning variant, so the control hides. When the
-// reasoning model returns, Kilo reports the variant that the session held, Low, and the ACP base shows it.
-kiloTest('hides the effort for a model without variants and keeps the chosen effort over the round trip', async ({ native }) => {
+// Kilo 7.8.3 states no effort option for a model that declares no reasoning variant, so the control hides, and the
+// Worker drops the chosen level. When the reasoning model returns, Kilo runs the variant that the session held, Low.
+// Nobody chose it for this model, so the ACP base reports it as observed and the Worker stores no effort. The native
+// prompt still states the variant that the session holds.
+kiloTest('hides the effort for a model without variants and observes the held variant after the round trip', async ({ native }) => {
   await exerciseEffortModelRoundTrip(native, {
     effortGroupId: 'effort',
     model: `${MOCK_PROVIDER_IDS.openCode}/${MOCK_MODELS.zai}`,
     chosen: 'low',
     via: OPENCODE_FAMILY_PLAIN_MODEL_ID,
     viaEfforts: 'hidden',
-    settled: 'low',
+    settled: { observed: 'low', chip: 'Low (configured)' },
     nativeProof: request => expect(request.body).toMatchObject({ model: MOCK_MODELS.zai, reasoning_effort: 'low' }),
   })
 })

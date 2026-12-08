@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/stretchr/testify/assert"
@@ -150,7 +151,9 @@ func TestStartReasonix_NewSessionHandshakePassesModelFlag(t *testing.T) {
 	assert.Equal(t, "deepseek-flash", a.ModelForTest())
 	current := agent.CurrentOptions(a.OptionGroups())
 	assert.Equal(t, "normal", current[agent.OptionIDPermissionMode])
-	assert.Equal(t, "max", current[agent.OptionIDEffort])
+	// The launch stored no effort, so the agent reports Reasonix's level as observed.
+	assert.NotContains(t, current, agent.OptionIDEffort)
+	assert.Equal(t, "max", optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue())
 	assert.Equal(t, "ask", current["tool_approval"])
 	assert.Equal(t, map[string]any{"reasonix.io": map[string]any{"statusUpdates": map[string]any{"supported": true}}}, a.HooksForTest().ClientCapabilityMeta)
 	assert.ElementsMatch(t, []agent.GoalAction{agent.GoalActionSet, agent.GoalActionClear, agent.GoalActionPause, agent.GoalActionResume}, a.SupportedGoalActions())

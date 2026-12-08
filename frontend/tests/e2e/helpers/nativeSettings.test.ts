@@ -17,6 +17,7 @@ const browser = vi.hoisted(() => ({
   mutable: true,
   modelLevels: {} as Record<string, string[] | null>,
   modelSettlements: {} as Record<string, string>,
+  modelObserved: {} as Record<string, string>,
   workerStates: [] as Record<string, string>[],
   modelMenu: undefined as string[] | undefined,
   chipCount: undefined as number | undefined,
@@ -46,6 +47,12 @@ vi.mock('./ui', () => ({
   },
   expectSettingsOptionChosen: async (_page: Page, testId: string) => {
     browser.events.push(`chosen ${testId}`)
+  },
+  expectNoSettingsOptionChosen: async (_page: Page, groupId: string) => {
+    browser.events.push(`none chosen ${groupId}`)
+  },
+  expectSettingsChip: async (_page: Page, text: string) => {
+    browser.events.push(`chip ${text}`)
   },
   offeredSettingsOptions: async () => [
     ...browser.modelMenu ?? browser.modelLevels[browser.applied.model ?? ''] ?? browser.offered,
@@ -95,6 +102,7 @@ vi.mock('./nativeScenario', async () => {
         id: groupId,
         mutable: browser.mutable,
         options: (levels ?? ['low', 'high']).map(id => ({ id })),
+        observedValue: browser.modelObserved[browser.applied.model ?? ''] ?? '',
       }
     },
     nativeOptionValue: (_agent: unknown, groupId: string) => browser.applied[groupId] ?? '',
@@ -134,6 +142,7 @@ beforeEach(() => {
   browser.mutable = true
   browser.modelLevels = {}
   browser.modelSettlements = {}
+  browser.modelObserved = {}
   browser.workerStates = []
   browser.modelMenu = undefined
   browser.chipCount = undefined
@@ -565,5 +574,61 @@ describe('exerciseEffortModelRoundTrip', () => {
       viaEfforts: ['high', 'off'],
     })).rejects.toThrow('lack the chosen level high')
     expect(browser.events).toEqual([])
+  })
+
+  describe('with an observed outcome', () => {
+    beforeEach(() => {
+      browser.modelLevels = {
+        start: ['high', 'low', 'off'],
+        plain: null,
+      }
+      // The trip drops the chosen level, so the first model returns with no current value.
+      browser.modelSettlements = { plain: '', start: '' }
+      browser.modelObserved = { start: 'low' }
+    })
+
+    it('proves no selection, the observed level, the chip, and the next native request', async () => {
+      const proof = vi.fn()
+      await exerciseEffortModelRoundTrip(context, {
+        ...options,
+        settled: { observed: 'low', chip: 'Low (configured)' },
+        nativeProof: proof,
+      })
+      expect(browser.applied).toEqual({ model: 'start', effort: '' })
+      expect(browser.events).toContain('none chosen effort')
+      expect(browser.events).toContain('chip Low (configured)')
+      expect(browser.events.filter(event => event.startsWith('chosen effort-'))).toEqual(['chosen effort-high'])
+      expect(proof).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stepIndex: 0 }))
+    })
+
+    it('checks no chip for a provider whose chip cannot name the level', async () => {
+      await exerciseEffortModelRoundTrip(context, {
+        ...options,
+        settled: { observed: 'low' },
+      })
+      expect(browser.events).toContain('none chosen effort')
+      expect(browser.events.some(event => event.startsWith('chip '))).toBe(false)
+    })
+
+    it('rejects a trip that leaves a selection', async () => {
+      browser.modelSettlements.start = 'off'
+      await expect(exerciseEffortModelRoundTrip(context, {
+        ...options,
+        settled: { observed: 'low' },
+      }))
+        .rejects
+        .toThrow('holds no chosen effort')
+      expect(browser.answers).toEqual([])
+    })
+
+    it('rejects an observed level that differs from the expected level', async () => {
+      await expect(exerciseEffortModelRoundTrip(context, {
+        ...options,
+        settled: { observed: 'high' },
+      }))
+        .rejects
+        .toThrow('observes the effort that start runs')
+      expect(browser.answers).toEqual([])
+    })
   })
 })

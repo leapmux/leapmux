@@ -249,8 +249,9 @@ func TestHandleOpenCodeOutput_ConfigOptionUpdateSurfacesGenericGroup(t *testing.
 	ag.SetModelForTest("openai/gpt-5")
 	ag.SetCurrentPrimaryAgentForTest(PrimaryAgentBuild)
 
-	// No model/mode change; a new thought_level axis appears.
-	input := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-session","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"thoughtLevel","category":"thought_level","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}}`
+	// No model/mode change; a new generic axis appears. It carries no thought_level category,
+	// because an effort axis persists its value only while someone chose it.
+	input := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"test-session","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"thoughtLevel","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}}}`
 	ag.HandleOutput([]byte(input))
 
 	// The option group is surfaced after the mapped primary-agent group.

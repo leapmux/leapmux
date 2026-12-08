@@ -71,9 +71,11 @@ func TestHelperProcessKiloACP(t *testing.T) {
 			writeResult(req.ID, `{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}`)
 		case acp.MethodSessionNew:
 			if scenario == "generic-option" {
-				// A third axis (thought_level) the model/mode channels don't claim; it
-				// must surface as a mutable option group alongside the primary agent.
-				writeResult(req.ID, `{"sessionId":"kilo-new","modes":{"currentModeId":"code","availableModes":[{"id":"code","name":"Code"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"mode","currentValue":"code","options":[{"value":"code","name":"Code"},{"value":"plan","name":"Plan"}]},{"id":"model","currentValue":"anthropic/claude-sonnet-4","options":[{"value":"anthropic/claude-sonnet-4","name":"Claude Sonnet 4"}]},{"id":"thoughtLevel","category":"thought_level","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}`)
+				// A third axis the model/mode channels don't claim; it must surface as a
+				// mutable option group alongside the primary agent. It carries no
+				// thought_level category: an effort axis persists its value only while
+				// someone chose it.
+				writeResult(req.ID, `{"sessionId":"kilo-new","modes":{"currentModeId":"code","availableModes":[{"id":"code","name":"Code"},{"id":"plan","name":"Plan"}]},"configOptions":[{"id":"mode","currentValue":"code","options":[{"value":"code","name":"Code"},{"value":"plan","name":"Plan"}]},{"id":"model","currentValue":"anthropic/claude-sonnet-4","options":[{"value":"anthropic/claude-sonnet-4","name":"Claude Sonnet 4"}]},{"id":"thoughtLevel","name":"Thought Level","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}`)
 				continue
 			}
 			// Kilo, like OpenCode, reports models only through the configOptions
