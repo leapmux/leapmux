@@ -31,18 +31,18 @@ flowchart BT
 
 ## Config files and data directories
 
-Each mode looks for an optional YAML file under `~/.config/leapmux/` (`~` expands to your home directory):
+Each mode looks for an optional YAML file under `~/.config/leapmux/`, and keeps its data under `~/.local/share/leapmux/` (`~` expands to your home directory). The two roots follow the XDG Base Directory specification, which separates configuration from data:
 
-| Mode | Default config directory | Default config file |
+| Mode | Default config file | Default data directory |
 | --- | --- | --- |
-| `hub` | `~/.config/leapmux/hub` | `~/.config/leapmux/hub/hub.yaml` |
-| `worker` | `~/.config/leapmux/worker` | `~/.config/leapmux/worker/worker.yaml` |
-| `solo` | `~/.config/leapmux/solo` | `~/.config/leapmux/solo/solo.yaml` |
-| `dev` | `~/.config/leapmux/dev` | `~/.config/leapmux/dev/dev.yaml` |
+| `hub` | `~/.config/leapmux/hub/hub.yaml` | `~/.local/share/leapmux/hub` |
+| `worker` | `~/.config/leapmux/worker/worker.yaml` | `~/.local/share/leapmux/worker` |
+| `solo` | `~/.config/leapmux/solo/solo.yaml` | `~/.local/share/leapmux/solo` |
+| `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.local/share/leapmux/dev` |
 
-Override the file path with `--config` (accepted in any argument position) and pass the same `--config` or `--data-dir` to every command targeting that instance.
+Override the file path with `--config` (accepted in any argument position) and pass the same `--config` or `--data-dir` to every command targeting that instance. A config file in another place does not move the data directory: set `data_dir` in it, or pass `--data-dir`.
 
-`data_dir` (`--data-dir`, default `.`) holds the SQLite database, `encryption.key`, and the local inter-process communication (IPC) socket. Absolute paths are used verbatim; relative paths resolve against the config file's directory when it exists, or the default config directory otherwise. LeapMux creates `data_dir` with mode `0750`. In `solo` and `dev` modes, the in-process Hub uses `<data_dir>/hub/` and the bundled Worker uses `<data_dir>/worker/`.
+`data_dir` (`--data-dir`) holds the SQLite database, `encryption.key`, and the local inter-process communication (IPC) socket. Absolute paths are used verbatim; relative paths resolve against the config file's directory when it exists, or the default config directory otherwise. LeapMux creates `data_dir` with mode `0750`. In `solo` and `dev` modes, the in-process Hub uses `<data_dir>/hub/` and the bundled Worker uses `<data_dir>/worker/`.
 
 ## Environment variable mapping
 
@@ -111,7 +111,7 @@ leapmux admin settings set session_duration_seconds 86400
 name: "build-box-01"
 encryption_mode: post-quantum
 log_level: info
-data_dir: ~/.config/leapmux/worker
+data_dir: ~/.local/share/leapmux/worker
 agent_startup_concurrency: 0   # 0 = 4, or the CPU count when lower
 ```
 
@@ -124,7 +124,7 @@ leapmux daemon worker start
 
 ### Docker deployment
 
-Mount a persistent volume at `/data`, place your config file at `/data/<mode>/<mode>.yaml`, set `LEAPMUX_MODE` (`hub`, `worker`, `dev`, or `solo`), and publish loopback port `127.0.0.1:4327:4327` behind a reverse proxy. See [Running under Docker](/docs/admin/running-leapmux/#running-under-docker).
+Mount persistent volumes at `/home/leapmux/.config/leapmux` and `/home/leapmux/.local/share/leapmux`, place your config file at `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml`, set `LEAPMUX_MODE` (`hub`, `worker`, `dev`, or `solo`), and publish loopback port `127.0.0.1:4327:4327` behind a reverse proxy. See [Running under Docker](/docs/admin/running-leapmux/#running-under-docker).
 
 ## Listen addresses
 

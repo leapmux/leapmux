@@ -39,7 +39,7 @@ Control commands and `leapmux admin` resolve the Hub in this order:
 | 3 | `LEAPMUX_HUB` | Environment variable for external shells and scripts. |
 | 4 | `context.json` | Default set via `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
 | 5 | Stored credential default | Used when only one stored credential exists. |
-| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket (checked in that order) when no credential file exists. |
+| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket in its default data directory (checked in that order) when no credential file exists. `LEAPMUX_CONTROL_CONFIG_DIR` turns it off. |
 
 ## Top-level command groups and global flags
 
@@ -134,12 +134,12 @@ See [Configuration Reference](/docs/admin/configuration-reference/) for complete
 
 ### `solo` and `dev`
 
-`solo` (`leapmux up` / `leapmux daemon solo start`) runs a Hub + bundled Worker on loopback with credential-free local IPC and first-password TCP setup. `dev` (`leapmux daemon dev start`) binds `:4327`, defaults `signup_enabled=true`, stores data in `~/.config/leapmux/dev/`, and bootstraps the first admin via `/setup` (auto-registering its bundled Worker afterward).
+`solo` (`leapmux up` / `leapmux daemon solo start`) runs a Hub + bundled Worker on loopback with credential-free local IPC and first-password TCP setup. `dev` (`leapmux daemon dev start`) binds `:4327`, defaults `signup_enabled=true`, stores data in `~/.local/share/leapmux/dev/`, and bootstraps the first admin via `/setup` (auto-registering its bundled Worker afterward).
 
 | Flag | Default (`solo` / `dev`) | Meaning |
 |---|---|---|
 | `--listen` | `127.0.0.1:4327` (`solo`), `:4327` (`dev`) + IPC | Repeatable TCP or IPC (`unix:<path>`, `npipe:<name>`) bind; local IPC added if omitted. |
-| `--data-dir` / `--config` | `~/.config/leapmux/solo` (`solo.yaml`) or `/dev` (`dev.yaml`) | Data dir (`hub/` and `worker/` subdirs) and config file. |
+| `--data-dir` / `--config` | `~/.local/share/leapmux/solo` or `/dev`; `~/.config/leapmux/solo/solo.yaml` or `/dev/dev.yaml` | Data dir (`hub/` and `worker/` subdirs) and config file. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Dev frontend proxy URL; log level (`debug`, `info`, `warn`, `error`). |
 | `--storage-sqlite-max-conns` / `-cache-size` / `-mmap-size` | `4` / `0` / `0` | SQLite pool, page cache (`+` pages / `-` KiB), mmap bytes. |
 | `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE mode and login-shell wrap. |
@@ -155,7 +155,7 @@ Standalone Hub (`leapmux daemon hub start [flags]`). Policies live in the databa
 | Flag | Default | Meaning |
 |---|---|---|
 | `--listen` | `:4327` + IPC | Repeatable TCP or IPC listen address. |
-| `--data-dir` / `--config` | `~/.config/leapmux/hub` (`hub.yaml`) | Data dir and YAML config path. |
+| `--data-dir` / `--config` | `~/.local/share/leapmux/hub`; `~/.config/leapmux/hub/hub.yaml` | Data dir and YAML config path. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Frontend proxy URL and log level. |
 | `--storage-type` | `sqlite` | `sqlite`, `postgres`, `mysql`, `cockroachdb`, `yugabytedb`, or `tidb`. |
 | `--storage-sqlite-path` / `-max-conns` / `-cache-size` / `-mmap-size` | `<data-dir>/hub.db` / `4` / `0` / `0` | SQLite path and tuning. |
@@ -175,7 +175,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | Flag | Default | Meaning |
 |---|---|---|
 | `--name` | hostname | Worker display name. |
-| `--data-dir` / `--config` | `~/.config/leapmux/worker` (`worker.yaml`) | Data dir (`state.json`, `worker.db`) and config file. |
+| `--data-dir` / `--config` | `~/.local/share/leapmux/worker`; `~/.config/leapmux/worker/worker.yaml` | Data dir (`state.json`, `worker.db`) and config file. |
 | `--encryption-mode` / `--use-login-shell` / `--log-level` | `post-quantum` / `true` / `info` | E2EE mode, login-shell wrap, log level. |
 | `--ssh-enabled` | `true` (standalone Workers only) | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (bundled Solo/Dev and Desktop local Workers always enable SSH; SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`). |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel. |
@@ -251,7 +251,7 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_SSH_WORKER_BINARY` | Local Worker binary path that preempts cached and downloaded binaries during SSH bootstrap. |
 | `LEAPMUX_RELEASES_URL` | Override HTTPS releases base URL used to download remote Worker binaries during SSH bootstrap (default `https://leapmux.dev/releases`; HTTP URLs are refused). |
 | `LEAPMUX_CHANNEL` | Release channel selected during SSH bootstrap (`default`, `stable`, or `prerelease`). |
-| `LEAPMUX_CONTROL_CONFIG_DIR` | Override credential/context/pin dir (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). |
+| `LEAPMUX_CONTROL_CONFIG_DIR` | Override credential/context/pin dir (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). It isolates the CLI, so it also turns off local auto-discovery. |
 | `XDG_CONFIG_HOME` | POSIX base config dir when `LEAPMUX_CONTROL_CONFIG_DIR` is unset. |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Disable interactive step-up elevation prompts. |
 | `LEAPMUX_NO_CONTROL_HANDOFF` | Disable automatic hand-off to `$LEAPMUX_CONTROL_CLI` inside a managed tab when non-empty (for example, `1`). |
@@ -279,10 +279,10 @@ Missing YAML config files are skipped silently.
 
 | Mode | Config file | Default data directory |
 |---|---|---|
-| `solo` | `~/.config/leapmux/solo/solo.yaml` | `~/.config/leapmux/solo` (`hub/`, `worker/`) |
-| `hub` | `~/.config/leapmux/hub/hub.yaml` | `~/.config/leapmux/hub` |
-| `worker` | `~/.config/leapmux/worker/worker.yaml` | `~/.config/leapmux/worker` |
-| `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.config/leapmux/dev` (`hub/`, `worker/`) |
+| `solo` | `~/.config/leapmux/solo/solo.yaml` | `~/.local/share/leapmux/solo` (`hub/`, `worker/`) |
+| `hub` | `~/.config/leapmux/hub/hub.yaml` | `~/.local/share/leapmux/hub` |
+| `worker` | `~/.config/leapmux/worker/worker.yaml` | `~/.local/share/leapmux/worker` |
+| `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.local/share/leapmux/dev` (`hub/`, `worker/`) |
 | `control` | `<ConfigDir>/credentials/<hub-key>.json` (`0600`), `context.json`, `ssh-hosts.json` (`0600`), `<hub-key>/pins.json` | — |
 
 **Managed files inside `<data-dir>`** (internal schema — use `status --json` in scripts, and see [Managing Workers](/docs/admin/managing-workers/) for backups):

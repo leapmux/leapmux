@@ -9,7 +9,7 @@ import (
 )
 
 func nativeDeveloperToolsState(_ *testing.T, home string) string {
-	return filepath.Join(home, ".local", "state", "leapmux", "developer-tools")
+	return filepath.Join(home, ".local", "share", "leapmux", "developer-tools")
 }
 
 // removeNativeStage removes the extracted package. Unix removes an executable

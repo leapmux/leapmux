@@ -94,6 +94,7 @@ func Start(t testing.TB) Instance {
 		Listen:     addr,
 		ConfigDir:  dataDir,
 		ConfigFile: dataDir + "/solo.yaml",
+		DataDir:    dataDir,
 		SetupAccount: func(context.Context) (developertools.Account, error) {
 			return developertools.Account{
 				ID:             "solotest",

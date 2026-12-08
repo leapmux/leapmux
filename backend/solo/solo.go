@@ -233,6 +233,9 @@ type Config struct {
 	ConfigDir string
 	// ConfigFile overrides the default config file path.
 	ConfigFile string
+	// DataDir overrides the default data directory, which holds the hub/
+	// and worker/ directories of the instance.
+	DataDir string
 	// Args are the flags of the launch, for Prepare and Start. A command that
 	// parses its own flags registers Flags(cfg) and calls PrepareParsed.
 	Args []string
@@ -783,11 +786,15 @@ func soloLoadOptions(cfg Config) (hubconfig.LoadOptions, string) {
 
 	configDir := cfg.ConfigDir
 	if configDir == "" {
-		configDir = "~/.config/leapmux/" + modeName
+		configDir = internalconfig.DefaultConfigRoot + "/" + modeName
 	}
 	configFile := cfg.ConfigFile
 	if configFile == "" {
 		configFile = configDir + "/" + modeName + ".yaml"
+	}
+	dataDir := cfg.DataDir
+	if dataDir == "" {
+		dataDir = internalconfig.DefaultDataRoot + "/" + modeName
 	}
 
 	cliFlags := cfg.CLIFlags
@@ -804,6 +811,7 @@ func soloLoadOptions(cfg Config) (hubconfig.LoadOptions, string) {
 		DefaultListen:     defaultListen,
 		DefaultConfigDir:  configDir,
 		DefaultConfigFile: configFile,
+		DefaultDataDir:    dataDir,
 		CLIFlags:          cliFlags,
 		ExtraFlags:        extraFlags,
 		SoloMode:          !cfg.DevMode,

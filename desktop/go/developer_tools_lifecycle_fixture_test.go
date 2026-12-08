@@ -102,7 +102,7 @@ func TestLiveDesktopSetupSurvivesWorkerLifecycle(t *testing.T) {
 			assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, applied.GetStatus().GetTerminal().GetState())
 			assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, applied.GetStatus().GetAgents().GetState())
 			assert.FileExists(t, filepath.Join(home, ".agents", "skills", "leapmux", "SKILL.md"))
-			stateFiles, err := filepath.Glob(filepath.Join(home, ".local", "state", "leapmux", "developer-tools", "*", "state.json"))
+			stateFiles, err := filepath.Glob(filepath.Join(home, ".local", "share", "leapmux", "developer-tools", "*", "state.json"))
 			require.NoError(t, err)
 			assert.Len(t, stateFiles, 1)
 

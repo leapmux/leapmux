@@ -757,18 +757,9 @@ func checkDoctorSshHosts(ctx context.Context, c control.Peer, workersRes doctorW
 }
 
 func checkLocalDaemons(ctx context.Context) doctorCheck {
-	var parent string
-	if strings.TrimSpace(os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR")) != "" {
-		if cfgDir, err := control.ConfigDir(); err == nil {
-			parent = filepath.Dir(cfgDir)
-		}
-	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
-		parent = filepath.Join(home, ".config", "leapmux")
-	} else if cfgDir, err := control.ConfigDir(); err == nil {
-		parent = filepath.Dir(cfgDir)
-	}
+	parent := control.LocalDataRoot()
 	if parent == "" {
-		return doctorCheck{Name: "local-daemons", Status: "info", Detail: "config directory unavailable"}
+		return doctorCheck{Name: "local-daemons", Status: "info", Detail: "no default data directory to probe: LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI, or the home directory is unknown"}
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()

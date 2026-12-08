@@ -54,7 +54,7 @@ func TestLoad(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{":4327"}, tcpOf(t, entries))
 		assert.NotEmpty(t, localOf(t, entries))
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/hub"), cfg.DataDir)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), cfg.DataDir)
 		assert.Equal(t, "", cfg.DevFrontend)
 		assert.Equal(t, sqlitedb.DefaultMaxConns, cfg.SQLiteDBConfig().MaxConns)
 		assert.Equal(t, "info", cfg.LogLevel)
@@ -76,8 +76,9 @@ log_level: "debug"
 		assert.Equal(t, []string{":9999"}, cfg.Listen)
 		assert.Equal(t, 16, cfg.SQLiteDBConfig().MaxConns)
 		assert.Equal(t, "debug", cfg.LogLevel)
-		// data_dir defaults to "." resolved against config file dir.
-		assert.Equal(t, tmpDir, cfg.DataDir)
+		// A config file without data_dir keeps the default data directory: the
+		// location of the configuration does not move the data.
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), cfg.DataDir)
 	})
 
 	t.Run("env vars override config file", func(t *testing.T) {
@@ -161,6 +162,9 @@ log_level: "debug"
 }
 
 func TestLoadWithOptions(t *testing.T) {
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
 	unsetAmbientEnvPrefix(t, "LEAPMUX_HUB_")
 	t.Run("custom DefaultListen applied", func(t *testing.T) {
 		cfg, err := LoadWithOptions(nil, LoadOptions{
@@ -221,15 +225,34 @@ encryption_key_path: "/tmp/leapmux-enc.key"
 		assert.Equal(t, "/tmp/leapmux-enc.key", cfg.EncryptionKeyPath)
 	})
 
-	t.Run("custom DefaultConfigDir used for data dir resolution", func(t *testing.T) {
-		home, err := os.UserHomeDir()
-		require.NoError(t, err)
-
+	t.Run("custom DefaultDataDir is the default data dir", func(t *testing.T) {
 		cfg, err := LoadWithOptions(nil, LoadOptions{
-			DefaultConfigDir: "~/.config/leapmux/solo",
+			DefaultConfigDir:  "~/.config/leapmux/solo",
+			DefaultConfigFile: filepath.Join(t.TempDir(), "absent.yaml"),
+			DefaultDataDir:    "~/.local/share/leapmux/solo",
 		})
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/solo"), cfg.DataDir)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "solo"), cfg.DataDir)
+	})
+
+	t.Run("a relative data dir resolves against DefaultConfigDir without a config file", func(t *testing.T) {
+		cfg, err := LoadWithOptions([]string{"--data-dir", "relative"}, LoadOptions{
+			DefaultConfigDir:  "~/.config/leapmux/solo",
+			DefaultConfigFile: filepath.Join(t.TempDir(), "absent.yaml"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(home, ".config", "leapmux", "solo", "relative"), cfg.DataDir)
+	})
+
+	t.Run("the help of --data-dir states the default with ~", func(t *testing.T) {
+		fs := pflag.NewFlagSet("hub", pflag.ContinueOnError)
+		NewFlags(LoadOptions{DefaultDataDir: "~/.local/share/leapmux/dev"}).Register(fs)
+		assert.Equal(t, "~/.local/share/leapmux/dev", fs.Lookup("data-dir").DefValue)
+		fs = pflag.NewFlagSet("hub", pflag.ContinueOnError)
+		NewFlags(LoadOptions{}).Register(fs)
+		assert.Equal(t, DefaultHubDataDirHelp, fs.Lookup("data-dir").DefValue)
+		assert.Equal(t, "~/.local/share/leapmux/hub", DefaultHubDataDirHelp)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), DefaultHubDataDir())
 	})
 
 	t.Run("ExtraFlags register, default, and group under their Category", func(t *testing.T) {

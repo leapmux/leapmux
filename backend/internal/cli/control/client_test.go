@@ -32,6 +32,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -853,17 +854,10 @@ func TestNewClientFromEnv_PrecedenceAndErrorPaths(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 		}
-		root, err := os.MkdirTemp("", "lmxenv-*")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-		cfgDir := filepath.Join(root, "control")
+		root := controltest.IsolateLocalDataRoot(t, "lmxenv-*")
 		soloDir := filepath.Join(root, "solo", "hub")
-		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 		require.NoError(t, os.MkdirAll(soloDir, 0o700))
-		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
 		t.Setenv("LEAPMUX_CONTROL_SOCK", "")
-		t.Setenv("LEAPMUX_HUB", "")
 
 		soloSock := filepath.Join(soloDir, "hub.sock")
 		ln, err := net.Listen("unix", soloSock)

@@ -15,14 +15,14 @@ Start each mode with `leapmux daemon <mode> start` (or `leapmux up` for `solo`),
 
 The modes that accept inbound connections — `solo`, `hub`, and `dev` — all default to TCP port **4327**. A `worker` only connects out to a Hub and listens on no port.
 
-| Mode | What it runs | Default listen | Login required | Config / data location |
+| Mode | What it runs | Default listen | Login required | Data directory |
 | --- | --- | --- | --- | --- |
-| `solo` | Hub + Worker in one process | `127.0.0.1:4327` (loopback only), plus any added address | Local IPC: no. Network TCP: password setup, then sign-in. | `~/.config/leapmux/solo/` |
-| `hub` | Hub service only | `:4327` (all interfaces) | Yes — full authentication (including local IPC) | `~/.config/leapmux/hub/` |
-| `worker` | Worker only (connects out to a Hub) | n/a (no inbound port) | Registers with the Hub via a registration key | `~/.config/leapmux/worker/` |
-| `dev` | Hub + Worker in one process | `:4327` (all interfaces) | Yes — admin bootstrapped via `/setup` (including local IPC) | `~/.config/leapmux/dev/` |
+| `solo` | Hub + Worker in one process | `127.0.0.1:4327` (loopback only), plus any added address | Local IPC: no. Network TCP: password setup, then sign-in. | `~/.local/share/leapmux/solo/` |
+| `hub` | Hub service only | `:4327` (all interfaces) | Yes — full authentication (including local IPC) | `~/.local/share/leapmux/hub/` |
+| `worker` | Worker only (connects out to a Hub) | n/a (no inbound port) | Registers with the Hub via a registration key | `~/.local/share/leapmux/worker/` |
+| `dev` | Hub + Worker in one process | `:4327` (all interfaces) | Yes — admin bootstrapped via `/setup` (including local IPC) | `~/.local/share/leapmux/dev/` |
 
-Each mode reads an optional YAML config file inside its config directory — for example `~/.config/leapmux/hub/hub.yaml` for the Hub. The default data directory matches the config directory.
+Each mode reads an optional YAML config file from its config directory, for example `~/.config/leapmux/hub/hub.yaml` for the Hub. It keeps its databases, keys, and state in its data directory. Configuration and data live apart, as the XDG Base Directory specification separates them, so a config file in another place does not move the data.
 
 ### Mode capability matrix
 
@@ -64,7 +64,7 @@ Common flags:
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--listen` | `127.0.0.1:4327` plus a local socket | Listen address, repeatable: TCP address or local IPC (`unix:`, `npipe:`) |
-| `--data-dir` | `.` (resolves to `~/.config/leapmux/solo`) | Data directory |
+| `--data-dir` | `~/.local/share/leapmux/solo` | Data directory |
 | `--log-level` | `info` | `debug`, `info`, `warn`, `error` |
 | `--encryption-mode` | `post-quantum` | `post-quantum` for the bundled Worker |
 | `--config` | `~/.config/leapmux/solo/solo.yaml` | Config file path |
@@ -86,7 +86,7 @@ Enable sign-up with `leapmux admin settings set signup_enabled true`, or create 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--listen` | `:4327` plus a local socket | TCP address or local IPC URL; repeatable |
-| `--data-dir` | `.` (resolves to `~/.config/leapmux/hub`) | Data directory |
+| `--data-dir` | `~/.local/share/leapmux/hub` | Data directory |
 | `--storage-type` | empty (= `sqlite`) | `sqlite`, `postgres`, `mysql`, `cockroachdb`, `yugabytedb`, or `tidb` |
 | `--log-level` | `info` | Log level |
 | `--config` | `~/.config/leapmux/hub/hub.yaml` | Config file path |
@@ -121,7 +121,7 @@ Common Worker flags:
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--name` | hostname | Worker display name |
-| `--data-dir` | `.` (resolves to `~/.config/leapmux/worker`) | Data directory |
+| `--data-dir` | `~/.local/share/leapmux/worker` | Data directory |
 | `--encryption-mode` | `post-quantum` | `post-quantum` |
 | `--use-login-shell` | `true` | Wrap agent invocation in your login shell |
 | `--log-level` | `info` | Log level |
@@ -144,7 +144,7 @@ Common dev flags:
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--listen` | `:4327` plus a local socket | Listen address, repeatable: TCP or local IPC (`unix:`, `npipe:`) |
-| `--data-dir` | `.` (resolves to `~/.config/leapmux/dev`) | Data directory |
+| `--data-dir` | `~/.local/share/leapmux/dev` | Data directory |
 | `--log-level` | `info` | Log level |
 | `--encryption-mode` | `post-quantum` | `post-quantum` for the bundled Worker |
 | `--config` | `~/.config/leapmux/dev/dev.yaml` | Config file path |
@@ -164,20 +164,18 @@ Use the images at `ghcr.io/leapmux/leapmux` to run a Hub, a Worker, or both in o
 
 Both variants support `linux/amd64` and `linux/arm64`. Pin a specific `:<version>` tag for predictable deployments. `:latest` tracks releases; `:dev` tracks `main`.
 
-### Selecting the mode and volume layout
+### Selecting the mode and volumes
 
-Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. Mount a persistent volume or host directory at `/data` (or override the base path with `LEAPMUX_DATA_DIR`) to preserve configuration, databases, encryption keys, Worker credentials, and the Developer tools installation identity across container replacements.
+Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. The container keeps LeapMux's files at the default paths of its account, `leapmux`, with the same layout as on a host. Mount a named volume or a host directory at each of these paths, so that the files survive the replacement of the container:
 
-To retain desired-state configuration (`state.json`) and file backups, also persist `~/.local/state/leapmux/developer-tools/` in the Worker’s OS account. Persist the command directories, shell init and startup files, and skill directories you configure there if you want those files to survive replacement.
+| Path | Holds |
+| --- | --- |
+| `/home/leapmux/.config/leapmux` | The config file of each mode, such as `hub/hub.yaml`, and the credentials of the `leapmux` CLI |
+| `/home/leapmux/.local/share/leapmux` | The data directory of each mode, with its databases, encryption keys, and Worker credentials, and the developer-tools installation identity, desired-state configuration (`state.json`), and file backups |
 
-| Mode | Configuration file | Default data directories |
-| --- | --- | --- |
-| `hub` | `/data/hub/hub.yaml` | `/data/hub/` |
-| `worker` | `/data/worker/worker.yaml` | `/data/worker/` |
-| `dev` | `/data/dev/dev.yaml` | `/data/dev/hub/` and `/data/dev/worker/` |
-| `solo` | `/data/solo/solo.yaml` | `/data/solo/hub/` and `/data/solo/worker/` |
+Configure the selected mode through `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml` or its environment variables (`LEAPMUX_HUB_*` or `LEAPMUX_WORKER_*`). The container creates an empty config file at its first start. Use the YAML file for nested `storage.*` settings; see [Configuration Reference](/docs/admin/configuration-reference/). Keep the data volume even with an external database, because `encryption.key` still lives on disk.
 
-Configure the selected mode through `/data/<mode>/<mode>.yaml` or its environment variables (`LEAPMUX_HUB_*` or `LEAPMUX_WORKER_*`). Use the YAML file for nested `storage.*` settings; see [Configuration Reference](/docs/admin/configuration-reference/). Keep the persistent volume even with an external database because `encryption.key` still lives on disk.
+Persist the command directories, shell init and startup files, and skill directories that you configure with developer tools if you want those files to survive replacement.
 
 ### Running Hub, Dev, and Worker containers
 
@@ -186,39 +184,109 @@ Publish port `4327` (or `127.0.0.1:4327:4327` behind a host reverse proxy) for `
 ```bash
 # Run a Hub with separate Workers.
 docker run -d --name leapmux-hub --restart unless-stopped \
-  -p 127.0.0.1:4327:4327 -e LEAPMUX_MODE=hub -v leapmux-data:/data \
+  -p 127.0.0.1:4327:4327 -e LEAPMUX_MODE=hub \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
   ghcr.io/leapmux/leapmux:latest
 
 # Run a Hub and Worker together.
 docker run -d --name leapmux-dev --restart unless-stopped \
-  -p 4327:4327 -e LEAPMUX_MODE=dev -v leapmux-data:/data \
+  -p 4327:4327 -e LEAPMUX_MODE=dev \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 
 Solo mode binds `127.0.0.1:4327` inside the container by default, so publishing its port does not expose it to the host. Use `dev` when you want a Hub and Worker together in a container that accepts network connections.
 
-For a standalone Worker container, register once in a temporary container, then start the long-lived container on the same volume:
+For a standalone Worker container, register once in a temporary container, then start the long-lived container on the same volumes. A command that you give after the image name runs in place of the daemon:
 
 ```bash
 # 1. Register. Keep the Hub's Register worker dialog open until this finishes.
-docker run --rm --entrypoint /usr/local/bin/leapmux \
-  -v leapmux-worker-data:/data ghcr.io/leapmux/leapmux:latest \
-  daemon worker register --data-dir /data/worker \
+docker run --rm \
+  -v leapmux-worker-config:/home/leapmux/.config/leapmux \
+  -v leapmux-worker-data:/home/leapmux/.local/share/leapmux \
+  ghcr.io/leapmux/leapmux:latest \
+  leapmux daemon worker register \
   --hub https://hub.example.com --registration-key YOUR_REGISTRATION_KEY
 
 # 2. Run the Worker with the saved credentials.
 docker run -d --name leapmux-worker --restart unless-stopped \
-  -e LEAPMUX_MODE=worker -v leapmux-worker-data:/data \
+  -e LEAPMUX_MODE=worker \
+  -v leapmux-worker-config:/home/leapmux/.config/leapmux \
+  -v leapmux-worker-data:/home/leapmux/.local/share/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 
 The container runs `leapmux daemon <mode> run` in the foreground, and Docker's `--restart unless-stopped` policy restarts it automatically. Do not use `start` or `enable` inside a container.
 
+### Choosing the container user
+
+The image runs LeapMux as `leapmux`, an unprivileged account with UID 1000 and GID 1000. A Worker runs each agent and terminal as the account that runs LeapMux. Use one of the two recommended options below. Do not run LeapMux as root unless an agent must have root: every agent and terminal then has root access to the container and to each directory that you mount.
+
+| Option | Flags | Choose it when |
+| --- | --- | --- |
+| **Run as a non-root user** (default) | None, or `--user 1000:1000` | Named volumes hold LeapMux's files, or UID 1000 owns the host directories that you mount. |
+| **Start as root, then switch** | `--user root -e LEAPMUX_UID=<uid> -e LEAPMUX_GID=<gid>` | You mount host directories that your own host account owns. |
+| Run as root (not recommended) | `--user root` | An agent must run as root. |
+
+In each option, a command that you give after the image name, such as the Worker registration above, runs as the same account as the daemon. LeapMux binds each data directory to the UID that created it, so a volume belongs to the UID that first used it. To change the UID, start with new volumes.
+
+#### Run as a non-root user
+
+The default user of the image is `leapmux`, so the commands above need no extra flag. A new named volume takes the owner of the image's directory, UID 1000. A host directory that you mount must belong to UID 1000. Otherwise the container stops with `error: UID 1000 cannot write <path>`.
+
+The image gives its user as a number, so Kubernetes can verify `runAsNonRoot: true` without a `runAsUser`.
+
+Another UID, such as `--user 1001:1001`, has no account in the image. Its home directory is then `/`, where it cannot create LeapMux's files. To run under another UID, start as root and switch instead.
+
+#### Start as root, then switch
+
+Use this option to give LeapMux the UID and GID of your host account. Files that agents create in a mounted host directory then belong to your host account:
+
+```bash
+docker run -d --name leapmux-dev --restart unless-stopped \
+  --user root -e LEAPMUX_UID="$(id -u)" -e LEAPMUX_GID="$(id -g)" \
+  -p 4327:4327 -e LEAPMUX_MODE=dev \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  -v "$HOME/src:/home/leapmux/src" \
+  ghcr.io/leapmux/leapmux:latest
+```
+
+When the container starts as root and sets `LEAPMUX_UID`, `LEAPMUX_GID`, or both, the startup does these steps:
+
+1. It gives the `leapmux` account these IDs. A variable that you do not set keeps the image's value, 1000. The UID must not belong to another account of the image, such as `nobody` (65534). The GID can belong to another group, such as GID 20, which is `staff` on macOS and `dialout` in the image.
+2. It gives the account `/home/leapmux`, each entry directly in it, `/home/leapmux/.local/share`, and the two volume directories, where another account owns them. It never enters a volume, and it leaves each other file or directory that you mount inside `/home/leapmux` as it is.
+3. It runs the command as `leapmux`: the daemon, or the command that you give after the image name.
+
+`docker exec` runs as root in this container. LeapMux accepts a local command only from its own account, so pass `--user leapmux`:
+
+```bash
+docker exec --user leapmux <container> leapmux daemon worker status
+```
+
+#### Run as root
+
+Start the container with `--user root`, and set neither `LEAPMUX_UID` nor `LEAPMUX_GID`. The startup prints a warning. LeapMux then keeps its files in the home directory of root, so mount the volumes at `/root/.config/leapmux` and `/root/.local/share/leapmux`.
+
+#### Extending the image
+
+A derived image installs its packages as root. Switch back to the numeric user at the end, so that Kubernetes can still verify `runAsNonRoot`:
+
+```dockerfile
+FROM ghcr.io/leapmux/leapmux:latest
+USER root
+# Use apt-get with the Ubuntu variant.
+RUN apk add --no-cache python3
+USER 1000:1000
+```
+
 ## Upgrading
 
 LeapMux runs database migrations automatically on startup for both the Hub and each Worker.
 
-- **Docker:** Pull the newer image tag and recreate the container against the same `/data` volume.
+- **Docker:** Pull the newer image tag and recreate the container against the same volumes.
 - **CLI binary:** Download the newer archive from the [Releases page](https://github.com/leapmux/leapmux/releases), replace the `leapmux` binary, and run `leapmux daemon <mode> restart`.
 - **Desktop app:** Download and install the newer desktop package from the Releases page.
 

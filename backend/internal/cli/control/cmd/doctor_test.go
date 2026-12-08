@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,10 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -912,4 +916,37 @@ func TestDoctor_OpenSSHRunsConcurrentlyWithHubChecks(t *testing.T) {
 	chk := doctorCheckByName(t, data, "openssh")
 	assert.Equal(t, "ok", chk["status"])
 	assert.Equal(t, "OpenSSH_9.9", chk["detail"])
+}
+
+// The local daemon check probes the default data directory of each mode, and
+// an isolated CLI probes none.
+func TestCheckLocalDaemons(t *testing.T) {
+	t.Run("reports a daemon in its default data directory", func(t *testing.T) {
+		root := controltest.IsolateLocalDataRoot(t, "lmxdoc-*")
+		assert.Equal(t, doctorCheck{Name: "local-daemons", Status: "info", Detail: "no local daemon running in default directories"},
+			checkLocalDaemons(t.Context()))
+
+		// The control socket of the runtime needs a short directory too.
+		base := "/tmp"
+		if runtime.GOOS == "windows" {
+			base = t.TempDir()
+		}
+		runtimeDir, err := useronly.MkdirTemp(base, "lmrt-")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+		t.Setenv("LEAPMUX_RUNTIME_DIR", runtimeDir)
+		hubDir := filepath.Join(root, "hub")
+		require.NoError(t, os.MkdirAll(hubDir, 0o700))
+		hub, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleHub, DataDir: hubDir, Execution: lifecycle.ExecutionForeground})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = hub.Shutdown() })
+		assert.Equal(t, doctorCheck{Name: "local-daemons", Status: "ok", Detail: "running: hub"},
+			checkLocalDaemons(t.Context()))
+	})
+	t.Run("probes nothing for an isolated CLI", func(t *testing.T) {
+		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+		check := checkLocalDaemons(t.Context())
+		assert.Equal(t, "info", check.Status)
+		assert.Contains(t, check.Detail, "LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI")
+	})
 }

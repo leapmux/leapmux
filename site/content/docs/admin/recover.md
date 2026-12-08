@@ -26,19 +26,19 @@ Every `leapmux recover` command accepts `--data-dir` and `--config`:
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
-| `--data-dir` | *(empty → `data_dir` of `--config`, or `~/.config/leapmux/hub`)* | Directory directly containing `hub.db` and `encryption.key`. |
+| `--data-dir` | *(empty → `data_dir` of `--config`, or `~/.local/share/leapmux/hub`)* | Directory directly containing `hub.db` and `encryption.key`. |
 | `--config` | *(empty)* | Path to `hub.yaml` so `recover` connects to the same PostgreSQL, MySQL, or SQLite backend as the Hub. |
 
 {{< callout type="warning" >}}
 **`solo` and `dev` store Hub files inside `<data_dir>/hub/`, NOT `<data_dir>/`!**
 
-Passing the top-level `solo` or `dev` data directory (`~/.config/leapmux/solo` or `~/.config/leapmux/dev`) opens or creates an **orphan database** instead of your real Hub database. Always pass the `hub/` subdirectory:
+Passing the top-level `solo` or `dev` data directory (`~/.local/share/leapmux/solo` or `~/.local/share/leapmux/dev`) opens or creates an **orphan database** instead of your real Hub database. Always pass the `hub/` subdirectory:
 
 | Mode | Default Hub data directory to pass to `--data-dir` |
 | --- | --- |
-| `hub` | `~/.config/leapmux/hub` (or your `hub.yaml` `--config` path) |
-| `solo` | `~/.config/leapmux/solo/hub` |
-| `dev` | `~/.config/leapmux/dev/hub` |
+| `hub` | `~/.local/share/leapmux/hub` (or the `data_dir` of your `hub.yaml`) |
+| `solo` | `~/.local/share/leapmux/solo/hub` |
+| `dev` | `~/.local/share/leapmux/dev/hub` |
 {{< /callout >}}
 
 Path resolution rules:

@@ -41,7 +41,7 @@ Prerequisites: install at least one supported coding-agent CLI (for example `cla
 
 - **Desktop app:** Download from [GitHub Releases](https://github.com/leapmux/leapmux/releases) (`.dmg` on macOS arm64, `.deb` or `.AppImage` on Linux amd64/arm64, `.msi` on Windows amd64). On macOS, grant **Full Disk Access** when prompted in Solo mode, or when enabling the optional local Worker in Distributed mode. Note that Linux `.AppImage` bundles no `leapmux` CLI; recommend `.deb` or the standalone binary if the user wants the CLI or Agent Skills.
 - **Standalone binary:** Download the `leapmux` release archive for your platform from [GitHub Releases](https://github.com/leapmux/leapmux/releases), extract it, and place `leapmux` on `PATH`. Use `leapmux up` to start solo mode and `leapmux down` to stop it.
-- **Docker:** Pull `ghcr.io/leapmux/leapmux:latest`, set `-e LEAPMUX_MODE=hub` (or `dev` / `worker`), expose `-p 4327:4327` for `hub`/`dev`, and mount a persistent volume at `-v leapmux-data:/data`.
+- **Docker:** Pull `ghcr.io/leapmux/leapmux:latest`, set `-e LEAPMUX_MODE=hub` (or `dev` / `worker`), expose `-p 4327:4327` for `hub`/`dev`, and mount persistent volumes at `/home/leapmux/.config/leapmux` and `/home/leapmux/.local/share/leapmux`. The container runs LeapMux as the non-root `leapmux` account (UID 1000).
 
 ## Run the first parallel agent session
 

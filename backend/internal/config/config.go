@@ -14,6 +14,16 @@ import (
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
+// The default roots of LeapMux's files in the home directory of its account,
+// before ~ expansion. As the XDG Base Directory specification separates
+// configuration from data, each mode reads its configuration file from
+// <DefaultConfigRoot>/<mode>/<mode>.yaml and keeps its databases, keys, and
+// state in <DefaultDataRoot>/<mode>.
+const (
+	DefaultConfigRoot = "~/.config/leapmux"
+	DefaultDataRoot   = "~/.local/share/leapmux"
+)
+
 // ParseFlags creates a quiet pflag.FlagSet named name, runs register on it,
 // parses args, and rejects unexpected positional arguments.
 func ParseFlags(name string, args []string, register func(*pflag.FlagSet) error) (*pflag.FlagSet, error) {

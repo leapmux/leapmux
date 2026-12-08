@@ -1,4 +1,7 @@
-#!/command/with-contenv sh
+#!/bin/sh
+# Prepares the files of LEAPMUX_MODE and runs its daemon. leapmux-switch runs
+# this script as the account that the container uses, with HOME set to the
+# home directory of that account, and has restored the container environment.
 set -eu
 
 mode="${LEAPMUX_MODE:-}"
@@ -10,29 +13,57 @@ hub|worker|dev|solo) ;;
 	;;
 esac
 
-data_dir="${LEAPMUX_DATA_DIR:-/data}"
 bin="${LEAPMUX_BIN:-/usr/local/bin/leapmux}"
-config="${data_dir}/${mode}/${mode}.yaml"
-mkdir -p "$(dirname "$config")"
+# The default roots of LeapMux's files, DefaultConfigRoot and DefaultDataRoot
+# in backend/internal/config, which the daemon resolves against the same HOME.
+# Docker gives a UID without an account the home directory /.
+home="${HOME%/}"
+config_root="$home/.config/leapmux"
+data_root="$home/.local/share/leapmux"
+config="$config_root/$mode/$mode.yaml"
+
+uid="$(id -u)"
+case "$mode" in
+worker|dev|solo)
+	# A Worker gives its agents and terminals the home directory and the login
+	# shell of its account.
+	if ! getent passwd "$uid" >/dev/null 2>&1; then
+		printf 'warning: UID %s has no account in this container, so agents and terminals get no home directory. Run the container as the leapmux account, or start it as root with LEAPMUX_UID and LEAPMUX_GID.\n' "$uid" >&2
+	fi
+	;;
+esac
+
+# cannot_write stops the startup after a command failed to write a path in a
+# root of LeapMux's files. The command already printed its own error.
+cannot_write() {
+	if [ "$uid" != 0 ]; then
+		printf 'error: UID %s cannot write %s. Make UID %s the owner of %s and everything in it, or start the container as root with LEAPMUX_UID and LEAPMUX_GID.\n' "$uid" "$1" "$uid" "$2" >&2
+	fi
+	exit 1
+}
+
+mkdir -p "$(dirname "$config")" || cannot_write "$(dirname "$config")" "$config_root"
+mkdir -p "$data_root" || cannot_write "$data_root" "$data_root"
 # Setup identity belongs to the mounted installation, not to the image.
-installation_id="$data_dir/.setup-installation-id"
+installation_id="$data_root/.setup-installation-id"
 if [ ! -f "$installation_id" ]; then
 	if ! (
 		umask 077
-		tmp="$(mktemp "$data_dir/.setup-installation-id.XXXXXX")" || exit 1
+		tmp="$(mktemp "$data_root/.setup-installation-id.XXXXXX")" || exit 1
 		trap 'rm -f "$tmp"' EXIT
 		cat /proc/sys/kernel/random/uuid > "$tmp" || exit 1
 		sync -f "$tmp" || exit 1
 		# Link without replacing an ID from a concurrent startup.
 		ln -T "$tmp" "$installation_id" 2>/dev/null || [ -f "$installation_id" ] || exit 1
-		sync -f "$data_dir"
+		sync -f "$data_root"
 	); then
 		echo "warning: developer tools setup could not provision the installation identity" >&2
 	fi
 fi
 if [ ! -e "$config" ]; then
 	# Exclusive creation prevents another startup from overwriting this file.
-	(umask 077; set -C; : > "$config")
+	# The file that a concurrent startup created is as good as this one.
+	(umask 077; set -C; : > "$config") || [ -e "$config" ] || cannot_write "$config" "$config_root"
 fi
 if [ ! -f "$config" ]; then
 	printf 'error: configuration path is not a regular file: %s\n' "$config" >&2

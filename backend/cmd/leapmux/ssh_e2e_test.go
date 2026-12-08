@@ -183,6 +183,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	require.NoError(t, os.MkdirAll(soloHome, 0o700))
 	inst, err := solo.Start(t.Context(), solo.Config{
 		ConfigDir:  soloDir,
+		DataDir:    soloDir,
 		NoTCP:      true,
 		ControlCLI: os.Args[0],
 		SetupAccount: func(context.Context) (developertools.Account, error) {

@@ -13,7 +13,9 @@ import (
 	"runtime"
 	"time"
 
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 var (
@@ -59,11 +61,14 @@ func (a Account) destinationID() string {
 	return digestParts("destination-v1", a.InstallationID, a.ID)
 }
 
+// stateRoot is the directory of the setup history and backups. Outside
+// Windows, it sits in the account's LeapMux data root, beside the data of
+// each mode.
 func (a Account) stateRoot() string {
 	if runtime.GOOS == "windows" {
 		return filepath.Join(a.LocalData, "LeapMux", "developer-tools", a.InstallationID)
 	}
-	return filepath.Join(a.Home, ".local", "state", "leapmux", "developer-tools", a.InstallationID)
+	return filepath.Join(pathutil.ExpandHome(internalconfig.DefaultDataRoot, a.Home), "developer-tools", a.InstallationID)
 }
 
 func checkAccount(a Account) bool {

@@ -122,7 +122,8 @@ For distributed deployments, use `leapmux daemon hub start` on your Hub host and
 Multi-architecture images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry (GHCR) at `ghcr.io/leapmux/leapmux`.
 
 - **`LEAPMUX_MODE`** (required) — selects `hub`, `worker`, `dev`, or `solo`.
-- **`LEAPMUX_DATA_DIR`** — data directory inside the container (default `/data`). Mount a persistent volume at `/data`.
+- **Volumes** — mount persistent volumes at `/home/leapmux/.config/leapmux` (config files) and `/home/leapmux/.local/share/leapmux` (databases, keys, and Worker credentials).
+- **`LEAPMUX_UID`** and **`LEAPMUX_GID`** — the IDs that LeapMux switches to when the container starts as root. By default, the container runs as the unprivileged `leapmux` account (UID 1000). See [Choosing the container user](/docs/admin/running-leapmux/#choosing-the-container-user).
 - Port **`4327`** is the single TCP port for `hub` and `dev`. A `worker` makes only outbound connections and needs no inbound port.
 
 {{< tabs >}}
@@ -130,7 +131,8 @@ Multi-architecture images (`linux/amd64` and `linux/arm64`) are published to Git
 ```bash
 docker run -p 4327:4327 \
   -e LEAPMUX_MODE=hub \
-  -v leapmux-data:/data \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 {{< /tab >}}
@@ -140,13 +142,14 @@ docker run -p 4327:4327 \
 # Runs Hub + Worker together on all interfaces (:4327) with login enabled
 docker run -p 4327:4327 \
   -e LEAPMUX_MODE=dev \
-  -v leapmux-data:/data \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
   ghcr.io/leapmux/leapmux:latest
 ```
 {{< /tab >}}
 
 {{< tab name="Upgrade" >}}
-Pull the new tag and recreate the container with the same `/data` volume. Database migrations run automatically on startup:
+Pull the new tag and recreate the container with the same volumes. Database migrations run automatically on startup:
 
 ```bash
 docker pull ghcr.io/leapmux/leapmux:latest

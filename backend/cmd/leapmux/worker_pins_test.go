@@ -146,7 +146,7 @@ func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.
 	t.Setenv("USERPROFILE", home)
 
 	// Write a malformed default worker.yaml in the default config directory.
-	defaultCfgDir := filepath.Join(home, ".config", "leapmux")
+	defaultCfgDir := filepath.Join(home, ".config", "leapmux", "worker")
 	require.NoError(t, os.MkdirAll(defaultCfgDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(defaultCfgDir, "worker.yaml"), []byte(":::not valid yaml::: ["), 0o600))
 

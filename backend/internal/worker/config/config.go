@@ -27,8 +27,9 @@ import (
 )
 
 const (
-	defaultConfigDir  = "~/.config/leapmux/worker"
-	defaultConfigFile = "~/.config/leapmux/worker/worker.yaml"
+	defaultConfigDir  = internalconfig.DefaultConfigRoot + "/worker"
+	defaultConfigFile = defaultConfigDir + "/worker.yaml"
+	defaultDataDir    = internalconfig.DefaultDataRoot + "/worker"
 	defaultLogLevel   = "info"
 
 	// DefaultAgentStartupTimeout is the default timeout for the agent startup
@@ -356,7 +357,7 @@ func (fd flagDef) register(fs *pflag.FlagSet) {
 var workerFlagDefs = []flagDef{
 	{name: "config", group: "Common options", usage: "path to config file", value: defaultConfigFile},
 	{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
-	{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: "."},
+	{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: defaultDataDir},
 	{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
 	{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
 	{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},

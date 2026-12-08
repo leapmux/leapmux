@@ -1,0 +1,115 @@
+#!/command/with-contenv sh
+# Runs a command as the account that the container uses. s6-overlay runs every
+# command of the container through this script (S6_CMD_ARG0 in the
+# Dockerfile): the daemon that leapmux-start prepares, or a command that the
+# operator gives after the image name.
+#
+# LEAPMUX_UID and LEAPMUX_GID give the IDs of the image's leapmux account. A
+# container that starts as root gives the account these IDs and its
+# directories, then runs the command as that account. Any other container must
+# already run with these IDs.
+#
+# Only this script restores the container environment (with-contenv). The
+# environment that s6 saved at boot holds root's HOME, so a later restore would
+# undo the HOME that the switch sets.
+set -eu
+
+account=leapmux
+target_uid="${LEAPMUX_UID:-}"
+target_gid="${LEAPMUX_GID:-}"
+
+# valid_id succeeds for a decimal ID without leading zeros, up to the largest
+# ID that Linux assigns. 4294967295 is (uid_t)-1, which setuid rejects.
+valid_id() {
+	case "$1" in
+	''|*[!0-9]*|0?*) return 1 ;;
+	esac
+	[ "${#1}" -le 10 ] && [ "$1" -le 4294967294 ]
+}
+
+if [ -n "$target_uid" ]; then
+	if [ "$target_uid" = 0 ]; then
+		echo "error: LEAPMUX_UID must not be 0. To run LeapMux as root, start the container as root without LEAPMUX_UID and LEAPMUX_GID" >&2
+		exit 1
+	fi
+	if ! valid_id "$target_uid"; then
+		printf 'error: LEAPMUX_UID must be a decimal number from 1 to 4294967294: %s\n' "$target_uid" >&2
+		exit 1
+	fi
+fi
+if [ -n "$target_gid" ] && ! valid_id "$target_gid"; then
+	printf 'error: LEAPMUX_GID must be a decimal number from 0 to 4294967294: %s\n' "$target_gid" >&2
+	exit 1
+fi
+if [ "$#" -eq 0 ]; then
+	echo "error: no command to run" >&2
+	exit 1
+fi
+
+# claim gives the leapmux account each path that another account owns. It
+# changes the path itself, never what is inside it: LeapMux binds each data
+# directory to the UID that created it, so a change of owner cannot move data
+# from one UID to another.
+claim() {
+	for path; do
+		if [ "$(stat -c %u:%g "$path")" != "$new_uid:$new_gid" ]; then
+			chown -h "$new_uid:$new_gid" "$path"
+		fi
+	done
+}
+
+# switch_account gives the leapmux account the requested IDs and its
+# directories, then runs the command as that account.
+switch_account() {
+	new_uid="${target_uid:-$(id -u "$account")}"
+	new_gid="${target_gid:-$(id -g "$account")}"
+	# LeapMux finds its account by UID, so the UID must identify one account.
+	# A GID may repeat, such as GID 20, which macOS hosts use for staff.
+	other="$(awk -F: -v uid="$new_uid" -v account="$account" '$3 == uid && $1 != account { print $1; exit }' /etc/passwd)"
+	if [ -n "$other" ]; then
+		printf 'error: LEAPMUX_UID %s already belongs to the account %s in this image. Choose another UID.\n' "$new_uid" "$other" >&2
+		exit 1
+	fi
+	if [ "$(id -u "$account")" != "$new_uid" ] || [ "$(id -g "$account")" != "$new_gid" ]; then
+		sed -i "s/^$account:\([^:]*\):[0-9]*:[0-9]*:/$account:\1:$new_uid:$new_gid:/" /etc/passwd
+		sed -i "s/^$account:\([^:]*\):[0-9]*:/$account:\1:$new_gid:/" /etc/group
+		if [ "$(id -u "$account")" != "$new_uid" ] || [ "$(id -g "$account")" != "$new_gid" ]; then
+			printf 'error: could not give the %s account UID %s and GID %s\n' "$account" "$new_uid" "$new_gid" >&2
+			exit 1
+		fi
+	fi
+	home="$(awk -F: -v account="$account" '$1 == account { print $6; exit }' /etc/passwd)"
+	# The image creates the home directory, the entries directly in it, and
+	# the directories down to the two volumes. A deeper entry comes from the
+	# account itself or from a mount. An entry on another device is a mount,
+	# such as a host file, so it keeps its owner on the host.
+	device="$(stat -c %d "$home")"
+	for path in "$home" "$home"/.[!.]* "$home"/..?* "$home"/* "$home/.local/share"; do
+		# A pattern that matches nothing stays as written.
+		if { [ -e "$path" ] || [ -L "$path" ]; } && [ "$(stat -c %d "$path")" = "$device" ]; then
+			claim "$path"
+		fi
+	done
+	# The volumes of LeapMux's files are mounts. The account needs them, so
+	# the switch claims them whatever their device.
+	claim "$home/.config/leapmux" "$home/.local/share/leapmux"
+	HOME="$home"
+	export HOME
+	# The restored container environment holds Docker's PATH, which lacks the
+	# /command directory of s6-overlay.
+	exec /command/s6-setuidgid "$account" "$@"
+}
+
+uid="$(id -u)"
+gid="$(id -g)"
+if [ "$uid" = 0 ] && [ -n "$target_uid$target_gid" ]; then
+	switch_account "$@"
+fi
+if { [ -n "$target_uid" ] && [ "$target_uid" != "$uid" ]; } || { [ -n "$target_gid" ] && [ "$target_gid" != "$gid" ]; }; then
+	printf 'error: LEAPMUX_UID and LEAPMUX_GID can change the IDs only when the container starts as root. This container runs as UID %s and GID %s.\n' "$uid" "$gid" >&2
+	exit 1
+fi
+if [ "$uid" = 0 ]; then
+	echo "warning: LeapMux runs as root, so its agents and terminals run as root too. Run the container as a non-root user, or set LEAPMUX_UID and LEAPMUX_GID to switch to the leapmux account." >&2
+fi
+exec "$@"

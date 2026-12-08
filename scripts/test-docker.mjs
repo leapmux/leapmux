@@ -1,4 +1,4 @@
-// Exercise the shipped supervisor and the explicit one-shot registration command.
+// Exercise the shipped supervisor, the account switch, and the one-shot commands that run through it.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -16,6 +16,9 @@ const containers = []
 const volumes = []
 const failures = []
 const deadlineMs = 30000
+// The default roots of the leapmux account's files, which the image declares as volumes.
+const configRoot = '/home/leapmux/.config/leapmux'
+const dataRoot = '/home/leapmux/.local/share/leapmux'
 
 function docker(args, timeout = deadlineMs) {
   const result = spawnSync('docker', args, { encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 })
@@ -46,6 +49,23 @@ function exited(name, expected) {
 
 function copy(name, source, destination) {
   docker(['cp', source, `${name}:${destination}`])
+}
+
+// Each distinct `<uid>:<gid> HOME=<home>` of the running LeapMux processes, one per line. The daemon can run more
+// than one process of the binary. The owner of /proc/<pid> is the process's effective account. The command runs as
+// the leapmux account, whatever IDs the container gave it: reading /proc/<pid>/exe of another account needs
+// CAP_SYS_PTRACE, which Docker withholds even from root, so a daemon that runs as any other account reads as nothing.
+function daemonAccounts(name) {
+  return docker([
+    'exec',
+    '--user',
+    'leapmux',
+    name,
+    'sh',
+    '-c',
+    'for p in /proc/[0-9]*; do if [ "$(readlink "$p/exe" 2>/dev/null)" = /usr/local/bin/leapmux ]; then '
+    + 'printf "%s %s\\n" "$(stat -c %u:%g "$p")" "$(tr "\\0" "\\n" < "$p/environ" | grep "^HOME=")"; fi; done | sort -u',
+  ])
 }
 
 async function ready(name, setupRequired = true) {
@@ -99,12 +119,10 @@ async function readyWorker(name) {
       const status = JSON.parse(docker([
         'exec',
         name,
-        '/usr/local/bin/leapmux',
+        'leapmux',
         'daemon',
         'worker',
         'status',
-        '--data-dir',
-        '/data/worker',
         '--json',
       ])).data
       if (status.readiness === 'ready' && status.registration.state === 'registered' && status.connection.state === 'connected')
@@ -145,11 +163,21 @@ try {
   ])
   docker(['start', hub])
   await ready(hub)
+  assert.equal(daemonAccounts(hub), '1000:1000 HOME=/home/leapmux')
+  assert.equal(docker([
+    'exec',
+    hub,
+    'stat',
+    '-c',
+    '%u:%g %a',
+    `${dataRoot}/hub/encryption.key`,
+    `${configRoot}/hub/hub.yaml`,
+  ]), '1000:1000 600\n1000:1000 600')
   const key = docker([
     'exec',
     hub,
     'sha256sum',
-    '/data/hub/encryption.key',
+    `${dataRoot}/hub/encryption.key`,
   ])
   docker(['stop', '--time', '10', hub])
   exited(hub, 0)
@@ -159,25 +187,20 @@ try {
     'exec',
     hub,
     'sha256sum',
-    '/data/hub/encryption.key',
+    `${dataRoot}/hub/encryption.key`,
   ]), key)
   docker(['stop', '--time', '10', hub])
   exited(hub, 0)
   console.log('PASS: Hub startup, graceful stop, restart, and persistent encryption key')
 
-  // Bootstrap only while the Hub is stopped, through the supported recovery CLI.
+  // Bootstrap only while the Hub is stopped, through the supported recovery CLI. A command after the image name
+  // runs through the account switch, and the CLI finds the Hub's default data directory.
   const password = `Container-${randomUUID()}`
-  const bootstrap = create([
-    '--volumes-from',
-    hub,
-    '--entrypoint',
-    '/usr/local/bin/leapmux',
-  ], [
+  const bootstrap = create(['--volumes-from', hub], [
+    'leapmux',
     'recover',
     'create-admin',
     'container-admin',
-    '--data-dir',
-    '/data/hub',
     '--password',
     password,
   ])
@@ -201,14 +224,13 @@ try {
     '--network',
     `container:${hub}`,
     '--volume',
-    `${volume}:/data`,
+    `${volume}:${dataRoot}`,
   ]
-  const registration = create([...workerOptions, '--entrypoint', '/usr/local/bin/leapmux'], [
+  const registration = create(workerOptions, [
+    'leapmux',
     'daemon',
     'worker',
     'register',
-    '--data-dir',
-    '/data/worker',
     '--hub',
     'http://127.0.0.1:4327',
     '--registration-key',
@@ -220,12 +242,12 @@ try {
   exited(registration, 0)
   const credentials = create([
     '--volume',
-    `${volume}:/data`,
+    `${volume}:${dataRoot}`,
     '--entrypoint',
     '/bin/sh',
   ], [
     '-c',
-    'test -f /data/worker/state.json && test ! -e /data/worker/worker.db && test ! -e /data/worker/pending-registration.json',
+    `test -f ${dataRoot}/worker/state.json && test ! -e ${dataRoot}/worker/worker.db && test ! -e ${dataRoot}/worker/pending-registration.json`,
   ])
   docker(['start', credentials])
   exited(credentials, 0)
@@ -273,7 +295,109 @@ try {
   exited(hub, 0)
   console.log('PASS: one-shot Worker registration exits, a replacement container preserves its Worker registration and setup destination')
 
-  // The probe checks the startup script's arguments, environment, and filesystem effects.
+  // A container that starts as root gives the leapmux account the requested IDs and its directories, and runs each
+  // command as that account: a one-shot command and the daemon. GID 20 also belongs to dialout in both images, as it
+  // does to staff on a macOS host.
+  const switchOptions = [
+    '--user',
+    'root',
+    '-e',
+    'LEAPMUX_UID=1234',
+    '-e',
+    'LEAPMUX_GID=20',
+  ]
+  const switched = create([
+    ...switchOptions,
+    '-e',
+    'LEAPMUX_MODE=hub',
+    '-p',
+    '127.0.0.1::4327',
+  ])
+  docker(['start', switched])
+  await ready(switched)
+  docker(['stop', '--time', '10', switched])
+  exited(switched, 0)
+  const switchedBootstrap = create(['--volumes-from', switched, ...switchOptions], [
+    'leapmux',
+    'recover',
+    'create-admin',
+    'switched-admin',
+    '--password',
+    password,
+  ])
+  docker(['start', switchedBootstrap])
+  exited(switchedBootstrap, 0)
+  // A restart finds the account with these IDs already, and must start the same way.
+  for (const attempt of ['start after the bootstrap', 'restart']) {
+    docker(['start', switched])
+    await ready(switched, false)
+    assert.equal(daemonAccounts(switched), '1234:20 HOME=/home/leapmux', attempt)
+    assert.equal(docker([
+      'exec',
+      switched,
+      'find',
+      '/home/leapmux',
+      '(',
+      '!',
+      '-user',
+      '1234',
+      '-o',
+      '!',
+      '-group',
+      '20',
+      ')',
+      '-print',
+    ]), '', attempt)
+    // `docker exec --user leapmux` resolves the account name in the container, so it reaches the changed IDs.
+    assert.equal(docker([
+      'exec',
+      '--user',
+      'leapmux',
+      switched,
+      'id',
+      '-u',
+    ]), '1234', attempt)
+    docker(['stop', '--time', '10', switched])
+    exited(switched, 0)
+  }
+  console.log('PASS: a root start runs the one-shot command and the Hub as LEAPMUX_UID and LEAPMUX_GID')
+
+  // LeapMux binds each data directory to the UID that created it, so a switch on the default account's volumes fails
+  // instead of moving their data to the new UID.
+  const foreign = create([
+    '--volumes-from',
+    hub,
+    ...switchOptions,
+    '-e',
+    'LEAPMUX_MODE=hub',
+  ])
+  docker(['start', foreign])
+  assert.notEqual(Number(docker(['wait', foreign])), 0)
+  assert.match(docker(['logs', foreign]), /permission denied|belongs to account "1000"/i)
+  assert.equal(docker([
+    'run',
+    '--rm',
+    '--volumes-from',
+    hub,
+    '--entrypoint',
+    'stat',
+    image,
+    '-c',
+    '%u:%g',
+    `${dataRoot}/hub/encryption.key`,
+    `${dataRoot}/hub`,
+    `${configRoot}/hub/hub.yaml`,
+  ]), '1000:1000\n1000:1000\n1000:1000')
+  console.log('PASS: a root start under another UID refuses the volumes of the default account and leaves their data alone')
+
+  // A command after the image name runs as the switched account, with its home directory.
+  const command = create(switchOptions, ['sh', '-c', 'echo "account $(id -u):$(id -g) $HOME"'])
+  docker(['start', command])
+  exited(command, 0)
+  assert.match(docker(['logs', command]), /^account 1234:20 \/home\/leapmux$/m)
+  console.log('PASS: a command after the image name runs as LEAPMUX_UID and LEAPMUX_GID')
+
+  // The probe checks the startup script's arguments, environment, account, and filesystem effects.
   // Its exit status also verifies that s6 propagates the primary process's result.
   const probe = join(directory, 'probe')
   writeFileSync(probe, `#!/bin/sh
@@ -283,32 +407,98 @@ test "$1" = daemon
 test "$2" = "$LEAPMUX_MODE"
 test "$3" = run
 test "$4" = --config
-test "$5" = "$LEAPMUX_DATA_DIR/$LEAPMUX_MODE/$LEAPMUX_MODE.yaml"
+test "$5" = "\${HOME%/}/.config/leapmux/$LEAPMUX_MODE/$LEAPMUX_MODE.yaml"
 test "$LEAPMUX_HUB_LOG_LEVEL" = debug
+test "$(id -u):$(id -g)" = "$PROBE_ACCOUNT"
+test "$HOME" = "$PROBE_HOME"
 test -f "$5"
-test "$(stat -c %a "$5")" = 600
+test "$(stat -c '%u:%g %a' "$5")" = "$PROBE_ACCOUNT 600"
 if test "$PROBE_EXISTING" = yes; then
   test "$(cat "$5")" = preserved
 else
-  test ! -s "$4"
+  test ! -s "$5"
+fi
+identity="\${HOME%/}/.local/share/leapmux/.setup-installation-id"
+test "$(stat -c '%u:%g %a' "$identity")" = "$PROBE_ACCOUNT 600"
+# A switch leaves each mount inside the home directory to its owner, read-only or not.
+if test "$PROBE_MOUNTS" = yes; then
+  test "$(stat -c %u:%g /home/leapmux/mounted /home/leapmux/scratch)" = "0:0
+0:0"
 fi
 echo probe-ran
 if test "$PROBE_EXIT" = signal; then kill -KILL $$; fi
 exit "$PROBE_EXIT"
 `, { mode: 0o755 })
 
-  for (const [mode, result, existing] of [
-    ['hub', '0', false],
-    ['worker', '23', false],
-    ['dev', '0', true],
-    ['solo', 'signal', false],
+  for (const { label, mode, result, existing = false, mounts = false, options = [], account, home, warning } of [
+    {
+      label: 'the default account under no-new-privileges, with an existing configuration',
+      mode: 'hub',
+      result: '0',
+      existing: true,
+      options: ['--security-opt', 'no-new-privileges'],
+      account: '1000:1000',
+      home: '/home/leapmux',
+    },
+    {
+      label: 'a root start that switches with mounts in the home directory',
+      mode: 'worker',
+      result: '23',
+      mounts: true,
+      options: [
+        '--user',
+        'root',
+        '-e',
+        'LEAPMUX_UID=1234',
+        '-e',
+        'LEAPMUX_GID=1234',
+        '--tmpfs',
+        '/home/leapmux/mounted:ro',
+        '--tmpfs',
+        '/home/leapmux/scratch',
+      ],
+      account: '1234:1234',
+      home: '/home/leapmux',
+    },
+    {
+      label: 'a root start that switches to a shared GID',
+      mode: 'dev',
+      result: '0',
+      options: switchOptions,
+      account: '1234:20',
+      home: '/home/leapmux',
+    },
+    {
+      label: 'a root start without a switch',
+      mode: 'solo',
+      result: 'signal',
+      options: ['--user', 'root'],
+      account: '0:0',
+      home: '/root',
+      warning: /^warning: LeapMux runs as root/m,
+    },
+    {
+      // Docker gives a UID without an account the home directory /.
+      label: 'a UID without an account',
+      mode: 'worker',
+      result: '0',
+      options: [
+        '--user',
+        '4321:4321',
+        '--tmpfs',
+        '/.config:uid=4321,gid=4321',
+        '--tmpfs',
+        '/.local:uid=4321,gid=4321',
+      ],
+      account: '4321:4321',
+      home: '/',
+      warning: /^warning: UID 4321 has no account in this container/m,
+    },
   ]) {
-    const data = '/custom data'
     const name = create([
+      ...options,
       '-e',
       `LEAPMUX_MODE=${mode}`,
-      '-e',
-      `LEAPMUX_DATA_DIR=${data}`,
       '-e',
       'LEAPMUX_BIN=/probe',
       '-e',
@@ -317,20 +507,89 @@ exit "$PROBE_EXIT"
       `PROBE_EXIT=${result}`,
       '-e',
       `PROBE_EXISTING=${existing ? 'yes' : 'no'}`,
+      '-e',
+      `PROBE_ACCOUNT=${account}`,
+      '-e',
+      `PROBE_HOME=${home}`,
+      '-e',
+      `PROBE_MOUNTS=${mounts ? 'yes' : 'no'}`,
     ])
     copy(name, probe, '/probe')
     if (existing) {
-      const configDir = join(directory, 'existing', mode)
-      mkdirSync(configDir, { recursive: true })
-      writeFileSync(join(configDir, `${mode}.yaml`), 'preserved', { mode: 0o600 })
-      copy(name, join(directory, 'existing'), data)
+      // The account itself writes the configuration into the volume, as an operator who edits it does.
+      docker([
+        'run',
+        '--rm',
+        '--volumes-from',
+        name,
+        '--entrypoint',
+        '/bin/sh',
+        image,
+        '-c',
+        `mkdir -p ${configRoot}/${mode} && (umask 077 && printf preserved > ${configRoot}/${mode}/${mode}.yaml)`,
+      ])
     }
     docker(['start', name])
     exited(name, result === 'signal'
       ? 137
       : Number(result))
-    assert.match(docker(['logs', name]), /probe-ran/)
-    console.log(`PASS: ${mode} arguments, environment, configuration, and exit ${result}`)
+    const logs = docker(['logs', name])
+    assert.match(logs, /probe-ran/)
+    if (warning)
+      assert.match(logs, warning)
+    else
+      assert.doesNotMatch(logs, /^warning:/m)
+    console.log(`PASS: ${mode} arguments, environment, configuration, and exit ${result} for ${label}`)
+  }
+
+  const unexpected = join(directory, 'unexpected')
+  writeFileSync(unexpected, '#!/bin/sh\necho probe-ran\nexit 0\n', { mode: 0o755 })
+  for (const { label, options, message } of [
+    {
+      label: 'an ID change without a root start',
+      options: ['-e', 'LEAPMUX_UID=1234'],
+      message: /LEAPMUX_UID and LEAPMUX_GID can change the IDs only when the container starts as root\. This container runs as UID 1000 and GID 1000\./,
+    },
+    {
+      label: 'a UID of another account',
+      options: [
+        '--user',
+        'root',
+        '-e',
+        'LEAPMUX_UID=65534',
+      ],
+      message: /LEAPMUX_UID 65534 already belongs to the account nobody in this image/,
+    },
+    {
+      label: 'a UID that is not a number',
+      options: [
+        '--user',
+        'root',
+        '-e',
+        'LEAPMUX_UID=leapmux',
+      ],
+      message: /LEAPMUX_UID must be a decimal number from 1 to 4294967294: leapmux/,
+    },
+    {
+      label: 'a UID that cannot write its home directory',
+      options: ['--user', '4321:4321'],
+      message: /UID 4321 cannot write \/\.config\/leapmux\/hub\. Make UID 4321 the owner of \/\.config\/leapmux and everything in it/,
+    },
+  ]) {
+    const name = create([
+      ...options,
+      '-e',
+      'LEAPMUX_MODE=hub',
+      '-e',
+      'LEAPMUX_BIN=/probe',
+    ])
+    copy(name, unexpected, '/probe')
+    docker(['start', name])
+    exited(name, 1)
+    const logs = docker(['logs', name])
+    assert.doesNotMatch(logs, /probe-ran/)
+    assert.match(logs, message)
+    console.log(`PASS: rejected ${label}`)
   }
 
   for (const mode of [null, '', 'invalid']) {
@@ -343,14 +602,14 @@ exit "$PROBE_EXIT"
     console.log(`PASS: rejected mode ${JSON.stringify(mode)}`)
   }
 
-  const unexpected = join(directory, 'unexpected')
-  writeFileSync(unexpected, '#!/bin/sh\necho probe-ran\nexit 0\n', { mode: 0o755 })
   // /proc cannot hold an application directory, even when the container runs as root.
   const badDirectory = create([
+    '--user',
+    'root',
+    '-e',
+    'HOME=/proc/leapmux-test',
     '-e',
     'LEAPMUX_MODE=hub',
-    '-e',
-    'LEAPMUX_DATA_DIR=/proc/leapmux-test',
     '-e',
     'LEAPMUX_BIN=/probe',
   ])
@@ -368,7 +627,7 @@ exit "$PROBE_EXIT"
   ])
   const blocked = join(directory, 'blocked', 'hub', 'hub.yaml')
   mkdirSync(blocked, { recursive: true })
-  copy(configFailure, join(directory, 'blocked', 'hub'), '/data/hub')
+  copy(configFailure, join(directory, 'blocked', 'hub'), `${configRoot}/hub`)
   copy(configFailure, unexpected, '/probe')
   docker(['start', configFailure])
   assert.notEqual(Number(docker(['wait', configFailure])), 0)
@@ -381,13 +640,15 @@ exit "$PROBE_EXIT"
     '-e',
     'LEAPMUX_BIN=/probe',
     '--tmpfs',
-    '/data/hub:ro',
+    `${configRoot}/hub:ro`,
   ])
   copy(readOnly, unexpected, '/probe')
   docker(['start', readOnly])
   assert.notEqual(Number(docker(['wait', readOnly])), 0)
-  assert.doesNotMatch(docker(['logs', readOnly]), /probe-ran/)
-  assert.match(docker(['logs', readOnly]), /[Rr]ead-only file system/)
+  const readOnlyLogs = docker(['logs', readOnly])
+  assert.doesNotMatch(readOnlyLogs, /probe-ran/)
+  assert.match(readOnlyLogs, /[Rr]ead-only file system/)
+  assert.match(readOnlyLogs, /UID 1000 cannot write \/home\/leapmux\/\.config\/leapmux\/hub\/hub\.yaml\./)
   console.log('PASS: configuration creation failure stops startup')
 
   const missingBinary = create([

@@ -34,7 +34,7 @@ func TestLoad(t *testing.T) {
 	t.Run("defaults only", func(t *testing.T) {
 		cfg, err := Load(nil)
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(home, ".config/leapmux/worker"), cfg.DataDir)
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "worker"), cfg.DataDir)
 		assert.Equal(t, sqlitedb.DefaultMaxConns, cfg.DBMaxConns)
 		assert.Equal(t, "info", cfg.LogLevel)
 		assert.True(t, cfg.SshEnabled)
@@ -54,7 +54,9 @@ log_level: "warn"
 		assert.Equal(t, "from-file", cfg.Name)
 		assert.Equal(t, 8, cfg.DBMaxConns)
 		assert.Equal(t, "warn", cfg.LogLevel)
-		assert.Equal(t, tmpDir, cfg.DataDir)
+		// A config file without data_dir keeps the default data directory: the
+		// location of the configuration does not move the data.
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "worker"), cfg.DataDir)
 	})
 
 	t.Run("env vars override config file", func(t *testing.T) {

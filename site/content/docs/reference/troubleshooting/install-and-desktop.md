@@ -149,11 +149,14 @@ The container entrypoint requires `LEAPMUX_MODE` to choose which daemon mode to 
 Set `LEAPMUX_MODE` explicitly:
 
 ```bash
-docker run -p 4327:4327 -e LEAPMUX_MODE=hub -v leapmux-data:/data ghcr.io/leapmux/leapmux:latest
+docker run -p 4327:4327 -e LEAPMUX_MODE=hub \
+  -v leapmux-config:/home/leapmux/.config/leapmux \
+  -v leapmux-data:/home/leapmux/.local/share/leapmux \
+  ghcr.io/leapmux/leapmux:latest
 ```
 
 {{< callout type="info" >}}
-Use `LEAPMUX_MODE=dev` (not `solo`) for an all-in-one container reachable from your host. `solo` binds `127.0.0.1:4327` inside the container unless you override `listen` to `:4327` in `/data/solo/solo.yaml`, whereas `dev` binds `:4327` by default.
+Use `LEAPMUX_MODE=dev` (not `solo`) for an all-in-one container reachable from your host. `solo` binds `127.0.0.1:4327` inside the container unless you override `listen` to `:4327` in `/home/leapmux/.config/leapmux/solo/solo.yaml`, whereas `dev` binds `:4327` by default.
 {{< /callout >}}
 
 ### Worker container is unregistered
@@ -162,14 +165,37 @@ Use `LEAPMUX_MODE=dev` (not `solo`) for an all-in-one container reachable from y
 A `LEAPMUX_MODE=worker` container exits with ``worker is unregistered: run `leapmux daemon worker register` first``.
 
 **Cause**
-The container runs `leapmux daemon worker run`, which never registers automatically. The `/data` volume has no saved credentials under `/data/worker`.
+The container runs `leapmux daemon worker run`, which never registers automatically. The data volume has no saved credentials under `/home/leapmux/.local/share/leapmux/worker`.
 
 **Fix**
-Run the one-shot registration container from [Running LeapMux](/docs/admin/running-leapmux/) against the same volume with `--data-dir /data/worker`, then start the Worker container again. Inspect a running Worker container with:
+Run the one-shot registration container from [Running LeapMux](/docs/admin/running-leapmux/) against the same volumes, then start the Worker container again. Inspect a running Worker container with:
 
 ```bash
-docker exec <container> /usr/local/bin/leapmux daemon worker status --data-dir /data/worker
+docker exec <container> leapmux daemon worker status
 ```
+
+In a container that starts as root, add `--user leapmux` after `docker exec`.
+
+### Container cannot write its data directory
+
+**Symptom**
+The container exits with `error: UID <uid> cannot write <path>`, with `Permission denied`, or with an error that a directory `belongs to account "<uid>", not this account`.
+
+**Cause**
+The container runs LeapMux as a non-root account, and another account owns a directory that you mount at `/home/leapmux/.config/leapmux` or `/home/leapmux/.local/share/leapmux`. This happens in two cases:
+
+- A host directory belongs to your host account, and the container runs as UID 1000.
+- Another UID used the volume before. LeapMux binds each data directory to the UID that created it.
+
+**Fix**
+For a host directory, choose one:
+
+- Start the container as root with `LEAPMUX_UID` and `LEAPMUX_GID` set to the IDs of the directory's owner.
+- Give UID 1000 the directory on the host, such as `sudo chown -R 1000:1000 <host-directory>`.
+
+For a volume that another UID used, run the container under that UID again, or start with new volumes.
+
+See [Choosing the container user](/docs/admin/running-leapmux/#choosing-the-container-user).
 
 ### Storage env vars are ignored
 
@@ -180,7 +206,7 @@ Setting `LEAPMUX_HUB_STORAGE_TYPE=postgres` still starts the Hub with SQLite.
 `LEAPMUX_HUB_*` environment variables map only top-level keys and do not translate underscores into nested dots (`storage.type`, `storage.postgres.dsn`).
 
 **Fix**
-Configure external storage in `/data/hub/hub.yaml` (or via `--storage-type` and `--storage-postgres-dsn` flags):
+Configure external storage in `/home/leapmux/.config/leapmux/hub/hub.yaml` in a container, or in `~/.config/leapmux/hub/hub.yaml` on a host (or via `--storage-type` and `--storage-postgres-dsn` flags):
 
 ```yaml
 storage:

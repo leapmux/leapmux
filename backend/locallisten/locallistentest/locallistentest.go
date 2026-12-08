@@ -14,13 +14,19 @@ import (
 )
 
 // shortTempDir mints a fresh temp dir with the minimal prefix "lm" and
-// registers cleanup. The short prefix matters because downstream Unix
-// socket paths built under this dir (e.g. <dir>/.../hub.sock) must stay
-// within the 104-byte AF_UNIX sun_path limit on macOS; t.TempDir() embeds
-// the full test name and routinely exceeds that limit.
+// registers cleanup. The short path matters because downstream Unix
+// socket paths built under this dir (e.g. <dir>/.local/share/leapmux/solo/hub/hub.sock)
+// must stay within the 104-byte AF_UNIX sun_path limit on macOS; t.TempDir()
+// embeds the full test name and routinely exceeds that limit. On Unix the dir
+// sits in /tmp, because macOS puts $TMPDIR in a /var/folders path that alone
+// takes about half of the limit.
 func shortTempDir(t testing.TB) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "lm")
+	parent := "/tmp"
+	if runtime.GOOS == "windows" {
+		parent = ""
+	}
+	dir, err := os.MkdirTemp(parent, "lm")
 	if err != nil {
 		t.Fatalf("MkdirTemp: %v", err)
 	}

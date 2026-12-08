@@ -28,8 +28,9 @@ import (
 
 const (
 	defaultListen     = ":4327"
-	defaultConfigDir  = "~/.config/leapmux/hub"
-	defaultConfigFile = "~/.config/leapmux/hub/hub.yaml"
+	defaultConfigDir  = internalconfig.DefaultConfigRoot + "/hub"
+	defaultConfigFile = defaultConfigDir + "/hub.yaml"
+	defaultDataDir    = internalconfig.DefaultDataRoot + "/hub"
 	defaultLogLevel   = "info"
 )
 
@@ -671,8 +672,9 @@ const EnvironmentPrefix = "LEAPMUX_HUB_"
 // LoadOptions parameterizes differences between hub and solo/dev mode config loading.
 type LoadOptions struct {
 	DefaultListen     string         // default TCP listen address (hub: ":4327", solo: "127.0.0.1:4327")
-	DefaultConfigDir  string         // for data_dir resolution (e.g. "~/.config/leapmux/solo")
+	DefaultConfigDir  string         // resolves a relative data_dir when no config file exists (e.g. "~/.config/leapmux/solo")
 	DefaultConfigFile string         // default config file path
+	DefaultDataDir    string         // default data_dir (e.g. "~/.local/share/leapmux/solo")
 	CLIFlags          []string       // if non-nil, only register these flags (solo exposes a subset)
 	ExtraFlags        []ExtraFlagDef // additional flags not in the hub's allFlags list
 	SoloMode          bool           // set on resulting Config
@@ -729,6 +731,10 @@ func NewFlags(opts LoadOptions) *Flags {
 	if configFile == "" {
 		configFile = defaultConfigFile
 	}
+	dataDir := opts.DefaultDataDir
+	if dataDir == "" {
+		dataDir = defaultDataDir
+	}
 
 	// prefixFlags creates flagDefs by prepending a CLI and koanf prefix to
 	// a set of base definitions, replacing "{name}" in usage strings.
@@ -769,7 +775,7 @@ func NewFlags(opts LoadOptions) *Flags {
 
 	allFlags := []flagDef{
 		strSliceFlag("listen", "listen", "Server options", "listen address, a TCP address (':4327', '127.0.0.1:4327') or a local IPC URL ('unix:<path>', 'npipe:<name>'). The list is the bind set, and at least one local IPC address is always bound: the platform's local IPC URL is added when the list specifies none, so that leapmux keeps the access that socket carries. LEAPMUX_HUB_LISTEN takes the same addresses comma-delimited", nil),
-		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", "."),
+		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", dataDir),
 		strFlag("dev-frontend", "dev_frontend", "Server options", "frontend dev server URL for local development reverse proxy", ""),
 		strFlag("log-level", "log_level", "Server options", "log level (debug, info, warn, error)", defaultLogLevel),
 		// Storage configuration
@@ -1043,13 +1049,13 @@ func (c *Config) Validate() error {
 
 // DefaultHubDataDir returns the default hub data directory with ~ expanded.
 func DefaultHubDataDir() string {
-	return internalconfig.ExpandHome(defaultConfigDir)
+	return internalconfig.ExpandHome(defaultDataDir)
 }
 
 // DefaultHubDataDirHelp is the default data directory of the Hub as a help
 // text prints it: with "~", so the text never holds the home directory of the
 // machine that prints it.
-const DefaultHubDataDirHelp = defaultConfigDir
+const DefaultHubDataDirHelp = defaultDataDir
 
 // SQLiteDBPath returns the path to the SQLite database file.
 // Uses Storage.SQLite.Path if set, otherwise defaults to {DataDir}/hub.db.

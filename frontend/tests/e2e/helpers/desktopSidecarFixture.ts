@@ -28,7 +28,7 @@ import type {
 import type { SshTestDaemonHandle, SshTestDaemonOptions } from './sshFixture'
 import { Buffer } from 'node:buffer'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -144,9 +144,11 @@ export function systemOpenSshSupportsInteractiveAuth(): boolean {
 
 function createShortWorkDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'lm-'))
-  // Keep `<workDir>/.config/leapmux/solo/hub/hub.sock` under macOS's 103-byte
+  // Keep `<workDir>/.local/share/leapmux/solo/hub/hub.sock` within macOS's 103-byte
   // sockaddr_un.sun_path limit even when $TMPDIR is a long /var/folders/... path.
-  if (process.platform !== 'win32' && join(dir, '.config', 'leapmux', 'solo', 'hub', 'hub.sock').length > 100) {
+  // LeapMux resolves symbolic links in its data directory, and macOS's /var is a
+  // link to /private/var, so the check measures the resolved path.
+  if (process.platform !== 'win32' && join(realpathSync(dir), '.local', 'share', 'leapmux', 'solo', 'hub', 'hub.sock').length > 103) {
     rmSync(dir, { recursive: true, force: true })
     return mkdtempSync('/tmp/lm-')
   }

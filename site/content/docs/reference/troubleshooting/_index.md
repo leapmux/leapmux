@@ -51,7 +51,8 @@ Run these three commands first to narrow down the failing layer:
 | `start`, `disable`, or `deregister` refuses while running | `leapmux daemon <mode> stop` (or `restart`) | [Command refuses while instance is running](/docs/reference/troubleshooting/install-and-desktop/#command-refuses-while-instance-is-running) |
 | Data directory belongs to another instance | `leapmux daemon <mode> status --data-dir <path>` | [Data directory belongs to another instance](/docs/reference/troubleshooting/install-and-desktop/#data-directory-belongs-to-another-instance) |
 | Docker container exits immediately (`LEAPMUX_MODE`) | `docker logs <container>` | [Container exits immediately](/docs/reference/troubleshooting/install-and-desktop/#container-exits-immediately) |
-| Worker Docker container exits unregistered | `docker exec <container> /usr/local/bin/leapmux daemon worker status --data-dir /data/worker` | [Worker container is unregistered](/docs/reference/troubleshooting/install-and-desktop/#worker-container-is-unregistered) |
+| Worker Docker container exits unregistered | `docker exec <container> leapmux daemon worker status` | [Worker container is unregistered](/docs/reference/troubleshooting/install-and-desktop/#worker-container-is-unregistered) |
+| Docker container cannot write its volumes | `docker logs <container>` | [Container cannot write its data directory](/docs/reference/troubleshooting/install-and-desktop/#container-cannot-write-its-data-directory) |
 | `LEAPMUX_HUB_STORAGE_*` env vars are ignored | Check `hub.yaml` or `--storage-*` flags | [Storage env vars are ignored](/docs/reference/troubleshooting/install-and-desktop/#storage-env-vars-are-ignored) |
 | Port `4327` is already in use | `leapmux daemon hub restart --listen :4400` | [Port 4327 already in use](/docs/reference/troubleshooting/install-and-desktop/#port-4327-already-in-use) |
 | Connection refused from another machine | Check `--listen` (solo binds `127.0.0.1:4327`) | [Connection refused from another machine](/docs/reference/troubleshooting/install-and-desktop/#connection-refused-from-another-machine) |
@@ -80,7 +81,7 @@ Run these three commands first to narrow down the failing layer:
 | Invalid credentials, passkey failure, or email verification block | `leapmux admin user reset-password <user>` | [Invalid username or password](/docs/reference/troubleshooting/auth-and-data/#invalid-username-or-password) |
 | OAuth sign-in fails or provider button is hidden | `leapmux admin idp list` | [OAuth sign-in fails or provider is hidden](/docs/reference/troubleshooting/auth-and-data/#oauth-sign-in-fails-or-provider-is-hidden) |
 | OAuth app hangs, gets `permission_denied`, `invalid_grant`, or step-up refusal | `leapmux auth status` | [Consent page never appears](/docs/reference/troubleshooting/auth-and-data/#consent-page-never-appears) |
-| Workspaces or accounts vanish after restart | Verify `/data` volume or `--data-dir` | [Data disappears between restarts](/docs/reference/troubleshooting/auth-and-data/#data-disappears-between-restarts) |
+| Workspaces or accounts vanish after restart | Verify the Docker volumes or `--data-dir` | [Data disappears between restarts](/docs/reference/troubleshooting/auth-and-data/#data-disappears-between-restarts) |
 | Hub fails to start or decrypt after restoring a backup | Check `encryption.key` matches the database backup | [Hub fails to start or decrypt after restore](/docs/reference/troubleshooting/auth-and-data/#hub-fails-to-start-or-decrypt-after-restore) |
 
 ## Guides by area

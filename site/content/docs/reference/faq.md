@@ -31,13 +31,15 @@ The Worker stores agent transcripts, terminal output, and file/git state in its 
 
 Default locations:
 
-| Mode | Config and data directory |
+| Mode | Data directory |
 |---|---|
-| Solo | `~/.config/leapmux/solo/` (split into `hub/` and `worker/` subdirectories) |
-| Dev | `~/.config/leapmux/dev/` (split into `hub/` and `worker/` subdirectories) |
-| Hub | `~/.config/leapmux/hub/` (`hub.db`, `encryption.key`) |
-| Worker | `~/.config/leapmux/worker/` (`worker.db`, `state.json`) |
-| Docker | `/data/<mode>/` inside the `/data` volume |
+| Solo | `~/.local/share/leapmux/solo/` (split into `hub/` and `worker/` subdirectories) |
+| Dev | `~/.local/share/leapmux/dev/` (split into `hub/` and `worker/` subdirectories) |
+| Hub | `~/.local/share/leapmux/hub/` (`hub.db`, `encryption.key`) |
+| Worker | `~/.local/share/leapmux/worker/` (`worker.db`, `state.json`) |
+| Docker | `/home/leapmux/.local/share/leapmux/<mode>/` inside the data volume |
+
+Each mode reads its optional config file from `~/.config/leapmux/<mode>/<mode>.yaml`.
 
 See [Configuration Reference](/docs/admin/configuration-reference/) and [Encryption & Data](/docs/admin/encryption-and-data/).
 
@@ -114,7 +116,7 @@ Choose the Desktop app for a self-contained local setup or stronger client integ
 |---|---|
 | Desktop app | Download and install the newer release from the [Releases page](https://github.com/leapmux/leapmux/releases) |
 | CLI binary | Replace the `leapmux` binary from the newer release archive |
-| Docker | Pull the newer image tag (`:latest`, `:<version>`, or `:<major>`) and recreate the container against the same `/data` volume |
+| Docker | Pull the newer image tag (`:latest`, `:<version>`, or `:<major>`) and recreate the container against the same volumes |
 
 Database migrations run automatically on startup.
 

@@ -76,7 +76,7 @@ The command generates the Worker's long-term identity keypairs, registers them w
 leapmux daemon worker start
 ```
 
-The first `start` configures login or boot startup; see [Starting and Stopping](/docs/admin/starting-and-stopping/). In Docker, run the Worker container against the same `/data` volume instead; see [Running a Worker container](/docs/admin/running-leapmux/#running-hub-dev-and-worker-containers).
+The first `start` configures login or boot startup; see [Starting and Stopping](/docs/admin/starting-and-stopping/). In Docker, run the Worker container against the same volumes instead; see [Running a Worker container](/docs/admin/running-leapmux/#running-hub-dev-and-worker-containers).
 
 {{% /steps %}}
 
@@ -97,7 +97,7 @@ If `daemon worker register` stops before completing (Ctrl+C or timeout), run the
 
 ## Files in the Worker data directory
 
-`--data-dir` defaults to `.` (resolving against the config file directory, or `~/.config/leapmux/worker` without one):
+`--data-dir` defaults to `~/.local/share/leapmux/worker`. A relative path resolves against the directory of the config file:
 
 | File | Contents | Secret | Back up |
 | --- | --- | --- | --- |

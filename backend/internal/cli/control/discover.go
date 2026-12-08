@@ -8,7 +8,9 @@ import (
 	"sync"
 	"time"
 
+	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 const localHubProbeTimeout = 150 * time.Millisecond
@@ -18,17 +20,13 @@ const localHubProbeTimeout = 150 * time.Millisecond
 // `leapmux up`. Priority order is deterministic: solo, then dev, then
 // standalone.
 //
-// On Unix, solo and dev Hubs bind `<config-parent>/{solo,dev}/hub/hub.sock`
-// (and standalone Hub binds `<config-parent>/hub/hub.sock`), staying isolated
-// inside any test's `LEAPMUX_CONTROL_CONFIG_DIR` temp directory. On Windows,
-// local Hubs bind the per-user named pipe `npipe:leapmux-hub-<SID>`.
+// On Unix, solo and dev Hubs bind `<data-root>/{solo,dev}/hub/hub.sock`, and
+// a standalone Hub binds `<data-root>/hub/hub.sock`, where LocalDataRoot gives
+// the data root. On Windows, local Hubs bind the per-user named pipe
+// `npipe:leapmux-hub-<SID>`. LEAPMUX_CONTROL_CONFIG_DIR isolates the CLI, so
+// with it set, no Hub is discovered on any platform.
 func DiscoverLocalHub() string {
-	dir, err := ConfigDir()
-	if err != nil {
-		return ""
-	}
-	parent := filepath.Dir(dir)
-	candidates := localHubCandidates(parent)
+	candidates := localHubCandidates()
 	if len(candidates) == 0 {
 		return ""
 	}
@@ -74,10 +72,25 @@ func DiscoverLocalHub() string {
 	return ""
 }
 
-func localHubCandidates(configParent string) []string {
+// LocalDataRoot returns the data root of the local LeapMux instances with ~
+// expanded: each mode keeps its default data directory in it. It returns ""
+// when LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from the files of its
+// account, so that an isolated run never reaches the account's own Hub, or
+// when the home directory is unknown.
+func LocalDataRoot() string {
+	if os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != "" {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return pathutil.ExpandHome(internalconfig.DefaultDataRoot, home)
+}
+
+func localHubCandidates() []string {
 	if runtime.GOOS == "windows" {
-		// Respect an explicit LEAPMUX_CONTROL_CONFIG_DIR override so isolated
-		// runs and tests never escape to a host-level per-user named pipe.
+		// An isolated run never escapes to the per-user named pipe of the host.
 		if os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != "" {
 			return nil
 		}
@@ -86,35 +99,19 @@ func localHubCandidates(configParent string) []string {
 		}
 		return nil
 	}
-	roots := []string{configParent}
-	// When XDG_CONFIG_HOME is set (without an explicit LEAPMUX_CONTROL_CONFIG_DIR
-	// override), also probe ~/.config/leapmux because Hub/solo default data dirs
-	// live under ~/.config/leapmux/{solo,dev,hub}.
-	if os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") == "" && os.Getenv("XDG_CONFIG_HOME") != "" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			fallback := filepath.Join(home, ".config", "leapmux")
-			if fallback != configParent {
-				roots = append(roots, fallback)
-			}
-		}
+	root := LocalDataRoot()
+	if root == "" {
+		return nil
 	}
 	var out []string
-	seen := map[string]bool{}
-	for _, root := range roots {
-		for _, dataDir := range []string{
-			filepath.Join(root, "solo", "hub"),
-			filepath.Join(root, "dev", "hub"),
-			filepath.Join(root, "hub"),
-		} {
-			sock := locallisten.DefaultHubSocketPath(dataDir)
-			if seen[sock] {
-				continue
-			}
-			seen[sock] = true
-			if _, err := os.Stat(sock); err == nil {
-				if addr, err := locallisten.DefaultHubAddress(dataDir); err == nil {
-					out = append(out, addr)
-				}
+	for _, dataDir := range []string{
+		filepath.Join(root, "solo", "hub"),
+		filepath.Join(root, "dev", "hub"),
+		filepath.Join(root, "hub"),
+	} {
+		if _, err := os.Stat(locallisten.DefaultHubSocketPath(dataDir)); err == nil {
+			if addr, err := locallisten.DefaultHubAddress(dataDir); err == nil {
+				out = append(out, addr)
 			}
 		}
 	}

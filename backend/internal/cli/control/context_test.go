@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 )
 
 func TestContextConfig_LoadSaveClear(t *testing.T) {
@@ -111,19 +112,11 @@ func TestDiscoverLocalHub_FindsLiveSoloSocketAndIgnoresStale(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
-	// Use a short temp dir so Unix socket path stays under 104 bytes on macOS.
-	root, err := os.MkdirTemp("", "lmxdisc-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	cfgDir := filepath.Join(root, "control")
+	root := isolateLocalDataRoot(t, "lmxdisc-*")
 	soloHubDir := filepath.Join(root, "solo", "hub")
 	devHubDir := filepath.Join(root, "dev", "hub")
-	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 	require.NoError(t, os.MkdirAll(soloHubDir, 0o700))
 	require.NoError(t, os.MkdirAll(devHubDir, 0o700))
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
-	t.Setenv("LEAPMUX_HUB", "")
 
 	// Stale solo socket file (no listener) -> ignored.
 	staleSock := filepath.Join(soloHubDir, "hub.sock")
@@ -170,19 +163,13 @@ func TestDiscoverLocalHub_PrefersHighestPriorityUnderConcurrentProbes(t *testing
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
-	root, err := os.MkdirTemp("", "lmxprio-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	cfgDir := filepath.Join(root, "control")
+	root := isolateLocalDataRoot(t, "lmxprio-*")
 	soloDir := filepath.Join(root, "solo", "hub")
 	devDir := filepath.Join(root, "dev", "hub")
 	hubDir := filepath.Join(root, "hub")
-	for _, d := range []string{cfgDir, soloDir, devDir, hubDir} {
+	for _, d := range []string{soloDir, devDir, hubDir} {
 		require.NoError(t, os.MkdirAll(d, 0o700))
 	}
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
-	t.Setenv("LEAPMUX_HUB", "")
 
 	listen := func(path string) net.Listener {
 		ln, listenErr := net.Listen("unix", path)
@@ -266,16 +253,9 @@ func TestConfiguredDefaultHub_SkipsLocalDiscoveryAndHonorsPrecedence(t *testing.
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
-	root, err := os.MkdirTemp("", "lmxcfg-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	cfgDir := filepath.Join(root, "control")
+	root := isolateLocalDataRoot(t, "lmxcfg-*")
 	soloDir := filepath.Join(root, "solo", "hub")
-	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 	require.NoError(t, os.MkdirAll(soloDir, 0o700))
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
-	t.Setenv("LEAPMUX_HUB", "")
 
 	soloSock := filepath.Join(soloDir, "hub.sock")
 	ln, err := net.Listen("unix", soloSock)
@@ -421,18 +401,13 @@ func TestDiscoverLocalHub_AllDeadOrMissingAndStandaloneFallback(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
-	root, err := os.MkdirTemp("", "lmxdead-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	cfgDir := filepath.Join(root, "control")
+	root := isolateLocalDataRoot(t, "lmxdead-*")
 	soloDir := filepath.Join(root, "solo", "hub")
 	devDir := filepath.Join(root, "dev", "hub")
 	hubDir := filepath.Join(root, "hub")
-	for _, d := range []string{cfgDir, soloDir, devDir, hubDir} {
+	for _, d := range []string{soloDir, devDir, hubDir} {
 		require.NoError(t, os.MkdirAll(d, 0o700))
 	}
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
 
 	// No socket files at all -> empty string.
 	assert.Empty(t, control.DiscoverLocalHub())
@@ -466,6 +441,67 @@ func TestDiscoverLocalHub_AllDeadOrMissingAndStandaloneFallback(t *testing.T) {
 	require.NoError(t, os.Remove(soloSock))
 	require.NoError(t, os.Remove(devSock))
 	assert.Equal(t, "unix:"+hubSock, control.DiscoverLocalHub())
+}
+
+// LEAPMUX_CONTROL_CONFIG_DIR isolates the CLI from the files of its account,
+// so discovery must not reach a live Hub of that account, and the data root
+// that the doctor probes is empty too.
+func TestDiscoverLocalHub_IsolatedCLIIgnoresTheAccountsLiveHub(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
+	}
+	root := isolateLocalDataRoot(t, "lmxiso-*")
+	soloDir := filepath.Join(root, "solo", "hub")
+	require.NoError(t, os.MkdirAll(soloDir, 0o700))
+	soloSock := filepath.Join(soloDir, "hub.sock")
+	ln, err := net.Listen("unix", soloSock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	require.Equal(t, "unix:"+soloSock, control.DiscoverLocalHub(), "the account's own Hub is live")
+
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+	assert.Empty(t, control.LocalDataRoot())
+	assert.Empty(t, control.DiscoverLocalHub())
+}
+
+func TestLocalDataRoot(t *testing.T) {
+	t.Run("follows the home directory", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", "")
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux"), control.LocalDataRoot())
+	})
+	t.Run("ignores XDG_CONFIG_HOME, which holds no data of the instances", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", "")
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "elsewhere"))
+		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux"), control.LocalDataRoot())
+	})
+	t.Run("is empty for an isolated CLI", func(t *testing.T) {
+		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+		assert.Empty(t, control.LocalDataRoot())
+	})
+}
+
+// isolateLocalDataRoot isolates the test's home directory, and checks that
+// discovery probes the data root in it.
+func isolateLocalDataRoot(t *testing.T, pattern string) string {
+	t.Helper()
+	root := controltest.IsolateLocalDataRoot(t, pattern)
+	require.Equal(t, root, control.LocalDataRoot())
+	return root
 }
 
 func TestCanonicalHubURL(t *testing.T) {

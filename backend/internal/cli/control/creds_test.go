@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 )
 
 // TestDeleteCredentials_SweepsWhatAnInterruptedWriteLeft is what makes
@@ -262,16 +264,9 @@ func TestResolveDefaultHub_ReturnsSourceProvenance(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Unix socket discovery applies only to non-Windows hosts")
 		}
-		root, err := os.MkdirTemp("", "lmxsrc-*")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-		cfgDir := filepath.Join(root, "control")
+		root := controltest.IsolateLocalDataRoot(t, "lmxsrc-*")
 		soloDir := filepath.Join(root, "solo", "hub")
-		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 		require.NoError(t, os.MkdirAll(soloDir, 0o700))
-		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
-		t.Setenv("LEAPMUX_HUB", "")
 
 		sockPath := filepath.Join(soloDir, "hub.sock")
 		ln, err := net.Listen("unix", sockPath)

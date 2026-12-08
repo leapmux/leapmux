@@ -58,12 +58,14 @@ func TestSoloLoadOptionsDerivesEachModesDefaults(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:4327", solo.DefaultListen, "solo binds loopback only")
 	assert.Equal(t, "~/.config/leapmux/solo", solo.DefaultConfigDir)
 	assert.Equal(t, "~/.config/leapmux/solo/solo.yaml", solo.DefaultConfigFile)
+	assert.Equal(t, "~/.local/share/leapmux/solo", solo.DefaultDataDir, "data lives apart from configuration")
 	assert.True(t, solo.SoloMode, "solo mode injects the soloUser; dev does not")
 
 	dev, devMode := soloLoadOptions(Config{DevMode: true})
 	assert.Equal(t, "dev", devMode)
 	assert.Equal(t, ":4327", dev.DefaultListen, "dev serves a frontend from another origin")
 	assert.Equal(t, "~/.config/leapmux/dev/dev.yaml", dev.DefaultConfigFile)
+	assert.Equal(t, "~/.local/share/leapmux/dev", dev.DefaultDataDir)
 	assert.False(t, dev.SoloMode)
 
 	// The lists the CLI used to duplicate. Asserting them HERE is what makes the
@@ -77,12 +79,14 @@ func TestSoloLoadOptionsDerivesEachModesDefaults(t *testing.T) {
 		Listen:     "0.0.0.0:9999",
 		ConfigDir:  "/tmp/cd",
 		ConfigFile: "/tmp/cf.yaml",
+		DataDir:    "/tmp/dd",
 		CLIFlags:   []string{"listen"},
 		ExtraFlags: []hubconfig.ExtraFlagDef{},
 	})
 	assert.Equal(t, "0.0.0.0:9999", custom.DefaultListen)
 	assert.Equal(t, "/tmp/cd", custom.DefaultConfigDir)
 	assert.Equal(t, "/tmp/cf.yaml", custom.DefaultConfigFile)
+	assert.Equal(t, "/tmp/dd", custom.DefaultDataDir)
 	assert.Equal(t, []string{"listen"}, custom.CLIFlags)
 	assert.Empty(t, custom.ExtraFlags, "an explicit empty list is not 'unset'")
 }

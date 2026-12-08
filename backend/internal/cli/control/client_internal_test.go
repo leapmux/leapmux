@@ -30,6 +30,7 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 )
 
 func TestClientServiceAccessors_KeepAuthenticationAndLargeResponses(t *testing.T) {
@@ -555,17 +556,10 @@ func TestNewClientFromEnv_SetsHubSourceProvenance(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("Unix socket discovery applies only to non-Windows hosts")
 		}
-		root, err := os.MkdirTemp("", "lmxenvsrc-*")
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-		cfgDir := filepath.Join(root, "control")
+		root := controltest.IsolateLocalDataRoot(t, "lmxenvsrc-*")
 		soloDir := filepath.Join(root, "solo", "hub")
-		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 		require.NoError(t, os.MkdirAll(soloDir, 0o700))
-		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
 		t.Setenv("LEAPMUX_CONTROL_SOCK", "")
-		t.Setenv("LEAPMUX_HUB", "")
 
 		sockPath := filepath.Join(soloDir, "hub.sock")
 		ln, err := net.Listen("unix", sockPath)

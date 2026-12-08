@@ -20,7 +20,7 @@ func TestWorkerPinListForwardsItsArguments(t *testing.T) {
 	home := t.TempDir()
 	selected := t.TempDir()
 	for directory, id := range map[string]string{
-		filepath.Join(home, ".config", "leapmux", "worker"): "default-worker",
+		filepath.Join(home, ".local", "share", "leapmux", "worker"): "default-worker",
 		selected: "selected-worker",
 	} {
 		store, err := crossworker.NewPinStore(directory)

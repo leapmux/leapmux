@@ -36,6 +36,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	"github.com/leapmux/leapmux/internal/util/pkce"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -1538,16 +1539,11 @@ func TestRunAuthLogin_IgnoresAutoDiscoveredLocalSoloSocket(t *testing.T) {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
 	isolateCLIEnv(t)
-
-	root, err := os.MkdirTemp("", "lmxlogin-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	cfgDir := filepath.Join(root, "control")
+	// LEAPMUX_CONTROL_CONFIG_DIR turns discovery off, so this test isolates
+	// the home directory instead.
+	root := controltest.IsolateLocalDataRoot(t, "lmxlogin-*")
 	soloDir := filepath.Join(root, "solo", "hub")
-	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 	require.NoError(t, os.MkdirAll(soloDir, 0o700))
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
 
 	soloSock := filepath.Join(soloDir, "hub.sock")
 	ln, err := net.Listen("unix", soloSock)
@@ -2138,16 +2134,11 @@ func TestAuthCommands_NoticeAutoDiscoveredLocalHubInTextMode(t *testing.T) {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
 	isolateCLIEnv(t)
-
-	root, err := os.MkdirTemp("", "lmxnot-*")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
-	cfgDir := filepath.Join(root, "control")
+	// LEAPMUX_CONTROL_CONFIG_DIR turns discovery off, so this test isolates
+	// the home directory instead.
+	root := controltest.IsolateLocalDataRoot(t, "lmxnot-*")
 	soloDir := filepath.Join(root, "solo", "hub")
-	require.NoError(t, os.MkdirAll(cfgDir, 0o700))
 	require.NoError(t, os.MkdirAll(soloDir, 0o700))
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
 
 	soloSock := filepath.Join(soloDir, "hub.sock")
 	sockURL := "unix:" + soloSock
