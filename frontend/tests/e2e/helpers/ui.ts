@@ -1851,14 +1851,19 @@ export async function chooseSettingsOption(page: Page, testId: string) {
 }
 
 /**
+ * The option rows of an open settings menu. The menu draws up to seven options as radio items and a longer list as a
+ * filterable list box. Both carry the test ID `<groupId>-<value>`. A row's label element and the filter box carry test
+ * IDs with the same prefix, so the selector reads the rows by their role alone.
+ */
+const SETTINGS_OPTION_ROWS = '[role="menuitemradio"], [role="option"]'
+
+/**
  * Return the values that the settings menu offers for one option group, in menu order.
- * The menu draws up to seven options as radio items and a longer list as a filterable list box. Both carry the test
- * ID `<groupId>-<value>`. The function reads the option rows by their role, so a row's label element and the filter
- * box, which carry test IDs with the same prefix, stay out of the list. It closes the menus before it returns.
+ * The function reads the rows of {@link SETTINGS_OPTION_ROWS}. It closes the menus before it returns.
  */
 export async function offeredSettingsOptions(page: Page, groupId: string): Promise<string[]> {
   const menu = await openSettingsMenu(page, groupId)
-  const testIds = await menu.locator('[role="menuitemradio"], [role="option"]')
+  const testIds = await menu.locator(SETTINGS_OPTION_ROWS)
     .evaluateAll(rows => rows.map(row => row.getAttribute('data-testid') ?? ''))
   await closeComposerMenus(page)
   const prefix = `${groupId}-`
@@ -1896,7 +1901,7 @@ export async function expectSettingsOptionChosen(page: Page, testId: string) {
 export async function expectNoSettingsOptionChosen(page: Page, groupId: string) {
   await expect(async () => {
     const menu = await openSettingsMenu(page, groupId)
-    await expect(menu.locator('[role="menuitemradio"], [role="option"]')).not.toHaveCount(0)
+    await expect(menu.locator(SETTINGS_OPTION_ROWS)).not.toHaveCount(0)
     await expect(menu.locator('[role="menuitemradio"][aria-checked="true"], [role="option"][aria-selected="true"]')).toHaveCount(0)
   }).toPass()
   await closeComposerMenus(page)

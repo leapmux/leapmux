@@ -6,10 +6,9 @@ import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { currentNativeAgent, nativeOptionValue } from '../helpers/nativeScenario'
-import { chooseNativeModel, exerciseModelSwitchKeepsOption, expectEffortHiddenForModel, waitForNativeOptionApplied } from '../helpers/nativeSettings'
-import { withNativeWorker } from '../helpers/nativeWorker'
-import { retryUntilPass } from '../helpers/retryUntilPass'
+import { chooseNativeModel, exerciseModelSwitchKeepsOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { withUnsetEffortWorker } from '../helpers/unsetEffortWorker'
 import { nativeContext } from './scenarios'
 import { exerciseCopilotPlanAndEffort } from './settingsScenario'
 
@@ -76,25 +75,6 @@ const UNSET_EFFORT = {
   optionValues: { effort: '' },
 }
 
-/**
- * Run `use` against a private Worker that has no operator default effort.
- * The suite Workers set `LEAPMUX_COPILOT_DEFAULT_EFFORT`, which gives every new agent a pinned effort. An empty value
- * reads as unset.
- */
-async function withUnsetEffortWorker(native: ManagedNativeScenarioContext, use: (context: ManagedNativeScenarioContext) => Promise<void>): Promise<void> {
-  await withNativeWorker(
-    native.leapmuxServer,
-    {
-      dataDirPrefix: 'copilot-unset-effort-worker',
-      workerName: 'Copilot unset effort Worker',
-      env: { LEAPMUX_COPILOT_DEFAULT_EFFORT: '' },
-    },
-    async ({ server }) => {
-      await use({ ...native, leapmuxServer: server })
-    },
-  )
-}
-
 // The mock catalog gives gpt-4o no reasoning tier, so Copilot offers no effort control (`copilot/catalog.go`).
 // The Worker clears Low on the switch to gpt-4o (`clearEffortUnsupportedByModel`), so the update states the model
 // alone, and the switch clears the session's override (`modelSwitchEffort`). Back on gpt-5.4 the session runs the
@@ -111,9 +91,7 @@ copilotTest('hides the effort for a model without levels and stops stating the c
     })
   await expectEffortHiddenForModel(native, { model: MOCK_MODELS.goose, effortGroupId: 'effort' })
   await chooseNativeModel(native, MOCK_MODELS.gooseReasoning)
-  await retryUntilPass(async () => {
-    expect(nativeOptionValue(await currentNativeAgent(native), 'effort') ?? '', 'the Worker reports no effort').toBe('')
-  })
+  await waitForUnsetEffort(native, '')
   await expectSettingsChip(native.page, UNSET_EFFORT_LABEL)
   expect((await sendNativeAnswer(native, 'Reply once after the model round trip.', 'The round trip answered.')).body)
     .toMatchObject({
@@ -132,14 +110,11 @@ copilotTest('a new agent runs the effort that Copilot chooses', async ({ authent
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  await withUnsetEffortWorker(native, async (context) => {
+  await withUnsetEffortWorker(native, 'LEAPMUX_COPILOT_DEFAULT_EFFORT', async (context) => {
     await openNativeAgent(context, { directoryPrefix: 'copilot-unset-effort-', overrides: UNSET_EFFORT })
     await waitForNativeSettingsHydrated(page)
-    await retryUntilPass(async () => {
-      const current = await currentNativeAgent(context)
-      expect(nativeOptionValue(current, 'model')).toBe(MOCK_MODELS.openai)
-      expect(nativeOptionValue(current, 'effort') ?? '', 'the Worker reports no effort').toBe('')
-    })
+    await waitForNativeOptionApplied(context, 'model', MOCK_MODELS.openai)
+    await waitForUnsetEffort(context, '')
     await expectSettingsChip(page, UNSET_EFFORT_LABEL)
     expect((await sendNativeAnswer(context, 'Reply once at the effort that Copilot chooses.', 'Copilot chose the effort.')).body)
       .toMatchObject({ model: MOCK_MODELS.openai, reasoning_effort: 'medium' })

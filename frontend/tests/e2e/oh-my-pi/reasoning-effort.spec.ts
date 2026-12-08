@@ -1,6 +1,5 @@
 import type { MockModelRule } from '../helpers/mockModelScript'
 import type { ModelScript } from '../helpers/modelScriptFixture'
-import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -9,12 +8,10 @@ import { MOCK_MODELS, MOCK_PROVIDER_IDS, OH_MY_PI_ALT_MODEL_ID, OH_MY_PI_ALT_MOD
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
-import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
-import { withNativeWorker } from '../helpers/nativeWorker'
+import { nativeOptionGroup } from '../helpers/nativeScenario'
+import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
 import { ohMyPiAgentDirectory } from '../helpers/ohMyPiEnvironment'
-import { retryUntilPass } from '../helpers/retryUntilPass'
 import { getGlobalState } from '../helpers/server'
 import { ARITHMETIC_ANSWER_TEXT, ARITHMETIC_PROMPT, chooseSettingsOption, expectAssistantAnswer, expectSettingsChip, expectSettingsOptionChosen, sendMessage, waitForAgentIdle, waitForNativeSettingsHydrated, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { OH_MY_PI_YOLO, ohMyPiTest } from '../ohmypi-fixtures'
@@ -173,14 +170,13 @@ ohMyPiTest('shows the thinking level that omp runs for a new agent', async ({ pa
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  await withUnsetEffortWorker(native, async (context) => {
-    await openNativeAgent(context, { overrides: UNSET_EFFORT })
-    const { level, name } = await waitForObservedEffort(context, OH_MY_PI_LEVEL)
-    await expectSettingsChip(page, `${name} (configured)`)
-    const request = await sendNativeAnswer(context, 'Reply once at the level that omp chose.', 'omp answered at its own level.')
-    expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: level })
-    await waitForObservedEffort(context, OH_MY_PI_LEVEL)
-  })
+  await openNativeAgent(native, { overrides: UNSET_EFFORT })
+  const effort = nativeOptionGroup(await waitForUnsetEffort(native, OH_MY_PI_LEVEL), 'effort')
+  const level = effort?.observedValue ?? ''
+  await expectSettingsChip(page, `${effort?.options.find(option => option.id === level)?.name ?? level} (configured)`)
+  const request = await sendNativeAnswer(native, 'Reply once at the level that omp chose.', 'omp answered at its own level.')
+  expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: level })
+  await waitForUnsetEffort(native, OH_MY_PI_LEVEL)
 })
 
 // A configuration of omp that selects its own auto makes omp run its auto for an agent that states no level. omp then
@@ -195,31 +191,15 @@ ohMyPiTest('shows Auto as configured for a new agent when the omp configuration 
   })
   const judgedPrompts = await scriptOhMyPiJudge(modelScript)
   await withOhMyPiConfiguration(leapmuxServer.agentEnv, { defaultThinkingLevel: 'auto' }, async () => {
-    await withUnsetEffortWorker(native, async (context) => {
-      await openNativeAgent(context, { overrides: UNSET_EFFORT })
-      await waitForObservedEffort(context, /^auto$/)
-      await expectSettingsChip(page, 'Auto (configured)')
-      const request = await sendNativeAnswer(context, 'Reply once at the level that omp judged.', 'omp answered at the judged level.')
-      expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: 'low' })
-      expect(await judgedPrompts(), 'omp asked the judge before the prompt').toBe(1)
-      await waitForObservedEffort(context, /^auto$/)
-    })
+    await openNativeAgent(native, { overrides: UNSET_EFFORT })
+    await waitForUnsetEffort(native, 'auto')
+    await expectSettingsChip(page, 'Auto (configured)')
+    const request = await sendNativeAnswer(native, 'Reply once at the level that omp judged.', 'omp answered at the judged level.')
+    expect(request.body).toMatchObject({ model: MOCK_MODELS.ohMyPi, reasoning_effort: 'low' })
+    expect(await judgedPrompts(), 'omp asked the judge before the prompt').toBe(1)
+    await waitForUnsetEffort(native, 'auto')
   })
 })
-
-/**
- * Wait until the Worker reports a level that matches `level` as the one that runs for an effort that nobody chose,
- * and return it with its menu name. The effort stays unstored: the group has no current value, only the observed one.
- */
-async function waitForObservedEffort(context: ManagedNativeScenarioContext, level: RegExp): Promise<{ level: string, name: string }> {
-  return retryUntilPass(async () => {
-    const effort = nativeOptionGroup(await currentNativeAgent(context), 'effort')
-    expect(effort?.currentValue ?? '', 'the Worker stores no effort that nobody chose').toBe('')
-    const observed = effort?.observedValue ?? ''
-    expect(observed, 'the Worker reports the level that omp runs').toMatch(level)
-    return { level: observed, name: effort?.options.find(option => option.id === observed)?.name ?? observed }
-  })
-}
 
 /**
  * Answer the judge of omp's own auto for the prompts of `modelScript`, and return a function that counts the questions
@@ -251,23 +231,4 @@ async function withOhMyPiConfiguration(agentEnv: Record<string, string>, changes
     }),
     runDir: getGlobalState().tmpDir,
   }, use)
-}
-
-/**
- * Run `use` against a private Worker that has no operator default effort.
- * The suite Workers set `LEAPMUX_OHMYPI_DEFAULT_EFFORT`, which gives every new agent a pinned effort. An empty value
- * reads as unset, so an agent of this Worker opens with no effort.
- */
-async function withUnsetEffortWorker(native: ManagedNativeScenarioContext, use: (context: ManagedNativeScenarioContext) => Promise<void>): Promise<void> {
-  await withNativeWorker(
-    native.leapmuxServer,
-    {
-      dataDirPrefix: 'omp-unset-effort-worker',
-      workerName: 'Oh My Pi unset effort Worker',
-      env: { LEAPMUX_OHMYPI_DEFAULT_EFFORT: '' },
-    },
-    async ({ server }) => {
-      await use({ ...native, leapmuxServer: server })
-    },
-  )
 }

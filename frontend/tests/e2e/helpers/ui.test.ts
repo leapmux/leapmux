@@ -49,6 +49,7 @@ import {
   expectAgentTabCount,
   expectDialogStaysOpen,
   expectNoControlBanner,
+  expectNoSettingsOptionChosen,
   expectPermissionShortcuts,
   expectRowsInOrder,
   focusComposer,
@@ -1429,6 +1430,57 @@ describe('offeredSettingsOptions', () => {
 
   it.each(['effort-high', 'permissionMode-', ''])('fails for an option row whose test ID is not "<groupId>-<value>": %j', async (testId) => {
     await expect(offeredSettingsOptions(menuWith([testId]).page, 'permissionMode')).rejects.toThrow('is not "permissionMode-<value>"')
+  })
+})
+
+describe('expectNoSettingsOptionChosen', () => {
+  const OPTION_ROWS = '[role="menuitemradio"], [role="option"]'
+  const SELECTED_ROWS = '[role="menuitemradio"][aria-checked="true"], [role="option"][aria-selected="true"]'
+
+  /** A settings menu with `rows` option rows, `selected` of them selected. It records each count check. */
+  function menuWith(counts: { rows: number, selected: number }) {
+    const log: string[] = []
+    const checks: string[] = []
+    const groupPopover = opaqueHandle<PlaywrightLocator>({
+      locator: (selector: string) => {
+        const count = { [OPTION_ROWS]: counts.rows, [SELECTED_ROWS]: counts.selected }[selector]
+        if (count === undefined)
+          throw new Error(`The menu has no locator for ${selector}.`)
+        return fakeLocator((check) => {
+          checks.push(`${selector} ${check.isNot ? 'not ' : ''}${check.expression} ${check.expectedNumber}`)
+          return check.expression === 'to.have.count' && check.expectedNumber === count
+        })
+      },
+    })
+    const page = plusMenuPage({
+      popover: opaqueHandle<PlaywrightLocator>({}),
+      groupPopover,
+      log,
+    })
+    return { page, log, checks }
+  }
+
+  it('accepts a menu that offers options and selects none, and closes the menus', async () => {
+    const { page, log, checks } = menuWith({ rows: 3, selected: 0 })
+    await expectNoSettingsOptionChosen(page, 'effort')
+    expect(checks).toEqual([
+      `${OPTION_ROWS} not to.have.count 0`,
+      `${SELECTED_ROWS} to.have.count 0`,
+    ])
+    expect(log.at(-2)).toBe('close-menus')
+  })
+
+  it('rejects a menu that selects an option', async () => {
+    const { page, checks } = menuWith({ rows: 3, selected: 1 })
+    await expect(expectNoSettingsOptionChosen(page, 'effort')).rejects.toThrow('toHaveCount')
+    expect(checks).toHaveLength(2)
+  })
+
+  // A menu that has not drawn its options selects none either, so the empty menu must fail before the selection check.
+  it('rejects a menu without an option row before it reads the selection', async () => {
+    const { page, checks } = menuWith({ rows: 0, selected: 0 })
+    await expect(expectNoSettingsOptionChosen(page, 'effort')).rejects.toThrow('toHaveCount')
+    expect(checks).toEqual([`${OPTION_ROWS} not to.have.count 0`])
   })
 })
 

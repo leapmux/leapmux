@@ -3,7 +3,7 @@ import type { MockModelRequestRecord } from './mockModelScript'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence, exerciseNativePlanWithEffort, expectEffortHiddenForModel, expectSettingsOptionsOffered } from './nativeSettings'
+import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativeOptionSequence, exerciseNativePlanWithEffort, expectEffortHiddenForModel, expectSettingsOptionsOffered, waitForUnsetEffort } from './nativeSettings'
 
 /**
  * The page, menu, and turn events of one scenario, in order, and the answers of its turns. `applied` holds the value
@@ -102,6 +102,7 @@ vi.mock('./nativeScenario', async () => {
         id: groupId,
         mutable: browser.mutable,
         options: (levels ?? ['low', 'high']).map(id => ({ id })),
+        currentValue: browser.applied[groupId] ?? '',
         observedValue: browser.modelObserved[browser.applied.model ?? ''] ?? '',
       }
     },
@@ -525,6 +526,8 @@ describe('exerciseEffortModelRoundTrip', () => {
     expect(browser.workerStates).toContainEqual({ model: 'plain', effort: 'off' })
     expect(browser.applied).toEqual({ model: 'start', effort: 'off' })
     expect(browser.events).toContain('chosen effort-off')
+    expect(browser.events).not.toContain('none chosen effort')
+    expect(browser.events.filter(event => event.startsWith('chip '))).toEqual([])
     expect(proof).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stepIndex: 0 }))
     expect(browser.answers).toHaveLength(1)
   })
@@ -576,6 +579,11 @@ describe('exerciseEffortModelRoundTrip', () => {
     expect(browser.events).toEqual([])
   })
 
+  it('rejects an empty selection before any step', async () => {
+    await expect(exerciseEffortModelRoundTrip(context, { ...options, settled: '' })).rejects.toThrow('State an effort that nobody chose as { observed }')
+    expect(browser.events).toEqual([])
+  })
+
   describe('with an observed outcome', () => {
     beforeEach(() => {
       browser.modelLevels = {
@@ -598,6 +606,8 @@ describe('exerciseEffortModelRoundTrip', () => {
       expect(browser.events).toContain('none chosen effort')
       expect(browser.events).toContain('chip Low (configured)')
       expect(browser.events.filter(event => event.startsWith('chosen effort-'))).toEqual(['chosen effort-high'])
+      const turn = browser.events.indexOf('turn Reply once after the model round trip.')
+      expect(browser.events.slice(turn - 2, turn), 'the menu and the chip checks come before the next turn').toEqual(['none chosen effort', 'chip Low (configured)'])
       expect(proof).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stepIndex: 0 }))
     })
 
@@ -617,7 +627,7 @@ describe('exerciseEffortModelRoundTrip', () => {
         settled: { observed: 'low' },
       }))
         .rejects
-        .toThrow('holds no chosen effort')
+        .toThrow('the Worker stores no effort that nobody chose')
       expect(browser.answers).toEqual([])
     })
 
@@ -627,8 +637,61 @@ describe('exerciseEffortModelRoundTrip', () => {
         settled: { observed: 'high' },
       }))
         .rejects
-        .toThrow('observes the effort that start runs')
+        .toThrow('the Worker observes the effort level that runs')
       expect(browser.answers).toEqual([])
     })
+
+    it('rejects an empty observed level before any step', async () => {
+      await expect(exerciseEffortModelRoundTrip(context, {
+        ...options,
+        settled: { observed: '' },
+      })).rejects.toThrow('needs the level that the agent runs')
+      expect(browser.events).toEqual([])
+    })
+  })
+})
+
+describe('waitForUnsetEffort', () => {
+  beforeEach(() => {
+    browser.applied = { model: 'start' }
+    browser.modelLevels.start = ['high', 'low', 'off']
+  })
+
+  it('returns the agent once the Worker stores no effort and observes the stated level', async () => {
+    browser.modelObserved.start = 'low'
+    await expect(waitForUnsetEffort(context, 'low')).resolves.toMatchObject({ id: 'agent' })
+    expect(browser.workerStates).toEqual([
+      { model: 'start' },
+    ])
+  })
+
+  it('matches the observed level against a RegExp', async () => {
+    browser.modelObserved.start = 'high'
+    await expect(waitForUnsetEffort(context, /^(?:low|high)$/)).resolves.toMatchObject({ id: 'agent' })
+    await expect(waitForUnsetEffort(context, /^low$/)).rejects.toThrow('the Worker observes the effort level that runs')
+  })
+
+  it('requires the absence of an observed level for an empty string', async () => {
+    await expect(waitForUnsetEffort(context, '')).resolves.toMatchObject({ id: 'agent' })
+    browser.modelObserved.start = 'low'
+    await expect(waitForUnsetEffort(context, '')).rejects.toThrow('the Worker observes the effort level that runs')
+  })
+
+  it('rejects a stored effort, also beside the stated observed level', async () => {
+    browser.applied.effort = 'low'
+    browser.modelObserved.start = 'low'
+    await expect(waitForUnsetEffort(context, 'low')).rejects.toThrow('the Worker stores no effort that nobody chose')
+  })
+
+  it('rejects a catalog without the effort group, also for an empty string', async () => {
+    browser.modelLevels.start = null
+    await expect(waitForUnsetEffort(context, '')).rejects.toThrow('has no effort group')
+  })
+
+  it('reads the effort group that the provider gives', async () => {
+    browser.modelObserved.start = 'high'
+    await expect(waitForUnsetEffort(context, 'high', 'effortLevel')).resolves.toMatchObject({ id: 'agent' })
+    browser.applied.effortLevel = 'high'
+    await expect(waitForUnsetEffort(context, 'high', 'effortLevel')).rejects.toThrow('the Worker stores no effortLevel that nobody chose')
   })
 })

@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { MOCK_MODELS, MOCK_PROVIDER_IDS, OPENCODE_FAMILY_PLAIN_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { mimoTest } from '../mimo-fixtures'
@@ -82,7 +82,7 @@ mimoTest('hides the effort for a model without levels and leaves no effort after
   await expectEffortHiddenForModel(native, { model: OPENCODE_FAMILY_PLAIN_MODEL_ID, effortGroupId: 'effort' })
 
   await chooseNativeModel(native, MIMO_MODEL)
-  await waitForNativeOptionApplied(native, 'effort', '')
+  await waitForUnsetEffort(native, '')
   await expectSettingsChip(page, 'Configured')
   const request = await sendNativeAnswer(native, 'Reply once after the model round trip.', 'MiMo answered after the round trip.')
   expectModelOptions(request)
@@ -130,7 +130,7 @@ mimoTest('a new agent runs the agent variant of the MiMo configuration, and Auto
           optionValues: { effort: '' },
         },
       })
-      await waitForNativeOptionApplied(context, 'effort', '')
+      await waitForUnsetEffort(context, CONFIGURED_VARIANT)
       await expectSettingsChip(page, CONFIGURED_CHIP)
       const configured = await sendNativeAnswer(context, 'Reply once at the configured variant.', 'MiMo answered at the configured variant.')
       expect(configured.body).toMatchObject({ model: MOCK_MODELS.zai, reasoning_effort: CONFIGURED_VARIANT })

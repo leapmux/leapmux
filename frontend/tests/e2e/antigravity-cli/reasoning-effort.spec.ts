@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { antigravityTest } from '../antigravity-fixtures'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { chooseNativeModel, exerciseNativeOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseNativeOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, offeredSettingsOptions, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { nativeContext } from './scenarios'
@@ -26,6 +26,8 @@ const FLASH_MODEL = 'gemini-3.8-flash'
  * runs as observed.
  */
 const MODEL_DEFAULT_LEVEL = 'MEDIUM'
+/** The effort option of {@link MODEL_DEFAULT_LEVEL}, which the Worker observes while nobody chose an effort. */
+const MODEL_DEFAULT_OBSERVED = 'medium'
 const MODEL_DEFAULT_CHIP = 'Medium (configured)'
 
 function expectGoogleThinkingLevel(request: MockModelRequestRecord, level: string, model?: string) {
@@ -84,7 +86,7 @@ antigravityTest('drops a level that the new model lacks and runs the default of 
   await waitForNativeOptionApplied(native, 'effort', 'xhigh')
 
   await chooseNativeModel(native, FLASH_MODEL)
-  await waitForNativeOptionApplied(native, 'effort', '')
+  await waitForUnsetEffort(native, MODEL_DEFAULT_OBSERVED)
   await expectSettingsChip(native.page, MODEL_DEFAULT_CHIP)
 
   const request = await sendNativeAnswer(native, 'Reply after switching to a narrower model.', 'The narrower model ran at its default effort.')
@@ -108,7 +110,7 @@ antigravityTest('shows the level that runs for a new agent, and keeps Auto after
     },
   })
   await waitForNativeSettingsHydrated(page)
-  const unchosen = await waitForNativeOptionApplied(native, 'effort', '')
+  const unchosen = await waitForUnsetEffort(native, MODEL_DEFAULT_OBSERVED)
   await expectSettingsChip(page, MODEL_DEFAULT_CHIP)
   const first = await sendNativeAnswer(native, 'Reply once at the level that nobody chose.', `The unchosen level reached this turn: ${uniqueMarker('UNCHOSEN')}.`)
   expectGoogleThinkingLevel(first, MODEL_DEFAULT_LEVEL, NEON_MODEL)

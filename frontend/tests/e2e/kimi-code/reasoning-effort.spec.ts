@@ -1,12 +1,10 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
-import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
 import { KIMI_ALTERNATE_OFF_EFFORT, KIMI_CONFIGURED_THINKING_EFFORT } from '../helpers/kimiEnvironment'
 import { KIMI_MOCK_MODELS, MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
-import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, expectEffortHiddenForModel, expectSettingsOptionsOffered, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, expectSettingsOptionsOffered, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
@@ -46,18 +44,6 @@ kimiTest('keeps the chosen effort after a model switch and a reload', async ({ n
 /** The chip of an effort that nobody chose, while Kimi runs the configured Low. */
 const CONFIGURED_CHIP = 'Low (configured)'
 
-/**
- * Wait until the Worker runs an effort that nobody chose: it reports no effort, so it stores none, and it observes
- * `level`, the level that runs.
- */
-async function waitForObservedEffort(context: ManagedNativeScenarioContext, level: string): Promise<void> {
-  await retryUntilPass(async () => {
-    const group = nativeOptionGroup(await currentNativeAgent(context), 'effort')
-    expect(group?.currentValue ?? '', 'the Worker reports no effort that nobody chose').toBe('')
-    expect(group?.observedValue, `the Worker observes ${level}`).toBe(level)
-  })
-}
-
 // The plain model cannot think, so it offers no level (`kimi/catalog.go`, `kimiModelEfforts`), and the Worker clears
 // the chosen level on the switch to it (`clearEffortUnsupportedByModel`). Kimi Code keeps a session's level across a
 // model switch and never reads its configuration again, so the switch back would keep the `off` of the plain model.
@@ -65,18 +51,15 @@ async function waitForObservedEffort(context: ManagedNativeScenarioContext, leve
 // neither the chosen Medium nor the High default of the model. Nobody chose Low, so the Worker observes it and stores
 // no effort.
 kimiTest('hides the effort for a model without levels and observes the configured level after the round trip', async ({ native }) => {
-  const { page } = native
-  await waitForNativeSettingsHydrated(page)
-  await chooseSettingsOption(page, 'effort-medium')
-  await waitForSettingsIdle(page)
-  await waitForNativeOptionApplied(native, 'effort', 'medium')
-  await expectEffortHiddenForModel(native, { model: KIMI_MOCK_MODELS.plain, effortGroupId: 'effort' })
-
-  await chooseNativeModel(native, KIMI_MOCK_MODELS.thinking)
-  await waitForObservedEffort(native, KIMI_CONFIGURED_THINKING_EFFORT)
-  await expectSettingsChip(page, CONFIGURED_CHIP)
-  const request = await sendNativeAnswer(native, 'Reply once after the model round trip.', `The configured level reached the next turn: ${uniqueMarker('ROUNDTRIP')}.`)
-  expectModelAtEffort(request, MOCK_MODELS.zai, KIMI_CONFIGURED_THINKING_EFFORT)
+  await exerciseEffortModelRoundTrip(native, {
+    effortGroupId: 'effort',
+    model: KIMI_MOCK_MODELS.thinking,
+    chosen: 'medium',
+    via: KIMI_MOCK_MODELS.plain,
+    viaEfforts: 'hidden',
+    settled: { observed: KIMI_CONFIGURED_THINKING_EFFORT, chip: CONFIGURED_CHIP },
+    nativeProof: request => expectModelAtEffort(request, MOCK_MODELS.zai, KIMI_CONFIGURED_THINKING_EFFORT),
+  })
 })
 
 // An agent that nobody chose an effort for states no level, so Kimi Code binds the level of its `[thinking]` table.
@@ -90,7 +73,7 @@ kimiTest('runs the configured level for a new agent with no effort', async ({ au
   })
   await openNativeAgent(native, { overrides: UNSET_EFFORT })
   await waitForNativeSettingsHydrated(page)
-  await waitForObservedEffort(native, KIMI_CONFIGURED_THINKING_EFFORT)
+  await waitForUnsetEffort(native, KIMI_CONFIGURED_THINKING_EFFORT)
   await expectSettingsChip(page, CONFIGURED_CHIP)
   const request = await sendNativeAnswer(native, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
   expectModelAtEffort(request, MOCK_MODELS.zai, KIMI_CONFIGURED_THINKING_EFFORT)

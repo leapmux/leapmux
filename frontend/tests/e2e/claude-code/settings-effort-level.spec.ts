@@ -1,12 +1,12 @@
-import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
 import { claudeTest as test } from '../claude-fixtures'
 import { newNativeWorkingDir, openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeAgentById, nativeOptionGroup } from '../helpers/nativeScenario'
-import { withNativeWorker } from '../helpers/nativeWorker'
+import { currentNativeAgent, nativeAgentById } from '../helpers/nativeScenario'
+import { waitForUnsetEffort } from '../helpers/nativeSettings'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { chooseSettingsOption, expectSettingsChip, sendMessage, visibleOnly, waitForSettingsIdle } from '../helpers/ui'
+import { withUnsetEffortWorker } from '../helpers/unsetEffortWorker'
 import { nativeContext, writeClaudeProjectSettings } from './scenarios'
 
 /** Open overrides that remove the pinned effort, so the agent opens as one that nobody chose an effort for. */
@@ -27,11 +27,11 @@ test.describe('Agent Settings', () => {
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
-    await withUnsetEffortWorker(native, async (context) => {
+    await withUnsetEffortWorker(native, 'LEAPMUX_CLAUDE_DEFAULT_EFFORT', async (context) => {
       const workingDir = newNativeWorkingDir(context, 'claude-effort-settings-')
       writeClaudeProjectSettings(workingDir, { effortLevel: 'low' })
       await openNativeAgent(context, { workingDir, overrides: UNSET_EFFORT })
-      await waitForConfiguredEffort(context, 'low')
+      await waitForUnsetEffort(context, 'low')
       await expectSettingsChip(page, 'Low (configured)')
 
       const request = await sendNativeAnswer(context, 'Reply once at the level of the settings file.', 'Claude answered at the settings level.')
@@ -51,11 +51,11 @@ test.describe('Agent Settings', () => {
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
-    await withUnsetEffortWorker(native, async (context) => {
+    await withUnsetEffortWorker(native, 'LEAPMUX_CLAUDE_DEFAULT_EFFORT', async (context) => {
       const workingDir = newNativeWorkingDir(context, 'claude-effort-relaunch-')
       writeClaudeProjectSettings(workingDir, { effortLevel: 'low' })
       await openNativeAgent(context, { workingDir, overrides: UNSET_EFFORT })
-      await waitForConfiguredEffort(context, 'low')
+      await waitForUnsetEffort(context, 'low')
       const before = await currentNativeAgent(context)
 
       writeClaudeProjectSettings(workingDir, { effortLevel: 'high' })
@@ -64,7 +64,7 @@ test.describe('Agent Settings', () => {
       await retryUntilPass(async () => {
         expect((await nativeAgentById(context, before.id))?.agentSessionId ?? '', 'the clear relaunches the agent in a new native session').not.toBe(before.agentSessionId)
       })
-      await waitForConfiguredEffort(context, 'high')
+      await waitForUnsetEffort(context, 'high')
       await expectSettingsChip(page, 'High (configured)')
 
       const request = await sendNativeAnswer(context, 'Reply once after the relaunch.', 'Claude answered at the new settings level.')
@@ -84,7 +84,7 @@ test.describe('Agent Settings', () => {
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
-    await withUnsetEffortWorker(native, async (context) => {
+    await withUnsetEffortWorker(native, 'LEAPMUX_CLAUDE_DEFAULT_EFFORT', async (context) => {
       const workingDir = newNativeWorkingDir(context, 'claude-effort-switch-')
       writeClaudeProjectSettings(workingDir, {
         modelSettings: {
@@ -92,13 +92,13 @@ test.describe('Agent Settings', () => {
         },
       })
       await openNativeAgent(context, { workingDir, overrides: UNSET_EFFORT })
-      await waitForConfiguredEffort(context, 'low')
+      await waitForUnsetEffort(context, 'low')
       await expectSettingsChip(page, 'Low (configured)')
 
       await chooseSettingsOption(page, 'model-fable[1m]')
       await expectSettingsChip(page, 'Fable')
       await waitForSettingsIdle(page)
-      await waitForConfiguredEffort(context, 'medium')
+      await waitForUnsetEffort(context, 'medium')
       await expectSettingsChip(page, 'Medium (configured)')
 
       const request = await sendNativeAnswer(context, 'Reply once after the switch to Fable.', 'Claude answered on Fable.')
@@ -109,39 +109,3 @@ test.describe('Agent Settings', () => {
     })
   })
 })
-
-/**
- * Wait until the Worker reports an effort that nobody chose: the effort group of the active agent holds no current
- * value, which the Worker reads from the stored options, and its observed value is `level`, the level that the CLI
- * runs.
- */
-async function waitForConfiguredEffort(context: ManagedNativeScenarioContext, level: string): Promise<void> {
-  const { id } = await currentNativeAgent(context)
-  await retryUntilPass(async () => {
-    const agent = await nativeAgentById(context, id)
-    if (!agent)
-      throw new Error(`The Worker holds no native agent ${id}.`)
-    const effort = nativeOptionGroup(agent, 'effort')
-    expect(effort?.currentValue, 'the Worker stores no effort').toBe('')
-    expect(effort?.observedValue, 'the Worker reports the level that the CLI runs').toBe(level)
-  })
-}
-
-/**
- * Run `use` against a private Worker that has no operator default effort.
- * The suite Workers set `LEAPMUX_CLAUDE_DEFAULT_EFFORT`, which gives every new agent a pinned effort. An empty value
- * reads as unset, so an agent of this Worker opens with no effort.
- */
-async function withUnsetEffortWorker(native: ManagedNativeScenarioContext, use: (context: ManagedNativeScenarioContext) => Promise<void>): Promise<void> {
-  await withNativeWorker(
-    native.leapmuxServer,
-    {
-      dataDirPrefix: 'claude-unset-effort-worker',
-      workerName: 'Claude unset effort Worker',
-      env: { LEAPMUX_CLAUDE_DEFAULT_EFFORT: '' },
-    },
-    async ({ server }) => {
-      await use({ ...native, leapmuxServer: server })
-    },
-  )
-}

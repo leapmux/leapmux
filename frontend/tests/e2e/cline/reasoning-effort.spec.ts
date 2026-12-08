@@ -3,9 +3,7 @@ import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { clineTest } from '../cline-fixtures'
 import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeOptionValue } from '../helpers/nativeScenario'
-import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied } from '../helpers/nativeSettings'
-import { retryUntilPass } from '../helpers/retryUntilPass'
+import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { chooseSettingsOption, expectSettingsChip, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { nativeContext } from './scenarios'
 
@@ -83,9 +81,7 @@ clineTest.describe('Cline model switch', () => {
       .toMatchObject({ model: 'deepseek-v4-pro', reasoning_effort: 'high' })
     await expectEffortHiddenForModel(context, { model: MOCK_MODELS.cline, effortGroupId: 'effort' })
     await chooseNativeModel(context, 'deepseek-v4-pro')
-    await retryUntilPass(async () => {
-      expect(nativeOptionValue(await currentNativeAgent(context), 'effort') ?? '', 'the Worker reports no effort').toBe('')
-    })
+    await waitForUnsetEffort(context, '')
     await expectSettingsChip(page, UNSET_EFFORT_LABEL)
     const request = await sendNativeAnswer(context, 'Reply once after the model round trip.', 'The round trip answered.')
     expect(request.body).toMatchObject({ model: 'deepseek-v4-pro' })

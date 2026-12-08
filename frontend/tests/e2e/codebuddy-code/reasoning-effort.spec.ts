@@ -4,7 +4,7 @@ import { CODEBUDDY_EFFORT_LEVEL, CODEBUDDY_MODE } from '../../../src/generated/c
 import { codebuddyTest } from '../codebuddy-fixtures'
 import { CODEBUDDY_ALT_MODEL_ID, CODEBUDDY_ALT_MODEL_WIRE_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { chooseSettingsOption, closeComposerMenus, expectNoSettingsChip, expectSettingsChip, expectSettingsOptionChosen, openPlusMenu, openSettingsMenu, settingsGroupTrigger, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 
 codebuddyTest.describe('CodeBuddy Code settings', () => {
@@ -14,7 +14,7 @@ codebuddyTest.describe('CodeBuddy Code settings', () => {
   codebuddyTest('shows the configured effort for an agent with no effort', async ({ native }) => {
     const { page } = native
     await waitForSettingsHydrated(page)
-    await waitForNativeOptionApplied(native, 'effort', '')
+    await waitForUnsetEffort(native, '')
     await expectSettingsChip(page, UNSET_EFFORT_LABEL)
     await expectNoSettingsChip(page, 'Medium')
   })

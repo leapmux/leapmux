@@ -3,12 +3,8 @@ import { expect } from '@playwright/test'
 import { commandCodeTest } from '../command-code-fixtures'
 import { COMMAND_CODE_ALT_MODEL_ID, COMMAND_CODE_MODEL_ID, COMMAND_CODE_REASONING_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
-import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
-import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativePlanWithEffort, expectEffortHiddenForModel, waitForNativeOptionApplied } from '../helpers/nativeSettings'
-import { withNativeWorker } from '../helpers/nativeWorker'
-import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, offeredSettingsOptions, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativePlanWithEffort } from '../helpers/nativeSettings'
+import { withUnsetEffortWorker } from '../helpers/unsetEffortWorker'
 import { nativeContext } from './scenarios'
 
 /** The wire ID of a Command Code model, which drops the provider of the mock catalog. */
@@ -59,35 +55,18 @@ commandCodeTest('hides the effort for a model without levels and observes the le
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  await withNativeWorker(
-    native.leapmuxServer,
-    {
-      dataDirPrefix: 'command-code-unset-effort-worker',
-      workerName: 'Command Code unset effort Worker',
-      env: { LEAPMUX_COMMANDCODE_DEFAULT_EFFORT: '' },
-    },
-    async ({ server }) => {
-      const context = { ...native, leapmuxServer: server }
-      await openNativeAgent(context)
-      await waitForNativeSettingsHydrated(page)
-      await chooseNativeModel(context, COMMAND_CODE_MODEL_ID)
-      await chooseSettingsOption(page, 'effort-low')
-      await waitForSettingsIdle(page)
-      await waitForNativeOptionApplied(context, 'effort', 'low')
-      const menu = await offeredSettingsOptions(page, 'effort')
-
-      await expectEffortHiddenForModel(context, { model: COMMAND_CODE_ALT_MODEL_ID, effortGroupId: 'effort' })
-      await chooseNativeModel(context, COMMAND_CODE_MODEL_ID)
-      await expect.poll(async () => {
-        const group = nativeOptionGroup(await currentNativeAgent(context), 'effort')
-        return { current: group?.currentValue, observed: group?.observedValue }
-      }, 'the Worker stores no effort and observes the level that runs').toEqual({ current: '', observed: 'low' })
-      await expect.poll(() => offeredSettingsOptions(page, 'effort'), 'the menu of the default model after the trip').toEqual(menu)
-      await expectSettingsChip(page, 'Low (configured)')
-      const request = await sendNativeAnswer(context, 'Reply once after the model round trip.', `The observed effort reached the next turn: ${uniqueMarker('ROUNDTRIP')}.`)
-      expectModelAtEffort(request, COMMAND_CODE_MODEL_ID, 'low')
-    },
-  )
+  await withUnsetEffortWorker(native, 'LEAPMUX_COMMANDCODE_DEFAULT_EFFORT', async (context) => {
+    await openNativeAgent(context)
+    await exerciseEffortModelRoundTrip(context, {
+      effortGroupId: 'effort',
+      model: COMMAND_CODE_MODEL_ID,
+      chosen: 'low',
+      via: COMMAND_CODE_ALT_MODEL_ID,
+      viaEfforts: 'hidden',
+      settled: { observed: 'low', chip: 'Low (configured)' },
+      nativeProof: request => expectModelAtEffort(request, COMMAND_CODE_MODEL_ID, 'low'),
+    })
+  })
 })
 
 // A new permission mode relaunches the host (`commandcode/settings.go`), and the effort is a launch option

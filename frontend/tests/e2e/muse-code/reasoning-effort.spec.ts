@@ -7,7 +7,7 @@ import { MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { MUSE_CONFIGURED_EFFORT, MUSE_MODEL_EFFORTS } from '../helpers/museEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { chooseNativeModel, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseNativeModel, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { exerciseWorkerRestart } from '../helpers/nativeWorkerRestart'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
@@ -99,7 +99,7 @@ museTest('runs the catalog default of a model that lacks the chosen level', asyn
   await waitForNativeOptionApplied(native, 'effort', 'high')
 
   await chooseNativeModel(native, MOCK_MODELS.museAlt)
-  await waitForNativeOptionApplied(native, 'effort', '')
+  await waitForUnsetEffort(native, MUSE_MODEL_EFFORTS.alternate.catalogDefault)
   await expectSettingsChip(page, unsetEffortChip(MUSE_MODEL_EFFORTS.alternate.catalogDefault))
   const request = await sendNativeAnswer(native, 'Reply once on the model without High.', `The default of the new model reached this turn: ${uniqueMarker('DEFAULT')}.`)
   expectModelAtEffort(request, MOCK_MODELS.museAlt, MUSE_MODEL_EFFORTS.alternate.catalogDefault)
@@ -116,7 +116,7 @@ museTest('runs the configured level for a new agent with no effort', async ({ au
   })
   await openNativeAgent(native, { overrides: UNSET_EFFORT })
   await waitForNativeSettingsHydrated(page)
-  await waitForNativeOptionApplied(native, 'effort', '')
+  await waitForUnsetEffort(native, '')
   await expectSettingsChip(page, UNSET_EFFORT_LABEL)
   const request = await sendNativeAnswer(native, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
   expectModelAtEffort(request, MOCK_MODELS.muse, MUSE_CONFIGURED_EFFORT)

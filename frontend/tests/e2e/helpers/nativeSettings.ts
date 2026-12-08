@@ -3,6 +3,7 @@ import type { AgentInfo } from '../../../src/generated/proto/leapmux/v1/agent_pb
 import type { MockModelRequestRecord } from './mockModelScript'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { expect } from '@playwright/test'
+import { OPTION_ID_EFFORT } from '../../../src/components/chat/settingsGroups'
 import { AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { sendNativeAnswer } from './nativeConversation'
 import { currentNativeAgent, expectNativeOptionValue, nativeAgentById, nativeOptionGroup, nativeOptionValue } from './nativeScenario'
@@ -42,6 +43,32 @@ async function waitForNativeAgentState(context: Pick<ManagedNativeScenarioContex
 export async function waitForNativeOptionApplied(context: Pick<ManagedNativeScenarioContext, 'page' | 'leapmuxServer'>, groupId: string, value: string): Promise<AgentInfo> {
   return waitForNativeAgentState(context, (agent) => {
     expect(nativeOptionValue(agent, groupId), `the Worker applied ${groupId}=${value}`).toBe(value)
+  })
+}
+
+/**
+ * Wait for the Worker to report an effort that nobody chose on its active agent, then return that agent.
+ * `groupId` is the effort group of the provider: `effort`, unless an ACP server gives its own, such as Kiro's
+ * `effortLevel`.
+ * - The group holds no current value. The catalog overlays the stored options on the live groups, so an empty current
+ *   value also proves that the Worker stores no level of the group.
+ * - Its observed value, the level that the agent runs, matches `observed`: a string exactly, and a RegExp by a match.
+ *   An empty string requires that the agent reports no level.
+ */
+export async function waitForUnsetEffort(
+  context: Pick<ManagedNativeScenarioContext, 'page' | 'leapmuxServer'>,
+  observed: string | RegExp,
+  groupId: string = OPTION_ID_EFFORT,
+): Promise<AgentInfo> {
+  return waitForNativeAgentState(context, (agent) => {
+    const effort = nativeOptionGroup(agent, groupId)
+    if (!effort)
+      throw new Error(`The live catalog of the native agent ${agent.id} has no ${groupId} group.`)
+    expect(effort.currentValue, `the Worker stores no ${groupId} that nobody chose`).toBe('')
+    if (typeof observed === 'string')
+      expect(effort.observedValue, `the Worker observes the ${groupId} level that runs`).toBe(observed)
+    else
+      expect(effort.observedValue, `the Worker observes the ${groupId} level that runs`).toMatch(observed)
   })
 }
 
@@ -144,10 +171,15 @@ export async function exerciseEffortModelRoundTrip(
 ): Promise<void> {
   const { page } = context
   const group = options.effortGroupId
+  const { settled } = options
   if (options.model === options.via)
     throw new Error('An effort round trip needs a second model.')
   if (options.viaEfforts !== 'hidden' && options.viaEfforts.includes(options.chosen))
     throw new Error(`The model of an effort round trip must lack the chosen level ${options.chosen}.`)
+  if (settled === '')
+    throw new Error('A selection that an effort round trip settles on needs a level. State an effort that nobody chose as { observed }.')
+  if (typeof settled !== 'string' && settled.observed === '')
+    throw new Error('An observed outcome of an effort round trip needs the level that the agent runs.')
   const levelsOf = (agent: AgentInfo): string[] => nativeOptionGroup(agent, group)?.options.map(option => option.id) ?? []
   const sorted = (levels: readonly string[]): string[] => [...levels].sort()
   await prepareOnLiveCatalog(page, options.prepare)
@@ -179,17 +211,11 @@ export async function exerciseEffortModelRoundTrip(
   }
 
   await chooseNativeModel(context, options.model)
-  const settled = options.settled
-  const after = await waitForNativeAgentState(context, (agent) => {
-    if (typeof settled === 'string') {
-      expect(nativeOptionValue(agent, group), `the Worker settles ${group} on ${options.model} after the trip`).toBe(settled)
-      return
-    }
-    // The catalog overlays the stored options on the live groups, so an empty current value also proves that the
-    // Worker stores no level of the group.
-    expect(nativeOptionValue(agent, group), `the Worker holds no chosen ${group} on ${options.model} after the trip`).toBe('')
-    expect(nativeOptionGroup(agent, group)?.observedValue, `the Worker observes the ${group} that ${options.model} runs`).toBe(settled.observed)
-  })
+  const after = typeof settled === 'string'
+    ? await waitForNativeAgentState(context, (agent) => {
+        expect(nativeOptionValue(agent, group), `the Worker settles ${group} on ${options.model} after the trip`).toBe(settled)
+      })
+    : await waitForUnsetEffort(context, settled.observed, group)
   expect(levelsOf(after), `the live catalog offers the ${group} levels of ${options.model} again`).toEqual(before)
   await retryUntilPass(async () => {
     expect(await offeredSettingsOptions(page, group), `the ${group} menu of ${options.model} after the trip`).toEqual(menu)

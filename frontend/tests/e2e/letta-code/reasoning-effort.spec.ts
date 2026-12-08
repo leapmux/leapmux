@@ -2,12 +2,11 @@ import { expect } from '@playwright/test'
 import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { LETTA_REASONING_MODEL_ID, LETTA_VISION_MODEL_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
-import { chooseNativeModel, exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, expectEffortHiddenForModel, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { currentNativeAgent } from '../helpers/nativeScenario'
+import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOptionSequence, exerciseRestoredNativeOption, waitForNativeOptionApplied, waitForUnsetEffort } from '../helpers/nativeSettings'
 import { exerciseWorkerRestart } from '../helpers/nativeWorkerRestart'
-import { retryUntilPass } from '../helpers/retryUntilPass'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, offeredSettingsOptions, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { lettaTest } from '../letta-fixtures'
 import { createProviderProcessTest } from '../provider-fixture-factory'
 import { LETTA_TITLE_RULE } from './housekeeping'
@@ -27,7 +26,7 @@ lettaTest('shows no effort for a new agent and runs the model default', async ({
     workspaceId: authenticatedReasoningLettaWorkspace.workspaceId,
   })
   await waitForNativeSettingsHydrated(page)
-  await waitForNativeOptionApplied(context, 'effort', '')
+  await waitForUnsetEffort(context, '')
   await expectSettingsChip(page, UNSET_EFFORT_LABEL)
   const request = await sendNativeAnswer(context, 'Reply once with no effort.', `The unset effort reached this turn: ${uniqueMarker('UNSET')}.`)
   expect(request.body).toHaveProperty('model', 'gpt-5.4')
@@ -110,26 +109,18 @@ lettaTest('hides effort on a plain model and observes the level of the handle on
     leapmuxServer,
     workspaceId: authenticatedReasoningLettaWorkspace.workspaceId,
   })
-  await waitForNativeSettingsHydrated(page)
-  await chooseSettingsOption(page, 'effort-high')
-  await waitForSettingsIdle(page)
-  await waitForNativeOptionApplied(context, 'effort', 'high')
-  const levels = await offeredSettingsOptions(page, 'effort')
-  await expectEffortHiddenForModel(context, { model: LETTA_VISION_MODEL_ID, effortGroupId: 'effort' })
-
-  await chooseNativeModel(context, LETTA_REASONING_MODEL_ID)
-  await retryUntilPass(async () => {
-    const group = nativeOptionGroup(await currentNativeAgent(context), 'effort')
-    expect(group?.currentValue ?? '', 'the Worker reports no effort that nobody chose').toBe('')
-    expect(group?.observedValue, 'the Worker observes the level of the handle').toBe('none')
+  await exerciseEffortModelRoundTrip(context, {
+    effortGroupId: 'effort',
+    model: LETTA_REASONING_MODEL_ID,
+    chosen: 'high',
+    via: LETTA_VISION_MODEL_ID,
+    viaEfforts: 'hidden',
+    settled: { observed: 'none', chip: 'None (configured)' },
+    nativeProof: (request) => {
+      expect(request.body).toHaveProperty('model', 'gpt-5.4')
+      expect(request.body).toHaveProperty('reasoning.effort', 'none')
+    },
   })
-  await retryUntilPass(async () => {
-    expect(await offeredSettingsOptions(page, 'effort'), 'the menu offers the levels of the model again').toEqual(levels)
-  })
-  await expectSettingsChip(page, 'None (configured)')
-  const request = await sendNativeAnswer(context, 'Reply once after the model round trip.', `The level of the handle reached the next turn: ${uniqueMarker('ROUNDTRIP')}.`)
-  expect(request.body).toHaveProperty('model', 'gpt-5.4')
-  expect(request.body).toHaveProperty('reasoning.effort', 'none')
 })
 
 lettaTest('keeps an offered effort when switching reasoning models', async ({ authenticatedReasoningLettaWorkspace, page, modelScript, leapmuxServer }) => {
