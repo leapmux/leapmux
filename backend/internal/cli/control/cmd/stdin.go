@@ -41,6 +41,6 @@ func readFileOrStdin(stdin io.Reader, path, flagName string) ([]byte, error) {
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "read "+flagName)
 	}
-	_ = repopaths.EnsureTmpExcludedIfInside(path)
+	_ = repopaths.EnsureExcludedIfInside(path)
 	return data, nil
 }

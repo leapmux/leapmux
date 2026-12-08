@@ -19,7 +19,7 @@ Read the **leapmux** skill first. Load [references/review-schemas.md](references
 
 ## 2. Build a Self-Contained Read-Only Brief
 
-Write the brief under `.leapmux/tmp/` (`mkdir -p .leapmux/tmp` first) and pass `--file` when it spans multiple lines. Include:
+Write the brief under `$LEAPMUX_DIR/tmp/` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"` first) and pass `--file` when it spans multiple lines. Include:
 
 - The exact question, plan, or diff scope (branch/commits or explicit file paths to read — do not paste large files)
 - Key constraints, invariants, and alternatives already ruled out
@@ -43,8 +43,8 @@ leapmux agent open \
   --wait \
   --json \
   --timeout 15m \
-  --output-schema .leapmux/tmp/review-schema.json \
-  --file .leapmux/tmp/review-brief.md
+  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json" \
+  --file "$LEAPMUX_DIR/tmp/review-brief.md"
 ```
 
 Record the exact returned tab IDs for this run.

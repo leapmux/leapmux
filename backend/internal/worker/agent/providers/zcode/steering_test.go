@@ -483,7 +483,7 @@ func zcodeSteerImagePath(t *testing.T, text, workingDir string) string {
 	_, list, ok := strings.Cut(text, "\n- ")
 	require.True(t, ok, "the text states no path: %q", text)
 	path, _, _ := strings.Cut(list, "\n")
-	assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "tmp", "steer-images")+string(filepath.Separator)), path)
+	assert.True(t, strings.HasPrefix(path, filepath.Join(workingDir, ".leapmux", "uploads", "steer-images")+string(filepath.Separator)), path)
 	return path
 }
 

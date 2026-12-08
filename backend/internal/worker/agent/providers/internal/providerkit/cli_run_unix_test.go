@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // fakeProgram writes a shell script and returns the locator that states it by
@@ -190,15 +191,16 @@ func TestRunCLIStripsTheStripEnvKeys(t *testing.T) {
 }
 
 // A command of the CLI runs with the environment of an agent: the identity of
-// a harness that started the worker and an inherited provider-helper variable
-// do not reach it. The hook sees the environment after that scrub. t.Setenv
-// keeps the test serial.
+// a harness that started the worker, an inherited provider-helper variable and
+// the LeapMux directory of a parent LeapMux tab do not reach it. The hook sees
+// the environment after that scrub. t.Setenv keeps the test serial.
 func TestRunCLIRunsWithTheScrubbedEnvironment(t *testing.T) {
 	t.Setenv("GROK_SESSION_ID", "the-parent-session")
 	t.Setenv(contracts.EnvAgentHelper, "/elsewhere/helper.json")
+	t.Setenv(repopaths.DirVariable, "/parent/.leapmux")
 	var hookSaw []string
 	output, err := RunCLI(context.Background(), CLIRun{
-		Locator: fakeProgram(t, `printf '%s|%s|%s\n' "${GROK_SESSION_ID-unset}" "${`+contracts.EnvAgentHelper+`-unset}" "$LEAPMUX_WORKER"`),
+		Locator: fakeProgram(t, `printf '%s|%s|%s|%s\n' "${GROK_SESSION_ID-unset}" "${`+contracts.EnvAgentHelper+`-unset}" "${`+repopaths.DirVariable+`-unset}" "$LEAPMUX_WORKER"`),
 		Label:   "Tool",
 		Shell:   "/bin/sh",
 		Env: func(env []string) []string {
@@ -209,9 +211,10 @@ func TestRunCLIRunsWithTheScrubbedEnvironment(t *testing.T) {
 		MaxOutput: 1 << 10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "unset|unset|1\n", string(output))
+	assert.Equal(t, "unset|unset|unset|1\n", string(output))
 	assert.False(t, envutil.HasKey(hookSaw, "GROK_SESSION_ID"), "the hook sees the scrubbed environment")
 	assert.False(t, envutil.HasKey(hookSaw, contracts.EnvAgentHelper))
+	assert.False(t, envutil.HasKey(hookSaw, repopaths.DirVariable))
 }
 
 func TestRunCLIRefusesAProfileThatExitsBeforeReadiness(t *testing.T) {

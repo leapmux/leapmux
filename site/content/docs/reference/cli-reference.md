@@ -289,6 +289,7 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_CONTROL_TERMINAL_ID` | Current terminal ID (`self` for `terminal`; set alone in Quake panels). |
 | `LEAPMUX_CONTROL_WORKING_DIR` | Working directory at spawn (default `--dir`). |
 | `LEAPMUX_CONTROL_AGENT_PROVIDER` | Agent provider in agent tabs (default `--provider`). |
+| `LEAPMUX_DIR` | The tab's `.leapmux` directory: at the Git toplevel, or in the working directory outside a repository. Present also without remote control. See [Repository-local files](/docs/using/cli-guide/#repository-local-files). |
 
 ## Config and data locations
 

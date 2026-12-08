@@ -14,11 +14,18 @@ leapmux artifact publish docs/plan.md \
   --summary 'Phased rollout plan and verification checklist' --json
 
 # Or publish a scratch file with an explicit request ID for idempotent retry
-leapmux artifact publish .leapmux/tmp/rfc.md \
+leapmux artifact publish "$LEAPMUX_DIR/tmp/rfc.md" \
   --title 'Session migration RFC' --request-id session-rfc-v1 --json
 ```
 
 When you revise the plan or document, publish the updated Markdown as a new version with `leapmux artifact revise` so the user can switch between versions in the same tab.
+
+## Links to files, lines, and images
+
+A Markdown artifact, a `markdown` block of a report, and an `<a href>` of an HTML preview take the link forms of a reply (the section "Write Markdown That LeapMux Renders" of the **leapmux** skill). For example, `[src/auth.ts:42](src/auth.ts#L42)` opens the file at that line in LeapMux's file viewer, on the artifact's Worker, and `[src/auth.ts:42-50](src/auth.ts#L42-L50)` opens it at that range. Two rules differ from a reply:
+
+- A relative path resolves against the working directory of the agent that published the artifact. A preview in an archived workspace resolves it against the Worker's home directory, so use absolute paths in an artifact that must keep working there.
+- `![Login screen](out/login.png)` shows a local image only while the file exists on the Worker. Publish an image that must outlive its file as an artifact of its own.
 
 ## Report
 
@@ -35,7 +42,7 @@ Create a UTF-8 JSON file (up to 10 MiB) with version `1`, a title, and at least 
 ```
 
 ```sh
-leapmux artifact publish --kind report .leapmux/tmp/ci-report.json --json
+leapmux artifact publish --kind report "$LEAPMUX_DIR/tmp/ci-report.json" --json
 ```
 
 ## Screenshots, images, SVGs, PDFs, and files
@@ -43,10 +50,10 @@ leapmux artifact publish --kind report .leapmux/tmp/ci-report.json --json
 All artifact kinds support sources up to **10 MiB** (`10,485,760` bytes). Common extensions (`.md`, `.markdown`, `.html`, `.htm`, `.svg`, `.pdf`, `.csv`, `.tsv`, `.mmd`, `.mermaid`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`) infer `--kind` automatically.
 
 ```sh
-leapmux artifact publish .leapmux/tmp/login-before.png \
+leapmux artifact publish "$LEAPMUX_DIR/tmp/login-before.png" \
   --title 'Login screen' --summary 'Before spacing fix' --json
-leapmux artifact publish .leapmux/tmp/architecture.svg --title 'Architecture diagram' --json
-leapmux artifact publish .leapmux/tmp/benchmark.pdf --title 'Benchmark report' --json
+leapmux artifact publish "$LEAPMUX_DIR/tmp/architecture.svg" --title 'Architecture diagram' --json
+leapmux artifact publish "$LEAPMUX_DIR/tmp/benchmark.pdf" --title 'Benchmark report' --json
 leapmux artifact publish timings.csv --json
 leapmux artifact publish --kind binary --input - --file-name results.zip \
   --title 'CI raw results' --media-type application/zip --json < results.zip
@@ -78,7 +85,7 @@ Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifa
 
 Keep markup within **10 MiB**, 2,000 nodes (max depth 48), 500 style/keyframe rules (max 32 declarations per rule), 32 active timers, 256 `querySelectorAll` matches, and 256 DOM patches per turn.
 
-Save this example as `.leapmux/tmp/queue.html`. The range input updates the queue target after the reader selects **Run preview**.
+Save this example as `$LEAPMUX_DIR/tmp/queue.html`. The range input updates the queue target after the reader selects **Run preview**.
 
 ```html
 <!doctype html>
@@ -95,7 +102,7 @@ Save this example as `.leapmux/tmp/queue.html`. The range input updates the queu
 ```
 
 ```sh
-leapmux artifact publish .leapmux/tmp/queue.html --title 'Queue controls' --json
+leapmux artifact publish "$LEAPMUX_DIR/tmp/queue.html" --title 'Queue controls' --json
 ```
 
 ## Revise, list, download, and hide artifacts
@@ -104,12 +111,12 @@ Always prefer `leapmux artifact revise` over `leapmux artifact publish` when pro
 
 ```sh
 # Revise using automatic head resolution via the Artifacts Library
-leapmux artifact revise "$ARTIFACT_ID" .leapmux/tmp/login-after.png \
+leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
   --title 'Login screen' --summary 'After spacing fix' --json
 
 # Or pass an explicit --base-revision and --request-id for deterministic retry
 leapmux artifact revise "$ARTIFACT_ID" --base-revision "$REVISION_ID" \
-  --source-message "$MESSAGE_ID" --input .leapmux/tmp/ci-report-v2.json \
+  --source-message "$MESSAGE_ID" --input "$LEAPMUX_DIR/tmp/ci-report-v2.json" \
   --request-id ci-run-second --json
 
 # List, download, and soft-hide artifacts on the current Worker

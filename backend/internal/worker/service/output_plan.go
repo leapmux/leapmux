@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // snapshotTimestampLayout is the compact RFC3339 format used in plan-snapshot
@@ -23,27 +24,22 @@ const snapshotTimestampLayout = "20060102T150405Z"
 const planSnapshotCollisionRetries = 1000
 
 // planSuffixCollisionRetries bounds the integer suffix probed when two agents
-// in the same month try to claim the same canonical filename. The first agent
-// wins `<title>.md`; subsequent agents fall through to `<title>.2.md`,
-// `<title>.3.md`, ...
+// whose plans share a directory try to claim the same canonical filename. The
+// first agent wins `<title>.md`; subsequent agents fall through to
+// `<title>.2.md`, `<title>.3.md`, ...
 const planSuffixCollisionRetries = 1000
 
-// resolvePlanDir returns the directory a plan file should live in.
-//
-// First-write-wins: when the agent has no prior plan file, the directory is
-// derived from `now` (`<root>/plans/<YYYY>/<MM>`). On subsequent writes the
-// existing plan stays in its original month directory — so a plan started in
-// March and updated in April keeps both versions in `plans/2026/03/`, instead
-// of fragmenting across months.
-func (h *OutputHandler) resolvePlanDir(priorPath string, now time.Time) (string, error) {
-	if priorPath != "" {
-		return filepath.Dir(priorPath), nil
+// planDir returns the directory that holds the plan files of an agent: the
+// plans category of the LeapMux directory of its working directory (see
+// repopaths.Dir). The working directory of an agent never changes, so each plan
+// of the agent lands in this one directory. A working directory that no longer
+// exists fails, instead of being created again under the LeapMux directory.
+func planDir(workingDir string) (string, error) {
+	dir, ok := repopaths.Dir(workingDir)
+	if !ok {
+		return "", fmt.Errorf("the working directory %q of the agent does not exist", workingDir)
 	}
-	rootDir, err := filepath.Abs(h.DataDir)
-	if err != nil {
-		return "", fmt.Errorf("resolve data dir: %w", err)
-	}
-	return filepath.Join(rootDir, plansDirName, fmt.Sprintf("%04d", now.Year()), fmt.Sprintf("%02d", int(now.Month()))), nil
+	return filepath.Join(dir, repopaths.CategoryPlans), nil
 }
 
 // snapshotPlanFile renames `currentPath` to `<base>.<timestamp>.md` (preserving

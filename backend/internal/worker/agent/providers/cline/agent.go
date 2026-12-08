@@ -120,9 +120,6 @@ type Agent struct {
 	team teamState
 	// contextUsage is the last context-usage broadcast.
 	contextUsage map[string]any
-	// attachSeq numbers the directories of attached files, one for each
-	// message.
-	attachSeq uint64
 	// modeRebuild is a mode that the session takes once the running turn ends.
 	// See session_lifecycle.go.
 	modeRebuild *pendingModeChange

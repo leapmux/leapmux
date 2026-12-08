@@ -197,7 +197,6 @@ leapmux agent send "$A" "Review the diff and report findings" \
 - **Uncertain agent launch:** Run the receipt's `leapmux agent launch-status id:<attempt> --worker id:<worker>` command first. This looks up the original attempt even if a parent, anchor, or fork source has moved or closed. `unknown` means the Worker cannot confirm the result and the original request can still arrive. Use the receipt's retry command only for an unknown attempt with recoverable inputs. It keeps the original request ID, Worker, and placement, and checks the reconstructed request before sending. A launch that read stdin, a prompt file, or attachments may have a status-only receipt.
 - **Launches in standalone no-Hub mode:** A command in standalone no-Hub mode starts a temporary Hub and closes it when the command exits. Its receipt gives no command, because no later command reaches that Hub. An uncertain launch reports the attempted agent ID, and no later command can check or repeat that launch.
 - **Forking agents (`agent fork`):** By default, `leapmux agent fork <agent>` performs a native conversation-history fork when the provider supports it, cloning both the provider session history and the Worker transcript so the forked tab preserves context and prompt cache. Pass `--fresh` to clone only provider, model, options, and working directory into a clean empty session without copying history.
-- **Repo-local scratch files (`.leapmux/tmp`):** Store repository-local briefs, JSON schemas, and event checkpoints under `<git toplevel>/.leapmux/tmp/` (part of the `.leapmux/<category>` layout, with `.leapmux/conf` reserved for future repository settings). LeapMux adds `.leapmux/tmp/` to `.git/info/exclude` automatically on worktree creation, `--file` and `--output-schema` reads, checkpoints, and exports.
 - **Answering prompts:** Inspect pending permissions, plans, questions, and forms with `leapmux agent requests` and respond with `agent approve`, `agent deny --message`, or `agent answer --option / --field`. An agent cannot answer its own prompts (`usage`).
 
 ### Terminal waits
@@ -243,7 +242,39 @@ Whenever remote control is enabled on a Worker, every spawned agent and terminal
 Workers with remote control disabled omit these variables, and Linux `.AppImage` builds do not bundle a linked CLI binary for `LEAPMUX_CONTROL_CLI`. Inside any managed tab, `leapmux admin ...` is refused to prevent agents from performing Hub administration.
 {{< /callout >}}
 
+Every spawned agent and terminal also receives `LEAPMUX_DIR`, whether remote control is on or off. [Repository-local files](#repository-local-files) explains what it holds.
+
 The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer `leapmux` binaries automatically hand off control commands to `$LEAPMUX_CONTROL_CLI` so commands match the Worker's protocol version. Local commands skip hand-off. These include `daemon`, `up`, `down`, `recover`, `commands`, `version`, bare `help`, `context`, `guide`, `auth list|use`, and the raw `completion <shell>` generator. Setup and skill commands that target the local account also run locally. A Worker selector routes supported commands to that Worker. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to disable hand-off. Workspace and tile IDs resolve dynamically from `LEAPMUX_CONTROL_TAB_ID`, so moving a tab never breaks scripts.
+
+### Repository-local files
+
+`LEAPMUX_DIR` holds the tab's `.leapmux` directory: at the Git toplevel, or in the working directory outside a repository. A linked worktree has its own. Like the `LEAPMUX_CONTROL_*` variables, `LEAPMUX_DIR` never passes from a parent tab to a child.
+
+The directory keeps files that belong with the repository but not in its commits:
+
+| Directory | Holds | Excluded from Git |
+| --- | --- | --- |
+| `plans` | LeapMux's copy of each agent's plan | Yes |
+| `uploads` | Attachments that LeapMux writes to disk for an agent | Yes |
+| `ledgers` | Working notes that agents keep across a long task | Yes |
+| `tmp` | Briefs, JSON schemas, event checkpoints, and other scratch files | Yes |
+| `conf` | Reserved for repository settings that a team commits | No |
+
+LeapMux adds `.leapmux/plans/`, `.leapmux/ledgers/`, `.leapmux/uploads/`, and `.leapmux/tmp/` to `.git/info/exclude` when it starts an agent or a terminal in a Git repository, and when it creates a worktree. The CLI adds them when it reads or writes a file under one of them, also in a shell outside LeapMux.
+
+Write a scratch file under `tmp`, then pass its path:
+
+```bash
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+cat <<'EOF' > "$LEAPMUX_DIR/tmp/brief.md"
+Review the changes in src/auth and list each risk.
+EOF
+A=$(leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md" -q)
+```
+
+- **Empty variable:** `${LEAPMUX_DIR:?}` stops the command when the variable is unset or empty. Without it, `"$LEAPMUX_DIR/tmp"` becomes `/tmp`, which every process on the machine shares.
+- **Outside LeapMux:** in another shell or a CI job, run `export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"` first.
+- **Paths for another agent:** give the expanded path, never `$LEAPMUX_DIR`, because an agent in another worktree has its own. A `--file` argument is safe, because the CLI reads the file in your shell.
 
 ## Worker connections, key pins, and tunnels
 

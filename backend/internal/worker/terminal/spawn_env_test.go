@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // A worker inherits TERM from whatever shell started it, and inherits
@@ -27,7 +28,7 @@ func TestSpawnEnv_PinsOverInheritedValues(t *testing.T) {
 		"PATH=/usr/bin",
 		"TERM=dumb",
 		"GIT_OPTIONAL_LOCKS=1",
-	}, nil)
+	}, "", nil)
 
 	for key, want := range map[string]string{
 		"TERM":               "xterm-256color",
@@ -46,7 +47,7 @@ func TestSpawnEnv_PinsOverInheritedValues(t *testing.T) {
 func TestSpawnEnv_KeepsUnrelatedVariables(t *testing.T) {
 	t.Parallel()
 
-	env := spawnEnv([]string{"PATH=/usr/bin", "HOME=/home/u", "TERM=dumb"}, nil)
+	env := spawnEnv([]string{"PATH=/usr/bin", "HOME=/home/u", "TERM=dumb"}, "", nil)
 
 	assert.Contains(t, env, "PATH=/usr/bin")
 	assert.Contains(t, env, "HOME=/home/u")
@@ -57,8 +58,9 @@ func TestSpawnEnv_KeepsUnrelatedVariables(t *testing.T) {
 func TestSpawnEnv_ExtraEnvLandsLastAndReplacesInheritedRemoteValues(t *testing.T) {
 	t.Parallel()
 
+	workDir := t.TempDir()
 	env := spawnEnv(
-		[]string{"PATH=/usr/bin", "LEAPMUX_CONTROL_SOCKET=/stale/sock"},
+		[]string{"PATH=/usr/bin", "LEAPMUX_CONTROL_SOCKET=/stale/sock"}, workDir,
 		[]string{"LEAPMUX_CONTROL_SOCKET=/fresh/sock"},
 	)
 
@@ -67,6 +69,42 @@ func TestSpawnEnv_ExtraEnvLandsLastAndReplacesInheritedRemoteValues(t *testing.T
 	assert.Equal(t, "LEAPMUX_CONTROL_SOCKET=/fresh/sock", env[len(env)-1],
 		"ExtraEnv lands last so it wins over everything the pins set")
 	assert.Contains(t, env, "TERM=xterm-256color", "the pins survive the ExtraEnv append")
+	assert.Equal(t, []string{filepath.Join(workDir, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable),
+		"LEAPMUX_DIR survives the ExtraEnv append")
+}
+
+// The shell gets the LeapMux directory of its working directory, also when the
+// spawn has no remote control.
+func TestSpawnEnv_SetsTheLeapMuxDirectory(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+
+	env := spawnEnv([]string{"PATH=/usr/bin"}, workDir, nil)
+
+	assert.Equal(t, []string{filepath.Join(workDir, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable))
+}
+
+// A Worker that runs inside a LeapMux tab inherits the LeapMux directory of
+// that tab. The shell gets its own directory instead, never both.
+func TestSpawnEnv_ReplacesAnInheritedLeapMuxDirectory(t *testing.T) {
+	t.Parallel()
+	workDir := t.TempDir()
+
+	env := spawnEnv([]string{"PATH=/usr/bin", repopaths.DirVariable + "=/parent/.leapmux"}, workDir, nil)
+
+	assert.Equal(t, []string{filepath.Join(workDir, ".leapmux")}, envutil.ValuesFor(env, repopaths.DirVariable))
+}
+
+// A working directory that does not exist gives no LeapMux directory, and the
+// parent's value still never passes.
+func TestSpawnEnv_DropsAnInheritedLeapMuxDirectoryForAMissingDirectory(t *testing.T) {
+	t.Parallel()
+	for _, workDir := range []string{"", filepath.Join(t.TempDir(), "missing")} {
+		env := spawnEnv([]string{"PATH=/usr/bin", repopaths.DirVariable + "=/parent/.leapmux"}, workDir, nil)
+
+		assert.Empty(t, envutil.ValuesFor(env, repopaths.DirVariable), "working dir %q", workDir)
+		assert.Contains(t, env, "PATH=/usr/bin")
+	}
 }
 
 // A Worker that runs inside a LeapMux tab inherits the LEAPMUX_CONTROL_*
@@ -81,7 +119,7 @@ func TestSpawnEnv_StripsInheritedControlVariablesWithoutRemoteControl(t *testing
 		"LEAPMUX_CONTROL_SOCK=unix:/parent/sock",
 		"LEAPMUX_CONTROL_TOKEN=parent-token",
 		"LEAPMUX_CONTROL_TAB_ID=parent-tab",
-	}, nil)
+	}, "", nil)
 
 	for _, key := range []string{"LEAPMUX_CONTROL_SOCK", "LEAPMUX_CONTROL_TOKEN", "LEAPMUX_CONTROL_TAB_ID"} {
 		assert.Empty(t, envutil.ValuesFor(env, key), "%s of the parent Worker's tab must not reach the shell", key)
@@ -99,7 +137,7 @@ func TestSpawnEnv_PutsTheControlCLIDirectoryFirstOnPath(t *testing.T) {
 	sep := string(os.PathListSeparator)
 
 	env := spawnEnv(
-		[]string{"PATH=/usr/bin" + sep + "/bin", "HOME=/home/u"},
+		[]string{"PATH=/usr/bin" + sep + "/bin", "HOME=/home/u"}, "",
 		[]string{"LEAPMUX_CONTROL_SOCK=unix:/fresh/sock", controlenv.CLIVariable + "=" + cli},
 	)
 
@@ -113,7 +151,7 @@ func TestSpawnEnv_PutsTheControlCLIDirectoryFirstOnPath(t *testing.T) {
 func TestSpawnEnv_GivesNoPathEntryWithoutRemoteControl(t *testing.T) {
 	t.Parallel()
 
-	env := spawnEnv([]string{"PATH=/usr/bin", "HOME=/home/u"}, nil)
+	env := spawnEnv([]string{"PATH=/usr/bin", "HOME=/home/u"}, "", nil)
 
 	assert.Equal(t, []string{"/usr/bin"}, envutil.ValuesFor(env, "PATH"))
 	assert.Empty(t, envutil.ValuesFor(env, controlenv.CLIVariable))
@@ -126,7 +164,7 @@ func TestSpawnEnv_StripsTheAgentHelperVariable(t *testing.T) {
 	t.Parallel()
 
 	for _, extra := range [][]string{nil, {"LEAPMUX_CONTROL_SOCKET=/fresh/sock"}} {
-		env := spawnEnv([]string{"PATH=/usr/bin", contracts.EnvAgentHelper + "=/tmp/agent/helper.json"}, extra)
+		env := spawnEnv([]string{"PATH=/usr/bin", contracts.EnvAgentHelper + "=/tmp/agent/helper.json"}, "", extra)
 		assert.Empty(t, envutil.ValuesFor(env, contracts.EnvAgentHelper))
 		assert.Contains(t, env, "PATH=/usr/bin")
 	}

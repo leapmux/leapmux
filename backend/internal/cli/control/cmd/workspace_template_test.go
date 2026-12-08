@@ -403,8 +403,6 @@ func TestWorkspaceExport_RejectsBlankOutputAndAutoExcludesLeapMuxTmp(t *testing.
 		require.NoError(t, err)
 		assert.Contains(t, string(raw), "title: First")
 
-		excludeBytes, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
-		require.NoError(t, err)
-		assert.Contains(t, string(excludeBytes), ".leapmux/tmp/")
+		assertExcludesTheLeapMuxDirectory(t, repo)
 	})
 }

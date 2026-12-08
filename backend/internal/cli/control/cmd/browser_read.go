@@ -474,15 +474,19 @@ func browserOutputName(tabID string, now time.Time) string {
 }
 
 // browserOutputDir returns the directory of the files that a browser command
-// writes without a chosen path: .leapmux/tmp/browser under the top level of
-// the git repository of the current directory, or under the current directory
-// outside a repository.
+// writes without a chosen path: tmp/browser in the LeapMux directory of the
+// current directory, which is .leapmux under the top level of its git
+// repository, or under the current directory outside a repository.
 func browserOutputDir() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
 		return "", cli.Wrap(cli.CodeInternal, err, "read the current directory")
 	}
-	return repopaths.TmpDir(dir, "browser"), nil
+	root, ok := repopaths.Dir(dir)
+	if !ok {
+		return "", cli.Wrap(cli.CodeInternal, fmt.Errorf("%s is not a directory", dir), "find the LeapMux directory")
+	}
+	return filepath.Join(root, repopaths.CategoryTmp, "browser"), nil
 }
 
 // browserOutputAttempts limits the names that writeBrowserOutput tries when
@@ -496,7 +500,8 @@ const browserOutputAttempts = 100
 //
 // A page can show what only a signed-in user may read, so the file is readable
 // by its owner only. When the file lies under .leapmux/tmp of a git
-// repository, LeapMux adds .leapmux/tmp/ to .git/info/exclude.
+// repository, LeapMux adds the excluded categories of .leapmux, tmp among
+// them, to .git/info/exclude.
 func writeBrowserOutput(inv *cli.Invocation, chosen, base, ext string, data []byte) (string, error) {
 	path, err := placeBrowserOutput(chosen, base, ext, data)
 	if err != nil {
@@ -519,13 +524,13 @@ func writeBrowserStream(inv *cli.Invocation, chosen, base, ext string, write fun
 	return path, nil
 }
 
-// excludeBrowserOutput adds .leapmux/tmp/ to .git/info/exclude when path lies
-// under .leapmux/tmp of a git repository.
+// excludeBrowserOutput adds the excluded categories of .leapmux to
+// .git/info/exclude when path lies under one of them in a git repository.
 func excludeBrowserOutput(inv *cli.Invocation, path string) {
-	if err := repopaths.EnsureTmpExcludedIfInside(path); err != nil {
+	if err := repopaths.EnsureExcludedIfInside(path); err != nil {
 		// The file exists, so the command succeeded; only the exclude
 		// failed, and git may list the file.
-		_ = inv.Printer.Notice("warning: add .leapmux/tmp/ to .git/info/exclude: %v", err)
+		_ = inv.Printer.Notice("warning: add the .leapmux directories to .git/info/exclude: %v", err)
 	}
 }
 

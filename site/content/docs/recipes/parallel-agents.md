@@ -52,20 +52,22 @@ The skill starts or reuses the coordinator's request watcher before opening the 
 
 ## Run the same workflow from the CLI
 
-You can also drive all three agents from a shell or script inside your repository root. First create `.leapmux/tmp/` and write each assignment to a file so multiline briefs never break shell quoting (LeapMux adds `.leapmux/tmp/` to `.git/info/exclude` automatically when creating worktrees):
+You can also drive all three agents from a shell or script inside your repository root. First create `$LEAPMUX_DIR/tmp/` and write each assignment to a file so multiline briefs never break shell quoting. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts, and adds the `.leapmux` categories, `tmp` among them, to `.git/info/exclude`:
 
 ```sh
-mkdir -p .leapmux/tmp
+# LeapMux sets LEAPMUX_DIR in each agent and terminal. Elsewhere, use the repository's .leapmux.
+export LEAPMUX_DIR="${LEAPMUX_DIR:-$(git rev-parse --show-toplevel)/.leapmux}"
+mkdir -p "$LEAPMUX_DIR/tmp"
 
-cat <<'EOF' > .leapmux/tmp/brief-api.md
+cat <<'EOF' > "$LEAPMUX_DIR/tmp/brief-api.md"
 Implement token-bucket rate-limiter middleware under src/api/ and add unit tests.
 EOF
 
-cat <<'EOF' > .leapmux/tmp/brief-cli.md
+cat <<'EOF' > "$LEAPMUX_DIR/tmp/brief-cli.md"
 Add the --rate-limit flag under src/cli/ and cover flag parsing with tests.
 EOF
 
-cat <<'EOF' > .leapmux/tmp/brief-docs.md
+cat <<'EOF' > "$LEAPMUX_DIR/tmp/brief-docs.md"
 Document the rate-limit configuration and examples in docs/config.md.
 EOF
 ```
@@ -81,13 +83,13 @@ Launch three agents in isolated git worktrees branched off `main`. Each launch p
 ```sh
 A1=$(leapmux agent open --dir . --worker "$WORKER" --provider claude --prefer-permissions smart \
   --worktree feat/backend-api --base main \
-  --title backend-api --no-focus --file .leapmux/tmp/brief-api.md -q)
+  --title backend-api --no-focus --file "$LEAPMUX_DIR/tmp/brief-api.md" -q)
 A2=$(leapmux agent open --dir . --worker "$WORKER" --provider codex --prefer-permissions smart \
   --worktree feat/cli-flags --base main \
-  --title cli-flags --no-focus --file .leapmux/tmp/brief-cli.md -q)
+  --title cli-flags --no-focus --file "$LEAPMUX_DIR/tmp/brief-cli.md" -q)
 A3=$(leapmux agent open --dir . --worker "$WORKER" --provider gemini --prefer-permissions smart \
   --worktree feat/docs-update --base main \
-  --title docs-update --no-focus --file .leapmux/tmp/brief-docs.md -q)
+  --title docs-update --no-focus --file "$LEAPMUX_DIR/tmp/brief-docs.md" -q)
 ```
 
 Block until the first agent finishes or asks for permission — no sleep loop needed (inside a coordinator agent tab, you can pass `children` instead of listing explicit IDs):

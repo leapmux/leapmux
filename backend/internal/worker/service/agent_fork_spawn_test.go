@@ -956,6 +956,19 @@ func TestOpenAgentForkSourceReadsSnapshotUnderTranscriptMutex(t *testing.T) {
 func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
+	// The tracking of a worktree lists each excluded category of the LeapMux
+	// directory in the exclude file of its repository.
+	excludeEntries := []string{".leapmux/plans/", ".leapmux/ledgers/", ".leapmux/uploads/", ".leapmux/tmp/"}
+	assertExcludesEveryCategory := func(t *testing.T, wtDir string) {
+		t.Helper()
+		excludePath, ok := repopaths.GitInfoExcludePath(wtDir)
+		require.True(t, ok)
+		raw, err := os.ReadFile(excludePath)
+		require.NoError(t, err)
+		for _, entry := range excludeEntries {
+			assert.Contains(t, string(raw), entry)
+		}
+	}
 
 	t.Run("CreateGitWorktree RPC", func(t *testing.T) {
 		t.Parallel()
@@ -972,19 +985,24 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 		}, w)
 		require.Empty(t, w.errors, "unexpected CreateGitWorktree errors: %+v", w.errors)
 
-		excludePath, ok := repopaths.GitInfoExcludePath(wtDir)
-		require.True(t, ok)
-		raw, err := os.ReadFile(excludePath)
-		require.NoError(t, err)
-		assert.Contains(t, string(raw), ".leapmux/tmp/")
+		assertExcludesEveryCategory(t, wtDir)
 
-		// Verify git actually ignores files inside <worktree>/.leapmux/tmp/.
-		tmpDir := filepath.Join(wtDir, ".leapmux", "tmp")
-		require.NoError(t, os.MkdirAll(tmpDir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "scratch.txt"), []byte("scratch\n"), 0o644))
+		// Verify git actually ignores files in each excluded category of
+		// <worktree>/.leapmux, and still sees the reserved .leapmux/conf.
+		for _, category := range []string{"plans", "ledgers", "uploads", "tmp"} {
+			dir := filepath.Join(wtDir, ".leapmux", category)
+			require.NoError(t, os.MkdirAll(dir, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "scratch.txt"), []byte("scratch\n"), 0o644))
+		}
 		status, err := gitutil.Output(ctx, wtDir, "status", "--porcelain")
 		require.NoError(t, err)
 		assert.Empty(t, strings.TrimSpace(status))
+		confDir := filepath.Join(wtDir, ".leapmux", "conf")
+		require.NoError(t, os.MkdirAll(confDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(confDir, "settings.yaml"), []byte("x: 1\n"), 0o644))
+		status, err = gitutil.Output(ctx, wtDir, "status", "--porcelain")
+		require.NoError(t, err)
+		assert.Contains(t, status, ".leapmux/", "the reserved .leapmux/conf stays visible to Git")
 	})
 
 	t.Run("executeGitMode create worktree", func(t *testing.T) {
@@ -1004,11 +1022,7 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, plan.WorktreePath, res.WorkingDir)
 
-		excludePath, ok := repopaths.GitInfoExcludePath(wtDir)
-		require.True(t, ok)
-		raw, err := os.ReadFile(excludePath)
-		require.NoError(t, err)
-		assert.Contains(t, string(raw), ".leapmux/tmp/")
+		assertExcludesEveryCategory(t, wtDir)
 	})
 
 	t.Run("executeUseWorktree adopts externally created worktree", func(t *testing.T) {
@@ -1021,7 +1035,9 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 		excludePath, ok := repopaths.GitInfoExcludePath(wtDir)
 		require.True(t, ok)
 		if rawBefore, err := os.ReadFile(excludePath); err == nil {
-			assert.NotContains(t, string(rawBefore), ".leapmux/tmp/")
+			for _, entry := range excludeEntries {
+				require.NotContains(t, string(rawBefore), entry, "the adoption must be the one that adds the entry")
+			}
 		}
 
 		plan, err := svc.validateUseWorktree(ctx, repo, &leapmuxv1.GitWorktreeSelector{
@@ -1033,9 +1049,7 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, res.WorktreeID)
 
-		raw, err := os.ReadFile(excludePath)
-		require.NoError(t, err)
-		assert.Contains(t, string(raw), ".leapmux/tmp/")
+		assertExcludesEveryCategory(t, wtDir)
 	})
 
 	t.Run("ensureTrackedWorktreeWith crash-recovered existing worktree", func(t *testing.T) {
@@ -1051,11 +1065,50 @@ func TestWorktreeCreationAutoExcludesLeapMuxTmp(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, wtID)
 
+		assertExcludesEveryCategory(t, wtDir)
+	})
+
+	// The tracking of a worktree that already has its row excludes again, so
+	// entries that someone removed from the exclude file come back.
+	t.Run("ensureTrackedWorktree already tracked worktree", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		repo := testutil.NewGitRepo(t)
+		wtDir := filepath.Join(t.TempDir(), "wt-tracked")
+		require.NoError(t, gitutil.Run(ctx, repo, "worktree", "add", "-b", "feat-tracked-exclude", wtDir))
+		first, err := svc.ensureTrackedWorktree(ctx, wtDir)
+		require.NoError(t, err)
 		excludePath, ok := repopaths.GitInfoExcludePath(wtDir)
 		require.True(t, ok)
-		raw, err := os.ReadFile(excludePath)
+		require.NoError(t, os.WriteFile(excludePath, nil, 0o644))
+
+		second, err := svc.ensureTrackedWorktree(ctx, wtDir)
 		require.NoError(t, err)
-		assert.Contains(t, string(raw), ".leapmux/tmp/")
+		assert.Equal(t, first, second, "the second tracking finds the stored row")
+		assertExcludesEveryCategory(t, wtDir)
+	})
+
+	// The exclusion is best effort: an exclude file that cannot be written
+	// fails neither the tracking that stores the row nor the one that finds it.
+	t.Run("an exclude file that cannot be written does not fail the tracking", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		repo := testutil.NewGitRepo(t)
+		wtDir := filepath.Join(t.TempDir(), "wt-unexcludable")
+		require.NoError(t, gitutil.Run(ctx, repo, "worktree", "add", "-b", "feat-unexcludable", wtDir))
+		// A regular file where the info directory of the shared Git directory
+		// belongs. Git reads no exclude file then, and reports no error.
+		infoDir := filepath.Join(repo, ".git", "info")
+		require.NoError(t, os.RemoveAll(infoDir))
+		require.NoError(t, os.WriteFile(infoDir, nil, 0o644))
+		require.Error(t, repopaths.EnsureExcluded(wtDir), "the exclusion must fail in this repository")
+
+		first, err := svc.ensureTrackedWorktree(ctx, wtDir)
+		require.NoError(t, err)
+		assert.NotEmpty(t, first)
+		second, err := svc.ensureTrackedWorktree(ctx, wtDir)
+		require.NoError(t, err)
+		assert.Equal(t, first, second, "the second tracking finds the stored row")
 	})
 }
 

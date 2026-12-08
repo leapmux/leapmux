@@ -364,7 +364,7 @@ func runAgentExport(inv *cli.Invocation) (any, error) {
 		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 			return nil, cli.Wrap(cli.CodeInternal, err, "create directory for --output")
 		}
-		_ = repopaths.EnsureTmpExcludedIfInside(outPath)
+		_ = repopaths.EnsureExcludedIfInside(outPath)
 		streamWriter = &exportStreamWriter{bw: bufio.NewWriter(&exportBuf), style: style}
 		emitRow = func(msg agentMessage) error {
 			if err := streamWriter.writeRow(msg); err != nil {

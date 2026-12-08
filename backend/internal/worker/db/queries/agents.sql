@@ -312,6 +312,12 @@ UPDATE agents SET plan_file_path = ?, plan_title = ? WHERE id = ?;
 -- name: UpdateAgentPlanAndTitle :exec
 UPDATE agents SET plan_file_path = ?, plan_title = ?, title = ?, title_auto_generated = 1 WHERE id = ?;
 
+-- CountOtherAgentsWithPlanFilePath counts the other agents whose row refers to
+-- the same plan file. A fork copies the plan_file_path of its source, so the
+-- file belongs to both agents until one of them saves a plan of its own.
+-- name: CountOtherAgentsWithPlanFilePath :one
+SELECT COUNT(*) FROM agents WHERE plan_file_path = sqlc.arg(plan_file_path) AND id != sqlc.arg(id);
+
 -- UpdateAgentGoal writes the durable half of the session goal. The progress
 -- counters are deliberately absent: they change after every tool call and ride
 -- the ephemeral session-info broadcast, so keeping them here would make this
@@ -358,14 +364,6 @@ DELETE FROM agents WHERE rowid IN (
       )
     LIMIT 1000
 );
-
--- ListAgentIDsWithPlanInDir returns the IDs of agents whose plan_file_path
--- begins with the provided literal byte sequence. Used by the plan-archive
--- task to skip year directories that still hold an active agent's plan.
--- instr() is used (not LIKE / GLOB) so data dirs containing wildcard
--- metacharacters cannot produce false positives or false negatives.
--- name: ListAgentIDsWithPlanInDir :many
-SELECT id FROM agents WHERE instr(plan_file_path, ?) = 1;
 
 -- CreateChildAgent inserts a virtual child agent (a subagent transcript fed by
 -- the parent provider's process; it never owns a process). The caller copies

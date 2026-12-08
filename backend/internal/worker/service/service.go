@@ -847,7 +847,6 @@ func New(cfg Config) *Service {
 	queries := db.New(cfg.DB)
 	watchers := NewWatcherManager()
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
-	output.DataDir = cfg.DataDir
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),

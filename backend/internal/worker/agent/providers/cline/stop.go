@@ -176,8 +176,10 @@ func (a *Agent) teardown(completion agent.MessageCompletion, message string) {
 	a.teardownOnce.Do(func() {
 		a.finishOutput(completion, message)
 		a.releaseClaims()
-		// Remove the discovery record, private task database and attached files,
-		// and release the directory's lock after output and claims are settled.
+		// Remove the discovery record and the private task database, and
+		// release the directory's lock after output and claims are settled. The
+		// attached files stay in the LeapMux directory (see
+		// writeTextAttachments).
 		providerkit.RemoveAgentDir("cline", a.AgentID(), a.dir)
 	})
 }

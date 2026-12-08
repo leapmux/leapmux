@@ -30,11 +30,13 @@ The `leapmux-review` skill checks available providers, writes a self-contained r
 
 For scripts, CI checks, or coordinator pipelines, pair `--wait` with `--output-schema` and `--schema-retries`. The command validates the reviewer's final reply against your JSON Schema and sends corrective follow-up turns automatically (up to `--schema-retries`, default `2`) if validation fails.
 
-Create `.leapmux/tmp/` and write a minimal JSON Schema to `.leapmux/tmp/review-schema.json`:
+Create `$LEAPMUX_DIR/tmp/` and write a minimal JSON Schema to `$LEAPMUX_DIR/tmp/review-schema.json`. LeapMux sets `LEAPMUX_DIR` in each agent and terminal that it starts:
 
 ```sh
-mkdir -p .leapmux/tmp
-cat <<'EOF' > .leapmux/tmp/review-schema.json
+# LeapMux sets LEAPMUX_DIR in each agent and terminal. Elsewhere, use the repository's .leapmux.
+export LEAPMUX_DIR="${LEAPMUX_DIR:-$(git rev-parse --show-toplevel)/.leapmux}"
+mkdir -p "$LEAPMUX_DIR/tmp"
+cat <<'EOF' > "$LEAPMUX_DIR/tmp/review-schema.json"
 {
   "type": "object",
   "required": ["verdict", "findings"],
@@ -58,7 +60,7 @@ cat <<'EOF' > .leapmux/tmp/review-schema.json
 EOF
 ```
 
-Next, write a read-only brief to `.leapmux/tmp/review-brief.md` specifying the branch, scope, and a strict no-edits rule (`Read-only review. Do NOT edit, create, or delete files, and do NOT run mutating commands.`). Then launch and wait:
+Next, write a read-only brief to `$LEAPMUX_DIR/tmp/review-brief.md` specifying the branch, scope, and a strict no-edits rule (`Read-only review. Do NOT edit, create, or delete files, and do NOT run mutating commands.`). Then launch and wait:
 
 ```sh
 leapmux agent open \
@@ -68,9 +70,9 @@ leapmux agent open \
   --no-focus \
   --wait \
   --timeout 15m \
-  --output-schema .leapmux/tmp/review-schema.json \
+  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json" \
   --schema-retries 2 \
-  --file .leapmux/tmp/review-brief.md
+  --file "$LEAPMUX_DIR/tmp/review-brief.md"
 ```
 
 LeapMux prints the validated JSON reply to stdout and exits `0`. If `--timeout` passes, the reviewer stops at a permission prompt, or `--schema-retries` runs out, the command exits `6`. Inspect what happened before retrying:

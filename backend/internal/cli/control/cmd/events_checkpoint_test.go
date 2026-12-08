@@ -87,7 +87,7 @@ func TestEventCheckpointLocksAndRoundTripsItsPosition(t *testing.T) {
 	assert.Equal(t, validCheckpoint(), got)
 }
 
-func TestEventCheckpointCreatesMissingParentAndAutoExcludesLeapMuxTmp(t *testing.T) {
+func TestEventCheckpointCreatesMissingParentAndAutoExcludesTheLeapMuxDirectory(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cfgDir)
 	repo := testutil.NewGitRepo(t)
@@ -102,10 +102,9 @@ func TestEventCheckpointCreatesMissingParentAndAutoExcludesLeapMuxTmp(t *testing
 	_, legacyErr := os.Stat(filepath.Join(filepath.Dir(path), ".leapmux-event-locks"))
 	assert.ErrorIs(t, legacyErr, os.ErrNotExist)
 
-	// .leapmux/tmp/ is automatically excluded in .git/info/exclude.
-	excludeBytes, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
-	require.NoError(t, err)
-	assert.Contains(t, string(excludeBytes), ".leapmux/tmp/")
+	// Each excluded category of the LeapMux directory, .leapmux/tmp/ among
+	// them, is automatically excluded in .git/info/exclude.
+	assertExcludesTheLeapMuxDirectory(t, repo)
 
 	// Checkpoint paths inside the lock directory are refused.
 	badPath := filepath.Join(cfgDir, eventCheckpointLockDirName, "bad.ckpt")

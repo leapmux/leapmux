@@ -35,7 +35,6 @@ func newKimiServiceTestRig(t *testing.T) *kimiServiceTestRig {
 	registry, err := agent.NewRegistry(Registration())
 	require.NoError(t, err)
 	handler := service.NewOutputHandler(database, queries, service.NewWatcherManager(), agent.NewManager(registry, nil), nil, nil)
-	handler.DataDir = t.TempDir()
 	t.Cleanup(handler.CancelBackgroundCtx)
 	root, err := handler.NewRootSink("test-agent", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE)
 	require.NoError(t, err)

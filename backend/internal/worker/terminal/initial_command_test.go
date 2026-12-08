@@ -166,7 +166,7 @@ func TestSpawnEnvStripsInheritedInitialCommandVariables(t *testing.T) {
 		cshInitialCommandEnvPrefix + "CSH_STARTUP=/tmp/csh",
 		initialCommandEnvKshLogin + "=/tmp/ksh",
 		"KEEP_ME=1",
-	}, nil)
+	}, "", nil)
 	for _, entry := range env {
 		assert.NotContains(t, entry, initialCommandEnvPrefix)
 		assert.NotContains(t, entry, cshInitialCommandEnvPrefix)

@@ -1,6 +1,8 @@
-// Package repopaths standardizes LeapMux repository-local directories under
-// <git-toplevel>/.leapmux/<category> and ensures .leapmux/tmp/ is excluded in
-// the repository's local Git exclude file (.git/info/exclude).
+// Package repopaths owns the LeapMux directory of a working directory: the
+// .leapmux directory at the Git toplevel, or in the working directory itself
+// outside a repository. It computes that directory (Dir), gives it to a spawned
+// process as LEAPMUX_DIR (ApplyDirVariable), and lists its excluded categories
+// in the repository's local Git exclude file (.git/info/exclude).
 package repopaths
 
 import (
@@ -14,18 +16,41 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
+// DirVariable is the environment variable that holds the LeapMux directory of
+// a spawned agent or terminal (see Dir and ApplyDirVariable).
+const DirVariable = "LEAPMUX_DIR"
+
+// The categories under the LeapMux directory that Git must not see. Each one
+// holds local files that no commit should take.
 const (
-	leapmuxDirName   = ".leapmux"
-	tmpCategory      = "tmp"
-	tmpExcludeEntry  = ".leapmux/tmp/"
-	tmpExcludeNoSlsh = ".leapmux/tmp"
-	excludeLockWait  = 10 * time.Second
+	// CategoryPlans holds the Worker's copy of each plan of an agent.
+	CategoryPlans = "plans"
+	// CategoryLedgers holds the ledgers and run directories of agents.
+	CategoryLedgers = "ledgers"
+	// CategoryUploads holds the attachments that the Worker writes for an
+	// agent.
+	CategoryUploads = "uploads"
+	// CategoryTmp holds scratch files: briefs, schemas, checkpoints and
+	// exports.
+	CategoryTmp = "tmp"
 )
+
+const (
+	leapmuxDirName  = ".leapmux"
+	excludeLockWait = 10 * time.Second
+)
+
+// excludedCategories lists the categories in the order of their lines in the
+// exclude file. .leapmux/conf is absent on purpose: it is reserved for
+// repository settings that a team commits, so the exclusion lists each
+// category instead of the whole .leapmux directory.
+var excludedCategories = []string{CategoryPlans, CategoryLedgers, CategoryUploads, CategoryTmp}
 
 var excludeMu sync.Mutex
 
@@ -98,20 +123,6 @@ func GitToplevel(dir string) (string, bool) {
 	return loc.toplevel, true
 }
 
-// TmpDir returns <git-toplevel>/.leapmux/tmp/<category> for the Git repository
-// that encloses dir, or <dir>/.leapmux/tmp/<category> when dir lies outside a
-// Git repository. The result is absolute when dir is absolute.
-//
-// It uses the top level, not dir itself, because the entry that
-// EnsureTmpExcluded writes, ".leapmux/tmp/", matches only at the top level of
-// the repository.
-func TmpDir(dir, category string) string {
-	if top, ok := GitToplevel(dir); ok {
-		dir = top
-	}
-	return filepath.Join(dir, leapmuxDirName, tmpCategory, category)
-}
-
 // GitInfoExcludePath resolves the local Git info/exclude file path for dir.
 // For linked worktrees (whose gitdir contains a commondir file), it resolves
 // commondir and returns <commondir>/info/exclude; for regular repositories and
@@ -142,23 +153,75 @@ func gitInfoExcludePathForLocation(loc gitLocation) (string, bool) {
 	return filepath.Join(excludeRoot, "info", "exclude"), true
 }
 
-// EnsureTmpExcluded ensures the repository's local Git info/exclude file lists
-// .leapmux/tmp/. It returns nil when dir is not inside a Git repository, and is
-// idempotent when .leapmux/tmp or .leapmux/tmp/ is already present.
-func EnsureTmpExcluded(dir string) error {
+// Dir returns the LeapMux directory of workingDir: <git toplevel>/.leapmux when
+// workingDir lies in a Git repository, and <workingDir>/.leapmux otherwise. A
+// linked worktree and a submodule have a toplevel of their own, so each one
+// gets its own LeapMux directory.
+//
+// It returns "", false when workingDir is blank, or when it does not exist as a
+// directory. A writer under the LeapMux directory then fails, instead of
+// creating a working directory that someone deleted.
+func Dir(workingDir string) (string, bool) {
+	if strings.TrimSpace(workingDir) == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(workingDir)
+	if err != nil {
+		return "", false
+	}
+	abs = filepath.Clean(abs)
+	if fi, statErr := os.Stat(abs); statErr != nil || !fi.IsDir() {
+		return "", false
+	}
+	if toplevel, ok := GitToplevel(abs); ok {
+		return filepath.Join(toplevel, leapmuxDirName), true
+	}
+	return filepath.Join(abs, leapmuxDirName), true
+}
+
+// ApplyDirVariable returns environ with LEAPMUX_DIR set to the LeapMux
+// directory of workingDir (see Dir). It always removes an inherited
+// LEAPMUX_DIR, whatever the case of its name: a Worker that runs inside a
+// LeapMux tab inherits the value of that tab, and a process that the Worker
+// starts must never see the directory of its parent. It appends the fresh value
+// only when Dir succeeds, so a blank or missing working directory leaves the
+// variable unset.
+//
+// The removal comes first, so a second call on its own result still leaves one
+// entry. ApplyDirVariable never changes environ.
+func ApplyDirVariable(environ []string, workingDir string) []string {
+	// FilterEnv returns a new slice, so the append never changes environ.
+	env := envutil.FilterEnv(environ, DirVariable)
+	if dir, ok := Dir(workingDir); ok {
+		env = append(env, DirVariable+"="+dir)
+	}
+	return env
+}
+
+// EnsureExcluded ensures that the local Git exclude file of the repository
+// enclosing dir lists each excluded category of the LeapMux directory
+// (.leapmux/plans/, .leapmux/ledgers/, .leapmux/uploads/ and .leapmux/tmp/). It
+// returns nil when dir is not inside a Git repository. It adds only the missing
+// entries, in one write, and writes nothing when no entry is missing.
+func EnsureExcluded(dir string) error {
 	excludePath, ok := GitInfoExcludePath(dir)
 	if !ok {
 		return nil
 	}
-	return ensureTmpExcludedAt(excludePath)
+	return ensureExcludedAt(excludePath)
 }
 
-func ensureTmpExcludedAt(excludePath string) error {
+func ensureExcludedAt(excludePath string) error {
 	excludeMu.Lock()
 	defer excludeMu.Unlock()
 
-	if err := os.MkdirAll(filepath.Dir(excludePath), 0o755); err != nil {
-		return fmt.Errorf("create git info directory %s: %w", filepath.Dir(excludePath), err)
+	// Create only info/, which a Git directory can lack, as after `git init`
+	// with a template that has none. The Git directory itself must exist: a
+	// .git file can point at a Git directory that somebody moved or deleted,
+	// and this call must not rebuild that directory outside the checkout.
+	infoDir := filepath.Dir(excludePath)
+	if err := os.Mkdir(infoDir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("create git info directory %s: %w", infoDir, err)
 	}
 
 	lockPath := excludePath + ".lock"
@@ -208,18 +271,20 @@ func ensureTmpExcludedAt(excludePath string) error {
 		return fmt.Errorf("inspect git exclude file %s: %w", targetPath, statErr)
 	}
 
-	if hasTmpExcludeEntry(existing) {
+	missing := missingExcludeEntries(existing)
+	if len(missing) == 0 {
 		return nil
 	}
 
 	var b strings.Builder
-	b.Grow(len(existing) + len(tmpExcludeEntry) + 2)
 	b.Write(existing)
 	if len(existing) > 0 && existing[len(existing)-1] != '\n' {
 		b.WriteByte('\n')
 	}
-	b.WriteString(tmpExcludeEntry)
-	b.WriteByte('\n')
+	for _, entry := range missing {
+		b.WriteString(entry)
+		b.WriteByte('\n')
+	}
 
 	if err := atomicfile.WriteFile(targetPath, []byte(b.String()), mode); err != nil {
 		return fmt.Errorf("write git exclude file %s: %w", targetPath, err)
@@ -227,24 +292,46 @@ func ensureTmpExcludedAt(excludePath string) error {
 	return nil
 }
 
-func hasTmpExcludeEntry(raw []byte) bool {
+// excludeEntry is the line that excludes one category: ".leapmux/<category>/".
+func excludeEntry(category string) string {
+	return leapmuxDirName + "/" + category + "/"
+}
+
+// missingExcludeEntries returns the exclude line of each category that raw
+// does not list yet, in the order of excludedCategories. A category counts as
+// listed when a line that is not a comment equals ".leapmux/<category>" or
+// ".leapmux/<category>/".
+func missingExcludeEntries(raw []byte) []string {
+	present := make(map[string]bool, len(excludedCategories))
 	for line := range strings.SplitSeq(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if trimmed == tmpExcludeNoSlsh || trimmed == tmpExcludeEntry {
-			return true
+		present[strings.TrimSuffix(trimmed, "/")] = true
+	}
+	var missing []string
+	for _, category := range excludedCategories {
+		entry := excludeEntry(category)
+		if !present[strings.TrimSuffix(entry, "/")] {
+			missing = append(missing, entry)
 		}
 	}
-	return false
+	return missing
 }
 
-func containsLeapMuxTmpSegments(abs string) bool {
+// containsExcludedCategorySegments reports whether abs holds a ".leapmux"
+// segment that an excluded category follows.
+func containsExcludedCategorySegments(abs string) bool {
 	parts := strings.Split(filepath.ToSlash(abs), "/")
 	for i := 0; i+1 < len(parts); i++ {
-		if pathSegmentEqual(parts[i], leapmuxDirName) && pathSegmentEqual(parts[i+1], tmpCategory) {
-			return true
+		if !pathSegmentEqual(parts[i], leapmuxDirName) {
+			continue
+		}
+		for _, category := range excludedCategories {
+			if pathSegmentEqual(parts[i+1], category) {
+				return true
+			}
 		}
 	}
 	return false
@@ -257,7 +344,9 @@ func pathSegmentEqual(a, b string) bool {
 	return a == b
 }
 
-func resolveInsideLeapMuxTmp(path string) (gitLocation, bool) {
+// resolveInsideExcludedCategory returns the Git location of path when path lies
+// at or inside <git toplevel>/.leapmux/<category> for an excluded category.
+func resolveInsideExcludedCategory(path string) (gitLocation, bool) {
 	if strings.TrimSpace(path) == "" {
 		return gitLocation{}, false
 	}
@@ -267,37 +356,29 @@ func resolveInsideLeapMuxTmp(path string) (gitLocation, bool) {
 	}
 	abs = filepath.Clean(abs)
 	// Fast path: skip walking parent directories for .git unless the cleaned
-	// path actually contains the ".leapmux" and "tmp" segments in sequence.
-	if !containsLeapMuxTmpSegments(abs) {
+	// path holds the ".leapmux" segment and a category segment in sequence.
+	if !containsExcludedCategorySegments(abs) {
 		return gitLocation{}, false
 	}
 	loc, ok := findGitLocation(abs)
 	if !ok {
 		return gitLocation{}, false
 	}
-	tmpDir := filepath.Join(loc.toplevel, leapmuxDirName, tmpCategory)
-	if !pathutil.HasPathPrefix(abs, tmpDir) {
-		return gitLocation{}, false
+	for _, category := range excludedCategories {
+		if pathutil.HasPathPrefix(abs, filepath.Join(loc.toplevel, leapmuxDirName, category)) {
+			return loc, true
+		}
 	}
-	return loc, true
+	return gitLocation{}, false
 }
 
-// IsInsideLeapMuxTmp reports whether path lies at or inside
-// <git-toplevel>/.leapmux/tmp for the Git repository enclosing path.
-func IsInsideLeapMuxTmp(path string) (toplevel string, ok bool) {
-	loc, ok := resolveInsideLeapMuxTmp(path)
-	if !ok {
-		return "", false
-	}
-	return loc.toplevel, true
-}
-
-// EnsureTmpExcludedIfInside ensures the repository's local Git info/exclude
-// file lists .leapmux/tmp/ when path lies at or inside
-// <git-toplevel>/.leapmux/tmp. It inspects path segments in memory before
-// walking the filesystem for .git, and resolves the Git location at most once.
-func EnsureTmpExcludedIfInside(path string) error {
-	loc, ok := resolveInsideLeapMuxTmp(path)
+// EnsureExcludedIfInside ensures that the local Git exclude file lists each
+// excluded category (see EnsureExcluded) when path lies at or inside
+// <git-toplevel>/.leapmux/<category> for one of them. It inspects path segments
+// in memory before it walks the filesystem for .git, and it resolves the Git
+// location at most once.
+func EnsureExcludedIfInside(path string) error {
+	loc, ok := resolveInsideExcludedCategory(path)
 	if !ok {
 		return nil
 	}
@@ -305,5 +386,5 @@ func EnsureTmpExcludedIfInside(path string) error {
 	if !ok {
 		return nil
 	}
-	return ensureTmpExcludedAt(excludePath)
+	return ensureExcludedAt(excludePath)
 }

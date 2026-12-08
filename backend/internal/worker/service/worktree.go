@@ -651,12 +651,15 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 	return result, nil
 }
 
-// ensureWorktreeTmpExcluded ensures the repository's local Git info/exclude
-// ignores .leapmux/tmp/ for every tracked linked worktree (created, recovered,
-// or adopted). Best-effort: an exclude error is logged and never fails tracking.
-func ensureWorktreeTmpExcluded(worktreePath string) {
-	if err := repopaths.EnsureTmpExcluded(worktreePath); err != nil {
-		slog.Warn("failed to exclude .leapmux/tmp/ in git info/exclude",
+// ensureWorktreeExcluded ensures the repository's local Git info/exclude
+// ignores the excluded categories of the LeapMux directory (see
+// repopaths.EnsureExcluded) for every tracked linked worktree (created,
+// recovered, or adopted). An agent or terminal start excludes them too, but a
+// worktree that the CreateGitWorktree RPC makes has no start. Best-effort: an
+// exclude error is logged and never fails tracking.
+func ensureWorktreeExcluded(worktreePath string) {
+	if err := repopaths.EnsureExcluded(worktreePath); err != nil {
+		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
 			"worktree_path", worktreePath, "error", err)
 	}
 }
@@ -944,7 +947,7 @@ func (svc *Service) ensureTrackedWorktreeWith(ctx context.Context, worktreePath,
 		if err != nil {
 			return "", err
 		}
-		ensureWorktreeTmpExcluded(canonicalPath)
+		ensureWorktreeExcluded(canonicalPath)
 		return existing.ID, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -981,7 +984,7 @@ func (svc *Service) storeTrackedWorktree(ctx context.Context, canonicalPath, rep
 	if err != nil {
 		return db.Worktree{}, err
 	}
-	ensureWorktreeTmpExcluded(canonicalPath)
+	ensureWorktreeExcluded(canonicalPath)
 	return stored, nil
 }
 

@@ -230,9 +230,7 @@ func TestReadFileAndOutputSchemaAutoExcludeLeapMuxTmp(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Review this diff.", string(got))
 
-		excludeBytes, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
-		require.NoError(t, err)
-		assert.Contains(t, string(excludeBytes), ".leapmux/tmp/")
+		assertExcludesTheLeapMuxDirectory(t, repo)
 	})
 
 	t.Run("readOutputSchemaSpec excludes .leapmux/tmp in git info exclude", func(t *testing.T) {
@@ -251,8 +249,6 @@ func TestReadFileAndOutputSchemaAutoExcludeLeapMuxTmp(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, spec)
 
-		excludeBytes, err := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
-		require.NoError(t, err)
-		assert.Contains(t, string(excludeBytes), ".leapmux/tmp/")
+		assertExcludesTheLeapMuxDirectory(t, repo)
 	})
 }
