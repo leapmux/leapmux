@@ -36,7 +36,7 @@ import { getGlobalState, hubSpawnEnv, mockAgentEnv, waitForHubStart, waitForServ
 import { attachServerLog, createServerOutput, reportStartupFailure } from './helpers/serverOutput'
 import { attachToastLog, installToastRecorder } from './helpers/toast'
 import { createTranscriptGuard } from './helpers/transcriptGuard'
-import { loginViaToken, openWorkspace } from './helpers/ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './helpers/ui'
 import { agentWorkspaceFixture, withTestWorkspace } from './helpers/workspace'
 
 /** The name of the Worker of the separate Hub. The output capture uses it as the label of the Worker lines also. */
@@ -315,6 +315,7 @@ export const processTest = base.extend<
       operation: 'Set private process diagnostics before the browser opens',
     })
     await loginViaToken(page, separateHubWorker.adminToken)
+    await useQueuedSendByDefault(page, separateHubWorker)
     await openWorkspace(page, workspace.workspaceId)
     await use(workspace)
   },

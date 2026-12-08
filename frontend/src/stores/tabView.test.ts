@@ -8,7 +8,7 @@ import type { createTestLayoutStore } from '~/test-support/tabStores'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
-import { AgentProvider, AgentStatus, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { CrdtOpSchema, EntityRemovedSchema, SetTabRegisterOpSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
@@ -315,7 +315,7 @@ describe('tabView', () => {
         metadata.patch('a1', {
           title: 'My Agent',
           gitToplevel: '/repo',
-          queueHeadDispatch: QueueHeadDispatch.STEER,
+          queuedInputDispatch: QueuedInputDispatch.STEER,
           rootAgentId: 'root-1',
         })
 
@@ -327,7 +327,7 @@ describe('tabView', () => {
         // ...metadata from the store, joined on tab id.
         expect(tab.title).toBe('My Agent')
         expect(tab.gitToplevel).toBe('/repo')
-        expect(tab.queueHeadDispatch).toBe(QueueHeadDispatch.STEER)
+        expect(tab.queuedInputDispatch).toBe(QueuedInputDispatch.STEER)
         expect(tab.rootAgentId).toBe('root-1')
         dispose()
       })
@@ -365,7 +365,7 @@ describe('tabView', () => {
           parentAgentId: 'parent-1',
           acceptsMessages: true,
           acceptsInterrupt: true,
-          queueHeadDispatch: QueueHeadDispatch.STEER,
+          queuedInputDispatch: QueuedInputDispatch.STEER,
           rootAgentId: 'root-1',
         })
 
@@ -392,7 +392,7 @@ describe('tabView', () => {
         expect(tab.parentAgentId).toBe('parent-1')
         expect(tab.acceptsMessages).toBe(true)
         expect(tab.acceptsInterrupt).toBe(true)
-        expect(tab.queueHeadDispatch).toBe(QueueHeadDispatch.STEER)
+        expect(tab.queuedInputDispatch).toBe(QueuedInputDispatch.STEER)
         expect(tab.rootAgentId).toBe('root-1')
         dispose()
       })

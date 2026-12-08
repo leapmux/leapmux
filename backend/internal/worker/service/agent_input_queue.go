@@ -588,23 +588,23 @@ func (svc *Service) agentSupportsPreemption(dbAgent *db.Agent) bool {
 	return !dbAgent.ParentAgentID.Valid && svc.Agents.HasAgent(dbAgent.ID) && !svc.agentSupportsSteering(dbAgent)
 }
 
-// queueHeadDispatch is the ONE statement of how a queued head reaches the
+// queuedInputDispatch is the ONE statement of how a queued input reaches the
 // agent while its turn runs: STEER when the running provider can steer, else
 // PREEMPT when it can be preempted, else NONE. An agent that does not run
 // answers NONE. AgentInfo and every full AgentStatusChange carry this value,
 // so the client reads one field whose three states exclude each other. It
 // never answers UNSPECIFIED, which a partial status change leaves for "no
 // update".
-func (svc *Service) queueHeadDispatch(dbAgent *db.Agent, running bool) leapmuxv1.QueueHeadDispatch {
+func (svc *Service) queuedInputDispatch(dbAgent *db.Agent, running bool) leapmuxv1.QueuedInputDispatch {
 	switch {
 	case !running:
-		return leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE
+		return leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE
 	case svc.agentSupportsSteering(dbAgent):
-		return leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_STEER
+		return leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_STEER
 	case svc.agentSupportsPreemption(dbAgent):
-		return leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_PREEMPT
+		return leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_PREEMPT
 	default:
-		return leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE
+		return leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE
 	}
 }
 

@@ -599,10 +599,15 @@ func (s *session) fetchTabDetailsCached(ctx context.Context, tabs []*leapmuxv1.W
 }
 
 const (
-	sshFlag                    = "ssh"
-	viaWorkerFlag              = "via-worker"
-	sshEnvVariable             = "LEAPMUX_SSH"
-	defaultSshBootstrapTimeout = 3 * time.Minute
+	sshFlag        = "ssh"
+	viaWorkerFlag  = "via-worker"
+	sshEnvVariable = "LEAPMUX_SSH"
+	// sshBootstrapTimeout limits the SSH bootstrap of an --ssh target. A
+	// command's --timeout never shortens it: every such flag limits a wait or
+	// a stream that begins after the bootstrap. A bootstrap takes seconds on
+	// a loaded machine, so a short wait would otherwise fail the bootstrap
+	// with "the call timed out" before the wait began.
+	sshBootstrapTimeout = 3 * time.Minute
 )
 
 func changedTrimmedFlag(cmd *cobra.Command, name string) (string, bool) {
@@ -976,17 +981,6 @@ func commandAllowsTemporarySsh(inv *cli.Invocation) (allowed bool, waitHint bool
 	return false, false
 }
 
-func sshBootstrapTimeout(inv *cli.Invocation) time.Duration {
-	if inv != nil && inv.Command != nil {
-		if f := inv.Command.Flags().Lookup("timeout"); f != nil && f.Changed {
-			if d, err := inv.Command.Flags().GetDuration("timeout"); err == nil && d > 0 {
-				return d
-			}
-		}
-	}
-	return defaultSshBootstrapTimeout
-}
-
 func canFallbackToEphemeralHub(inv *cli.Invocation, clientErr error) bool {
 	if inv == nil || inv.Command == nil || clientErr == nil {
 		return false
@@ -1215,7 +1209,7 @@ func openEphemeralSshSession(
 	if err := sshworker.ValidateConfig(cfg); err != nil {
 		return nil, cli.Usagef("invalid SSH target %q: %v", intent.sshTarget(), err)
 	}
-	bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
+	bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout)
 	defer bootCancel()
 	ephem, err := control.StartEphemeralSshHub(bootCtx)
 	if err != nil {
@@ -1322,7 +1316,7 @@ func openSessionForIntent(inv *cli.Invocation, intent workerTargetIntent, limit 
 		if cached, ok := (&session{located: located}).lookupCachedSshWorker(intent.sshTarget()); ok {
 			sshWorkerID = cached
 		} else {
-			bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
+			bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout)
 			wid, hostTarget, cl, rErr := resolveSshTargetForPeer(bootCtx, inv, c, intent.sshTarget(), false)
 			bootCancel()
 			if rErr != nil {
@@ -1642,7 +1636,7 @@ func (s *session) resolveSshWorker(ctx context.Context, target string) (string, 
 	if root := s.rootOwner(); root != nil && root.inv != nil && root.inv.Context != nil {
 		baseCtx = root.inv.Context
 	}
-	bootCtx, bootCancel := context.WithTimeout(baseCtx, sshBootstrapTimeout(s.inv))
+	bootCtx, bootCancel := context.WithTimeout(baseCtx, sshBootstrapTimeout)
 	defer bootCancel()
 	wid, hostTarget, cl, err := resolveSshTargetForPeer(bootCtx, s.inv, s.c, target, s.ephemeral)
 	if err != nil {

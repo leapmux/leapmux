@@ -14,7 +14,7 @@ import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { expectSteerAccepted, QUEUED_INPUT_ROW_TESTID, queuedInputRow, steerButton } from './helpers/steer'
 import { backgroundTaskRows, expectRowBecomesFinal, requireRegistryRow } from './helpers/subagentRegistry'
 import { COARSE_POINTER_METRICS, touchDragGripOnto } from './helpers/touch'
-import { agentTabs, assistantBubbles, composerEditor, fillComposer, focusComposer, inputQueue, interruptButton, loginViaToken, openAgentViaUI, openWorkspace, PLATFORM_MOD, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, waitForAgentIdle, waitForEditorDraft } from './helpers/ui'
+import { agentTabs, assistantBubbles, closeComposerMenus, composerEditor, fillComposer, focusComposer, inputQueue, interruptButton, loginViaToken, openAgentViaUI, openPlusMenu, openWorkspace, PLATFORM_MOD, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, waitForAgentIdle, waitForEditorDraft } from './helpers/ui'
 import { ensureWorkerOnline, restartWorker, processTest as test } from './process-control-fixtures'
 
 /**
@@ -306,8 +306,8 @@ test.describe('agent input queue', () => {
     await expect(editor).toHaveText('')
   })
 
-  // One press on a paused queue steers the head into the running turn and then resumes the queue.
-  // The steer goes first, because the Worker steers through a pause.
+  // One press on a paused queue resumes the queue and then steers the held message into the running turn.
+  // No steer goes through a pause, so the paused queue offers Steer on no row until the press resumes it.
   // The default agent of this suite is Claude Code, which steers.
   test('resumes a paused queue and steers with one send chord', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
@@ -329,9 +329,9 @@ test.describe('agent input queue', () => {
       await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
       const queued = queuedInputRow(page, 'Stop the report')
       await expect(queued).toBeVisible()
-      await expect(steerButton(queued)).toBeVisible()
       await expect(editor).toHaveText('')
       await expect(queuePauseButton(page)).toHaveText('Resume Queue')
+      await expect(steerButton(queued)).toHaveCount(0)
 
       // The composer is empty now, so the same chord steers and resumes.
       await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
@@ -343,6 +343,135 @@ test.describe('agent input queue', () => {
       expect(nativeUserStrings(request.body).join('\n')).toContain(steering)
       await waitForAgentIdle(page)
       await expect(assistantBubbles(page).filter({ hasText: 'STEERED' })).toHaveCount(1)
+    }, async () => {
+      await finishCleanup([
+        modelScript.releaseGateIfHeld(gate),
+      ])
+    })
+  })
+
+  // A message that waits for the turn end must not hold back a message that
+  // the user steers into the turn. The Worker moves the steered message to the
+  // head, and the waiting message still follows when the turn ends.
+  test('steers a message past a message that waits for the turn end', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const gate = 'queue-steer-past-waiting-hold'
+    await withCleanup(async () => {
+      const start = await modelScript.queue(
+        { text: 'A report.', gate },
+        { text: 'STEERED' },
+        { text: 'FOLLOWED UP' },
+      )
+      await sendMessage(page, modelScript.prompt('Write a long technical report.'))
+      await modelScript.waitForGate(gate)
+      await expect(interruptButton(page)).toBeVisible()
+
+      const waiting = 'After the report, list three follow-ups.'
+      await sendMessage(page, modelScript.prompt(waiting))
+      const waitingRow = queuedInputRow(page, 'After the report')
+      await expect(waitingRow).toBeVisible()
+      const steering = 'Stop the report now and reply with the single word STEERED.'
+      await sendMessage(page, modelScript.prompt(steering))
+      const steeringRow = queuedInputRow(page, 'Stop the report')
+      await expect(steeringRow).toBeVisible()
+
+      await steerButton(steeringRow).click()
+      await expectSteerAccepted(page, steeringRow)
+      await expect(waitingRow).toBeVisible()
+
+      await modelScript.releaseGate(gate)
+      const steered = await modelScript.requestAt(start + 1)
+      expect(nativeUserStrings(steered.body).join('\n')).toContain(steering)
+      expect(nativeUserStrings(steered.body).join('\n')).not.toContain(waiting)
+      await expect(assistantBubbles(page).filter({ hasText: 'STEERED' })).toHaveCount(1)
+      const followUp = await modelScript.requestAt(start + 2)
+      expect(nativeUserStrings(followUp.body).join('\n')).toContain(waiting)
+      await expect(assistantBubbles(page).filter({ hasText: 'FOLLOWED UP' })).toHaveCount(1)
+      await expect(waitingRow).toHaveCount(0)
+    }, async () => {
+      await finishCleanup([
+        modelScript.releaseGateIfHeld(gate),
+      ])
+    })
+  })
+
+  // With "Send and steer" on, the send chord steers into the running turn and
+  // the chord with Alt added queues. The fixture turns it off for the other
+  // specs, so this one turns it on in the composer's [+] menu.
+  test('steers with the send chord when Send and steer is on, and queues with Alt added', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const gate = 'queue-send-and-steer-hold'
+    await withCleanup(async () => {
+      const start = await modelScript.queue(
+        { text: 'A report.', gate },
+        { text: 'STEERED' },
+        { text: 'FOLLOWED UP' },
+      )
+      await sendMessage(page, modelScript.prompt('Write a long technical report.'))
+      await modelScript.waitForGate(gate)
+      await expect(interruptButton(page)).toBeVisible()
+      const menu = await openPlusMenu(page)
+      const steerOnSend = menu.getByRole('menuitemcheckbox', { name: 'Send and steer' })
+      await expect(steerOnSend).toHaveAttribute('aria-checked', 'false')
+      await steerOnSend.click()
+      await closeComposerMenus(page)
+
+      const waiting = 'After the report, list three follow-ups.'
+      const editor = await focusComposer(page)
+      await page.keyboard.type(modelScript.prompt(waiting))
+      await page.keyboard.press(`${PLATFORM_MOD}+Alt+Enter`)
+      await expect(editor).toHaveText('')
+      const waitingRow = queuedInputRow(page, 'After the report')
+      await expect(waitingRow).toBeVisible()
+
+      const steering = 'Stop the report now and reply with the single word STEERED.'
+      await sendMessage(page, modelScript.prompt(steering))
+      await expectSteerAccepted(page, queuedInputRow(page, 'Stop the report'))
+      await expect(waitingRow).toBeVisible()
+
+      await modelScript.releaseGate(gate)
+      const steered = await modelScript.requestAt(start + 1)
+      expect(nativeUserStrings(steered.body).join('\n')).toContain(steering)
+      expect(nativeUserStrings(steered.body).join('\n')).not.toContain(waiting)
+      await expect(assistantBubbles(page).filter({ hasText: 'STEERED' })).toHaveCount(1)
+      const followUp = await modelScript.requestAt(start + 2)
+      expect(nativeUserStrings(followUp.body).join('\n')).toContain(waiting)
+      await expect(assistantBubbles(page).filter({ hasText: 'FOLLOWED UP' })).toHaveCount(1)
+    }, async () => {
+      await finishCleanup([
+        modelScript.releaseGateIfHeld(gate),
+      ])
+    })
+  })
+
+  // A steer never goes through a pause, so the send chord queues there too.
+  test('queues a message with the send chord while the queue is paused, even with Send and steer on', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const gate = 'queue-send-and-steer-paused-hold'
+    await withCleanup(async () => {
+      await modelScript.queue(
+        { text: 'A report.', gate },
+        { text: 'RESUMED' },
+      )
+      await sendMessage(page, modelScript.prompt('Write a long technical report.'))
+      await modelScript.waitForGate(gate)
+      await expect(interruptButton(page)).toBeVisible()
+      const menu = await openPlusMenu(page)
+      await menu.getByRole('menuitemcheckbox', { name: 'Send and steer' }).click()
+      await closeComposerMenus(page)
+      await pauseQueue(page)
+
+      await sendMessage(page, modelScript.prompt('Reply with the single word RESUMED after the report.'))
+      const held = queuedInputRow(page, 'Reply with the single word RESUMED')
+      await expect(held).toBeVisible()
+      await expect(steerButton(held)).toHaveCount(0)
+
+      await modelScript.releaseGate(gate)
+      await waitForAgentIdle(page)
+      await expect(held).toBeVisible()
+      await expect(assistantBubbles(page).filter({ hasText: 'RESUMED' })).toHaveCount(0)
+      await resumePausedQueue(page)
+      await expect(assistantBubbles(page).filter({ hasText: 'RESUMED' })).toHaveCount(1)
     }, async () => {
       await finishCleanup([
         modelScript.releaseGateIfHeld(gate),

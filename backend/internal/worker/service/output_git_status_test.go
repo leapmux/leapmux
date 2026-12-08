@@ -124,7 +124,7 @@ func TestBroadcastGitStatus_EmitsPartialStatusChange(t *testing.T) {
 	// Catalog/settings fields must remain unset so the frontend doesn't
 	// overwrite its last-known catalog with empties.
 	assert.Empty(t, sc.GetAgentSessionId(), "AgentSessionId must not be repopulated on a git-status refresh")
-	assert.Equal(t, leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_UNSPECIFIED, sc.GetQueueHeadDispatch(),
+	assert.Equal(t, leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_UNSPECIFIED, sc.GetQueuedInputDispatch(),
 		"a partial update leaves the queue-head dispatch UNSPECIFIED, which the frontend reads as no update")
 	assert.Empty(t, sc.GetOptionGroups(), "OptionGroups must not be re-shipped on a git-status refresh")
 }

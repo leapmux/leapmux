@@ -169,11 +169,14 @@ The agent's input queue holds the message until the agent reads it.
 until the running turn ends and the queue can deliver them.
 
 --steer delivers the message into the running turn, and --preempt interrupts
-that turn so that the agent reads the message next. An idle agent accepts
-the message as an ordinary send. The command fails with conflict when a running turn cannot take
-the message, for example because the provider cannot steer the turn, or
-because another message waits ahead of the message. The message then stays
-in the queue until the queue can deliver it.
+that turn so that the agent reads the message next. Either one moves the
+message ahead of the messages that wait for the turn to end, and those
+messages still follow when the turn ends. An idle agent accepts the message
+as an ordinary send. The command fails with conflict when a running turn
+cannot take the message, for example because the provider cannot steer the
+turn, because the queue is paused, or because the queue still delivers an
+earlier message. A paused queue holds the message: neither flag goes through
+a pause. The message then stays in the queue until the queue can deliver it.
 
 A message that a process in an agent tab sends reaches the recipient as that
 agent's message, not as the user's. The recipient reads it exactly as the

@@ -163,18 +163,18 @@ func TestCatalogProviderSampleCanPublishTheSameSink(t *testing.T) {
 	}
 }
 
-func TestCatalogQueueHeadDispatchCanPublishTheSameSink(t *testing.T) {
+func TestCatalogQueuedInputDispatchCanPublishTheSameSink(t *testing.T) {
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	svc.Output.WaitActivityRefreshes()
-	original := svc.Output.queueHeadDispatch
+	original := svc.Output.queuedInputDispatch
 	row := mustGetAgent(t, svc)
 	expected := original(&row, true)
 	before := len(agentStatusChanges(t, writer, "agent-1"))
 	var entered bool
 	var callbacks int
 	var mutexesFree bool
-	svc.Output.SetQueueHeadDispatchFunc(func(row *db.Agent, running bool) leapmuxv1.QueueHeadDispatch {
+	svc.Output.SetQueuedInputDispatchFunc(func(row *db.Agent, running bool) leapmuxv1.QueuedInputDispatch {
 		if !entered {
 			entered = true
 			mutexesFree = catalogCallbackLocksFree(sink)
@@ -191,7 +191,7 @@ func TestCatalogQueueHeadDispatchCanPublishTheSameSink(t *testing.T) {
 	changes := agentStatusChanges(t, writer, "agent-1")[before:]
 	assert.Len(t, changes, 2)
 	for _, change := range changes {
-		assert.Equal(t, expected, change.GetQueueHeadDispatch())
+		assert.Equal(t, expected, change.GetQueuedInputDispatch())
 	}
 }
 

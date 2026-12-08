@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AgentComposerActionStateStore } from './agentComposerActionState'
+import type { SteerRequest } from './agentInputQueuePolicy'
 import type { FileAttachment, PendingAttachmentFile } from './attachments'
 import type { ControlAnswerHandler, EditorContentRef } from './controls/types'
 import type { PermissionPresetController, ProviderSettingChangeHandler } from './providerSettings'
@@ -7,6 +8,7 @@ import type { BeginQueueEdit } from './queueEditSession'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AgentInfo, AgentInputProcessRecovery, AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { PromptSuggestion } from '~/stores/chatPromptSuggestion'
 import type { TurnRetryOffer } from '~/stores/chatTurnRetryOffer'
@@ -26,7 +28,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
-import { AgentActivityState, AgentInputQueuePauseReason, AgentProvider, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInputQueuePauseReason, AgentProvider, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { EDITOR_MIN_HEIGHT } from '~/lib/editor/editorMinHeight'
 import { keepFocusOnPress } from '~/lib/focusRetention'
@@ -89,6 +91,13 @@ export interface AgentEditorPanelProps {
   disabledReason?: string
   /** Send a message. `scheduledAt` is the wire schedule, or empty for none. */
   onSendMessage: (content: string, attachments?: FileAttachment[], scheduledAt?: string) => void | Promise<void>
+  /**
+   * Send a message and deliver it into the running turn at once: steer it, or
+   * preempt the turn for it (see `SteerRequest`). The composer calls it for
+   * the send chord that steers (see the `steerOnSend` preference). Omit it to
+   * make both send chords send plainly.
+   */
+  onSendMessageNow?: (content: string, attachments: FileAttachment[] | undefined, request: SteerRequest) => void | Promise<void>
   /**
    * Retry an exact unanswered send. False means no such attempt exists, so an
    * expired schedule stays in the composer instead of sending immediately.
@@ -512,6 +521,13 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       : undefined
   })
 
+  /**
+   * Whether `chord` asks to steer the message into the running turn. "Send and
+   * steer" gives the steer to the primary chord, and the alternate chord (Alt
+   * or Option added) then sends plainly; off swaps the two.
+   */
+  const chordSteers = (chord: SendChord) => (chord === 'primary') === preferences.steerOnSend()
+
   // The plan-mode toggle reads the current option values from its `agent` view,
   // derived here from the option groups.
   const ctrl = useControlResponseHandling(
@@ -539,7 +555,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     () => editorContentRef,
     editorHeight.resetEditorHeight,
     () => attachments(),
-    async (content, fileAttachments) => {
+    async (content, fileAttachments, chord) => {
       if (!scheduleHydrated())
         return false
       const state = actionState()
@@ -588,6 +604,13 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             showWarnToast('Schedule send', scheduleRefusalMessage('notFuture'))
             return false
           }
+        }
+        else if (check.wire === '' && props.onSendMessageNow && chordSteers(chord)) {
+          // An open edit and a schedule took the branches above: only a new
+          // message that goes now can join the running turn.
+          await props.onSendMessageNow(content, fileAttachments, chord === 'primary'
+            ? 'default'
+            : 'requested')
         }
         else {
           await props.onSendMessage(content, fileAttachments, check.wire)
@@ -892,7 +915,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         />
         <AgentInputQueue
           clientId={props.queueClientId ?? ''}
-          queueHeadDispatch={props.agent?.queueHeadDispatch ?? QueueHeadDispatch.NONE}
+          queuedInputDispatch={props.agent?.queuedInputDispatch ?? QueuedInputDispatch.NONE}
           {...(props.tabTitle !== undefined
             ? { tabTitle: props.tabTitle }
             : {})}
@@ -1095,6 +1118,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               }}
               showStatusBar={preferences.showComposerStatusBar}
               onToggleStatusBar={() => preferences.setShowComposerStatusBar(!preferences.showComposerStatusBar())}
+              steerOnSend={preferences.steerOnSend}
+              onToggleSteerOnSend={() => preferences.setSteerOnSend(!preferences.steerOnSend())}
               permissionPresets={providerPresets()}
               {...(props.onSettingChange !== undefined
                 ? { onSettingChange: props.onSettingChange }

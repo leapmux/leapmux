@@ -7,7 +7,7 @@ import { AGENT_E2E_SETTINGS } from '../agentSettings'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI } from './api'
 import { createTestDirectory } from './runDirectory'
 import { createTranscriptGuard, runTranscriptGuard } from './transcriptGuard'
-import { loginViaToken, openWorkspace } from './ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './ui'
 import { waitForAgentStartupViaAPI } from './workerTabs'
 import { agentWorkspaceFixture, authenticatedAgentWorkspace, createWorkspaceWithAgentsViaAPI, openProviderAgent, showWorkspaceWithAgents, withAgentWorkspace, withTestWorkspace } from './workspace'
 
@@ -25,6 +25,7 @@ vi.mock('./transcriptGuard', async importOriginal => ({
 }))
 vi.mock('./ui', () => ({
   loginViaToken: vi.fn(),
+  useQueuedSendByDefault: vi.fn(),
   openWorkspace: vi.fn(),
 }))
 vi.mock('./workerTabs', () => ({
@@ -41,6 +42,7 @@ beforeEach(() => {
   vi.mocked(deleteWorkspaceViaAPI).mockReset().mockResolvedValue(undefined)
   vi.mocked(openAgentViaAPI).mockReset().mockResolvedValue('agent')
   vi.mocked(loginViaToken).mockReset().mockResolvedValue(undefined)
+  vi.mocked(useQueuedSendByDefault).mockReset().mockResolvedValue(undefined)
   vi.mocked(openWorkspace).mockReset().mockResolvedValue(undefined)
   vi.mocked(runTranscriptGuard).mockReset().mockResolvedValue(undefined)
   vi.mocked(waitForAgentStartupViaAPI).mockReset().mockResolvedValue([
@@ -410,6 +412,9 @@ describe('showWorkspaceWithAgents', () => {
     vi.mocked(loginViaToken).mockImplementation(async () => {
       order.push('login')
     })
+    vi.mocked(useQueuedSendByDefault).mockImplementation(async () => {
+      order.push('queued send')
+    })
     vi.mocked(openWorkspace).mockImplementation(async (_page, workspaceId) => {
       order.push(`show ${workspaceId}`)
     })
@@ -417,14 +422,22 @@ describe('showWorkspaceWithAgents', () => {
       workspaceId: 'workspace',
       agentIds: ['agent'],
     })
-    expect(order).toEqual(['open in /repo', 'login', 'show workspace'])
+    // The preference must reach storage before the app first loads.
+    expect(order).toEqual([
+      'open in /repo',
+      'login',
+      'queued send',
+      'show workspace',
+    ])
     expect(loginViaToken).toHaveBeenCalledWith(page, server.adminToken)
+    expect(useQueuedSendByDefault).toHaveBeenCalledWith(page, server)
   })
 
   it('signs nothing in when the workspace cannot be created', async () => {
     vi.mocked(createWorkspaceViaAPI).mockRejectedValueOnce(new Error('create refused'))
     await expect(showWorkspaceWithAgents({} as Page, server, 'Docs')).rejects.toThrow('create refused')
     expect(loginViaToken).not.toHaveBeenCalled()
+    expect(useQueuedSendByDefault).not.toHaveBeenCalled()
     expect(openWorkspace).not.toHaveBeenCalled()
   })
 })
@@ -478,6 +491,9 @@ describe('authenticatedAgentWorkspace', () => {
     vi.mocked(loginViaToken).mockImplementation(async () => {
       order.push('login')
     })
+    vi.mocked(useQueuedSendByDefault).mockImplementation(async () => {
+      order.push('queued send')
+    })
     vi.mocked(openWorkspace).mockImplementation(async () => {
       order.push('show')
     })
@@ -485,8 +501,15 @@ describe('authenticatedAgentWorkspace', () => {
       order.push('test')
     }, false)
     await outcome
-    expect(order).toEqual(['open', 'login', 'show', 'test'])
+    expect(order).toEqual([
+      'open',
+      'login',
+      'queued send',
+      'show',
+      'test',
+    ])
     expect(loginViaToken).toHaveBeenCalledWith(page, server.adminToken)
+    expect(useQueuedSendByDefault).toHaveBeenCalledWith(page, leapmuxServer)
     expect(openWorkspace).toHaveBeenCalledWith(page, 'workspace')
     expect(deleteWorkspaceViaAPI).toHaveBeenCalledOnce()
   })

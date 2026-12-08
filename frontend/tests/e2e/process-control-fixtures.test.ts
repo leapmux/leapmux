@@ -9,7 +9,7 @@ import { stopProcess, stopProcesses } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { findFreePort, waitForHubStart, waitForServer } from './helpers/server'
 import { reportStartupFailure } from './helpers/serverOutput'
-import { loginViaToken, openWorkspace } from './helpers/ui'
+import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './helpers/ui'
 import { ensureWorkerOnline, restartHub, restartWorker, SEPARATE_WORKER_NAME } from './process-control-fixtures'
 
 const startup = vi.hoisted(() => ({
@@ -72,6 +72,7 @@ vi.mock('./helpers/serverOutput', async original => ({
 }))
 vi.mock('./helpers/ui', () => ({
   loginViaToken: vi.fn(async () => {}),
+  useQueuedSendByDefault: vi.fn(async () => {}),
   openWorkspace: vi.fn(async () => {}),
 }))
 vi.mock('./agentSettings', () => ({
@@ -386,13 +387,24 @@ describe('process workspace diagnostics', () => {
     vi.mocked(loginViaToken).mockImplementation(async () => {
       events.push('login')
     })
+    vi.mocked(useQueuedSendByDefault).mockImplementation(async () => {
+      events.push('queued send')
+    })
     vi.mocked(openWorkspace).mockImplementation(async () => {
       events.push('workspace')
     })
     await runWorkspace(debugLogging, async () => {
       events.push('use')
     })
-    expect(events).toEqual(['setting', 'login', 'workspace', 'use'])
+    // The preference must reach storage before the app first loads.
+    expect(events).toEqual([
+      'setting',
+      'login',
+      'queued send',
+      'workspace',
+      'use',
+    ])
+    expect(useQueuedSendByDefault).toHaveBeenCalledExactlyOnceWith({}, server)
     expect(callHub).toHaveBeenCalledExactlyOnceWith(server.hubUrl, 'UserService/UpdateUserSetting', {
       key: 'debug_logging',
       partialJson: String(debugLogging),
@@ -405,6 +417,7 @@ describe('process workspace diagnostics', () => {
     const use = vi.fn(async () => {})
     await expect(runWorkspace(true, use)).rejects.toBe(failure)
     expect(loginViaToken).not.toHaveBeenCalled()
+    expect(useQueuedSendByDefault).not.toHaveBeenCalled()
     expect(openWorkspace).not.toHaveBeenCalled()
     expect(use).not.toHaveBeenCalled()
   })

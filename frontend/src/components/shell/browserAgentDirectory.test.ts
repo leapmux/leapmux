@@ -4,7 +4,7 @@ import type { AgentTab, BrowserTab, Tab } from '~/stores/tab.types'
 import { describe, expect, it, vi } from 'vitest'
 import { branchKey } from '~/components/workspace/branchKeys'
 import { NO_BRANCH_LABEL } from '~/components/workspace/workspaceTabTree.model'
-import { AgentActivityState, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { repoKey } from '~/stores/repoGit'
@@ -130,11 +130,11 @@ describe('createBrowserAgentDirectory', () => {
 
   it('lets a steer join only a working agent whose provider steers', () => {
     const { deps } = setup([
-      agent('steers', { queueHeadDispatch: QueueHeadDispatch.STEER }),
-      agent('prompting', { queueHeadDispatch: QueueHeadDispatch.STEER }),
-      agent('preempts', { queueHeadDispatch: QueueHeadDispatch.PREEMPT }),
-      agent('idle', { queueHeadDispatch: QueueHeadDispatch.STEER }),
-      agent('unknown', { queueHeadDispatch: QueueHeadDispatch.STEER }),
+      agent('steers', { queuedInputDispatch: QueuedInputDispatch.STEER }),
+      agent('prompting', { queuedInputDispatch: QueuedInputDispatch.STEER }),
+      agent('preempts', { queuedInputDispatch: QueuedInputDispatch.PREEMPT }),
+      agent('idle', { queuedInputDispatch: QueuedInputDispatch.STEER }),
+      agent('unknown', { queuedInputDispatch: QueuedInputDispatch.STEER }),
     ], {
       steers: AgentActivityState.WORKING,
       prompting: AgentActivityState.WAITING_FOR_USER,

@@ -1139,7 +1139,9 @@ export async function captureInputQueueClip(
       await recorder.wait(250)
       await p.keyboard.type(QUEUE_CLIP_PROMPT, { delay: 52 })
       await recorder.wait(750)
-      await p.keyboard.press(`${MOD_KEY}+Enter`)
+      // The queue chord: the send key steers into the running turn while
+      // "Send and steer" is on, its default.
+      await p.keyboard.press(`${MOD_KEY}+Alt+Enter`)
       const addedRow = queuedInputRow(p, QUEUE_CLIP_PROMPT).filter({ visible: true }).first()
       await addedRow.waitFor({ state: 'visible', timeout: 10_000 })
       await recorder.wait(300)

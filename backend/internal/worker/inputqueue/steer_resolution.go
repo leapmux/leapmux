@@ -109,9 +109,6 @@ func (m *Manager) ResolveSteer(ctx context.Context, agentID string, report agent
 		if result.inFlight {
 			c.echoSteer.outcome = report.Outcome
 		}
-		if report.Outcome == agent.SteerOutcomeUncertain {
-			c.pauseEvents++
-		}
 		if result.accepted.ID != "" {
 			result.accepted.Content = slices.Clone(result.accepted.Content)
 			m.enqueuePublicationLocked(c, queuePublication{

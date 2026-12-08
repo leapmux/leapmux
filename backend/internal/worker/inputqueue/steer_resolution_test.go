@@ -81,11 +81,15 @@ func TestIdentifiedSteerUncertaintyCanPrecedeDispatchReturn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newEchoQueueFixture(t, true)
-			_, err := f.manager.SetPaused(t.Context(), "agent-1", tc.paused)
-			require.NoError(t, err)
 			f.enqueue(t, "steer")
 			f.enqueue(t, "next")
 			f.dispatcher.onSteer = func(item DispatchItem) {
+				// The user pauses while the steer is in flight. The pause cannot
+				// come before the steer, which never goes through a pause.
+				if tc.paused {
+					_, err := f.manager.SetPaused(t.Context(), "agent-1", true)
+					require.NoError(t, err)
+				}
 				report := agent.SteerResolution{
 					InputID: item.ID, AttemptID: item.SteerAttemptID, Outcome: agent.SteerOutcomeUncertain,
 				}
@@ -421,16 +425,18 @@ func TestPartialNativeReceiptRequeuesNonRowAtEchoSteerAfterTurnEnd(t *testing.T)
 			manager := NewManager(store, dispatcher, observer)
 			t.Cleanup(manager.StopAndWait)
 
-			// Pause so the post-steer idle drain leaves the requeued item observable.
-			_, err := manager.SetPaused(t.Context(), "agent-1", true)
-			require.NoError(t, err)
-			_, err = manager.TurnStarted(t.Context(), "agent-1", true)
+			_, err := manager.TurnStarted(t.Context(), "agent-1", true)
 			require.NoError(t, err)
 			_, err = store.Enqueue(t.Context(), NewItem{
 				ID: "s1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "partial receipt steer",
 			})
 			require.NoError(t, err)
 			dispatcher.onSteer = func(DispatchItem) {
+				// Pause so the post-steer idle drain leaves the requeued item
+				// observable. The pause cannot come before the steer, which
+				// never goes through a pause.
+				_, perr := manager.SetPaused(t.Context(), "agent-1", true)
+				require.NoError(t, perr)
 				_, terr := manager.TurnEnded(t.Context(), "agent-1")
 				require.NoError(t, terr)
 			}

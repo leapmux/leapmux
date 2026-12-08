@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { promptForElevation, setElevationPrompter } from '~/lib/elevationPrompt'
 import { resetSystemInfoMock, setSystemInfoMock } from '~/test-support/systemInfoMock'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { AccountPasskeys } from './AccountPasskeys'
 
 const mockListPasskeys = vi.fn()
@@ -477,19 +478,6 @@ describe('AccountPasskeys', () => {
     expect(mockOpenUserAdoption).not.toHaveBeenCalled()
   })
 })
-
-/**
- * The reason a disabled control carries, read the way a screen reader gets it.
- *
- * <Tooltip> leaves an offscreen description in `aria-describedby` for as long
- * as the control is disabled. It is NOT `title`: a reason this long on `title`
- * becomes the control's accessible name, which is the defect these tests pin.
- */
-function reasonOf(el: Element): string {
-  const describedBy = el.getAttribute('aria-describedby')
-  expect(describedBy).toBeTruthy()
-  return document.getElementById(describedBy!)?.textContent ?? ''
-}
 
 /**
  * A ceremony runs against the ORIGIN the browser is on, and the hub accepts

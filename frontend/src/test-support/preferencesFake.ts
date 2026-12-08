@@ -67,6 +67,7 @@ export function makeFakePrefs() {
     setExpandAgentThoughts: vi.fn(),
     setRevealAfterDownload: vi.fn(),
     setShowComposerStatusBar: vi.fn(),
+    setSteerOnSend: vi.fn(),
     setDirectoryPickerShowHidden: vi.fn(),
     setDesktopNotifications: vi.fn(),
     setShowHiddenMessages: vi.fn(),

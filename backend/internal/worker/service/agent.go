@@ -1858,13 +1858,13 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		OptionGroups:      svc.optionGroupsForAgent(a),
 		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 
-		StartupError:      derived.startupError,
-		StartupMessage:    derived.startupMessage,
-		StartupPrompt:     derived.startupPrompt,
-		QueueHeadDispatch: svc.queueHeadDispatch(a, isRunning),
-		SpawnedByAgentId:  a.SpawnedByAgentID,
-		ForkedFromAgentId: a.ForkedFromAgentID,
-		SupportsFork:      svc.agentSupportsFork(a),
+		StartupError:        derived.startupError,
+		StartupMessage:      derived.startupMessage,
+		StartupPrompt:       derived.startupPrompt,
+		QueuedInputDispatch: svc.queuedInputDispatch(a, isRunning),
+		SpawnedByAgentId:    a.SpawnedByAgentID,
+		ForkedFromAgentId:   a.ForkedFromAgentID,
+		SupportsFork:        svc.agentSupportsFork(a),
 	}
 
 	if a.PendingPermissionPreset.Valid {
@@ -2416,12 +2416,12 @@ func resolveConfirmedStartupSettings(registry *agent.Registry, startedOpts, init
 // The ACTIVE and settings-refresh paths attach the catalog explicitly.
 func baseAgentStatusChange(dbAgent *db.Agent, status leapmuxv1.AgentStatus, gitStatus *leapmuxv1.GitRepoStatus) *leapmuxv1.AgentStatusChange {
 	return &leapmuxv1.AgentStatusChange{
-		Status:            status,
-		AgentSessionId:    dbAgent.AgentSessionID,
-		ResumeHandle:      dbAgent.ResumeHandle,
-		GitStatus:         gitStatus,
-		AgentProvider:     dbAgent.AgentProvider,
-		QueueHeadDispatch: leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE,
+		Status:              status,
+		AgentSessionId:      dbAgent.AgentSessionID,
+		ResumeHandle:        dbAgent.ResumeHandle,
+		GitStatus:           gitStatus,
+		AgentProvider:       dbAgent.AgentProvider,
+		QueuedInputDispatch: leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE,
 	}
 }
 
@@ -2453,7 +2453,7 @@ func buildAgentFailedStatus(dbAgent *db.Agent, errMsg string, gitStatus *leapmux
 func (svc *Service) buildAgentActiveStatus(dbAgent *db.Agent, gitStatus *leapmuxv1.GitRepoStatus) *leapmuxv1.AgentStatusChange {
 	sc := baseAgentStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, gitStatus)
 	sc.OptionGroups = svc.optionGroupsForAgent(dbAgent)
-	sc.QueueHeadDispatch = svc.queueHeadDispatch(dbAgent, true)
+	sc.QueuedInputDispatch = svc.queuedInputDispatch(dbAgent, true)
 	return sc
 }
 

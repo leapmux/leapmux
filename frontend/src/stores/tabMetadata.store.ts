@@ -1,5 +1,5 @@
 import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind } from './tab.types'
-import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { HLC, UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -121,8 +121,8 @@ export interface AgentMeta {
   /** Backend-authoritative: whether the tab can interrupt this agent's turn. */
   acceptsInterrupt?: boolean | undefined
   supportsFork?: boolean | undefined
-  /** How the queue head reaches the agent while its turn runs (see AgentInfo.queue_head_dispatch). */
-  queueHeadDispatch?: QueueHeadDispatch | undefined
+  /** How a queued input reaches the agent while its turn runs (see AgentInfo.queued_input_dispatch). */
+  queuedInputDispatch?: QueuedInputDispatch | undefined
   /** The root agent that owns this agent's process and notification streams. */
   rootAgentId?: string | undefined
   /** Pending one-time startup confirmation prompt while STARTING (`null` clears). */

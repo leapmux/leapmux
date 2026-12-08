@@ -3,6 +3,7 @@ package inputqueue
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,8 +80,9 @@ var (
 	ErrTurnEnded             = errors.New("active turn ended before steering")
 	ErrSteeringState         = errors.New("queue state does not permit steering")
 	ErrSteeringUnsupported   = errors.New("agent provider does not support steering")
-	// ErrScheduled refuses to steer a head whose scheduled instant has not
-	// arrived. It must not reuse ErrTurnEnded: the turn still runs.
+	// ErrScheduled refuses to steer or preempt an input whose scheduled
+	// instant has not arrived. It must not reuse ErrTurnEnded: the turn still
+	// runs.
 	ErrScheduled = errors.New("queued agent input waits for its scheduled time")
 	// ErrScheduleOrder refuses a move across reorder groups. An immediate item
 	// and a future one never share a segment, and two future items share one
@@ -271,13 +273,17 @@ type SnapshotItem struct {
 	// trade places only when they carry the same non-zero value. Clients
 	// compare it and never derive it.
 	ReorderSegment uint32
-	// CanSteer uses the same predicate as the store's steering guard.
+	// CanSteer uses the same predicate as the store's steering guard. The
+	// head can carry it, and so can every row of the head's reorder segment,
+	// because a steer moves such a row to the head first (see promoteToHead).
+	// A paused queue gives it to no row: a steer never goes through a pause.
 	CanSteer bool
 	// CanPreempt uses the same predicate the manager's preemption guard applies:
-	// head, queued, unedited, and an active turn to cancel. Unlike CanSteer it does
-	// NOT require a steerable turn, nor a kind the model can take mid-turn -- the
-	// whole point is the turn the provider can only cancel, not inject into, and
-	// the ordinary turn-end drain is what delivers the item afterwards.
+	// queued, unedited, and an active turn to cancel. The same rows as for
+	// CanSteer can carry it. Unlike CanSteer it does NOT require a steerable
+	// turn, nor a kind the model can take mid-turn -- the whole point is the turn
+	// the provider can only cancel, not inject into, and the ordinary turn-end
+	// drain is what delivers the item afterwards.
 	//
 	// It excludes the one head that REPLACES the turn, because the store already
 	// dispatches that one through the running turn.
@@ -314,6 +320,13 @@ type Snapshot struct {
 	ActiveBackgroundWork        bool
 	BypassBackgroundWorkInputID string
 	Items                       []SnapshotItem
+	// SteersAnswerAutomatically reports that the automatic drain steers the
+	// head into the running turn now: a question answer for a turn that
+	// accepts steering, admitted by the drain's guard. A process-recovery pause
+	// does not hold it, because the agent waits for that answer. It is not a
+	// user's steer, which no pause lets through (SnapshotItem.CanSteer), so it
+	// is not on the wire.
+	SteersAnswerAutomatically bool
 	// NextDeadline is the earliest scheduled_at among the items that this
 	// snapshot shows as future, or zero when none is. The store derives it at
 	// the same instant as every Position and ReorderGroup, and the Manager
@@ -324,12 +337,16 @@ type Snapshot struct {
 
 // HeadIndex finds the first item that does not await an echo, or returns -1.
 func (s Snapshot) HeadIndex() int {
-	for index, item := range s.Items {
-		if item.State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO {
-			return index
-		}
-	}
-	return -1
+	return headIndexOf(s.Items)
+}
+
+// headIndexOf finds the head of items in effective order: the first item that
+// does not await an echo, or -1. It is the one definition of the head, for a
+// snapshot and for one read of the ordering rows alike.
+func headIndexOf[T priorityItem](items []T) int {
+	return slices.IndexFunc(items, func(item T) bool {
+		return item.priorityMetadata().State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO
+	})
 }
 
 // ScheduleEdit is what a queue edit's save does with the item's schedule. The

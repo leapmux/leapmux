@@ -1210,7 +1210,7 @@ func TestBuildAgentStatusChange(t *testing.T) {
 			// The Manager holds no process for this agent.
 			"ACTIVE without a process": svc.buildAgentActiveStatus(dbAgent, nil),
 		} {
-			assert.Equal(t, leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE, sc.GetQueueHeadDispatch(), name)
+			assert.Equal(t, leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE, sc.GetQueuedInputDispatch(), name)
 		}
 	})
 }

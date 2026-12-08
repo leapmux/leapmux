@@ -6,7 +6,7 @@ import type { AgentTab, BrowserTab, Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { tabBranchKey } from '~/components/workspace/branchKeys'
 import { NO_BRANCH_LABEL } from '~/components/workspace/workspaceTabTree.model'
-import { QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { repoGitView } from '~/stores/repoGit'
 import { isSteerableAgentTab } from '~/stores/tab.helpers'
@@ -39,7 +39,7 @@ function isCandidate(tab: Tab): tab is AgentTab {
  *   the workspace, hidden ones included. The input queue's own snapshot does
  *   not: a hidden tab receives none.
  * - A steer can join an agent's turn while the agent works and its provider
- *   steers (`queueHeadDispatch` STEER). The Worker decides at the steer itself.
+ *   steers (`queuedInputDispatch` STEER). The Worker decides at the steer itself.
  * - A new agent opens at the Browser tab's Worker and working directory.
  */
 export function createBrowserAgentDirectory(
@@ -63,7 +63,7 @@ export function createBrowserAgentDirectory(
     },
     isWorking,
     canSteer: agentId => isWorking(agentId)
-      && deps.view.getAgentTab(agentId)?.queueHeadDispatch === QueueHeadDispatch.STEER,
+      && deps.view.getAgentTab(agentId)?.queuedInputDispatch === QueuedInputDispatch.STEER,
     openAgentOnBranch: () => {
       const tab = browserTab()
       return deps.openAgent({

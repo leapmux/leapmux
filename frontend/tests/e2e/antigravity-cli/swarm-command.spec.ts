@@ -1,7 +1,7 @@
 import type { Locator } from '@playwright/test'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
-import { AgentInputState, AgentProvider, AgentStatus, BackgroundTaskKind, QueueHeadDispatch } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputState, AgentProvider, AgentStatus, BackgroundTaskKind, QueuedInputDispatch } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { escapeRegExp } from '../../../src/lib/regexp'
 import { agentOpenOptions } from '../agentSettings'
 import { antigravityTest } from '../antigravity-fixtures'
@@ -370,8 +370,8 @@ antigravityTest('lets the user steer past a busy swarm worker', async ({ native 
       })
     })
     // A provider that can steer offers its held head Steer, and the browser offers Preempt only for a provider that
-    // cannot (`queueHeadAction`).
-    expect((await nativeAgentById(native, coordinator.id))?.queueHeadDispatch).toBe(QueueHeadDispatch.STEER)
+    // cannot (`queueRowAction`).
+    expect((await nativeAgentById(native, coordinator.id))?.queuedInputDispatch).toBe(QueuedInputDispatch.STEER)
     const row = queuedInputRow(page, steerPrompt).filter({ visible: true })
     await expect(steerButton(row)).toBeVisible()
     await expect(row.getByRole('button', { name: 'Preempt', exact: true })).toHaveCount(0)

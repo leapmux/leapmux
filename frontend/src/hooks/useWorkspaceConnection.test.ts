@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
 import { CATCH_UP_GAP_LIMIT, LIVE_TAIL_MESSAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
 import { ControlEditorPurpose, ControlPayloadFault, ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueueHeadDispatch, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueuedInputDispatch, ReconcileAgentMessagesResponseSchema, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
@@ -904,7 +904,7 @@ describe('buildAgentStatusTabUpdate', () => {
     const update = buildAgentStatusTabUpdate(sc, false, settings)
     expect('agentStatus' in update).toBe(false)
     expect('agentSessionId' in update).toBe(false)
-    expect('queueHeadDispatch' in update, 'a sparse event leaves the queue-head dispatch alone').toBe(false)
+    expect('queuedInputDispatch' in update, 'a sparse event leaves the queue-head dispatch alone').toBe(false)
     // The catalog update still applies.
     expect(update.optionValues).toEqual({ model: 'opus' })
   })
@@ -915,14 +915,14 @@ describe('buildAgentStatusTabUpdate', () => {
       agentSessionId: 's1',
       startupError: 'stale',
       startupMessage: 'stale',
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
     } as unknown as AgentStatusChange
     const update = buildAgentStatusTabUpdate(sc, true, settings)
     expect(update.agentStatus).toBe(AgentStatus.ACTIVE)
     expect(update.agentSessionId).toBe('s1')
     expect(update.startupError).toBe('')
     expect(update.startupMessage).toBe('')
-    expect(update.queueHeadDispatch).toBe(QueueHeadDispatch.STEER)
+    expect(update.queuedInputDispatch).toBe(QueuedInputDispatch.STEER)
     expect(update.optionValues).toEqual({ model: 'opus' })
   })
 
@@ -1020,7 +1020,7 @@ describe('buildAgentStatusTabUpdate', () => {
         resumeHandle: '/sessions/s1.jsonl',
         startupError: 'e',
         startupMessage: 'm',
-        queueHeadDispatch: QueueHeadDispatch.STEER,
+        queuedInputDispatch: QueuedInputDispatch.STEER,
       } as unknown as AgentStatusChange
       for (const key of Object.keys(buildAgentStatusTabUpdate(sc, true, {})))
         written.add(key)

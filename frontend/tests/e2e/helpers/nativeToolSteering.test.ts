@@ -5,7 +5,7 @@ import type { ModelScript } from './modelScriptFixture'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import type { SteerDuringTextOptions } from './nativeToolSteering'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentActivityState, AgentInputState, AgentProvider, QueueHeadDispatch, WorkerAgentInputService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInputState, AgentProvider, QueuedInputDispatch, WorkerAgentInputService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { exerciseQueuedTurnWithoutSteering, exerciseSteerAfterTool, exerciseSteerBeforeTool, exerciseSteerDuringText, exerciseStopWithPendingSteer } from './nativeToolSteering'
 import { bashToolCall } from './providerToolCalls'
 import { startWaitLimitForTests } from './testDeadline'
@@ -18,7 +18,7 @@ const harness = vi.hoisted(() => ({
   agent: {
     id: 'native-agent',
     workingDir: '/native/work',
-    queueHeadDispatch: 0 as QueueHeadDispatch,
+    queuedInputDispatch: 0 as QueuedInputDispatch,
   },
   queue: [] as { id: string, text: string, state: number, canSteer: boolean, canPreempt: boolean }[],
   /** The Worker queue state of the next sent message, as the held turn leaves it. */
@@ -274,7 +274,7 @@ beforeEach(() => {
   harness.agent = {
     id: 'native-agent',
     workingDir: '/native/work',
-    queueHeadDispatch: QueueHeadDispatch.PREEMPT,
+    queuedInputDispatch: QueuedInputDispatch.PREEMPT,
   }
   harness.queue = []
   harness.queueNextSend = undefined
@@ -521,7 +521,7 @@ describe('exerciseQueuedTurnWithoutSteering', () => {
   })
 
   it('fails when the Worker offers no preemption of the held turn', async () => {
-    harness.agent = { ...harness.agent, queueHeadDispatch: QueueHeadDispatch.NONE }
+    harness.agent = { ...harness.agent, queuedInputDispatch: QueuedInputDispatch.NONE }
     const { script } = fakeScript(0, turns)
     queueSecondPrompt(script)
     await expect(exerciseQueuedTurnWithoutSteering(context(script))).rejects.toThrow('the Worker offers preemption of the held turn')
@@ -558,7 +558,7 @@ describe('exerciseQueuedTurnWithoutSteering', () => {
   })
 
   it('refuses a provider that steers before it sends anything', async () => {
-    harness.agent = { ...harness.agent, queueHeadDispatch: QueueHeadDispatch.STEER }
+    harness.agent = { ...harness.agent, queuedInputDispatch: QueuedInputDispatch.STEER }
     const { script } = fakeScript(0, turns)
     await expect(exerciseQueuedTurnWithoutSteering(context(script))).rejects.toThrow('the provider cannot steer a running turn')
     expect(harness.sent).toEqual([])

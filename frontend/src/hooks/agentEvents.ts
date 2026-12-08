@@ -782,7 +782,7 @@ export function buildAgentStatusTabUpdate(
     // A full status always states the queue-head dispatch. A sparse event
     // leaves the field UNSPECIFIED, which means no update.
     ...(hasStatus
-      ? { queueHeadDispatch: sc.queueHeadDispatch }
+      ? { queuedInputDispatch: sc.queuedInputDispatch }
       : {}),
     // Set the server's startup error on STARTUP_FAILED and clear it on ACTIVE.
     // Other status values retain the existing error.

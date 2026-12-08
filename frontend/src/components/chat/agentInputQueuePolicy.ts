@@ -1,10 +1,10 @@
 import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
-import { AgentInputState, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputState, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 
 /**
  * Pure browser-side policy for the agent input queue: input-state predicates,
- * head-action selection, and reorder geometry. The Worker derives which rows
- * may trade places (each row's `reorderSegment`) and which head actions are
+ * row-action selection, and reorder geometry. The Worker derives which rows
+ * may trade places (each row's `reorderSegment`) and which row actions are
  * legal (`canSteer`, `canPreempt`); this module interprets those fields for
  * the queue rows and keyboard shortcuts.
  *
@@ -61,7 +61,7 @@ export const IMMEDIATE_INPUT_REVEAL_DELAY_MS = 500
  *
  * A row shows at once also when another input shares its reorder segment,
  * because a move can involve both, so no move of a visible row crosses a hidden
- * one. A hidden head offers no head action (see {@link queueHeadAction}), so the
+ * one. A hidden row offers no action (see {@link queueRowAction}), so the
  * panel and the keyboard chord stay on one answer. The Worker states every one
  * of these facts, so the browser derives none of them.
  */
@@ -81,42 +81,100 @@ export function queueHeadIndex(items: readonly QueuedAgentInput[]): number {
   return items.findIndex(item => item.state !== AgentInputState.AWAITING_ECHO)
 }
 
-/** The action that the queue offers on its head, and that head. */
-export interface QueueHeadAction {
-  action: 'steer' | 'preempt'
-  head: QueuedAgentInput
+/**
+ * Who asked a send to deliver its message into the running turn:
+ * - `default`: "Send and steer" is on, so the composer steers each message
+ *   that the running turn can take. It never preempts, because a preemption
+ *   cancels the running turn.
+ * - `requested`: the user pressed the chord that steers.
+ */
+export type SteerRequest = 'default' | 'requested'
+
+/** An action that the queue offers on a row. */
+export type QueueRowAction = 'steer' | 'preempt'
+
+/**
+ * The action that the queue offers on one row, or `undefined` when it offers
+ * none.
+ *
+ * At most one action is offered: STEER offers Steer, PREEMPT offers Preempt,
+ * and NONE, UNSPECIFIED or an absent dispatch offers neither.
+ *
+ * `canSteer` and `canPreempt` come from the Worker, which sets them with the
+ * same expression that its guards apply, so the browser never re-derives the
+ * precondition. The Worker sets them on the head, and on each row behind the
+ * head that a steer or a preemption can move to the head first: a steered
+ * message goes into the running turn, and the messages that wait for the turn
+ * to end still follow it.
+ *
+ * A row that the Worker delivers now offers no action. The Worker steers a
+ * question answer into the turn that asked for it by itself, and such a head
+ * carries `canSteer` also: a Steer would race the Worker's own steer, on a row
+ * that the panel may hold back.
+ */
+export function queueRowAction(
+  dispatch: QueuedInputDispatch | undefined,
+  item: QueuedAgentInput,
+): QueueRowAction | undefined {
+  return item.dispatchesNow
+    ? undefined
+    : workerAdmittedAction(dispatch, item)
 }
 
 /**
- * The action that the queue offers on its head, or `undefined` when it offers
- * none.
- *
- * The head row and the keyboard chord both read this, so the chord cannot fire
- * an action that the row hides. At most one action is offered: STEER offers
- * Steer, PREEMPT offers Preempt, and NONE, UNSPECIFIED or an absent dispatch
- * offers neither.
- *
- * The head is the first input that does not await its echo, as the Worker
- * defines it. `canSteer` and `canPreempt` come from the Worker, which sets them
- * on the head alone with the same expression that its guards apply, so the
- * browser never re-derives the precondition.
- *
- * A head that the Worker delivers now offers no action. The Worker steers a
- * question answer into the turn that asked for it by itself, and such a head
- * carries `canSteer` also: a Steer from the chord would race the Worker's own
- * steer, on a row that the panel may hold back.
+ * The action that the agent's provider takes on a queued input during a turn,
+ * or `undefined` when it takes none: STEER steers, PREEMPT preempts, and NONE,
+ * UNSPECIFIED or an absent dispatch does neither.
  */
-export function queueHeadAction(
-  dispatch: QueueHeadDispatch | undefined,
+export function dispatchRowAction(dispatch: QueuedInputDispatch | undefined): QueueRowAction | undefined {
+  if (dispatch === QueuedInputDispatch.STEER)
+    return 'steer'
+  if (dispatch === QueuedInputDispatch.PREEMPT)
+    return 'preempt'
+  return undefined
+}
+
+/** The action that the Worker admits on `item`, whether or not the row offers it. */
+function workerAdmittedAction(
+  dispatch: QueuedInputDispatch | undefined,
+  item: QueuedAgentInput,
+): QueueRowAction | undefined {
+  const action = dispatchRowAction(dispatch)
+  const admitted = action === 'steer'
+    ? item.canSteer
+    : action === 'preempt' && item.canPreempt
+  return admitted
+    ? action
+    : undefined
+}
+
+/** The action that the keyboard chord takes, and the row that it acts on. */
+export interface QueueAdvanceAction {
+  action: QueueRowAction
+  item: QueuedAgentInput
+}
+
+/**
+ * The action that the keyboard chord takes, or `undefined` when it takes none.
+ *
+ * The Worker's `Advance` acts on the first row that the Worker admits the
+ * action on (`advanceTarget` in `inputqueue/manager.go`), and this function
+ * finds the same row. When the Worker delivers that row now, the row offers no
+ * action (see {@link queueRowAction}), so the chord takes none either: the
+ * chord then acts on no row other than the one whose button it matches.
+ */
+export function queueAdvanceAction(
+  dispatch: QueuedInputDispatch | undefined,
   items: readonly QueuedAgentInput[],
-): QueueHeadAction | undefined {
-  const head = items[queueHeadIndex(items)]
-  if (!head || head.dispatchesNow)
-    return undefined
-  if (dispatch === QueueHeadDispatch.STEER && head.canSteer)
-    return { action: 'steer', head }
-  if (dispatch === QueueHeadDispatch.PREEMPT && head.canPreempt)
-    return { action: 'preempt', head }
+): QueueAdvanceAction | undefined {
+  for (const item of items) {
+    const action = workerAdmittedAction(dispatch, item)
+    if (action) {
+      return item.dispatchesNow
+        ? undefined
+        : { action, item }
+    }
+  }
   return undefined
 }
 

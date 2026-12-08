@@ -2,7 +2,7 @@ import type { CollisionDetector, DragEventHandler } from '@thisbeyond/solid-dnd'
 import type { LucideIcon } from 'lucide-solid'
 import type { Accessor, Component } from 'solid-js'
 import type { TabTitleLookup } from './agentMessageSender'
-import type { AgentInputQueueSnapshot, QueuedAgentInput, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInputQueueSnapshot, QueuedAgentInput, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { closestCenter, DragDropProvider, SortableProvider } from '@thisbeyond/solid-dnd'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
@@ -28,7 +28,7 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import * as styles from './AgentInputQueue.css'
-import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadAction, queueHeadIndex, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadIndex, queueRowAction, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { capitalize } from './rendererUtils'
 
@@ -37,11 +37,11 @@ export interface AgentInputQueueProps {
   clientId: string
   activeEditInputId?: string
   /**
-   * How the head reaches the running turn. STEER offers Steer, PREEMPT offers
-   * Preempt (the provider can interrupt, not inject), and anything else offers
-   * neither.
+   * How a queued input reaches the running turn. STEER offers Steer, PREEMPT
+   * offers Preempt (the provider can interrupt, not inject), and anything else
+   * offers neither.
    */
-  queueHeadDispatch: QueueHeadDispatch
+  queuedInputDispatch: QueuedInputDispatch
   /**
    * The title of a tab that the browser holds, by its id. A message from another
    * agent states its sender by the title of the sender's tab.
@@ -304,12 +304,9 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
   // segment holds another row, so a lone immediate row ahead of a future item
   // no longer lifts only to snap back.
   const movableIds = createMemo(() => movableSegmentIds(items()))
-  // The head and its action come from the whole queue, as the keyboard chord
-  // reads them, so a visible row never stands in for a held-back head.
+  // The head comes from the whole queue, so a visible row never stands in for
+  // a held-back head.
   const headId = createMemo(() => allItems()[queueHeadIndex(allItems())]?.id)
-  // The action the head row offers. The keyboard chord reads the same rule, so
-  // it cannot fire an action that the row hides.
-  const headAction = createMemo(() => queueHeadAction(props.queueHeadDispatch, allItems()))
 
   /**
    * Whether this key's row can be dragged, resolved through the LIVE queue.
@@ -367,6 +364,9 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
     const index = () => indexByKey().get(key) ?? -1
     const isHead = () => item().id === headId()
     const isLocked = () => isLockedInputState(item().state)
+    // The keyboard chord reads the same rule (queueAdvanceAction), so it
+    // cannot fire an action that the row hides.
+    const rowAction = () => queueRowAction(props.queuedInputDispatch, item())
     const editedByMe = () => item().editOwnerClientId === props.clientId
     const editedByOther = () => !!item().editOwnerClientId && !editedByMe()
     // This row has no edit owner, so the shared scan needs no exclusion
@@ -531,12 +531,14 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
             `canSteer` and `canPreempt` come from the Worker, which computes
             them with the same expression that the store's guards apply. The
             browser must never re-implement that precondition: a new input kind
-            would then offer a button that the Worker refuses.
+            would then offer a button that the Worker refuses. A row behind the
+            head can offer one too, because the Worker moves that row to the
+            head before it steers or preempts.
           */}
-          <Show when={isHead() && headAction()?.action === 'steer'}>
+          <Show when={rowAction() === 'steer'}>
             <LabelledRowAction icon={SendHorizontal} label="Steer" tooltip="Steer" onClick={() => props.onSteer(item())} />
           </Show>
-          <Show when={isHead() && headAction()?.action === 'preempt'}>
+          <Show when={rowAction() === 'preempt'}>
             <LabelledRowAction
               icon={Zap}
               label="Preempt"

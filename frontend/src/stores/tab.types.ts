@@ -1,4 +1,4 @@
-import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -139,11 +139,11 @@ export interface AgentTab extends BaseTab {
   /** Whether the source provider can fork the agent's conversation history. */
   supportsFork?: boolean | undefined
   /**
-   * How the queue head reaches the agent while its turn runs: Steer, Preempt,
+   * How a queued input reaches the agent while its turn runs: Steer, Preempt,
    * or neither. The worker computes it from the live provider, and the client
    * reads UNSPECIFIED as NONE.
    */
-  queueHeadDispatch?: QueueHeadDispatch | undefined
+  queuedInputDispatch?: QueuedInputDispatch | undefined
   /**
    * The ROOT owner agent id (top of the parentAgentId chain). Equals the tab's
    * own id for a root. Set on hydration from AgentInfo.root_agent_id; the

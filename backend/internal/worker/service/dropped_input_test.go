@@ -85,7 +85,9 @@ var dropOrders = []dropOrder{
 }
 
 // newDropFixture is newRequeueFixture with a provider that records each steer
-// and an active steerable turn, so each test steers the input it enqueues.
+// and an active steerable turn, so each test steers the input it enqueues. The
+// turn holds each queued message, the copy of a drop included, until the test
+// steers it.
 func newDropFixture(t *testing.T) (*Service, agent.ProviderServices, *droppingSteerAgent) {
 	t.Helper()
 	svc, sink := newRequeueFixture(t)
@@ -353,6 +355,9 @@ func TestRequeueDroppedInputRestoresEveryOtherKindAsAUserMessage(t *testing.T) {
 		svc.Agents.PutAgentForTest(row.ID, provider)
 		_, err := svc.InputQueue.TurnStarted(t.Context(), row.ID, true)
 		require.NoError(t, err)
+		// The pause holds the answer, which the Worker otherwise steers into
+		// the turn at once, so the test reads its queue item first. No steer
+		// goes through a pause, so the resume then lets the Worker steer it.
 		_, err = svc.InputQueue.SetPaused(t.Context(), row.ID, true)
 		require.NoError(t, err)
 		require.NoError(t, svc.processControlAnswer(row, workerAnswer{
@@ -360,9 +365,11 @@ func TestRequeueDroppedInputRestoresEveryOtherKindAsAUserMessage(t *testing.T) {
 		}))
 		items := queuedItems(t, svc)
 		require.Len(t, items, 1)
-		_, err = svc.InputQueue.Steer(t.Context(), row.ID, items[0].ID)
+		_, err = svc.InputQueue.SetPaused(t.Context(), row.ID, false)
 		require.NoError(t, err)
+		waitForMessageCount(t, svc, row.ID, 1)
 		request := provider.lastRequest(t)
+		require.Equal(t, items[0].ID, request.InputID, "fixture check: the Worker steered the answer")
 		require.Equal(t, questionReplyTestInput, request.Content, "fixture check: the provider read its own reply")
 		require.Equal(t, []string{"session-1"}, provider.sessions, "fixture check: the answer took the session-checked steer")
 

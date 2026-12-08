@@ -692,17 +692,17 @@ func TestCloseAgentReportsNoDescendantsForALeafAgent(t *testing.T) {
 	assert.Empty(t, resp.GetDescendantAgentIds())
 }
 
-// A child that accepts messages follows its owner's steering: its queue head
-// can join the owner's running turn. A child never offers Preempt, and a child
-// whose owner does not run has no turn for the head to join.
-func TestChildQueueHeadDispatchFollowsItsOwnersSteering(t *testing.T) {
+// A child that accepts messages follows its owner's steering: its queued
+// input can join the owner's running turn. A child never offers Preempt, and a
+// child whose owner does not run has no turn for the input to join.
+func TestChildQueuedInputDispatchFollowsItsOwnersSteering(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	svc, _, childID, rootID := setupChildAgentTest(t)
 	child, err := svc.Queries.GetAgentByID(ctx, childID)
 	require.NoError(t, err)
-	assert.Equal(t, queueHeadNone, svc.queueHeadDispatch(&child, true),
+	assert.Equal(t, queueHeadNone, svc.queuedInputDispatch(&child, true),
 		"a child whose owner does not run has no turn to join")
 
 	_, err = svc.Agents.StartAgentWith(ctx, agent.Options{
@@ -713,9 +713,9 @@ func TestChildQueueHeadDispatchFollowsItsOwnersSteering(t *testing.T) {
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(rootID) })
 	require.True(t, svc.Agents.SupportsSteering(rootID), "the mock owner must expose regular steering")
 
-	assert.Equal(t, queueHeadSteer, svc.queueHeadDispatch(&child, true))
-	assert.Equal(t, queueHeadNone, svc.queueHeadDispatch(&child, false),
+	assert.Equal(t, queueHeadSteer, svc.queuedInputDispatch(&child, true))
+	assert.Equal(t, queueHeadNone, svc.queuedInputDispatch(&child, false),
 		"a status that says the child does not run offers no dispatch")
-	assert.Equal(t, queueHeadSteer, svc.agentToProto(&child, agentLiveness{running: true}, nil).GetQueueHeadDispatch(),
+	assert.Equal(t, queueHeadSteer, svc.agentToProto(&child, agentLiveness{running: true}, nil).GetQueuedInputDispatch(),
 		"the listing states the same dispatch the status changes carry")
 }

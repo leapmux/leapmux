@@ -76,7 +76,20 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 **Windows AltGr layouts:** On a keyboard layout that types characters with `AltGr`, `Ctrl+Alt+E`, `Ctrl+Alt+O`, and `Ctrl+Alt+B` also fire for `AltGr+E`, `AltGr+O`, and `AltGr+B` because Windows reports `AltGr` as `Ctrl+Alt`. Give those three commands other chords in **Preferences → Keyboard Shortcuts** — see [Customizing shortcuts](#customizing-shortcuts).
 {{< /callout >}}
 
-When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the input queue in one step: it resumes a paused queue (or opens **Recover login** when paused for authentication recovery) and triggers **Steer** or **Preempt** on the first waiting item. When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead. See [Coding Agents](/docs/using/coding-agents/#input-queue-scheduling-and-steering) for queue controls and [Transcript Navigation](/docs/using/transcript-navigation/) for the scroll rail, outline, and episode header navigation pill.
+When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the input queue in one step: it resumes a paused queue (or opens **Recover login** when paused for authentication recovery), and then triggers **Steer** or **Preempt** on the first queued item that offers it. When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead.
+
+### Send keys and Send and steer
+
+The composer has two send keys: the primary one, and the same key with `⌥` / `Alt` added. **Send with ⌘↩** and **Send and steer** in the composer's **+** menu decide what each one does:
+
+| Send and steer | Send with ⌘↩ | Sends and steers into the running turn | Sends to the queue |
+| --- | --- | --- | --- |
+| On (default) | On (default) | `⌘Enter` / `Ctrl+Enter` | `⌥⌘Enter` / `Ctrl+Alt+Enter` |
+| Off | On | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `⌘Enter` / `Ctrl+Enter` |
+| On | Off | `Enter` | `⌥Enter` / `Alt+Enter` |
+| Off | Off | `⌥Enter` / `Alt+Enter` | `Enter` |
+
+The **Send** button does what the primary key does. A message that the running turn cannot take waits in the queue, as an ordinary send does: when no turn runs, when the queue is paused, or when the message has a schedule. With **Send and steer** on, neither key preempts, because a preemption interrupts the running turn: for an agent that can only preempt, the message waits in the queue. With **Send and steer** off, the key with `⌥` / `Alt` added sends and preempts for such an agent. See [Coding Agents](/docs/using/coding-agents/#input-queue-scheduling-and-steering) for queue controls and [Transcript Navigation](/docs/using/transcript-navigation/) for the scroll rail, outline, and episode header navigation pill.
 
 ### Terminal
 

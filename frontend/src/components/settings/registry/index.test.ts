@@ -593,6 +593,7 @@ describe('buildBrowserReset', () => {
     expect(fake.setExpandAgentThoughts).toHaveBeenCalledWith(true)
     expect(fake.setRevealAfterDownload).toHaveBeenCalledWith(true)
     expect(fake.setShowComposerStatusBar).toHaveBeenCalledWith(true)
+    expect(fake.setSteerOnSend).toHaveBeenCalledWith(true)
     expect(fake.setDirectoryPickerShowHidden).toHaveBeenCalledWith(true)
   })
 

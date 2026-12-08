@@ -295,7 +295,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   cmd('chat.advanceInputQueue', 'Resume Queue and Steer or Preempt', () => {
     // The capability checks live in `TileRenderer` and the Worker, not in the
-    // `when` clause. `queueHeadDispatch`, `canSteer`, `canPreempt` and the
+    // `when` clause. `queuedInputDispatch`, `canSteer`, `canPreempt` and the
     // pause are per-agent, per-snapshot facts that move in the middle of a
     // turn, and the WORKER computes each one precisely so the browser never
     // re-derives the precondition.

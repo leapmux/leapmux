@@ -5,6 +5,7 @@ import type { Component, JSX } from 'solid-js'
 import type { EnterKeyMode } from '~/lib/browserPreferences'
 import type { TrailingDebounced } from '~/lib/debounce'
 import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
+import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { LinkRange } from '~/lib/editor/linkPlugin'
 import { editorViewCtx, serializerCtx } from '@milkdown/core'
 import { replaceAll } from '@milkdown/utils'
@@ -155,7 +156,11 @@ interface MarkdownEditorProps {
   onDocumentDraftReady?: (key: string | null) => void
   attachments?: MarkdownEditorAttachments
   imperative?: MarkdownEditorImperative
-  onSend: (markdown: string) => boolean | void | Promise<boolean | void>
+  /**
+   * Send the document. `chord` is the send key that the user pressed; the Send
+   * button and `sendRef` send as the primary chord.
+   */
+  onSend: (markdown: string, chord: SendChord) => boolean | void | Promise<boolean | void>
   onAfterSend?: () => void
   onDraftKeyChanged?: (key: string | null) => void
   disabled?: boolean
@@ -458,7 +463,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       dismissSoftKeyboard()
   }
 
-  const handleSend = async () => {
+  const handleSend = async (chord: SendChord = 'primary') => {
     if (editorDisabled() || !editorInstance)
       return
     // Read the caret BEFORE anything moves it: `onSendRef` can open a dialog,
@@ -500,7 +505,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       if (allowEmptySendRef) {
         let emptySendResult: boolean | void
         try {
-          emptySendResult = await onSendRef('')
+          emptySendResult = await onSendRef('', chord)
         }
         catch {
           applySendFocus(hadFocus && sentContentIsCurrent(), false)
@@ -521,7 +526,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     }
     let sendResult: boolean | void
     try {
-      sendResult = await onSendRef(text)
+      sendResult = await onSendRef(text, chord)
     }
     catch {
       applySendFocus(hadFocus && sentContentIsCurrent(), false)

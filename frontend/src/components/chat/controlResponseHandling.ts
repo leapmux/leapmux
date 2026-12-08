@@ -6,6 +6,7 @@ import type { ControlQuestion } from './model/question'
 import type { ProviderSettingChangeHandler } from './providerSettings'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AsyncLocalKey } from '~/lib/browserStorage'
+import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { ControlRequest } from '~/stores/control.store'
 import { createEffect, createMemo, on } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
@@ -75,7 +76,8 @@ export interface ControlResponseHandlingResult {
   editorTextReplacesOptions: Accessor<boolean>
   showInterrupt: Accessor<boolean>
   handleControlSend: (content: string) => boolean | void | Promise<boolean | void>
-  handleSend: (content: string) => boolean | void | Promise<boolean | void>
+  /** Sends the composer as a message, for the send chord that the user pressed. */
+  handleSend: (content: string, chord?: SendChord) => boolean | void | Promise<boolean | void>
   /** Builds the sender of decisions for ONE request instance. See `decideFor` below. */
   decideFor: (request: ControlRequest) => ControlDecisionSender
   recordResponse: (request: ControlRequest) => Promise<void>
@@ -126,7 +128,7 @@ export function useControlResponseHandling(
   editorContentRefAccessor: () => EditorContentRef | undefined,
   resetEditorHeightFn: () => void,
   getAttachments?: () => FileAttachment[],
-  onSendMessageOverride?: (content: string, attachments?: FileAttachment[]) => boolean | void | Promise<boolean | void>,
+  onSendMessageOverride?: (content: string, attachments: FileAttachment[] | undefined, chord: SendChord) => boolean | void | Promise<boolean | void>,
 ): ControlResponseHandlingResult {
   let sendInFlight = false
   const planModeConfig = () => pluginFor(props.agent?.agentProvider)?.configuration?.planMode
@@ -573,19 +575,23 @@ export function useControlResponseHandling(
     return submitResponse(req, { kind: 'decision', decision })
   }
 
-  const handleSend = (content: string): boolean | void | Promise<boolean | void> => {
+  const handleSend = (content: string, chord: SendChord = 'primary'): boolean | void | Promise<boolean | void> => {
     const currentAttachments = getAttachments?.() ?? []
     if (content.trim().length < 1 && currentAttachments.length === 0)
       return false
     if (sendInFlight)
       return false
-    const sendFn = onSendMessageOverride ?? props.onSendMessage
+    const attachmentsToSend = currentAttachments.length > 0
+      ? currentAttachments
+      : undefined
     sendInFlight = true
     let sent: boolean | void | Promise<boolean | void>
     try {
-      sent = sendFn(content, currentAttachments.length > 0
-        ? currentAttachments
-        : undefined)
+      // Only the override decides by chord. The plain handler takes a
+      // schedule as its third argument, so it gets no chord.
+      sent = onSendMessageOverride
+        ? onSendMessageOverride(content, attachmentsToSend, chord)
+        : props.onSendMessage(content, attachmentsToSend)
     }
     catch (error) {
       sendInFlight = false

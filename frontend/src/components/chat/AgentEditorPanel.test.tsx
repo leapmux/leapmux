@@ -12,7 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { compactControl } from '~/components/common/CompactControl.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
-import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AttachmentSchema, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AttachmentSchema, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { flushStorageWrites, localStorageLoad, localStorageStore, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
@@ -160,6 +160,9 @@ interface RenderPanelOptions {
   promptSuggestion?: AgentEditorPanelProps['promptSuggestion']
   onDismissPromptSuggestion?: AgentEditorPanelProps['onDismissPromptSuggestion']
   onSendMessage?: AgentEditorPanelProps['onSendMessage']
+  onSendMessageNow?: AgentEditorPanelProps['onSendMessageNow']
+  /** How a queued input reaches the agent's running turn; none by default. */
+  queuedInputDispatch?: QueuedInputDispatch
   onRetryPendingSend?: AgentEditorPanelProps['onRetryPendingSend']
   onRetryTurn?: AgentEditorPanelProps['onRetryTurn']
 }
@@ -188,10 +191,16 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
           ...(options.optionGroups !== undefined
             ? { optionGroups: options.optionGroups }
             : {}),
+          ...(options.queuedInputDispatch !== undefined
+            ? { queuedInputDispatch: options.queuedInputDispatch }
+            : {}),
         })}
         repoGitStore={repoGitStore}
         gitTab={gitTab}
         onSendMessage={options.onSendMessage ?? (() => {})}
+        {...(options.onSendMessageNow !== undefined
+          ? { onSendMessageNow: options.onSendMessageNow }
+          : {})}
         {...(options.agentSessionInfo !== undefined
           ? { agentSessionInfo: options.agentSessionInfo }
           : {})}
@@ -2442,6 +2451,38 @@ describe('agent editor panel schedule send', () => {
     expect(hydrate).toHaveBeenCalledTimes(2)
   })
 
+  // An open edit saves the queued message: no chord steers it as a new one.
+  it('saves an open queue edit with the chord that steers', async () => {
+    vi.useRealTimers()
+    const onSendMessageNow = vi.fn()
+    const onUpdateQueueItem = vi.fn<NonNullable<AgentEditorPanelProps['onUpdateQueueItem']>>(() => Promise.resolve())
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ queuedInputDispatch: QueuedInputDispatch.STEER })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          onSendMessageNow={onSendMessageNow}
+          inputQueue={ownedEditQueue('a1', '')}
+          queueClientId="client-a"
+          onBeginQueueEdit={() => Promise.resolve({
+            snapshot: ownedEditQueue('a1', ''),
+            attachments: [],
+            text: 'full a1',
+          })}
+          onUpdateQueueItem={onUpdateQueueItem}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(editorText()).toHaveTextContent('full a1'))
+
+    fireEvent.click(screen.getByTestId('send-button'))
+
+    await waitFor(() => expect(onUpdateQueueItem).toHaveBeenCalledOnce())
+    expect(onSendMessageNow).not.toHaveBeenCalled()
+  })
+
   it('renders an unmarked trigger by default and sends immediate input with no schedule', async () => {
     vi.useRealTimers()
     const onSendMessage = vi.fn()
@@ -2829,17 +2870,17 @@ describe('agent editor panel info card worker row', () => {
  */
 function renderQueuePanel(
   options: Partial<Omit<AgentEditorPanelProps, 'agentId' | 'agent'>> & {
-    queueHeadDispatch?: QueueHeadDispatch
+    queuedInputDispatch?: QueuedInputDispatch
   } = {},
 ) {
-  const { queueHeadDispatch, ...rest } = options
+  const { queuedInputDispatch, ...rest } = options
   const [agentId, setAgentId] = createSignal('a1')
   const view = render(() => (
     <PreferencesProvider>
       <AgentEditorPanel
         agentId={agentId()}
-        agent={agent(queueHeadDispatch !== undefined
-          ? { queueHeadDispatch }
+        agent={agent(queuedInputDispatch !== undefined
+          ? { queuedInputDispatch }
           : {})}
         repoGitStore={createRepoGitStore()}
         onSendMessage={() => {}}
@@ -2874,7 +2915,7 @@ describe('agent editor panel queue commands', () => {
     const onPreemptQueueItem = vi.fn().mockResolvedValue(undefined)
     renderQueuePanel({
       inputQueue: headQueue(),
-      queueHeadDispatch: QueueHeadDispatch.STEER,
+      queuedInputDispatch: QueuedInputDispatch.STEER,
       onSteerQueueItem,
       onPreemptQueueItem,
     })
@@ -2892,7 +2933,7 @@ describe('agent editor panel queue commands', () => {
     const onPreemptQueueItem = vi.fn().mockResolvedValue(undefined)
     renderQueuePanel({
       inputQueue: headQueue(),
-      queueHeadDispatch: QueueHeadDispatch.PREEMPT,
+      queuedInputDispatch: QueuedInputDispatch.PREEMPT,
       onSteerQueueItem,
       onPreemptQueueItem,
     })
@@ -3018,5 +3059,118 @@ describe('agent editor panel queue commands', () => {
     expect(handle).toBeDefined()
     expect(handle!.hasPendingInput()).toBe(true)
     expect(handle!.send()).toBeUndefined()
+  })
+})
+
+describe('agent editor panel send and steer', () => {
+  /** Render a panel whose composer holds `text`, once it can send. */
+  async function renderWithText(options: RenderPanelOptions, text = 'use library X instead') {
+    vi.useRealTimers()
+    renderPanel(options)
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled())
+    getEditorRef('a1')?.set(text)
+    await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+  }
+
+  /** Press the composer's alternate send chord: Alt (Option) added to Cmd/Ctrl+Enter. */
+  function pressAlternateChord() {
+    const editor = document.querySelector('[data-testid="composer-editor"] .ProseMirror')
+    expect(editor).not.toBeNull()
+    fireEvent.keyDown(editor!, {
+      key: 'Enter',
+      ctrlKey: true,
+      metaKey: true,
+      altKey: true,
+    })
+  }
+
+  /** Flip "Send and steer" through its `[+]` checkbox. */
+  function toggleSteerOnSend() {
+    fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true }))
+  }
+
+  it('steers a primary send by default', async () => {
+    const onSendMessage = vi.fn()
+    const onSendMessageNow = vi.fn()
+    await renderWithText({ onSendMessage, onSendMessageNow, queuedInputDispatch: QueuedInputDispatch.STEER })
+
+    fireEvent.click(screen.getByTestId('send-button'))
+
+    await waitFor(() => expect(onSendMessageNow).toHaveBeenCalledExactlyOnceWith('use library X instead', undefined, 'default'))
+    expect(onSendMessage).not.toHaveBeenCalled()
+  })
+
+  it('sends the alternate chord plainly while Send and steer is on', async () => {
+    const onSendMessage = vi.fn()
+    const onSendMessageNow = vi.fn()
+    await renderWithText({ onSendMessage, onSendMessageNow, queuedInputDispatch: QueuedInputDispatch.STEER })
+
+    pressAlternateChord()
+
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledExactlyOnceWith('use library X instead', undefined, ''))
+    expect(onSendMessageNow).not.toHaveBeenCalled()
+  })
+
+  it('swaps the chords when Send and steer is off', async () => {
+    const onSendMessage = vi.fn()
+    const onSendMessageNow = vi.fn()
+    await renderWithText({ onSendMessage, onSendMessageNow, queuedInputDispatch: QueuedInputDispatch.STEER })
+    toggleSteerOnSend()
+
+    pressAlternateChord()
+    await waitFor(() => expect(onSendMessageNow).toHaveBeenCalledExactlyOnceWith('use library X instead', undefined, 'requested'))
+    expect(onSendMessage).not.toHaveBeenCalled()
+
+    getEditorRef('a1')?.set('a plain follow-up')
+    await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('send-button'))
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledExactlyOnceWith('a plain follow-up', undefined, ''))
+    expect(onSendMessageNow).toHaveBeenCalledOnce()
+  })
+
+  // A scheduled message waits for its time, so no chord steers it.
+  it('sends a scheduled message with its schedule, whichever chord steers', async () => {
+    const onSendMessage = vi.fn()
+    const onSendMessageNow = vi.fn()
+    await renderWithText({ onSendMessage, onSendMessageNow, queuedInputDispatch: QueuedInputDispatch.STEER })
+    fireEvent.click(screen.getByTestId('schedule-send-trigger'))
+    fireEvent.input(screen.getByTestId('schedule-send-field'), {
+      target: {
+        value: localFieldValueOf(new Date(Date.now() + 24 * 60 * 60 * 1000)),
+      },
+    })
+    fireEvent.click(screen.getByTestId('schedule-send-apply'))
+    expect(screen.getByTestId('schedule-send-trigger')).toHaveAttribute('data-scheduled', 'true')
+
+    fireEvent.click(screen.getByTestId('send-button'))
+
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledOnce())
+    expect(onSendMessage.mock.calls[0]?.[2]).not.toBe('')
+    expect(onSendMessageNow).not.toHaveBeenCalled()
+  })
+
+  it('sends both chords plainly on a surface that offers no steering send', async () => {
+    const onSendMessage = vi.fn()
+    await renderWithText({ onSendMessage, queuedInputDispatch: QueuedInputDispatch.STEER })
+
+    fireEvent.click(screen.getByTestId('send-button'))
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledOnce())
+    getEditorRef('a1')?.set('another message')
+    await waitFor(() => expect(screen.getByTestId('send-button')).toBeEnabled())
+    pressAlternateChord()
+    await waitFor(() => expect(onSendMessage).toHaveBeenCalledTimes(2))
+    expect(onSendMessage.mock.calls[1]).toEqual(['another message', undefined, ''])
+  })
+
+  it('checks Send and steer in the [+] menu by default', async () => {
+    await renderWithText({
+      onSendMessageNow: vi.fn(),
+      queuedInputDispatch: QueuedInputDispatch.STEER,
+    })
+
+    fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true })).toHaveAttribute('aria-checked', 'true')
   })
 })

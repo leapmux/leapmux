@@ -49,12 +49,6 @@ type coordinator struct {
 	// retired records that the agent closed. A closed agent takes no input,
 	// so its queue arms no maturity timer and starts no drain again.
 	retired bool
-	// pauseEvents increments under mu whenever a pause, failure, crash,
-	// unechoed-steer resolution, planned restart, or retirement is recorded.
-	// Advance compares this counter across an unlocked Steer so a crash or
-	// failure that kept an earlier MANUAL pause reason still stops the
-	// follow-up resume.
-	pauseEvents uint64
 	// advancing holds true while Advance runs for this agent so concurrent
 	// Advance calls return the current snapshot instead of racing a steer or
 	// resuming behind an in-flight advance.
@@ -294,17 +288,10 @@ func canDrainAutomatically(snapshot Snapshot) bool {
 		return false
 	}
 	if snapshot.Paused {
-		return canSteerAutomatically(snapshot)
+		return snapshot.SteersAnswerAutomatically
 	}
 	backgroundBlocked := blockedByBackgroundWork(snapshot.ActiveBackgroundWork, snapshot.BypassBackgroundWorkInputID, snapshot.Items[head].OrderingMetadata)
-	return (!snapshot.ActiveTurn && !backgroundBlocked) || snapshot.Items[head].requiresContextReplacement() || canSteerAutomatically(snapshot)
-}
-
-func canSteerAutomatically(snapshot Snapshot) bool {
-	head := snapshot.HeadIndex()
-	canAnswer := !snapshot.Paused || snapshot.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
-	return canAnswer && snapshot.ActiveTurn && head >= 0 &&
-		automaticSteeringKind(snapshot.Items[head].Kind) && snapshot.Items[head].CanSteer
+	return (!snapshot.ActiveTurn && !backgroundBlocked) || snapshot.Items[head].requiresContextReplacement() || snapshot.SteersAnswerAutomatically
 }
 
 // alwaysChanged adapts a store call whose every success moves the queue. The
@@ -650,9 +637,6 @@ func (m *Manager) SetPaused(ctx context.Context, agentID string, paused bool) (S
 		snapshot, err = m.store.SetPaused(ctx, agentID, paused, reason)
 	}
 	if err == nil {
-		if paused {
-			c.pauseEvents++
-		}
 		m.enqueueSnapshotLocked(c, snapshot)
 	}
 	m.unlockAndPublish(c)
@@ -673,14 +657,9 @@ func (m *Manager) Pause(ctx context.Context, agentID string, reason leapmuxv1.Ag
 		return Snapshot{}, ErrManagerStopped
 	}
 	defer m.endActivity()
-	c := m.coordinator(agentID)
-	return m.mutateLocked(agentID, func() (Snapshot, bool, error) {
-		snapshot, err := m.store.Pause(ctx, agentID, reason)
-		if err == nil {
-			c.pauseEvents++
-		}
-		return snapshot, true, err
-	})
+	return m.mutateLocked(agentID, alwaysChanged(func() (Snapshot, error) {
+		return m.store.Pause(ctx, agentID, reason)
+	}))
 }
 
 // PauseForArchive stops automatic dispatch before an archived agent process
@@ -690,13 +669,8 @@ func (m *Manager) PauseForArchive(ctx context.Context, agentID string) (Snapshot
 		return Snapshot{}, ErrManagerStopped
 	}
 	defer m.endActivity()
-	c := m.coordinator(agentID)
 	return m.mutateLocked(agentID, func() (Snapshot, bool, error) {
-		snapshot, changed, err := m.store.PauseForArchive(ctx, agentID)
-		if err == nil {
-			c.pauseEvents++
-		}
-		return snapshot, changed, err
+		return m.store.PauseForArchive(ctx, agentID)
 	})
 }
 
@@ -847,43 +821,11 @@ func (m *Manager) executeDispatch(ctx context.Context, prepared PreparedDispatch
 	return prepared, result, err
 }
 
-// dispatchPreparedBypassLocked dispatches an already-prepared background-work
-// bypass item via Dispatcher.Dispatch. The caller must hold c.mu on entry, and
-// c.mu remains held on return so callers can apply atomic post-accept
-// transitions before publishing and draining.
-func (m *Manager) dispatchPreparedBypassLocked(
-	c *coordinator,
-	ctx context.Context,
-	agentID string,
-	prepared PreparedDispatch,
-	snapshot Snapshot,
-	hasRecovery func(string) bool,
-) (Snapshot, bool, bool, error) {
-	m.enqueueSnapshotLocked(c, snapshot)
-	m.unlockAndPublish(c)
-
-	ready, result, dispatchErr := m.executeDispatch(ctx, prepared)
-	recoveryAfter := hasRecovery != nil && hasRecovery(agentID)
-
-	c.mu.Lock()
-	if dispatchErr != nil {
-		failedSnapshot, storeErr := m.recordDispatchFailure(c, ctx, ready, dispatchErr)
-		if storeErr != nil {
-			return failedSnapshot, false, recoveryAfter, storeErr
-		}
-		return failedSnapshot, false, recoveryAfter, nil
-	}
-	acceptedSnapshot, persisted, acceptErr := m.acceptDispatch(c, ctx, ready, result)
-	if acceptErr != nil {
-		return Snapshot{}, false, recoveryAfter, acceptErr
-	}
-	return acceptedSnapshot, persisted, recoveryAfter, nil
-}
-
-// finishPreparedBypassLocked finishes an already-prepared background-work
-// bypass dispatch, releases c.mu, publishes queued snapshots, and schedules
-// the follow-up drain. The caller must hold c.mu on entry; c.mu is released
-// on every return path.
+// finishPreparedBypassLocked dispatches an already-prepared background-work
+// bypass item via Dispatcher.Dispatch, records its outcome, releases c.mu,
+// publishes queued snapshots, and schedules the follow-up drain. The caller
+// must hold c.mu on entry; c.mu is released on every return path, and the
+// provider call runs outside it.
 func (m *Manager) finishPreparedBypassLocked(
 	c *coordinator,
 	ctx context.Context,
@@ -892,7 +834,19 @@ func (m *Manager) finishPreparedBypassLocked(
 	snapshot Snapshot,
 	alwaysDrain bool,
 ) (Snapshot, error) {
-	finished, _, _, err := m.dispatchPreparedBypassLocked(c, ctx, agentID, prepared, snapshot, nil)
+	m.enqueueSnapshotLocked(c, snapshot)
+	m.unlockAndPublish(c)
+
+	ready, result, dispatchErr := m.executeDispatch(ctx, prepared)
+
+	c.mu.Lock()
+	var finished Snapshot
+	var err error
+	if dispatchErr != nil {
+		finished, err = m.recordDispatchFailure(c, ctx, ready, dispatchErr)
+	} else {
+		finished, _, err = m.acceptDispatch(c, ctx, ready, result)
+	}
 	m.unlockAndPublish(c)
 	if err == nil {
 		if alwaysDrain {
@@ -939,6 +893,14 @@ func (m *Manager) Steer(ctx context.Context, agentID, inputID string) (Snapshot,
 		m.dispatcher.PrepareSteer(agentID)
 		c.mu.Lock()
 	}
+	return m.steerLocked(c, ctx, agentID, inputID, policy)
+}
+
+// steerLocked steers inputID into the running turn with the provider's steer
+// policy: it reserves the input, hands it to the provider outside c.mu, and
+// records the outcome. Steer and Advance share it. The caller holds c.mu,
+// which steerLocked releases on every return path.
+func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inputID string, policy agent.SteerPolicy) (Snapshot, error) {
 	prepared, snapshot, err := m.store.PrepareSteer(ctx, agentID, inputID, policy.RowAtEcho)
 	if err != nil {
 		m.unlockAndPublish(c)
@@ -1204,7 +1166,6 @@ func (m *Manager) ResolveUnechoedSteers(ctx context.Context, agentID string, cou
 			c.echoSteer.outcome = agent.SteerOutcomeUncertain
 		}
 		if resolved > 0 {
-			c.pauseEvents++
 			m.enqueueSnapshotLocked(c, snapshot)
 		}
 		if count > resolved {
@@ -1227,7 +1188,6 @@ func (m *Manager) holdForEcho(c *coordinator, ctx context.Context, prepared Prep
 		if failErr != nil {
 			return Snapshot{}, false, errors.Join(err, failErr)
 		}
-		c.pauseEvents++
 		m.enqueueSnapshotLocked(c, snapshot)
 		return snapshot, false, nil
 	}
@@ -1350,32 +1310,47 @@ func hasDispatchingItem(snapshot Snapshot) bool {
 	return false
 }
 
-func headCanSteer(snapshot Snapshot, head int, supportsSteer, recoveryRequired bool) bool {
-	if !supportsSteer || head < 0 || !snapshot.Items[head].CanSteer {
-		return false
+// steerTarget returns the index of the row that an advance steers, or -1.
+func steerTarget(snapshot Snapshot, supportsSteer, recoveryRequired bool) int {
+	if !supportsSteer {
+		return -1
 	}
-	return !recoveryRequired || snapshot.Items[head].Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER
+	return advanceTarget(snapshot, recoveryRequired, func(item SnapshotItem) bool { return item.CanSteer })
 }
 
-func headCanPreempt(snapshot Snapshot, head int, supportsPreempt, recoveryRequired bool) bool {
-	if !supportsPreempt || head < 0 || !snapshot.Items[head].CanPreempt {
-		return false
+// preemptTarget returns the index of the row that an advance preempts for, or -1.
+func preemptTarget(snapshot Snapshot, supportsPreempt, recoveryRequired bool) int {
+	if !supportsPreempt {
+		return -1
 	}
-	return !recoveryRequired || snapshot.Items[head].Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER
+	return advanceTarget(snapshot, recoveryRequired, func(item SnapshotItem) bool { return item.CanPreempt })
+}
+
+// advanceTarget returns the first row that offers the action, or -1. While
+// login recovery blocks the queue, only a question answer may go first.
+//
+// The browser's queueAdvanceAction finds the same first row, and it does not
+// call Advance when the drain dispatches that row now. So the keyboard chord
+// never acts on a row other than the one the browser chose.
+func advanceTarget(snapshot Snapshot, recoveryRequired bool, offered func(SnapshotItem) bool) int {
+	return slices.IndexFunc(snapshot.Items, func(item SnapshotItem) bool {
+		return offered(item) &&
+			(!recoveryRequired || item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER)
+	})
 }
 
 // Advance performs one keyboard advance step against the agent's input queue.
 //
-// The order follows what the store admits:
-//   - Steer first, then resume a paused queue under the same coordinator lock
-//     when the steer succeeded or cleanly requeued on turn end and no crash,
-//     pause, failure, or login-recovery proposal landed while it ran.
-//   - Preempt directly when the queue is running and the head can preempt.
-//   - Return the current snapshot without resuming when login recovery blocks
-//     the queue, so the client can open the approval dialog.
-//   - Resume a paused queue and atomically check whether the original head
-//     became preemptable before scheduling a drain, removing the round-trip
-//     window between resume and preempt.
+// A steer and a preemption never go through a pause, so the step resumes a
+// paused queue first, and then acts on the first row that offers Steer or
+// Preempt (see advanceTarget), which the store moves to the head first:
+//   - Resume a paused queue, unless login recovery holds it: then return the
+//     current snapshot, so that the client can open the approval dialog.
+//   - Steer the first row that offers Steer.
+//   - Otherwise, preempt for the first row that offers Preempt.
+//
+// A crash or a failed delivery during the steer pauses the queue again by its
+// own path, so the resume never relaunches a process that just failed.
 //
 // hasRecovery reads whether the agent currently carries a login-recovery
 // proposal. Advance calls it outside c.mu so lock ordering stays acyclic.
@@ -1405,43 +1380,32 @@ func (m *Manager) Advance(ctx context.Context, agentID string, hasRecovery func(
 	return m.advanceClaimed(ctx, agentID, c, hasRecovery)
 }
 
-type advancePauseState struct {
-	paused          bool
-	reason          leapmuxv1.AgentInputQueuePauseReason
-	pauseEvents     uint64
-	recoveryAtStart bool
-}
-
-// resumeAfterAdvanceLocked resumes a paused queue under c.mu when an Advance
-// steer or background-work bypass succeeded without any intervening pause,
-// restart, retirement, or login-recovery proposal.
-func (m *Manager) resumeAfterAdvanceLocked(
-	c *coordinator,
-	ctx context.Context,
-	agentID string,
-	before advancePauseState,
-	finished Snapshot,
-	eligible bool,
-	recoveryAfter bool,
-) (Snapshot, bool, error) {
-	shouldResume := before.paused &&
-		!before.recoveryAtStart &&
-		!recoveryAfter &&
-		eligible &&
-		!c.retired &&
-		c.plannedRestarts == 0 &&
-		c.pauseEvents == before.pauseEvents &&
-		finished.Paused &&
-		finished.PauseReason == before.reason
-	if !shouldResume {
-		return finished, false, nil
+// resumeBeforeAdvance resumes a paused queue before an advance steers or
+// preempts, because neither goes through a pause. It leaves alone a queue that
+// login recovery or a planned restart holds, and a queue whose dispatch is in
+// flight, where the advance does nothing at all. It reports whether it resumed.
+func (m *Manager) resumeBeforeAdvance(ctx context.Context, agentID string, c *coordinator, recoveryRequired bool) (bool, error) {
+	if recoveryRequired {
+		return false, nil
+	}
+	c.mu.Lock()
+	if c.retired || c.plannedRestarts > 0 {
+		c.mu.Unlock()
+		return false, nil
+	}
+	snapshot, err := m.store.Snapshot(ctx, agentID)
+	if err != nil || !snapshot.Paused || hasDispatchingItem(snapshot) {
+		c.mu.Unlock()
+		return false, err
 	}
 	resumed, err := m.store.resumeWithNoRestart(ctx, agentID)
 	if err != nil {
-		return finished, false, err
+		m.unlockAndPublish(c)
+		return false, err
 	}
 	m.enqueueSnapshotLocked(c, resumed)
-	return resumed, true, nil
+	m.unlockAndPublish(c)
+	return true, nil
 }
 
 func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordinator, hasRecovery func(string) bool) (Snapshot, error) {
@@ -1451,10 +1415,20 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 	var steerPolicy agent.SteerPolicy
 	if supportsSteer {
 		var err error
-		steerPolicy, err = m.dispatcher.SteerPolicy(agentID)
-		if err != nil {
+		if steerPolicy, err = m.dispatcher.SteerPolicy(agentID); err != nil {
 			return Snapshot{}, err
 		}
+	}
+	resumed, err := m.resumeBeforeAdvance(ctx, agentID, c, recoveryAtStart)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if resumed {
+		// The resume released the queue. Its drain runs after the advance's own
+		// step, outside c.mu, so that the step acts on the queue it read.
+		defer m.scheduleDrain(agentID)
+	}
+	if supportsSteer {
 		c.mu.Lock()
 		skipPeek := c.retired || c.plannedRestarts > 0
 		var peek Snapshot
@@ -1465,7 +1439,9 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 		if err != nil {
 			return Snapshot{}, err
 		}
-		if !skipPeek && !hasDispatchingItem(peek) && peek.ActiveTurn && headCanSteer(peek, peek.HeadIndex(), supportsSteer, recoveryAtStart) {
+		if !skipPeek && !hasDispatchingItem(peek) && peek.ActiveTurn && steerTarget(peek, supportsSteer, recoveryAtStart) >= 0 {
+			// PrepareSteer may flush output sinks that re-enter Manager, so
+			// c.mu stays unlocked across it.
 			m.dispatcher.PrepareSteer(agentID)
 			recoveryAtStart = hasRecovery != nil && hasRecovery(agentID)
 		}
@@ -1482,132 +1458,15 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 		c.mu.Unlock()
 		return snapshot, nil
 	}
-
-	head := snapshot.HeadIndex()
-	if headCanSteer(snapshot, head, supportsSteer, recoveryAtStart) {
-		headID := snapshot.Items[head].ID
-		pauseBefore := advancePauseState{
-			paused:          snapshot.Paused,
-			reason:          snapshot.PauseReason,
-			pauseEvents:     c.pauseEvents,
-			recoveryAtStart: recoveryAtStart,
-		}
-		prepared, prepSnapshot, prepErr := m.store.PrepareSteer(ctx, agentID, headID, steerPolicy.RowAtEcho)
-		if prepErr != nil {
-			m.unlockAndPublish(c)
-			return Snapshot{}, prepErr
-		}
-		if prepared == nil {
-			m.unlockAndPublish(c)
-			return prepSnapshot, ErrSteeringState
-		}
-		if !prepared.Steering {
-			finished, accepted, recoveryAfter, retErr := m.dispatchPreparedBypassLocked(c, ctx, agentID, *prepared, prepSnapshot, hasRecovery)
-			var resumed bool
-			if retErr == nil {
-				finished, resumed, retErr = m.resumeAfterAdvanceLocked(c, ctx, agentID, pauseBefore, finished, accepted, recoveryAfter)
-			}
-			m.unlockAndPublish(c)
-			if resumed && retErr == nil {
-				m.scheduleDrain(agentID)
-			} else if retErr == nil {
-				m.drainIfReleased(agentID, finished)
-			}
-			return finished, retErr
-		}
-		c.steerPolicy = steerPolicy
-		var echo *pendingEchoSteer
-		if steerPolicy.RowAtEcho {
-			echo = &pendingEchoSteer{inputID: headID}
-			c.echoSteer = echo
-		}
-		m.enqueueSnapshotLocked(c, prepSnapshot)
-		m.unlockAndPublish(c)
-
-		result, steerErr := m.dispatcher.Steer(prepared.Item)
-		recoveryAfterSteer := hasRecovery != nil && hasRecovery(agentID)
-
-		c.mu.Lock()
-		finished, outcome, postDrain, retErr := m.finishSteerLocked(c, ctx, *prepared, result, steerErr, echo, steerPolicy)
-		if retErr == nil && outcome == steerTurnEnded && !finished.ActiveTurn && finished.ActiveBackgroundWork {
-			bypassPrepared, bypassSnap, bypassErr := m.store.prepareBypass(ctx, agentID, headID, dispatchBypassSteer)
-			switch {
-			case bypassErr == nil:
-				var accepted, recoveryAfterBypass bool
-				finished, accepted, recoveryAfterBypass, retErr = m.dispatchPreparedBypassLocked(c, ctx, agentID, *bypassPrepared, bypassSnap, hasRecovery)
-				recoveryAfterSteer = recoveryAfterSteer || recoveryAfterBypass
-				if accepted {
-					outcome = steerAccepted
-					postDrain = steerDrainAlways
-				} else {
-					outcome = steerFailed
-					postDrain = steerDrainIfIdle
-				}
-			case errors.Is(bypassErr, ErrSteeringState):
-				// Background work ended before bypass preparation; fall through
-				// to resumeAfterAdvanceLocked and runSteerPostDrain.
-			default:
-				retErr = bypassErr
-			}
-		}
-		var resumed bool
-		if retErr == nil {
-			eligible := outcome == steerAccepted || outcome == steerTurnEnded
-			finished, resumed, retErr = m.resumeAfterAdvanceLocked(c, ctx, agentID, pauseBefore, finished, eligible, recoveryAfterSteer)
-		}
-		m.unlockAndPublish(c)
-		if resumed && retErr == nil {
-			m.scheduleDrain(agentID)
-		} else if retErr == nil || errors.Is(retErr, ErrSteeringUnsupported) {
-			m.runSteerPostDrain(agentID, finished, postDrain)
-		}
-		return finished, retErr
+	if target := steerTarget(snapshot, supportsSteer, recoveryAtStart); target >= 0 {
+		return m.steerLocked(c, ctx, agentID, snapshot.Items[target].ID, steerPolicy)
 	}
-
-	if headCanPreempt(snapshot, head, supportsPreempt, recoveryAtStart) {
-		headID := snapshot.Items[head].ID
-		result, err := m.preemptWithBypassLocked(c, ctx, agentID, headID, false)
+	if target := preemptTarget(snapshot, supportsPreempt, recoveryAtStart); target >= 0 {
+		result, err := m.preemptWithBypassLocked(c, ctx, agentID, snapshot.Items[target].ID, false)
 		return result.Snapshot, err
 	}
-
-	if recoveryAtStart || !snapshot.Paused {
-		c.mu.Unlock()
-		return snapshot, nil
-	}
-
-	headAtKeypress := ""
-	if head >= 0 {
-		headAtKeypress = snapshot.Items[head].ID
-	}
-	resumed, err := m.store.resumeWithNoRestart(ctx, agentID)
-	if err != nil {
-		m.unlockAndPublish(c)
-		return Snapshot{}, err
-	}
-	m.enqueueSnapshotLocked(c, resumed)
-	shouldPreempt := false
-	if supportsPreempt && headAtKeypress != "" {
-		if nextHead := resumed.HeadIndex(); nextHead >= 0 &&
-			resumed.Items[nextHead].ID == headAtKeypress &&
-			resumed.Items[nextHead].CanPreempt {
-			shouldPreempt = true
-		}
-	}
-	if !shouldPreempt {
-		m.unlockAndPublish(c)
-		m.scheduleDrain(agentID)
-		return resumed, nil
-	}
-	prepared, prepSnap, prepErr := m.store.PreparePreempt(ctx, agentID, headAtKeypress)
-	if prepErr != nil {
-		m.unlockAndPublish(c)
-		m.scheduleDrain(agentID)
-		if errors.Is(prepErr, ErrPreemptionState) || errors.Is(prepErr, ErrNotHead) {
-			return resumed, nil
-		}
-		return resumed, prepErr
-	}
-	return m.finishPreparedPreemptLocked(c, ctx, agentID, headAtKeypress, prepared, prepSnap, true)
+	c.mu.Unlock()
+	return snapshot, nil
 }
 
 // BeginPlannedRestart pauses automatic dispatch before a provider replacement.
@@ -1652,7 +1511,6 @@ func (m *Manager) beginPlannedRestart(ctx context.Context, agentID string, input
 	}
 	if err == nil {
 		c.plannedRestarts++
-		c.pauseEvents++
 		if resumeQueue || inputRecovery {
 			m.enqueueSnapshotLocked(c, snapshot)
 		}
@@ -1687,11 +1545,7 @@ func (r *PlannedRestart) FinishInputRecovery(ctx context.Context, oldProcessEnde
 		return fmt.Errorf("%w: this restart does not own input recovery", ErrConflict)
 	}
 	return r.finish(func() (Snapshot, bool, error) {
-		snapshot, changed, err := r.manager.store.finishInputRecovery(ctx, r.agentID, *r.recovery, oldProcessEnded, failureReason)
-		if err == nil && failureReason != leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED {
-			r.coordinator.pauseEvents++
-		}
-		return snapshot, changed, err
+		return r.manager.store.finishInputRecovery(ctx, r.agentID, *r.recovery, oldProcessEnded, failureReason)
 	})
 }
 
@@ -1753,7 +1607,6 @@ func (m *Manager) RetireAgent(ctx context.Context, agentID string) error {
 	c := m.coordinator(agentID)
 	c.mu.Lock()
 	c.retired = true
-	c.pauseEvents++
 	stopMaturityLocked(c)
 	snapshot, changed, err := m.store.cancelAutoRetries(ctx, agentID, autoRetryKinds...)
 	m.store.ClearEphemeralState(agentID)
@@ -2011,7 +1864,7 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 			snapshot, storeErr := m.recordDispatchFailure(c, context.Background(), ready, dispatchErr)
 			if storeErr != nil {
 				m.enqueueFailureLocked(c, "agent input queue failure persistence failed", "agent_id", agentID, "input_id", ready.Item.ID, "error", storeErr)
-			} else if canSteerAutomatically(snapshot) {
+			} else if snapshot.SteersAnswerAutomatically {
 				// A busy ordinary dispatch can reveal a turn that accepts this answer.
 				c.drainAgain = true
 			}
@@ -2057,7 +1910,6 @@ func (m *Manager) acceptDispatch(c *coordinator, ctx context.Context, prepared P
 	if failErr != nil {
 		return Snapshot{}, false, errors.Join(err, failErr)
 	}
-	c.pauseEvents++
 	m.enqueueSnapshotLocked(c, snapshot)
 	return snapshot, false, nil
 }
@@ -2069,7 +1921,6 @@ func (m *Manager) recordDispatchFailure(c *coordinator, ctx context.Context, pre
 	item := prepared.Item
 	outcome := dispatchOutcome(dispatchErr)
 	var record func() (Snapshot, error)
-	var pauses bool
 	switch outcome {
 	case DispatchPending:
 		record = func() (Snapshot, error) {
@@ -2085,7 +1936,6 @@ func (m *Manager) recordDispatchFailure(c *coordinator, ctx context.Context, pre
 			return m.store.RequeueBusy(ctx, item.AgentID, item.ID, activeTurnSteerable)
 		}
 	case DispatchNotReady:
-		pauses = true
 		// The pause carries the caller's own reason, because the reader reads it.
 		// A provider that is not ready yet means AGENT_STOPPED; a failed read of
 		// the worker's own store does not.
@@ -2098,12 +1948,10 @@ func (m *Manager) recordDispatchFailure(c *coordinator, ctx context.Context, pre
 			return m.store.RequeueAndPause(ctx, item.AgentID, item.ID, dispatchErr, reason)
 		}
 	case DispatchUncertain:
-		pauses = true
 		record = func() (Snapshot, error) {
 			return m.store.FailDispatch(ctx, item.AgentID, item.ID, dispatchErr, true)
 		}
 	case DispatchFailed:
-		pauses = true
 		record = func() (Snapshot, error) {
 			return m.store.FailDispatch(ctx, item.AgentID, item.ID, dispatchErr, false)
 		}
@@ -2111,9 +1959,6 @@ func (m *Manager) recordDispatchFailure(c *coordinator, ctx context.Context, pre
 	snapshot, err := record()
 	if err != nil {
 		return Snapshot{}, err
-	}
-	if pauses {
-		c.pauseEvents++
 	}
 	m.enqueueSnapshotLocked(c, snapshot)
 	return snapshot, nil

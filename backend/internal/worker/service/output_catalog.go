@@ -154,15 +154,15 @@ func (sink *agentOutputSink) buildStatusChange(row db.Agent, status leapmuxv1.Ag
 	}
 	// After the downgrade above, so a closing agent's INACTIVE status cannot
 	// offer STEER or PREEMPT: an agent that does not run answers NONE.
-	dispatch := leapmuxv1.QueueHeadDispatch_QUEUE_HEAD_DISPATCH_NONE
-	if sink.h.queueHeadDispatch != nil {
-		dispatch = sink.h.queueHeadDispatch(&row, status == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE)
+	dispatch := leapmuxv1.QueuedInputDispatch_QUEUED_INPUT_DISPATCH_NONE
+	if sink.h.queuedInputDispatch != nil {
+		dispatch = sink.h.queuedInputDispatch(&row, status == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE)
 	}
 	return &leapmuxv1.AgentStatusChange{
 		Status: status, AgentSessionId: sessionID, ResumeHandle: row.ResumeHandle,
 		GitStatus: gitutil.GetGitStatus(bgCtx(), row.WorkingDir), AgentProvider: sink.agentProvider,
-		OptionGroups:      optionGroupsView(sink.h.agents, &row, nil),
-		QueueHeadDispatch: dispatch,
+		OptionGroups:        optionGroupsView(sink.h.agents, &row, nil),
+		QueuedInputDispatch: dispatch,
 	}
 }
 
