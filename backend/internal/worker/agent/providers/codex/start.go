@@ -281,9 +281,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 	// 6. Publish the active thread settings. The lifecycle response owns the
 	// settings that thread/start accepts. Turn-only settings keep their requested
-	// values. An agent that holds no effort shows the level of the config TOML that
-	// the response reports, or the model's default from the catalog when no config
-	// sets one. A held Auto stays Auto.
+	// values. The effort is the selection, so an agent that holds none publishes
+	// none; it reports the configured level that the response stated, or the model's
+	// default when no configuration sets one, as the observed level only.
 	a.publishSettings()
 
 	return a, nil

@@ -114,12 +114,12 @@ type Agent struct {
 	// `thoughtLevel.current`, or the level of the last request until a snapshot
 	// states one. Empty when no level runs or none is known.
 	thoughtLevel string
-	// autoThoughtLevel records that LeapMux asked the session to run the model's
-	// default level: the user chose Auto. ZCode reports that level as a concrete
-	// one, so while the record holds, the effort axis reports Auto and every
-	// snapshot updates thoughtLevel alone. A request for a concrete level clears
-	// it. See thoughtLevelAxisLocked.
-	autoThoughtLevel     bool
+	// selectedThoughtLevel is the selection: the thought level that someone chose, a
+	// level or Auto, from the launch options or an UpdateSettings request. "" when
+	// nobody chose one. No snapshot writes it, so a level that ZCode reports never
+	// becomes the selection, and the Worker never stores one. See
+	// thoughtLevelAxisLocked.
+	selectedThoughtLevel string
 	modelObserved        bool
 	thoughtLevelObserved bool
 	// mode is the session's native mode, `settings.mode.current`: build, edit, yolo or

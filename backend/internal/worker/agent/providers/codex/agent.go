@@ -45,10 +45,24 @@ type Agent struct {
 	// Response waits for input run after this mutex releases.
 	turnDispatchMu sync.Mutex
 
-	model      string
-	effort     string
-	workingDir string
-	sink       agent.ProviderServices
+	model string
+	// effort is the selection: the effort that someone chose, a level or Auto, from
+	// the launch options, an UpdateSettings request, or an accepted retry. It is ""
+	// when nobody chose one. No reported level becomes the selection (see
+	// configuredEffort and echoedEffort). Guarded by Mu.
+	effort string
+	// configuredEffort is the level that the thread's configuration selects:
+	// model_reasoning_effort of the config TOML, as the thread/start, thread/resume
+	// or thread/fork response reports it. "" when no configuration sets one. A turn
+	// states it while the selection is "". Guarded by Mu.
+	configuredEffort string
+	// echoedEffort is the level that thread/settings/updated reported while the
+	// selection was "": the configured level, or the level that Codex clamped it to
+	// for the model. It is observed, never the selection. A model change, a new
+	// thread or a selection change resets it. Guarded by Mu.
+	echoedEffort string
+	workingDir   string
+	sink         agent.ProviderServices
 	// resumingThread is true only while a thread/resume handshake is in flight.
 	//
 	// It is what tells a goal RESTATEMENT from a goal EVENT. Codex marks the
@@ -247,19 +261,26 @@ type codexLifecyclePolicy uint8
 const (
 	codexLifecycleIgnored codexLifecyclePolicy = iota
 	codexLifecycleAuthoritative
-	// codexLifecycleWhenAbsent: the response sets the axis only while the agent holds no
-	// value for it.
-	codexLifecycleWhenAbsent
 )
 
+// applyThreadResult folds a thread/start, thread/resume or thread/fork response into
+// the agent. Caller holds a.Mu.
 func (a *Agent) applyThreadResult(result codexThreadResult) {
 	a.turnRetrySupported = result.retrySupported
+	// thread/start states no effort, and a resume or a fork applies the configuration
+	// again, so the response reports the level that the thread's configuration selects:
+	// the configured level, never the selection. A null means that no configuration
+	// sets one. The new thread forgets what the old one echoed.
+	if value, present := result.settings[agent.OptionIDEffort]; present {
+		a.configuredEffort = ""
+		if value != nil {
+			a.configuredEffort = *value
+		}
+		a.echoedEffort = ""
+	}
 	for _, axis := range codexAxes {
 		value, present := result.settings[axis.id]
 		if !present || axis.lifecyclePolicy == codexLifecycleIgnored {
-			continue
-		}
-		if axis.lifecyclePolicy == codexLifecycleWhenAbsent && axis.get(a) != "" {
 			continue
 		}
 		if value == nil {
@@ -944,7 +965,7 @@ type turnSettings struct {
 func (a *Agent) turnSettingsLocked() turnSettings {
 	return turnSettings{
 		model:             a.model,
-		effort:            a.effort,
+		effort:            a.turnEffortLocked(),
 		permissions:       a.permissionSettingsLocked(),
 		collaborationMode: a.collaborationMode,
 		serviceTier:       a.serviceTier,
@@ -1006,6 +1027,17 @@ func codexCollaborationModeObject(mode, model, effort string) map[string]interfa
 			"developer_instructions": nil,
 		},
 	}
+}
+
+// turnEffortLocked returns the effort that a turn states: the selection when someone
+// chose one, else the configured level. Codex clamps a configured level that the
+// model lacks, as it does by itself, so the configuration decides an unset effort.
+// "" (a null effort) runs the model's default. Caller holds a.Mu.
+func (a *Agent) turnEffortLocked() string {
+	if a.effort != "" {
+		return a.effort
+	}
+	return a.configuredEffort
 }
 
 // codexEffortValue normalizes a stored effort for the Codex wire. EffortAuto (and

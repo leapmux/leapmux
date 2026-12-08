@@ -922,7 +922,11 @@ func TestZCodeClearContext_PreservesOutputFromTheReplacementDuringSettings(t *te
 	t.Parallel()
 	sink := &agenttest.Sink{}
 	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	// A chosen level, which the setter of the replacement session states again.
+	a.Mu.Lock()
 	a.thoughtLevel = "high"
+	a.setThoughtLevelAxisLocked("high")
+	a.Mu.Unlock()
 	zcodeRespondToRequestsForTest(t, a, func(request zcodeSentRequest) json.RawMessage {
 		switch request.Method {
 		case MethodSessionCreate:

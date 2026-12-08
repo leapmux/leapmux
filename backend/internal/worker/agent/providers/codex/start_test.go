@@ -13,6 +13,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -87,26 +88,28 @@ func TestCodexStartupRequiresTheExplicitPermissionPreset(t *testing.T) {
 }
 
 // TestCodexStartReadsBackTheEffort runs the startup handshake against a fake app
-// server. thread/start never states an effort, so the response reports the level
-// that the config TOML selects, or null when no config sets one.
-//   - An agent that holds no effort shows the level that Codex reports. With a null
-//     report it shows the default of the model in the live catalog, which Codex runs
-//     for a null effort, or no level when the catalog states no default.
-//   - A held Auto or a held level stays: the first turn/start states it.
+// server. thread/start never states an effort, so its response reports the level that
+// the config TOML selects, or null when no configuration sets one. That level is the
+// configured level, never the selection, so nothing stores it.
+//   - An agent that holds no effort reports no current effort. It reports the level
+//     that runs as the observed value: the configured level, else the model's default
+//     from the live catalog, else none.
+//   - A held Auto or a held level stays the current value, with no observed value.
 func TestCodexStartReadsBackTheEffort(t *testing.T) {
 	for _, test := range []struct {
 		name         string
 		held         string
 		reported     string
 		emptyCatalog bool
-		want         string
+		wantCurrent  string
+		wantObserved string
 	}{
-		{name: "no effort takes the config level", reported: "low", want: "low"},
-		{name: "no effort and no config level take the model default", reported: "null", want: "high"},
-		{name: "no effort, no config level and no catalog report no level", reported: "null", emptyCatalog: true, want: ""},
-		{name: "a held auto ignores the config level", held: agent.EffortAuto, reported: "low", want: agent.EffortAuto},
-		{name: "a held auto ignores a null report", held: agent.EffortAuto, reported: "null", want: agent.EffortAuto},
-		{name: "a held level ignores the config level", held: "medium", reported: "low", want: "medium"},
+		{name: "no effort observes the config level", reported: "low", wantObserved: "low"},
+		{name: "no effort and no config level observe the model default", reported: "null", wantObserved: "high"},
+		{name: "no effort, no config level and no catalog observe nothing", reported: "null", emptyCatalog: true},
+		{name: "a held auto ignores the config level", held: agent.EffortAuto, reported: "low", wantCurrent: agent.EffortAuto},
+		{name: "a held auto ignores a null report", held: agent.EffortAuto, reported: "null", wantCurrent: agent.EffortAuto},
+		{name: "a held level ignores the config level", held: "medium", reported: "low", wantCurrent: "medium"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// The fake CLI changes PATH, so this test cannot run in parallel.
@@ -121,15 +124,22 @@ func TestCodexStartReadsBackTheEffort(t *testing.T) {
 			if test.held != "" {
 				options[agent.OptionIDEffort] = test.held
 			}
+			sink := &agenttest.Sink{}
 			started, err := Start(t.Context(), agent.Options{
 				AgentID: "effort-startup", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), StartupTimeout: 30 * time.Second,
 				Options: options,
-			}, agent.NewProviderServices(&agenttest.Sink{}))
+			}, agent.NewProviderServices(sink))
 			require.NoError(t, err)
 			t.Cleanup(func() { started.Stop(); _ = started.Wait() })
 
-			snapshot := started.(*Agent).SettingsSnapshot()
-			assert.Equal(t, test.want, snapshot.SurfacedOptions[agent.OptionIDEffort])
+			a := started.(*Agent)
+			snapshot := a.SettingsSnapshot()
+			effort, surfaced := snapshot.SurfacedOptions[agent.OptionIDEffort]
+			assert.Equal(t, test.wantCurrent, effort)
+			assert.Equal(t, test.wantCurrent != "", surfaced, "an effort that nobody chose is never reported for storage")
+			assert.Equal(t, test.wantObserved, optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue())
+			require.Positive(t, sink.SettingsRefreshCount())
+			assert.Equal(t, test.wantCurrent, sink.LastSettingsRefresh().Effort, "the startup refresh carries the selection only")
 		})
 	}
 }

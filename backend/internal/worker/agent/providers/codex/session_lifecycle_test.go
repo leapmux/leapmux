@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 
@@ -75,6 +76,51 @@ func armRetryableTurn(t *testing.T, a *Agent, sink *agenttest.Sink) {
 	offer, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyTurnRetryOffer)
 	require.True(t, ok, "the buffering notice offers the retry")
 	require.NotNil(t, offer, "the buffering notice offers the retry")
+}
+
+// The user accepts a retry on a faster model, which runs at codexTurnRetryEffort. That
+// effort is the user's choice, so it becomes the selection also when nobody chose an
+// effort before, and also when Codex echoes it before the retry's turn starts.
+func TestCodexAnAcceptedRetryMakesItsEffortTheSelection(t *testing.T) {
+	t.Parallel()
+
+	for _, nativeEcho := range []bool{false, true} {
+		t.Run(fmt.Sprintf("native echo %t", nativeEcho), func(t *testing.T) {
+			t.Parallel()
+			entered := make(chan struct{})
+			var a *Agent
+			starts := 0
+			a, sink, _ := newCodexAgentForRPC(t, retryResponder(&a, func(method string) (agenttest.RPCReply, bool) {
+				if method == "turn/start" {
+					starts++
+					if starts == 1 {
+						close(entered)
+					}
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}, true
+				}
+				return agenttest.RPCReply{}, false
+			}))
+			a.Mu.Lock()
+			a.effort = ""
+			a.Mu.Unlock()
+			armRetryableTurn(t, a, sink)
+			retry, err := a.BeginTurnRetry("turn-1", "gpt-5.5")
+			require.NoError(t, err)
+			require.NoError(t, retry.Replace())
+			done := make(chan error, 1)
+			go func() { done <- retry.Start() }()
+			<-entered
+			if nativeEcho {
+				feedCodexLines(a, `{"method":"thread/settings/updated","params":{"threadId":"main-thread","threadSettings":{"model":"gpt-5.5","effort":"low"}}}`)
+			}
+			feedCodexLines(a, retryTurnStarted)
+			require.NoError(t, <-done)
+
+			model, effort := a.modelAndEffortForTest()
+			assert.Equal(t, "gpt-5.5", model)
+			assert.Equal(t, codexTurnRetryEffort, effort)
+		})
+	}
 }
 
 func (a *Agent) retryingForTest() bool {

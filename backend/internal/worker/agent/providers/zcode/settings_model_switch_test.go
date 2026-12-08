@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -197,17 +198,150 @@ func TestApplyStartupSettings_AStoredAutoStatesTheModelDefault(t *testing.T) {
 	requireNoZCodeThoughtLevelRequest(t, stdin, "the selection states the level")
 }
 
-// A startup that cannot state Auto must not report it: the session then runs a level that its
-// own configuration chose, and the readback reports that level.
-func TestApplyStartupSettings_AnAutoThatNothingStatedReportsTheRunningLevel(t *testing.T) {
+// A startup that cannot state a chosen effort keeps the choice and reports it
+// unresolved, so the Worker keeps the stored value and no level that ZCode chose
+// becomes the selection.
+func TestApplyStartupSettings_AChoiceThatNothingStatedStaysUnresolved(t *testing.T) {
 	t.Parallel()
 
-	a, stdin := zcodeAgentOnTheWideModel(t, "low")
-	answerZCodeSettersLikeZCode(t, a, stdin, MethodSetModel, MethodSetThoughtLevel)
+	for _, choice := range []string{agent.EffortAuto, "max"} {
+		t.Run(choice, func(t *testing.T) {
+			t.Parallel()
+			a, stdin := zcodeAgentOnTheWideModel(t, "low")
+			answerZCodeSettersLikeZCode(t, a, stdin, MethodSetModel, MethodSetThoughtLevel)
 
-	a.applyStartupSettings(zcodeSettingsRequest{Model: "account:p/wide", ThoughtLevel: agent.EffortAuto}, 5*time.Second)
+			a.applyStartupSettings(zcodeSettingsRequest{Model: "account:p/wide", ThoughtLevel: choice}, 5*time.Second)
 
-	assert.Equal(t, "low", zcodeEffortAxis(t, a))
+			assert.Equal(t, choice, zcodeEffortAxis(t, a), "the choice stays")
+			result := a.SettingsSnapshot()
+			assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDEffort].State)
+			assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+		})
+	}
+}
+
+// zcodeEffortGroup is the effort group that the agent reports.
+func zcodeEffortGroup(t *testing.T, a *Agent) *leapmuxv1.AvailableOptionGroup {
+	t.Helper()
+	group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group, "the running model offers thought levels")
+	return group
+}
+
+// An agent that nobody chose a level for stores none. The startup still states a level,
+// because ZCode refuses a model selection without one: the level that the session runs,
+// which ZCode's configuration chose. That level is observed, never the selection, so the
+// snapshot and the refresh carry no effort, and a later snapshot moves only the observed
+// level.
+func TestApplyStartupSettings_AnUnsetEffortStatesTheRunningLevelAndStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.Sink{}
+	stdin := &zcodeRecordedStdin{}
+	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
+	a.Mu.Lock()
+	a.account = &zcodeAccountState{}
+	a.Mu.Unlock()
+	zcodeApplySettings(t, a, fmt.Sprintf(zcodeWideAndNarrowSnapshot, "low"))
+	answerZCodeSettersLikeZCode(t, a, stdin)
+
+	a.applyStartupSettings(zcodeSettingsRequest{Model: "account:p/wide"}, 5*time.Second)
+
+	attempts := zcodeSetModelAttempts(t, stdin)
+	require.Len(t, attempts, 1)
+	assert.Equal(t, "low", attempts[0].ReasoningLevel, "the level that the session runs")
+	group := zcodeEffortGroup(t, a)
+	assert.Empty(t, group.GetCurrentValue())
+	assert.Equal(t, "low", group.GetObservedValue())
+	assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the refresh carries no level that nobody chose")
+
+	a.handleZCodeStateUpdated(json.RawMessage(`{"scope":"session","patch":{"thoughtLevel":{"enabled":true,"current":"max","available":[{"value":"low"},{"value":"high"},{"value":"max"}]}}}`))
+	group = zcodeEffortGroup(t, a)
+	assert.Empty(t, group.GetCurrentValue(), "no snapshot makes a reported level the selection")
+	assert.Equal(t, "max", group.GetObservedValue())
+}
+
+// A model switch with no selection states a level, because ZCode refuses none: the level
+// that the session runs when the new model offers it, else the new model's declared
+// default. The level stays observed, and nothing is stored.
+func TestZCodeUpdateSettings_AModelSwitchWithAnUnsetEffortStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		running string
+		want    string
+	}{
+		{running: "low", want: "low"},
+		{running: "max", want: "high"},
+	} {
+		t.Run(test.running, func(t *testing.T) {
+			t.Parallel()
+			a, stdin := zcodeAgentOnTheWideModel(t, test.running)
+			answerZCodeSettersLikeZCode(t, a, stdin)
+
+			result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "account:p/narrow"})
+
+			require.True(t, result.AppliedLive)
+			attempts := zcodeSetModelAttempts(t, stdin)
+			require.Len(t, attempts, 1)
+			assert.Equal(t, test.want, attempts[0].ReasoningLevel)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			group := zcodeEffortGroup(t, a)
+			assert.Empty(t, group.GetCurrentValue())
+			assert.Equal(t, test.want, group.GetObservedValue())
+		})
+	}
+}
+
+// D1: on a model switch, the Worker clears a held level that the new model does not offer,
+// so the edit carries the model alone. The provider drops the level from its selection,
+// states the level that ZCode then runs, and reports it as observed. A combined edit that
+// asks for a level that the new model lacks is dropped the same way.
+func TestZCodeUpdateSettings_AModelSwitchDropsALevelTheNewModelLacks(t *testing.T) {
+	t.Parallel()
+
+	for name, options := range map[string]map[string]string{
+		"the edit states no effort":           {agent.OptionIDModel: "account:p/narrow"},
+		"the edit asks for the lacking level": {agent.OptionIDModel: "account:p/narrow", agent.OptionIDEffort: "max"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, stdin := zcodeAgentOnTheWideModel(t, "max")
+			a.Mu.Lock()
+			a.setThoughtLevelAxisLocked("max")
+			a.Mu.Unlock()
+			answerZCodeSettersLikeZCode(t, a, stdin)
+
+			result := a.UpdateSettings(options)
+
+			require.True(t, result.AppliedLive)
+			attempts := zcodeSetModelAttempts(t, stdin)
+			require.Len(t, attempts, 1)
+			assert.Equal(t, "high", attempts[0].ReasoningLevel, "the narrow model's default")
+			requireNoZCodeThoughtLevelRequest(t, stdin)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			group := zcodeEffortGroup(t, a)
+			assert.Empty(t, group.GetCurrentValue())
+			assert.Equal(t, "high", group.GetObservedValue())
+		})
+	}
+}
+
+// A chosen level and a chosen Auto are the current value, with no observed value beside
+// them.
+func TestZCodeOptionGroups_AChosenEffortHasNoObservedValue(t *testing.T) {
+	t.Parallel()
+
+	for _, choice := range []string{agent.EffortAuto, "low"} {
+		a, _ := zcodeAgentOnTheWideModel(t, "high")
+		a.Mu.Lock()
+		a.setThoughtLevelAxisLocked(choice)
+		a.Mu.Unlock()
+		group := zcodeEffortGroup(t, a)
+		assert.Equal(t, choice, group.GetCurrentValue())
+		assert.Empty(t, group.GetObservedValue(), "choice %q", choice)
+	}
 }
 
 // A held Auto stays through every later snapshot: a state.updated patch with another level, a
@@ -273,25 +407,6 @@ func TestZCodeUpdateSettings_ACombinedModelAndAutoEditNeedsNoSetter(t *testing.T
 	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
 }
 
-// On a model switch, the Worker clears a held level that the new model does not offer, so the
-// edit carries the model alone. ZCode refuses a selection without a level, so the provider states
-// the new model's default instead of the held level, and reports that level as the one it runs.
-func TestZCodeUpdateSettings_AModelSwitchWithoutAnEffortStatesTheNewModelDefault(t *testing.T) {
-	t.Parallel()
-
-	a, stdin := zcodeAgentOnTheWideModel(t, "max")
-	answerZCodeSettersLikeZCode(t, a, stdin)
-
-	result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "account:p/narrow"})
-
-	require.True(t, result.AppliedLive)
-	attempts := zcodeSetModelAttempts(t, stdin)
-	require.Len(t, attempts, 1)
-	assert.Equal(t, "high", attempts[0].ReasoningLevel, "the narrow model does not offer max")
-	assert.Equal(t, "high", result.ConfirmedOptions()[agent.OptionIDEffort])
-	requireNoZCodeThoughtLevelRequest(t, stdin)
-}
-
 // updateZCodeSettings runs UpdateSettings on its own goroutine, because the setters block until
 // the test answers their requests.
 func updateZCodeSettings(a *Agent, options map[string]string) <-chan agent.SettingsApplyResult {
@@ -318,11 +433,11 @@ func requireNoZCodeThoughtLevelRequest(t *testing.T, stdin *zcodeRecordedStdin, 
 	}
 }
 
-// A model switch must carry a thought level that the NEW model offers. The Worker sends the stored
-// level with a model-only edit, because ZCode takes no part in the shared effort reset. ZCode
-// 0.16.9 refuses a selection whose level the model does not list. A level kept from the old model
-// made the live switch fail. The restart that followed sent the same level and failed again, so
-// the session stayed on the old model.
+// A model switch must carry a thought level that the NEW model offers. ZCode 0.16.9 refuses a
+// selection whose level the model does not list. A level kept from the old model made the live
+// switch fail. The restart that followed sent the same level and failed again, so the session
+// stayed on the old model. An edit that asks for such a level loses it from the selection (D1),
+// so the switch carries the new model's default, and nothing stores that level.
 func TestZCodeUpdateSettings_AModelSwitchCarriesTheDefaultLevelWhenTheNewModelDoesNotOfferTheCurrentOne(t *testing.T) {
 	t.Parallel()
 
@@ -335,7 +450,8 @@ func TestZCodeUpdateSettings_AModelSwitchCarriesTheDefaultLevelWhenTheNewModelDo
 	result := receiveZCodeResult(t, done)
 	require.True(t, result.AppliedLive, "the live switch settles without a restart")
 	assert.Equal(t, "account:p/narrow", result.ConfirmedOptions()[agent.OptionIDModel])
-	assert.Equal(t, "high", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+	assert.Equal(t, "high", zcodeEffortGroup(t, a).GetObservedValue())
 	requireNoZCodeThoughtLevelRequest(t, stdin)
 }
 
@@ -491,12 +607,12 @@ func TestApplyStartupSettings_KeepsModelObservationAfterRequestFailure(t *testin
 	req := waitZCodeRequest(t, stdin, MethodSetModel)
 	a.handleZCodeStateUpdated(json.RawMessage(`{"scope":"session","patch":{"model":{"current":{"providerId":"account:p","modelId":"narrow"}}}}`))
 	a.HandleOutput(zcodeErrorReplyLine(t, zcodeSentRequestID(t, req), -32603, "reply failed after model change"))
-	answerZCodeRequest(t, a, stdin, MethodSetThoughtLevel, `{"settings":{"thoughtLevel":{"enabled":true,"current":"high"}}}`)
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
 		t.Fatal("startup settings did not finish")
 	}
+	requireNoZCodeThoughtLevelRequest(t, stdin, "nobody chose a level, so no setter states one")
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	assert.Equal(t, "account:p/narrow", a.model)

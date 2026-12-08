@@ -30,14 +30,19 @@ func newInvalidZCodeModelError(modelID string) error {
 }
 
 // ZCode exposes three settable axes, and every one of them is applied through a
-// session RPC that returns the app-server's own state snapshot. So each setter
-// reports the OBSERVED value, never the requested one: the app-server clamps a
-// thought level a model does not offer and refuses a mode it does not know, and a
-// UI showing the request rather than the result would be lying about what the next
-// turn will do.
+// session RPC that returns the app-server's own state snapshot. So the model and
+// mode setters report the OBSERVED value, never the requested one: the app-server
+// refuses a mode it does not know, and a UI showing the request rather than the
+// result would be lying about what the next turn will do.
 //
-// The plan flag is the one exception, because no snapshot carries it -- see
-// recordPlanRequestLocked for the evidence that replaces the snapshot there.
+// The thought level is reported in two parts. Its axis value is the selection, the
+// level or Auto that someone chose, which no snapshot replaces and which the Worker
+// stores. The level that the session runs is what the snapshot states; while nobody
+// chose one, the effort group reports it as the observed value, which the Worker
+// never stores.
+//
+// The plan flag is the one exception to the setter rule, because no snapshot carries
+// it -- see recordPlanRequestLocked for the evidence that replaces the snapshot there.
 
 // ThoughtLevelLabel is ZCode's display label for its effort axis. The
 // app-server calls it a "thought level" (session/setThoughtLevel), not a generic
@@ -263,9 +268,8 @@ func (a *Agent) setZCodeModelLocked(modelID string, observed bool) {
 // and `thoughtLevel.current`. Where a field is absent the previous value stands,
 // which is what makes this safe to call with a partial state.updated patch. The plan
 // flag is not in the snapshot, so it stands also: the patch that ends a turn in plan
-// mode states `build` and leaves plan mode on. The record of a held Auto stands too:
-// ZCode reports the level that Auto runs as a concrete level, which this stores as
-// the running level only.
+// mode states `build` and leaves plan mode on. The selection stands too: a snapshot
+// reports the level that runs, which this stores as the running level only.
 func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 	if snap == nil {
 		return
@@ -291,8 +295,8 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 		a.thoughtLevelObserved = false
 		// The model offers no thought level at all. Auto alone keeps the axis
 		// selectable-but-inert rather than showing a level the model would refuse.
-		// No level runs, so the session reports none. A held Auto stays: a snapshot
-		// changes the running level, never the record of the user's Auto request.
+		// No level runs, so the session reports none. The selection stays: a
+		// snapshot changes the running level only.
 		//
 		// Checked BEFORE the list is built, because this branch discards it: the
 		// build, the sort and the prepend all ran under a.Mu for a result nothing
@@ -305,7 +309,9 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 		if !tl.Enabled {
 			offAxis()
 			a.thoughtLevelObserved = true
-			delete(a.unresolvedSettings, agent.OptionIDEffort)
+			if a.selectionRunsLocked("") {
+				delete(a.unresolvedSettings, agent.OptionIDEffort)
+			}
 			return
 		}
 		levels := make([]*agent.EffortInfo, 0, len(tl.Available))
@@ -331,7 +337,9 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 		case tl.Current != "" && available[tl.Current]:
 			a.thoughtLevel = tl.Current
 			a.thoughtLevelObserved = true
-			delete(a.unresolvedSettings, agent.OptionIDEffort)
+			if a.selectionRunsLocked(tl.Current) {
+				delete(a.unresolvedSettings, agent.OptionIDEffort)
+			}
 		case a.thoughtLevel != "" && !available[a.thoughtLevel]:
 			// The level was set for a different model, and this one does not offer it.
 			// The snapshot states no level that runs, so none is known.
@@ -340,63 +348,59 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 	}
 }
 
-// thoughtLevelAxisLocked returns the value of LeapMux's effort axis: Auto while the
-// agent holds the user's Auto request, else the level that the session runs.
+// thoughtLevelAxisLocked returns the value of LeapMux's effort axis: the selection.
+// It is "" while nobody chose a level; the effort group then reports the level that
+// runs as observed (OptionGroups).
 //
 // Caller holds a.Mu.
 func (a *Agent) thoughtLevelAxisLocked() string {
-	if a.autoThoughtLevel {
-		return agent.EffortAuto
-	}
-	return a.thoughtLevel
+	return a.selectedThoughtLevel
 }
 
-// setThoughtLevelAxisLocked takes a value of the effort axis that a launch asks for,
-// before any session reports a level. Auto sets the record of the Auto request, and a
-// level stands as the requested level. An empty value asks for nothing.
+// setThoughtLevelAxisLocked takes the selection that a launch asks for, before any
+// session reports a level. An empty value asks for nothing.
 //
 // Caller holds a.Mu.
 func (a *Agent) setThoughtLevelAxisLocked(value string) {
-	switch value {
-	case "":
-	case agent.EffortAuto:
-		a.autoThoughtLevel = true
-	default:
-		a.autoThoughtLevel = false
-		a.thoughtLevel = value
-	}
+	a.selectedThoughtLevel = value
 }
 
-// recordAutoThoughtLevel sets the record of an Auto request to auto before request
-// runs, and restores the prior record when request fails. A successful request settles
-// its reply under the new record, so the refresh that the settle publishes states the
-// axis that the request stated. A refused request leaves the axis on the level that
-// still runs.
-func (a *Agent) recordAutoThoughtLevel(auto bool, request func() error) error {
+// selectionRunsLocked reports whether the session runs the selection when it runs
+// level: nothing was chosen, the chosen level runs, or Auto runs the model's default.
+// Only then does a snapshot settle an unresolved effort.
+//
+// Caller holds a.Mu.
+func (a *Agent) selectionRunsLocked(level string) bool {
+	switch a.selectedThoughtLevel {
+	case "", level:
+		return true
+	case agent.EffortAuto:
+		return level == "" || level == a.zcodeDefaultThoughtLevelLocked(a.model)
+	}
+	return false
+}
+
+// stateThoughtLevelSelection sets the selection to value before request states it,
+// and restores the prior selection when request fails. A successful request settles
+// its reply under the new selection, so the refresh that the settle publishes states
+// the selection that the request stated. A refused request leaves the prior
+// selection, which the session still runs.
+func (a *Agent) stateThoughtLevelSelection(value string, request func() error) error {
 	a.Mu.Lock()
-	prior := a.autoThoughtLevel
-	a.autoThoughtLevel = auto
+	prior := a.selectedThoughtLevel
+	a.selectedThoughtLevel = value
 	a.Mu.Unlock()
 	err := request()
 	if err != nil {
 		a.Mu.Lock()
-		a.autoThoughtLevel = prior
+		a.selectedThoughtLevel = prior
 		a.Mu.Unlock()
 	}
 	return err
 }
 
-// dropAutoThoughtLevel clears the record of an Auto request that no request stated,
-// so the axis reports the level that the session runs.
-func (a *Agent) dropAutoThoughtLevel() {
-	a.Mu.Lock()
-	a.autoThoughtLevel = false
-	a.Mu.Unlock()
-}
-
-// holdsThoughtLevelAxis reports whether the effort axis holds value now. A model switch
-// can settle on the value that the same edit states, so the edit then needs no second
-// request.
+// holdsThoughtLevelAxis reports whether the selection is value now. A model switch
+// states the selection, so the edit then needs no second request.
 func (a *Agent) holdsThoughtLevelAxis(value string) bool {
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -624,7 +628,8 @@ func (a *Agent) zcodeThoughtLevelsLocked(modelID string) []*agent.EffortInfo {
 }
 
 // zcodeModelsForUI returns the live model catalog when the app server supplied
-// one. It falls back to the legacy desktop configuration.
+// one. It falls back to the legacy desktop configuration. It also returns the
+// running model and the selection.
 //
 // The live thought-level axis covers only the running model. It replaces that
 // model's levels because it is what the next setThoughtLevel request accepts.
@@ -658,14 +663,19 @@ func (a *Agent) zcodeModelsForUI() ([]*agent.ModelInfo, string, string) {
 	return out, current, level
 }
 
-// OptionGroups reports the model, thought-level and mode axes.
+// OptionGroups reports the model, thought-level and mode axes. The thought-level
+// group's current value is the selection. While nobody chose a level, the group also
+// reports the level that the session runs, which the Worker never stores.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	models, model, effort := a.zcodeModelsForUI()
-	groups := providerkit.ModelAndEffortGroups(models, model, effort, ThoughtLevelLabel, nil)
 
 	a.Mu.Lock()
+	running := a.thoughtLevel
 	mode := a.permissionModeLocked()
 	a.Mu.Unlock()
+	groups := agent.WithObservedValue(
+		providerkit.ModelAndEffortGroups(models, model, effort, ThoughtLevelLabel, nil),
+		agent.OptionIDEffort, running)
 	if g := providerkit.LiveGroup(optionids.GroupByID(zcodeStaticOptionGroups, agent.OptionIDPermissionMode), mode); g != nil {
 		groups = append(groups, g)
 	}
@@ -874,29 +884,27 @@ func (a *Agent) settleZCodeModelSnapshot(identity zcodeSettingsRequestIdentity, 
 	return zcodeModelApplyResult{ThoughtLevel: thoughtLevel}, nil
 }
 
-// applyZCodeThoughtLevelAxis applies a value of LeapMux's effort axis live and reports
+// applyZCodeThoughtLevelAxis makes value the selection and states it live, and reports
 // whether a request stated it. A level goes to session/setThoughtLevel as it is. Auto
 // sends the model's own default, which the model list states as reasoning.defaultLevel:
 // the request requires a level, and the snapshot's thoughtLevel.defaultLevel restates the
 // current level, not the model's default. A model that declares no default has no level
-// that Auto could send, so Auto is recorded with no request, and stated is false.
+// that Auto could send, so Auto becomes the selection with no request, and stated is
+// false.
 func (a *Agent) applyZCodeThoughtLevelAxis(value string, timeout time.Duration) (stated bool, err error) {
-	auto := value == agent.EffortAuto
 	level := value
-	if auto {
+	if value == agent.EffortAuto {
 		a.Mu.Lock()
 		level = resolveZCodeThoughtLevel(agent.EffortAuto, a.zcodeDefaultThoughtLevelLocked(a.model), nil)
 		a.Mu.Unlock()
 	}
 	if level == "" {
-		if auto {
-			a.Mu.Lock()
-			a.autoThoughtLevel = true
-			a.Mu.Unlock()
-		}
+		a.Mu.Lock()
+		a.selectedThoughtLevel = value
+		a.Mu.Unlock()
 		return false, nil
 	}
-	err = a.recordAutoThoughtLevel(auto, func() error { return a.applyZCodeThoughtLevel(level, timeout) })
+	err = a.stateThoughtLevelSelection(value, func() error { return a.applyZCodeThoughtLevel(level, timeout) })
 	return err == nil, err
 }
 
@@ -960,8 +968,9 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	a.Mu.Lock()
 	// The axis values, not the native ones: plan mode reads `build` natively, so a
 	// switch from Plan to Build would otherwise compare equal and send nothing, and
-	// Auto runs a concrete level natively.
+	// the effort axis is the selection, not the level that runs.
 	curModel, curEffort, curMode := a.model, a.thoughtLevelAxisLocked(), a.permissionModeLocked()
+	running := a.thoughtLevel
 	a.Mu.Unlock()
 
 	timeout := a.APITimeout()
@@ -974,37 +983,46 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 
 	if model := options[agent.OptionIDModel]; model != "" && normalizeZCodeModelID(model) != curModel {
 		combinedEdit := effort != "" && effort != curEffort
-		level := curEffort
+		// A combined edit states the pair the user asked for, so the ladder starts
+		// from the requested selection rather than the held one.
+		selection := curEffort
 		if combinedEdit {
-			// A combined edit states the pair the user asked for, so the ladder
-			// starts from the requested level rather than the one the session runs.
-			level = effort
+			selection = effort
 		}
-		// Auto, held or requested, sends the new model's default level. With no
-		// effort in the edit, the Worker cleared a held level that the new model
-		// does not offer, and the switch carries that model's default level instead
-		// (resolveZCodeThoughtLevel).
-		auto := level == agent.EffortAuto
+		// D1: a chosen level that the new model does not offer leaves the selection.
+		// The Worker clears such a held level, so the edit carries no effort, and an
+		// edit that asks for one is dropped the same way. The configuration of ZCode
+		// then decides the level.
+		a.Mu.Lock()
+		resolved, _ := a.resolveZCodeModelIDLocked(model)
+		offered := a.zcodeThoughtLevelsLocked(resolved)
+		a.Mu.Unlock()
+		if selection != "" && selection != agent.EffortAuto && !zcodeOffersLevel(offered, selection) {
+			selection = ""
+		}
+		// ZCode refuses a selection without a level, so an empty selection states the
+		// level that the session runs, which resolveZCodeThoughtLevel turns into the
+		// new model's declared default when the model lacks it. Auto states that
+		// default too. The stated level never becomes the selection.
+		stated := selection
+		if stated == "" {
+			stated = running
+		}
 		var res zcodeModelApplyResult
-		err := a.recordAutoThoughtLevel(auto, func() error {
+		err := a.stateThoughtLevelSelection(selection, func() error {
 			var err error
-			res, err = a.applyZCodeModel(model, level, timeout)
+			res, err = a.applyZCodeModel(model, stated, timeout)
 			return err
 		})
 		switch {
 		case err == nil:
-			if res.Recovered {
-				// The ladder settled on another level. Reapplying the request would
-				// repeat a rejected level, so the setter stays out of the way. The
-				// session then runs a level that the ladder chose, not the default that
-				// Auto asks for.
-				skipEffortSetter = true
-				if auto {
-					a.dropAutoThoughtLevel()
-				}
-				if combinedEdit && res.ThoughtLevel != effort {
-					a.markSettingUnresolved(agent.OptionIDEffort)
-				}
+			// The switch stated the selection, so no separate setter follows.
+			skipEffortSetter = true
+			if res.Recovered && selection != "" {
+				// The ladder settled on a level that the selection did not ask for.
+				// The selection stays, unresolved, so nothing confirms a level that
+				// does not run.
+				a.markSettingUnresolved(agent.OptionIDEffort)
 			}
 		case errors.Is(err, errInvalidZCodeModel), zcodeIsReasoningLevelRejection(err):
 			// Every selection carried a level the app-server refused. Restarting
@@ -1051,9 +1069,11 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		// model's levels, the context gauge would size the old model with the new model's
 		// window, and an image attachment would be refused by the name of a model the
 		// session is no longer on. That is the half-applied state the rollback was meant
-		// to prevent, one layer down. The file's own rule decides it -- each setter
-		// reports the OBSERVED value, never the requested one -- so the mirror keeps what
-		// the app-server settled on until the restart re-derives every axis.
+		// to prevent, one layer down. The file's own rule decides it -- the setters
+		// report the OBSERVED value, never the requested one -- so the mirror keeps what
+		// the app-server settled on until the restart re-derives every axis. The
+		// selection of a refused thought level returns to its prior value
+		// (stateThoughtLevelSelection).
 		return agent.RestartRequiredSettings(options)
 	}
 
@@ -1362,8 +1382,10 @@ func (a *Agent) confirmedZCodeSettingsLocked() optionmap.Map {
 	if a.modelObserved && !a.zcodeCurrentModelUnavailableLocked() {
 		refresh[agent.OptionIDModel] = a.model
 	}
-	if a.thoughtLevelObserved {
-		refresh[agent.OptionIDEffort] = a.thoughtLevelAxisLocked()
+	// The effort is the selection, so a level that nobody chose is never published for
+	// storage.
+	if a.thoughtLevelObserved && a.selectedThoughtLevel != "" {
+		refresh[agent.OptionIDEffort] = a.selectedThoughtLevel
 	}
 	if a.modeObserved && a.planObserved {
 		refresh[agent.OptionIDPermissionMode] = a.permissionModeLocked()

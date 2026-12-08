@@ -14,6 +14,7 @@ import (
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -254,21 +255,36 @@ func TestCodexPublishSettings_KeepsAHeldAuto(t *testing.T) {
 	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
 }
 
-// An agent that holds no effort sends a null effort, and Codex then runs the model's
-// default. The refresh reports that level from the live catalog, or no level when the
-// catalog states none. It never reports Auto, which nobody chose.
-func TestCodexPublishSettings_AnAbsentEffortReportsTheModelDefault(t *testing.T) {
+// codexObservedEffort is the level that the effort group reports as running while
+// nobody chose an effort. The browser shows it as "<Level> (configured)".
+func codexObservedEffort(a *Agent) string {
+	return optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue()
+}
+
+// An agent that holds no effort reports no current effort, and the refresh carries
+// none, so nothing stores a level that nobody chose. The effort group reports the level
+// that runs as observed:
+//   - the level that the last thread/settings/updated echoed (Codex's clamp);
+//   - else the configured level, which the next turn states;
+//   - else the model's default from the live catalog, which a null effort runs;
+//   - else none.
+//
+// It never reports Auto, which nobody chose.
+func TestCodexPublishSettings_AnUnsetEffortReportsTheLevelThatRunsAsObserved(t *testing.T) {
 	t.Parallel()
 
+	levels := []*agent.EffortInfo{{Id: agent.EffortAuto}, {Id: "xhigh"}, {Id: "high"}, {Id: "low"}}
 	for _, test := range []struct {
-		name   string
-		models []*agent.ModelInfo
-		want   string
+		name       string
+		models     []*agent.ModelInfo
+		configured string
+		echoed     string
+		want       string
 	}{
-		{name: "the catalog states the default", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high"}}, want: "high"},
-		{name: "the catalog lacks the model", models: []*agent.ModelInfo{{Id: "gpt-5.2", DefaultEffort: "medium"}}, want: ""},
-		{name: "the model states no default", models: []*agent.ModelInfo{{Id: "gpt-5.4"}}, want: ""},
-		{name: "no catalog"},
+		{name: "the echo states the level", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high", SupportedEfforts: levels}}, configured: "max", echoed: "xhigh", want: "xhigh"},
+		{name: "the configuration states the level", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high", SupportedEfforts: levels}}, configured: "low", want: "low"},
+		{name: "the catalog states the default", models: []*agent.ModelInfo{{Id: "gpt-5.4", DefaultEffort: "high", SupportedEfforts: levels}}, want: "high"},
+		{name: "the model states no default", models: []*agent.ModelInfo{{Id: "gpt-5.4", SupportedEfforts: levels}}, want: ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -278,13 +294,35 @@ func TestCodexPublishSettings_AnAbsentEffortReportsTheModelDefault(t *testing.T)
 			a.effort = ""
 			a.model = "gpt-5.4"
 			a.availableModels = test.models
+			a.configuredEffort = test.configured
+			a.echoedEffort = test.echoed
 
 			a.publishSettings()
 
-			assert.Equal(t, test.want, a.effort)
-			assert.Equal(t, test.want, sink.LastSettingsRefresh().Effort)
-			assert.NotEqual(t, agent.EffortAuto, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+			assert.Empty(t, a.effort, "no reported level becomes the selection")
+			assert.Empty(t, sink.LastSettingsRefresh().Effort)
+			assert.NotContains(t, a.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+			assert.Equal(t, test.want, codexObservedEffort(a))
 		})
+	}
+}
+
+// A chosen level and a chosen Auto are the current value, and the group reports no
+// observed value beside them.
+func TestCodexOptionGroups_AChosenEffortHasNoObservedValue(t *testing.T) {
+	t.Parallel()
+
+	for _, selection := range []string{agent.EffortAuto, "low"} {
+		a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
+			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+		})
+		a.effort = selection
+		a.configuredEffort = "high"
+		a.availableModels = codexDefaultModels
+		group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group)
+		assert.Equal(t, selection, group.GetCurrentValue())
+		assert.Empty(t, group.GetObservedValue(), "selection %q", selection)
 	}
 }
 
@@ -454,6 +492,7 @@ func TestCodexUpdateSettings_AutoAppliesLive(t *testing.T) {
 	require.True(t, updated.AppliedLive, "Auto applies without a restart")
 	assert.Empty(t, requests(), "the next turn/start states the effort")
 	assert.Equal(t, agent.EffortAuto, a.effort)
+	assert.Empty(t, codexObservedEffort(a), "a chosen Auto has no observed value")
 	require.NotNil(t, updated.Settlements[agent.OptionIDEffort].Value)
 	assert.Equal(t, agent.EffortAuto, *updated.Settlements[agent.OptionIDEffort].Value)
 
@@ -886,47 +925,122 @@ func TestCodexModelSwitchKeepsAHeldAuto(t *testing.T) {
 }
 
 // On a model switch, the Worker clears a held tier that the new model does not offer,
-// so the request carries the model and no effort. The agent must stop stating the
-// tier. Codex then runs the new model's default level: the collaboration mode of the
-// next turn carries a null effort, which Codex resolves against the new model, not
-// against the config TOML. The agent reports that default, from the live catalog. A
-// switch to a model that the catalog does not describe reports no level, because
-// nothing states the default that Codex runs.
+// so the request carries the model and no effort. The agent drops the tier from its
+// selection, so nothing stores a level, and the configuration of Codex decides again:
+// the next turn states the configured level, which Codex clamps for the model as it
+// does by itself, or a null effort, which runs the new model's default. The agent
+// reports the level that runs as observed. A held tier that the new model offers stays.
 func TestCodexModelSwitchStopsStatingATierTheNewModelLacks(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		name        string
-		held        string
-		model       string
-		wantEffort  string
-		wantStated  interface{}
-		wantPresent bool
+		name         string
+		held         string
+		configured   string
+		model        string
+		wantCurrent  string
+		wantObserved string
+		wantStated   interface{}
 	}{
-		{name: "a tier that the new model lacks", held: "max", model: "gpt-5.5", wantEffort: "medium", wantStated: "medium", wantPresent: true},
-		{name: "a tier that the new model offers", held: agent.EffortXHigh, model: "gpt-5.5", wantEffort: agent.EffortXHigh, wantStated: agent.EffortXHigh, wantPresent: true},
-		{name: "a model that the catalog does not describe", held: "max", model: "gpt-unlisted", wantEffort: "", wantStated: nil},
+		{name: "a lacked tier with no configured level runs the model default", held: "max", model: "gpt-5.5", wantObserved: "medium"},
+		{name: "a lacked tier runs the configured level", held: "max", configured: "low", model: "gpt-5.5", wantObserved: "low", wantStated: "low"},
+		{name: "a tier that the new model offers stays", held: agent.EffortXHigh, configured: "low", model: "gpt-5.5", wantCurrent: agent.EffortXHigh, wantStated: agent.EffortXHigh},
+		{name: "a model that the catalog does not describe", held: "max", model: "gpt-unlisted"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			a, requests := newCodexTurnAgent(t)
 			a.model = "gpt-5.6-sol"
 			a.effort = test.held
+			a.configuredEffort = test.configured
 
 			updated := a.UpdateSettings(map[string]string{agent.OptionIDModel: test.model})
 
 			require.True(t, updated.AppliedLive)
-			assert.Equal(t, test.wantEffort, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort])
+			assert.Equal(t, test.wantCurrent, updated.SurfacedOptions[agent.OptionIDEffort])
+			assert.Equal(t, test.wantObserved, codexObservedEffort(a))
 			sent := sendCodexTurn(t, a, requests)
 			assert.Equal(t, test.model, sent.Params["model"])
 			topLevel, present, collaboration := codexStatedEffort(t, sent.Params)
-			assert.Equal(t, test.wantPresent, present)
-			if test.wantPresent {
+			assert.Equal(t, test.wantStated != nil, present)
+			if test.wantStated != nil {
 				assert.Equal(t, test.wantStated, topLevel)
 			}
 			assert.Equal(t, test.wantStated, collaboration)
 		})
 	}
+}
+
+// A turn states the selection when one exists: a level, or a null effort for Auto. With
+// no selection, it states the configured level, so Codex runs what its configuration
+// decides, or a null effort when no configuration sets a level.
+func TestCodexTurnStatesTheConfiguredLevelForAnUnsetEffort(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name       string
+		selection  string
+		configured string
+		want       interface{}
+	}{
+		{name: "the configured level", configured: "low", want: "low"},
+		{name: "no configured level", want: nil},
+		{name: "a chosen level wins", selection: "high", configured: "low", want: "high"},
+		{name: "a chosen auto wins", selection: agent.EffortAuto, configured: "low", want: nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, requests := newCodexTurnAgent(t)
+			a.effort = test.selection
+			a.configuredEffort = test.configured
+
+			topLevel, present, collaboration := codexStatedEffort(t, sendCodexTurn(t, a, requests).Params)
+
+			assert.Equal(t, test.want != nil, present)
+			if test.want != nil {
+				assert.Equal(t, test.want, topLevel)
+			}
+			assert.Equal(t, test.want, collaboration)
+			assert.Equal(t, test.selection, a.effort, "a turn never changes the selection")
+		})
+	}
+}
+
+// With no selection, a model switch keeps stating the configured level, also when the
+// new model lacks it: Codex clamps it for the model, as it does by itself, and echoes
+// the clamped level. The echo is the level that runs, so the agent observes it, and
+// the selection stays empty.
+func TestCodexModelSwitchWithAnUnsetEffortFollowsTheConfiguration(t *testing.T) {
+	t.Parallel()
+
+	var a *Agent
+	var sink *agenttest.Sink
+	var requests func() []codexRecordedRequest
+	a, sink, requests = newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
+		if method == "turn/start" {
+			feedCodexLines(a,
+				`{"method":"thread/settings/updated","params":{"threadId":"thread-1","threadSettings":{"model":"gpt-5.5","effort":"xhigh"}}}`,
+				fmt.Sprintf(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-%d"}}}`, len(requests())))
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	a.threadID = "thread-1"
+	a.availableModels = codexDefaultModels
+	a.model = "gpt-5.6-sol"
+	a.effort = ""
+	a.configuredEffort = "max"
+
+	updated := a.UpdateSettings(map[string]string{agent.OptionIDModel: "gpt-5.5"})
+	require.True(t, updated.AppliedLive)
+	assert.NotContains(t, updated.SurfacedOptions, agent.OptionIDEffort)
+
+	topLevel, _, collaboration := codexStatedEffort(t, sendCodexTurn(t, a, requests).Params)
+	assert.Equal(t, "max", topLevel, "the turn states the configured level, and Codex clamps it")
+	assert.Equal(t, "max", collaboration)
+	require.Eventually(t, func() bool { return codexObservedEffort(a) == "xhigh" }, 30*time.Second, time.Millisecond,
+		"the echoed clamp is the level that runs")
+	assert.Empty(t, a.effort, "the echo never becomes the selection")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort)
 }
 
 // A plan or another partial edit carries only its own axes. With no model switch, a

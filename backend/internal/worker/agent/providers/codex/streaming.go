@@ -355,7 +355,8 @@ func (a *Agent) markReasoningSummaryBreak(itemID, threadID string, summaryIndex 
 // Codex changes a thread's own settings for reasons LeapMux never asked for: a
 // `/model` typed into the composer, a collaboration mode a preset carries, an
 // effort the model clamps. The picker went on showing what LeapMux last
-// requested, which the running thread had already left.
+// requested, which the running thread had already left. An echoed effort moves the
+// selection only while someone chose one; otherwise it is the observed level.
 //
 // `PersistSettingsRefresh` is the same pipeline every other axis uses, and it is
 // a no-op when nothing moved -- so a change LeapMux itself made, whose value the
@@ -390,15 +391,27 @@ func (a *Agent) handleThreadSettingsUpdated(params json.RawMessage) {
 	// server saying nothing about that axis, and writing "" would clear a value
 	// the reader chose.
 	if settings.Model != "" && a.codexStartOwnsSettingLocked(pending, agent.OptionIDModel) {
+		if settings.Model != a.model {
+			a.echoedEffort = ""
+		}
 		a.model = settings.Model
 		if pending != nil {
 			pending.modelObserved = true
 		}
 	}
 	if settings.Effort != "" && a.codexStartOwnsSettingLocked(pending, agent.OptionIDEffort) {
-		a.effort = settings.Effort
-		if pending != nil {
-			pending.effortObserved = true
+		if a.effort == "" {
+			// Nobody chose an effort, so the echo states the level that runs: the
+			// configured level, or the level that Codex clamped it to for the model. It
+			// is observed, never the selection.
+			a.echoedEffort = settings.Effort
+		} else {
+			// The echo confirms the chosen level, or states Codex's clamp of it, which
+			// the choice follows.
+			a.effort = settings.Effort
+			if pending != nil {
+				pending.effortObserved = true
+			}
 		}
 	}
 	if settings.CollaborationMode != nil && settings.CollaborationMode.Mode != "" && a.codexStartOwnsSettingLocked(pending, contracts.CodexOptionCollaborationMode) {

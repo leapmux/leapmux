@@ -116,7 +116,8 @@ func TestApplySettingsSnapshot_BuildsTheCurrentProtocolModelCatalog(t *testing.T
 	models, current, effort := a.zcodeModelsForUI()
 	require.Len(t, models, 2)
 	assert.Equal(t, "account:zai-individual-coding-plan/GLM-5.3", current)
-	assert.Equal(t, "max", effort)
+	assert.Empty(t, effort, "the level that the session runs is no selection")
+	assert.Equal(t, "max", optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort).GetObservedValue())
 	assert.Equal(t, "GLM-5.3 (Z.AI Individual Coding Plan)", models[0].DisplayName)
 	assert.Equal(t, []string{agent.EffortAuto, "max", "low"}, agenttest.OptionIDs(models[0].SupportedEfforts))
 	assert.Equal(t, int64(200000), models[0].ContextWindow)
@@ -397,7 +398,8 @@ func TestZCodeOptionGroups_ExposesModelThoughtLevelAndMode(t *testing.T) {
 	a := newZCodeTestAgent(t, agent.NewProviderServices(&agenttest.ControlSink{}))
 	a.catalog = zcodeTestCatalog(t, zcodeTwoProviderConfig)
 	a.Mu.Lock()
-	a.model, a.thoughtLevel, a.mode = "builtin:zai/GLM-5.3", "high", contracts.ZCodeModePlan
+	a.model, a.mode = "builtin:zai/GLM-5.3", contracts.ZCodeModePlan
+	a.setThoughtLevelAxisLocked("high")
 	a.Mu.Unlock()
 
 	groups := a.OptionGroups()
@@ -909,7 +911,8 @@ func TestZCodeUpdateSettings_ARefusedAutoRequestAsksForARestart(t *testing.T) {
 
 	assert.False(t, result.AppliedLive)
 	assert.Len(t, zcodeRequestsFor(t, stdin, MethodSetThoughtLevel), 1, "the edit tried the live request first")
-	assert.Equal(t, "low", zcodeEffortAxis(t, a))
+	assert.Empty(t, zcodeEffortAxis(t, a), "the prior selection stays: nobody chose a level")
+	assert.Equal(t, "low", zcodeEffortGroup(t, a).GetObservedValue())
 }
 
 // A level chosen after Auto replaces it, even when the session already runs that level
@@ -946,6 +949,7 @@ func TestZCodeUpdateSettings_NoChangeSendsNothingAndSucceeds(t *testing.T) {
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
 	a.Mu.Lock()
 	a.model, a.thoughtLevel, a.mode = "p/m", "high", contracts.ZCodeModeBuild
+	a.setThoughtLevelAxisLocked("high")
 	a.modelObserved, a.modeObserved, a.planObserved = true, true, true
 	a.unresolvedSettings = map[string]struct{}{agent.OptionIDEffort: {}}
 	a.Mu.Unlock()
@@ -1094,7 +1098,6 @@ func TestApplyStartupSettings_SkipsTheModeSetterWhenTheSessionRunsInThatMode(t *
 	a.Mu.Lock()
 	a.sessionID = ""
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModePlan // the launch request
 	a.Mu.Unlock()
 	answerZCodeRequest(t, a, stdin, MethodSessionCreate,
@@ -1132,7 +1135,6 @@ func TestApplyStartupSettings_PinsTheModeOnAResumedSession(t *testing.T) {
 	require.NoError(t, a.openSession("sess-existing", zcodeTestRPCTimeout))
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.Mu.Unlock()
 	// The native refusal leaves the observed settings unchanged.
 	zcodeRecordRequestRepliesWithoutState(t, a, stdin)
@@ -1157,7 +1159,6 @@ func TestApplyStartupSettings_PinsTheModeWhenTheSessionReportedNone(t *testing.T
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModePlan // the launch request, echoed into the field, not an observation
 	a.Mu.Unlock()
 	zcodeRecordRequestRepliesWithoutState(t, a, stdin)
@@ -1179,7 +1180,6 @@ func TestApplyStartupSettings_SkipsTheModeSetterWhenTheLaunchAsksForNoMode(t *te
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModeYolo
 	a.Mu.Unlock()
 
@@ -1200,7 +1200,6 @@ func TestApplyStartupSettings_SendsTheModeSetterWhenTheSessionRunsInAnotherMode(
 	a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(&agenttest.ControlSink{}), stdin)
 	a.Mu.Lock()
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.mode = contracts.ZCodeModeYolo
 	a.Mu.Unlock()
 	// The reply omits settings; this test inspects the outgoing request.
@@ -1730,7 +1729,6 @@ func TestApplyStartupSettings_ALaunchInPlanOpensTheSessionInPlan(t *testing.T) {
 	a.Mu.Lock()
 	a.sessionID = ""
 	a.model = ""
-	a.thoughtLevel = agent.EffortAuto
 	a.pinPermissionModeLocked(contracts.ZCodeModePlan) // what Start does with the launch request
 	request := zcodeSettingsRequest{Mode: a.permissionModeLocked()}
 	a.Mu.Unlock()
