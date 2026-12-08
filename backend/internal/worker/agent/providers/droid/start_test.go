@@ -145,6 +145,14 @@ func TestDroidLaunchStatesOnlyAConcreteEffort(t *testing.T) {
 			}
 			opts := agent.Options{WorkingDir: "/work", HomeDir: t.TempDir(), Options: options}
 
+			// Only a stated level is a choice when the process starts; the level that Droid
+			// reports for no level, and for Auto until it is stated, stays observed.
+			wantChoice := droidEffortUnchosen
+			if tc.want != "" {
+				wantChoice = droidEffortLevel
+			}
+			assert.Equal(t, wantChoice, droidLaunchChoice(opts))
+
 			args := droidLaunchArgs(opts, "/runtime/settings.json")
 			if tc.want == "" {
 				assert.NotContains(t, args, "--reasoning-effort")

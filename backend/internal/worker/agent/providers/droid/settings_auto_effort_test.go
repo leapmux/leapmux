@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -33,6 +34,9 @@ type droidSettingsPeer struct {
 	settings map[string]any
 	requests []map[string]any
 	refuse   bool
+	// clamped gives, by model, the level that Droid takes on a switch to the
+	// model that states no level, when the new model lacks the held level.
+	clamped map[string]string
 }
 
 // newAutoEffortAgent builds a running agent with the given native settings and catalog, whose
@@ -68,6 +72,9 @@ func (p *droidSettingsPeer) respond(request droidEnvelope) {
 	refuse := p.refuse
 	if !refuse {
 		maps.Copy(p.settings, params)
+		if model, ok := params["modelId"].(string); ok && params["reasoningEffort"] == nil && p.clamped[model] != "" {
+			p.settings["reasoningEffort"] = p.clamped[model]
+		}
 	}
 	settings := maps.Clone(p.settings)
 	p.mu.Unlock()
@@ -121,6 +128,13 @@ func reportedEffort(a *Agent) string {
 	return a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort]
 }
 
+func observedEffort(t *testing.T, a *Agent) string {
+	t.Helper()
+	group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
+	require.NotNil(t, group)
+	return group.GetObservedValue()
+}
+
 // Droid has no automatic level, so Auto states the model's own default through
 // update_session_settings, live. Droid then reports that default as a concrete level, and
 // LeapMux keeps reporting Auto, also over a later settings_updated that Droid sends by itself.
@@ -165,7 +179,7 @@ func TestUpdateSettingsRestatesAutoOnAModelSwitch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a, sink, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "high", autoEffort: true})
+			a, sink, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "high", effortChoice: droidEffortAuto})
 
 			result := a.UpdateSettings(options)
 
@@ -191,7 +205,7 @@ func TestUpdateSettingsStatesALevelAfterAuto(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a, _, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "high", autoEffort: true})
+			a, _, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "high", effortChoice: droidEffortAuto})
 
 			result := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: tc.level})
 
@@ -204,7 +218,8 @@ func TestUpdateSettingsStatesALevelAfterAuto(t *testing.T) {
 }
 
 // A refused Auto takes the existing failure path: the update asks for a restart and confirms
-// nothing, and the agent keeps reporting the level that Droid runs, never a false Auto.
+// nothing. The effort stays unchosen, and the level that Droid runs stays observed, never a false
+// Auto.
 func TestUpdateSettingsRefusedAutoRequestsARestartAndKeepsTheLevel(t *testing.T) {
 	t.Parallel()
 	a, _, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "low"})
@@ -215,12 +230,13 @@ func TestUpdateSettingsRefusedAutoRequestsARestartAndKeepsTheLevel(t *testing.T)
 
 	assert.Len(t, peer.sent(), 1)
 	assert.Equal(t, agent.RestartRequiredSettings(options), result)
-	assert.Equal(t, "low", reportedEffort(a))
+	assert.Empty(t, reportedEffort(a))
+	assert.Equal(t, "low", observedEffort(t, a))
 }
 
-// A model without a stated default gives Auto no native meaning: LeapMux states nothing and
-// reports the level that Droid runs, never a false Auto.
-func TestUpdateSettingsReportsTheRunningLevelForAutoOnAModelWithoutADefault(t *testing.T) {
+// A model without a stated default gives Auto no native meaning: LeapMux states nothing, the
+// effort stays unchosen, and the level that Droid runs is observed, never a false Auto.
+func TestUpdateSettingsObservesTheRunningLevelForAutoOnAModelWithoutADefault(t *testing.T) {
 	t.Parallel()
 	a, _, peer := newAutoEffortAgent(t, droidSettings{model: "custom:Droid-0", reasoningEffort: "none"})
 
@@ -228,7 +244,8 @@ func TestUpdateSettingsReportsTheRunningLevelForAutoOnAModelWithoutADefault(t *t
 
 	assert.Empty(t, peer.sent())
 	require.True(t, result.AppliedLive)
-	assert.Equal(t, "none", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+	assert.Equal(t, "none", observedEffort(t, a))
 }
 
 // A launch with Auto stored states no level in the handshake, because Droid has no `auto` and
@@ -263,28 +280,32 @@ func TestStartupStatesAStoredAutoAfterTheHandshake(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("the native initialize response did not settle the handshake")
 	}
-	require.Equal(t, "low", reportedEffort(a), "Droid runs the configured level after the handshake")
+	require.Empty(t, reportedEffort(a), "nobody chose the level that Droid runs after the handshake")
+	require.Equal(t, "low", observedEffort(t, a))
 
 	a.stateLaunchAutoEffort()
 
 	assert.Equal(t, []map[string]any{{"reasoningEffort": "high"}}, peer.sent())
 	assert.Equal(t, agent.EffortAuto, reportedEffort(a))
+	assert.Empty(t, observedEffort(t, a))
 	assert.Equal(t, agent.EffortAuto, sink.LastSettingsRefresh().Effort)
 }
 
-// A stored Auto whose default Droid already runs needs no native write at startup. A refused one
-// keeps the level that Droid runs, and the startup still succeeds.
+// A stored Auto whose default Droid already runs needs no native write at startup. A refused one,
+// or one on a model without a default, leaves the effort unchosen with the level that Droid runs
+// observed, and the startup still succeeds.
 func TestStartupAutoWritesOnlyWhatDroidDoesNotRun(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		running string
-		refuse  bool
-		sent    int
-		want    string
+		running  string
+		refuse   bool
+		sent     int
+		want     string
+		observed string
 	}{
 		"Droid runs the default":   {running: "high", want: agent.EffortAuto},
-		"Droid refuses Auto":       {running: "low", refuse: true, sent: 1, want: "low"},
-		"the model has no default": {running: "none", want: "none"},
+		"Droid refuses Auto":       {running: "low", refuse: true, sent: 1, observed: "low"},
+		"the model has no default": {running: "none", observed: "none"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -299,6 +320,7 @@ func TestStartupAutoWritesOnlyWhatDroidDoesNotRun(t *testing.T) {
 
 			assert.Len(t, peer.sent(), tc.sent)
 			assert.Equal(t, tc.want, reportedEffort(a))
+			assert.Equal(t, tc.observed, observedEffort(t, a))
 		})
 	}
 }

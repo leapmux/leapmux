@@ -132,22 +132,48 @@ type droidSettings struct {
 	model string
 	// reasoningEffort is the level that Droid reports, or "" when it reports none.
 	reasoningEffort string
-	// autoEffort records that the last effort request that Droid accepted was
-	// Auto. Droid has no automatic level, so LeapMux stated the model's default
-	// for it, and Droid reports that default as a concrete level. effort reads
-	// this record to keep reporting Auto. A concrete level that Droid accepts, or
-	// one that Droid already runs, clears it.
-	autoEffort      bool
+	// effortChoice records who decides the effort. Only a choice is the effort
+	// that the agent reports; the level of an effort that nobody chose is only
+	// observed.
+	effortChoice    droidEffortChoice
 	interactionMode string
 	autonomyLevel   string
 	permissionMode  string
 }
 
-// effort is the effort that the agent reports: Auto while the Auto record holds,
-// else the level that Droid reports.
-func (s droidSettings) effort() string {
-	if s.autoEffort {
+// droidEffortChoice states who decides the effort of a session.
+type droidEffortChoice int
+
+const (
+	// droidEffortUnchosen: nobody chose an effort. The user's Droid settings
+	// decide, and the level that Droid reports is only observed, never stored.
+	droidEffortUnchosen droidEffortChoice = iota
+	// droidEffortLevel: someone chose a level. The level that Droid reports is
+	// the effort, also when Droid clamps the choice on a model switch.
+	droidEffortLevel
+	// droidEffortAuto: someone chose Auto, and Droid accepted the model's default
+	// that LeapMux stated for it. Droid reports that default as a concrete level,
+	// so this record keeps the effort at Auto until another choice.
+	droidEffortAuto
+)
+
+// selection is the effort that someone chose: Auto, the level that Droid runs
+// for a chosen level, or "" when nobody chose.
+func (s droidSettings) selection() string {
+	switch s.effortChoice {
+	case droidEffortAuto:
 		return agent.EffortAuto
+	case droidEffortLevel:
+		return s.reasoningEffort
+	default:
+		return ""
+	}
+}
+
+// observed is the level that Droid runs while nobody chose an effort, or "".
+func (s droidSettings) observed() string {
+	if s.effortChoice != droidEffortUnchosen {
+		return ""
 	}
 	return s.reasoningEffort
 }

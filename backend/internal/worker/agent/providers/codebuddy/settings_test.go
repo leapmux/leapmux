@@ -499,8 +499,8 @@ func TestCodebuddyEffortRequiresResumeRestart(t *testing.T) {
 
 // An agent that nobody chose an effort for launches without `--effort`, so
 // CodeBuddy runs the level of its own settings or of the model, and it reports
-// neither. The effort group must then select no level and name no default: a
-// default would claim a level that CodeBuddy may not run.
+// neither. The effort group must then select no level, name no default, and
+// observe no level: a default would claim a level that CodeBuddy may not run.
 func TestCodebuddyEffortGroupOfAnAgentWithNoEffortHasNoLevel(t *testing.T) {
 	t.Parallel()
 	a := newOfflineAgent(t, &agenttest.Sink{})
@@ -512,6 +512,7 @@ func TestCodebuddyEffortGroupOfAnAgentWithNoEffortHasNoLevel(t *testing.T) {
 			require.NotNil(t, group)
 			assert.Empty(t, group.GetCurrentValue())
 			assert.Empty(t, group.GetDefaultValue())
+			assert.Empty(t, group.GetObservedValue(), "CodeBuddy reports no level, so nothing is observed")
 			var levels []string
 			for _, option := range group.GetOptions() {
 				levels = append(levels, option.GetId())

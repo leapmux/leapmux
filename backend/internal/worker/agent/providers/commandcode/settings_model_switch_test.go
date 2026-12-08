@@ -54,35 +54,6 @@ func (h *nativeEffortHost) handle(method string, params json.RawMessage) agentte
 	return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 }
 
-// On a model switch, the Worker clears a held tier that the new model does not offer
-// (clearEffortUnsupportedByModel), so the request carries the model alone. The provider states no
-// effort, and the host's level for the new model decides: the level of its configuration, or
-// none. The update confirms that level live.
-func TestSettingsModelSwitchWithoutEffortConfirmsTheHostLevelOfTheNewModel(t *testing.T) {
-	for name, tc := range map[string]struct {
-		held map[string]string
-		want string
-	}{
-		"the host holds a level for the new model":  {held: map[string]string{"model-a": "max", "model-b": "high"}, want: "high"},
-		"the host holds no level for the new model": {held: map[string]string{"model-a": "max"}, want: ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			host := &nativeEffortHost{model: "model-a", efforts: tc.held}
-			a := agentWithPeer(t, host.handle)
-			a.Mu.Lock()
-			a.model, a.effort = "model-a", "max"
-			a.Mu.Unlock()
-
-			result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "model-b"})
-
-			assert.Equal(t, []string{methodSetModel, methodSessionState}, host.calls, "no stale tier follows the model")
-			require.True(t, result.AppliedLive)
-			assert.Equal(t, "model-b", result.ConfirmedOptions()[agent.OptionIDModel])
-			assert.Equal(t, tc.want, result.ConfirmedOptions()[agent.OptionIDEffort])
-		})
-	}
-}
-
 // The Worker sends the merged options of a model-only edit: the new model and the inherited effort.
 // The host keeps its effort for each model, so the provider must send `session/set_effort` after
 // `session/set_model` for the effort to survive. Without it the state of the new model reports the

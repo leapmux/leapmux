@@ -41,7 +41,8 @@ func TestUpdateSettingsKeepsTheInheritedEffortOnAModelSwitch(t *testing.T) {
 // On a model switch, the Worker clears a held tier that the new model does not offer
 // (clearEffortUnsupportedByModel), so the request carries the model alone. The provider then
 // states no stale tier: it selects the new model at the default of its route, which is the level
-// that dsh runs for a selection without an effort, and it confirms that level.
+// that dsh runs for a selection without an effort. Nobody chose that level, so the agent observes
+// it and confirms and stores no effort.
 func TestUpdateSettingsSelectsTheRouteDefaultWhenTheWorkerClearsTheEffortOnAModelSwitch(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
@@ -49,23 +50,26 @@ func TestUpdateSettingsSelectsTheRouteDefaultWhenTheWorkerClearsTheEffortOnAMode
 	catalog, err := convertModelCatalog(decodeNativeCatalog(t, twoReasoningModelsFixture))
 	require.NoError(t, err)
 	a.catalog = catalog
-	a.selection = modelSelection{Provider: "deepseek-official", Model: "deepseek-flash", Effort: "max"}
+	a.selection, a.effortChosen = modelSelection{Provider: "deepseek-official", Model: "deepseek-flash", Effort: "max"}, true
 	calls := serveNativeSettings(t, a)
 
 	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "deepseek-official/deepseek-pro"})
 
 	require.True(t, result.AppliedLive)
 	assert.Equal(t, "deepseek-official/deepseek-pro", result.ConfirmedOptions()[agent.OptionIDModel])
-	assert.Equal(t, "off", result.ConfirmedOptions()[agent.OptionIDEffort], "the route default of the new model, not the cleared max")
+	assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort, "the cleared max is no choice any more")
 	selection := calls.first("session/selectModel")
 	require.NotNil(t, selection)
 	assert.Equal(t, map[string]any{"sessionId": "native-root", "provider": "deepseek-official", "model": "deepseek-pro", "reasoningEffort": "off"}, selection["request"])
-	assert.Equal(t, "off", sink.LastSettingsRefresh().Effort, "the stored row learns the level that runs")
+	assert.Empty(t, sink.LastSettingsRefresh().Effort, "the stored row learns no level that nobody chose")
+	group := deepseekEffortGroup(t, a)
+	assert.Empty(t, group.GetCurrentValue())
+	assert.Equal(t, "off", group.GetObservedValue(), "the route default of the new model runs")
 }
 
 // An update that states the current model again and no effort, such as a permission change of an
-// agent whose row holds no effort, changes no model. The live level stays: resetting it to the
-// route default would change a level that nobody asked to change.
+// agent whose row holds no effort, changes no model. The live level stays, still observed:
+// resetting it to the route default would change a level that nobody asked to change.
 func TestUpdateSettingsKeepsTheLiveEffortWhenTheModelDoesNotChange(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}
@@ -79,7 +83,8 @@ func TestUpdateSettingsKeepsTheLiveEffortWhenTheModelDoesNotChange(t *testing.T)
 	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "deepseek-official/deepseek-flash"})
 
 	require.True(t, result.AppliedLive)
-	assert.Equal(t, "max", result.ConfirmedOptions()[agent.OptionIDEffort])
+	assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+	assert.Equal(t, "max", deepseekEffortGroup(t, a).GetObservedValue())
 	selection := calls.first("session/selectModel")
 	require.NotNil(t, selection)
 	assert.Equal(t, map[string]any{"sessionId": "native-root", "provider": "deepseek-official", "model": "deepseek-flash", "reasoningEffort": "max"}, selection["request"])

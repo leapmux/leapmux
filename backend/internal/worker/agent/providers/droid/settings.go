@@ -12,7 +12,9 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
-// OptionGroups returns the live configuration axes.
+// OptionGroups returns the live configuration axes. The effort group holds the
+// effort that someone chose, and the level that runs while nobody chose one as
+// its observed value.
 func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.Mu.Lock()
 	settings := a.settings
@@ -23,7 +25,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	if len(catalog.models) > 0 {
 		groups = append(groups, droidModelGroup(catalog.models, settings.model))
 	}
-	groups = append(groups, droidEffortGroup(settings.effort(), catalog.models, settings.model))
+	groups = append(groups, droidEffortGroup(settings.selection(), catalog.models, settings.model))
 	groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 		Id:           agent.OptionIDPermissionMode,
 		Label:        PermissionModeLabel,
@@ -32,10 +34,11 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 		Order:        agent.OptionOrderPermissionMode,
 		Options:      permissionModeGroup.GetOptions(),
 	})
-	return groups
+	return agent.WithObservedValue(groups, agent.OptionIDEffort, settings.observed())
 }
 
-// SettingsSnapshot reports the live option values.
+// SettingsSnapshot reports the live option values. An effort that nobody chose
+// is no value, so no readback stores the level that it observes.
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	groups := a.OptionGroups()
 	values := map[string]string{}
@@ -50,13 +53,15 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 // UpdateSettings applies each included option and reads Droid's settled values.
 //
 // Droid has no automatic level, so Auto states the default of the model that
-// the update settles on, and the Auto record keeps the reported effort at Auto
-// (droidSettings.autoEffort). A held Auto applies to a model switch too, also
+// the update settles on, and the choice record keeps the effort at Auto
+// (droidSettings.effortChoice). A held Auto applies to a model switch too, also
 // when the request states no effort: Droid keeps the level of the old model
 // when the new model offers it, so the default of the new model must be stated
 // again. A model that states no default gives Auto no native meaning: the
-// update states no level, ends the record, and reports the level that Droid
-// runs, never a false Auto.
+// update states no level, leaves the effort unchosen, and observes the level
+// that Droid runs, never a false Auto. A request that states no effort leaves
+// an unchosen effort unchosen, also on a model switch: Droid keeps or clamps
+// the level, and that level stays observed.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsApplyMu.Lock()
 	defer func() { a.settingsApplyMu.Unlock(); a.queuePermissionApprovals() }()
@@ -77,18 +82,21 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		params.ModelID = requested
 		model = requested
 	}
-	autoEffort := current.autoEffort
+	choice := current.effortChoice
 	switch effort := options[agent.OptionIDEffort]; {
-	case effort == agent.EffortAuto, effort == "" && current.autoEffort:
+	case effort == agent.EffortAuto, effort == "" && current.effortChoice == droidEffortAuto:
 		level := droidModelDefaultEffort(models, model)
-		autoEffort = level != ""
-		if !autoEffort {
+		if level == "" {
+			choice = droidEffortUnchosen
 			slog.Warn("droid model states no default effort for Auto", "agent_id", a.AgentID(), "model", model)
-		} else if level != current.reasoningEffort || params.ModelID != "" {
+			break
+		}
+		choice = droidEffortAuto
+		if level != current.reasoningEffort || params.ModelID != "" {
 			params.ReasoningEffort = level
 		}
 	case effort != "":
-		autoEffort = false
+		choice = droidEffortLevel
 		if effort != current.reasoningEffort {
 			params.ReasoningEffort = effort
 		}
@@ -99,13 +107,13 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 			return agent.RestartRequiredSettings(options)
 		}
 	}
-	// The record changes before the request, so the settings_updated readback of
+	// The choice changes before the request, so the settings_updated readback of
 	// the request reports the effort that the request asks for. A failed request
 	// restores it.
-	a.recordAutoEffort(autoEffort)
+	a.recordEffortChoice(choice)
 	if params != (updateSettingsParams{}) {
 		if err := a.applyNativeSettings(params); err != nil {
-			a.recordAutoEffort(current.autoEffort)
+			a.recordEffortChoice(current.effortChoice)
 			slog.Warn("droid settings update failed", "agent_id", a.AgentID(), "error", err)
 			return agent.RestartRequiredSettings(options)
 		}
@@ -113,10 +121,10 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	return a.SettingsSnapshot()
 }
 
-// recordAutoEffort sets the Auto record (droidSettings.autoEffort).
-func (a *Agent) recordAutoEffort(auto bool) {
+// recordEffortChoice sets who decides the effort (droidSettings.effortChoice).
+func (a *Agent) recordEffortChoice(choice droidEffortChoice) {
 	a.Mu.Lock()
-	a.settings.autoEffort = auto
+	a.settings.effortChoice = choice
 	a.Mu.Unlock()
 }
 
@@ -288,7 +296,8 @@ func (a *Agent) unregisterSettingsUpdate(id string) {
 // onSettingsUpdated stores the native snapshot, persists changed choices, and
 // settles its matching request. ExitSpecMode has no request ID but still moves
 // the permission mode, so its event must reach the Worker settings row. The
-// persisted effort keeps Auto while the Auto record holds.
+// persisted effort is the choice only: Auto while it holds, and nothing for an
+// effort that nobody chose, whose reported level stays observed.
 func (a *Agent) onSettingsUpdated(payload []byte) {
 	var n droidSettingsUpdated
 	if err := json.Unmarshal(payload, &n); err != nil {
@@ -330,7 +339,7 @@ func (a *Agent) onSettingsUpdated(payload []byte) {
 		if current.model != "" {
 			refresh[agent.OptionIDModel] = current.model
 		}
-		if effort := current.effort(); effort != "" {
+		if effort := current.selection(); effort != "" {
 			refresh[agent.OptionIDEffort] = effort
 		}
 		if current.permissionMode != "" {

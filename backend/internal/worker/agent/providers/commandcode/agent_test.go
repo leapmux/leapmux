@@ -77,7 +77,14 @@ func (p *rpcTestPeer) Close() error { return nil }
 
 func agentWithPeer(t *testing.T, handle func(string, json.RawMessage) agenttest.RPCReply, afterReply ...func(string)) *Agent {
 	t.Helper()
-	a, _ := testAgent(t)
+	a, _ := agentWithPeerSink(t, handle, afterReply...)
+	return a
+}
+
+// agentWithPeerSink is agentWithPeer for a test that reads what the agent reported to the Worker.
+func agentWithPeerSink(t *testing.T, handle func(string, json.RawMessage) agenttest.RPCReply, afterReply ...func(string)) (*Agent, *agenttest.Sink) {
+	t.Helper()
+	a, sink := testAgent(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan struct{})
 	peer := &rpcTestPeer{t: t, a: a, handle: handle}
@@ -86,7 +93,7 @@ func agentWithPeer(t *testing.T, handle func(string, json.RawMessage) agenttest.
 	}
 	a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "peer-test", ProviderName: "Command Code", Ctx: ctx, Cancel: cancel, Stdin: peer, ProcessDone: ended})}
 	t.Cleanup(func() { close(ended); cancel() })
-	return a
+	return a, sink
 }
 
 func feedEvent(t *testing.T, a *Agent, event map[string]any) []byte {

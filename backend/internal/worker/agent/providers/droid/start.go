@@ -93,6 +93,7 @@ func startProcess(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 		clock:           quartz.NewReal(),
 		launchOpts:      opts,
 		launch:          launchConfig,
+		settings:        droidSettings{effortChoice: droidLaunchChoice(opts)},
 		onTurnEnd:       launchConfig.onTurnEnd,
 		cleanupSettings: cleanupSettings,
 	}
@@ -143,6 +144,16 @@ func droidLaunchArgs(opts agent.Options, settingsPath string) []string {
 	return args
 }
 
+// droidLaunchChoice is who decides the effort when the process starts: a stored
+// level is a choice; no effort, and Auto until stateLaunchAutoEffort states it,
+// leave the user's Droid settings deciding.
+func droidLaunchChoice(opts agent.Options) droidEffortChoice {
+	if droidLaunchEffort(opts) != "" {
+		return droidEffortLevel
+	}
+	return droidEffortUnchosen
+}
+
 // droidLaunchEffort returns the level that the launch states: the stored level,
 // or "" for an agent that stores none or Auto. Droid has no `auto` level, and
 // with no level Droid takes the level of the user's Droid settings. Start states
@@ -158,9 +169,10 @@ func droidLaunchEffort(opts agent.Options) string {
 // model's default. The handshake states no level for Auto, so Droid runs the
 // level of the user's Droid settings, and its reply carries the catalog that
 // holds the model's default. This states that default when Droid runs another
-// level, then sets the Auto record. A model that states no default, or a
-// refused request, leaves the record unset, so the agent reports the level that
-// Droid runs; neither fails a startup that Droid completed.
+// level, then records the Auto choice. A model that states no default, or a
+// refused request, leaves the effort unchosen: the agent observes the level
+// that Droid runs and reports no effort, so the stored Auto stays for the next
+// launch. Neither fails a startup that Droid completed.
 func (a *Agent) stateLaunchAutoEffort() {
 	a.settingsApplyMu.Lock()
 	defer a.settingsApplyMu.Unlock()
@@ -172,13 +184,13 @@ func (a *Agent) stateLaunchAutoEffort() {
 		slog.Warn("droid model states no default effort for the stored Auto", "agent_id", a.AgentID(), "model", current.model)
 		return
 	}
-	// The record precedes the request, so the readback of the request keeps Auto.
-	a.recordAutoEffort(true)
+	// The choice precedes the request, so the readback of the request keeps Auto.
+	a.recordEffortChoice(droidEffortAuto)
 	if level == current.reasoningEffort {
 		return
 	}
 	if err := a.applyNativeSettings(updateSettingsParams{ReasoningEffort: level}); err != nil {
-		a.recordAutoEffort(false)
+		a.recordEffortChoice(droidEffortUnchosen)
 		slog.Warn("droid refused the default effort of the stored Auto", "agent_id", a.AgentID(), "model", current.model, "error", err)
 	}
 }

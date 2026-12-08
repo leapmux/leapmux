@@ -39,9 +39,15 @@ type Agent struct {
 	homeDir         string
 
 	// Mu guards the session, turn, settings, tool and child state below.
-	sessionID        string
-	model            string
-	effort           string
+	sessionID string
+	model     string
+	// effort is the level that the host reports for the model, or "".
+	effort string
+	// effortChosen records that someone chose the effort: a level that the
+	// launch or an update stated. effort is then the effort that the agent
+	// reports. Otherwise the host's configuration decides, and effort is only
+	// observed, never reported or stored.
+	effortChosen     bool
 	permissionMode   string
 	localOnly        bool
 	models           []*agent.ModelInfo

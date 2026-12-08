@@ -37,7 +37,14 @@ type Agent struct {
 	sessionID    string
 	clientID     string
 	catalog      modelCatalog
-	selection    modelSelection
+	// selection is the model and effort that the session runs. Its effort is the
+	// effort that the agent reports only while effortChosen holds.
+	selection modelSelection
+	// effortChosen records that someone chose the effort: a level, or `auto`
+	// that resolve maps to the model's default. Otherwise the profile's
+	// `agent-default-model` or the route default decides, and selection.Effort
+	// is only observed, never reported or stored.
+	effortChosen bool
 	mode         string
 	permissions  string
 	// autoReview states whether the native permission catalog offers Auto.

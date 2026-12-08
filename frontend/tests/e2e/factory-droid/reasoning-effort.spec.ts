@@ -1,13 +1,15 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
+import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
 import { droidTest } from '../droid-fixtures'
 import { DROID_CONFIGURED_REASONING_EFFORT } from '../helpers/droidEnvironment'
 import { DROID_MOCK_MODEL_IDS, MOCK_MODELS } from '../helpers/mockAgentEnvironment'
 import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
+import { currentNativeAgent, nativeOptionGroup } from '../helpers/nativeScenario'
 import { chooseNativeModel, exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseRestoredNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { uniqueMarker } from '../helpers/shellArguments'
-import { chooseSettingsOption, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, expectSettingsChip, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { nativeContext } from './scenarios'
 import { expectDroidNativeSettings } from './settingsUpdates'
 
@@ -29,6 +31,17 @@ const BUILT_IN_MODEL = 'claude-fable-5.1'
 
 /** Droid sends a built-in model to the mock through its own Anthropic route. */
 const BUILT_IN_ROUTE = '/v1/api/llm/a/v1/messages'
+
+/**
+ * Wait until the Worker stores no effort for the selected agent and observes `level`, the level that Droid runs while
+ * nobody chose an effort.
+ */
+async function expectObservedEffort(context: ManagedNativeScenarioContext, level: string): Promise<void> {
+  await expect.poll(async () => {
+    const group = nativeOptionGroup(await currentNativeAgent(context), 'effort')
+    return { current: group?.currentValue, observed: group?.observedValue }
+  }, `the Worker stores no effort and observes ${level}`).toEqual({ current: '', observed: level })
+}
 
 /** Require a request of a built-in model, through Droid's Anthropic route, at `effort`. */
 function expectBuiltInModelAtEffort(request: MockModelRequestRecord, model: string, effort: string): void {
@@ -66,7 +79,9 @@ droidTest.describe('Factory Droid settings', () => {
 
 droidTest.describe('Factory Droid effort of a new agent', () => {
   // An agent that nobody chose an effort for states no level, so Droid runs the level of its settings
-  // (`DROID_CONFIGURED_REASONING_EFFORT`), not High, the default of the custom model.
+  // (`DROID_CONFIGURED_REASONING_EFFORT`), not High, the default of the custom model. The Worker never stores that
+  // level, so every launch keeps following the settings: the menu selects no level, and the chip states the level that
+  // runs.
   droidTest('runs the configured level for a new agent with no effort', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
     const native = await nativeContext({
       page,
@@ -76,8 +91,8 @@ droidTest.describe('Factory Droid effort of a new agent', () => {
     })
     await openNativeAgent(native, { overrides: UNSET_EFFORT })
     await waitForNativeSettingsHydrated(page)
-    await waitForNativeOptionApplied(native, 'effort', DROID_CONFIGURED_REASONING_EFFORT)
-    await expectSettingsOptionChosen(page, `effort-${DROID_CONFIGURED_REASONING_EFFORT}`)
+    await expectObservedEffort(native, DROID_CONFIGURED_REASONING_EFFORT)
+    await expectSettingsChip(page, 'Low (configured)')
     await expectDroidNativeSettings(native, { modelId: DROID_MOCK_MODEL_IDS.primary, reasoningEffort: DROID_CONFIGURED_REASONING_EFFORT })
     const request = await sendNativeAnswer(native, 'Reply once at the configured level.', `The configured level reached this turn: ${uniqueMarker('CONFIGURED')}.`)
     expect(request.body).toMatchObject({ model: MOCK_MODELS.droid, reasoning_effort: DROID_CONFIGURED_REASONING_EFFORT })
