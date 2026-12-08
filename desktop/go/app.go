@@ -407,31 +407,37 @@ func (a *App) EmitEvent(event *desktoppb.Event) {
 	a.events.Emit(event)
 }
 
+func (a *App) localWorkerInfoLocked(c *desktopConnection) (desktoppb.SidecarShellMode, bool, string) {
+	if c == nil {
+		return desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_LAUNCHER, false, ""
+	}
+	if c.solo != nil {
+		var id string
+		if c.solo.instance != nil {
+			id = c.solo.instance.WorkerID()
+		}
+		return desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_SOLO, id != "", id
+	}
+	var running bool
+	var id string
+	if a.localWorker != nil {
+		running, id = a.localWorker.RunningInfo()
+	}
+	return desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED, running, id
+}
+
 func (a *App) SidecarInfo() *desktoppb.SidecarInfo {
 	a.lifecycleMu.RLock()
 	defer a.lifecycleMu.RUnlock()
-	mode := desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_LAUNCHER
 	connection := a.connection
-	connected := connection != nil
-	var localWorkerRunning bool
-	var localWorkerID string
-	if connected {
-		if connection.solo != nil {
-			mode = desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_SOLO
-		} else {
-			mode = desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED
-			if a.localWorker != nil {
-				localWorkerRunning, localWorkerID = a.localWorker.RunningInfo()
-			}
-		}
-	}
+	mode, localWorkerRunning, localWorkerID := a.localWorkerInfoLocked(connection)
 
 	return &desktoppb.SidecarInfo{
 		ProtocolVersion:    protocolVersion,
 		BinaryHash:         a.binaryHash,
 		Pid:                int64(os.Getpid()),
 		ShellMode:          mode,
-		Connected:          connected,
+		Connected:          connection != nil,
 		HubUrl:             connectionHubURL(connection),
 		LocalWorkerRunning: localWorkerRunning,
 		LocalWorkerId:      localWorkerID,

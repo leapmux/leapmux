@@ -1023,4 +1023,176 @@ describe('createPanZoomController', () => {
 
     controller.destroy()
   })
+
+  it('passes plain wheel and unzoomed single-finger touch through to parent scrollers in inline mode, while preserving Ctrl/Meta wheel zoom and pinch-to-zoom', async () => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    stubBoundingRect(stageEl, 432, 460)
+    stubBoundingRect(surfaceEl, 432, 460)
+
+    const onInteract = vi.fn()
+    const onZoomChange = vi.fn()
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      inline: true,
+      initialZoom: 'fit',
+      contentSize: { w: 800, h: 400 },
+      onInteract,
+      onZoomChange,
+    })
+    await flushAnimationFrames()
+
+    // Inline fit starts with vertical touch passthrough on viewport, stage, and surface.
+    expect(viewportEl.style.touchAction).toBe('pan-y')
+    expect(stageEl.style.touchAction).toBe('pan-y')
+    expect(surfaceEl.style.touchAction).toBe('pan-y')
+
+    // Plain wheel never calls preventDefault() and never pans the inline image.
+    const initial = parseTransform(surfaceEl)
+    const plainWheel = new WheelEvent('wheel', {
+      deltaX: 20,
+      deltaY: 120,
+      bubbles: true,
+      cancelable: true,
+    })
+    viewportEl.dispatchEvent(plainWheel)
+    await flushAnimationFrames()
+    expect(plainWheel.defaultPrevented).toBe(false)
+    expect(parseTransform(surfaceEl)).toEqual(initial)
+    expect(onInteract).not.toHaveBeenCalled()
+
+    // Single-finger touch drag at fit zoom does not pan the inline image.
+    surfaceEl.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 200,
+      y: 200,
+    }))
+    document.dispatchEvent(pointerEvent('pointermove', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 200,
+      y: 120,
+    }))
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 200,
+      y: 120,
+    }))
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual(initial)
+    expect(onInteract).not.toHaveBeenCalled()
+
+    // Two-finger touch pinch from fit promotes the first deferred pointer and zooms.
+    surfaceEl.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 160,
+      y: 200,
+    }))
+    surfaceEl.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 2,
+      pointerType: 'touch',
+      x: 240,
+      y: 200,
+    }))
+    document.dispatchEvent(pointerEvent('pointermove', {
+      pointerId: 2,
+      pointerType: 'touch',
+      x: 340,
+      y: 200,
+    }))
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 2,
+      pointerType: 'touch',
+      x: 340,
+      y: 200,
+    }))
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 160,
+      y: 200,
+    }))
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBeGreaterThan(initial.scale)
+    expect(viewportEl.style.touchAction).toBe('none')
+    expect(stageEl.style.touchAction).toBe('none')
+    expect(surfaceEl.style.touchAction).toBe('none')
+
+    // Once zoomed past fit, single-finger touch pans the image, while plain wheel still scrolls the transcript.
+    const zoomedBeforeTouch = parseTransform(surfaceEl)
+    surfaceEl.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 3,
+      pointerType: 'touch',
+      x: 200,
+      y: 200,
+    }))
+    document.dispatchEvent(pointerEvent('pointermove', {
+      pointerId: 3,
+      pointerType: 'touch',
+      x: 250,
+      y: 240,
+    }))
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 3,
+      pointerType: 'touch',
+      x: 250,
+      y: 240,
+    }))
+    await flushAnimationFrames()
+    const zoomedAfterTouch = parseTransform(surfaceEl)
+    expect(zoomedAfterTouch.x).not.toBeCloseTo(zoomedBeforeTouch.x, 3)
+
+    const plainWheelWhileZoomed = new WheelEvent('wheel', {
+      deltaY: 120,
+      bubbles: true,
+      cancelable: true,
+    })
+    viewportEl.dispatchEvent(plainWheelWhileZoomed)
+    await flushAnimationFrames()
+    expect(plainWheelWhileZoomed.defaultPrevented).toBe(false)
+    expect(parseTransform(surfaceEl)).toEqual(zoomedAfterTouch)
+
+    // Ctrl+wheel still zooms to cursor in inline mode.
+    const ctrlWheel = new WheelEvent('wheel', {
+      deltaY: -120,
+      ctrlKey: true,
+      clientX: 200,
+      clientY: 200,
+      bubbles: true,
+      cancelable: true,
+    })
+    viewportEl.dispatchEvent(ctrlWheel)
+    await flushAnimationFrames()
+    expect(ctrlWheel.defaultPrevented).toBe(true)
+    expect(parseTransform(surfaceEl).scale).toBeGreaterThan(zoomedAfterTouch.scale)
+
+    // Returning to fit restores vertical touch passthrough.
+    controller.setZoom('fit')
+    await flushAnimationFrames()
+    expect(viewportEl.style.touchAction).toBe('pan-y')
+    expect(stageEl.style.touchAction).toBe('pan-y')
+    expect(surfaceEl.style.touchAction).toBe('pan-y')
+
+    // Switching inline off restores full-canvas touchAction and wheel panning.
+    controller.setInline(false)
+    expect(viewportEl.style.touchAction).toBe('none')
+    const wheelNonInline = new WheelEvent('wheel', {
+      deltaY: 80,
+      bubbles: true,
+      cancelable: true,
+    })
+    viewportEl.dispatchEvent(wheelNonInline)
+    await flushAnimationFrames()
+    expect(wheelNonInline.defaultPrevented).toBe(true)
+
+    controller.destroy()
+    expect(viewportEl.style.touchAction).toBe('')
+  })
 })

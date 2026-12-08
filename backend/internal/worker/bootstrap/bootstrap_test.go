@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -353,6 +354,7 @@ func wireForTestWithKeypair(
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
+	homeDir := t.TempDir()
 	params := Params{
 		Ctx:            ctx,
 		Client:         client,
@@ -361,8 +363,19 @@ func wireForTestWithKeypair(
 		EncryptionMode: mode,
 		WorkerID:       "worker-1",
 		Name:           "test",
-		HomeDir:        t.TempDir(),
+		HomeDir:        homeDir,
 		DataDir:        shortWorkerDataDir(t),
+		SetupAccount: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{
+				ID:             "test",
+				Name:           "test",
+				Home:           homeDir,
+				InstallationID: "test",
+				LocalData:      homeDir,
+				RoamingData:    homeDir,
+				Documents:      homeDir,
+			}, nil
+		},
 	}
 	adjust(&params)
 	w = Wire(params)

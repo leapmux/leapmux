@@ -18,21 +18,20 @@ import (
 const defaultAbbreviationNote = "Commands accept unique prefixes and short aliases."
 
 type commandMeta struct {
-	examples                  []Example
-	args                      map[string]string
-	next                      []string
-	footer                    string
-	commandGroup              string
-	disallowedFlags           map[string]bool
-	leaf                      bool
-	mutates                   bool
-	destructive               bool
-	quietUnsupported          bool
-	localOnly                 bool
-	localUnlessFlags          []string
-	handoffRequiresSubcommand bool
-	abbreviationNote          string
-	stateClassifier           StateClassifier
+	examples         []Example
+	args             map[string]string
+	next             []string
+	footer           string
+	commandGroup     string
+	disallowedFlags  map[string]bool
+	leaf             bool
+	mutates          bool
+	destructive      bool
+	quietUnsupported bool
+	localOnly        bool
+	localUnlessFlags []string
+	abbreviationNote string
+	stateClassifier  StateClassifier
 }
 
 var (
@@ -362,25 +361,6 @@ func MarkLocalUnlessFlags(cmd *cobra.Command, flags ...string) {
 			}
 		}
 	})
-}
-
-// MarkLocalUnlessSubcommandFlags keeps the parent invocation local. Route
-// flags can hand off only after the CLI resolves a subcommand.
-func MarkLocalUnlessSubcommandFlags(cmd *cobra.Command, flags ...string) {
-	if cmd == nil || len(flags) == 0 {
-		return
-	}
-	MarkLocalUnlessFlags(cmd, flags...)
-	editCommandMeta(cmd, func(m *commandMeta) {
-		m.handoffRequiresSubcommand = true
-	})
-}
-
-func HandoffRequiresSubcommand(cmd *cobra.Command) bool {
-	commandMetaMu.RLock()
-	defer commandMetaMu.RUnlock()
-	meta := commandMetaStore[weak.Make(cmd)]
-	return meta != nil && meta.handoffRequiresSubcommand
 }
 
 // LocalUnlessFlags returns a copy of the flag names registered on cmd via

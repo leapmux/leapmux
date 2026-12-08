@@ -48,6 +48,7 @@ func TestRunStartsTheShutdownDeadlineWhenItsContextEnds(t *testing.T) {
 		done <- run(ctx, RunConfig{
 			HubURL: "http://127.0.0.1:1", Directory: lease, CompositeKey: key, AuthToken: "token", WorkerID: "worker",
 			EncryptionMode:   leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+			SetupAccount:     testWorkerSetupAccount(t),
 			ShutdownDeadline: deadline,
 			OnReady: func() {
 				leftAtReady = deadline.Cap(time.Hour)

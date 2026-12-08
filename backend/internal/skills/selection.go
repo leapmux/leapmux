@@ -3,32 +3,7 @@ package skills
 import (
 	"encoding/json"
 	"maps"
-	"slices"
 )
-
-// ConfigureSelection changes which skills a Worker manages. Only an explicit
-// uninstall requests removal of files that leave this selection.
-func ConfigureSelection(previous WorkerState, enabled []string, targets []Target, autoSync bool) (WorkerState, error) {
-	valid, err := validateSkillNames(enabled)
-	if err != nil {
-		return WorkerState{}, err
-	}
-	roots, err := validateTargetTokens(targets)
-	if err != nil {
-		return WorkerState{}, err
-	}
-	next := previous
-	next.Enabled = append([]string{}, valid...)
-	next.Targets = append([]Target{}, roots...)
-	next.AutoSync = autoSync
-	next.ResolvedRoots = maps.Clone(previous.ResolvedRoots)
-	for key := range next.ResolvedRoots {
-		if !slices.Contains(next.Targets, key) {
-			delete(next.ResolvedRoots, key)
-		}
-	}
-	return next, nil
-}
 
 func NewMarker(s Skill, hashes map[string]string) Marker {
 	return Marker{Name: s.Name, ManagedBy: "leapmux", Version: BundledVersion(), ContentHash: s.ContentHash, Files: maps.Clone(hashes)}

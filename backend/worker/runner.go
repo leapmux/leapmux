@@ -122,9 +122,9 @@ type RunConfig struct {
 	// the wired Worker service before OnReady runs. In-process launchers use it
 	// to check whether quitting or switching mode would stop local work.
 	OnBusyWorkInspector func(busywork.Inspector)
-	// OnSetupAssociation receives the service's live identity handle. A nil
-	// handle removes it after the Worker stops.
-	OnSetupAssociation func(*developertools.SetupAssociation)
+	// SetupAccount optionally overrides OS account discovery for developer tools
+	// (used by tests to isolate startup refresh from the real host $HOME).
+	SetupAccount func(context.Context) (developertools.Account, error)
 	// OnReady, when non-nil, runs after local database initialization
 	// and runtime wiring complete: the point at which the worker is
 	// locally ready whatever its Hub connection is doing. It runs at
@@ -333,6 +333,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	wireCtx, cancelWire := context.WithCancel(ctx)
 	defer cancelWire()
 
+	setupAccount := cfg.SetupAccount
+	if setupAccount == nil {
+		setupAccount = cleanup.setupAccount
+	}
 	wiring = bootstrap.Wire(bootstrap.Params{
 		Ctx:                  wireCtx,
 		Client:               client,
@@ -349,7 +353,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		AuthToken:            cfg.AuthToken,
 		HubAuthorityID:       cfg.HubAuthorityID,
 		SeedRegisteredBy:     cfg.RegisteredBy,
-		SetupAccount:         cleanup.setupAccount,
+		SetupAccount:         setupAccount,
 		AgentStartupTimeout:  cfg.AgentStartupTimeout,
 		APITimeout:           cfg.APITimeout,
 		// 0 (the default) lets the worker resolve the concurrency from this
@@ -382,11 +386,6 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		})
 	}
 	defer stopInspect()
-
-	if cfg.OnSetupAssociation != nil {
-		cfg.OnSetupAssociation(wiring.Service.SetupAssociation())
-		defer cfg.OnSetupAssociation(nil)
-	}
 
 	if cfg.OnBusyWorkInspector != nil {
 		cfg.OnBusyWorkInspector(func(reqCtx context.Context) busywork.Snapshot {
@@ -452,7 +451,6 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 
 	var deregisterErr error
 	client.OnDeregister = func() {
-		wiring.Service.RetireSetupRegistration(runCtx)
 		if cfg.OnDeregister != nil {
 			if err := cfg.OnDeregister(); err != nil {
 				deregisterErr = errors.Join(deregisterErr, err)
@@ -501,9 +499,6 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	// The connection transitions reach the launcher before the stream
 	// loop takes over.
 	client.OnConnectionState = func(connected bool, err error) {
-		if !connected {
-			wiring.Service.DisconnectSetup()
-		}
 		if cfg.OnConnectionState != nil {
 			cfg.OnConnectionState(ConnectionState{Connected: connected, HubURL: hubEndpoint.URL(), Err: err})
 		}

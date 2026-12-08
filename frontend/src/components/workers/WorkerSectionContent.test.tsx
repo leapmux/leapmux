@@ -12,6 +12,7 @@ import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { compactControl } from '~/components/common/CompactControl.css'
+import { openDeveloperTools } from '~/components/shell/UserMenuState'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
@@ -70,6 +71,11 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
 
 // The verify button's one action: the browser channel path that resolves the
 // Worker key pin. Mocked so a test sees the call without opening a channel.
+const openDeveloperToolsSpy = vi.hoisted(() => vi.fn())
+vi.mock('~/components/shell/UserMenuState', () => ({
+  openDeveloperTools: openDeveloperToolsSpy,
+}))
+
 const verifyWorkerKey = vi.hoisted(() => vi.fn<(workerId: string, scope: WorkerTrustScope, signal?: AbortSignal) => Promise<TunnelKeyApproval>>())
 vi.mock('./verifyWorkerKey', async importOriginal => ({
   ...await importOriginal<typeof import('./verifyWorkerKey')>(),
@@ -1739,5 +1745,26 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         sshInteractiveAuth: false,
       }))
     }
+  })
+
+  it('opens developer tools targeting the clicked Worker route from the Worker context menu', () => {
+    openDeveloperToolsSpy.mockReset()
+    const w = create(WorkerSchema, { id: 'w-remote-1', online: true })
+    const localTunnelStore = createTunnelStore(authState.scope!)
+    render(() => (
+      <TunnelProvider store={localTunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[w]}
+            workerInfo={() => null}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    const item = screen.getByTestId('worker-menu-developer-tools')
+    fireEvent.click(item)
+    expect(openDeveloperTools).toHaveBeenCalledExactlyOnceWith('w-remote-1')
   })
 })

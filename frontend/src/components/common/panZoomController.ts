@@ -129,8 +129,16 @@ interface PointerDragSessionOptions {
   pz: PanzoomObject
   isExcludedTarget: (target: EventTarget | null) => boolean
   allowTextSelection: () => boolean
+  shouldDeferSingleTouch: () => boolean
   clampPan: (instance: PanzoomObject) => void
   onInteract?: (() => void) | undefined
+}
+
+interface ActivePointer {
+  startX: number
+  startY: number
+  lastEvent: PointerEvent
+  forwarded: boolean
 }
 
 /**
@@ -139,8 +147,8 @@ interface PointerDragSessionOptions {
  * active listeners and cancels any pending suppression timer.
  */
 function attachPointerDragSession(opts: PointerDragSessionOptions): () => void {
-  const { viewportEl, pz, isExcludedTarget, allowTextSelection, clampPan, onInteract } = opts
-  const activePointers = new Map<number, { startX: number, startY: number }>()
+  const { viewportEl, pz, isExcludedTarget, allowTextSelection, shouldDeferSingleTouch, clampPan, onInteract } = opts
+  const activePointers = new Map<number, ActivePointer>()
   let docListenersAttached = false
   let movedBeyondThreshold = false
   let suppressNextClick = false
@@ -190,22 +198,27 @@ function attachPointerDragSession(opts: PointerDragSessionOptions): () => void {
   }
 
   const releaseAllPointers = () => {
-    for (const pointerId of activePointers.keys())
-      pz.handleUp({ pointerId } as PointerEvent)
+    for (const [pointerId, pointer] of activePointers.entries()) {
+      if (pointer.forwarded)
+        pz.handleUp({ pointerId } as PointerEvent)
+    }
     activePointers.clear()
     finishSessionIfIdle()
   }
 
   function onDocumentPointerMove(event: PointerEvent) {
-    const origin = activePointers.get(event.pointerId)
-    if (!origin)
+    const pointer = activePointers.get(event.pointerId)
+    if (!pointer)
       return
+    pointer.lastEvent = event
     if (event.pointerType === 'mouse' && event.buttons === 0) {
       releaseAllPointers()
       return
     }
+    if (!pointer.forwarded)
+      return
     if (!movedBeyondThreshold) {
-      if (Math.hypot(event.clientX - origin.startX, event.clientY - origin.startY) > DRAG_THRESHOLD_PX) {
+      if (Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > DRAG_THRESHOLD_PX) {
         movedBeyondThreshold = true
         onInteract?.()
       }
@@ -215,9 +228,11 @@ function attachPointerDragSession(opts: PointerDragSessionOptions): () => void {
   }
 
   function onDocumentPointerEnd(event: PointerEvent) {
-    if (!activePointers.has(event.pointerId))
+    const pointer = activePointers.get(event.pointerId)
+    if (!pointer)
       return
-    pz.handleUp(event)
+    if (pointer.forwarded)
+      pz.handleUp(event)
     activePointers.delete(event.pointerId)
     finishSessionIfIdle()
   }
@@ -243,7 +258,24 @@ function attachPointerDragSession(opts: PointerDragSessionOptions): () => void {
       movedBeyondThreshold = false
       attachDocumentPointerListeners()
     }
-    activePointers.set(event.pointerId, { startX: event.clientX, startY: event.clientY })
+    const deferTouch = event.pointerType === 'touch' && activePointers.size === 0 && shouldDeferSingleTouch()
+    activePointers.set(event.pointerId, {
+      startX: event.clientX,
+      startY: event.clientY,
+      lastEvent: event,
+      forwarded: !deferTouch,
+    })
+    if (deferTouch)
+      return
+
+    // If a second touch arrives while the first was deferred for native vertical
+    // transcript scroll, promote the first pointer so Panzoom handles the pinch.
+    for (const [id, existing] of activePointers.entries()) {
+      if (id !== event.pointerId && !existing.forwarded) {
+        existing.forwarded = true
+        pz.handleDown(existing.lastEvent)
+      }
+    }
     if (activePointers.size >= 2) {
       movedBeyondThreshold = true
       onInteract?.()
@@ -282,6 +314,13 @@ export interface PanZoomControllerOptions {
   excludeClass: string
   defaultViewportPadding: ViewportPadding
   allowTextSelection?: boolean | undefined
+  /**
+   * When true, the viewport is embedded inside a scrollable container (such as
+   * the chat transcript): plain wheel events always pass through to the parent
+   * scroller, and single-finger touch scroll passes through vertically until
+   * the user zooms past fit.
+   */
+  inline?: boolean | undefined
   initialZoom?: ZoomMode | undefined
   getControlledZoom?: (() => ZoomMode | undefined) | undefined
   contentSize: Size2D | null
@@ -294,6 +333,7 @@ export interface PanZoomController {
   setZoom: (mode: ZoomMode, opts?: { forceRefit?: boolean }) => void
   setContentSize: (size: Size2D | null) => void
   setAllowTextSelection: (allow: boolean) => void
+  setInline: (inline: boolean) => void
   getZoom: () => ZoomMode
   getFitScale: () => number | null
   destroy: () => void
@@ -319,6 +359,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
   let destroyed = false
   let contentSize: Size2D | null = options.contentSize
   let allowTextSelection = Boolean(options.allowTextSelection)
+  let inline = Boolean(options.inline)
   let internalZoom: ZoomMode = options.initialZoom ?? 'fit'
   let viewportSize: Size2D = { w: 0, h: 0 }
   let stagePadding: ViewportPadding = defaultViewportPadding
@@ -338,6 +379,26 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
   const getZoom = (): ZoomMode => options.getControlledZoom?.() ?? internalZoom
   const isExcludedTarget = (target: EventTarget | null): boolean =>
     target instanceof Element && Boolean(target.closest(excludeSelector))
+
+  const isZoomedPastFit = (): boolean => {
+    if (!pz)
+      return false
+    const mode = getZoom()
+    if (mode === 'fit')
+      return false
+    const fit = currentFitScale ?? 1
+    return pz.getScale() > fit + SCALE_EPSILON
+  }
+
+  const syncTouchAction = () => {
+    if (!pz)
+      return
+    const nextTouchAction = inline && !isZoomedPastFit()
+      ? 'pan-y'
+      : 'none'
+    pz.setOptions({ touchAction: nextTouchAction })
+    viewportEl.style.touchAction = nextTouchAction
+  }
 
   const syncUserSelectStyles = () => {
     const value = allowTextSelection
@@ -394,6 +455,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       options.onFitScaleChange?.(currentFitScale)
     if (pz && getZoom() === 'fit' && opts?.applyFitOnChange && fitChanged)
       applyFit(pz, false)
+    syncTouchAction()
   }
 
   const applyZoom = (mode: ZoomMode, opts?: { forceRefit?: boolean }) => {
@@ -430,6 +492,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       if (!isControlled())
         internalZoom = mode
       applyFit(pz, animateFit)
+      syncTouchAction()
       return
     }
 
@@ -439,6 +502,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     if (mode === 'actual') {
       pz.zoom(1, { animate, force: true })
       clampPan(pz)
+      syncTouchAction()
       return
     }
 
@@ -447,6 +511,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       force: true,
     })
     clampPan(pz)
+    syncTouchAction()
   }
 
   const notifyNumericScale = (scale: number) => {
@@ -550,12 +615,14 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     })
     syncUserSelectStyles()
     applyZoom(getZoom())
+    syncTouchAction()
 
     const detachDragSession = attachPointerDragSession({
       viewportEl,
       pz,
       isExcludedTarget,
       allowTextSelection: () => allowTextSelection,
+      shouldDeferSingleTouch: () => inline && !isZoomedPastFit(),
       clampPan,
       onInteract: options.onInteract,
     })
@@ -570,15 +637,19 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         return
       options.onInteract?.()
       notifyNumericScale(detail.scale)
+      syncTouchAction()
     }
 
     const onWheel = (event: WheelEvent) => {
       if (!pz || isExcludedTarget(event.target))
         return
+      const isZoomGesture = event.ctrlKey || event.metaKey
+      if (inline && !isZoomGesture)
+        return
       event.preventDefault()
       options.onInteract?.()
 
-      if (event.ctrlKey || event.metaKey) {
+      if (isZoomGesture) {
         const toScale = wheelZoomScale(
           pz.getScale(),
           event.deltaY,
@@ -599,6 +670,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         }
         clampPan(pz)
         notifyNumericScale(toScale)
+        syncTouchAction()
         return
       }
 
@@ -698,6 +770,12 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       if (pz)
         syncUserSelectStyles()
     },
+    setInline: (nextInline) => {
+      if (destroyed || inline === nextInline)
+        return
+      inline = nextInline
+      syncTouchAction()
+    },
     getZoom,
     getFitScale: () => currentFitScale,
     destroy: () => {
@@ -715,6 +793,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         pz = undefined
         surfaceEl.style.transform = ''
         surfaceEl.style.transition = ''
+        viewportEl.style.touchAction = ''
         viewportEl.style.userSelect = ''
         stageEl.style.userSelect = ''
         surfaceEl.style.userSelect = ''

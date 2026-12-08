@@ -28,10 +28,9 @@
  */
 import type { Table } from 'dexie'
 import type Dexie from 'dexie'
-import type { SetupBatch, SetupMember } from './developerToolsReceipts'
 import type { IdbConnection } from './idb'
 import { tryCreateBroadcastChannel } from './broadcastChannel'
-import { createIdbConnection, IDB_SETUP_HISTORY_DATABASE_NAME, IDB_TRUST_DATABASE_NAME, isIndexedDbAvailable } from './idb'
+import { createIdbConnection, IDB_TRUST_DATABASE_NAME, isIndexedDbAvailable } from './idb'
 import { randomUUID } from './idGenerator'
 import { createLogger } from './logger'
 
@@ -80,107 +79,6 @@ export const KV_OPEN_TIMEOUT_MS = 5_000
 
 const connection = createIdbConnection<KvDb>(DB_NAME, STORES, { openTimeoutMs: KV_OPEN_TIMEOUT_MS })
 const trustConnection = createIdbConnection<KvDb>(IDB_TRUST_DATABASE_NAME, STORES, { onSchemaMismatch: 'reject' })
-
-type SetupHistoryDb = Dexie & { entries: Table<SetupBatch & { account: string }, [string, string]> }
-const historyConnection = createIdbConnection<SetupHistoryDb>(
-  IDB_SETUP_HISTORY_DATABASE_NAME,
-  { entries: '[account+batchId], account' },
-  { onSchemaMismatch: 'reject' },
-)
-
-export async function readSetupHistory(account: string): Promise<SetupBatch[]> {
-  const db = await historyConnection.open()
-  const rows = await db.entries.where('account').equals(account).toArray()
-  return rows.map(({ batchId, destinations }) => ({ batchId, destinations }))
-}
-
-function sameMember(a: SetupMember, b: SetupMember) {
-  return a.operationId === b.operationId && a.destinationId === b.destinationId && a.workerId === b.workerId && a.recoveryScopeId === b.recoveryScopeId
-}
-
-function sameMembership(current: SetupMember[], previous: SetupMember[]) {
-  return previous.length === current.length && current.every((member, index) => {
-    const old = previous[index]
-    if (!member || !old)
-      return false
-    const attempts = old.verificationOperationIds ?? []
-    return sameMember(old, member) && attempts.length === (member.verificationOperationIds?.length ?? 0)
-      && attempts.every((id, i) => member.verificationOperationIds?.[i] === id)
-  })
-}
-
-/** Compare dispatch membership for the installations this write can affect. */
-async function checkSetupHistory(db: SetupHistoryDb, account: string, known: SetupBatch[], destinations: Set<string>) {
-  const members = (batch: SetupBatch) => Array.isArray(batch.destinations)
-    ? batch.destinations.filter(member => !member?.destinationId || destinations.has(member.destinationId))
-    : batch.destinations
-  const relevant = (batch: SetupBatch) => !Array.isArray(batch.destinations) || members(batch).length > 0
-  const current = (await db.entries.where('account').equals(account).toArray()).filter(relevant)
-  const byBatch = new Map(known.filter(relevant).map(b => [
-    b.batchId,
-    members(b),
-  ]))
-  const matches = current.length === byBatch.size && current.every((row) => {
-    const previous = byBatch.get(row.batchId)
-    const currentMembers = members(row)
-    return Array.isArray(previous) && Array.isArray(currentMembers) && sameMembership(currentMembers, previous)
-  })
-  if (!matches)
-    throw new Error('Setup history changed in another window. Refresh the results before continuing.')
-}
-
-export async function insertSetupHistory(account: string, batch: SetupBatch, known: SetupBatch[]): Promise<void> {
-  const db = await historyConnection.open()
-  await db.transaction('rw', db.entries, async () => {
-    await checkSetupHistory(db, account, known, new Set(batch.destinations.map(member => member.destinationId)))
-    await db.entries.add({ account, batchId: batch.batchId, destinations: batch.destinations })
-  })
-}
-
-export async function appendVerificationHistory(account: string, batchId: string, parent: SetupMember, operationId: string, known: SetupBatch[]): Promise<SetupBatch> {
-  const db = await historyConnection.open()
-  return db.transaction('rw', db.entries, async () => {
-    await checkSetupHistory(db, account, known, new Set([parent.destinationId]))
-    const batch = await db.entries.get([account, batchId])
-    const member = batch?.destinations.find(m => sameMember(m, parent))
-    if (!batch || !member)
-      throw new Error('The original destination is absent from this batch.')
-    member.verificationOperationIds = [
-      ...member.verificationOperationIds ?? [],
-      operationId,
-    ]
-    await db.entries.put(batch)
-    return { batchId, destinations: batch.destinations }
-  })
-}
-
-export async function confirmAdmissionHistory(account: string, batchId: string, parent: SetupMember, operationId: string): Promise<void> {
-  const db = await historyConnection.open()
-  await db.transaction('rw', db.entries, async () => {
-    const batch = await db.entries.get([account, batchId])
-    const member = batch?.destinations.find(candidate => sameMember(candidate, parent))
-    if (!batch || !member || (operationId !== member.operationId && !member.verificationOperationIds?.includes(operationId))
-      || member.confirmedOperationIds?.includes(operationId)) {
-      return
-    }
-    member.confirmedOperationIds = [
-      ...member.confirmedOperationIds ?? [],
-      operationId,
-    ]
-    await db.entries.put(batch)
-  })
-}
-
-export async function removeSetupHistory(account: string, batch: SetupBatch): Promise<void> {
-  const db = await historyConnection.open()
-  await db.transaction('rw', db.entries, async () => {
-    const key: [string, string] = [account, batch.batchId]
-    const current = await db.entries.get(key)
-    if (!current || !sameMembership(current.destinations, batch.destinations))
-      throw new Error('Setup history changed in another window. Refresh the results before continuing.')
-    await db.entries.delete(key)
-  })
-}
 
 /**
  * Whether the environment reported that it has no IndexedDB at all, or an open
@@ -1043,5 +941,4 @@ export function resetKvForTests(): void {
   loggedUnavailable = false
   connection.reset()
   trustConnection.reset()
-  historyConnection.reset()
 }

@@ -1,12 +1,11 @@
 package developertools
 
 import (
-	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/google/uuid"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -14,58 +13,91 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUnavailableSuggestionSkipsShellDiscovery(t *testing.T) {
-	for _, choice := range []pb.SetupSuggestion{pb.SetupSuggestion_SETUP_SUGGESTION_CONSUMED, pb.SetupSuggestion_SETUP_SUGGESTION_MUTED} {
-		t.Run(choice.String(), func(t *testing.T) {
-			host, account := newTestHost(t)
-			discoveries := 0
-			host.config.Shells = func() shelldiscovery.Inventory {
-				discoveries++
-				return shelldiscovery.Inventory{}
+func TestClaimAndPresentSuggestion(t *testing.T) {
+	t.Run("claims once on fresh home and skips shell discovery once claimed", func(t *testing.T) {
+		h, _ := newTestHost(t)
+		discoveries := 0
+		h.cfg.Shells = func() shelldiscovery.Inventory {
+			discoveries++
+			return shelldiscovery.Inventory{}
+		}
+
+		claimed, err := h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.True(t, claimed)
+		assert.Zero(t, discoveries)
+
+		// Second claim returns false without discovering shells.
+		claimed, err = h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.False(t, claimed)
+		assert.Zero(t, discoveries)
+	})
+
+	t.Run("deliver error restores suggestion_claimed to false", func(t *testing.T) {
+		h, a := newTestHost(t)
+		boom := errors.New("delivery failed")
+		claimed, err := h.PresentSuggestion(t.Context(), func() error { return boom })
+		require.ErrorIs(t, err, boom)
+		assert.False(t, claimed)
+
+		st, err := readAccountState(a)
+		require.NoError(t, err)
+		assert.False(t, st.SuggestionClaimed)
+
+		// Subsequent claim succeeds.
+		claimed, err = h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.True(t, claimed)
+	})
+
+	t.Run("returns false when either capability is already configured", func(t *testing.T) {
+		h, a := newTestHost(t)
+		src := filepath.Join(a.Home, commandFilename("leapmux-src"))
+		testutil.WriteExecutable(t, src, "cli")
+		h.cfg.CommandSource = src
+
+		on := true
+		_, err := h.Set(t.Context(), &pb.SetDeveloperToolsRequest{Agents: &on})
+		require.NoError(t, err)
+
+		// Even if suggestion_claimed were manually reset, agentsConfigured suppresses claim.
+		require.NoError(t, withAccountLock(t.Context(), a, func() error {
+			st, err := readAccountState(a)
+			if err != nil {
+				return err
 			}
-			require.NoError(t, withAccountLock(t.Context(), account, func() error {
-				return savePrivateRecord(filepath.Join(account.stateRoot(), "state.pb"), &pb.SetupAccountState{Suggestions: choice}, false)
-			}))
-			claimed, err := host.ClaimSuggestion(t.Context())
-			require.NoError(t, err)
-			assert.False(t, claimed)
-			assert.Zero(t, discoveries)
-		})
-	}
+			st.SuggestionClaimed = false
+			return saveAccountState(a, st)
+		}))
+		claimed, err := h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.False(t, claimed)
+
+		// Verify state.json exists and no legacy state.pb was written.
+		assert.FileExists(t, stateFilePath(a))
+		assert.NoFileExists(t, filepath.Join(a.stateRoot(), "state.pb"))
+	})
+
+	t.Run("ephemeral host never claims", func(t *testing.T) {
+		h, a := newTestHost(t)
+		h.cfg.Ephemeral = true
+		claimed, err := h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.False(t, claimed)
+		assert.NoDirExists(t, a.stateRoot())
+	})
 }
 
-func TestActionableSuggestionDoesNotReadReceiptHistory(t *testing.T) {
-	host, account := newTestHost(t)
-	host.config.CommandSource = filepath.Join(account.Home, commandFilename("fixture"))
-	testutil.WriteExecutable(t, host.config.CommandSource, "fixture CLI")
-	_, principal, err := host.destination(t.Context())
-	require.NoError(t, err)
-	store := journalStore{account, principal}
-	path := store.path(uuid.NewString())
-	require.NoError(t, withAccountLock(t.Context(), account, func() error {
-		return savePrivateBytes(path, []byte("unreadable receipt"), true)
-	}))
-	_, err = host.Inspect(t.Context(), nil)
-	require.Error(t, err, "full inspection reads receipt history")
-
-	claimed, err := host.ClaimSuggestion(t.Context())
-	require.NoError(t, err)
-	assert.True(t, claimed)
-	contents, err := os.ReadFile(path)
-	require.NoError(t, err)
-	assert.Equal(t, "unreadable receipt", string(contents))
-}
-
-func TestSuggestionDoesNotStartAShellToInspectItsProfile(t *testing.T) {
-	host, account := newTestHost(t)
-	host.config.CommandSource = ""
-	host.config.Shells = func() shelldiscovery.Inventory {
-		return shelldiscovery.Inventory{Paths: []string{filepath.Join(account.Home, "pwsh")}}
+func TestSuggestionDoesNotStartShell(t *testing.T) {
+	h, a := newTestHost(t)
+	h.cfg.Shells = func() shelldiscovery.Inventory {
+		t.Fatal("suggestion eligibility must not run shell discovery")
+		return shelldiscovery.Inventory{}
 	}
-	host.probeProfile = func(context.Context, Account, *shelldiscoveryProfileProbe) string {
-		t.Fatal("an invitation to configure setup must not start a shell to resolve its profile")
-		return ""
-	}
-	_, _, err := host.probeSuggestion(t.Context(), account)
+	eligible, _, err := h.suggestionEligible(t.Context(), a)
 	require.NoError(t, err)
+	assert.True(t, eligible)
+	_, err = os.Stat(a.stateRoot())
+	assert.True(t, os.IsNotExist(err))
 }

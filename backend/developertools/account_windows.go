@@ -22,7 +22,6 @@ func accountIdentity(_ context.Context) (Account, string, error) {
 		{windows.FOLDERID_LocalAppData, &a.LocalData},
 		{windows.FOLDERID_RoamingAppData, &a.RoamingData},
 		{windows.FOLDERID_Documents, &a.Documents},
-		{windows.FOLDERID_ProgramFiles, &a.ProgramFiles},
 	} {
 		*folder.path, err = windows.KnownFolderPath(folder.id, windows.KF_FLAG_DONT_VERIFY)
 		if err != nil && (folder.path == &a.Home || folder.path == &a.LocalData) {

@@ -14,9 +14,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -182,8 +182,22 @@ func TestInputReply_MidPagingCanonicalTransitionDoesNotTruncate(t *testing.T) {
 func TestWorkerSkills_FailedSyncDoesNotPersistMutatedState(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupTestService(t)
-	svc.HomeDir = t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	svc.HomeDir = home
 	svc.DataDir = t.TempDir()
+	svc.WorkerID = "worker-traps-15"
+	svc.SetupAccount = func(context.Context) (developertools.Account, error) {
+		return developertools.Account{
+			ID:             "test",
+			Name:           "test",
+			Home:           home,
+			InstallationID: "test",
+			LocalData:      home,
+			RoamingData:    home,
+			Documents:      home,
+		}, nil
+	}
 
 	// Create a regular file at ~/.agents/skills so SyncEnabled fails to create directories under it.
 	agentsDir := filepath.Join(svc.HomeDir, ".agents")
@@ -201,11 +215,12 @@ func TestWorkerSkills_FailedSyncDoesNotPersistMutatedState(t *testing.T) {
 	}, w)
 	require.Len(t, w.errors, 1, "SyncEnabled failure must fail UpdateWorkerSkills")
 
-	// TRAPS-15: skills-state.json must NOT hold the failed update on disk.
-	st, err := skills.LoadWorkerState(svc.DataDir)
-	require.NoError(t, err)
-	assert.False(t, st.AutoSync, "failed skill update must not persist auto_sync=true")
-	assert.Empty(t, st.Enabled, "failed skill update must not persist enabled skills")
+	// TRAPS-15: state.json must NOT hold the failed update on disk.
+	status := getWorkerSkills(t, d)
+	assert.False(t, status.GetAutoSync(), "failed skill update must not persist auto_sync=true")
+	for _, s := range status.GetSkills() {
+		assert.False(t, s.GetEnabled(), "failed skill update must not persist enabled skill %s", s.GetName())
+	}
 }
 
 func TestListAgents_IncludeDescendantsPropagatesDBError(t *testing.T) {

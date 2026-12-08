@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/worker/busywork"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,4 +118,4 @@ func TestStopSolo_SilencesTheWatcherBeforeStopping(t *testing.T) {
 	}
 }
 
-func (waitingSoloInstance) SetupAssociation() *developertools.SetupAssociation { return nil }
+func (waitingSoloInstance) WorkerID() string { return "solo-worker-waiting" }

@@ -46,9 +46,6 @@
 import type { DBCoreCursor } from 'dexie'
 import Dexie from 'dexie'
 
-/** Cross-destination membership of reviewed setup operations. */
-export const IDB_SETUP_HISTORY_DATABASE_NAME = 'leapmux-setup-history'
-
 /** Authoritative Worker trust decisions. */
 export const IDB_TRUST_DATABASE_NAME = 'leapmux-trust'
 

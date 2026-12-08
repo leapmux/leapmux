@@ -66,6 +66,7 @@ func TestRunBusyWorkInspector_LifecycleShutdownDrainAndRaceSafety(t *testing.T) 
 			AuthToken:      "token",
 			WorkerID:       "worker",
 			EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+			SetupAccount:   testWorkerSetupAccount(t),
 			OnBusyWorkInspector: func(fn busywork.Inspector) {
 				record("inspector")
 				inspectorMu.Lock()

@@ -20,13 +20,11 @@ import (
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/sessioncookie"
 	"github.com/leapmux/leapmux/solo/solotest"
 	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 )
 
 func nativeBinding(j *connectionJar) string {
@@ -129,179 +127,208 @@ func TestEndDesktopSessionKeepsItsOutcomeWhenTheHubIsOffline(t *testing.T) {
 	assert.EqualValues(t, 1, calls.Load())
 }
 
-func TestSoloPublishesVerifiedLocalSetupIdentity(t *testing.T) {
-	setUniqueSoloLocalListen(t)
-	locallistentest.SandboxHome(t)
-	app := NewApp("")
-	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
-	require.NoError(t, app.ConnectSolo(t.Context()))
-	c := app.connection
-	a := c.solo.instance.SetupAssociation()
-	var d developertools.SetupDescriptor
-	require.Eventually(t, func() bool { var ok bool; d, ok = a.Current(); return ok }, 30*time.Second, 10*time.Millisecond)
-	user, err := c.proxy.authClient(c.proxy.jar.snapshot(c.proxy.base)).GetCurrentUser(t.Context(), &pb.GetCurrentUserRequest{})
+func TestDesktopDeveloperTools_GetSetDiffAndSessionBinding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command symlinks")
+	}
+	hub := newFakeLocalWorkerHub(t, "owner", "one")
+	hub.handler.cookieToUser["two"] = "owner"
+	p := mustNewProxy(t, hub.URL)
+	login := func(token string) string {
+		p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: token, Path: "/"}})
+		return nativeBinding(p.jar)
+	}
+	binding := login("one")
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	assert.Equal(t, user.SessionReport.User.Id, d.OwnerID)
-	assert.Equal(t, d.AuthorityID, user.GetHubAuthorityId())
-	assert.Equal(t, c.solo.instance.LocalListenURL(), d.HubURL)
-	authorityID, err := uuid.Parse(d.AuthorityID)
+	dir := filepath.Join(home, ".local", "bin")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	original := filepath.Join(dir, "leapmux")
+	source := filepath.Join(home, "packaged")
+	require.NoError(t, os.WriteFile(original, []byte("keep my bytes"), 0o600))
+	require.NoError(t, os.WriteFile(source, []byte("#!/bin/sh\nexit 0\n"), 0o700))
+
+	host := developertools.New(developertools.Config{
+		CommandSource: source,
+		Account: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{
+				Home: home, ID: "id", Name: "owner", InstallationID: "machine",
+				LocalData: home, RoamingData: home, Documents: home,
+			}, nil
+		},
+		Getenv: func(string) string { return "" },
+	})
+	c := &desktopConnection{
+		ctx:   t.Context(),
+		proxy: p,
+		solo:  &soloRuntime{instance: &recordingSoloInstance{workerID: "solo-worker-42"}},
+	}
+	app := &App{ctx: t.Context(), connection: c, setup: host}
+
+	// SidecarInfo exposes LocalWorkerId in Solo mode too.
+	info := app.SidecarInfo()
+	assert.Equal(t, desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_SOLO, info.GetShellMode())
+	assert.True(t, info.GetLocalWorkerRunning())
+	assert.Equal(t, "solo-worker-42", info.GetLocalWorkerId())
+
+	var output bytes.Buffer
+	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
+	call := func(req *desktoppb.Request) *desktoppb.Response {
+		t.Helper()
+		req.RequestId = uuid.NewString()
+		session.handleRequest(t.Context(), req, nil)
+		f, err := ReadFrame(&output)
+		require.NoError(t, err)
+		return f.GetResponse()
+	}
+
+	// Unbound / mismatched binding is rejected.
+	r := call(&desktoppb.Request{Method: &desktoppb.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}, ExpectedSessionBinding: "wrong"})
+	require.Equal(t, errDesktopSessionChanged.Error(), r.GetError())
+
+	// GetDeveloperTools returns active Solo Worker ID.
+	r = call(&desktoppb.Request{Method: &desktoppb.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}, ExpectedSessionBinding: binding})
+	require.Empty(t, r.GetError())
+	status := r.GetGetDeveloperTools().GetStatus()
+	require.NotNil(t, status)
+	assert.Equal(t, "solo-worker-42", status.GetWorkerId())
+
+	// SetDeveloperTools turns on Terminal (skipping foreign conflict) and Agents.
+	on := true
+	r = call(&desktoppb.Request{
+		Method:                 &desktoppb.Request_SetDeveloperTools{SetDeveloperTools: &pb.SetDeveloperToolsRequest{Terminal: &on, Agents: &on}},
+		ExpectedSessionBinding: binding,
+	})
+	require.Empty(t, r.GetError())
+	setResp := r.GetSetDeveloperTools()
+	require.NotNil(t, setResp)
+	assert.Equal(t, "solo-worker-42", setResp.GetStatus().GetWorkerId())
+	assert.NotEmpty(t, setResp.GetStatus().GetTerminal().GetNotes())
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, setResp.GetStatus().GetAgents().GetState())
+
+	// Resolve conflict note and verify backup preserved original bytes.
+	var conflictNoteID string
+	for _, n := range setResp.GetStatus().GetTerminal().GetNotes() {
+		if n.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI {
+			conflictNoteID = n.GetId()
+		}
+	}
+	require.NotEmpty(t, conflictNoteID)
+	r = call(&desktoppb.Request{
+		Method:                 &desktoppb.Request_SetDeveloperTools{SetDeveloperTools: &pb.SetDeveloperToolsRequest{ResolveNoteIds: []string{conflictNoteID}}},
+		ExpectedSessionBinding: binding,
+	})
+	require.Empty(t, r.GetError())
+	var backup string
+	for _, ch := range r.GetSetDeveloperTools().GetChanges() {
+		if ch.GetBackupPath() != "" {
+			backup = ch.GetBackupPath()
+		}
+	}
+	require.NotEmpty(t, backup)
+	saved, err := os.ReadFile(backup)
 	require.NoError(t, err)
-	assert.NotEqual(t, uuid.Nil, authorityID)
-	assert.NotEmpty(t, d.WorkerID)
-	assert.DirExists(t, d.PolicyDirectory)
-	_, err = app.setupHost(t.Context(), c, nativeBinding(c.proxy.jar))
+	assert.Equal(t, "keep my bytes", string(saved))
+
+	// Edit a skill and call DiffDeveloperSkills.
+	skillMD := filepath.Join(home, ".agents", "skills", "leapmux", "SKILL.md")
+	require.NoError(t, os.WriteFile(skillMD, []byte("# edited\n"), 0o600))
+	r = call(&desktoppb.Request{
+		Method:                 &desktoppb.Request_DiffDeveloperSkills{DiffDeveloperSkills: &pb.DiffWorkerSkillsRequest{SkillNames: []string{"leapmux"}}},
+		ExpectedSessionBinding: binding,
+	})
+	require.Empty(t, r.GetError())
+	require.NotEmpty(t, r.GetDiffDeveloperSkills().GetResults())
+	assert.Equal(t, "modified", r.GetDiffDeveloperSkills().GetResults()[0].GetState())
+
+	// Rotating the session cookie invalidates the old binding.
+	newBinding := login("two")
+	r = call(&desktoppb.Request{
+		Method:                 &desktoppb.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}},
+		ExpectedSessionBinding: binding,
+	})
+	require.Equal(t, errDesktopSessionChanged.Error(), r.GetError())
+
+	r = call(&desktoppb.Request{
+		Method:                 &desktoppb.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}},
+		ExpectedSessionBinding: newBinding,
+	})
+	require.Empty(t, r.GetError())
+
+	// Distributed mode propagates DesktopLocalWorkerManager's worker ID via SidecarInfo and GetDeveloperTools.
+	distConn := &desktopConnection{ctx: t.Context(), proxy: p}
+	distApp := &App{
+		ctx:        t.Context(),
+		connection: distConn,
+		setup:      host,
+		localWorker: &DesktopLocalWorkerManager{
+			state:    desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED,
+			workerID: "dist-worker-99",
+		},
+	}
+	distInfo := distApp.SidecarInfo()
+	assert.Equal(t, desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED, distInfo.GetShellMode())
+	assert.True(t, distInfo.GetLocalWorkerRunning())
+	assert.Equal(t, "dist-worker-99", distInfo.GetLocalWorkerId())
+	distResp, err := distApp.GetDeveloperTools(t.Context(), newBinding, &pb.GetDeveloperToolsRequest{})
 	require.NoError(t, err)
-	require.NoError(t, app.Shutdown())
-	_, online := a.Current()
-	assert.False(t, online)
+	assert.Equal(t, "dist-worker-99", distResp.GetStatus().GetWorkerId())
 }
 
-func TestNativeSetupChecksEachWorkerAndSessionBeforeTheNextFile(t *testing.T) {
-	for _, mode := range []string{"solo", "distributed"} {
-		for _, change := range []string{"renew", "logout", "reauthenticate", "disable", "deregister", "owner", "mode-switch", "shutdown"} {
-			t.Run(mode+"/"+change, func(t *testing.T) {
-				if runtime.GOOS == "windows" {
-					t.Skip("the fixture exercises user command links on Unix")
-				}
-				hub := newFakeLocalWorkerHub(t, "owner", "one")
-				hub.handler.cookieToUser["two"] = "owner"
-				p := mustNewProxy(t, hub.URL)
-				setCookie := func(value string, maxAge int) {
-					p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: value, Path: "/", MaxAge: maxAge}})
-				}
-				setCookie("one", 60)
-				home, err := filepath.EvalSymlinks(t.TempDir())
-				require.NoError(t, err)
-				account := developertools.Account{Home: home, Name: "fixture", ID: "fixture", InstallationID: "test-installation", LocalData: home, RoamingData: home, Documents: home}
-				source := filepath.Join(home, "packaged-cli")
-				require.NoError(t, os.WriteFile(source, []byte("packaged CLI bytes"), 0o600))
-				cfg := developertools.Config{CommandSource: source, Account: func(context.Context) (developertools.Account, error) { return account, nil }, Getenv: func(string) string { return "" }}
-				c := &desktopConnection{ctx: t.Context(), proxy: p}
-				app := &App{setup: developertools.New(cfg), connection: c}
-				cfg.WorkerID = "registered"
-				cfg.PolicyDirectory = t.TempDir()
-				cfg.HubURL = p.endpoint.URL()
-				host := developertools.New(cfg)
-				assoc := new(developertools.SetupAssociation)
-				d, _, err := assoc.Publish(t.Context(), host, hub.handler.hubAuthorityID, "owner")
-				require.NoError(t, err)
-				entry := &managedEntry{proxy: p, inst: &fakeManagedWorker{association: assoc}}
-				if mode == "solo" {
-					c.solo = &soloRuntime{instance: &recordingSoloInstance{association: assoc}}
-				} else {
-					app.localWorker = &DesktopLocalWorkerManager{activeInstance: entry, distributedProxy: p}
-				}
-				bound, err := app.setupHost(t.Context(), c, nativeBinding(c.proxy.jar))
-				require.NoError(t, err)
-				inv, err := bound.Inspect(t.Context(), &pb.InspectSetupRequest{})
-				require.NoError(t, err)
-				require.Equal(t, d.WorkerID, inv.WorkerId)
-				intent := &pb.SetupIntent{DestinationId: inv.DestinationId, Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMMANDS}}
-				preview, err := bound.Preview(t.Context(), &pb.PreviewSetupRequest{Intent: intent})
-				require.NoError(t, err)
-				request := &pb.ApplySetupRequest{OperationId: uuid.NewString(), Intent: intent, ReviewDigest: preview.ReviewDigest, RecoveryScopeId: preview.RecoveryScopeId}
-				var paths []string
-				for _, item := range preview.Changes {
-					if item.Actionable {
-						request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: item.Id, Precondition: item.Precondition, UnitId: item.UnitId})
-						if item.Action == pb.SetupAction_SETUP_ACTION_INSTALL_COMMAND {
-							paths = append(paths, item.Paths[0])
-						}
-					}
-				}
-				require.Len(t, paths, 2)
-				var invalidated bool
-				bound = bound.WithAdmission(func(context.Context) (func(), error) {
-					if invalidated {
-						return func() {}, nil
-					}
-					for _, path := range paths {
-						if _, err := os.Lstat(path); err != nil {
-							continue
-						}
-						invalidated = true
-						switch change {
-						case "renew":
-							setCookie("one", 3600)
-						case "reauthenticate":
-							setCookie("two", 3600)
-						case "logout":
-							_, err := app.EndDesktopSession(t.Context(), nativeBinding(p.jar))
-							require.NoError(t, err)
-						case "disable":
-							if mode == "distributed" {
-								entry.stopRequested.Store(true)
-							} else {
-								assoc.Close()
-							}
-						case "mode-switch":
-							app.beginDisconnect()
-						case "shutdown":
-							app.ops.Close(nil)
-						case "deregister":
-							assoc.Disconnect()
-						case "owner":
-							_, _, err := assoc.Publish(t.Context(), host, hub.handler.hubAuthorityID, "new-owner")
-							require.NoError(t, err)
-						}
-						break
-					}
-					return func() {}, nil
-				})
-				out, err := bound.Apply(t.Context(), request)
-				require.NoError(t, err)
-				require.True(t, invalidated)
-				count := 0
-				for _, path := range paths {
-					if _, err := os.Lstat(path); err == nil {
-						count++
-					}
-				}
-				if change == "renew" {
-					assert.Equal(t, 2, count)
-					assert.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_COMPLETE, out.Receipt.State)
-				} else {
-					assert.Equal(t, 1, count)
-					assert.Equal(t, pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED, out.Receipt.State)
-				}
-			})
-		}
+func TestAppShutdownCancelsAndWaitsForStartupDeveloperToolsRefresh(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+
+	app := NewApp("")
+	app.setup = developertools.New(developertools.Config{
+		Account: func(ctx context.Context) (developertools.Account, error) {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			<-release
+			return developertools.Account{}, ctx.Err()
+		},
+	})
+
+	app.startDeveloperToolsRefresh()
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("startup developer tools refresh did not start")
+	}
+
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- app.Shutdown()
+	}()
+
+	select {
+	case <-canceled:
+	case <-time.After(30 * time.Second):
+		t.Fatal("App.Shutdown did not cancel startup developer tools refresh context")
+	}
+
+	// Shutdown must still be waiting on the in-flight refresh goroutine.
+	select {
+	case err := <-shutdownDone:
+		t.Fatalf("App.Shutdown returned before startup refresh finished (err=%v)", err)
+	default:
+	}
+
+	unblock()
+	select {
+	case err := <-shutdownDone:
+		require.NoError(t, err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("App.Shutdown did not return after startup refresh unblocked")
 	}
 }
 
-func TestManagedWorkerUsesItsOwnVerifiedPolicyDirectory(t *testing.T) {
-	hub := solotest.Start(t)
-	p := mustNewProxy(t, hub.HubURL)
-	p.jar.SetCookies(p.base, hub.HTTPClient.Jar.Cookies(p.base))
-	manager := NewDesktopLocalWorkerManager("", nil, nil)
-	dir := t.TempDir()
-	manager.workersDir = func() (string, error) { return dir, nil }
-	manager.SetDistributedProxy(p)
-	t.Cleanup(manager.CloseAll)
-	app := &App{ctx: t.Context(), connection: &desktopConnection{proxy: p, ctx: t.Context()}, localWorker: manager, setup: developertools.New(developertools.Config{})}
-	status, err := app.SetLocalWorkerEnabled(t.Context(), &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: hub.UserID, ResetEpoch: manager.currentEpoch.id, Enabled: true})
-	require.NoError(t, err)
-	require.NotEqual(t, hub.WorkerID, status.Status.WorkerId)
-	assoc, running, _ := manager.setupAssociation(p)
-	require.True(t, running)
-	var descriptor developertools.SetupDescriptor
-	require.Eventually(t, func() bool { var ok bool; descriptor, ok = assoc.Current(); return ok }, 30*time.Second, 10*time.Millisecond)
-	assert.Equal(t, status.Status.WorkerId, descriptor.WorkerID)
-	assert.Equal(t, hub.UserID, descriptor.OwnerID)
-	expected, err := manager.dataDirFor(hub.HubURL, hub.UserID)
-	require.NoError(t, err)
-	expected, err = filepath.EvalSymlinks(expected)
-	require.NoError(t, err)
-	assert.Equal(t, expected, descriptor.PolicyDirectory)
-	_, err = app.setupHost(t.Context(), app.connection, nativeBinding(p.jar))
-	require.NoError(t, err)
-	_, err = app.SetLocalWorkerEnabled(t.Context(), &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: hub.UserID, ResetEpoch: manager.currentEpoch.id, Enabled: false})
-	require.NoError(t, err)
-	_, online := assoc.Current()
-	assert.False(t, online)
-}
-
-func TestDesktopClaimWaitsForAuthenticatedWorkerStartup(t *testing.T) {
+func TestClaimSetupSuggestion(t *testing.T) {
 	hub := newFakeLocalWorkerHub(t, "owner", "secret")
 	proxy := mustNewProxy(t, hub.URL)
 	proxy.jar.SetCookies(proxy.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "secret", Path: "/"}})
@@ -320,8 +347,7 @@ func TestDesktopClaimWaitsForAuthenticatedWorkerStartup(t *testing.T) {
 		},
 		Getenv: func(string) string { return "" },
 	})
-	manager := &DesktopLocalWorkerManager{state: desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING, distributedProxy: proxy}
-	app := &App{ctx: t.Context(), connection: &desktopConnection{proxy: proxy, ctx: t.Context()}, localWorker: manager, setup: host}
+	app := &App{ctx: t.Context(), connection: &desktopConnection{proxy: proxy, ctx: t.Context()}, setup: host}
 	binding := nativeBinding(proxy.jar)
 	requestID := uuid.NewString()
 	request := &desktoppb.ClaimSetupSuggestionRequest{}
@@ -337,18 +363,15 @@ func TestDesktopClaimWaitsForAuthenticatedWorkerStartup(t *testing.T) {
 
 	reply, err = app.claimSetupSuggestion(t.Context(), binding, requestID, request)
 	require.NoError(t, err)
-	require.True(t, reply.GetTemporarilyUnavailable())
-	assert.False(t, reply.GetClaimed())
-
-	manager.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
+	require.True(t, reply.GetClaimed())
+	// Replaying the same requestID returns the cached true claim.
 	reply, err = app.claimSetupSuggestion(t.Context(), binding, requestID, request)
 	require.NoError(t, err)
 	require.True(t, reply.GetClaimed())
-	assert.False(t, reply.GetTemporarilyUnavailable())
+	// A fresh requestID sees the suggestion as already claimed.
 	reply, err = app.claimSetupSuggestion(t.Context(), binding, uuid.NewString(), request)
 	require.NoError(t, err)
 	assert.False(t, reply.GetClaimed())
-	assert.False(t, reply.GetTemporarilyUnavailable())
 }
 
 func TestDesktopRefusesSetupFromAnUnadoptedSession(t *testing.T) {
@@ -359,191 +382,12 @@ func TestDesktopRefusesSetupFromAnUnadoptedSession(t *testing.T) {
 		return nil, errors.New("unexpected request")
 	})
 	c := &desktopConnection{ctx: t.Context(), proxy: p}
-	a := &App{connection: c, setup: developertools.New(developertools.Config{})}
+	a := &App{ctx: t.Context(), connection: c, setup: developertools.New(developertools.Config{})}
 	for _, binding := range []string{"", "unknown"} {
-		_, err := a.setupHost(t.Context(), c, binding)
+		_, err := a.GetDeveloperTools(t.Context(), binding, &pb.GetDeveloperToolsRequest{})
 		assert.ErrorIs(t, err, errDesktopSessionChanged)
 	}
 	assert.Zero(t, calls.Load())
-}
-
-func TestHistoricalDesktopSetupRequiresTheAuthenticatedHubAndOwner(t *testing.T) {
-	const owner = "fixture-owner"
-	hub := newFakeLocalWorkerHub(t, owner, "owner-session")
-	hub.handler.cookieToUser["other-session"] = "other-user"
-	p := mustNewProxy(t, hub.URL)
-	login := func(token string) string {
-		p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: token, Path: "/"}})
-		return nativeBinding(p.jar)
-	}
-	binding := login("owner-session")
-	authority := hub.handler.hubAuthorityID
-	setAuthority := func(id string) {
-		hub.handler.mu.Lock()
-		defer hub.handler.mu.Unlock()
-		hub.handler.hubAuthorityID = id
-	}
-
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	account := developertools.Account{
-		Home: home, ID: "fixture-account", Name: owner, InstallationID: "fixture-installation",
-		LocalData: home, RoamingData: home, Documents: home,
-	}
-	config := developertools.Config{
-		Account: func(context.Context) (developertools.Account, error) { return account, nil },
-		Getenv:  func(string) string { return "" },
-	}
-	setup := developertools.New(config)
-	config.HubURL, config.WorkerID, config.PolicyDirectory = p.endpoint.URL(), "fixture-worker", t.TempDir()
-	association := new(developertools.SetupAssociation)
-	_, _, err = association.Publish(t.Context(), developertools.New(config), authority, owner)
-	require.NoError(t, err)
-	manager := &DesktopLocalWorkerManager{
-		distributedProxy: p,
-		activeInstance:   &managedEntry{proxy: p, inst: &fakeManagedWorker{association: association}},
-	}
-	app := &App{ctx: t.Context(), setup: setup, localWorker: manager, connection: &desktopConnection{ctx: t.Context(), proxy: p}}
-
-	otherAuthority := uuid.NewString()
-	setAuthority(otherAuthority)
-	_, err = app.setupHost(t.Context(), app.connection, binding)
-	require.ErrorContains(t, err, "no matching verified setup identity")
-	setAuthority(authority)
-
-	inventory, err := nativeSetup(t.Context(), app, binding, &pb.InspectSetupRequest{}, (*developertools.Host).Inspect)
-	require.NoError(t, err)
-	request := &pb.RetireSetupRequest{DestinationId: inventory.GetDestinationId(), RecoveryScopeId: inventory.GetRecoveryScopeId(), OperationId: uuid.NewString()}
-	recorded, err := nativeSetup(t.Context(), app, binding, request, (*developertools.Host).Retire)
-	require.NoError(t, err)
-	require.NotNil(t, recorded.GetReceipt())
-	association.Close()
-	manager.activeInstance = nil
-
-	lookup := &pb.GetSetupResultRequest{DestinationId: request.GetDestinationId(), RecoveryScopeId: request.GetRecoveryScopeId(), OperationId: request.GetOperationId()}
-	for _, tc := range []struct {
-		name, authority, session, failure string
-	}{
-		{name: "same Hub and owner", authority: authority, session: "owner-session"},
-		{name: "different Hub at the same URL", authority: otherAuthority, session: "owner-session", failure: "original setup route"},
-		{name: "different authenticated owner", authority: authority, session: "other-session", failure: "original setup route"},
-		{name: "missing Hub identity", session: "owner-session", failure: "valid setup authority"},
-		{name: "invalid Hub identity", authority: p.endpoint.URL(), session: "owner-session", failure: "valid setup authority"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setAuthority(tc.authority)
-			result, err := nativeSetupRequest(t.Context(), app, login(tc.session), true, lookup, (*developertools.Host).Result)
-			if tc.failure != "" {
-				require.ErrorContains(t, err, tc.failure)
-				require.Nil(t, result)
-				return
-			}
-			require.NoError(t, err)
-			assert.True(t, proto.Equal(recorded.GetReceipt(), result.GetReceipt()))
-		})
-	}
-}
-
-func TestNativeSetupReplacesOnlyTheReviewedFileAndReturnsItsBackup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the fixture exercises a foreign Unix command symlink")
-	}
-	hub := newFakeLocalWorkerHub(t, "owner", "one")
-	hub.handler.cookieToUser["two"] = "owner"
-	p := mustNewProxy(t, hub.URL)
-	login := func(token string) {
-		p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: token, Path: "/"}})
-	}
-	login("one")
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	dir := filepath.Join(home, ".local", "bin")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	original := filepath.Join(dir, "leapmux")
-	foreign := filepath.Join(dir, "lmx")
-	external := filepath.Join(home, "external")
-	source := filepath.Join(home, "packaged")
-	require.NoError(t, os.WriteFile(original, []byte("keep my bytes"), 0o600))
-	require.NoError(t, os.WriteFile(external, []byte("external bytes"), 0o600))
-	require.NoError(t, os.WriteFile(source, []byte("package bytes"), 0o600))
-	require.NoError(t, os.Symlink(external, foreign))
-	host := developertools.New(developertools.Config{CommandSource: source, Account: func(context.Context) (developertools.Account, error) {
-		return developertools.Account{Home: home, ID: "id", Name: "owner", InstallationID: "machine"}, nil
-	}, Getenv: func(string) string { return "" }})
-	app := &App{connection: &desktopConnection{ctx: t.Context(), proxy: p}, setup: host}
-	var output bytes.Buffer
-	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
-	call := func(req *desktoppb.Request) *desktoppb.Response {
-		t.Helper()
-		req.RequestId = uuid.NewString()
-		session.handleRequest(t.Context(), req, nil)
-		f, err := ReadFrame(&output)
-		require.NoError(t, err)
-		return f.GetResponse()
-	}
-	binding := nativeBinding(p.jar)
-	r := call(&desktoppb.Request{Method: &desktoppb.Request_InspectSetup{InspectSetup: &pb.InspectSetupRequest{}}, ExpectedSessionBinding: binding})
-	require.Empty(t, r.Error)
-	inv := r.GetInspectSetup()
-	require.NotNil(t, inv)
-	require.Empty(t, inv.WorkerId)
-	intent := &pb.SetupIntent{DestinationId: inv.DestinationId, Mode: pb.SetupMode_SETUP_MODE_CONFIGURE, Tools: []pb.SetupTool{pb.SetupTool_SETUP_TOOL_COMMANDS}}
-	for _, resource := range inv.Resources {
-		if resource.Path == original {
-			intent.Repairs = []*pb.SetupRepair{{ResourceId: resource.Id, Revision: resource.Revision, Decision: pb.SetupEditDecision_SETUP_EDIT_DECISION_BACK_UP_AND_REPLACE}}
-		}
-	}
-	require.Len(t, intent.Repairs, 1)
-	r = call(&desktoppb.Request{Method: &desktoppb.Request_PreviewSetup{PreviewSetup: &pb.PreviewSetupRequest{Intent: intent}}, ExpectedSessionBinding: binding})
-	require.Empty(t, r.Error)
-	preview := r.GetPreviewSetup()
-	request := &pb.ApplySetupRequest{Intent: intent, OperationId: uuid.NewString(), ReviewDigest: preview.ReviewDigest, RecoveryScopeId: preview.RecoveryScopeId}
-	for _, change := range preview.Changes {
-		if change.Actionable {
-			request.Approved = append(request.Approved, &pb.SetupApproval{ChangeId: change.Id, Precondition: change.Precondition, UnitId: change.UnitId})
-		}
-	}
-	require.NotEmpty(t, request.Approved)
-	apply := &desktoppb.Request{Method: &desktoppb.Request_ApplySetup{ApplySetup: request}, ExpectedSessionBinding: binding}
-	r = call(apply)
-	require.Empty(t, r.Error)
-	receipt := r.GetApplySetup().GetReceipt()
-	require.NotNil(t, receipt)
-	var backup string
-	for _, item := range receipt.Items {
-		if item.BackupPath != "" {
-			backup = item.BackupPath
-		}
-	}
-	require.NotEmpty(t, backup)
-	saved, err := os.ReadFile(backup)
-	require.NoError(t, err)
-	assert.Equal(t, "keep my bytes", string(saved))
-	retained, err := os.Readlink(foreign)
-	require.NoError(t, err)
-	assert.Equal(t, external, retained)
-	trace := &pb.GetSetupResultRequest{DestinationId: inv.DestinationId, OperationId: request.OperationId}
-	lookup := &desktoppb.Request{Method: &desktoppb.Request_GetSetupResult{GetSetupResult: trace}, ExpectedSessionBinding: binding}
-	login("two")
-	require.NotEmpty(t, call(lookup).Error)
-	lookup.ExpectedSessionBinding = nativeBinding(p.jar)
-	r = call(lookup)
-	require.Empty(t, r.Error)
-	assert.Equal(t, receipt.JournalRevision, r.GetGetSetupResult().GetReceipt().GetJournalRevision())
-	apply.ExpectedSessionBinding = nativeBinding(p.jar)
-	request.OperationId = uuid.NewString()
-	assert.NotEmpty(t, call(apply).Error)
-}
-
-func TestLocalWorkerResetBlocksStandaloneSetupUntilTeardownFinishes(t *testing.T) {
-	hub := newFakeLocalWorkerHub(t, "owner", "session")
-	p := mustNewProxy(t, hub.URL)
-	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "session", Path: "/"}})
-	c := &desktopConnection{ctx: t.Context(), proxy: p}
-	manager := &DesktopLocalWorkerManager{distributedProxy: p, latestReset: make(chan struct{}), state: desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED}
-	app := &App{connection: c, localWorker: manager, setup: developertools.New(developertools.Config{})}
-	_, err := app.setupHost(t.Context(), c, nativeBinding(p.jar))
-	require.ErrorContains(t, err, "no matching verified setup identity")
 }
 
 func TestNativeReadCancellationReachesTheHubAndLeavesTheNextReadActive(t *testing.T) {
@@ -562,13 +406,13 @@ func TestNativeReadCancellationReachesTheHubAndLeavesTheNextReadActive(t *testin
 			return nil
 		}
 	}
-	app := &App{connection: &desktopConnection{ctx: t.Context(), proxy: p}, setup: developertools.New(developertools.Config{})}
+	app := &App{ctx: t.Context(), connection: &desktopConnection{ctx: t.Context(), proxy: p}, setup: developertools.New(developertools.Config{})}
 	var output bytes.Buffer
 	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
 	start := func(id string) (context.Context, <-chan struct{}) {
 		t.Helper()
 		done := make(chan struct{})
-		req := &desktoppb.Request{RequestId: id, ExpectedSessionBinding: nativeBinding(p.jar), Method: &desktoppb.Request_InspectSetup{InspectSetup: &pb.InspectSetupRequest{}}}
+		req := &desktoppb.Request{RequestId: id, ExpectedSessionBinding: nativeBinding(p.jar), Method: &desktoppb.Request_GetDeveloperTools{GetDeveloperTools: &pb.GetDeveloperToolsRequest{}}}
 		go func() { defer close(done); session.handleRequest(t.Context(), req, nil) }()
 		select {
 		case ctx := <-entered:
@@ -671,4 +515,57 @@ func TestEndDesktopSessionRPCRejectsConflictingBindings(t *testing.T) {
 	assert.Empty(t, logout(binding).Error)
 	assert.Empty(t, p.jar.Cookies(p.base))
 	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestDesktopSetDeveloperToolsRejectsSessionRotationBeforeMutation(t *testing.T) {
+	hub := newFakeLocalWorkerHub(t, "owner", "one")
+	p := mustNewProxy(t, hub.URL)
+	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "one", Path: "/"}})
+	binding := nativeBinding(p.jar)
+
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	enteredAccount := make(chan struct{})
+	releaseAccount := make(chan struct{})
+	host := developertools.New(developertools.Config{
+		Account: func(ctx context.Context) (developertools.Account, error) {
+			close(enteredAccount)
+			select {
+			case <-releaseAccount:
+			case <-ctx.Done():
+				return developertools.Account{}, ctx.Err()
+			}
+			return developertools.Account{
+				Home: home, ID: "id", Name: "owner", InstallationID: "machine",
+				LocalData: home, RoamingData: home, Documents: home,
+			}, nil
+		},
+		Getenv: func(string) string { return "" },
+	})
+	app := &App{ctx: t.Context(), connection: &desktopConnection{ctx: t.Context(), proxy: p}, setup: host}
+
+	errCh := make(chan error, 1)
+	go func() {
+		on := true
+		_, setErr := app.SetDeveloperTools(t.Context(), binding, &pb.SetDeveloperToolsRequest{Agents: &on})
+		errCh <- setErr
+	}()
+
+	select {
+	case <-enteredAccount:
+	case <-time.After(30 * time.Second):
+		t.Fatal("SetDeveloperTools did not reach account resolution")
+	}
+
+	// Rotate the Desktop session while SetDeveloperTools is in flight before acquiring the lock.
+	p.jar.SetCookies(p.base, []*http.Cookie{{Name: sessioncookie.Name, Value: "two", Path: "/"}})
+	close(releaseAccount)
+
+	select {
+	case setErr := <-errCh:
+		require.ErrorIs(t, setErr, errDesktopSessionChanged)
+	case <-time.After(30 * time.Second):
+		t.Fatal("SetDeveloperTools did not return after session rotation")
+	}
+	assert.NoDirExists(t, filepath.Join(home, ".agents", "skills", "leapmux"), "rotated session must not mutate disk")
 }

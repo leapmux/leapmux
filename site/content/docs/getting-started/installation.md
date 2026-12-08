@@ -27,7 +27,7 @@ The [Download page](/download/) links each installer of the newest release direc
 
 | Platform | Artifact | Bundled CLI |
 | --- | --- | --- |
-| macOS (`arm64`) | `LeapMuxDesktop_<version>_arm64.dmg` | Choose where to install `leapmux` and `lmx` in [Preferences → Developer tools](/docs/using/cli-guide/#set-up-developer-tools) |
+| macOS (`arm64`) | `LeapMuxDesktop_<version>_arm64.dmg` | Turn on **Terminal** in [Preferences → Developer tools](/docs/using/cli-guide/#set-up-developer-tools) |
 | Windows (`amd64`) | `LeapMuxDesktop_<version>_x64.msi` | Installs `cli\leapmux.exe` and adds it to your user `PATH` |
 | Linux `.deb` (`amd64`, `arm64`) | `leapmux-desktop_<version>_amd64.deb`, `leapmux-desktop_<version>_arm64.deb` | Installs `/usr/bin/leapmux` |
 | Linux `.AppImage` (`amd64`, `arm64`) | `leapmux-desktop_<version>_x86_64.AppImage`, `leapmux-desktop_<version>_aarch64.AppImage` | No bundled CLI. Use the `.deb` or standalone binary for local commands and shell completion. Preferences can still install Agent Skills. |

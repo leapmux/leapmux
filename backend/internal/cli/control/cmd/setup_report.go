@@ -6,239 +6,328 @@ import (
 	"io"
 	"strings"
 
-	"github.com/leapmux/leapmux/developertools"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/util/termsanitize"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
-type setupOutstandingItem struct {
-	OperationID   string   `json:"operation_id"`
-	ResourceID    string   `json:"resource_id"`
-	Revision      string   `json:"revision,omitempty"`
-	NextAction    string   `json:"next_action"`
-	Detail        string   `json:"detail,omitempty"`
-	Paths         []string `json:"paths,omitempty"`
-	BackupPath    string   `json:"backup_path,omitempty"`
-	ManualCommand string   `json:"manual_command,omitempty"`
-}
 type setupDestinationResult struct {
-	recoveryScopeID string
-	outgoingBatchID string
-	Blocked         []string                 `json:"blocked,omitempty"`
-	Outstanding     []setupOutstandingItem   `json:"outstanding,omitempty"`
-	WorkerID        string                   `json:"worker_id,omitempty"`
-	DestinationID   string                   `json:"destination_id,omitempty"`
-	OperationID     string                   `json:"operation_id,omitempty"`
-	Error           string                   `json:"error,omitempty"`
-	Skipped         string                   `json:"skipped,omitempty"`
-	Status          *pb.InspectSetupResponse `json:"-"`
-	Review          *pb.PreviewSetupResponse `json:"-"`
-	Receipt         *pb.SetupReceipt         `json:"-"`
-	History         []*pb.SetupResultSummary `json:"history,omitempty"`
-	intent          *pb.SetupIntent
-	approved        []*pb.SetupApproval
+	WorkerID string                        `json:"worker_id,omitempty"`
+	Offline  bool                          `json:"offline,omitempty"`
+	Error    string                        `json:"error,omitempty"`
+	Status   *pb.GetDeveloperToolsResponse `json:"-"`
+	Result   *pb.SetDeveloperToolsResponse `json:"-"`
 }
 
 func (r setupDestinationResult) MarshalJSON() ([]byte, error) {
 	type fields setupDestinationResult
-	// Protobuf JSON preserves the option oneof and the symbolic enum values.
 	out := struct {
 		fields
-		Status  json.RawMessage `json:"status,omitempty"`
-		Review  json.RawMessage `json:"review,omitempty"`
-		Receipt json.RawMessage `json:"receipt,omitempty"`
+		Status json.RawMessage `json:"status,omitempty"`
+		Result json.RawMessage `json:"result,omitempty"`
 	}{fields: fields(r)}
-	for _, entry := range []struct {
-		msg proto.Message
-		dst *json.RawMessage
-	}{{r.Status, &out.Status}, {r.Review, &out.Review}, {r.Receipt, &out.Receipt}} {
-		if entry.msg.ProtoReflect().IsValid() {
-			raw, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(entry.msg)
-			if err != nil {
-				return nil, err
-			}
-			*entry.dst = raw
+	opts := protojson.MarshalOptions{UseProtoNames: true}
+	if r.Status != nil {
+		raw, err := opts.Marshal(r.Status)
+		if err != nil {
+			return nil, err
 		}
+		out.Status = raw
+	}
+	if r.Result != nil {
+		raw, err := opts.Marshal(r.Result)
+		if err != nil {
+			return nil, err
+		}
+		out.Result = raw
 	}
 	return json.Marshal(out)
 }
 
-type setupReport struct {
-	BatchID      string                         `json:"batch_id,omitempty"`
-	Destinations []*setupDestinationResult      `json:"destinations"`
-	Outgoing     []developertools.OutgoingBatch `json:"outgoing,omitempty"`
-	showStatus   bool
+func (r *setupDestinationResult) effectiveStatus() *pb.DeveloperToolsStatus {
+	if r.Result != nil && r.Result.GetStatus() != nil {
+		return r.Result.GetStatus()
+	}
+	if r.Status != nil {
+		return r.Status.GetStatus()
+	}
+	return nil
 }
 
 func (r *setupDestinationResult) label() string {
-	if r.Status != nil {
-		label := fmt.Sprintf("%s@%s (%s)", r.Status.Account, r.Status.Hostname, r.DestinationID)
-		if r.WorkerID != "" {
-			label += " · Worker " + r.WorkerID
+	st := r.effectiveStatus()
+	if st != nil {
+		acct := strings.TrimSpace(st.GetAccount())
+		host := strings.TrimSpace(st.GetHostname())
+		if acct != "" && host != "" {
+			if r.WorkerID != "" {
+				return fmt.Sprintf("%s (%s@%s)", r.WorkerID, acct, host)
+			}
+			return fmt.Sprintf("%s@%s", acct, host)
 		}
-		return label
+		if host != "" {
+			return host
+		}
+		if acct != "" {
+			return acct
+		}
 	}
 	if r.WorkerID != "" {
 		return r.WorkerID
 	}
 	return "This computer"
 }
-func (r setupReport) RenderText(w io.Writer) error {
-	for _, row := range r.Destinations {
-		if _, err := fmt.Fprintln(w, termsanitize.SingleLine(row.label())); err != nil {
+
+type setupReport struct {
+	Destinations []*setupDestinationResult `json:"destinations"`
+	DryRun       bool                      `json:"dry_run,omitempty"`
+	showStatus   bool
+	turningOff   bool
+}
+
+type setupStatusTableRow struct {
+	Destination string `table:"DESTINATION"`
+	Terminal    string `table:"TERMINAL"`
+	Agents      string `table:"CODING AGENTS"`
+}
+
+func setupShellName(s *pb.SetupShellStatus) string {
+	if s.GetLabel() != "" {
+		return s.GetLabel()
+	}
+	return strings.ToLower(strings.TrimPrefix(s.GetShell().String(), "SETUP_SHELL_"))
+}
+
+func allSetupNotes(st *pb.DeveloperToolsStatus) []*pb.SetupNote {
+	if st == nil {
+		return nil
+	}
+	termNotes := st.GetTerminal().GetNotes()
+	agNotes := st.GetAgents().GetNotes()
+	if len(termNotes) == 0 && len(agNotes) == 0 {
+		return nil
+	}
+	out := make([]*pb.SetupNote, 0, len(termNotes)+len(agNotes))
+	out = append(out, termNotes...)
+	out = append(out, agNotes...)
+	return out
+}
+
+func formatCapabilitySummary(st *pb.DeveloperToolsStatus, capKind pb.SetupCapability) string {
+	if st == nil {
+		return "unknown"
+	}
+	var capSt *pb.SetupCapabilityStatus
+	if capKind == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL {
+		capSt = st.GetTerminal()
+	} else {
+		capSt = st.GetAgents()
+	}
+	if capSt == nil {
+		return "off"
+	}
+	noteCount := len(capSt.GetNotes())
+	switch capSt.GetState() {
+	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON:
+		if capKind == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL {
+			if noteCount > 0 {
+				return fmt.Sprintf("on (%s)", pluralize(noteCount, "note", "notes"))
+			}
+			var shells []string
+			for _, s := range capSt.GetShells() {
+				if s.GetConfigured() {
+					shells = append(shells, setupShellName(s))
+				}
+			}
+			if len(shells) > 0 {
+				return fmt.Sprintf("on (%s)", strings.Join(shells, ", "))
+			}
+			return "on"
+		}
+		if noteCount > 0 {
+			return fmt.Sprintf("on (%d/%d skills, %s)", capSt.GetInstalledSkills(), capSt.GetTotalSkills(), pluralize(noteCount, "note", "notes"))
+		}
+		return fmt.Sprintf("on (%d/%d skills)", capSt.GetInstalledSkills(), capSt.GetTotalSkills())
+	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE:
+		if reason := capSt.GetUnavailableReason(); reason != "" {
+			return "unavailable (" + reason + ")"
+		}
+		return "unavailable"
+	default:
+		if noteCount > 0 {
+			return fmt.Sprintf("off (%s)", pluralize(noteCount, "note", "notes"))
+		}
+		return "off"
+	}
+}
+
+func formatNoteText(n *pb.SetupNote) string {
+	if n.GetTitle() != "" && n.GetMessage() != "" {
+		return n.GetTitle() + ": " + n.GetMessage()
+	}
+	if n.GetMessage() != "" {
+		return n.GetMessage()
+	}
+	return n.GetTitle()
+}
+
+func writeSetupNote(w io.Writer, prefix string, n *pb.SetupNote, includePath bool) error {
+	text := formatNoteText(n)
+	if _, err := fmt.Fprintf(w, "%s%s", prefix, termsanitize.SingleLine(text)); err != nil {
+		return err
+	}
+	if includePath && n.GetPath() != "" && !strings.Contains(text, n.GetPath()) {
+		if _, err := fmt.Fprintf(w, " (%s)", termsanitize.SingleLine(n.GetPath())); err != nil {
 			return err
 		}
-		for _, reason := range row.Blocked {
-			if _, err := fmt.Fprintln(w, "  "+termsanitize.SingleLine(reason)); err != nil {
-				return err
-			}
-		}
-		if row.Skipped != "" || row.Error != "" {
-			if _, err := fmt.Fprintln(w, "  "+termsanitize.SingleLine(row.Skipped+row.Error)); err != nil {
-				return err
-			}
-		}
-		if row.OperationID != "" {
-			if _, err := fmt.Fprintln(w, "  Operation "+row.OperationID); err != nil {
-				return err
-			}
-		}
-		if r.showStatus && row.Status != nil {
-			for _, s := range row.Status.InstalledShells {
-				if _, err := fmt.Fprintf(w, "  %s  %s  %s  %s\n", shellName(s.Shell), termsanitize.SingleLine(s.Executable), termsanitize.SingleLine(s.ProfileId), termsanitize.SingleLine(s.InteractiveProfile)); err != nil {
-					return err
-				}
-			}
-			for _, shell := range row.Status.OtherDetectedShells {
-				if _, err := fmt.Fprintln(w, "  Other detected shell: "+termsanitize.SingleLine(shell)); err != nil {
-					return err
-				}
-			}
-			for _, o := range row.Status.Options {
-				if _, err := fmt.Fprintf(w, "  %s  selected=%t  %s\n", termsanitize.SingleLine(setupKeyName(o.Key)), optionValue(o), termsanitize.SingleLine(o.Reason)); err != nil {
-					return err
-				}
-			}
-			for _, v := range row.Status.Resources {
-				if _, err := fmt.Fprintf(w, "  %s  %s  %s  %s  id=%s revision=%s\n", termsanitize.SingleLine(v.Name), strings.TrimPrefix(v.State.String(), "SETUP_STATE_"), termsanitize.SingleLine(v.Path), termsanitize.SingleLine(v.Reason), termsanitize.SingleLine(v.Id), termsanitize.SingleLine(v.Revision)); err != nil {
-					return err
-				}
-				if v.Key.GetCliDirectory() == pb.SetupDirectory_SETUP_DIRECTORY_USER {
-					command := termsanitize.SingleLine(v.Name)
-					var line string
-					if v.PathWinner != "" {
-						line = "First " + command + " on the inspected PATH: " + termsanitize.SingleLine(v.PathWinner)
-					} else if v.ResolvedPath != "" {
-						line = "Discovered " + command + " candidate: " + termsanitize.SingleLine(v.ResolvedPath)
-					}
-					if line != "" {
-						if _, err := fmt.Fprintln(w, "    "+line); err != nil {
-							return err
-						}
-					}
-				}
-			}
-		}
-		if row.Review != nil && row.Receipt == nil {
-			if err := printReview(w, row.Review); err != nil {
-				return err
-			}
-		}
-		if receipt := row.Receipt; receipt != nil {
-			if _, err := fmt.Fprintf(w, "  %s  %s\n", termsanitize.SingleLine(receipt.OperationId), strings.TrimPrefix(receipt.State.String(), "SETUP_RUN_STATE_")); err != nil {
-				return err
-			}
-			for _, v := range receipt.Items {
-				if _, err := fmt.Fprintf(w, "  %s  %s\n", strings.TrimPrefix(v.Outcome.String(), "SETUP_OUTCOME_"), termsanitize.SingleLine(v.Detail)); err != nil {
-					return err
-				}
-				for _, path := range v.Paths {
-					if _, err := fmt.Fprintln(w, "    "+termsanitize.SingleLine(path)); err != nil {
-						return err
-					}
-				}
-				if v.BackupPath != "" {
-					if _, err := fmt.Fprintln(w, "    Backup: "+termsanitize.SingleLine(v.BackupPath)); err != nil {
-						return err
-					}
-				}
-				if v.SuccessorOperationId != "" {
-					if _, err := fmt.Fprintln(w, "    Successor operation: "+termsanitize.SingleLine(v.SuccessorOperationId)); err != nil {
-						return err
-					}
-				}
-				if v.SuccessorUnitId != "" {
-					if _, err := fmt.Fprintln(w, "    Successor unit: "+termsanitize.SingleLine(v.SuccessorUnitId)); err != nil {
-						return err
-					}
-				}
-				if v.CanSupersede {
-					if _, err := fmt.Fprintln(w, "    Review unit: "+termsanitize.SingleLine(v.UnitId)); err != nil {
-						return err
-					}
-				}
-				if v.NextAction != 0 {
-					if _, err := fmt.Fprintf(w, "    %s  %s\n", strings.TrimPrefix(v.NextAction.String(), "SETUP_RECOVERY_"), termsanitize.SingleLine(v.ResourceId)); err != nil {
-						return err
-					}
-				}
-				if v.ManualCommand != "" {
-					if _, err := fmt.Fprintln(w, "    "+termsanitize.SingleLine(v.ManualCommand)); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		for _, v := range row.Outstanding {
-			if _, err := fmt.Fprintf(w, "  %s  resource=%s  operation=%s  %s\n", strings.TrimPrefix(v.NextAction, "SETUP_RECOVERY_"), termsanitize.SingleLine(v.ResourceID), termsanitize.SingleLine(v.OperationID), termsanitize.SingleLine(v.Detail)); err != nil {
-				return err
-			}
-		}
-		for _, h := range row.History {
-			if _, err := fmt.Fprintf(w, "  %s  %s  %d outstanding\n", termsanitize.SingleLine(h.OperationId), h.State, h.OutstandingItems); err != nil {
-				return err
-			}
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
+		return err
+	}
+	if manual := strings.TrimSpace(n.GetManualLine()); manual != "" {
+		if _, err := fmt.Fprintf(w, "    %s\n", termsanitize.SingleLine(manual)); err != nil {
+			return err
 		}
 	}
-	for _, batch := range r.Outgoing {
-		for _, d := range batch.Destinations {
-			if _, err := fmt.Fprintf(w, "Dispatch %s  %s  %s  %s\n", batch.BatchID, d.OperationID, termsanitize.SingleLine(d.DestinationID), d.Admission); err != nil {
+	return nil
+}
+
+func (r setupReport) RenderText(w io.Writer) error {
+	if len(r.Destinations) == 0 {
+		_, err := fmt.Fprintln(w, "No Workers owned by this account.")
+		return err
+	}
+	if r.showStatus {
+		rows := make([]setupStatusTableRow, 0, len(r.Destinations))
+		for _, d := range r.Destinations {
+			destLabel := termsanitize.SingleLine(d.label())
+			switch {
+			case d.Offline:
+				rows = append(rows, setupStatusTableRow{Destination: destLabel, Terminal: "offline", Agents: "offline"})
+			case d.Error != "":
+				msg := "error: " + termsanitize.SingleLine(d.Error)
+				rows = append(rows, setupStatusTableRow{Destination: destLabel, Terminal: msg, Agents: ""})
+			default:
+				rows = append(rows, setupStatusTableRow{
+					Destination: destLabel,
+					Terminal:    termsanitize.SingleLine(formatCapabilitySummary(d.effectiveStatus(), pb.SetupCapability_SETUP_CAPABILITY_TERMINAL)),
+					Agents:      termsanitize.SingleLine(formatCapabilitySummary(d.effectiveStatus(), pb.SetupCapability_SETUP_CAPABILITY_AGENTS)),
+				})
+			}
+		}
+		if err := cli.WriteTableWithOptions(w, rows, cli.TableOptions{}); err != nil {
+			return err
+		}
+		for _, d := range r.Destinations {
+			notes := allSetupNotes(d.effectiveStatus())
+			if len(notes) == 0 {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "\nNotes for %s:\n", termsanitize.SingleLine(d.label())); err != nil {
+				return err
+			}
+			for _, n := range notes {
+				if err := writeSetupNote(w, "  - ", n, true); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	for i, d := range r.Destinations {
+		if i > 0 {
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
+		}
+		destLabel := termsanitize.SingleLine(d.label())
+		if d.Offline {
+			if _, err := fmt.Fprintf(w, "%s: offline (skipped)\n", destLabel); err != nil {
+				return err
+			}
+			continue
+		}
+		if d.Error != "" {
+			if _, err := fmt.Fprintf(w, "%s: error: %s\n", destLabel, termsanitize.SingleLine(d.Error)); err != nil {
+				return err
+			}
+			continue
+		}
+		if r.DryRun {
+			if _, err := fmt.Fprintf(w, "Preview for %s (dry run):\n", destLabel); err != nil {
+				return err
+			}
+			changes := d.Result.GetChanges()
+			if len(changes) == 0 {
+				if _, err := fmt.Fprintln(w, "  No changes needed."); err != nil {
+					return err
+				}
+			}
+			for _, ch := range changes {
+				paths := strings.Join(ch.GetPaths(), ", ")
+				if paths != "" {
+					if _, err := fmt.Fprintf(w, "  %s (%s)\n",
+						termsanitize.SingleLine(ch.GetSummary()),
+						termsanitize.SingleLine(paths),
+					); err != nil {
+						return err
+					}
+				} else {
+					if _, err := fmt.Fprintf(w, "  %s\n", termsanitize.SingleLine(ch.GetSummary())); err != nil {
+						return err
+					}
+				}
+			}
+			for _, warn := range d.Result.GetWarnings() {
+				if _, err := fmt.Fprintf(w, "  Warning: %s\n", termsanitize.SingleLine(warn)); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+
+		st := d.effectiveStatus()
+		if len(r.Destinations) == 1 && !r.turningOff && st != nil && st.GetTerminal().GetState() == pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON {
+			if _, err := fmt.Fprintln(w, "Done. Open a new terminal to use lmx."); err != nil {
+				return err
+			}
+		} else {
+			if _, err := fmt.Fprintf(w, "%s: done (terminal: %s; coding agents: %s)\n",
+				destLabel,
+				termsanitize.SingleLine(formatCapabilitySummary(st, pb.SetupCapability_SETUP_CAPABILITY_TERMINAL)),
+				termsanitize.SingleLine(formatCapabilitySummary(st, pb.SetupCapability_SETUP_CAPABILITY_AGENTS)),
+			); err != nil {
+				return err
+			}
+		}
+		for _, warn := range d.Result.GetWarnings() {
+			if _, err := fmt.Fprintf(w, "  Warning: %s\n", termsanitize.SingleLine(warn)); err != nil {
+				return err
+			}
+		}
+		for _, n := range allSetupNotes(st) {
+			if err := writeSetupNote(w, "  Note: ", n, true); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
 }
-func blockedSetupOutcome(o pb.SetupOutcome) bool {
-	switch o {
-	case pb.SetupOutcome_SETUP_OUTCOME_APPLIED, pb.SetupOutcome_SETUP_OUTCOME_UNCHANGED, pb.SetupOutcome_SETUP_OUTCOME_SKIPPED, pb.SetupOutcome_SETUP_OUTCOME_KEPT:
-		return false
-	default:
-		return true
-	}
-}
-func finishSetup(inv *cli.Invocation, r setupReport) (any, error) {
+
+func finishSetup(inv *cli.Invocation, report setupReport) (any, error) {
 	failed := false
-	for _, d := range r.Destinations {
-		failed = failed || d.Error != "" || len(d.Blocked) > 0
-		if receipt := d.Receipt; receipt != nil {
-			failed = failed || receipt.State == pb.SetupRunState_SETUP_RUN_STATE_INTERRUPTED || receipt.State == pb.SetupRunState_SETUP_RUN_STATE_IN_PROGRESS
-			for _, it := range receipt.Items {
-				failed = failed || blockedSetupOutcome(it.Outcome)
-			}
-		} else if d.Review != nil {
-			for _, it := range d.Review.Changes {
-				failed = failed || !it.Actionable && blockedSetupOutcome(it.Outcome)
-			}
+	for _, d := range report.Destinations {
+		if d.Error != "" {
+			failed = true
+			break
 		}
 	}
 	if !failed {
-		return r, nil
+		return report, nil
 	}
-	if err := inv.Printer.Result(r); err != nil {
+	if err := inv.Printer.Result(report); err != nil {
 		return nil, err
 	}
 	return nil, &cli.ExitStatus{Code: cli.ExitFailure}

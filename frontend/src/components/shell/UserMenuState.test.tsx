@@ -6,8 +6,19 @@ import { cleanup, render, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
+import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
-import { closePreferences, openDeveloperToolsFromNativeMenu, openPreferences, PreferencesAddress, showPreferencesDialog } from './UserMenuState'
+import {
+  clearDeveloperToolsTarget,
+  closePreferences,
+  developerToolsTarget,
+  openDeveloperTools,
+  openDeveloperToolsFromNativeMenu,
+  openPreferences,
+  PreferencesAddress,
+  showPreferencesDialog,
+} from './UserMenuState'
 
 vi.mock('~/components/common/Toast', () => ({
   showWarnToast: vi.fn(),
@@ -194,6 +205,36 @@ describe('preferences address', () => {
     openPreferences('appearance')
     closePreferences()
     expect(showPreferencesDialog()).toBeNull()
+  })
+
+  it('stores developerToolsTarget and clears it on closePreferences and trust-scope abort', async () => {
+    mountAddress()
+    const controller = new AbortController()
+    const clearScopeReader = setWorkerTrustScopeReader(() => ({
+      userId: 'u-1',
+      storageAccount: storageAccountFor(TEST_HUB, 'u-1'),
+      generation: 1,
+      signal: controller.signal,
+    }))
+    try {
+      openDeveloperTools('w-remote')
+      await waitFor(() => expect(showPreferencesDialog()).toBe('developer-tools'))
+      expect(developerToolsTarget()).toBe('w-remote')
+
+      closePreferences()
+      await waitFor(() => expect(showPreferencesDialog()).toBeNull())
+      expect(developerToolsTarget()).toBeNull()
+
+      openDeveloperTools('desktop')
+      expect(developerToolsTarget()).toBe('desktop')
+      controller.abort()
+      expect(developerToolsTarget()).toBeNull()
+
+      clearDeveloperToolsTarget()
+    }
+    finally {
+      clearScopeReader()
+    }
   })
 })
 

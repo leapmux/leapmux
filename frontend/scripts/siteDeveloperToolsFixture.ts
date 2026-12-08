@@ -1,148 +1,116 @@
-import type { setupClient as realSetupClient, SetupDestination } from '../src/api/developerTools'
+import type { developerToolsClient as realClient, SetupMachine } from '../src/api/developerTools'
 import { create } from '@bufbuild/protobuf'
-import { InspectSetupResponseSchema, PreviewSetupResponseSchema, SetupAction, SetupDirectory, SetupShell, SetupState, SetupTool } from '../src/generated/proto/leapmux/v1/setup_pb'
+import {
+  DeveloperToolsStatusSchema,
+  GetDeveloperToolsResponseSchema,
+  SetupCapability,
+  SetupCapabilityState,
+  SetupCapabilityStatusSchema,
+  SetupNoteKind,
+  SetupShell,
+} from '../src/generated/proto/leapmux/v1/setup_pb'
 
-export { checkedReceipt, reconcileSetupRoutes, reviewedRequest, setupPickerRoutes, visitSetupDestinations } from '../src/api/developerTools'
-
-const windows = create(InspectSetupResponseSchema, {
-  account: 'dev',
-  hostname: 'build-win',
-  os: 'Windows',
-  home: 'C:\\Users\\dev',
-  destinationId: 'windows',
-  workerId: 'build-win',
-  recoveryScopeId: 'windows-review',
-  options: [
-    {
-      key: {
-        option: { case: 'tool', value: SetupTool.COMMANDS },
-      },
-      applicable: true,
-      selectedByDefault: true,
-    },
-    {
-      key: {
-        option: { case: 'cliDirectory', value: SetupDirectory.USER },
-      },
-      applicable: true,
-      selectedByDefault: true,
-    },
-  ],
-  resources: [
-    {
-      name: 'lmx.exe',
-      path: 'C:\\Users\\dev\\AppData\\Local\\LeapMux\\bin\\lmx.exe',
-      key: {
-        option: { case: 'cliDirectory', value: SetupDirectory.USER },
-      },
-      state: SetupState.ABSENT,
-    },
-    {
-      name: 'PowerShell profile',
-      key: {
-        option: { case: 'startupProfileId', value: 'windows-powershell' },
-      },
-      state: SetupState.NEEDS_REVIEW,
-      reason: 'Confirm the profile in the intended PowerShell host.',
-    },
-    {
-      name: 'leapmux-review',
-      key: {
-        option: { case: 'skillName', value: 'leapmux-review' },
-      },
-      state: SetupState.MODIFIED,
-    },
-  ],
-})
-const linux = create(InspectSetupResponseSchema, {
-  account: 'builder',
-  hostname: 'build-linux',
-  os: 'Linux',
-  home: '/home/builder',
+const linux = create(DeveloperToolsStatusSchema, {
   destinationId: 'linux',
   workerId: 'build-linux',
-  recoveryScopeId: 'linux-review',
-  options: [
-    {
-      key: {
-        option: { case: 'tool', value: SetupTool.COMPLETION },
+  hostname: 'build-linux',
+  account: 'builder',
+  os: 'linux',
+  home: '/home/builder',
+  terminal: create(SetupCapabilityStatusSchema, {
+    capability: SetupCapability.TERMINAL,
+    state: SetupCapabilityState.ON,
+    cliBinDir: '/home/builder/.local/bin',
+    shells: [
+      {
+        shell: SetupShell.ZSH,
+        label: 'zsh',
+        profilePath: '/home/builder/.zshrc',
+        includeLine: `[ -f '/home/builder/.local/share/leapmux/shell/init.zsh' ] && . '/home/builder/.local/share/leapmux/shell/init.zsh'`,
+        configured: true,
+        lineManaged: true,
       },
-      applicable: true,
-      selectedByDefault: true,
-    },
-    {
-      key: {
-        option: { case: 'completion', value: SetupShell.ZSH },
-      },
-      applicable: true,
-      selectedByDefault: true,
-    },
-  ],
-  resources: [
-    {
-      name: 'lmx',
-      path: '/home/builder/.local/bin/lmx',
-      key: {
-        option: { case: 'cliDirectory', value: SetupDirectory.USER },
-      },
-      state: SetupState.CURRENT,
-    },
-    {
-      name: 'zsh completion',
-      key: {
-        option: { case: 'completion', value: SetupShell.ZSH },
-      },
-      state: SetupState.UNVERIFIED,
-      path: '/home/builder/.zsh/completions/_leapmux',
-    },
-    {
-      name: 'leapmux-review',
-      key: {
-        option: { case: 'skillName', value: 'leapmux-review' },
-      },
-      state: SetupState.CURRENT,
-    },
-  ],
-})
-const hosts = [
-  {
-    inventory: linux,
-    tool: SetupTool.COMPLETION,
+    ],
     notes: [],
-    change: {
-      action: SetupAction.EDIT_PROFILE,
-      backsUpOriginal: true,
-      summary: 'Update the zsh startup file.',
-      paths: ['/home/builder/.zshrc'],
-      diff: '+fpath=(\'/home/builder/.zsh/completions\' $fpath)',
-      actionable: true,
-    },
+  }),
+  agents: create(SetupCapabilityStatusSchema, {
+    capability: SetupCapability.AGENTS,
+    state: SetupCapabilityState.ON,
+    installedSkills: 7,
+    totalSkills: 7,
+    skillTargets: ['agents'],
+    notes: [],
+  }),
+})
+
+const windows = create(DeveloperToolsStatusSchema, {
+  destinationId: 'windows',
+  workerId: 'build-win',
+  hostname: 'build-win',
+  account: 'dev',
+  os: 'windows',
+  home: 'C:\\Users\\dev',
+  terminal: create(SetupCapabilityStatusSchema, {
+    capability: SetupCapability.TERMINAL,
+    state: SetupCapabilityState.OFF,
+    cliBinDir: 'C:\\Users\\dev\\AppData\\Local\\LeapMux\\bin',
+    shells: [
+      {
+        shell: SetupShell.POWERSHELL,
+        label: 'PowerShell 7',
+        profilePath: 'C:\\Users\\dev\\Documents\\PowerShell\\profile.ps1',
+        includeLine: `if (Test-Path 'C:\\Users\\dev\\AppData\\Local\\LeapMux\\shell\\init.ps1') { . 'C:\\Users\\dev\\AppData\\Local\\LeapMux\\shell\\init.ps1' }`,
+        configured: false,
+        lineManaged: false,
+      },
+    ],
+    notes: [],
+  }),
+  agents: create(SetupCapabilityStatusSchema, {
+    capability: SetupCapability.AGENTS,
+    state: SetupCapabilityState.ON,
+    installedSkills: 6,
+    totalSkills: 7,
+    skillTargets: ['agents'],
+    notes: [
+      {
+        id: 'skill:agents:leapmux-review',
+        capability: SetupCapability.AGENTS,
+        kind: SetupNoteKind.SKILL_EDITED,
+        title: 'Locally edited skill',
+        message: 'leapmux-review has local edits.',
+        path: 'C:\\Users\\dev\\.agents\\skills\\leapmux-review\\SKILL.md',
+        skillName: 'leapmux-review',
+        skillTarget: 'agents',
+        canResolve: true,
+      },
+    ],
+  }),
+})
+
+const machines: SetupMachine[] = [
+  {
+    route: linux.workerId,
+    workerId: linux.workerId,
+    label: `Linux build · ${linux.account}@${linux.hostname}`,
+    os: linux.os,
+    online: true,
+    loading: false,
+    status: linux,
   },
   {
-    inventory: windows,
-    tool: SetupTool.COMMANDS,
-    notes: ['Confirm the PowerShell profile before editing its startup file.'],
-    change: {
-      action: SetupAction.INSTALL_COMMAND,
-      summary: 'Install both commands in the user CLI directory.',
-      paths: [
-        'C:\\Users\\dev\\AppData\\Local\\LeapMux\\bin\\leapmux.exe',
-        'C:\\Users\\dev\\AppData\\Local\\LeapMux\\bin\\lmx.exe',
-      ],
-      actionable: true,
-    },
+    route: windows.workerId,
+    workerId: windows.workerId,
+    label: `Windows build · ${windows.account}@${windows.hostname}`,
+    os: windows.os,
+    online: true,
+    loading: false,
+    status: windows,
   },
 ]
 
-export async function inspectDestinations() {
-  const destinations: SetupDestination[] = hosts.map(({ inventory }) => ({
-    route: inventory.workerId,
-    workerId: inventory.workerId,
-    label: `${inventory.os} build · ${inventory.account}@${inventory.hostname}`,
-    online: true,
-    inventory,
-  }))
-  return { destinations }
+export async function inspectMachines() {
+  return { machines }
 }
 
 function readOnly(): never {
@@ -157,37 +125,13 @@ export function useAuth() {
   }
 }
 
-export function setupSession() {
-  return {
-    signal,
-    readHistory: async () => ({ batches: [], invalidBatchIds: [] }),
-    history: readOnly,
-  }
-}
-
-export function setupClient(workerId?: string): ReturnType<typeof realSetupClient> {
-  const host = hosts.find(({ inventory }) => inventory.workerId === workerId)
-  if (!host)
+export function developerToolsClient(workerId?: string): ReturnType<typeof realClient> {
+  const host = machines.find(m => m.workerId === workerId)
+  if (!host?.status)
     throw new Error('Unknown documentation destination.')
   return {
-    inspectSetup: async () => host.inventory,
-    previewSetup: async ({ intent }) => {
-      if (intent?.destinationId !== host.inventory.destinationId)
-        throw new Error('The preview does not belong to this documentation destination.')
-      return create(PreviewSetupResponseSchema, {
-        destinationId: host.inventory.destinationId,
-        recoveryScopeId: host.inventory.recoveryScopeId,
-        notes: host.notes,
-        changes: intent.tools?.includes(host.tool)
-          ? [host.change]
-          : [],
-      })
-    },
-    applySetup: readOnly,
-    getSetupResult: readOnly,
-    listSetupResults: readOnly,
-    resumeSetup: readOnly,
-    retireSetup: readOnly,
-    verifySetup: readOnly,
+    get: async () => create(GetDeveloperToolsResponseSchema, { status: host.status! }),
+    set: readOnly,
+    diffSkills: readOnly,
   }
 }

@@ -621,6 +621,19 @@ export const artifactScroll = style({
   minHeight: 0,
 })
 
+/**
+ * Horizontal-only scroll container for inline chat tables and SVG graphs so
+ * vertical wheel and vertical 1-finger touch scroll always belong to the chat
+ * transcript.
+ */
+export const artifactScrollX = style({
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  touchAction: 'pan-x pan-y',
+  minWidth: 0,
+  minHeight: 0,
+})
+
 export const artifactTableCell = style({
   whiteSpace: 'pre-wrap',
   overflowWrap: 'anywhere',

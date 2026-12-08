@@ -115,22 +115,6 @@ beforeEach(() => {
 })
 
 describe('callWorker retries an Unavailable reply', () => {
-  it.each(['applySetup', 'resumeSetup'] as const)('returns the first Worker refusal for %s', async (method) => {
-    const { workerSystem } = await import('./workerRpc')
-    const refusal = unavailable()
-    callWorkerMock.mockRejectedValueOnce(refusal).mockResolvedValue({})
-    await expect(workerSystem[method]('worker', { operationId: 'operation' })).rejects.toBe(refusal)
-    expect(callWorkerMock).toHaveBeenCalledOnce()
-  })
-
-  it('reads a receipt only once when checking a lost setup reply', async () => {
-    const { workerSystem } = await import('./workerRpc')
-    const refusal = unavailable()
-    callWorkerMock.mockRejectedValueOnce(refusal).mockResolvedValue({})
-    await expect(workerSystem.getSetupResult('worker', { operationId: 'op' }, { retryUnavailable: false })).rejects.toBe(refusal)
-    expect(callWorkerMock).toHaveBeenCalledOnce()
-  })
-
   // The worker declares Unavailable as "the caller should retry": an
   // incomplete provider scan, a subagent registry that is not loaded, and
   // a steering message that arrives too early all answer with it. Handling
@@ -300,10 +284,7 @@ describe('worker service clients', () => {
         seams.ordinaryOpen.mockReset()
         seams.reviewOpen.mockReset().mockResolvedValue({})
         await (call as (workerId: string, req: object) => Promise<unknown>)('w-1', {})
-        const options = method === WorkerSystemService.method.applySetup || method === WorkerSystemService.method.resumeSetup
-          ? { waitWhileConnected: true }
-          : undefined
-        expect(callWorkerMock, `${name}.${method.localName}`).toHaveBeenCalledExactlyOnceWith('w-1', method, {}, options, expect.anything())
+        expect(callWorkerMock, `${name}.${method.localName}`).toHaveBeenCalledExactlyOnceWith('w-1', method, {}, undefined, expect.anything())
         routed.push(method.localName)
       }
     }

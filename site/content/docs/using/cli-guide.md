@@ -54,73 +54,46 @@ Every command uses `leapmux <group> <command> [args] [flags]`. Place values star
 
 ## Set up developer tools
 
-Open **Preferences → Developer tools** to install the `leapmux` and `lmx` commands, shell completion, or Agent Skills. Desktop can configure this computer and the Workers you own. The browser can configure your Workers. To configure the computer running the browser, [install the standalone CLI](/docs/getting-started/installation/#standalone-binary) and run `leapmux setup --this-computer` in its terminal.
+Developer tools are already available inside LeapMux tabs. Open **Preferences → Developer tools** (or choose **Developer tools…** from any Worker's context menu in the Workers sidebar) to turn them on outside LeapMux:
 
-### In Preferences
+- **Terminal** — installs the `leapmux` and `lmx` commands into your user CLI directory (`~/.local/bin` on macOS/Linux, `%LOCALAPPDATA%\LeapMux\bin` on Windows) and wires a single guarded `init.*` include line for your detected shells (Bash, zsh, fish, Nushell, Elvish, and PowerShell) so `PATH` and completions stay up to date automatically.
+- **Coding agents** — installs and refreshes the bundled LeapMux Agent Skills across `~/.agents/skills` and any detected tool directories (such as `~/.claude/skills`).
 
-Desktop also offers setup from the workspace invitation and app menu. If you dismiss the invitation, you can return through Preferences.
+Desktop can configure this computer and every Worker you own (with this computer deduplicated against the local Worker in Solo and Distributed modes). The web browser configures your Workers; to configure the computer running the browser, [install the standalone CLI](/docs/getting-started/installation/#standalone-binary) and run `leapmux setup` in its terminal.
 
-{{< screenshot src="preferences-developer-tools" alt="Developer tools with a Linux Worker and a Windows Worker selected" caption="Select the machines you want to configure together." >}}
+### In Preferences and Desktop
 
-1. Choose a machine from the machine selector, or choose **Select multiple machines…** to configure several machines together.
-2. Choose **Review recommended setup…** to preview the default tools, or toggle CLI directories, detected shells, and Agent Skills directly in place. **Select all** toggles all eligible shells, directories, or skills in a section.
-3. Choose whether to update each shell’s startup file. Setup selects eligible edits by default the first time and remembers a previous opt-out. For example, clear **Update zsh startup file** to install only the zsh script, or expand **zsh startup profiles** to choose individual files. Fish loads its script from its completion directory.
-4. Choose **Review & Apply…** in the pending-changes bar. Check the account, paths, and proposed edits for each machine in the **Review changes** dialog. Use **Edit selection** to change a choice. Choose **Apply changes** when the review matches what you want. If it contains only a manual system-directory change, choose **Save manual step** instead.
+On first launch, Desktop offers a one-click invitation banner (**Set up** / **Not now**). Clicking **Set up** enables both **Terminal** and **Coding agents** immediately, then lets you open **Details** or **Undo** any capability that was previously off.
 
-**Mixed** means the current choices differ across the selected machines or eligible profiles. This can happen because of different defaults or a choice someone previously saved. Leave the checkbox untouched to preserve each choice. Two machines can both have startup updates enabled and use different paths.
+{{< screenshot src="preferences-developer-tools" alt="Developer tools fleet table showing Terminal and Coding agents switches for Linux and Windows Workers" caption="Toggle Terminal and Coding agents per machine, or use Turn on for all." >}}
 
-{{< screenshot src="developer-tools-review" alt="Linux zsh startup edit and Windows CLI install paths, with the PowerShell profile still awaiting confirmation" caption="Each machine resolves its own paths. An unresolved PowerShell profile can wait while the other changes proceed." >}}
-
-In the results dialog, **Verify** checks completion for `leapmux` and `lmx` in fresh shell sessions on that machine. For a manual step, run the displayed command on the indicated machine. If you created a system directory, choose **Refresh status**, then review the command installation again. If you created the reviewed link, choose **Check manual link** when offered.
-
-If Setup cannot identify the startup file, open the intended shell on that machine. For example, run this in the PowerShell host you use:
-
-```powershell
-leapmux setup resolve-profile --shell powershell --profile-path $PROFILE.CurrentUserAllHosts
-```
-
-If several profiles match, also pass `--profile-id` with the ID from `leapmux setup status`. Review the resolved file before applying the edit.
+1. Flip the **Terminal** or **Coding agents** switch for any online machine — changes apply immediately and idempotently.
+2. When two or more online machines have a capability turned off, use **Turn on for all** in that column's footer to configure them together.
+3. Click any machine row to expand its inline details: exact CLI directory, detected shell startup files (with **Show line** to inspect the one-line include), and any **Notes** (such as a read-only startup file, an existing external `leapmux` binary on `PATH`, a removed include line with **Add it back**, or a locally edited skill with inline **View diff** and **Restore original**).
+4. Turning a capability off removes unmodified files LeapMux created while preserving any locally edited skills or edited shell lines on disk.
 
 ### From the CLI
 
-Inspect this computer, then preview completion for all its detected shells:
+Run `leapmux setup` on this computer (prints a short summary and asks to proceed unless `--yes` or `--dry-run` is passed), or inspect current state with `leapmux setup status`:
 
 ```sh
-leapmux setup status --this-computer
-leapmux setup --this-computer --completion --all-shells --dry-run
+leapmux setup status
+leapmux setup --dry-run
+leapmux setup --yes
+leapmux setup terminal --off --yes
 ```
 
-For just the local zsh completion script, use `leapmux completion install zsh --this-computer --no-startup-file zsh`. A CLI install directory may still need to be added to your interactive `PATH`. [Developer tools command reference](/docs/reference/commands/developer-tools/)
+Pass `terminal` or `agents` to target a single capability, and `--force` to replace a conflicting CLI link or locally edited skill (LeapMux saves a timestamped backup first). For a raw completion script without editing shell startup files, run `leapmux completion <bash|zsh|fish|powershell|elvish|nushell>`. [Developer tools command reference](/docs/reference/commands/developer-tools/)
 
-To configure remote machines, sign in to their Hub as the Worker owner. Request `worker:setup` explicitly. A normal startup-file preview can show the lines Setup proposes to add. Also request `file:read` to compare file or backup contents, or to replace or remove a protected skill file or locally edited managed startup block. A new login replaces the credential’s previous scopes, so include any other permissions you need.
+To configure remote Workers, sign in to their Hub as the Worker owner and request `worker:setup` explicitly (add `file:read` if you also want `leapmux skill diff`). A new login replaces the credential’s previous scopes, so include any other permissions you need:
 
 ```sh
 leapmux auth login --hub https://hub.example.com --scope "worker:setup"
+leapmux setup --hub https://hub.example.com --worker name:build-box --worker name:studio --yes
+leapmux setup --hub https://hub.example.com --all-workers --yes
 ```
 
-Preview zsh completion on both Workers. Check the paths and any exclusions. Apply with the same Hub, Worker and shell selectors:
-
-```sh
-leapmux setup --hub https://hub.example.com --worker name:build-box --worker name:studio --completion --shell zsh --dry-run
-leapmux setup --hub https://hub.example.com --worker name:build-box --worker name:studio --completion --shell zsh --yes
-```
-
-Apply and Resume wait while the Worker stays connected. Canceling ends your wait. A Worker that already started can still finish. If the reply is lost, LeapMux tries to read the saved result for that operation. After reconnecting, check each Worker’s result before starting another setup.
-
-### Repair or recover a setup
-
-Select a single machine to see its file-specific actions. **Resolve conflict…** shows the proposed change. **Keep my copy** preserves the local edit. If you approve a replacement, Apply backs up the original and reports its path. To remove completion or skills, choose **Uninstall completions…** or **Uninstall skills…** under **Maintenance & preferences**.
-
-Use **History** to reopen an operation. In the CLI, `setup history` lists local operations by default. For a Worker, use its Hub and Worker selector:
-
-```sh
-leapmux setup history --hub https://hub.example.com --worker name:build-box
-leapmux setup result <operation-id> --hub https://hub.example.com --worker name:build-box
-```
-
-Use the operation ID for the affected destination. Use `setup resume` when the receipt offers to continue interrupted, approved work. If the connection dropped before the originating CLI learned whether the Worker started, reconnect and use `setup retire` from that CLI. It recovers the existing receipt or prevents the unstarted request from running. Start a fresh review when the destination requests one.
-
-On Windows, Setup updates an existing writable file in place to preserve its access and audit rules. A power loss can leave partial contents until the next LeapMux start. Setup checks the file and verified backup before finishing the write or restoring the original. If it finds an intervening edit or a different file, it keeps that file and reports the conflict in **History**.
+Setup is stateless and idempotent: if a network connection drops mid-run, re-running the same `leapmux setup` command converges cleanly to the desired state.
 
 ## Selecting targets
 
@@ -155,7 +128,7 @@ Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or
 - **Environment and context defaults:** Set `LEAPMUX_SSH=<target>` in your shell or save a default with `leapmux context use --ssh <target>` (`leapmux context clear --field ssh` clears it). An explicit `--worker` overrides an ambient SSH default.
 - **Host-key trust in scripts:** Only `leapmux ssh connect`, `reconnect`, `test`, and `bridge` accept `--trust-host-key`. Before running general `--ssh <target>` commands non-interactively, verify and record the key once with `leapmux ssh trust <target> --yes`.
 - **Zero-gateway CLI mode (remote Hub with no online SSH gateway):** Your local `leapmux` CLI runs OpenSSH and stores records in `<ConfigDir>/ssh-hosts.json` (`0600`). In this mode, `leapmux ssh connect` and `reconnect` force **Direct** transport under `--transport auto` and reject `--transport bridge` with exit `2`; run `leapmux ssh bridge <target>` to hold a foreground SSH bridge until `Ctrl+C`, and pass `--stop-worker` to `leapmux ssh disconnect`.
-- **Standalone no-Hub mode:** When you invoke a command outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and **zero stored Hub credentials** on disk, LeapMux starts a temporary in-process local Hub (private IPC socket, no TCP port) and removes the ephemeral remote state (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`) when the command exits. Supported standalone commands are `file` (except `open`/`set`), `git`, `worktree`, `tunnel`, `skill list`, `skill status`, `skill diff`, `skill install --dry-run`, `skill uninstall --dry-run`, `setup status`, `setup history`, `setup result`, `setup --dry-run`, `completion status`, `completion install --dry-run`, `completion uninstall --dry-run`, `worker list|get|info|ping`, Worker `rpc`, and `--wait` runs (`agent open --wait`, `terminal open --wait`). Commands that require a persistent Hub (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, or `agent open` without `--wait`) refuse standalone mode. Setup and skill writes require a persistently registered Worker.
+- **Standalone no-Hub mode:** When you invoke a command outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and **zero stored Hub credentials** on disk, LeapMux starts a temporary in-process local Hub (private IPC socket, no TCP port) and removes the ephemeral remote state (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`) when the command exits. Supported standalone commands are `file` (except `open`/`set`), `git`, `worktree`, `tunnel`, `skill list`, `skill status`, `skill diff`, `skill install --dry-run`, `skill uninstall --dry-run`, `worker list|get|info|ping`, Worker `rpc`, and `--wait` runs (`agent open --wait`, `terminal open --wait`). Commands that require a persistent Hub (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, or `agent open` without `--wait`) refuse standalone mode. Setup and skill writes require a persistently registered Worker.
 - **Inside a managed tab:** Commands inside a tab resolve `--ssh` only against SSH hosts that are already connected. Only `leapmux ssh list` and `leapmux ssh get` run inside a tab; every other `leapmux ssh` subcommand (including `test` and `config list`) is refused.
 
 ## Output, exit codes, and safety guards
@@ -266,7 +239,7 @@ Whenever remote control is enabled on a Worker, every spawned agent and terminal
 Workers with remote control disabled omit these variables, and Linux `.AppImage` builds do not bundle a linked CLI binary for `LEAPMUX_CONTROL_CLI`. Inside any managed tab, `leapmux admin ...` is refused to prevent agents from performing Hub administration.
 {{< /callout >}}
 
-The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer `leapmux` binaries automatically hand off control commands to `$LEAPMUX_CONTROL_CLI` so commands match the Worker's protocol version. Local commands skip hand-off. These include `daemon`, `up`, `down`, `recover`, `commands`, `version`, bare `help`, `context`, `guide`, `auth list|use`, and the raw `completion <shell>` generator. Setup, completion management, and skill commands that target the local account also run locally. A Worker selector routes supported commands to that Worker. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to disable hand-off. Workspace and tile IDs resolve dynamically from `LEAPMUX_CONTROL_TAB_ID`, so moving a tab never breaks scripts.
+The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer `leapmux` binaries automatically hand off control commands to `$LEAPMUX_CONTROL_CLI` so commands match the Worker's protocol version. Local commands skip hand-off. These include `daemon`, `up`, `down`, `recover`, `commands`, `version`, bare `help`, `context`, `guide`, `auth list|use`, and the raw `completion <shell>` generator. Setup and skill commands that target the local account also run locally. A Worker selector routes supported commands to that Worker. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to disable hand-off. Workspace and tile IDs resolve dynamically from `LEAPMUX_CONTROL_TAB_ID`, so moving a tab never breaks scripts.
 
 ## Worker connections, key pins, and tunnels
 

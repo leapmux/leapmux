@@ -682,14 +682,9 @@ function setupCommand<I extends DescMessage, O extends DescMessage>(command: str
 }
 
 export const desktopSetup = {
-  inspectSetup: setupCommand('inspect_setup', setup.InspectSetupRequestSchema, setup.InspectSetupResponseSchema, 'cancellable'),
-  previewSetup: setupCommand('preview_setup', setup.PreviewSetupRequestSchema, setup.PreviewSetupResponseSchema, 'cancellable'),
-  applySetup: setupCommand('apply_setup', setup.ApplySetupRequestSchema, setup.ApplySetupResponseSchema),
-  getSetupResult: setupCommand('get_setup_result', setup.GetSetupResultRequestSchema, setup.GetSetupResultResponseSchema, 'cancellable'),
-  listSetupResults: setupCommand('list_setup_results', setup.ListSetupResultsRequestSchema, setup.ListSetupResultsResponseSchema, 'cancellable'),
-  verifySetup: setupCommand('verify_setup', setup.VerifySetupRequestSchema, setup.VerifySetupResponseSchema),
-  resumeSetup: setupCommand('resume_setup', setup.ResumeSetupRequestSchema, setup.ResumeSetupResponseSchema),
-  retireSetup: setupCommand('retire_setup', setup.RetireSetupRequestSchema, setup.RetireSetupResponseSchema),
+  getDeveloperTools: setupCommand('get_developer_tools', setup.GetDeveloperToolsRequestSchema, setup.GetDeveloperToolsResponseSchema, 'cancellable'),
+  setDeveloperTools: setupCommand('set_developer_tools', setup.SetDeveloperToolsRequestSchema, setup.SetDeveloperToolsResponseSchema),
+  diffDeveloperSkills: setupCommand('diff_developer_skills', setup.DiffWorkerSkillsRequestSchema, setup.DiffWorkerSkillsResponseSchema, 'cancellable'),
 }
 
 const claimSuggestion = setupCommand('claim_setup_suggestion', ClaimSetupSuggestionRequestSchema, ClaimSetupSuggestionResponseSchema, 'replayable')
@@ -2122,7 +2117,7 @@ export const platformBridge = {
   async cancelRequest(requestId: string): Promise<void> {
     await tauriInvoke('cancel_request', { requestId })
   },
-  claimSetupSuggestion: () => claimSuggestion({}),
+  claimSetupSuggestion: (options?: { signal?: AbortSignal }) => claimSuggestion({}, options),
   adoptSetupSession: adoptDesktopSessionBinding,
   async endDesktopSession(expectedSessionBinding: string) {
     if (currentDesktopSessionBinding() === expectedSessionBinding)

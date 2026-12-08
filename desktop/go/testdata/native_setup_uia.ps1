@@ -131,26 +131,28 @@ function Set-SetupChoice($App, [string]$Label, [bool]$Selected) {
     if ($choice.State -ne $want) { throw "The '$Label' checkbox reports $($choice.State), expected $want." }
 }
 
-function Find-AppliedSkill($Root, [string]$SkillPath) {
-    $node = Find-SetupControl $Root $SkillPath
-    $walker = [Windows.Automation.TreeWalker]::ControlViewWalker
-    while ($null -ne $node -and !$Root.Equals($node)) {
-        $kind = $node.Current.ControlType
-        if ($kind -eq [Windows.Automation.ControlType]::Document -or $kind -eq [Windows.Automation.ControlType]::Window) { break }
-        if ($node.Current.LocalizedControlType -ceq 'article') {
-            return Find-SetupControl $node 'Applied'
+function Find-CodingAgentsSwitch($Root) {
+    $cond = [Windows.Automation.Condition]::TrueCondition
+    foreach ($item in $Root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)) {
+        $current = $item.Current
+        if ($current.IsEnabled -and $current.Name -and
+            ([string]$current.Name).StartsWith('This computer', [StringComparison]::Ordinal) -and
+            ([string]$current.Name).EndsWith('Coding agents', [StringComparison]::Ordinal)) {
+            $type = $current.ControlType.ProgrammaticName
+            if ($type -match '\.(Button|CheckBox)$') { return $item }
         }
-        # In a result item the outcome header precedes its paths. Check the sibling
-        # itself or any descendant named 'Applied' when the provider exposes a layout group.
-        $previous = $walker.GetPreviousSibling($node)
-        if ($null -ne $previous) {
-            if ($previous.Current.Name -ceq 'Applied' -or $null -ne (Find-SetupControl $previous 'Applied')) { return $node }
-        }
-        $node = $walker.GetParent($node)
     }
+    return $null
 }
 
-function Invoke-PackagedSkillSetup($App, [string]$SkillPath, $Choices) {
+function Invoke-SetupSwitch($Item) {
+    $pattern = $null
+    if ($Item.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $pattern.Toggle() }
+    elseif ($Item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke() }
+    else { throw 'Coding agents switch exposes neither TogglePattern nor InvokePattern.' }
+}
+
+function Invoke-PackagedSkillSetup($App, [string]$SkillPath) {
     $entry = Wait-SetupUI $App 'the launcher or authenticated workspace' {
         param($root)
         if (Find-SetupControl $root 'Toggle left sidebar' 'Button' -Prefix) { return 'workspace' }
@@ -164,13 +166,18 @@ function Invoke-PackagedSkillSetup($App, [string]$SkillPath, $Choices) {
     }
     Invoke-SetupControl $App 'Menu' -Expand
     Invoke-SetupControl $App 'Developer tools...' 'MenuItem'
-    foreach ($choice in $Choices) { Set-SetupChoice $App $choice.label $choice.selected }
-    Invoke-SetupControl $App 'Review & Apply…'
-    $null = Wait-SetupUI $App "the reviewed path $SkillPath" { param($root) Find-SetupControl $root $SkillPath }
-    if (Test-Path -LiteralPath $SkillPath) { throw "Preview already created $SkillPath." }
-    Invoke-SetupControl $App 'Apply changes'
-    $null = Wait-SetupUI $App 'Setup results' { param($root) Find-SetupControl $root 'Setup results' }
-    $null = Wait-SetupUI $App "the applied outcome for $SkillPath" { param($root) Find-AppliedSkill $root $SkillPath }
+    $switch = Wait-SetupUI $App 'Coding agents switch' {
+        param($root)
+        $current = Find-CodingAgentsSwitch $root
+        if ($null -ne $current -and (Show-SetupControl $current)) { return $current }
+    }
+    if (Test-Path -LiteralPath $SkillPath) { throw "Skill already exists at $SkillPath before enabling Coding agents." }
+    Invoke-SetupSwitch $switch
+
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 30 -and !(Test-Path -LiteralPath $SkillPath -PathType Leaf)) {
+        Start-Sleep -Milliseconds 150
+    }
     if (!(Test-Path -LiteralPath $SkillPath -PathType Leaf) -or
         (Get-Content -LiteralPath $SkillPath -Raw -Encoding UTF8) -notmatch '(?m)^name:\s*leapmux-review\s*$') {
         throw "The installed file at $SkillPath does not identify leapmux-review."

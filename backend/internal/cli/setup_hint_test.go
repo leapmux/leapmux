@@ -14,7 +14,6 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/leapmux/leapmux/developertools"
-	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -116,13 +115,16 @@ func TestSuggestSetupPreservesTheInvitationWhenTheTerminalWriteFails(t *testing.
 	}
 	require.True(t, SetupInteractive(inv))
 	SuggestSetup(inv)
-	status, err := host.Inspect(t.Context(), nil)
-	require.NoError(t, err)
-	require.Equal(t, pb.SetupSuggestion_SETUP_SUGGESTION_AVAILABLE, status.Suggestions)
-
+	// Because writing to readOnly failed, the suggestion must NOT have been consumed yet.
 	inv.Printer.Err = slave
 	SuggestSetup(inv)
-	status, err = host.Inspect(t.Context(), nil)
+	var buf [512]byte
+	n, err := master.Read(buf[:])
 	require.NoError(t, err)
-	assert.Equal(t, pb.SetupSuggestion_SETUP_SUGGESTION_CONSUMED, status.Suggestions)
+	assert.Contains(t, string(buf[:n]), "Run leapmux setup to set up the CLI, shell completion, and Agent Skills.")
+
+	// Now the suggestion has been consumed and ClaimSuggestion must return false.
+	claimed, err := host.ClaimSuggestion(t.Context())
+	require.NoError(t, err)
+	assert.False(t, claimed)
 }

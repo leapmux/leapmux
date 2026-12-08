@@ -216,6 +216,16 @@ export const diffPlainSeparatorPill = style({
   textOverflow: 'ellipsis',
 })
 
+export const diffPlainHeader = style({
+  padding: 'var(--space-2) var(--space-3)',
+  fontFamily: 'var(--font-sans)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 500,
+  color: 'var(--code-foreground)',
+  borderBottom: '1px solid var(--code-border)',
+  overflowWrap: 'anywhere',
+})
+
 // Notice above a diff rendered as a whole replacement (`ComputedDiff.wholeReplacement`).
 export const diffReplacementNotice = style({
   marginTop: 'var(--space-1)',

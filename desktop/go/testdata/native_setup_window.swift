@@ -56,22 +56,13 @@ if args.count == 3 && args[1] == "launch" {
     exit(0)
 }
 
-guard args.count == 8, args[1] == "drive", let pid = Int32(args[2]), pid > 0,
+guard args.count == 7, args[1] == "drive", let pid = Int32(args[2]), pid > 0,
       let started = Int64(args[3]), processStartTime(pid) == started else {
     fail("The packaged window driver requires the live app process identity.")
 }
 let checkout = args[4]
 let skill = args[5]
 let hub = args[6]
-struct PackagedSkillChoice: Decodable {
-    let label: String
-    let selected: Bool
-}
-guard let choiceBytes = try? Data(contentsOf: URL(fileURLWithPath: args[7])),
-      let choices = try? JSONDecoder().decode([PackagedSkillChoice].self, from: choiceBytes),
-      !choices.isEmpty else {
-    fail("The packaged window driver needs the reviewed skill choices.")
-}
 let bundle = URL(fileURLWithPath: checkout).appendingPathComponent("LeapMux Desktop.app").resolvingSymlinksInPath()
 guard let app = NSRunningApplication(processIdentifier: pid),
       app.bundleURL?.resolvingSymlinksInPath().path == bundle.path else {
@@ -292,43 +283,26 @@ if !AXIsProcessTrusted() {
     // Only the authenticated workspace title bar renders this control.
     _ = awaitElement("Toggle left sidebar", kAXButtonRole, prefix: true)
     selectDeveloperToolsMenu()
-    // Direct-edit mode exposes tool choices directly as checkboxes in WebKit.
-    func selectChoice(_ label: String, checked: Bool) {
-        func checkbox() -> AXUIElement? {
-            findMatching(root) {
-                matches($0, label, kAXCheckBoxRole, false) ||
-                    matches($0, label + " ", kAXCheckBoxRole, true)
-            }
-        }
-        let item = awaitControl(label, checkbox)
-        guard let value = attribute(item, kAXValueAttribute) as? NSNumber else {
-            fail("The packaged window did not report the selection for " + label + ".")
-        }
-        let expected = checked ? 1 : 0
-        if value.intValue != expected {
-            press(item, label)
-            _ = awaitControl("updated " + label) {
-                guard let current = checkbox(),
-                      (attribute(current, kAXValueAttribute) as? NSNumber)?.intValue == expected else { return nil }
-                return current
+    // Flip the "Coding agents" switch in the Developer tools fleet table.
+    func codingAgentsSwitch() -> AXUIElement? {
+        findMatching(root) { item in
+            let role = attribute(item, kAXRoleAttribute) as? String
+            guard role == kAXCheckBoxRole || role == kAXButtonRole else { return false }
+            return [kAXTitleAttribute, kAXDescriptionAttribute].contains {
+                guard let value = attribute(item, $0) as? String else { return false }
+                return value.hasPrefix("This computer") && value.hasSuffix("Coding agents")
             }
         }
     }
-    for choice in choices {
-        selectChoice(choice.label, checked: choice.selected)
+    let agentsSwitch = awaitControl("Coding agents switch", codingAgentsSwitch)
+    guard !FileManager.default.fileExists(atPath: skill) else { fail("The skill file already exists before toggling Coding agents.") }
+    press(agentsSwitch, "Coding agents switch")
+    let skillDeadline = Date().addingTimeInterval(30)
+    while Date() < skillDeadline && !FileManager.default.fileExists(atPath: skill) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
     }
-    press(awaitControl("Review & Apply…") { enabledButton("Review & Apply…") }, "Review & Apply…")
-    _ = awaitElement(skill)
-    guard !FileManager.default.fileExists(atPath: skill) else { fail("Preview already created the reviewed file.") }
-    press(awaitControl("Apply changes") { enabledButton("Apply changes") }, "Apply changes")
-    _ = awaitElement("Setup results")
-    _ = awaitElement(skill)
     guard let content = try? String(contentsOfFile: skill, encoding: .utf8), content.contains("name: leapmux-review") else {
-        fail("The packaged WebView did not install the reviewed skill.")
-    }
-    press(awaitControl("Done") { enabledButton("Done") }, "Done")
-    _ = awaitControl("closed Setup results") {
-        find(root, label: "Setup results", role: nil) == nil ? root : nil
+        fail("The packaged WebView did not install the bundled skill.")
     }
     // Preferences keeps the workspace controls outside the modal inaccessible.
     let closePreferences = awaitControl("Close Preferences") {

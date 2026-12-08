@@ -17,6 +17,7 @@ export interface PanZoomImageProps {
   name: string
   zoom?: ZoomMode | undefined
   onZoomChange?: ((mode: ZoomMode) => void) | undefined
+  inline?: boolean | undefined
   class?: string | undefined
   onError?: (() => void) | undefined
 }
@@ -140,6 +141,7 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
         contentSize={naturalSize()}
         zoom={props.zoom}
         onZoomChange={props.onZoomChange}
+        inline={props.inline}
         class={props.class}
       >
         <img

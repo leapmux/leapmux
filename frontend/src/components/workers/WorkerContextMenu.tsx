@@ -4,9 +4,10 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import { createMemo, Show } from 'solid-js'
+import { createMemo, Show, useContext } from 'solid-js'
 import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
@@ -29,6 +30,7 @@ export interface WorkerContextMenuWorker {
   hasTunnels: boolean
   onAddTunnel: () => void
   onDeleteAllTunnels: () => void
+  onDeveloperTools?: () => void
   onDeregister: () => void
 }
 
@@ -166,6 +168,9 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
 
   const canManageSsh = () => Boolean(props.sshHost && props.sshActions)
 
+  const hasComposer = useContext(ContextSelectionComposer) !== undefined
+  const showsMention = () => Boolean(props.workerMention) && hasComposer
+
   return (
     <DropdownMenu
       trigger={rowContextMenuTrigger()}
@@ -185,6 +190,22 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             testId="worker-mention-button"
             separatorBefore={infoRows().length > 0}
           />
+        )}
+      </Show>
+      <Show when={props.worker?.onDeveloperTools && props.worker}>
+        {worker => (
+          <>
+            <Show when={!showsMention() && infoRows().length > 0}>
+              <hr />
+            </Show>
+            <button
+              role="menuitem"
+              data-testid="worker-menu-developer-tools"
+              onClick={() => worker().onDeveloperTools?.()}
+            >
+              Developer tools…
+            </button>
+          </>
         )}
       </Show>
       <Show when={canManageSsh() && props.sshHost}>
@@ -233,7 +254,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker}>
         {worker => (
           <>
-            <Show when={canManageSsh()}>
+            <Show when={canManageSsh() || Boolean(props.worker?.onDeveloperTools) || showsMention() || infoRows().length > 0}>
               <hr />
             </Show>
             <Show when={worker().online}>

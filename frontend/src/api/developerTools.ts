@@ -1,150 +1,243 @@
-import type { ApplySetupRequest, InspectSetupResponse, PreviewSetupResponse, SetupIntent, SetupReceipt } from '~/generated/proto/leapmux/v1/setup_pb'
-import type { SetupMember } from '~/lib/developerToolsReceipts'
-import { create } from '@bufbuild/protobuf'
-import { ApplySetupRequestSchema, SetupRunState } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type {
+  DeveloperToolsStatus,
+  DiffWorkerSkillsRequestSchema,
+  DiffWorkerSkillsResponse,
+  GetDeveloperToolsRequestSchema,
+  GetDeveloperToolsResponse,
+  SetDeveloperToolsRequestSchema,
+  SetDeveloperToolsResponse,
+} from '~/generated/proto/leapmux/v1/setup_pb'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
+import { isCurrentLocalWorker } from '~/lib/sshGateways'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { desktopSetup, isTauriApp } from './platformBridge'
 import { workerSystem } from './workerRpc'
 
-export interface SetupDestination {
+export type { DeveloperToolsStatus }
+
+export interface SetupMachine {
   route: string
+  workerId?: string | undefined
+  aliasWorkerIds?: string[] | undefined
   label: string
-  workerId?: string
+  os: string
   online: boolean
-  inventory?: InspectSetupResponse | undefined
-  error?: string
+  status?: DeveloperToolsStatus | undefined
+  loading: boolean
+  error?: string | undefined
 }
 
-type SetupResultCall = typeof desktopSetup.getSetupResult
-type SetupClient = Omit<typeof desktopSetup, 'getSetupResult'> & {
-  getSetupResult: (req: Parameters<SetupResultCall>[0], opts?: { signal?: AbortSignal, retryUnavailable?: boolean }) => ReturnType<SetupResultCall>
-}
-
-export function setupClient(workerId?: string): SetupClient {
-  if (!workerId) {
-    if (!isTauriApp())
-      throw new Error('Open LeapMux Desktop to reach this computer.')
-    return desktopSetup
-  }
-  return {
-    inspectSetup: (req, opts) => workerSystem.inspectSetup(workerId, req, opts),
-    previewSetup: (req, opts) => workerSystem.previewSetup(workerId, req, opts),
-    applySetup: (req, opts) => workerSystem.applySetup(workerId, req, opts),
-    getSetupResult: (req, opts) => workerSystem.getSetupResult(workerId, req, opts),
-    listSetupResults: (req, opts) => workerSystem.listSetupResults(workerId, req, opts),
-    resumeSetup: (req, opts) => workerSystem.resumeSetup(workerId, req, opts),
-    retireSetup: (req, opts) => workerSystem.retireSetup(workerId, req, opts),
-    verifySetup: (req, opts) => workerSystem.verifySetup(workerId, req, opts),
-  }
-}
-
-/** Limit active Worker channels while preserving the input order. */
-export function visitSetupDestinations<T, R>(items: readonly T[], visit: (item: T) => Promise<R>): Promise<R[]> {
-  return mapWithConcurrency(items, 4, visit)
-}
-
-export function reconcileSetupRoutes(destinations: SetupDestination[]) {
-  const local = destinations.find(d => !d.workerId)?.inventory
-  return destinations.map((d) => {
-    if (local?.workerId && d.workerId === local.workerId && d.inventory && local.destinationId !== d.inventory.destinationId)
-      return { ...d, error: 'The local Worker association could not be verified.' }
-    return d
-  })
-}
-
-export function setupPickerRoutes(destinations: SetupDestination[], selected: string[]): SetupDestination[] {
-  const desktop = destinations.find(d => !d.workerId)
-  const alias = destinations.find(d => d.workerId && d.workerId === desktop?.inventory?.workerId
-    && d.inventory?.destinationId === desktop?.inventory?.destinationId && !d.error)
-  if (!desktop || !alias)
-    return destinations
-  const duplicate = selected.includes(alias.route)
-    ? desktop
-    : alias
-  return destinations.filter(d => d !== duplicate)
-}
-
-interface SetupDiscovery {
-  destinations: SetupDestination[]
+export interface SetupDiscovery {
+  machines: SetupMachine[]
   listingError?: string | undefined
 }
 
-export async function inspectDestinations(signal: AbortSignal, progress?: (state: SetupDiscovery) => void): Promise<SetupDiscovery> {
+export interface DeveloperToolsClient {
+  get: (
+    req?: MessageInitShape<typeof GetDeveloperToolsRequestSchema>,
+    opts?: { signal?: AbortSignal },
+  ) => Promise<GetDeveloperToolsResponse>
+  set: (
+    req: MessageInitShape<typeof SetDeveloperToolsRequestSchema>,
+    opts?: { signal?: AbortSignal },
+  ) => Promise<SetDeveloperToolsResponse>
+  diffSkills: (
+    req: MessageInitShape<typeof DiffWorkerSkillsRequestSchema>,
+    opts?: { signal?: AbortSignal },
+  ) => Promise<DiffWorkerSkillsResponse>
+}
+
+export function developerToolsClient(workerId?: string): DeveloperToolsClient {
+  if (!workerId) {
+    if (!isTauriApp())
+      throw new Error('Open LeapMux Desktop to reach this computer.')
+    return {
+      get: (req = {}, opts) => desktopSetup.getDeveloperTools(req, opts),
+      set: (req, opts) => desktopSetup.setDeveloperTools(req, opts),
+      diffSkills: (req, opts) => desktopSetup.diffDeveloperSkills(req, opts),
+    }
+  }
+  return {
+    get: (req = {}, opts) => workerSystem.getDeveloperTools(workerId, req, opts),
+    set: (req, opts) => workerSystem.setDeveloperTools(workerId, req, opts),
+    diffSkills: (req, opts) => workerSystem.diffWorkerSkills(workerId, req, opts),
+  }
+}
+
+export function canonicalRouteForWorker(workers: readonly Worker[], workerId: string): string {
+  if (isTauriApp() && isCurrentLocalWorker(workers, workerId))
+    return 'desktop'
+  return workerId
+}
+
+function assembleMachines(
+  desktopMachine: SetupMachine | undefined,
+  remoteMachines: readonly SetupMachine[],
+  preExcludedAliases: readonly string[],
+): SetupMachine[] {
+  if (!desktopMachine)
+    return [...remoteMachines]
+
+  const desktopDestId = desktopMachine.status?.destinationId
+  const desktopWorkerId = desktopMachine.status?.workerId
+  const aliases = new Set<string>(preExcludedAliases)
+  for (const id of desktopMachine.aliasWorkerIds ?? [])
+    aliases.add(id)
+  if (desktopWorkerId)
+    aliases.add(desktopWorkerId)
+
+  const filteredRemote: SetupMachine[] = []
+  for (const m of remoteMachines) {
+    const matchesDest = Boolean(desktopDestId && m.status?.destinationId && m.status.destinationId === desktopDestId)
+    const matchesWorker = Boolean(desktopWorkerId && m.workerId && m.workerId === desktopWorkerId)
+    if (matchesDest || matchesWorker) {
+      if (m.workerId)
+        aliases.add(m.workerId)
+      continue
+    }
+    filteredRemote.push(m)
+  }
+
+  const nextDesktop = aliases.size > 0
+    ? {
+        ...desktopMachine,
+        aliasWorkerIds: [...aliases],
+      }
+    : desktopMachine
+  return [nextDesktop, ...filteredRemote]
+}
+
+export async function inspectMachines(
+  signal: AbortSignal,
+  onUpdate?: (state: SetupDiscovery) => void,
+): Promise<SetupDiscovery> {
   const desktop = isTauriApp()
-  const routes: SetupDestination[] = desktop
-    ? [
-        { route: 'desktop', label: 'This computer', online: true },
-      ]
-    : []
+  let desktopMachine: SetupMachine | undefined = desktop
+    ? {
+        route: 'desktop',
+        label: 'This computer',
+        os: '',
+        online: true,
+        loading: true,
+      }
+    : undefined
+  let remoteMachines: SetupMachine[] = []
+  let preExcludedAliases: string[] = []
   let listingError: string | undefined
-  let localPending = desktop
+
   const snapshot = (): SetupDiscovery => {
     signal.throwIfAborted()
     return {
-      destinations: reconcileSetupRoutes(routes.map(d => localPending && d.workerId && d.inventory
-        ? { ...d, inventory: undefined }
-        : d)),
+      machines: assembleMachines(desktopMachine, remoteMachines, preExcludedAliases),
       listingError,
     }
   }
-  const publish = () => progress?.(snapshot())
-  async function inspect(d: SetupDestination): Promise<SetupDestination> {
-    if (!d.online)
-      return d
+  const publish = () => onUpdate?.(snapshot())
+
+  async function inspectOne(machine: SetupMachine): Promise<SetupMachine> {
+    if (!machine.online)
+      return { ...machine, loading: false }
     try {
-      const inventory = await setupClient(d.workerId).inspectSetup({}, { signal })
-      if (!inventory.destinationId || (d.workerId && d.workerId !== inventory.workerId))
+      const workerId = machine.workerId
+      const cachedName = workerId
+        ? workerInfoStore.workerInfo(workerId)?.name?.trim() ?? ''
+        : ''
+      const namePromise = workerId && !cachedName
+        ? workerSystem.getWorkerSystemInfo(workerId, {}, { signal })
+            .then(info => info.name.trim())
+            .catch(() => {
+              signal.throwIfAborted()
+              return ''
+            })
+        : Promise.resolve(cachedName)
+
+      const [resp, name] = await Promise.all([
+        developerToolsClient(workerId).get({}, { signal }),
+        namePromise,
+      ])
+      const status = resp.status
+      if (!status?.destinationId || (workerId && status.workerId !== workerId))
         throw new Error('The destination identity changed. Refresh its status.')
-      const identity = `${inventory.account}@${inventory.hostname}`
-      if (!d.workerId)
-        return { ...d, inventory, label: `This computer · ${identity}` }
-      let name = ''
-      try {
-        name = (await workerSystem.getWorkerSystemInfo(d.workerId, {}, { signal })).name.trim()
+
+      const rawIdentity = status.account && status.hostname
+        ? `${status.account}@${status.hostname}`
+        : status.hostname || status.account || ''
+      if (!workerId) {
+        return {
+          ...machine,
+          status,
+          os: status.os,
+          label: rawIdentity
+            ? `This computer · ${rawIdentity}`
+            : 'This computer',
+          loading: false,
+          error: undefined,
+        }
       }
-      catch {
-        signal.throwIfAborted()
-      }
+      const identity = rawIdentity || machine.label
+      const label = name && name !== status.hostname
+        ? `${name} · ${identity}`
+        : identity
       return {
-        ...d,
-        inventory,
-        label: name && name !== inventory.hostname
-          ? `${name} · ${identity}`
-          : identity,
+        ...machine,
+        status,
+        os: status.os,
+        label,
+        loading: false,
+        error: undefined,
       }
     }
     catch (err) {
       signal.throwIfAborted()
       return {
-        ...d,
+        ...machine,
+        loading: false,
         error: formatErrorMessage(err),
       }
     }
   }
-  const local = routes[0]
-  const localJob = local && inspect(local).then((row) => {
-    routes[0] = row
-    localPending = false
-    publish()
-  })
+
+  const localJob = desktopMachine
+    ? inspectOne(desktopMachine).then((row) => {
+        desktopMachine = row
+        publish()
+      })
+    : undefined
+
   const workerJob = (async () => {
     try {
       const workers = await listAllWorkers(signal)
-      const rows = workers.map(w => ({
-        route: w.id,
-        label: `Worker ${w.id}`,
-        workerId: w.id,
-        online: w.online,
-      }))
-      const start = routes.length
-      routes.push(...rows)
+      const nextRemote: SetupMachine[] = []
+      const nextExcluded: string[] = []
+      for (const w of workers) {
+        if (desktop && isCurrentLocalWorker(workers, w.id)) {
+          nextExcluded.push(w.id)
+          continue
+        }
+        nextRemote.push({
+          route: w.id,
+          workerId: w.id,
+          label: `Worker ${w.id}`,
+          os: '',
+          online: w.online,
+          loading: w.online,
+        })
+      }
+      preExcludedAliases = nextExcluded
+      remoteMachines = nextRemote
       publish()
-      await visitSetupDestinations(rows.map((route, index) => ({ route, index })), async ({ route, index }) => {
-        routes[start + index] = await inspect(route)
-        publish()
-      })
+      await mapWithConcurrency(
+        nextRemote.map((machine, index) => ({ machine, index })),
+        4,
+        async ({ machine, index }) => {
+          remoteMachines[index] = await inspectOne(machine)
+          publish()
+        },
+      )
     }
     catch (err) {
       signal.throwIfAborted()
@@ -152,33 +245,7 @@ export async function inspectDestinations(signal: AbortSignal, progress?: (state
       publish()
     }
   })()
+
   await Promise.all([localJob, workerJob])
   return snapshot()
-}
-
-export function reviewedRequest(intent: SetupIntent, preview: PreviewSetupResponse, operationId: string): ApplySetupRequest {
-  if (preview.destinationId !== intent.destinationId || !preview.reviewDigest || !preview.recoveryScopeId)
-    throw new Error('The preview does not identify this destination.')
-  return create(ApplySetupRequestSchema, {
-    intent,
-    operationId,
-    reviewDigest: preview.reviewDigest,
-    recoveryScopeId: preview.recoveryScopeId,
-    approved: preview.changes.filter(change => change.actionable).map(({ id, precondition, unitId }) => ({ changeId: id, precondition, unitId })),
-  })
-}
-
-const recognizedSetupStates = new Set<SetupRunState>([
-  SetupRunState.IN_PROGRESS,
-  SetupRunState.COMPLETE,
-  SetupRunState.INTERRUPTED,
-  SetupRunState.RETIRED,
-])
-
-export function checkedReceipt(member: SetupMember, receipt: SetupReceipt | undefined) {
-  if (!receipt || !recognizedSetupStates.has(receipt.state) || receipt.operationId !== member.operationId || receipt.destinationId !== member.destinationId
-    || !member.recoveryScopeId || receipt.recoveryScopeId !== member.recoveryScopeId) {
-    throw new Error('The destination returned a different setup result.')
-  }
-  return receipt
 }

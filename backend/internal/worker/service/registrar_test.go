@@ -480,21 +480,21 @@ func TestRegisterOwnerGuarded_AppliesOnePolicyToBothPayloads(t *testing.T) {
 				o = o.withMetadataOnlyPayloadLogs()
 			}
 			registerOwnerGuarded(o, method, dispatchPlain,
-				func(_ context.Context, _ channel.Caller, request *leapmuxv1.GetSetupResultRequest, sender channel.ResponseWriter) {
-					assert.Equal(t, requestText, request.GetDestinationId())
-					sendProtoResponse(sender, &leapmuxv1.InspectSetupResponse{Home: responseText})
+				func(_ context.Context, _ channel.Caller, request *leapmuxv1.SetDeveloperToolsRequest, sender channel.ResponseWriter) {
+					assert.Equal(t, []string{requestText}, request.GetResolveNoteIds())
+					sendProtoResponse(sender, &leapmuxv1.GetDeveloperToolsResponse{Status: &leapmuxv1.DeveloperToolsStatus{Home: responseText}})
 				})
 
-			payload, err := proto.Marshal(&leapmuxv1.GetSetupResultRequest{DestinationId: requestText})
+			payload, err := proto.Marshal(&leapmuxv1.SetDeveloperToolsRequest{ResolveNoteIds: []string{requestText}})
 			require.NoError(t, err)
 			writer := newTestWriter()
 			d.DispatchWith(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")),
 				&leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, writer)
 			require.Empty(t, writer.errors)
 			require.Len(t, writer.responses, 1)
-			var response leapmuxv1.InspectSetupResponse
+			var response leapmuxv1.GetDeveloperToolsResponse
 			require.NoError(t, proto.Unmarshal(writer.responses[0].GetPayload(), &response))
-			assert.Equal(t, responseText, response.GetHome())
+			assert.Equal(t, responseText, response.GetStatus().GetHome())
 
 			logged := logs.String()
 			if tc.metadataOnly {

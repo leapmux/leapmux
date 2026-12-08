@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/stretchr/testify/assert"
@@ -23,7 +24,7 @@ func TestCompletionUsesOnlyTheSuppliedVersionMatchedCLI(t *testing.T) {
 	cli := filepath.Join(dir, "leapmux")
 	log := filepath.Join(dir, "calls")
 	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"zsh"}}`
-	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+quoteSh(log)+"\nprintf '%s\\n' "+quoteSh(message)+"\n")
+	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+shellquote.POSIX.Quote(log)+"\nprintf '%s\\n' "+shellquote.POSIX.Quote(message)+"\n")
 	got, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.NoError(t, err)
 	assert.Equal(t, "zsh", string(got))
@@ -64,22 +65,4 @@ func TestBashLoginProfilePrecedence(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("# interactive configuration\n"), 0o600))
 		assert.Equal(t, path, bashLoginProfile(home))
 	}
-}
-
-func TestCompletionGenerationUsesTheBuildIdentityFromTheSameInvocation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses POSIX generator fixtures")
-	}
-	dir, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	generator := filepath.Join(dir, "leapmux")
-	other := filepath.Join(dir, "another-build")
-	testutil.WriteExecutable(t, other, "#!/bin/sh\nprintf 'replacement script'\n")
-	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"reviewed script"}}`
-	testutil.WriteExecutable(t, generator, "#!/bin/sh\nif [ \"$1\" = --version ]; then\n/bin/mv "+quoteSh(other)+" "+quoteSh(generator)+"\nprintf '%s\\n' "+quoteSh(version.Format())+"\nelse\nprintf '%s\\n' "+quoteSh(message)+"\nfi\n")
-
-	script, err := completionScript(t.Context(), generator, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
-	require.NoError(t, err)
-	assert.Equal(t, "reviewed script", string(script))
-	assert.FileExists(t, other)
 }

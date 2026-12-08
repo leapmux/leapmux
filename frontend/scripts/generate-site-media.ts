@@ -81,13 +81,8 @@ async function captureDeveloperToolsViews(recorded: Record<string, ClipRect>) {
       })
       for (const theme of ['light', 'dark'] as const) {
         await page.goto(`${fixture.url}?theme=${theme}`)
-        await page.getByRole('checkbox', { name: 'Select all available' }).check()
+        await page.getByTestId('developer-tools-row-build-linux').waitFor()
         await snap(page, 'preferences-developer-tools', theme, await requireBox(page.locator('main'), 'developer tools status'), recorded)
-        await page.getByRole('button', { name: 'Review recommended setup…' }).click()
-        await page.getByRole('heading', { name: 'Review changes', exact: true }).and(page.locator(':focus')).waitFor()
-        const reviewDialog = page.getByRole('dialog', { name: 'Review changes' })
-        await reviewDialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
-        await snap(page, 'developer-tools-review', theme, await requireBox(reviewDialog, 'multi-machine review'), recorded)
       }
     }
     finally {
@@ -801,10 +796,10 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
   await page.waitForTimeout(200)
   await snap(page, 'preferences-apps', theme, prefsClip, recorded)
 
-  // Reveal the row before accessing its lazy custom editor.
-  await prefsDialog.getByTestId('preferences-nav-chat').click()
-  await prefsDialog.locator('[data-setting-id="chat.agentSkills"]').scrollIntoViewIfNeeded()
-  await prefsDialog.getByRole('button', { name: 'Open Developer tools' }).scrollIntoViewIfNeeded()
+  // 14d. Developer tools (Agent Skills + Terminal fleet table).
+  await prefsDialog.getByTestId('preferences-nav-developer-tools').click()
+  await prefsDialog.getByTestId('developer-tools').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.waitForTimeout(200)
   await snap(page, 'preferences-agent-skills', theme, prefsClip, recorded)
 
   // 14e. Keyboard Shortcuts.

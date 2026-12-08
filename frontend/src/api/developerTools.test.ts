@@ -1,143 +1,201 @@
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
-import { describe, expect, it, vi } from 'vitest'
-import { PreviewSetupResponseSchema, SetupIntentSchema } from '~/generated/proto/leapmux/v1/setup_pb'
-import { deferred } from '~/test-support/async'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { setupHost } from '~/test-support/developerTools'
-import { inspectDestinations, reconcileSetupRoutes, reviewedRequest } from './developerTools'
 
-const { inspect, list, isDesktop, inspectWorker, info } = vi.hoisted(() => ({
-  isDesktop: vi.fn(() => true),
-  inspectWorker: vi.fn(),
-  inspect: vi.fn(),
-  list: vi.fn(),
-  info: vi.fn(),
+const mocks = vi.hoisted(() => ({
+  isTauri: false,
+  localSolo: false,
+  distributedLocalWorkerId: '',
+  desktopGet: vi.fn(),
+  desktopSet: vi.fn(),
+  desktopDiff: vi.fn(),
+  workerGet: vi.fn(),
+  workerSet: vi.fn(),
+  workerDiff: vi.fn(),
+  workerInfo: vi.fn(),
+  listAllWorkers: vi.fn(),
 }))
+
 vi.mock('./platformBridge', () => ({
-  desktopSetup: { inspectSetup: inspect },
-  isTauriApp: isDesktop,
+  isTauriApp: () => mocks.isTauri,
+  getCapabilities: () => ({
+    localSolo: mocks.localSolo,
+    localWorkerId: mocks.distributedLocalWorkerId,
+  }),
+  localWorkerId: (caps?: { localWorkerId?: string }) =>
+    mocks.distributedLocalWorkerId || caps?.localWorkerId || '',
+  desktopSetup: {
+    getDeveloperTools: (...args: unknown[]) => mocks.desktopGet(...args),
+    setDeveloperTools: (...args: unknown[]) => mocks.desktopSet(...args),
+    diffDeveloperSkills: (...args: unknown[]) => mocks.desktopDiff(...args),
+  },
 }))
-vi.mock('~/lib/listAllWorkers', () => ({ listAllWorkers: list }))
+
 vi.mock('./workerRpc', () => ({
-  workerSystem: { inspectSetup: inspectWorker, getWorkerSystemInfo: info },
+  workerSystem: {
+    getDeveloperTools: (...args: unknown[]) => mocks.workerGet(...args),
+    setDeveloperTools: (...args: unknown[]) => mocks.workerSet(...args),
+    diffWorkerSkills: (...args: unknown[]) => mocks.workerDiff(...args),
+    getWorkerSystemInfo: (...args: unknown[]) => mocks.workerInfo(...args),
+  },
 }))
 
-describe('inspectDestinations', () => {
-  it('keeps the authenticated native machine usable when the Hub cannot list remote Workers', async () => {
-    isDesktop.mockReturnValue(true)
-    list.mockRejectedValue(new Error('The Hub is unavailable'))
-    inspect.mockResolvedValue(setupHost('local'))
-    const { destinations: rows, listingError } = await inspectDestinations(new AbortController().signal)
-    expect(rows[0]?.inventory?.destinationId).toBe('local')
-    expect(rows).toHaveLength(1)
-    expect(listingError).toBe('The Hub is unavailable')
-  })
-  it('inspects only authorized Workers in a browser and rejects a mismatched returned Worker ID', async () => {
-    isDesktop.mockReturnValue(false)
-    inspect.mockClear()
-    list.mockResolvedValue([
-      { id: 'one', online: true },
-      { id: 'two', online: false },
-    ])
-    inspectWorker.mockResolvedValue(setupHost('unexpected'))
-    const { destinations: rows } = await inspectDestinations(new AbortController().signal)
-    expect(rows.map(r => r.route)).toEqual(['one', 'two'])
-    expect(rows[0]?.error).toMatch(/identity changed/)
-    expect(rows[1]?.online).toBe(false)
-    expect(inspect).not.toHaveBeenCalled()
-  })
-  it('publishes a ready Worker with its configured name while another inspection is still pending', async () => {
-    const slow = deferred<ReturnType<typeof setupHost>>()
-    const ready = deferred<string>()
-    isDesktop.mockReturnValue(false)
-    list.mockResolvedValue([
-      { id: 'staging', online: true },
-      { id: 'prod', online: true },
-    ])
-    const sameHost = { account: 'dev', hostname: 'host' }
-    inspectWorker.mockImplementation((id: string) => id === 'prod'
-      ? slow.promise
-      : {
-          ...setupHost(id),
-          ...sameHost,
-        })
-    info.mockImplementation((id: string) => ({
-      name: id === 'staging'
-        ? 'Staging'
-        : 'Production',
-    }))
-    const complete = inspectDestinations(new AbortController().signal, ({ destinations }) => {
-      const row = destinations.find(d => d.route === 'staging' && d.inventory)
-      if (row)
-        ready.resolve(row.label)
-    })
-    await expect(ready.promise).resolves.toBe('Staging · dev@host')
-    slow.resolve({
-      ...setupHost('prod'),
-      ...sameHost,
-    })
-    expect((await complete).destinations.map(d => d.label)).toEqual(['Staging · dev@host', 'Production · dev@host'])
-  })
-})
+vi.mock('~/lib/listAllWorkers', () => ({
+  listAllWorkers: (...args: unknown[]) => mocks.listAllWorkers(...args),
+}))
 
-describe('reconcileSetupRoutes', () => {
-  it('keeps both authenticated routes for a shared installation and rejects reassociation', () => {
-    const local = setupHost('one')
-    const desktop = {
-      route: 'desktop',
-      label: 'This computer',
-      online: true,
-      inventory: local,
-    }
-    const worker = {
-      route: 'one',
-      workerId: 'one',
-      label: local.hostname,
-      online: true,
-      inventory: local,
-    }
-    const second = {
-      ...worker,
-      route: 'two',
-      workerId: 'two',
-      inventory: { ...local, workerId: 'two', destinationId: 'two' },
-    }
-    expect(reconcileSetupRoutes([desktop, worker, second])).toEqual([desktop, worker, second])
-    const changed = {
-      ...worker,
-      inventory: { ...local, destinationId: 'changed' },
-    }
-    expect(reconcileSetupRoutes([desktop, changed])[1]?.error).toMatch(/association/)
+describe('developerTools API', () => {
+  beforeEach(() => {
+    mocks.isTauri = false
+    mocks.localSolo = false
+    mocks.distributedLocalWorkerId = ''
+    mocks.desktopGet.mockReset()
+    mocks.desktopSet.mockReset()
+    mocks.desktopDiff.mockReset()
+    mocks.workerGet.mockReset()
+    mocks.workerSet.mockReset()
+    mocks.workerDiff.mockReset()
+    mocks.workerInfo.mockReset().mockResolvedValue({ name: '' })
+    mocks.listAllWorkers.mockReset().mockResolvedValue([])
   })
-})
 
-describe('reviewedRequest', () => {
-  it('preserves the reviewed order and preconditions, skips information, and refuses another destination', () => {
-    const intent = create(SetupIntentSchema, { destinationId: 'one' })
-    const p = create(PreviewSetupResponseSchema, {
-      destinationId: 'one',
-      reviewDigest: 'envelope',
-      recoveryScopeId: 'review-scope',
-      changes: [
-        {
-          id: 'two',
-          precondition: 'p2',
-          unitId: 'shared',
-          actionable: true,
-        },
-        { id: 'note' },
-        {
-          id: 'one',
-          precondition: 'p1',
-          unitId: 'shared',
-          actionable: true,
-        },
-      ],
+  it('routes developerToolsClient to desktopSetup or workerSystem', async () => {
+    const { developerToolsClient } = await import('./developerTools')
+    expect(() => developerToolsClient()).toThrow(/LeapMux Desktop/)
+
+    mocks.isTauri = true
+    mocks.desktopGet.mockResolvedValue({
+      status: setupHost('local'),
     })
-    expect(reviewedRequest(intent, p, 'operation').approved.map(a => [a.changeId, a.precondition, a.unitId])).toEqual([
-      ['two', 'p2', 'shared'],
-      ['one', 'p1', 'shared'],
+    await developerToolsClient().get()
+    expect(mocks.desktopGet).toHaveBeenCalledOnce()
+
+    mocks.workerSet.mockResolvedValue({})
+    await developerToolsClient('w-1').set({ terminal: true })
+    expect(mocks.workerSet).toHaveBeenCalledWith('w-1', { terminal: true }, undefined)
+
+    mocks.workerDiff.mockResolvedValue({ results: [] })
+    await developerToolsClient('w-1').diffSkills({
+      skillNames: ['leapmux'],
+    })
+    expect(mocks.workerDiff).toHaveBeenCalledWith('w-1', {
+      skillNames: ['leapmux'],
+    }, undefined)
+  })
+
+  it('maps Solo and Distributed local Workers to desktop route through real isCurrentLocalWorker', async () => {
+    const { canonicalRouteForWorker } = await import('./developerTools')
+    const soloWorkers: Worker[] = [
+      create(WorkerSchema, { id: 'w-solo', online: true, autoRegistered: true }),
+      create(WorkerSchema, { id: 'w-remote', online: true, autoRegistered: false }),
+    ]
+
+    // Browser mode never collapses to desktop.
+    mocks.localSolo = true
+    expect(canonicalRouteForWorker(soloWorkers, 'w-solo')).toBe('w-solo')
+
+    // Desktop Solo mode collapses auto-registered local Solo Worker to 'desktop'.
+    mocks.isTauri = true
+    expect(canonicalRouteForWorker(soloWorkers, 'w-solo')).toBe('desktop')
+    expect(canonicalRouteForWorker(soloWorkers, 'w-remote')).toBe('w-remote')
+
+    // Desktop Distributed mode collapses the Worker matching localWorkerId to 'desktop'.
+    mocks.localSolo = false
+    mocks.distributedLocalWorkerId = 'w-dist-local'
+    const distWorkers: Worker[] = [
+      create(WorkerSchema, { id: 'w-dist-local', online: true, autoRegistered: false }),
+      create(WorkerSchema, { id: 'w-remote', online: true, autoRegistered: false }),
+    ]
+    expect(canonicalRouteForWorker(distWorkers, 'w-dist-local')).toBe('desktop')
+    expect(canonicalRouteForWorker(distWorkers, 'w-remote')).toBe('w-remote')
+  })
+
+  it('excludes Solo and Distributed local Workers before RPC and deduplicates unmanaged local daemon by destinationId', async () => {
+    const { inspectMachines } = await import('./developerTools')
+    mocks.isTauri = true
+    mocks.localSolo = true
+    mocks.desktopGet.mockResolvedValue({
+      status: setupHost('local-dest', { workerId: 'w-solo', hostname: 'mbp', os: 'darwin' }),
+    })
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w-solo', online: true, autoRegistered: true }),
+      create(WorkerSchema, { id: 'w-daemon', online: true, autoRegistered: false }),
+      create(WorkerSchema, { id: 'w-remote', online: true, autoRegistered: false }),
+      create(WorkerSchema, { id: 'w-offline', online: false, autoRegistered: false }),
     ])
-    expect(reviewedRequest(intent, p, 'operation').recoveryScopeId).toBe('review-scope')
-    expect(() => reviewedRequest(intent, { ...p, destinationId: 'two' }, 'operation')).toThrow(/destination/)
+    mocks.workerGet.mockImplementation(async (id: string) => {
+      if (id === 'w-daemon') {
+        return {
+          status: setupHost('local-dest', { workerId: 'w-daemon', hostname: 'mbp', os: 'darwin' }),
+        }
+      }
+      return {
+        status: setupHost('remote-dest', { workerId: 'w-remote', hostname: 'gpu-box', os: 'linux' }),
+      }
+    })
+
+    const result = await inspectMachines(new AbortController().signal)
+    // Must never call getDeveloperTools on w-solo (excluded pre-RPC via real isCurrentLocalWorker).
+    expect(mocks.workerGet).not.toHaveBeenCalledWith('w-solo', expect.anything(), expect.anything())
+    expect(result.machines.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
+    expect(result.machines[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
+    expect(result.machines[2]?.online).toBe(false)
+    expect(result.machines[2]?.loading).toBe(false)
+
+    // Distributed mode excludes localWorkerId pre-RPC as well.
+    mocks.workerGet.mockClear()
+    mocks.localSolo = false
+    mocks.distributedLocalWorkerId = 'w-dist-local'
+    mocks.desktopGet.mockResolvedValue({
+      status: setupHost('local-dest', { workerId: 'w-dist-local', hostname: 'mbp', os: 'darwin' }),
+    })
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w-dist-local', online: true, autoRegistered: false }),
+      create(WorkerSchema, { id: 'w-remote', online: true, autoRegistered: false }),
+    ])
+    const distResult = await inspectMachines(new AbortController().signal)
+    expect(mocks.workerGet).not.toHaveBeenCalledWith('w-dist-local', expect.anything(), expect.anything())
+    expect(distResult.machines.map(m => m.route)).toEqual(['desktop', 'w-remote'])
+    expect(distResult.machines[0]?.aliasWorkerIds).toContain('w-dist-local')
+  })
+
+  it('keeps This computer usable when listAllWorkers fails in Desktop', async () => {
+    const { inspectMachines } = await import('./developerTools')
+    mocks.isTauri = true
+    mocks.desktopGet.mockResolvedValue({
+      status: setupHost('local-dest', { workerId: '', hostname: 'mbp', os: 'darwin' }),
+    })
+    mocks.listAllWorkers.mockRejectedValue(new Error('hub unreachable'))
+
+    const result = await inspectMachines(new AbortController().signal)
+    expect(result.listingError).toContain('hub unreachable')
+    expect(result.machines).toHaveLength(1)
+    expect(result.machines[0]?.route).toBe('desktop')
+    expect(result.machines[0]?.status?.destinationId).toBe('local-dest')
+  })
+
+  it('rejects empty remote workerId and avoids duplicating This computer when account and hostname are empty', async () => {
+    const { inspectMachines } = await import('./developerTools')
+    mocks.isTauri = true
+    mocks.desktopGet.mockResolvedValue({
+      status: setupHost('local-dest', {
+        workerId: '',
+        account: '',
+        hostname: '',
+        os: 'darwin',
+      }),
+    })
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w-bad', online: true, autoRegistered: false }),
+    ])
+    mocks.workerGet.mockResolvedValue({
+      status: setupHost('remote-dest', { workerId: '', hostname: 'gpu-box', os: 'linux' }),
+    })
+
+    const result = await inspectMachines(new AbortController().signal)
+    expect(result.machines[0]?.label).toBe('This computer')
+    expect(result.machines[1]?.error).toMatch(/identity changed/i)
   })
 })

@@ -1656,29 +1656,20 @@ macro_rules! setup_command {
 }
 
 setup_command!(
-    inspect_setup,
-    leapmux::v1::InspectSetupRequest,
-    InspectSetup
+    get_developer_tools,
+    leapmux::v1::GetDeveloperToolsRequest,
+    GetDeveloperTools
 );
 setup_command!(
-    preview_setup,
-    leapmux::v1::PreviewSetupRequest,
-    PreviewSetup
-);
-setup_command!(apply_setup, leapmux::v1::ApplySetupRequest, ApplySetup);
-setup_command!(
-    get_setup_result,
-    leapmux::v1::GetSetupResultRequest,
-    GetSetupResult
+    set_developer_tools,
+    leapmux::v1::SetDeveloperToolsRequest,
+    SetDeveloperTools
 );
 setup_command!(
-    list_setup_results,
-    leapmux::v1::ListSetupResultsRequest,
-    ListSetupResults
+    diff_developer_skills,
+    leapmux::v1::DiffWorkerSkillsRequest,
+    DiffDeveloperSkills
 );
-setup_command!(verify_setup, leapmux::v1::VerifySetupRequest, VerifySetup);
-setup_command!(resume_setup, leapmux::v1::ResumeSetupRequest, ResumeSetup);
-setup_command!(retire_setup, leapmux::v1::RetireSetupRequest, RetireSetup);
 setup_command!(
     claim_setup_suggestion,
     proto::ClaimSetupSuggestionRequest,
@@ -3562,14 +3553,9 @@ fn main() {
             connect_distributed,
             proxy_http,
             cancel_request,
-            inspect_setup,
-            preview_setup,
-            apply_setup,
-            get_setup_result,
-            list_setup_results,
-            verify_setup,
-            resume_setup,
-            retire_setup,
+            get_developer_tools,
+            set_developer_tools,
+            diff_developer_skills,
             claim_setup_suggestion,
             end_desktop_session,
             open_notice_window,
@@ -4801,14 +4787,16 @@ mod tests {
                 .unwrap();
             frame
         });
-        let request = leapmux::v1::RetireSetupRequest {
-            destination_id: "machine".into(),
-            operation_id: "approved-operation".into(),
-            recovery_scope_id: "approved-scope".into(),
+        let request = leapmux::v1::SetDeveloperToolsRequest {
+            terminal: Some(true),
+            agents: None,
+            resolve_note_ids: vec!["shell:zsh".into()],
+            dry_run: false,
+            force: false,
         };
         let response = tauri::async_runtime::block_on(send_session_request(
             &sidecar,
-            proto::request::Method::RetireSetup(request),
+            proto::request::Method::SetDeveloperTools(request),
             binding,
             String::new(),
         ))
@@ -4823,11 +4811,11 @@ mod tests {
             request.expected_session_binding, "initiating-session",
             "setup request lost the initiating session"
         );
-        let Some(proto::request::Method::RetireSetup(retire)) = request.method else {
-            panic!("expected retire");
+        let Some(proto::request::Method::SetDeveloperTools(set_req)) = request.method else {
+            panic!("expected set_developer_tools");
         };
-        assert_eq!(retire.operation_id, "approved-operation");
-        assert_eq!(retire.recovery_scope_id, "approved-scope");
+        assert_eq!(set_req.terminal, Some(true));
+        assert_eq!(set_req.resolve_note_ids, vec!["shell:zsh".to_owned()]);
     }
 
     #[test]

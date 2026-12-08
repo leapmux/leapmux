@@ -1,8 +1,9 @@
 import type { Component } from 'solid-js'
 import { useNavigate, useSearchParams } from '@solidjs/router'
-import { createSignal, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
+import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 
 /**
  * The search parameter that carries the Preferences dialog: its presence
@@ -97,8 +98,13 @@ export const PreferencesAddress: Component = () => {
     clear: () => setParams({ [PREFERENCES_PARAM]: null }, { replace: true }),
     back: () => navigate(-1),
   })
+  createEffect(() => {
+    if (params[PREFERENCES_PARAM] !== 'developer-tools')
+      clearDeveloperToolsTarget()
+  })
   onCleanup(() => {
     setAddress(null)
+    clearDeveloperToolsTarget()
     // The claim goes with the tree that made it. This unmounts under a running
     // app -- the app-root ErrorBoundary tears its subtree down when it catches,
     // and the desktop launcher does the same when the connection drops -- and
@@ -111,6 +117,35 @@ export const PreferencesAddress: Component = () => {
 }
 
 const [showAboutDialog, setShowAboutDialog] = createSignal(false)
+const [developerToolsTarget, setDeveloperToolsTargetSignal] = createSignal<string | null>(null)
+let targetScopeCleanup: (() => void) | null = null
+
+export { developerToolsTarget }
+
+export function clearDeveloperToolsTarget(): void {
+  targetScopeCleanup?.()
+  targetScopeCleanup = null
+  setDeveloperToolsTargetSignal(null)
+}
+
+export function openDeveloperTools(targetRoute?: string): void {
+  clearDeveloperToolsTarget()
+  if (targetRoute) {
+    const signal = currentWorkerTrustScope()?.signal
+    if (signal?.aborted) {
+      setDeveloperToolsTargetSignal(null)
+    }
+    else {
+      setDeveloperToolsTargetSignal(targetRoute)
+      if (signal) {
+        const onAbort = () => clearDeveloperToolsTarget()
+        signal.addEventListener('abort', onAbort, { once: true })
+        targetScopeCleanup = () => signal.removeEventListener('abort', onAbort)
+      }
+    }
+  }
+  openPreferences('developer-tools')
+}
 
 /**
  * The category the Preferences dialog shows, or null while it is closed.
@@ -135,6 +170,8 @@ export function showPreferencesDialog(): string | null {
  * Router.
  */
 export function openPreferences(category: string = DEFAULT_NAV_GROUP_ID): void {
+  if (category !== 'developer-tools')
+    clearDeveloperToolsTarget()
   const here = address()
   if (!here)
     return
@@ -153,6 +190,7 @@ export function openDeveloperToolsFromNativeMenu(): void {
 
 /** Close the Preferences dialog. */
 export function closePreferences(): void {
+  clearDeveloperToolsTarget()
   const here = address()
   if (!here)
     return

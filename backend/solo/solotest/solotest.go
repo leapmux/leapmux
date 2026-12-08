@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
@@ -88,10 +89,22 @@ func Start(t testing.TB) Instance {
 	// only one of them would drop the other.
 	t.Setenv("LEAPMUX_HUB_LISTEN", addr+","+locallistentest.UniqueListenURL(t, "leapmux-test"))
 
+	setupHome := t.TempDir()
 	inst, err := solo.Start(ctx, solo.Config{
 		Listen:     addr,
 		ConfigDir:  dataDir,
 		ConfigFile: dataDir + "/solo.yaml",
+		SetupAccount: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{
+				ID:             "solotest",
+				Name:           "solotest",
+				Home:           setupHome,
+				InstallationID: "solotest",
+				LocalData:      setupHome,
+				RoamingData:    setupHome,
+				Documents:      setupHome,
+			}, nil
+		},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {

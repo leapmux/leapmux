@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/leapmux/leapmux/developertools"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -30,9 +29,6 @@ const (
 )
 
 func main() {
-	if code, handled := developertools.RunShellVerificationHelper(os.Args[1:]); handled {
-		os.Exit(code)
-	}
 	// The solo worker this sidecar runs can start this executable again as a
 	// provider helper, with no argument (see worker.RunAgentHelper). The check
 	// comes before run sets up logging: the helper's stderr reaches the
@@ -52,11 +48,7 @@ func run() (exitCode int) {
 	slog.SetDefault(slog.New(handler))
 	app := NewApp(os.Getenv(envBinaryHash))
 	installSignalShutdown(app)
-	// No workspace is authenticated yet. Settle only interrupted file writes
-	// that the account can prove, before accepting a request on either transport.
-	if err := app.setup.RecoverInterruptedFiles(app.ctx); err != nil {
-		slog.Warn("interrupted developer tools recovery failed", "error", err)
-	}
+	app.startDeveloperToolsRefresh()
 
 	// Report the periods in which this process did not run. The sidecar is the one
 	// component that outlives every mode switch, so starting the detector here

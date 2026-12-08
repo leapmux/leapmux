@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -49,7 +50,7 @@ func TestRunJoinsCleanupFailuresAfterDatabaseClose(t *testing.T) {
 	}
 	go func() {
 		defer close(done)
-		result = run(ctx, RunConfig{HubURL: "http://127.0.0.1:1", Directory: lease, CompositeKey: key, AuthToken: "token", WorkerID: "worker", EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, OnReady: cancel}, cleanup)
+		result = run(ctx, RunConfig{HubURL: "http://127.0.0.1:1", Directory: lease, CompositeKey: key, AuthToken: "token", WorkerID: "worker", EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, SetupAccount: testWorkerSetupAccount(t), OnReady: cancel}, cleanup)
 	}()
 	t.Cleanup(func() { cancel(); released.Do(func() { close(release) }); <-done })
 	select {
@@ -98,4 +99,20 @@ func TestRunRetainsCleanupFailureWhenStartupIsRejected(t *testing.T) {
 	require.ErrorIs(t, err, failure)
 	assert.ErrorContains(t, err, "CompositeKey")
 	assert.True(t, lease.Closed())
+}
+
+func testWorkerSetupAccount(t *testing.T) func(context.Context) (developertools.Account, error) {
+	t.Helper()
+	home := t.TempDir()
+	return func(context.Context) (developertools.Account, error) {
+		return developertools.Account{
+			ID:             "worker-test",
+			Name:           "worker-test",
+			Home:           home,
+			InstallationID: "worker-test",
+			LocalData:      home,
+			RoamingData:    home,
+			Documents:      home,
+		}, nil
+	}
 }

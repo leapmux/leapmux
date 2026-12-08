@@ -167,13 +167,6 @@ describe('browserStorage', () => {
         .toThrow(/localStorageGet/)
     })
 
-    it('refuses generic cache access to every authoritative setup batch', async () => {
-      const key = 'setup-batch:record' as unknown as AsyncLocalKey
-      expect(() => localStorageStore(key, {})).toThrow(/setup history gateway/)
-      await expect(localStorageLoad(key)).rejects.toThrow(/setup history gateway/)
-      await expect(localStorageDropPrefix(key)).rejects.toThrow(/setup history gateway/)
-    })
-
     // The pin rows are a family of their own: the gateway that validates and
     // commits them (readKeyPinState / updateKeyPinState) is the only accessor,
     // and the generic tiers refuse the names at compile time and at runtime.

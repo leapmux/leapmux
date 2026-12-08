@@ -64,6 +64,7 @@ export function ArtifactDelimitedTable(props: {
   workerId: string
   revisionId: string
   hideCopy?: boolean
+  inline?: boolean | undefined
   nonInteractive?: boolean | undefined
 }) {
   const view = () => artifactViewState(props.workerId, props.revisionId)
@@ -73,6 +74,7 @@ export function ArtifactDelimitedTable(props: {
         table={props.table}
         sort={view().state.sorts[artifactViewKey(props.table.id)]}
         onSort={sort => view().setState('sorts', artifactViewKey(props.table.id), sort)}
+        inline={props.inline}
         nonInteractive={props.nonInteractive}
       />
       <Show when={!props.hideCopy}>
@@ -91,6 +93,7 @@ export function ArtifactDelimited(props: {
   visible: boolean
   displayHeld?: boolean | undefined
   hideCopy?: boolean
+  inline?: boolean | undefined
   nonInteractive?: boolean | undefined
   fallback: JSX.Element
 }): JSX.Element {
@@ -132,6 +135,7 @@ export function ArtifactDelimited(props: {
             workerId={props.workerId}
             revisionId={props.address?.ref?.revisionId ?? ''}
             hideCopy={props.hideCopy === true}
+            inline={props.inline}
             nonInteractive={props.nonInteractive}
           />
         )}

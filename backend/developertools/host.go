@@ -1,22 +1,51 @@
-// Package developertools manages reviewed CLI, shell completion and Agent Skills
-// installations for one OS account.
+// Package developertools manages idempotent CLI, shell completion, and Agent
+// Skills installations for one OS account.
 package developertools
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
-	"github.com/leapmux/leapmux/internal/skills"
 )
+
+var (
+	// ErrInvalidArgument indicates a caller-supplied argument error such as an
+	// unknown, malformed, or non-resolvable note ID.
+	ErrInvalidArgument = errors.New("invalid developer tools argument")
+
+	// ErrEphemeral indicates the destination is an ephemeral SSH Worker that
+	// cannot persist developer tools.
+	ErrEphemeral = errors.New("developer tools cannot be persisted on an ephemeral Worker")
+
+	errInvalidAccount = errors.New("developer tools setup could not establish the local account and installation")
+)
+
+type admissionContextKey struct{}
+
+// WithAdmission attaches a caller-supplied admission check (such as Desktop
+// session-binding validation) that Host runs under the account lock before any
+// disk mutation and before returning local inspection data.
+func WithAdmission(ctx context.Context, admit func() error) context.Context {
+	if admit == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, admissionContextKey{}, admit)
+}
+
+func checkAdmission(ctx context.Context) error {
+	if admit, _ := ctx.Value(admissionContextKey{}).(func() error); admit != nil {
+		return admit()
+	}
+	return nil
+}
 
 // Account identifies the current OS login independently of the service environment.
 type Account struct {
@@ -24,7 +53,6 @@ type Account struct {
 	InstallationID                    string
 	LoginShell                        string
 	LocalData, RoamingData, Documents string
-	ProgramFiles                      string
 }
 
 func (a Account) destinationID() string {
@@ -38,69 +66,77 @@ func (a Account) stateRoot() string {
 	return filepath.Join(a.Home, ".local", "state", "leapmux", "developer-tools", a.InstallationID)
 }
 
+func checkAccount(a Account) bool {
+	if a.ID == "" || a.InstallationID == "" || !filepath.IsAbs(a.Home) {
+		return false
+	}
+	if runtime.GOOS == "windows" && !filepath.IsAbs(a.LocalData) {
+		return false
+	}
+	return true
+}
+
 // Config describes trusted launch-time inputs. Generator and CommandSource
 // identify a shipped CLI. A temporary Worker package can generate completions
 // without providing a persistent source for command links.
 type Config struct {
-	EphemeralRegistration bool
-	PolicyDirectory       string
-	HubURL                string
-	// AdmitUnit obtains permission from the live transport before a unit enters
-	// the filesystem coordinator. The caller releases it after the durable result.
-	AdmitUnit func(context.Context, Principal) (func(), error)
-
 	Generator     string
 	CommandSource string
 	WorkerID      string
+	Ephemeral     bool
 	Account       func(context.Context) (Account, error)
 	Shells        func() shelldiscovery.Inventory
 	Getenv        func(string) string
 	Now           func() time.Time
 }
 
+// Host manages Developer Tools and Worker Agent Skills state for one OS account.
 type Host struct {
-	nativeEnvironment            bool
-	command                      *skillCommand
-	extraTargets                 []skills.Target
-	localSkillRoots              map[skills.Target]string
-	config                       Config
-	historyPages                 *historyPages
-	loadHistoryJournals          func(context.Context, Account) ([]*leapmuxv1.SetupJournal, error)
-	signingKey                   [32]byte
-	principal                    *Principal
-	beforePublication            func(path string)
-	afterPublication             func(path string)
-	afterCapture                 func(path string)
-	beforeInPlaceMutation        func(path string)
-	afterInPlaceMutation         func(path string)
-	afterInPlaceWrite            func(offset int64)
-	afterPrepared                func(path string)
-	afterProfileReview           func(path string)
-	afterVerificationObservation func(path string)
-	verifyManualLink             func(context.Context, *leapmuxv1.SetupJournal, *leapmuxv1.SetupResultItem) error
-	probeProfile                 func(context.Context, Account, *shelldiscoveryProfileProbe) string
-	verifySpelling               func(context.Context, *Host, Account, shellVerification, string) error
-	beforeSkillComparison        func(path string)
-	afterLocalPolicySuspended    func()
+	cfg               Config
+	nativeEnvironment bool
 }
 
-func New(config Config) *Host {
-	if config.Account == nil {
-		config.Account = nativeAccount
+// New creates a Host with default OS account, environment, and clock providers.
+func New(cfg Config) *Host {
+	if cfg.Account == nil {
+		cfg.Account = nativeAccount
 	}
-	nativeEnvironment := config.Getenv == nil
-	if config.Getenv == nil {
-		config.Getenv = os.Getenv
+	nativeEnvironment := cfg.Getenv == nil
+	if cfg.Getenv == nil {
+		cfg.Getenv = os.Getenv
 	}
-	if config.Now == nil {
-		config.Now = time.Now
+	if cfg.Now == nil {
+		cfg.Now = time.Now
 	}
-	h := &Host{
-		config: config, nativeEnvironment: nativeEnvironment,
-		historyPages: new(historyPages), loadHistoryJournals: allAccountJournals,
+	return &Host{
+		cfg:               cfg,
+		nativeEnvironment: nativeEnvironment,
 	}
-	_, _ = rand.Read(h.signingKey[:])
-	return h
+}
+
+func (h *Host) resolveAccount(ctx context.Context) (Account, error) {
+	a, err := h.cfg.Account(ctx)
+	if err != nil {
+		return a, err
+	}
+	if !checkAccount(a) {
+		return a, errInvalidAccount
+	}
+	return a, nil
+}
+
+func (h *Host) discoverShells(account Account, sp accountSearchPath) shelldiscovery.Inventory {
+	if h.cfg.Shells != nil {
+		return h.cfg.Shells()
+	}
+	return shelldiscovery.DiscoverAccount(h.cfg.Getenv, sp.discovery, account.LoginShell)
+}
+
+func tabDirectory(getenv func(string) string) string {
+	if p := getenv("LEAPMUX_CONTROL_CLI"); filepath.IsAbs(p) {
+		return filepath.Dir(p)
+	}
+	return ""
 }
 
 func digestParts(parts ...string) string {
@@ -112,12 +148,4 @@ func digestParts(parts ...string) string {
 		hash.Write([]byte(part))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
-}
-
-// ForPrincipal binds this process's review key to the authenticated caller. An
-// adapter constructs a new binding for each request from its current session.
-func (h *Host) ForPrincipal(p Principal) *Host {
-	bound := *h
-	bound.principal = &p
-	return &bound
 }

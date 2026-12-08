@@ -104,6 +104,106 @@ describe('WorkerContextMenu', () => {
     expect(insert).toHaveBeenCalledExactlyOnceWith('Worker test\\_name', 'inline')
   })
 
+  it('places Developer tools directly below Mention in chat and above SSH and tunnel items', async () => {
+    const { isTunnelAvailable } = await import('~/api/platformBridge')
+    vi.mocked(isTunnelAvailable).mockReturnValue(true)
+    const onDeveloperTools = vi.fn()
+    render(() => (
+      <ContextSelectionComposer.Provider value={() => ({
+        title: 'Recent agent',
+        insert: vi.fn(() => true),
+        formatSourcePath: path => path,
+      })}
+      >
+        <WorkerContextMenu
+          worker={{
+            info: {
+              name: 'build-box',
+              os: 'linux',
+              arch: 'amd64',
+              homeDir: '/home',
+              version: '1.0',
+              commitHash: '',
+              buildTime: '',
+              updatedAt: Date.now(),
+            },
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeveloperTools,
+            onDeregister: vi.fn(),
+          }}
+          workerMention="Worker build-box"
+        />
+      </ContextSelectionComposer.Provider>
+    ))
+    screen.getByRole('button').click()
+    const items = Array.from(document.querySelector('menu')!.children, item =>
+      item.tagName === 'HR'
+        ? 'divider'
+        : item.textContent?.trim())
+    const mentionIdx = items.indexOf('Mention in chat')
+    const devToolsIdx = items.indexOf('Developer tools…')
+    const tunnelIdx = items.indexOf('Add tunnel...')
+    expect(mentionIdx).toBeGreaterThan(-1)
+    expect(devToolsIdx).toBe(mentionIdx + 1)
+    expect(tunnelIdx).toBeGreaterThan(devToolsIdx)
+
+    screen.getByTestId('worker-menu-developer-tools').click()
+    expect(onDeveloperTools).toHaveBeenCalledOnce()
+  })
+
+  it('separates Add tunnel from Worker info when onDeveloperTools is omitted and separates Developer tools when no composer is mounted', async () => {
+    const { isTunnelAvailable } = await import('~/api/platformBridge')
+    vi.mocked(isTunnelAvailable).mockReturnValue(true)
+
+    renderMenu({ online: true })
+    const itemsWithoutDevTools = Array.from(document.querySelector('menu')!.children, item =>
+      item.tagName === 'HR'
+        ? 'divider'
+        : item.textContent?.trim())
+    const tunnelIdx = itemsWithoutDevTools.indexOf('Add tunnel...')
+    expect(tunnelIdx).toBeGreaterThan(0)
+    expect(itemsWithoutDevTools[tunnelIdx - 1]).toBe('divider')
+
+    // Render without ContextSelectionComposer while passing both workerMention and onDeveloperTools.
+    document.body.innerHTML = ''
+    render(() => (
+      <WorkerContextMenu
+        worker={{
+          info: {
+            name: 'build-box',
+            os: 'linux',
+            arch: 'amd64',
+            homeDir: '/home',
+            version: '1.0',
+            commitHash: '',
+            buildTime: '',
+            updatedAt: Date.now(),
+          },
+          autoRegistered: false,
+          online: true,
+          hasTunnels: false,
+          onAddTunnel: vi.fn(),
+          onDeleteAllTunnels: vi.fn(),
+          onDeveloperTools: vi.fn(),
+          onDeregister: vi.fn(),
+        }}
+        workerMention="Worker build-box"
+      />
+    ))
+    screen.getByRole('button').click()
+    const itemsNoComposer = Array.from(document.querySelector('menu')!.children, item =>
+      item.tagName === 'HR'
+        ? 'divider'
+        : item.textContent?.trim())
+    const devToolsIdx = itemsNoComposer.indexOf('Developer tools…')
+    expect(devToolsIdx).toBeGreaterThan(0)
+    expect(itemsNoComposer[devToolsIdx - 1]).toBe('divider')
+  })
+
   it('"add tunnel..." hidden when tunnel not available', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(false)
@@ -452,6 +552,53 @@ describe('WorkerContextMenu', () => {
       finally {
         capsSpy.mockRestore()
       }
+    })
+  })
+
+  describe('developer tools action', () => {
+    it('renders Developer tools… for a registered Worker and omits it for an unlinked SSH host', () => {
+      const onDeveloperTools = vi.fn()
+      const { unmount } = render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeveloperTools,
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const item = screen.getByTestId('worker-menu-developer-tools')
+      expect(item).toHaveTextContent('Developer tools…')
+      item.click()
+      expect(onDeveloperTools).toHaveBeenCalledOnce()
+      unmount()
+
+      render(() => (
+        <WorkerContextMenu
+          sshHost={{
+            gatewayWorkerId: 'gw-1',
+            host: create(SshHostSchema, {
+              id: 'ssh-unlinked',
+              config: create(SshHostConfigSchema, { target: 'box' }),
+              status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+            }),
+          }}
+          sshActions={{
+            onConnect: vi.fn(),
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      expect(screen.queryByTestId('worker-menu-developer-tools')).not.toBeInTheDocument()
     })
   })
 })

@@ -319,7 +319,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  worker        List workers, read what they report, and register new ones\n" +
 	"  ssh           Connect, inspect, and manage zero-install SSH-hosted Workers\n" +
 	"  tunnel        Forward TCP ports or connect stdio to a host on a worker over E2EE\n" +
-	"  setup         Select, review, and install developer tools on this computer or Workers\n" +
+	"  setup         Set up CLI commands, shell completion, and Agent Skills\n" +
 	"\n" +
 	"Admin & Recovery:\n" +
 	"  admin         Administer the hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
@@ -868,7 +868,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		title:       "Developer tools",
 		description: "Reference for leapmux setup, completion, and skill commands.",
 		icon:        "code",
-		subtitle:    "Install CLI commands, shell completion, and Agent Skills. Inspect or repair an earlier setup.",
+		subtitle:    "Install CLI commands, shell completion, and Agent Skills.",
 		weight:      8,
 		commands:    []string{"setup", "completion", "skill"},
 	},
@@ -950,7 +950,7 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 	case "auth-and-session":
 		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	case "developer-tools":
-		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of destination selection, shell startup files, and recovery, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
+		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of setting up CLI commands, shell completion, and Agent Skills, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
 	default:
 		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	}
@@ -1152,7 +1152,7 @@ _describe() { print -rl -- "${completions[@]}"; }
 	}
 }
 
-func TestBashCompletionExampleInstallsIntoAFreshHome(t *testing.T) {
+func TestSetupTerminalInstallsIntoAFreshHome(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires a POSIX Bash fixture")
 	}
@@ -1166,36 +1166,30 @@ func TestBashCompletionExampleInstallsIntoAFreshHome(t *testing.T) {
 	require.Equal(t, cli.ExitOK, raw.code, raw.stderr)
 	generator := filepath.Join(home, "completion-generator")
 	testutil.WriteCompletionGenerator(t, generator, version.Format(), raw.stdout)
+	source := filepath.Join(home, "leapmux-bin")
+	testutil.WriteExecutable(t, source, "#!/bin/sh\nexit 0\n")
 	host := developertools.New(developertools.Config{
 		Account: func(context.Context) (developertools.Account, error) {
 			return developertools.Account{ID: "fixture", Name: "fixture", Home: home, InstallationID: "bash-example"}, nil
 		},
-		Generator: generator,
-		Getenv:    func(string) string { return "" },
+		CommandSource: source,
+		Generator:     generator,
+		Getenv:        func(string) string { return "" },
 		Shells: func() shelldiscovery.Inventory {
 			return shelldiscovery.Inventory{Paths: []string{bash}, Default: bash}
 		},
 	})
-	root := newRootCommand(testCLIRunners(t))
-	command, _, err := root.Find([]string{"completion"})
-	require.NoError(t, err)
-	var args []string
-	for _, line := range strings.Split(command.Example, "\n") {
-		if line = strings.TrimSpace(line); strings.HasPrefix(line, "leapmux completion install bash") {
-			args = strings.Fields(line)[1:]
-			break
-		}
-	}
-	require.NotEmpty(t, args, command.Example)
 	var out, stderr bytes.Buffer
 	ctx := cli.WithLocalSetupHost(t.Context(), host)
-	code := runCLI(ctx, append(args, "--yes"), strings.NewReader(""), &out, &stderr, testCLIRunners(t))
+	code := runCLI(ctx, []string{"setup", "terminal", "--yes"}, strings.NewReader(""), &out, &stderr, testCLIRunners(t))
 	require.Equal(t, cli.ExitOK, code, "%s%s", stderr.String(), out.String())
-	for _, name := range []string{"leapmux", "lmx"} {
-		installed, err := os.ReadFile(filepath.Join(home, ".local", "share", "bash-completion", "completions", name))
-		require.NoError(t, err)
-		assert.Equal(t, raw.stdout, string(installed), name)
-	}
+	installed, err := os.ReadFile(filepath.Join(home, ".local", "share", "leapmux", "shell", "completions", "leapmux.bash"))
+	require.NoError(t, err)
+	assert.Equal(t, raw.stdout, string(installed))
+	assert.FileExists(t, filepath.Join(home, ".local", "share", "leapmux", "shell", "init.bash"))
+	rc, err := os.ReadFile(filepath.Join(home, ".bashrc"))
+	require.NoError(t, err)
+	assert.Contains(t, string(rc), "init.bash")
 }
 
 func TestBashCompletionFindsStaticCandidatesForEachSpelling(t *testing.T) {

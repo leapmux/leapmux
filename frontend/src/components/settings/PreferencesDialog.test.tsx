@@ -1534,7 +1534,8 @@ describe('PreferencesDialog developer tools navigation', () => {
       'Elvish',
       'PowerShell',
       'Agent Skills',
-      'startup updates',
+      'Terminal',
+      'Coding agents',
     ]) {
       select.mockClear()
       fireEvent.input(search, {

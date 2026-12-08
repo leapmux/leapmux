@@ -35,13 +35,6 @@ func ReviewUnifiedDiff(fromName, toName, oldText, newText string) (string, bool)
 	return formatUnifiedDiff(fromName, toName, oldText, newText, true)
 }
 
-// FormatReviewDiff prepares an existing diff for the same display limit.
-func FormatReviewDiff(diff string) (string, bool) {
-	output := diffOutput{review: true}
-	output.writeString(diff)
-	return output.String(), output.truncated
-}
-
 const maxReviewDiffBytes = 64 << 10
 
 type diffOutput struct {

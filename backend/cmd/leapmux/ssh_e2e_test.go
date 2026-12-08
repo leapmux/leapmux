@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/developertools"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
@@ -176,11 +177,25 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	t.Setenv("LEAPMUX_SSH_WORKER_BINARY", os.Args[0])
 
 	// Start a real in-process Solo instance (zero TCP Hub + bundled SSH-capable local Worker).
+	// Isolate SetupAccount into root so startup refresh never touches the host user's account.
 	soloDir := filepath.Join(root, "solo")
+	soloHome := filepath.Join(root, "solo-home")
+	require.NoError(t, os.MkdirAll(soloHome, 0o700))
 	inst, err := solo.Start(t.Context(), solo.Config{
 		ConfigDir:  soloDir,
 		NoTCP:      true,
 		ControlCLI: os.Args[0],
+		SetupAccount: func(context.Context) (developertools.Account, error) {
+			return developertools.Account{
+				ID:             "ssh-e2e-solo",
+				Name:           "ssh-e2e-solo",
+				Home:           soloHome,
+				InstallationID: "ssh-e2e-solo",
+				LocalData:      filepath.Join(soloHome, "localdata"),
+				RoamingData:    filepath.Join(soloHome, "roaming"),
+				Documents:      filepath.Join(soloHome, "Documents"),
+			}, nil
+		},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {

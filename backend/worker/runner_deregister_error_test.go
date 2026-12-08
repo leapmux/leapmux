@@ -71,6 +71,7 @@ func TestDeregisterCallbackErrorsSurviveCancellationAndCleanup(t *testing.T) {
 					defer close(done)
 					result = run(ctx, RunConfig{
 						HubURL: hubURL, Directory: lease, CompositeKey: key, AuthToken: "token", WorkerID: "worker", EncryptionMode: leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM,
+						SetupAccount: testWorkerSetupAccount(t),
 						OnDeregister: func() error { close(entered); <-release; return callbackFailure }, Drained: func() { close(drained) },
 					}, runCleanup{
 						closeDatabase: func(database *sql.DB) error {

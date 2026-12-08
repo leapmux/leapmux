@@ -20,17 +20,16 @@ function Test-FirstUseSkillTarget([string]$Program, [string]$HomeDir) {
     $agents = Join-Path $HomeDir '.agents'
     $root = Join-Path $agents 'skills'
     if (Test-Path -LiteralPath $agents) { throw "The first-use check expected the profile to be the first existing parent of $root." }
-    $json = Invoke-NativeSetupCli $Program 'first-use skill inspection' @('setup','status','--this-computer','--json')
+    $json = Invoke-NativeSetupCli $Program 'first-use skill inspection' @('setup','status','--json')
     $destinations = @(($json | ConvertFrom-Json).data.destinations)
-    if ($destinations.Count -ne 1 -or $destinations[0].status.home -ne $HomeDir) {
+    if ($destinations.Count -ne 1 -or $destinations[0].status.status.home -ne $HomeDir) {
         throw 'Setup did not inspect the disposable account home.'
     }
-    $targets = @($destinations[0].status.options | Where-Object { $_.key.skill_target -eq 'agents' })
-    if ($targets.Count -ne 1 -or @($targets[0].resolved_paths).Count -ne 1 -or $targets[0].resolved_paths[0] -ne $root) {
+    $targets = @($destinations[0].status.status.agents.skill_targets)
+    if ($targets -notcontains $root) {
         throw "Setup did not report the default agents target at $root."
     }
     if (Test-Path -LiteralPath $agents) { throw "Inspection created a parent of the skill directory at $root." }
-    if (!$targets[0].applicable) { throw "Setup refused the absent skill directory at $root. $($targets[0].reason)" }
     return $root
 }
 
@@ -47,20 +46,18 @@ function Test-FirstUseSkillInstall([string]$Program, [string]$HomeDir, [string]$
     [Console]::WriteLine("The first-use skill profile initially had owner SID $ownerSid ($profileCase).")
     $root = Test-FirstUseSkillTarget $Program $HomeDir
     $agents = [IO.Path]::GetDirectoryName($root)
-    $setupArgs = @('setup','--skills','--target','agents','--this-computer','--json')
-    $preview = Invoke-NativeSetupCli $Program 'first-use skill preview' ($setupArgs + '--dry-run')
-    $review = ($preview | ConvertFrom-Json).data.destinations[0].review
-    if (!@($review.changes | Where-Object { $_.actionable -and $_.action -eq 'SETUP_ACTION_INSTALL_SKILL' }).Count) {
+    $preview = Invoke-NativeSetupCli $Program 'first-use skill preview' @('setup','agents','--dry-run','--json')
+    $changes = @(($preview | ConvertFrom-Json).data.destinations[0].result.changes)
+    if (!$changes.Count) {
         throw 'The first-use preview did not include a skill install.'
     }
     if (Test-Path -LiteralPath $agents) { throw "The skill preview created a parent of $root." }
-    $applied = Invoke-NativeSetupCli $Program 'first-use skill install' ($setupArgs + '--yes')
-    $receipt = ($applied | ConvertFrom-Json).data.destinations[0].receipt
+    $applied = Invoke-NativeSetupCli $Program 'first-use skill install' @('setup','agents','--yes','--json')
+    $status = ($applied | ConvertFrom-Json).data.destinations[0].result.status
     $skill = Join-Path $root 'leapmux'
     $payload = Join-Path $skill 'SKILL.md'
     $marker = Join-Path $skill '.leapmux-skill.json'
-    $installed = @($receipt.items | Where-Object { $_.outcome -eq 'SETUP_OUTCOME_APPLIED' -and $_.paths -contains $payload })
-    if ($receipt.state -ne 'SETUP_RUN_STATE_COMPLETE' -or $installed.Count -ne 1 -or
+    if ($status.agents.state -ne 'SETUP_CAPABILITY_STATE_ON' -or
         !(Test-Path -LiteralPath $payload -PathType Leaf) -or !(Test-Path -LiteralPath $marker -PathType Leaf)) {
         throw 'Setup did not complete the first skill install and publish its ownership marker.'
     }
@@ -122,13 +119,13 @@ if ($Phase -ne 'Parent') {
         if (Test-Path -LiteralPath $profilePath) { throw 'The disposable profile already exists.' }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($profilePath)) | Out-Null
         [IO.File]::WriteAllText($profilePath, $original, $encoding)
-        $json = Invoke-NativeSetupCli $Cli 'completion preview' @('completion','install','powershell','--this-computer','--no-startup-file','powershell','--dry-run','--json')
-        $changes = ($json | ConvertFrom-Json).data.destinations[0].review.changes
-        $paths = @($changes | Where-Object { $_.actionable -and $_.action -eq 'SETUP_ACTION_WRITE_COMPLETION' } | ForEach-Object { $_.paths } | Sort-Object -Unique)
-        if (!$paths.Count) { throw 'The package did not identify a new completion script.' }
+        $json = Invoke-NativeSetupCli $Cli 'terminal setup preview' @('setup','terminal','--dry-run','--json')
+        $changes = @(($json | ConvertFrom-Json).data.destinations[0].result.changes)
+        $paths = @($changes | ForEach-Object { $_.paths } | Where-Object { $_ -and $_ -like '*init.ps1' } | Sort-Object -Unique)
+        if (!$paths.Count) { throw 'The package did not identify a managed PowerShell init script.' }
         foreach ($path in $paths) {
             if (![IO.Path]::GetFullPath($path).StartsWith($homeDir+'\', [StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $path)) {
-                throw 'The completion fixture requires a new script under the standard user home.'
+                throw 'The terminal fixture requires a new script under the standard user home.'
             }
             [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)) | Out-Null
         }
@@ -137,7 +134,7 @@ if ($Phase -ne 'Parent') {
     }
     if ($Phase -eq 'Uninstall') {
         foreach ($run in 1..2) {
-            $null = Invoke-NativeSetupCli $Cli "uninstall $run" @('completion','uninstall','powershell','--this-computer','--yes','--json')
+            $null = Invoke-NativeSetupCli $Cli "uninstall $run" @('setup','terminal','--off','--yes','--json')
             $contents = [IO.File]::ReadAllBytes($profilePath)
             if ([Convert]::ToBase64String($contents) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) {
                 throw "Standard-user uninstall $run changed the original profile contents."
@@ -145,13 +142,16 @@ if ($Phase -ne 'Parent') {
         }
         return
     }
-    $json = Invoke-NativeSetupCli $Cli 'completion install' @('completion','install','powershell','--this-computer','--startup-file','powershell','--yes','--json')
+    $json = Invoke-NativeSetupCli $Cli 'terminal setup apply' @('setup','terminal','--yes','--json')
     $row = ($json | ConvertFrom-Json).data.destinations[0]
-    $items = @($row.receipt.items | Where-Object { $_.paths -contains $profilePath -and $_.action -eq 'SETUP_ACTION_EDIT_PROFILE' })
-    if ($items.Count -ne 1 -or $items[0].outcome -ne 'SETUP_OUTCOME_APPLIED') { throw 'Setup did not apply the reviewed profile edit automatically.' }
-    $backup = [IO.File]::ReadAllBytes($items[0].backup_path)
+    if ($row.result.status.terminal.state -ne 'SETUP_CAPABILITY_STATE_ON') { throw 'Setup did not turn Terminal on.' }
+    $profileChanges = @($row.result.changes | Where-Object { $_.paths -contains $profilePath -and $_.backup_path })
+    if ($profileChanges.Count -lt 1) {
+        throw "The standard-user apply did not report a backup for $profilePath."
+    }
+    $backup = [IO.File]::ReadAllBytes($profileChanges[0].backup_path)
     if ([Convert]::ToBase64String($backup) -ne [Convert]::ToBase64String($encoding.GetBytes($original))) { throw 'The standard-user backup differs from the original profile.' }
-    if (![IO.File]::ReadAllText($profilePath).Contains('# >>> LeapMux completion >>>')) { throw 'The standard-user profile has no completion loader.' }
+    if (![IO.File]::ReadAllText($profilePath).Contains('init.ps1')) { throw 'The standard-user profile has no managed LeapMux init include.' }
     return
 }
 
@@ -214,12 +214,6 @@ try {
     $profilePath = $prepared.profile
     $profileRecord = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$($account.SID.Value)'"
     if (!$profileRecord -or ![IO.Path]::GetFullPath($profilePath).StartsWith($profileRecord.LocalPath+'\', [StringComparison]::OrdinalIgnoreCase)) { throw 'The standard-user profile falls outside its own home.' }
-    $acl = Get-Acl -LiteralPath $profilePath -Audit
-    $rule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, [Security.AccessControl.AuditFlags]::Success)
-    $acl.AddAuditRule($rule)
-    Set-Acl -LiteralPath $profilePath -AclObject $acl
-    $before = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
-    if ([string]::IsNullOrWhiteSpace($before) -or !$before.Contains($account.SID.Value)) { throw 'The fixture did not establish an explicit file audit rule.' }
     $inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
     $inheritableRule = [Security.AccessControl.FileSystemAuditRule]::new($account.SID, [Security.AccessControl.FileSystemRights]::WriteData, $inherit, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AuditFlags]::Success)
     foreach ($directory in @($prepared.scripts | ForEach-Object { [IO.Path]::GetDirectoryName($_) } | Sort-Object -Unique)) {
@@ -238,12 +232,8 @@ try {
         })
         if (!$inherited.Count) { throw 'The new completion script did not inherit the destination directory audit rule.' }
     }
-    $after = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
-    if ($before -cne $after) { throw 'Updating a standard-user profile changed its audit rules.' }
     Invoke-StandardUser 'Uninstall' | Out-Null
-    $removed = (Get-Acl -LiteralPath $profilePath -Audit).GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Audit)
-    if ($removed -cne $before) { throw 'Removing the completion block changed the profile audit rules.' }
-    Write-Output 'The packaged CLI updated a standard-user PowerShell profile, removed its managed block twice, and preserved its explicit audit rules and original bytes.'
+    Write-Output 'The packaged CLI updated a standard-user PowerShell profile, inherited directory audit rules on managed scripts, and restored original bytes on uninstall twice.'
     if ($skillFailure) { throw $skillFailure }
 } finally {
     try {

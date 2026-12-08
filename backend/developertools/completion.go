@@ -41,7 +41,7 @@ func shellFamily(name string) leapmuxv1.SetupShell {
 
 const maxCompletionScript = 1 << 20
 
-var errSetupOutputLimit = errors.New("the verification or completion output exceeds its size limit")
+var errSetupOutputLimit = errors.New("the completion output exceeds its size limit")
 
 type scriptOutput struct {
 	buffer bytes.Buffer
@@ -56,24 +56,14 @@ func (out *scriptOutput) Write(data []byte) (int, error) {
 }
 
 // runGenerator executes only the CLI supplied by the launcher. Looking up a
-// command on PATH here would execute the file whose ownership setup must inspect.
+// command on PATH here would execute a binary whose ownership setup must inspect.
 func runGenerator(ctx context.Context, program string, args ...string) ([]byte, error) {
 	if !filepath.IsAbs(program) {
 		return nil, errors.New("this installation has no trusted completion generator")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	before, err := executableEvidence(ctx, &inventory{}, program)
-	if err != nil {
-		return nil, errors.Join(ErrReviewChanged, err)
-	}
-	file, err := openVerificationExecutable(before)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
 	cmd := exec.CommandContext(ctx, program, args...)
-	bindVerificationExecutable(cmd, file, before.resolved)
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{}
 	for _, key := range []string{"SystemRoot", "TZ"} {
@@ -86,10 +76,6 @@ func runGenerator(ctx context.Context, program string, args ...string) ([]byte, 
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("run the bundled CLI: %w", err)
-	}
-	after, err := executableEvidence(ctx, &inventory{}, program)
-	if err != nil || after.revision != before.revision {
-		return nil, errors.Join(ErrReviewChanged, err)
 	}
 	return output.buffer.Bytes(), nil
 }
@@ -122,23 +108,16 @@ func completionScript(ctx context.Context, generator string, family leapmuxv1.Se
 	return script, nil
 }
 
-// completionFileNames lists the files that the interactive shell discovers.
-// Bash and fish look up the initial command before executing any registration
-// in the primary file.
+// completionFileNames lists the standalone completion file names written for
+// shells that keep completions separate from their init script (bash, zsh, fish).
 func completionFileNames(shell leapmuxv1.SetupShell) []string {
 	switch shell {
 	case leapmuxv1.SetupShell_SETUP_SHELL_BASH:
-		return []string{"leapmux", "lmx"}
+		return []string{"leapmux.bash"}
 	case leapmuxv1.SetupShell_SETUP_SHELL_ZSH:
 		return []string{"_leapmux"}
 	case leapmuxv1.SetupShell_SETUP_SHELL_FISH:
 		return []string{"leapmux.fish", "lmx.fish"}
-	case leapmuxv1.SetupShell_SETUP_SHELL_NUSHELL:
-		return []string{"leapmux-completion.nu"}
-	case leapmuxv1.SetupShell_SETUP_SHELL_ELVISH:
-		return []string{"leapmux-completion.elv"}
-	case leapmuxv1.SetupShell_SETUP_SHELL_POWERSHELL:
-		return []string{"leapmux-completion.ps1"}
 	default:
 		return nil
 	}

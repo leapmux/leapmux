@@ -8,7 +8,7 @@ import {
   GRAPH_NODE_WIDTH,
   truncateGraphLabel,
 } from './artifactGraphSvg'
-import { artifactGraphCanvas, artifactScroll, artifactStack } from './artifacts.css'
+import { artifactGraphCanvas, artifactScrollX, artifactStack } from './artifacts.css'
 import { ArtifactTimeline } from './ArtifactTimeline'
 
 export function ArtifactGraph(props: {
@@ -37,7 +37,7 @@ export function ArtifactGraph(props: {
   const step = () => props.graph.steps[activeIndex()]
   return (
     <div class={artifactStack}>
-      <div class={artifactScroll}>
+      <div class={artifactScrollX}>
         <svg
           class={artifactGraphCanvas}
           role="img"

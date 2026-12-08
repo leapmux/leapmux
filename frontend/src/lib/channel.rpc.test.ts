@@ -341,14 +341,13 @@ describe('ChannelManager callWorker', () => {
     expect(h.mockWs.sent).toHaveLength(0)
   })
 
-  it('cancels only the setup caller while a shared Worker handshake is pending', async () => {
+  it('cancels only the aborted caller while a shared Worker handshake is pending', async () => {
     const owner = h.mgr.getOrOpenChannel('w1')
     await h.mockWs.waitForOpenListener()
     const controller = new AbortController()
     const rejected = vi.fn()
-    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.applySetup, {}, {
+    const mutation = h.mgr.callWorker('w1', WorkerSystemService.method.setDeveloperTools, {}, {
       signal: controller.signal,
-      waitWhileConnected: true,
     }).catch(rejected)
     const reason = new Error('Closed setup')
     controller.abort(reason)
