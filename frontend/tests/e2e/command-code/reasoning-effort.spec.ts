@@ -2,7 +2,10 @@ import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { expect } from '@playwright/test'
 import { commandCodeTest } from '../command-code-fixtures'
 import { COMMAND_CODE_ALT_MODEL_ID, COMMAND_CODE_MODEL_ID, COMMAND_CODE_REASONING_MODEL_ID } from '../helpers/mockAgentEnvironment'
+import { openNativeAgent } from '../helpers/nativeAgentOpen'
 import { exerciseEffortModelRoundTrip, exerciseModelSwitchKeepsOption, exerciseNativeOption, exerciseNativePlanWithEffort } from '../helpers/nativeSettings'
+import { withNativeWorker } from '../helpers/nativeWorker'
+import { nativeContext } from './scenarios'
 
 /** The wire ID of a Command Code model, which drops the provider of the mock catalog. */
 function wireModel(modelID: string): string {
@@ -35,20 +38,43 @@ commandCodeTest('keeps the chosen effort after a model switch and a reload', asy
   })
 })
 
-// The alternate model declares no reasoning, so it offers no effort. The Worker sends Auto with the switch to it and
-// with the switch back (`resetEffortToAutoIfUnsupported`, Command Code manages its effort). Command Code sends no
-// setter for Auto (`commandcode/settings.go`), so the host settles the default model at the level that it chooses,
-// High, and reports it. The menu of the default model must be the same after the trip as before it.
-commandCodeTest('hides the effort for a model without levels and settles a defined effort after the round trip', async ({ native }) => {
-  await exerciseEffortModelRoundTrip(native, {
-    effortGroupId: 'effort',
-    model: COMMAND_CODE_MODEL_ID,
-    chosen: 'low',
-    via: COMMAND_CODE_ALT_MODEL_ID,
-    viaEfforts: 'hidden',
-    settled: 'high',
-    nativeProof: request => expectModelAtEffort(request, COMMAND_CODE_MODEL_ID, 'high'),
+// The alternate model declares no reasoning, so it offers no effort. The Worker clears the chosen level on the switch
+// to it (`clearEffortUnsupportedByModel`, Command Code manages its effort), and the switch back carries no effort.
+// Command Code then sends no setter (`commandcode/settings.go`), so the host settles the default model at the level
+// that the session holds for it, the chosen Low, and the provider confirms that level. The menu of the default model
+// must be the same after the trip as before it.
+//
+// The suite Workers set `LEAPMUX_COMMANDCODE_DEFAULT_EFFORT`, and the Worker fills a cleared effort from it again, so
+// the switch would carry High to the model without levels. A private Worker with an empty value keeps the cleared
+// effort absent.
+commandCodeTest('hides the effort for a model without levels and settles a defined effort after the round trip', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const native = await nativeContext({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
+  await withNativeWorker(
+    native.leapmuxServer,
+    {
+      dataDirPrefix: 'command-code-unset-effort-worker',
+      workerName: 'Command Code unset effort Worker',
+      env: { LEAPMUX_COMMANDCODE_DEFAULT_EFFORT: '' },
+    },
+    async ({ server }) => {
+      const context = { ...native, leapmuxServer: server }
+      await openNativeAgent(context)
+      await exerciseEffortModelRoundTrip(context, {
+        effortGroupId: 'effort',
+        model: COMMAND_CODE_MODEL_ID,
+        chosen: 'low',
+        via: COMMAND_CODE_ALT_MODEL_ID,
+        viaEfforts: 'hidden',
+        settled: 'low',
+        nativeProof: request => expectModelAtEffort(request, COMMAND_CODE_MODEL_ID, 'low'),
+      })
+    },
+  )
 })
 
 // A new permission mode relaunches the host (`commandcode/settings.go`), and the effort is a launch option

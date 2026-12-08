@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,46 +33,39 @@ var _ agent.StartFunc = Start
 const droidDisableAutoUpdateEnv = "FACTORY_DROID_AUTO_UPDATE_ENABLED=0"
 
 // Start launches `droid exec --input-format stream-jsonrpc` and opens the
-// agent's session.
+// agent's session. A stored Auto is stated after the handshake
+// (stateLaunchAutoEffort), because the model's default arrives in its reply.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
 	registration := Registration()
 	spec, err := providerkit.ResolveLaunch(ctx, opts, registration)
 	if err != nil {
 		return nil, err
 	}
-	return startProcess(ctx, opts, sink, droidLaunch{spec: spec, shutdownGrace: registration.ShutdownGrace})
+	a, err := startProcess(ctx, opts, sink, droidLaunch{spec: spec, shutdownGrace: registration.ShutdownGrace})
+	if err != nil {
+		return nil, err
+	}
+	if opts.Effort() == agent.EffortAuto {
+		a.stateLaunchAutoEffort()
+	}
+	return a, nil
 }
 
-// startProcess runs the CLI and completes the stream-jsonrpc handshake.
-func startProcess(ctx context.Context, opts agent.Options, sink agent.ProviderServices, launchConfig droidLaunch) (agent.Agent, error) {
+// startProcess runs the CLI and completes the stream-jsonrpc handshake. A
+// child session starts through it too, without Start's own setup.
+func startProcess(ctx context.Context, opts agent.Options, sink agent.ProviderServices, launchConfig droidLaunch) (*Agent, error) {
 	ctx, cancel := context.WithCancel(ctx)
-	args := append([]string{}, droidBaseArgs...)
 	settingsPath, cleanupSettings, err := writeRuntimeSettings(opts)
 	if err != nil {
 		cancel()
 		return nil, err
-	}
-	if settingsPath != "" {
-		args = append(args, "--settings", settingsPath)
-	}
-	// The session API controls autonomy at startup and during live changes.
-	// --auto is ignored by stream-jsonrpc, while --skip-permissions-unsafe
-	// overrides later autonomy changes for the lifetime of the process.
-	if opts.Model() != "" {
-		args = append(args, "--model", opts.Model())
-	}
-	if opts.Effort() != "" {
-		args = append(args, "--reasoning-effort", opts.Effort())
-	}
-	if initialCwd := droidInitialCwd(opts); initialCwd != "" {
-		args = append(args, "--cwd", initialCwd)
 	}
 
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell:      opts.Shell,
 		LoginShell: opts.LoginShell,
 		Launch:     launchConfig.spec,
-		BaseArgs:   args,
+		BaseArgs:   droidLaunchArgs(opts, settingsPath),
 		SetEnv:     []string{droidDisableAutoUpdateEnv},
 		WorkingDir: opts.WorkingDir,
 	})
@@ -125,6 +119,68 @@ func startProcess(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 		return nil, a.FormatStartupError(phase, err)
 	}
 	return a, nil
+}
+
+// droidLaunchArgs returns the arguments of the CLI. settingsPath is the runtime
+// settings file, or "" when the launch writes none.
+func droidLaunchArgs(opts agent.Options, settingsPath string) []string {
+	args := append([]string{}, droidBaseArgs...)
+	if settingsPath != "" {
+		args = append(args, "--settings", settingsPath)
+	}
+	// The session API controls autonomy at startup and during live changes.
+	// --auto is ignored by stream-jsonrpc, while --skip-permissions-unsafe
+	// overrides later autonomy changes for the lifetime of the process.
+	if opts.Model() != "" {
+		args = append(args, "--model", opts.Model())
+	}
+	if effort := droidLaunchEffort(opts); effort != "" {
+		args = append(args, "--reasoning-effort", effort)
+	}
+	if initialCwd := droidInitialCwd(opts); initialCwd != "" {
+		args = append(args, "--cwd", initialCwd)
+	}
+	return args
+}
+
+// droidLaunchEffort returns the level that the launch states: the stored level,
+// or "" for an agent that stores none or Auto. Droid has no `auto` level, and
+// with no level Droid takes the level of the user's Droid settings. Start states
+// Auto after the handshake (stateLaunchAutoEffort).
+func droidLaunchEffort(opts agent.Options) string {
+	if effort := opts.Effort(); effort != agent.EffortAuto {
+		return effort
+	}
+	return ""
+}
+
+// stateLaunchAutoEffort makes a session that started with Auto stored run the
+// model's default. The handshake states no level for Auto, so Droid runs the
+// level of the user's Droid settings, and its reply carries the catalog that
+// holds the model's default. This states that default when Droid runs another
+// level, then sets the Auto record. A model that states no default, or a
+// refused request, leaves the record unset, so the agent reports the level that
+// Droid runs; neither fails a startup that Droid completed.
+func (a *Agent) stateLaunchAutoEffort() {
+	a.settingsApplyMu.Lock()
+	defer a.settingsApplyMu.Unlock()
+	a.Mu.Lock()
+	current := a.settings
+	level := droidModelDefaultEffort(a.catalog.models, current.model)
+	a.Mu.Unlock()
+	if level == "" {
+		slog.Warn("droid model states no default effort for the stored Auto", "agent_id", a.AgentID(), "model", current.model)
+		return
+	}
+	// The record precedes the request, so the readback of the request keeps Auto.
+	a.recordAutoEffort(true)
+	if level == current.reasoningEffort {
+		return
+	}
+	if err := a.applyNativeSettings(updateSettingsParams{ReasoningEffort: level}); err != nil {
+		a.recordAutoEffort(false)
+		slog.Warn("droid refused the default effort of the stored Auto", "agent_id", a.AgentID(), "model", current.model, "error", err)
+	}
 }
 
 // droidInitialCwd returns the --cwd passed when starting Droid. A cross-directory
@@ -183,7 +239,7 @@ func (a *Agent) handshake(opts agent.Options) error {
 			Cwd:             opts.WorkingDir,
 			MachineID:       machineID,
 			Model:           opts.Model(),
-			ReasoningEffort: opts.Effort(),
+			ReasoningEffort: droidLaunchEffort(opts),
 			AutonomyMode:    droidAutonomyForMode(opts.PermissionMode()),
 		}
 	}
@@ -331,13 +387,17 @@ func writeRuntimeSettings(opts agent.Options) (string, func(), error) {
 	if err != nil {
 		return "", func() {}, err
 	}
-	settings := map[string]any{
-		"sessionDefaultSettings": map[string]any{
-			"model":           model,
-			"reasoningEffort": opts.Effort(),
-			"autonomyMode":    droidAutonomyForMode(opts.PermissionMode()),
-		},
+	defaults := map[string]any{
+		"model":        model,
+		"autonomyMode": droidAutonomyForMode(opts.PermissionMode()),
 	}
+	// With no level the key stays out, so the user's Droid settings decide.
+	// Droid 1.23.0 also ignores an empty level here, but an absent key states
+	// that intent without relying on how Droid merges the files.
+	if effort := droidLaunchEffort(opts); effort != "" {
+		defaults["reasoningEffort"] = effort
+	}
+	settings := map[string]any{"sessionDefaultSettings": defaults}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		_ = file.Close()

@@ -203,9 +203,8 @@ func newDroidProcessFixture(t *testing.T, model string, extraEnv ...string) droi
 		Shell: terminal.ResolveDefaultShell(), StartupTimeout: 10 * time.Second,
 		Options: optionmap.Map{agent.OptionIDModel: model},
 	}
-	started, err := startProcess(t.Context(), options, agent.NewProviderServices(sink), droidLaunch{spec: spec, shutdownGrace: Registration().ShutdownGrace})
+	a, err := startProcess(t.Context(), options, agent.NewProviderServices(sink), droidLaunch{spec: spec, shutdownGrace: Registration().ShutdownGrace})
 	require.NoError(t, err)
-	a := started.(*Agent)
 	t.Cleanup(a.Stop)
 	childID, err := sink.EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,

@@ -5,6 +5,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // droidLocator finds the `droid` program on the user's PATH. The npm package is
@@ -37,20 +38,29 @@ var permissionModeGroup = &leapmuxv1.AvailableOptionGroup{
 	},
 }
 
-// effortGroup is the static option group of the reasoning effort. Droid takes
-// `none`, `low`, `medium` and `high`; a custom (BYOK) model states `none`.
+// droidEffortLevels are Droid's static levels: `none`, `low`, `medium` and
+// `high`; a custom (BYOK) model states `none`. A running agent offers the
+// ladder of its model instead when the model states one (catalog.go).
+var droidEffortLevels = []*leapmuxv1.AvailableOption{
+	{Id: contracts.DroidEffortNone, Name: "None", Description: "No reasoning effort"},
+	{Id: contracts.DroidEffortLow, Name: "Low", Description: "Light reasoning"},
+	{Id: contracts.DroidEffortMedium, Name: "Medium", Description: "Balanced reasoning"},
+	{Id: contracts.DroidEffortHigh, Name: "High", Description: "Deep reasoning"},
+}
+
+// effortGroup is the static option group of the reasoning effort: Auto, then
+// Droid's static levels. It names no default level: Droid chooses the level of
+// an agent that states none, from the user's Droid settings.
 var effortGroup = &leapmuxv1.AvailableOptionGroup{
-	Id:           agent.OptionIDEffort,
-	Label:        "Effort",
-	DefaultValue: contracts.DroidEffortMedium,
-	Mutable:      true,
-	Order:        agent.OptionOrderEffort,
-	Options: []*leapmuxv1.AvailableOption{
-		{Id: contracts.DroidEffortNone, Name: "None", Description: "No reasoning effort"},
-		{Id: contracts.DroidEffortLow, Name: "Low", Description: "Light reasoning"},
-		{Id: contracts.DroidEffortMedium, Name: "Medium", Description: "Balanced reasoning"},
-		{Id: contracts.DroidEffortHigh, Name: "High", Description: "Deep reasoning"},
-	},
+	Id:      agent.OptionIDEffort,
+	Label:   "Effort",
+	Mutable: true,
+	Order:   agent.OptionOrderEffort,
+	Options: append([]*leapmuxv1.AvailableOption{{
+		Id:          agent.EffortAuto,
+		Name:        providerkit.EffortLabel(agent.EffortAuto),
+		Description: droidAutoEffortDescription,
+	}}, droidEffortLevels...),
 }
 
 // staticOptionGroups holds the option groups that do not depend on a running

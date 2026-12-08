@@ -497,6 +497,34 @@ func TestCodebuddyEffortRequiresResumeRestart(t *testing.T) {
 	}
 }
 
+// An agent that nobody chose an effort for launches without `--effort`, so
+// CodeBuddy runs the level of its own settings or of the model, and it reports
+// neither. The effort group must then select no level and name no default: a
+// default would claim a level that CodeBuddy may not run.
+func TestCodebuddyEffortGroupOfAnAgentWithNoEffortHasNoLevel(t *testing.T) {
+	t.Parallel()
+	a := newOfflineAgent(t, &agenttest.Sink{})
+	for name, group := range map[string]*leapmuxv1.AvailableOptionGroup{
+		"the live group":   optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort),
+		"the static group": optionids.GroupByID(Registration().OptionGroups, agent.OptionIDEffort),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NotNil(t, group)
+			assert.Empty(t, group.GetCurrentValue())
+			assert.Empty(t, group.GetDefaultValue())
+			var levels []string
+			for _, option := range group.GetOptions() {
+				levels = append(levels, option.GetId())
+			}
+			assert.Equal(t, []string{
+				contracts.CodebuddyEffortLevelMinimal, contracts.CodebuddyEffortLevelLow, contracts.CodebuddyEffortLevelMedium,
+				contracts.CodebuddyEffortLevelHigh, contracts.CodebuddyEffortLevelXhigh, contracts.CodebuddyEffortLevelMax,
+			}, levels)
+		})
+	}
+	assert.Empty(t, a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDEffort])
+}
+
 func TestCodebuddyUnchangedEffortIsConfirmedLive(t *testing.T) {
 	t.Parallel()
 	a := newOfflineAgent(t, &agenttest.Sink{})

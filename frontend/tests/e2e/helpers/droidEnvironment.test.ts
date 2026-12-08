@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createDroidEnvironment } from './droidEnvironment'
+import { createDroidEnvironment, DROID_CONFIGURED_REASONING_EFFORT } from './droidEnvironment'
 
 let homeDir: string
 function options() {
@@ -58,7 +58,9 @@ describe('createDroidEnvironment', () => {
         provider: 'generic-chat-completion-api',
       }),
     ])
-    expect(settings.sessionDefaultSettings).toEqual({ model: 'custom:Unit-0', reasoningEffort: 'none', autonomyMode: 'normal' })
+    expect(settings.sessionDefaultSettings).toEqual({ model: 'custom:Unit-0', reasoningEffort: DROID_CONFIGURED_REASONING_EFFORT, autonomyMode: 'normal' })
+    // The configured level must differ from the default of the custom models, so a spec can tell them apart.
+    expect(settings.customModels.map((model: { reasoningEffort: string }) => model.reasoningEffort)).not.toContain(DROID_CONFIGURED_REASONING_EFFORT)
   })
 
   it.each([

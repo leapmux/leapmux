@@ -3,6 +3,7 @@ package droid
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -22,10 +23,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	if len(catalog.models) > 0 {
 		groups = append(groups, droidModelGroup(catalog.models, settings.model))
 	}
-	effort := droidEffortGroup(settings.reasoningEffort, catalog.models, settings.model)
-	if effort != nil {
-		groups = append(groups, effort)
-	}
+	groups = append(groups, droidEffortGroup(settings.effort(), catalog.models, settings.model))
 	groups = append(groups, &leapmuxv1.AvailableOptionGroup{
 		Id:           agent.OptionIDPermissionMode,
 		Label:        PermissionModeLabel,
@@ -50,6 +48,15 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 }
 
 // UpdateSettings applies each included option and reads Droid's settled values.
+//
+// Droid has no automatic level, so Auto states the default of the model that
+// the update settles on, and the Auto record keeps the reported effort at Auto
+// (droidSettings.autoEffort). A held Auto applies to a model switch too, also
+// when the request states no effort: Droid keeps the level of the old model
+// when the new model offers it, so the default of the new model must be stated
+// again. A model that states no default gives Auto no native meaning: the
+// update states no level, ends the record, and reports the level that Droid
+// runs, never a false Auto.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsApplyMu.Lock()
 	defer func() { a.settingsApplyMu.Unlock(); a.queuePermissionApprovals() }()
@@ -58,17 +65,33 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	sessionID := a.sessionID
 	stopped := a.stopped
 	current := a.settings
+	models := a.catalog.models
 	a.Mu.Unlock()
 	if sessionID == "" || stopped {
 		return agent.RestartRequiredSettings(options)
 	}
 
 	params := updateSettingsParams{}
-	if model := options[agent.OptionIDModel]; model != "" && model != current.model {
-		params.ModelID = model
+	model := current.model
+	if requested := options[agent.OptionIDModel]; requested != "" && requested != current.model {
+		params.ModelID = requested
+		model = requested
 	}
-	if effort := options[agent.OptionIDEffort]; effort != "" && effort != current.reasoningEffort {
-		params.ReasoningEffort = effort
+	autoEffort := current.autoEffort
+	switch effort := options[agent.OptionIDEffort]; {
+	case effort == agent.EffortAuto, effort == "" && current.autoEffort:
+		level := droidModelDefaultEffort(models, model)
+		autoEffort = level != ""
+		if !autoEffort {
+			slog.Warn("droid model states no default effort for Auto", "agent_id", a.AgentID(), "model", model)
+		} else if level != current.reasoningEffort || params.ModelID != "" {
+			params.ReasoningEffort = level
+		}
+	case effort != "":
+		autoEffort = false
+		if effort != current.reasoningEffort {
+			params.ReasoningEffort = effort
+		}
 	}
 	if mode := options[agent.OptionIDPermissionMode]; mode != "" && mode != current.permissionMode {
 		params.InteractionMode, params.AutonomyLevel = droidWireMode(mode)
@@ -76,18 +99,39 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 			return agent.RestartRequiredSettings(options)
 		}
 	}
-	if params == (updateSettingsParams{}) {
-		return agent.ConfirmedSettings(nil)
+	// The record changes before the request, so the settings_updated readback of
+	// the request reports the effort that the request asks for. A failed request
+	// restores it.
+	a.recordAutoEffort(autoEffort)
+	if params != (updateSettingsParams{}) {
+		if err := a.applyNativeSettings(params); err != nil {
+			a.recordAutoEffort(current.autoEffort)
+			slog.Warn("droid settings update failed", "agent_id", a.AgentID(), "error", err)
+			return agent.RestartRequiredSettings(options)
+		}
 	}
+	return a.SettingsSnapshot()
+}
 
+// recordAutoEffort sets the Auto record (droidSettings.autoEffort).
+func (a *Agent) recordAutoEffort(auto bool) {
+	a.Mu.Lock()
+	a.settings.autoEffort = auto
+	a.Mu.Unlock()
+}
+
+// applyNativeSettings sends one droid.update_session_settings request and
+// waits until Droid replies and reports settings that match the request. The
+// caller holds settingsApplyMu, so one readback cannot confirm another
+// caller's request.
+func (a *Agent) applyNativeSettings(params updateSettingsParams) error {
 	id := a.nextRequestID()
 	reply := a.registerReply(id)
 	updated := a.registerSettingsUpdate(id)
 	defer a.unregisterReply(id)
 	defer a.unregisterSettingsUpdate(id)
 	if err := a.writeRequest(id, droidMethodUpdateSessionSettings, params); err != nil {
-		slog.Warn("droid settings request failed", "agent_id", a.AgentID(), "error", err)
-		return agent.RestartRequiredSettings(options)
+		return fmt.Errorf("send the settings request: %w", err)
 	}
 	ctx := a.Context()
 	if ctx == nil {
@@ -99,24 +143,21 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		select {
 		case response := <-reply:
 			if response.Error != nil {
-				slog.Warn("droid settings reply failed", "agent_id", a.AgentID(), "error", response.Error)
-				return agent.RestartRequiredSettings(options)
+				return response.Error
 			}
 			reply = nil
 		case event := <-updated:
 			if !event.confirms(params) {
-				slog.Warn("droid settings did not match the request", "agent_id", a.AgentID(), "request_id", id)
-				return agent.RestartRequiredSettings(options)
+				return fmt.Errorf("droid reported settings that do not match request %s", id)
 			}
 			updated = nil
 		case <-a.ProcessDone():
-			return agent.RestartRequiredSettings(options)
+			return errAgentStopped
 		case <-ctx.Done():
-			slog.Warn("droid settings reply timed out", "agent_id", a.AgentID(), "error", ctx.Err())
-			return agent.RestartRequiredSettings(options)
+			return fmt.Errorf("wait for the settings reply: %w", ctx.Err())
 		}
 	}
-	return a.SettingsSnapshot()
+	return nil
 }
 
 // droidWireMode maps a LeapMux mode to Droid's two live settings axes.
@@ -246,7 +287,8 @@ func (a *Agent) unregisterSettingsUpdate(id string) {
 
 // onSettingsUpdated stores the native snapshot, persists changed choices, and
 // settles its matching request. ExitSpecMode has no request ID but still moves
-// the permission mode, so its event must reach the Worker settings row.
+// the permission mode, so its event must reach the Worker settings row. The
+// persisted effort keeps Auto while the Auto record holds.
 func (a *Agent) onSettingsUpdated(payload []byte) {
 	var n droidSettingsUpdated
 	if err := json.Unmarshal(payload, &n); err != nil {
@@ -288,8 +330,8 @@ func (a *Agent) onSettingsUpdated(payload []byte) {
 		if current.model != "" {
 			refresh[agent.OptionIDModel] = current.model
 		}
-		if current.reasoningEffort != "" {
-			refresh[agent.OptionIDEffort] = current.reasoningEffort
+		if effort := current.effort(); effort != "" {
+			refresh[agent.OptionIDEffort] = effort
 		}
 		if current.permissionMode != "" {
 			refresh[agent.OptionIDPermissionMode] = current.permissionMode

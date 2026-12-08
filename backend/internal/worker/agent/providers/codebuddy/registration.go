@@ -64,10 +64,14 @@ var codebuddyPermissionModes = []agent.OptionDef{
 
 // codebuddyEffortLevels are the --effort values CodeBuddy owns. They are not
 // Claude's low/medium/high/ultra set; map, do not pass through.
+//
+// No level is the default. An agent with no effort launches without
+// `--effort`, so CodeBuddy runs the level of its own settings or of the model,
+// and it reports neither. The group then selects no level.
 var codebuddyEffortLevels = []agent.OptionDef{
 	{Id: contracts.CodebuddyEffortLevelMinimal, Name: "Minimal"},
 	{Id: contracts.CodebuddyEffortLevelLow, Name: "Low"},
-	{Id: contracts.CodebuddyEffortLevelMedium, Name: "Medium", Default: true},
+	{Id: contracts.CodebuddyEffortLevelMedium, Name: "Medium"},
 	{Id: contracts.CodebuddyEffortLevelHigh, Name: "High"},
 	{Id: contracts.CodebuddyEffortLevelXhigh, Name: "XHigh"},
 	{Id: contracts.CodebuddyEffortLevelMax, Name: "Max"},

@@ -96,6 +96,13 @@ func convertModelCatalog(native nativeModelCatalog) (modelCatalog, error) {
 	return result, nil
 }
 
+// resolve returns the selection that a request for model and effort settles on, from current.
+//
+// An empty effort keeps the effort of current while the model stays. For a new agent current is
+// the native default selection, so the level of the profile's `agent-default-model` decides. A
+// model that changes starts with no effort, so it runs the default of its route, as dsh does for a
+// selection without an effort. That covers a model switch after the Worker cleared a tier that
+// the new model does not offer (clearEffortUnsupportedByModel).
 func (c modelCatalog) resolve(current modelSelection, model, effort string) (modelSelection, error) {
 	next := current
 	if model != "" {
@@ -103,15 +110,17 @@ func (c modelCatalog) resolve(current modelSelection, model, effort string) (mod
 		if err != nil {
 			return modelSelection{}, err
 		}
-		next = parsed
+		if parsed.id() != current.id() {
+			next = parsed
+		}
 	}
 	item := agent.FindAvailableModel(c.models, next.id())
 	if item == nil {
 		return modelSelection{}, fmt.Errorf("DeepSeek Harness does not offer the requested model")
 	}
-	// The Worker service sends agent.EffortAuto when a model switch makes the old effort invalid,
-	// because Auto is valid for every model. For this provider Auto means the effort that the
-	// selected model declares as its default.
+	// dsh has no automatic effort, and the menu does not offer agent.EffortAuto. A request can
+	// still carry it, for example `leapmux agent set --effort auto`. For this provider Auto means
+	// the effort that the selected model declares as its default.
 	switch effort {
 	case "":
 	case agent.EffortAuto:

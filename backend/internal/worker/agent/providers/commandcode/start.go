@@ -190,16 +190,16 @@ func (a *Agent) Wait() error {
 
 // confirmLaunchEffort makes the host hold the effort that the launch requested.
 //
-// The host applies `--effort` as a read-modify-write of its user configuration, and the first
-// state that it reports after a relaunch can still hold the previous effort, or none. Command
-// Code 1.74.1 reported effort `high` for a relaunch with `--effort low`. The state of the host is
-// the answer that LeapMux surfaces, so the user would see a tier that they did not choose, and
-// the next turn would run on it. When the state differs, this asks for the effort through
-// `session/set_effort` and reads the state again.
+// Command Code 1.93.5 applies `--effort` as an in-memory override for the model of the flag. A
+// relaunch with `--resume` then restores the last effort change of the session, so the first
+// state that the host reports can hold that level instead of the requested one. The state of the
+// host is the answer that LeapMux surfaces, so the user would see a tier that they did not
+// choose, and the next turn would run on it. When the state differs, this asks for the effort
+// through `session/set_effort` and reads the state again.
 //
-// Effort `auto` and an empty effort request no tier, so nothing is sent. A refusal keeps the state
-// that the host reported: the model can offer no such tier, and a refusal must not fail a startup
-// that the host completed.
+// Effort `auto` and an empty effort request no tier, so nothing is sent, and the host's own level
+// decides. A refusal keeps the state that the host reported: the model can offer no such tier,
+// and a refusal must not fail a startup that the host completed.
 func (a *Agent) confirmLaunchEffort(want string, timeout time.Duration) error {
 	if want == "" || want == agent.EffortAuto {
 		return nil

@@ -129,11 +129,27 @@ var errAgentStopped = errors.New("the Factory Droid process has stopped")
 
 // droidSettings is the live configuration of the session.
 type droidSettings struct {
-	model           string
+	model string
+	// reasoningEffort is the level that Droid reports, or "" when it reports none.
 	reasoningEffort string
+	// autoEffort records that the last effort request that Droid accepted was
+	// Auto. Droid has no automatic level, so LeapMux stated the model's default
+	// for it, and Droid reports that default as a concrete level. effort reads
+	// this record to keep reporting Auto. A concrete level that Droid accepts, or
+	// one that Droid already runs, clears it.
+	autoEffort      bool
 	interactionMode string
 	autonomyLevel   string
 	permissionMode  string
+}
+
+// effort is the effort that the agent reports: Auto while the Auto record holds,
+// else the level that Droid reports.
+func (s droidSettings) effort() string {
+	if s.autoEffort {
+		return agent.EffortAuto
+	}
+	return s.reasoningEffort
 }
 
 // droidCatalog is the model list the session reported.
@@ -146,7 +162,10 @@ type droidModel struct {
 	id          string
 	displayName string
 	efforts     []string
-	supportsPDF bool
+	// defaultEffort is the model's own default level, or "" when the model
+	// states none. Auto states it.
+	defaultEffort string
+	supportsPDF   bool
 }
 
 // droidTool is one open tool call.

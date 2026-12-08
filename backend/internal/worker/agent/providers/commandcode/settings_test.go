@@ -39,12 +39,12 @@ func TestSettingsApplyReadsNativeConfirmation(t *testing.T) {
 	assert.Equal(t, "native-session", sessionID)
 }
 
-// LeapMux stamps effort `auto` into the options of every Command Code agent,
-// because the effort tiers belong to the model. `auto` is no native tier: the
-// native host refuses it as an unknown effort, and Start sends no `--effort`
-// for it. A live update therefore sends no `session/set_effort` for `auto`. The
-// confirmed state of the host then states the real effort, and none at all
-// settles as `auto`.
+// `auto` is no native tier: the native host refuses it as an unknown effort,
+// and the menu does not offer it. A request can still carry it, for example
+// `leapmux agent set --effort auto`. A live update therefore sends no
+// `session/set_effort` for `auto`. The confirmed state of the host then states
+// the effort that runs. A host that holds no level for the model reports none,
+// and the update confirms none, never `auto`.
 func TestSettingsAutoEffortSendsNoNativeEffort(t *testing.T) {
 	var calls []string
 	a := agentWithPeer(t, func(method string, params json.RawMessage) agenttest.RPCReply {
@@ -69,16 +69,19 @@ func TestSettingsAutoEffortSendsNoNativeEffort(t *testing.T) {
 	assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)
 }
 
-// The native host cannot drop an effort that it holds. A request for `auto`
-// while the host holds one needs a relaunch with no `--effort`. This covers a
-// reader who picks Auto, and a model switch to a model for which the host holds
-// an effort. The host keeps one effort for each model. It does not carry the
-// effort of the previous model over a switch. An earlier launch with `--effort`
-// stores the effort of a model in the host configuration.
-func TestSettingsAutoEffortOverAnExplicitNativeEffortRequiresRestart(t *testing.T) {
-	for name, options := range map[string]optionmap.Map{
-		"Auto picked for the same model":     {agent.OptionIDEffort: agent.EffortAuto},
-		"a model switch that resets to Auto": {agent.OptionIDModel: "next-model", agent.OptionIDEffort: agent.EffortAuto},
+// The native host cannot drop a level that it holds, and a relaunch resumes the
+// last level of the session (`restoreEffort` in Command Code 1.93.5), so a
+// restart never reaches the model's own default. A request for `auto` while the
+// host holds a level therefore confirms that level live. This covers `auto` for
+// the same model, and `auto` with a model switch to a model for which the host
+// holds a level.
+func TestSettingsAutoEffortConfirmsTheLevelThatTheHostHolds(t *testing.T) {
+	for name, tc := range map[string]struct {
+		options optionmap.Map
+		calls   []string
+	}{
+		"Auto for the same model":  {options: optionmap.Map{agent.OptionIDEffort: agent.EffortAuto}, calls: []string{methodSessionState}},
+		"Auto with a model switch": {options: optionmap.Map{agent.OptionIDModel: "next-model", agent.OptionIDEffort: agent.EffortAuto}, calls: []string{methodSetModel, methodSessionState}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls []string
@@ -95,11 +98,12 @@ func TestSettingsAutoEffortOverAnExplicitNativeEffortRequiresRestart(t *testing.
 				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 			})
 
-			result := a.UpdateSettings(options)
+			result := a.UpdateSettings(tc.options)
 
-			assert.NotContains(t, calls, methodSetEffort)
-			assert.False(t, result.AppliedLive)
-			assert.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDEffort].State)
+			assert.Equal(t, tc.calls, calls, "no setter for auto, and no restart")
+			require.True(t, result.AppliedLive)
+			assert.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDEffort].State)
+			assert.Equal(t, "high", result.ConfirmedOptions()[agent.OptionIDEffort], "the level that the host holds, never auto")
 		})
 	}
 }
@@ -173,9 +177,9 @@ func TestSettingsConfirmationCannotReplaceTheNativeSession(t *testing.T) {
 	assert.Equal(t, "native-model", model)
 }
 
-// The host applies `--effort` as a read-modify-write of its user configuration, and the first
-// state that it reports after a relaunch can still hold the previous effort, or none. Command
-// Code 1.74.1 reported effort `high` for a relaunch with `--effort low`. The launch confirms the
+// Command Code 1.93.5 applies `--effort` as an in-memory override, and a relaunch with
+// `--resume` restores the last effort change of the session, so the first state that the host
+// reports can hold that level instead of the requested one. The launch confirms the
 // effort that it requested through `session/set_effort`, then reads the state again.
 func TestConfirmLaunchEffortSetsTheRequestedEffortWhenTheHostHoldsAnother(t *testing.T) {
 	for name, held := range map[string]*string{"the host holds another effort": ptr("high"), "the host holds no effort": nil} {

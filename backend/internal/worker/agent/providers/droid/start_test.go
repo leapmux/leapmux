@@ -125,6 +125,81 @@ func TestHandshakeCreatesANewSession(t *testing.T) {
 	}
 }
 
+// The launch states only a concrete level: Droid has no `auto`, and a new agent states none, so
+// the Droid settings decide. Auto is stated after the handshake (stateLaunchAutoEffort).
+func TestDroidLaunchStatesOnlyAConcreteEffort(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		effort string
+		want   string
+	}{
+		"a new agent":   {},
+		"a level":       {effort: "high", want: "high"},
+		"a stored Auto": {effort: agent.EffortAuto},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			options := map[string]string{agent.OptionIDModel: "claude-fable-5.1"}
+			if tc.effort != "" {
+				options[agent.OptionIDEffort] = tc.effort
+			}
+			opts := agent.Options{WorkingDir: "/work", HomeDir: t.TempDir(), Options: options}
+
+			args := droidLaunchArgs(opts, "/runtime/settings.json")
+			if tc.want == "" {
+				assert.NotContains(t, args, "--reasoning-effort")
+			} else {
+				assert.Subset(t, args, []string{"--reasoning-effort", tc.want})
+			}
+			assert.NotContains(t, args, agent.EffortAuto)
+
+			path, cleanup, err := writeRuntimeSettings(opts)
+			require.NoError(t, err)
+			t.Cleanup(cleanup)
+			raw, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var runtimeSettings struct {
+				SessionDefaultSettings map[string]any `json:"sessionDefaultSettings"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &runtimeSettings))
+			assert.Equal(t, "claude-fable-5.1", runtimeSettings.SessionDefaultSettings["model"])
+			if tc.want == "" {
+				assert.NotContains(t, runtimeSettings.SessionDefaultSettings, "reasoningEffort", "an absent level lets the user's Droid settings decide")
+			} else {
+				assert.Equal(t, tc.want, runtimeSettings.SessionDefaultSettings["reasoningEffort"])
+			}
+
+			a, _, stdin := newSteerAgent(t)
+			a.Mu.Lock()
+			a.sessionID = ""
+			a.Mu.Unlock()
+			handshake := make(chan error, 1)
+			go func() { handshake <- a.handshake(opts) }()
+			select {
+			case <-stdin.written:
+			case <-t.Context().Done():
+				t.Fatal("the handshake wrote no request")
+			}
+			var request droidEnvelope
+			require.NoError(t, json.Unmarshal([]byte(stdin.frames()[0]), &request))
+			var params map[string]any
+			require.NoError(t, json.Unmarshal(request.Params, &params))
+			if tc.want == "" {
+				assert.NotContains(t, params, "reasoningEffort")
+			} else {
+				assert.Equal(t, tc.want, params["reasoningEffort"])
+			}
+			a.HandleOutput([]byte(`{"type":"response","id":"leapmux-init","result":{"sessionId":"fresh-session","settings":{},"availableModels":[]}}`))
+			select {
+			case err := <-handshake:
+				require.NoError(t, err)
+			case <-t.Context().Done():
+				t.Fatal("the native initialize response did not settle the handshake")
+			}
+		})
+	}
+}
+
 func TestDroidOutputPathStartupDoesNotRequireAWorkerReaderRoot(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
@@ -158,8 +233,7 @@ func TestDroidOutputPathStartupDoesNotRequireAWorkerReaderRoot(t *testing.T) {
 	}
 	require.NoError(t, startErr, "native startup must not require a directory for a removed text reader")
 	require.NotNil(t, started)
-	a, ok := started.(*Agent)
-	require.True(t, ok)
+	a := started
 	a.Mu.Lock()
 	sessionID := a.sessionID
 	a.Mu.Unlock()

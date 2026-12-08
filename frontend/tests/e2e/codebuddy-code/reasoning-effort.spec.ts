@@ -1,12 +1,24 @@
 import { expect } from '@playwright/test'
+import { UNSET_EFFORT_LABEL } from '../../../src/components/chat/settingsGroups'
 import { CODEBUDDY_EFFORT_LEVEL, CODEBUDDY_MODE } from '../../../src/generated/contracts/codebuddy-protocol'
 import { codebuddyTest } from '../codebuddy-fixtures'
 import { CODEBUDDY_ALT_MODEL_ID, CODEBUDDY_ALT_MODEL_WIRE_ID } from '../helpers/mockAgentEnvironment'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { exerciseModelSwitchKeepsOption, exerciseNativeOption } from '../helpers/nativeSettings'
-import { chooseSettingsOption, closeComposerMenus, expectSettingsChip, expectSettingsOptionChosen, openPlusMenu, openSettingsMenu, settingsGroupTrigger, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForNativeOptionApplied } from '../helpers/nativeSettings'
+import { chooseSettingsOption, closeComposerMenus, expectNoSettingsChip, expectSettingsChip, expectSettingsOptionChosen, openPlusMenu, openSettingsMenu, settingsGroupTrigger, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 
 codebuddyTest.describe('CodeBuddy Code settings', () => {
+  // The fixture agent opens with no effort, so it launches without `--effort`, and CodeBuddy runs the level of its own
+  // settings or of the model. CodeBuddy reports neither, so the menu selects no level and names no default: the chip
+  // states that the configuration decides.
+  codebuddyTest('shows the configured effort for an agent with no effort', async ({ native }) => {
+    const { page } = native
+    await waitForSettingsHydrated(page)
+    await waitForNativeOptionApplied(native, 'effort', '')
+    await expectSettingsChip(page, UNSET_EFFORT_LABEL)
+    await expectNoSettingsChip(page, 'Medium')
+  })
+
   codebuddyTest('switches the effort and the mode, and keeps them after a reload', async ({ authenticatedCodebuddyWorkspace, page }) => {
     void authenticatedCodebuddyWorkspace
     await waitForSettingsHydrated(page)

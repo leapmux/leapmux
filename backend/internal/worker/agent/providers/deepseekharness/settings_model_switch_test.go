@@ -38,6 +38,53 @@ func TestUpdateSettingsKeepsTheInheritedEffortOnAModelSwitch(t *testing.T) {
 	assert.Equal(t, 1, countCalls(calls, "session/selectModel"), "the model and the effort travel in one request")
 }
 
+// On a model switch, the Worker clears a held tier that the new model does not offer
+// (clearEffortUnsupportedByModel), so the request carries the model alone. The provider then
+// states no stale tier: it selects the new model at the default of its route, which is the level
+// that dsh runs for a selection without an effort, and it confirms that level.
+func TestUpdateSettingsSelectsTheRouteDefaultWhenTheWorkerClearsTheEffortOnAModelSwitch(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	catalog, err := convertModelCatalog(decodeNativeCatalog(t, twoReasoningModelsFixture))
+	require.NoError(t, err)
+	a.catalog = catalog
+	a.selection = modelSelection{Provider: "deepseek-official", Model: "deepseek-flash", Effort: "max"}
+	calls := serveNativeSettings(t, a)
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "deepseek-official/deepseek-pro"})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, "deepseek-official/deepseek-pro", result.ConfirmedOptions()[agent.OptionIDModel])
+	assert.Equal(t, "off", result.ConfirmedOptions()[agent.OptionIDEffort], "the route default of the new model, not the cleared max")
+	selection := calls.first("session/selectModel")
+	require.NotNil(t, selection)
+	assert.Equal(t, map[string]any{"sessionId": "native-root", "provider": "deepseek-official", "model": "deepseek-pro", "reasoningEffort": "off"}, selection["request"])
+	assert.Equal(t, "off", sink.LastSettingsRefresh().Effort, "the stored row learns the level that runs")
+}
+
+// An update that states the current model again and no effort, such as a permission change of an
+// agent whose row holds no effort, changes no model. The live level stays: resetting it to the
+// route default would change a level that nobody asked to change.
+func TestUpdateSettingsKeepsTheLiveEffortWhenTheModelDoesNotChange(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	catalog, err := convertModelCatalog(decodeNativeCatalog(t, twoReasoningModelsFixture))
+	require.NoError(t, err)
+	a.catalog = catalog
+	a.selection = modelSelection{Provider: "deepseek-official", Model: "deepseek-flash", Effort: "max"}
+	calls := serveNativeSettings(t, a)
+
+	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "deepseek-official/deepseek-flash"})
+
+	require.True(t, result.AppliedLive)
+	assert.Equal(t, "max", result.ConfirmedOptions()[agent.OptionIDEffort])
+	selection := calls.first("session/selectModel")
+	require.NotNil(t, selection)
+	assert.Equal(t, map[string]any{"sessionId": "native-root", "provider": "deepseek-official", "model": "deepseek-flash", "reasoningEffort": "max"}, selection["request"])
+}
+
 func countCalls(calls *nativeCalls, method string) int {
 	count := 0
 	for _, name := range calls.methods() {

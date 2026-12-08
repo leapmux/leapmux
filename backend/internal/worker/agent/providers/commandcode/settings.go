@@ -26,9 +26,17 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 // UpdateSettings applies native RPC setters or requests a native session restart for permission changes.
 //
 // The effort `auto` is no native tier: the host refuses it as an unknown
-// effort, and Start sends no `--effort` for it. So `auto` sends no setter. The
-// confirmed state of the host states the real effort. The host cannot drop an
-// effort that it holds, so `auto` over a held effort needs a relaunch.
+// effort, and the menu does not offer it. A request can still carry it, for
+// example `leapmux agent set --effort auto`. `auto` sends no setter, and the
+// confirmed state of the host states the effort that runs: the level that the
+// host holds for the model, or none. The host cannot drop a level that it
+// holds, and a relaunch resumes the last level of the session, so no request
+// reaches the model's own default once the host holds a level.
+//
+// An empty effort sends no setter either. On a model switch it means that the
+// Worker cleared a tier that the new model does not offer
+// (clearEffortUnsupportedByModel), and the host's level for the new model
+// decides.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
@@ -59,12 +67,6 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	}
 	if err != nil {
 		slog.Warn("confirm the Command Code settings", "error", err)
-		return agent.RestartRequiredSettings(options)
-	}
-	a.Mu.Lock()
-	heldEffort := a.effort
-	a.Mu.Unlock()
-	if options[agent.OptionIDEffort] == agent.EffortAuto && heldEffort != "" {
 		return agent.RestartRequiredSettings(options)
 	}
 	return a.SettingsSnapshot()
