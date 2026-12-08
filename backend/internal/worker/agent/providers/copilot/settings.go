@@ -19,6 +19,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	groups := providerkit.ModelAndEffortGroups(a.models, a.options[agent.OptionIDModel], a.options[agent.OptionIDEffort], agent.EffortGroupLabel, nil)
+	groups = agent.WithObservedValue(groups, agent.OptionIDEffort, a.observedEffort)
 	return append(groups,
 		copilotSessionModeGroup(a.options[copilotOptionSessionMode]),
 		copilotPermissionModeGroup(a.options[agent.OptionIDPermissionMode]),
@@ -106,14 +107,20 @@ func (a *Agent) refreshNativeSettings() error {
 	if model.ModelID != "" {
 		a.options[agent.OptionIDModel] = model.ModelID
 	}
-	switch {
-	case a.autoEffort:
+	a.observedEffort = ""
+	switch chosen := a.options[agent.OptionIDEffort]; {
+	case chosen == agent.EffortAuto:
 		// The session runs the model's default, which the runtime reports as a level or
 		// as nothing. Neither replaces the choice of Auto.
-		a.options[agent.OptionIDEffort] = agent.EffortAuto
+	case chosen == "":
+		// Nobody chose an effort, so the level that runs is only observed.
+		a.observedEffort = model.ReasoningEffort
 	case model.ReasoningEffort == "":
+		// The session no longer runs the chosen level, as after a switch to a model that
+		// lacks it, so no choice remains to report.
 		delete(a.options, agent.OptionIDEffort)
 	default:
+		// A chosen level, or the level that the runtime runs in its place.
 		a.options[agent.OptionIDEffort] = model.ReasoningEffort
 	}
 	a.options[copilotOptionSessionMode] = mode
@@ -146,12 +153,15 @@ func (a *Agent) refreshNativeSettingsInBackground() {
 // such as LeapMux caused. The runtime records every transport call under it.
 const copilotModelChangeFromSDK = "sdk"
 
-// noteNativeModelChange drops the record of Auto when a `session.model_change` of the root
+// noteNativeModelChange ends a choice of Auto when a `session.model_change` of the root
 // session reports a level that something other than an RPC caller pinned: `/model` in the
 // composer, a plan model, or a custom agent's model. The session then runs that level, not
-// the model's default, and the refresh that follows must report it. A change that LeapMux
-// made itself is recorded already (switchNativeModel), and a change that reports no level
-// leaves the default running. The caller is the reader goroutine.
+// the model's default, so it takes the place of Auto as a chosen level takes the place of
+// a level that the runtime clamps. A change that LeapMux made itself is in the effort
+// already (switchNativeModel), and a change that reports no level leaves the default
+// running. While nobody chose an effort, the pinned level stays a level that nobody chose
+// in LeapMux: the refresh that follows reports it as observed. The caller is the reader
+// goroutine.
 func (a *Agent) noteNativeModelChange(data json.RawMessage) {
 	var change struct {
 		ReasoningEffort *string `json:"reasoningEffort"`
@@ -165,7 +175,9 @@ func (a *Agent) noteNativeModelChange(data json.RawMessage) {
 		return
 	}
 	a.stateMu.Lock()
-	a.autoEffort = false
+	if a.options[agent.OptionIDEffort] == agent.EffortAuto {
+		a.options[agent.OptionIDEffort] = *change.ReasoningEffort
+	}
 	a.stateMu.Unlock()
 }
 
@@ -314,8 +326,8 @@ const (
 	// switchClearsEffort states a null reasoningEffort: the runtime drops the session's
 	// override, and the agent reports what then runs.
 	switchClearsEffort
-	// switchSelectsAuto states the same null as the user's choice of Auto, which the agent
-	// records (Agent.autoEffort).
+	// switchSelectsAuto states the same null as the user's choice of Auto, which becomes
+	// the effort (Agent.options).
 	switchSelectsAuto
 )
 
@@ -331,10 +343,10 @@ func copilotAppliedSwitch(status string) bool {
 
 // switchNativeModel sends one session.model.switchTo to model, with the effort field that
 // effort states, and reports whether the runtime took it. A switch that the runtime takes
-// with a null also updates the record of Auto: switchSelectsAuto sets it, and
-// switchClearsEffort ends it. A switch that the runtime refuses leaves the record unchanged,
-// and the readback that follows reports what the session still runs. The caller holds
-// sessionMu.
+// with a null also sets the chosen effort: switchSelectsAuto makes it Auto, and
+// switchClearsEffort leaves no choice, so the readback observes the level that then runs.
+// A switch that the runtime refuses leaves the effort unchanged, and the readback that
+// follows reports what the session still runs. The caller holds sessionMu.
 //
 // The null travels in a switch because session.model.setReasoningEffort takes a level only.
 // The schema of Copilot 1.0.105: "Pass null to clear any session effort override and fall
@@ -368,11 +380,16 @@ func (a *Agent) switchNativeModel(model string, effort copilotSwitchEffort) bool
 			"agent_id", a.AgentID(), "model", model, "status", switched.Status)
 		return false
 	}
-	if effort != switchKeepsEffort {
-		a.stateMu.Lock()
-		a.autoEffort = effort == switchSelectsAuto
-		a.stateMu.Unlock()
+	a.stateMu.Lock()
+	switch effort {
+	case switchSelectsAuto:
+		a.options[agent.OptionIDEffort] = agent.EffortAuto
+	case switchClearsEffort:
+		delete(a.options, agent.OptionIDEffort)
+	case switchKeepsEffort:
+		// The session keeps its effort, and the readback follows what it runs.
 	}
+	a.stateMu.Unlock()
 	return true
 }
 
@@ -420,8 +437,9 @@ func (a *Agent) modelOffersEffort(model, effort string) bool {
 }
 
 // setNativeEffortLevel pins a level on model, the model that the session runs, with
-// session.model.setReasoningEffort. The session then runs that level, not the model's
-// default, so the record of Auto ends. The caller holds sessionMu.
+// session.model.setReasoningEffort, and makes it the chosen effort. The session then runs
+// that level, not the model's default, so a choice of Auto ends. The caller holds
+// sessionMu.
 //
 // The request takes a level that the model lacks without an error, and the next turn then
 // fails: Copilot 1.0.105 answered setReasoningEffort("medium") on gpt-5.4, which offers Low
@@ -439,6 +457,6 @@ func (a *Agent) setNativeEffortLevel(model, level string) {
 		return
 	}
 	a.stateMu.Lock()
-	a.autoEffort = false
+	a.options[agent.OptionIDEffort] = level
 	a.stateMu.Unlock()
 }

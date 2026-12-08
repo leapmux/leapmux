@@ -49,6 +49,13 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 		sink: agent.NewModelProgressResetSink(sink), opts: opts,
 		options: optionmap.Map{copilotOptionFleet: strconv.FormatBool(fleet)},
 	}
+	// The open states a chosen level (newCopilotSessionConfig), so the level is the chosen
+	// effort from the start, and the first readback follows what the runtime runs for it. A
+	// stored Auto becomes the effort only once the runtime takes it (below). Without a choice
+	// the readback only observes the level that runs.
+	if effort := opts.Effort(); effort != "" && effort != agent.EffortAuto {
+		a.options[agent.OptionIDEffort] = effort
+	}
 	connection, err := startCopilotConnectionWithClock(ctx, opts, clock)
 	if err != nil {
 		return nil, err

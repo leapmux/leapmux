@@ -113,7 +113,7 @@ func (a *Agent) restoreNativeSettings(opts agent.Options) error {
 // runtime surfaces it only through `model.getCurrent`, where an empty
 // `reasoningEffort` deletes the option outright. Treating that as fatal aborted
 // a goal clear the user had asked for. A refused Auto at startup leaves the session
-// on what it runs, and the readback reports that, never Auto.
+// on what it runs, and the readback observes that, never Auto.
 func copilotOpeningRefusalIsFatal(option string) bool {
 	return option != agent.OptionIDEffort
 }
@@ -156,11 +156,13 @@ func (a *Agent) forgetNativeSessionState(nextSessionID string) {
 	// turn of the replacement starts from zero.
 	a.turnToolUses = 0
 	a.sqlTodos = nil
-	// The record of Auto belongs to the outgoing session too. The session that opens next
-	// holds no override until the restore states Auto on it again (restoreNativeSettings),
-	// so a restore that fails reports what that session runs, never Auto.
+	// The chosen effort belongs to the outgoing session too. The session that opens next
+	// holds no override until the restore states the choice on it again
+	// (restoreNativeSettings), so a restore that fails reports what that session runs as
+	// observed, never a choice.
 	a.stateMu.Lock()
-	a.autoEffort = false
+	delete(a.options, agent.OptionIDEffort)
+	a.observedEffort = ""
 	if nextSessionID != "" {
 		a.sessionID = nextSessionID
 	}

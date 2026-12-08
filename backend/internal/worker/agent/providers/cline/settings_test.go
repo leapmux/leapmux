@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -135,6 +136,46 @@ func TestANewAgentStatesNoEffort(t *testing.T) {
 	assert.NotContains(t, config, "thinking")
 	assert.Empty(t, updates(t, r.hub), "nothing clears the configured level")
 	assert.NotContains(t, r.agent.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort)
+}
+
+// An effort that nobody chose stays unset through a mode rebuild, a model switch and a
+// context clear. Cline's hub reports no effective level, so the agent has no observed level
+// either, and no settings report carries an effort.
+func TestAnUnsetEffortHasNoCurrentAndNoObservedValue(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	requireUnset := func(step string) {
+		t.Helper()
+		group := optionids.GroupByID(r.agent.OptionGroups(), agent.OptionIDEffort)
+		require.NotNil(t, group, step)
+		assert.Empty(t, group.GetCurrentValue(), step)
+		assert.Empty(t, group.GetObservedValue(), step)
+		assert.NotContains(t, r.agent.SettingsSnapshot().SurfacedOptions, agent.OptionIDEffort, step)
+		r.agent.Mu.Lock()
+		effort := r.agent.settings.effort
+		r.agent.Mu.Unlock()
+		assert.Empty(t, effort, step)
+	}
+	requireUnset("a new agent")
+	r.hub.store(r.sessionID(), []any{})
+	r.agent.UpdateSettings(options(agent.OptionIDPermissionMode, contracts.ClinePermissionModePlan))
+	require.Len(t, r.hub.commandsNamed(commandSessionCreate), 2, "the mode rebuilds the session")
+	requireUnset("a mode rebuild")
+	r.agent.UpdateSettings(options(agent.OptionIDModel, "gpt-5.5"))
+	requireUnset("a model switch")
+	assert.Empty(t, r.sink.LastSettingsRefresh().Effort, "no settings refresh stores an effort")
+	sessionID, err := r.agent.ClearContext()
+	require.NoError(t, err)
+	t.Cleanup(func() { releaseSession(sessionID, r.agent.AgentID()) })
+	requireUnset("a context clear")
+	for _, create := range r.hub.commandsNamed(commandSessionCreate) {
+		var config map[string]any
+		require.True(t, create.field("sessionConfig", &config))
+		assert.NotContains(t, config, "reasoningEffort", "no create states an effort")
+	}
+	for _, u := range updates(t, r.hub) {
+		assert.NotContains(t, u, "reasoningEffort", "no update states an effort")
+	}
 }
 
 // Auto runs the model's default reasoning. A null effort clears the level of the user's

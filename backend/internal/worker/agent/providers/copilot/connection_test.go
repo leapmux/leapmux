@@ -114,6 +114,9 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 	// Copilot 1.0.105 states that getCurrent reports "the level currently applied, when
 	// one is set", and a test covers both readings.
 	defaultEffort := os.Getenv("LEAPMUX_TEST_COPILOT_DEFAULT_EFFORT")
+	// LEAPMUX_TEST_COPILOT_SECOND_MODEL_DEFAULT_EFFORT is that level for the second model,
+	// so a test can tell the default of one model from the default of the other.
+	secondDefaultEffort := os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL_DEFAULT_EFFORT")
 	var delayedSendID json.RawMessage
 	sendCount := 0
 	createCount := 0
@@ -327,7 +330,11 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 				value = map[string]any{"list": models}
 			case "session.model.getCurrent":
 				current := map[string]any{"modelId": model}
-				if reported := cmp.Or(effort, defaultEffort); reported != "" {
+				unpinned := defaultEffort
+				if model != "" && model == os.Getenv("LEAPMUX_TEST_COPILOT_SECOND_MODEL") {
+					unpinned = cmp.Or(secondDefaultEffort, defaultEffort)
+				}
+				if reported := cmp.Or(effort, unpinned); reported != "" {
 					current["reasoningEffort"] = reported
 				}
 				value = current
