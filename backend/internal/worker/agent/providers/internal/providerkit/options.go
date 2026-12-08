@@ -49,6 +49,7 @@ func cloneOptionGroupTemplate(static *leapmuxv1.AvailableOptionGroup) *leapmuxv1
 		Mutable:        static.GetMutable(),
 		Order:          static.GetOrder(),
 		ReadOnlyReason: static.GetReadOnlyReason(),
+		ObservedValue:  static.GetObservedValue(),
 	}
 }
 
