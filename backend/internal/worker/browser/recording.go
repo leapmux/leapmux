@@ -417,6 +417,9 @@ func (r *recorder) stopLocked(rec *recording, reason string) {
 		slog.Warn("browser: close a recording's frames file", "dir", rec.dir, "error", err)
 	}
 	rec.file = nil
+	// Close is what publishes the final size to the directory entry on
+	// Windows; take it from the disk so the quota matches the walk.
+	rec.framesFileBytes = recordingFileSize(rec.dir, recordingFramesFile, rec.framesFileBytes)
 	if err := writeRecordingIndex(rec.dir, rec.offsets); err != nil {
 		// The start's load rebuilds a missing index from frames.bin.
 		slog.Warn("browser: write a recording's index", "dir", rec.dir, "error", err)
@@ -500,11 +503,20 @@ func (r *recorder) append(rec *recording, jpeg []byte) {
 }
 
 func writeRecordingFrame(f *os.File, header, jpeg []byte) error {
-	if _, err := f.Write(header); err != nil {
+	buf := make([]byte, 0, len(header)+len(jpeg))
+	buf = append(buf, header...)
+	buf = append(buf, jpeg...)
+	n, err := f.Write(buf)
+	if err != nil {
 		return err
 	}
-	_, err := f.Write(jpeg)
-	return err
+	if n != len(buf) {
+		return io.ErrShortWrite
+	}
+	// Windows keeps the directory entry's size until the handle flushes.
+	// The quota walk reads that entry, so a frame must reach the disk before
+	// the next read of the recording's size.
+	return f.Sync()
 }
 
 // makeRoomLocked makes room for need more bytes of rec under the quota, by
