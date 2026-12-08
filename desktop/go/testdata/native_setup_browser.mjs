@@ -79,7 +79,8 @@ async function main() {
 
     stage = 'returning to the Desktop loopback listener'
     await page.waitForURL(isCallback)
-    await page.getByText(/^Authorization received\./).waitFor()
+    await page.getByRole('heading', { name: 'Authorization received', exact: true }).waitFor()
+    await page.getByText('You can close this window and return to LeapMux Desktop.').waitFor()
   }
   catch {
     // Playwright diagnostics can contain navigation URLs and filled values.

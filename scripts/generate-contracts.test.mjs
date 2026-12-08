@@ -65,6 +65,7 @@ import {
   emitGoRetry,
   emitGoSessionInfo,
   emitGoTerminal,
+  emitGoTheme,
   emitGoTrustedProxies,
   emitGoValidate,
   emitGoWire,
@@ -3033,19 +3034,32 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     expect(ts).not.toMatch(/^import\s/m)
   })
 
-  it('emits OAuthPageDesignTokensCSS with the eight OAuth-safe tokens in emitGoDesignTokens', () => {
+  it('emits OAuthPagePaletteCSS with semantic success and danger tokens in emitGoTheme', () => {
+    const theme = readContract('theme-default')
+    const go = emitGoTheme(theme)
+    expect(go).toContain('const OAuthPagePaletteCSS = `:root {')
+    expect(go).toContain(`--success: ${theme.light['--success']};`)
+    expect(go).toContain(`--success: ${theme.dark['--success']};`)
+    expect(go).toContain(`--success-subtle: ${theme.light['--lm-success-subtle']};`)
+    expect(go).toContain(`--success-subtle: ${theme.dark['--lm-success-subtle']};`)
+    expect(go).toContain(`--danger-subtle: ${theme.light['--lm-danger-subtle']};`)
+    expect(go).toContain(`--danger-subtle: ${theme.dark['--lm-danger-subtle']};`)
+  })
+
+  it('emits OAuthPageDesignTokensCSS with the OAuth-safe tokens in emitGoDesignTokens', () => {
     const go = emitGoDesignTokens(readContract('design-tokens'))
     expect(go).toContain('const OAuthPageDesignTokensCSS = `:root {')
     expect(go).toContain('--radius-small: 0.125rem;')
     expect(go).toContain('--radius-medium: 0.25rem;')
     expect(go).toContain('--radius-large: 0.5rem;')
+    expect(go).toContain('--radius-full: 9999px;')
     expect(go).toContain('--font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;')
     expect(go).toContain('--font-mono: "Hack NF", "Hack", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;')
     expect(go).toContain('--primary-hover: color-mix(in oklab, var(--primary), var(--foreground) 15%);')
+    expect(go).toContain('--success-text: color-mix(in oklab, var(--success), var(--foreground) 35%);')
     expect(go).toContain('--danger-text: color-mix(in oklab, var(--danger), var(--foreground) 35%);')
     expect(go).toContain('--focus-halo: 0 0 0 2px rgb(from var(--ring) r g b / 0.25);')
     expect(go).not.toContain('--warning-text')
-    expect(go).not.toContain('--success-text')
   })
 
   it('rejects a proto enum value in neither scopes nor nonGrantable', () => {

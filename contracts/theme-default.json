@@ -1,5 +1,5 @@
 {
-  "_readme": "Single source of truth for the default palette (the theme every other theme is measured against), its Dimidium 16-color terminal ANSI palette, and the OAuth pages' palette subset. The full light/dark token maps and terminal ANSI palettes feed the TS theme module (styles/themes/default.ts), scripts/generate-notice.mjs, and the Hugo documentation site's cli-cast terminal theme via a data mount; the oauthPage subset -- a curated token list the server-rendered consent pages carry inline, because CSP default-src none forbids linking the SPA stylesheet -- is emitted as a Go CSS block with the documented --danger-subtle to --lm-danger-subtle rename (the page has no lm- namespace to keep).",
+  "_readme": "Single source of truth for the default palette (the theme every other theme is measured against), its Dimidium 16-color terminal ANSI palette, and the OAuth pages' palette subset. The full light/dark token maps and terminal ANSI palettes feed the TS theme module (styles/themes/default.ts), scripts/generate-notice.mjs, and the Hugo documentation site's cli-cast terminal theme via a data mount; the oauthPage subset -- a curated token list the server-rendered consent and loopback pages carry inline, because CSP default-src none forbids linking the SPA stylesheet -- is emitted as a Go CSS block with the documented --danger-subtle/--success-subtle renames (the pages have no lm- namespace to keep).",
   "light": {
     "--background": "rgb(255 254 252)",
     "--foreground": "rgb(34 32 30)",
@@ -82,10 +82,13 @@
       "--accent",
       "--danger",
       "--danger-subtle",
+      "--success",
+      "--success-subtle",
       "--ring"
     ],
     "renames": {
-      "--danger-subtle": "--lm-danger-subtle"
+      "--danger-subtle": "--lm-danger-subtle",
+      "--success-subtle": "--lm-success-subtle"
     }
   },
   "terminal": {

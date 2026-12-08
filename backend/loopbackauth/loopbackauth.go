@@ -350,7 +350,10 @@ func (f *Flow) callbackHandler() http.Handler {
 		// keeping the flow waiting. Any local program that finds the port
 		// must not be able to end a login with one request.
 		if gotState != f.state {
-			http.Error(w, "invalid callback", http.StatusBadRequest)
+			f.writeErrorPage(w, http.StatusBadRequest,
+				"Invalid authorization callback",
+				"This callback does not match an active sign-in request.",
+				"You can close this window and start the sign-in again from "+f.app.successName()+".")
 			return
 		}
 		// Reading the error parameter matters because the Hub redirects
@@ -360,36 +363,47 @@ func (f *Flow) callbackHandler() http.Handler {
 		// that the state check had failed, a CSRF suspicion they can neither
 		// check nor act on.
 		result := callbackResult{code: gotCode}
-		var refusal string
+		var refusalHeading, refusalAlert, refusalMessage string
 		if gotErr := q.Get("error"); gotErr != "" {
 			result = callbackResult{err: &CallbackError{OAuthErrorBody{
 				Error:            gotErr,
 				ErrorDescription: q.Get("error_description"),
 			}}}
-			refusal = "authorization refused"
+			refusalHeading = "Authorization refused"
+			refusalAlert = "Authorization was not granted."
+			refusalMessage = "You can close this window and return to " + f.app.successName() + "."
 		} else if gotCode == "" {
 			result.err = errors.New("callback carried neither a code nor an error")
-			refusal = "invalid callback"
+			refusalHeading = "Invalid authorization callback"
+			refusalAlert = "This callback did not include an authorization code."
+			refusalMessage = "You can close this window and start the sign-in again from " + f.app.successName() + "."
 		}
 		if err := f.recordCallback(result); err != nil {
-			http.Error(w, err.Error(), http.StatusGone)
+			alert := "This sign-in request was closed before the browser responded."
+			if errors.Is(err, ErrTimeout) {
+				alert = "This sign-in request timed out before the browser responded."
+			}
+			f.writeErrorPage(w, http.StatusGone,
+				"Authorization link expired",
+				alert,
+				"You can close this window and start the sign-in again from "+f.app.successName()+".")
 			return
 		}
-		if refusal != "" {
-			http.Error(w, refusal, http.StatusBadRequest)
+		if refusalHeading != "" {
+			f.writeErrorPage(w, http.StatusBadRequest, refusalHeading, refusalAlert, refusalMessage)
 			return
 		}
-		_, _ = fmt.Fprintln(w, "Authorization received. You can close this window and return to "+f.app.successName()+".")
+		f.writeSuccessPage(w)
 	})
 }
 
-// successName is the destination the success page tells the person to return to.
-// The control CLI uses “the CLI” instead of its full consent screen label.
+// successName is the destination the callback page tells the person to return to.
+// The control CLI uses "the CLI" instead of its full consent screen label.
 func (a App) successName() string {
 	if a.Name == ControlCLI.Name {
 		return "the CLI"
 	}
-	return a.Name
+	return a.displayName()
 }
 
 // StepUpForToken builds the step_up value that identifies an app credential.

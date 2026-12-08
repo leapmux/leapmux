@@ -12,7 +12,9 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/oauthpage"
 )
 
 // payloadRaw breaks out of a text node, an attribute, and a quoted attribute
@@ -234,6 +236,106 @@ func TestConsentPageFetchesNothingForAnUnverifiedApp(t *testing.T) {
 	}, "")
 	assert.Contains(t, verified.Body.String(), `src="/oauth/apps/c1/icon"`,
 		"a verified icon is served SAME ORIGIN, so the page's img-src stays 'self'")
+	assert.NotContains(t, verified.Body.String(), oauthpage.BrandIconSVG,
+		"a third-party app must never wear the official LeapMux icon")
+}
+
+// TestConsentPageUsesOfficialIconForBuiltInAppsOnly pins that built-in LeapMux
+// apps (Desktop and control CLI) render the official LeapMux icon instead of a
+// monogram, while third-party apps (even verified ones or spoofed names) never
+// borrow it.
+func TestConsentPageUsesOfficialIconForBuiltInAppsOnly(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		id   string
+		name string
+	}{
+		{oauthapp.DesktopClientID, oauthapp.DesktopName},
+		{oauthapp.ControlCLIClientID, oauthapp.ControlCLIName},
+	} {
+		t.Run("built-in "+tc.id, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			writePage(w, 200, consentPageTmpl, consentPageData{
+				App: appDisplay(&store.OAuthClient{
+					ClientID:           tc.id,
+					ClientName:         tc.name,
+					RegistrationSource: store.OAuthClientSourceBuiltin,
+				}),
+				Username: "alice",
+			}, "")
+			page := w.Body.String()
+			assert.Contains(t, page, oauthpage.BrandIconSVG,
+				"built-in app %s must render the official LeapMux icon", tc.id)
+			assert.NotContains(t, page, `class="monogram"`,
+				"built-in app %s must not fall back to a letter monogram", tc.id)
+			assert.NotContains(t, page, "<img",
+				"built-in app %s renders the inline SVG mark rather than fetching an icon asset", tc.id)
+		})
+	}
+
+	t.Run("unverified app claiming LeapMux Desktop name stays a monogram", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		writePage(w, 200, consentPageTmpl, consentPageData{
+			App:      appDisplay(clientPtr(testClient{name: oauthapp.DesktopName, verified: false})),
+			Username: "alice",
+		}, "")
+		page := w.Body.String()
+		assert.NotContains(t, page, oauthpage.BrandIconSVG)
+		assert.Contains(t, page, `class="monogram">L<`)
+	})
+
+	t.Run("verified third-party app with no icon stays a monogram", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		writePage(w, 200, consentPageTmpl, consentPageData{
+			App:      appDisplay(clientPtr(testClient{name: "LeapMux Helper", verified: true, icon: false})),
+			Username: "alice",
+		}, "")
+		page := w.Body.String()
+		assert.NotContains(t, page, oauthpage.BrandIconSVG)
+		assert.Contains(t, page, `class="monogram">L<`)
+	})
+
+	t.Run("device page uses official icon for built-in CLI", func(t *testing.T) {
+		display := appDisplay(&store.OAuthClient{
+			ClientID:           oauthapp.ControlCLIClientID,
+			ClientName:         oauthapp.ControlCLIName,
+			RegistrationSource: store.OAuthClientSourceBuiltin,
+		})
+		w := httptest.NewRecorder()
+		writePage(w, 200, devicePageTmpl, devicePageData{
+			UserCode: "ABCD-EFGH",
+			App:      &display,
+		}, "")
+		page := w.Body.String()
+		assert.Contains(t, page, oauthpage.BrandIconSVG)
+		assert.NotContains(t, page, `class="monogram"`)
+	})
+}
+
+func TestDeviceDonePageRendersStatusBadgePerOutcome(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name        string
+		data        deviceDonePageData
+		wantHeading string
+		wantBadge   string
+		wantIcon    string
+	}{
+		{"authorized", deviceDonePageData{}, "App authorized", "status-success", oauthpage.SuccessIconSVG},
+		{"verified", deviceDonePageData{Elevating: true}, "Credential verified", "status-success", oauthpage.SuccessIconSVG},
+		{"denied", deviceDonePageData{Denied: true}, "Refused", "status-danger", oauthpage.ErrorIconSVG},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			writePage(w, 200, deviceDonePageTmpl, tc.data, "")
+			page := w.Body.String()
+			assert.Contains(t, page, "<h1>"+tc.wantHeading+"</h1>")
+			assert.Contains(t, page, tc.wantBadge)
+			assert.Contains(t, page, tc.wantIcon)
+		})
+	}
 }
 
 // TestWritePageCarriesItsSecurityHeaders pins the headers every page here needs.
@@ -299,6 +401,7 @@ func TestEveryPageSharesOneChrome(t *testing.T) {
 		// The chrome prefix now carries the shared <style> block; the suffix
 		// still closes the card, body and html the chrome opens.
 		assert.Truef(t, strings.HasPrefix(page, "<!doctype html><html><head>"), "page %q", tc.name)
+		assert.Truef(t, strings.Contains(page, oauthpage.FaviconDataURI), "page %q carries the official favicon", tc.name)
 		assert.Truef(t, strings.Contains(page, "<style>"), "page %q carries the one stylesheet", tc.name)
 		assert.Truef(t, strings.HasSuffix(strings.TrimSpace(page), "</main>\n</body></html>"), "page %q", tc.name)
 	}
@@ -380,11 +483,11 @@ func TestDescribeScopeCatalogue(t *testing.T) {
 func TestMonogramOfSkipsNonLetters(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "A", monogramOf("Acme"))
-	assert.Equal(t, "A", monogramOf(`"Acme"`))
-	assert.Equal(t, "A", monogramOf("🚀 Acme"))
-	assert.Equal(t, "?", monogramOf("🚀🚀"))
-	assert.Equal(t, "?", monogramOf(""))
+	assert.Equal(t, "A", oauthpage.MonogramOf("Acme"))
+	assert.Equal(t, "A", oauthpage.MonogramOf(`"Acme"`))
+	assert.Equal(t, "A", oauthpage.MonogramOf("🚀 Acme"))
+	assert.Equal(t, "?", oauthpage.MonogramOf("🚀🚀"))
+	assert.Equal(t, "?", oauthpage.MonogramOf(""))
 }
 
 // between extracts the text between two markers, so a heading assertion reads

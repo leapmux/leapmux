@@ -12,8 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/oauthpage"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/pkce"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -42,8 +44,9 @@ func callbackParts(t *testing.T, flow *loopbackauth.Flow) (redirectURI, state st
 	return q.Get("redirect_uri"), q.Get("state")
 }
 
-// getCallback performs one callback request and reads its answer.
-func getCallback(t *testing.T, redirectURI, query string) (status int, body string) {
+// getCallbackWithHeaders performs one callback request and returns its status,
+// headers, and body.
+func getCallbackWithHeaders(t *testing.T, redirectURI, query string) (status int, headers http.Header, body string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(testutil.DeadlineContext(t), http.MethodGet, redirectURI+"?"+query, nil)
 	require.NoError(t, err)
@@ -52,7 +55,14 @@ func getCallback(t *testing.T, redirectURI, query string) (status int, body stri
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	return resp.StatusCode, string(raw)
+	return resp.StatusCode, resp.Header, string(raw)
+}
+
+// getCallback performs one callback request and reads its answer.
+func getCallback(t *testing.T, redirectURI, query string) (status int, body string) {
+	t.Helper()
+	status, _, body = getCallbackWithHeaders(t, redirectURI, query)
+	return status, body
 }
 
 // guard runs fn, failing the test when fn does not return in 30 seconds.
@@ -106,8 +116,10 @@ func TestWait_ReportsACallbackWithoutCodeOrError(t *testing.T) {
 	flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: loopbackauth.ControlCLI})
 	redirectURI, state := callbackParts(t, flow)
 
-	status, _ := getCallback(t, redirectURI, url.Values{"state": {state}}.Encode())
+	status, body := getCallback(t, redirectURI, url.Values{"state": {state}}.Encode())
 	require.Equal(t, http.StatusBadRequest, status)
+	assert.Contains(t, body, "<h1>Invalid authorization callback</h1>")
+	assert.Contains(t, body, "did not include an authorization code")
 
 	_, err := flow.Wait(testutil.DeadlineContext(t))
 	require.ErrorContains(t, err, "neither a code nor an error")
@@ -153,7 +165,7 @@ func TestClose_AllowsTheAcceptedCallbackToFinishItsReply(t *testing.T) {
 
 	status, body := getCallback(t, redirectURI, url.Values{"state": {state}, "code": {"C-1"}}.Encode())
 	assert.Equal(t, http.StatusOK, status)
-	assert.Contains(t, body, "Authorization received.")
+	assert.Contains(t, body, "<h1>Authorization received</h1>")
 	select {
 	case got := <-finished:
 		assert.NoError(t, got.err)
@@ -288,21 +300,135 @@ func TestTokenForm_MatchesTheAuthorizeURL(t *testing.T) {
 	assert.Equal(t, q.Get("redirect_uri"), form.Get("redirect_uri"))
 }
 
-func TestSuccessPage_NamesTheApp(t *testing.T) {
+func TestSuccessPage_NamesTheAppAndUsesDesignLanguage(t *testing.T) {
 	cases := []struct {
-		app  loopbackauth.App
-		want string
+		app         loopbackauth.App
+		wantAppName string
+		wantMessage string
 	}{
-		{loopbackauth.Desktop, "Authorization received. You can close this window and return to LeapMux Desktop."},
-		{loopbackauth.ControlCLI, "Authorization received. You can close this window and return to the CLI."},
+		{
+			app:         loopbackauth.Desktop,
+			wantAppName: "LeapMux Desktop",
+			wantMessage: "You can close this window and return to LeapMux Desktop.",
+		},
+		{
+			app:         loopbackauth.ControlCLI,
+			wantAppName: "LeapMux control CLI",
+			wantMessage: "You can close this window and return to the CLI.",
+		},
 	}
 	for _, c := range cases {
 		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: c.app})
 		redirectURI, state := callbackParts(t, flow)
-		status, body := getCallback(t, redirectURI, url.Values{"state": {state}, "code": {"C-1"}}.Encode())
+		status, headers, body := getCallbackWithHeaders(t, redirectURI, url.Values{"state": {state}, "code": {"C-1"}}.Encode())
 		require.Equal(t, http.StatusOK, status)
-		assert.Contains(t, body, c.want)
+		assert.Equal(t, "text/html; charset=utf-8", headers.Get("Content-Type"))
+		assert.Equal(t, "DENY", headers.Get("X-Frame-Options"))
+		assert.Equal(t, "no-referrer", headers.Get("Referrer-Policy"))
+		assert.Equal(t, "no-store", headers.Get("Cache-Control"))
+		csp := headers.Get("Content-Security-Policy")
+		assert.Contains(t, csp, "default-src 'none'")
+		assert.Contains(t, csp, "img-src data:")
+		assert.Contains(t, csp, "form-action 'none'")
+		assert.Contains(t, csp, "frame-ancestors 'none'")
+
+		assert.True(t, strings.HasPrefix(body, "<!doctype html><html><head>"))
+		assert.Contains(t, body, contracts.OAuthPagePaletteCSS)
+		assert.Contains(t, body, contracts.OAuthPageDesignTokensCSS)
+		assert.Contains(t, body, oauthpage.FaviconDataURI)
+		assert.Contains(t, body, oauthpage.BrandIconSVG)
+		assert.NotContains(t, body, `class="monogram"`)
+		assert.Contains(t, body, "<strong>"+c.wantAppName+"</strong>")
+		assert.Contains(t, body, "<h1>Authorization received</h1>")
+		assert.Contains(t, body, c.wantMessage)
+		assert.Contains(t, body, "status-success")
 	}
+}
+
+func TestCallbackPages_RenderStyledErrorsAndEscapeAppName(t *testing.T) {
+	t.Run("refusal renders error page without echoing untrusted query text", func(t *testing.T) {
+		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: loopbackauth.Desktop})
+		redirectURI, state := callbackParts(t, flow)
+		status, headers, body := getCallbackWithHeaders(t, redirectURI, url.Values{
+			"state":             {state},
+			"error":             {"access_denied"},
+			"error_description": {`"><script>alert(1)</script>`},
+		}.Encode())
+		require.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "text/html; charset=utf-8", headers.Get("Content-Type"))
+		assert.Contains(t, body, "<h1>Authorization refused</h1>")
+		assert.Contains(t, body, "status-danger")
+		assert.Contains(t, body, `class="alert"`)
+		assert.NotContains(t, body, "<script>")
+	})
+
+	t.Run("expired callback renders gone HTML page", func(t *testing.T) {
+		clock := testutil.NewQuartzMock(t)
+		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: loopbackauth.Desktop, Clock: clock})
+		redirectURI, state := callbackParts(t, flow)
+		clock.Advance(loopbackauth.Timeout).MustWait(testutil.DeadlineContext(t))
+
+		status, headers, body := getCallbackWithHeaders(t, redirectURI, url.Values{"state": {state}, "code": {"late"}}.Encode())
+		require.Equal(t, http.StatusGone, status)
+		assert.Equal(t, "text/html; charset=utf-8", headers.Get("Content-Type"))
+		assert.Contains(t, body, "<h1>Authorization link expired</h1>")
+		assert.Contains(t, body, "timed out")
+	})
+
+	t.Run("mismatched state renders invalid callback HTML page", func(t *testing.T) {
+		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: loopbackauth.ControlCLI})
+		redirectURI, _ := callbackParts(t, flow)
+
+		status, headers, body := getCallbackWithHeaders(t, redirectURI, url.Values{"state": {"wrong"}, "code": {"c"}}.Encode())
+		require.Equal(t, http.StatusBadRequest, status)
+		assert.Equal(t, "text/html; charset=utf-8", headers.Get("Content-Type"))
+		assert.Contains(t, body, "<h1>Invalid authorization callback</h1>")
+		assert.Contains(t, body, "start the sign-in again from the CLI.")
+	})
+
+	t.Run("custom app renders monogram and escapes HTML in app name", func(t *testing.T) {
+		custom := loopbackauth.App{
+			ClientID:    "custom-app",
+			RedirectURI: "http://127.0.0.1/callback",
+			Name:        `Acme <script>alert(1)</script>`,
+		}
+		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: custom})
+		redirectURI, state := callbackParts(t, flow)
+
+		status, _, body := getCallbackWithHeaders(t, redirectURI, url.Values{"state": {state}, "code": {"C-1"}}.Encode())
+		require.Equal(t, http.StatusOK, status)
+		assert.NotContains(t, body, oauthpage.BrandIconSVG)
+		assert.Contains(t, body, `class="monogram">A<`)
+		assert.NotContains(t, body, "<script>alert(1)</script>")
+		assert.Contains(t, body, "&lt;script&gt;alert(1)&lt;/script&gt;")
+	})
+
+	t.Run("CLI app with overridden client ID still renders official icon", func(t *testing.T) {
+		cliOverride := loopbackauth.ControlCLI
+		cliOverride.ClientID = "custom-cli-registration"
+		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: cliOverride})
+		redirectURI, state := callbackParts(t, flow)
+
+		status, _, body := getCallbackWithHeaders(t, redirectURI, url.Values{"state": {state}, "code": {"C-1"}}.Encode())
+		require.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, oauthpage.BrandIconSVG)
+		assert.NotContains(t, body, `class="monogram"`)
+		assert.Contains(t, body, "You can close this window and return to the CLI.")
+	})
+
+	t.Run("empty app name falls back to LeapMux", func(t *testing.T) {
+		unnamed := loopbackauth.App{
+			ClientID:    "custom-empty",
+			RedirectURI: "http://127.0.0.1/callback",
+		}
+		flow := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: unnamed})
+		redirectURI, state := callbackParts(t, flow)
+
+		status, _, body := getCallbackWithHeaders(t, redirectURI, url.Values{"state": {state}, "code": {"C-1"}}.Encode())
+		require.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, "<strong>LeapMux</strong>")
+		assert.Contains(t, body, "You can close this window and return to LeapMux.")
+	})
 }
 
 func TestStepUpForSessionCookieHeader_ReadsBothCookieNames(t *testing.T) {
