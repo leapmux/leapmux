@@ -30,6 +30,10 @@ export default antfu({
   // below an ignored directory.
   ignores: ['**/*', '!scripts/**', '!.github', '!.github/renovate-config.cjs', '!desktop', '!desktop/rust', '!desktop/rust/scripts/**', '!site', '!site/assets', '!site/assets/css', '!site/assets/js', '!site/assets/js/lib', '!site/assets/**/*.test.mjs'],
 }, {
+  // A type declaration beside a build script (scripts/build-ico.d.mts) states its types for
+  // tsc, not for this linter, which parses plain JS.
+  ignores: ['scripts/**/*.d.mts'],
+}, {
   files: ['.github/renovate-config.cjs', 'scripts/**/*.mjs', 'desktop/rust/scripts/**/*.mjs', 'site/assets/**/*.test.mjs'],
   rules: {
     // These run under `bun scripts/...`, so stdout/stderr IS the interface.
