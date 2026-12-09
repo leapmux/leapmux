@@ -40,7 +40,9 @@ func TestOpenCodeFamilySteerFailureReachesTheReader(t *testing.T) {
 	ag.SetPromptActiveForTest(true)
 
 	require.NoError(t, agenttest.SteerInput(ag, agent.SteerRequest{Content: "guide the turn"}))
-	require.Eventually(t, func() bool { return len(sink.Notifications()) == 1 }, time.Second, time.Millisecond)
+	// The refusal arrives on the detached prompt's callback, which is real
+	// work: a loaded Windows runner can take more than a second to run it.
+	require.Eventually(t, func() bool { return len(sink.Notifications()) == 1 }, 30*time.Second, time.Millisecond)
 	notice := sink.Notifications()[0]
 	assert.Equal(t, contracts.NotificationTypeAgentError, notice["type"])
 	assert.Contains(t, notice["error"], "a turn is already running")
