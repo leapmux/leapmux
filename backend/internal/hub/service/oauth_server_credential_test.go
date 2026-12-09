@@ -115,8 +115,11 @@ func TestDescribeCredential_RefusesACallerWithoutALiveAPIToken(t *testing.T) {
 	require.NoError(t, err)
 
 	for name, bearer := range map[string]string{
-		"no credential":   "",
-		"a wrong secret":  liveBearer[:len(liveBearer)-1] + "x",
+		"no credential": "",
+		// Appending a character always yields a different secret. Flipping
+		// the last character to a fixed one is a no-op when the generated
+		// secret already ends with it.
+		"a wrong secret":  liveBearer + "x",
 		"an expired one":  expiredBearer,
 		"a revoked one":   revokedBearer,
 		"not a bearer at": "not-a-leapmux-bearer",

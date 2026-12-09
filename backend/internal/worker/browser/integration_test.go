@@ -1143,7 +1143,9 @@ func openPickPage(t *testing.T, h *harness, srv *httptest.Server, dir, tabID, pa
 	t.Helper()
 	s, err := h.manager.Session(t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: srv.URL + "/" + page, WorkingDir: dir})
 	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*integrationTimeout)
+	// The harness outlives open, a Find, and a pickAt that each take up to
+	// integrationTimeout on a loaded runner.
+	ctx, cancel := context.WithTimeout(t.Context(), 4*integrationTimeout)
 	t.Cleanup(cancel)
 	require.NoError(t, s.EnsureOpen(ctx))
 	waitState(t, s, title, func(st *leapmuxv1.BrowserState) bool {
