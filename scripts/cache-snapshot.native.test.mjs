@@ -222,7 +222,7 @@ describe('cache snapshot native', () => {
       GOWORK: 'off',
       GOPROXY: pathToFileURL(join(dir, 'proxy')).href,
       GOSUMDB: 'off',
-      GOFLAGS: '-mod=mod',
+      GOFLAGS: '-mod=mod -trimpath',
       GOPATH: join(dir, 'gopath'),
       GOMODCACHE: activeMod,
       GOCACHE: writerBuild,
@@ -284,6 +284,7 @@ describe('cache snapshot native', () => {
       ...process.env,
       ...environment,
       GOWORK: 'off',
+      GOFLAGS: '-trimpath',
       GOMODCACHE: activeMod,
       GOCACHE: writerBuild,
     }

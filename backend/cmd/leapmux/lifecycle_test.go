@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -130,6 +131,10 @@ func TestForegroundFlagValuesAreNotLifecycleSelectors(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
+			if runtime.GOOS == "windows" {
+				t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+				t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+			}
 			cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -173,6 +178,10 @@ func TestManagedRunSelectionPrecedesConfigurationIO(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
+			if runtime.GOOS == "windows" {
+				t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+				t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+			}
 			probe := pflag.NewFlagSet("probe", pflag.ContinueOnError)
 			_, err := registerLifecycleFlags(mode, "run", probe)
 			require.NoError(t, err)
@@ -223,6 +232,10 @@ func TestRunInvocationReportsReadinessAndJoinsParentCancellation(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
+			if runtime.GOOS == "windows" {
+				t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+				t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+			}
 			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			root := t.TempDir()
@@ -300,6 +313,10 @@ func TestForegroundNeverConfiguresOrElevates(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
+			if runtime.GOOS == "windows" {
+				t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+				t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+			}
 			root := t.TempDir()
 			args := []string{"--data-dir", root}
 			if mode == "worker" {
@@ -658,6 +675,10 @@ func TestForegroundRunPrintsTheBannerToTheAttemptLog(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			t.Setenv("USERPROFILE", home)
+			if runtime.GOOS == "windows" {
+				t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+				t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+			}
 			root := t.TempDir()
 			args := []string{"--data-dir", root}
 			if mode == "worker" {

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,12 @@ func TestLoad(t *testing.T) {
 	unsetAmbientEnvPrefix(t, "LEAPMUX_HUB_")
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
+	wantDataDir := filepath.Join(home, ".local", "share", "leapmux", "hub")
+	if runtime.GOOS == "windows" {
+		if localAppData := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
+			wantDataDir = filepath.Join(localAppData, "leapmux", "data", "hub")
+		}
+	}
 
 	t.Run("defaults only", func(t *testing.T) {
 		cfg, err := Load(nil)
@@ -58,7 +65,7 @@ func TestLoad(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{":4327"}, tcpOf(t, entries))
 		assert.NotEmpty(t, localOf(t, entries))
-		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), cfg.DataDir)
+		assert.Equal(t, wantDataDir, cfg.DataDir)
 		assert.Equal(t, "", cfg.DevFrontend)
 		assert.Equal(t, sqlitedb.DefaultMaxConns, cfg.SQLiteDBConfig().MaxConns)
 		assert.Equal(t, "info", cfg.LogLevel)
@@ -82,7 +89,7 @@ log_level: "debug"
 		assert.Equal(t, "debug", cfg.LogLevel)
 		// A config file without data_dir keeps the default data directory: the
 		// location of the configuration does not move the data.
-		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), cfg.DataDir)
+		assert.Equal(t, wantDataDir, cfg.DataDir)
 	})
 
 	t.Run("env vars override config file", func(t *testing.T) {
@@ -334,6 +341,15 @@ encryption_key_path: "/tmp/leapmux-enc.key"
 		fs = pflag.NewFlagSet("hub", pflag.ContinueOnError)
 		NewFlags(LoadOptions{}).Register(fs)
 		assert.Equal(t, DefaultHubDataDirHelp(), fs.Lookup("data-dir").DefValue)
+		if runtime.GOOS == "windows" {
+			if localAppData := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
+				wantWin := filepath.Join(localAppData, "leapmux", "data", "hub")
+				assert.Equal(t, wantWin, DefaultHubDataDirHelp())
+				assert.Equal(t, wantWin, DefaultHubDataDir())
+			}
+			// Without LOCALAPPDATA, Windows falls back to the home-relative XDG default.
+			t.Setenv("LOCALAPPDATA", "")
+		}
 		assert.Equal(t, "~/.local/share/leapmux/hub", DefaultHubDataDirHelp())
 		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "hub"), DefaultHubDataDir())
 

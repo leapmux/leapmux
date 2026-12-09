@@ -80,6 +80,7 @@ func TestManagedRunRejectsInvalidIdentityBeforeRuntime(t *testing.T) {
 
 func TestManagedRunUsesSavedRootAndReportsService(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	spec := managedTestSpec(t)
 	saveManagedTestSpec(t, spec)

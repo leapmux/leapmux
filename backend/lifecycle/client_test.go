@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 func TestObserveHeldLockWithUnreadableTokenIsUnresponsive(t *testing.T) {
@@ -153,7 +154,7 @@ func TestWaitForRuntimeReleaseReturnsOnceTheHolderReleasesTheLock(t *testing.T) 
 // test, as a running instance holds it.
 func holdTestRuntimeLock(t *testing.T, paths Paths) *os.File {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(paths.RuntimeLock), 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(paths.RuntimeLock)))
 	lock, err := filelock.Open(paths.RuntimeLock, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = lock.Close() })
@@ -174,7 +175,7 @@ func TestWaitForRuntimeReleaseReturnsOnceTheLockIsFree(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			root := mustCanonical(t, t.TempDir())
 			paths := pathsFor(root)
-			require.NoError(t, os.MkdirAll(filepath.Dir(paths.RuntimeLock), 0o700))
+			require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(paths.RuntimeLock)))
 			if test.lockFile {
 				lock, err := filelock.Open(paths.RuntimeLock, false)
 				require.NoError(t, err)
@@ -217,7 +218,7 @@ func TestHeldRuntimeWithoutEndpointIsUnresponsive(t *testing.T) {
 	runDir := lifecycletest.IsolateRuntimeDir(t)
 	root := filepath.Join(t.TempDir(), "held")
 	paths := pathsFor(mustCanonical(t, root))
-	require.NoError(t, os.MkdirAll(paths.Dir, 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(paths.Dir))
 
 	// A published record and token, and a runtime lock this test holds.
 	holdTestRuntimeLock(t, paths)
@@ -244,7 +245,7 @@ func TestHeldRuntimeWithoutEndpointIsUnresponsive(t *testing.T) {
 func TestObserveReportsAReleasedLockAsStopped(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "gone")
 	paths := pathsFor(mustCanonical(t, root))
-	require.NoError(t, os.MkdirAll(paths.Dir, 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(paths.Dir))
 	record := RuntimeRecord{
 		InstanceID: "gone0000000000001",
 		AttemptID:  "c9a0425886d148f68a8f94716ed47a78",
@@ -324,4 +325,41 @@ func TestProcessReportsRunningRequiresTheLiveProcessAndAttempt(t *testing.T) {
 	running, err = ProcessReportsRunning(t.Context(), root, original.PID)
 	require.Error(t, err)
 	assert.False(t, running)
+}
+
+// A daemon started without XDG_RUNTIME_DIR (such as a Linux systemd boot unit)
+// must still be observable and stoppable from an interactive shell whose
+// XDG_RUNTIME_DIR points elsewhere.
+func TestObserveAndStopWorkAcrossDifferentRuntimeDirs(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	r := startTestRuntime(t, RoleSolo, t.TempDir())
+	r.SetReadiness(ReadinessReady)
+	root := r.Paths().DataDir
+
+	// Switch the caller to an unrelated XDG_RUNTIME_DIR (and clear the
+	// LEAPMUX_RUNTIME_DIR override) to mimic a login shell inspecting a boot
+	// service.
+	releaseOp, err := OperationLock(root)
+	require.NoError(t, err)
+	defer releaseOp()
+
+	t.Setenv("LEAPMUX_RUNTIME_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+
+	_, opErr := OperationLock(root)
+	require.ErrorIs(t, opErr, ErrOperationInUse, "OperationLock must contend across different XDG_RUNTIME_DIR values")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	status, err := Observe(ctx, root)
+	require.NoError(t, err)
+	assert.Equal(t, ProcessRunning, status.Process.State)
+	require.NotNil(t, status.Readiness)
+	assert.Equal(t, ReadinessReady, *status.Readiness)
+
+	record, err := ReadRuntimeRecord(PathsOf(root).RuntimeRecord)
+	require.NoError(t, err)
+	_, err = RequestStop(ctx, record)
+	require.NoError(t, err)
+	assert.True(t, r.StopRequested())
 }

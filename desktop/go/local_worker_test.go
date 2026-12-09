@@ -25,6 +25,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/sessioncookie"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
@@ -2441,5 +2442,5 @@ func TestDefaultDesktopWorkersDirIsInTheDataRoot(t *testing.T) {
 	home := setTestHome(t)
 	dir, err := defaultDesktopWorkersDir()
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "desktop", "workers"), dir)
+	assert.Equal(t, filepath.Join(accountpaths.DataRootIn(os.Getenv, home), "desktop", "workers"), dir)
 }

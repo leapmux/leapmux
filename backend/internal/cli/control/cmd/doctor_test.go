@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -941,10 +942,12 @@ func TestCheckLocalDaemons(t *testing.T) {
 			checkLocalDaemons(t.Context()))
 	})
 	t.Run("warns about a mode whose config file does not parse", func(t *testing.T) {
-		root := controltest.IsolateLocalDataRoot(t)
-		home := filepath.Dir(filepath.Dir(filepath.Dir(root)))
-		require.NoError(t, os.MkdirAll(filepath.Join(home, ".config", "leapmux", "worker"), 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(home, ".config", "leapmux", "worker", "worker.yaml"), []byte("data_dir: [\n"), 0o600))
+		_ = controltest.IsolateLocalDataRoot(t)
+		home, err := os.UserHomeDir()
+		require.NoError(t, err)
+		cfgDir := filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "worker")
+		require.NoError(t, os.MkdirAll(cfgDir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "worker.yaml"), []byte("data_dir: [\n"), 0o600))
 		check := checkLocalDaemons(t.Context())
 		assert.Equal(t, "warn", check.Status)
 		assert.Contains(t, check.Detail, "no local daemon running. Cannot select the data directory of worker (")

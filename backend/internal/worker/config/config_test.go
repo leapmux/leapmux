@@ -81,11 +81,17 @@ func TestLoad(t *testing.T) {
 	testutil.ClearXDGBaseDirectories(t)
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
+	wantDataDir := filepath.Join(home, ".local", "share", "leapmux", "worker")
+	if runtime.GOOS == "windows" {
+		if localAppData := os.Getenv("LOCALAPPDATA"); filepath.IsAbs(localAppData) {
+			wantDataDir = filepath.Join(localAppData, "leapmux", "data", "worker")
+		}
+	}
 
 	t.Run("defaults only", func(t *testing.T) {
 		cfg, err := Load(nil)
 		require.NoError(t, err)
-		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "worker"), cfg.DataDir)
+		assert.Equal(t, wantDataDir, cfg.DataDir)
 		assert.Equal(t, sqlitedb.DefaultMaxConns, cfg.DBMaxConns)
 		assert.Equal(t, "info", cfg.LogLevel)
 		assert.True(t, cfg.SshEnabled)
@@ -107,7 +113,7 @@ log_level: "warn"
 		assert.Equal(t, "warn", cfg.LogLevel)
 		// A config file without data_dir keeps the default data directory: the
 		// location of the configuration does not move the data.
-		assert.Equal(t, filepath.Join(home, ".local", "share", "leapmux", "worker"), cfg.DataDir)
+		assert.Equal(t, wantDataDir, cfg.DataDir)
 	})
 
 	t.Run("env vars override config file", func(t *testing.T) {

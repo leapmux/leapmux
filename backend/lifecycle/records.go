@@ -147,7 +147,7 @@ func (s ServiceSpec) Equal(other ServiceSpec) bool {
 
 // WriteServiceSpec durably publishes the service specification.
 func WriteServiceSpec(path string, spec ServiceSpec) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	if err := verifyExistingPrivateFile(path); err != nil {
@@ -214,7 +214,7 @@ type RuntimeRecord struct {
 
 // WriteRuntimeRecord durably publishes the runtime record.
 func WriteRuntimeRecord(path string, rec RuntimeRecord) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	if err := verifyExistingPrivateFile(path); err != nil {
@@ -268,7 +268,7 @@ func ReadControlToken(path string) (string, error) {
 
 // WriteControlToken durably publishes a fresh bearer token.
 func WriteControlToken(path, token string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(path)); err != nil {
 		return err
 	}
 	if err := verifyExistingPrivateFile(path); err != nil {

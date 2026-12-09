@@ -147,6 +147,8 @@ func TestCrossWorkerPinsExplicitDataDirIgnoresMalformedDefaultConfig(t *testing.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 
 	// Write a malformed default worker.yaml in the default config directory.
 	defaultCfgDir := filepath.Join(home, ".config", "leapmux", "worker")

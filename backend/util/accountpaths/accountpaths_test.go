@@ -2,7 +2,6 @@ package accountpaths
 
 import (
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -169,12 +168,8 @@ func TestRootsInAHomeDirectory(t *testing.T) {
 }
 
 func TestStateDirForMirrorsDataRootAndIsolatesCustomPaths(t *testing.T) {
-	home := t.TempDir()
-	if runtime.GOOS == "darwin" {
-		if resolved, err := filepath.EvalSymlinks(home); err == nil {
-			home = resolved
-		}
-	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	getenv := env(nil)
 
 	hubData := filepath.Join(home, ".local", "share", "leapmux", "hub")

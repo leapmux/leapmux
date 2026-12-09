@@ -24,6 +24,7 @@ import (
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 type nativeStartRecorder struct {
@@ -684,10 +685,14 @@ func TestNativeWorkerSelectionUsesSavedLaunchDespiteMalformedInvokingMode(t *tes
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	}
 	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
 	spec.RuntimeArguments = []string{"--encryption-mode", "pq"}
 	saveManagedTestSpec(t, spec)
-	defaultConfig := filepath.Join(home, ".config", "leapmux", "worker", "worker.yaml")
+	defaultConfig := filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "worker", "worker.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(defaultConfig), 0o700))
 	yaml := fmt.Sprintf("data_dir: %q\nencryption_mode: [classic]\n", filepath.ToSlash(spec.DataDirectory))
 	require.NoError(t, os.WriteFile(defaultConfig, []byte(yaml), 0o600))

@@ -393,11 +393,18 @@ self.addEventListener('fetch', (e) => e.respondWith(fetch(e.request)));`,
 		"/data.txt": `payload`,
 	})
 	s := h.open("tab-sw", srv.URL+"/")
-	state := waitState(t, s, "the service worker's fetch", func(st *leapmuxv1.BrowserState) bool {
-		page := activePage(st)
-		return page != nil && strings.HasPrefix(page.GetTitle(), "sw") && page.GetTitle() != "sw-start"
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	// The page updates document.title after the service worker activates and
+	// fetches /data.txt. Chromium can finish load and networkIdle before the
+	// service worker settles, after which target title events do not fire.
+	integrationEventually(t, "the service worker's fetch", func() bool {
+		title := evalJSONOn(t, ctx, s, "document.title")
+		if strings.HasPrefix(title, `"sw-error:`) {
+			t.Fatalf("service worker failed: %s", title)
+		}
+		return title == `"sw:payload"`
 	})
-	assert.Equal(t, "sw:payload", activePage(state).GetTitle())
 }
 
 // refOnLine returns the ref of the first outline line that contains part.

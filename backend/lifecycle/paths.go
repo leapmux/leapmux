@@ -34,12 +34,14 @@ const (
 
 // Paths identifies every lifecycle resource of one data directory, split across
 // the XDG roots:
-//   - Dir (<DataDir>/lifecycle): OwnershipRecord and DataLock (co-located with
-//     storage so two processes targeting the same canonical directory always
-//     contend on the same lock regardless of XDG_STATE_HOME / XDG_RUNTIME_DIR).
+//   - Dir (<DataDir>/lifecycle): OwnershipRecord, DataLock, RuntimeRecord,
+//     ControlToken, OperationLock, and RuntimeLock (co-located with storage so
+//     two processes targeting the same canonical directory always contend on
+//     the same locks and observe the same runtime record regardless of
+//     XDG_STATE_HOME or XDG_RUNTIME_DIR, including Linux systemd boot services
+//     that run outside a user login session).
 //   - StateDir (XDG_STATE_HOME): ServiceSpec and attempt Logs.
-//   - RuntimeDir (XDG_RUNTIME_DIR): RuntimeRecord, ControlToken, OperationLock,
-//     and RuntimeLock.
+//   - RuntimeDir (XDG_RUNTIME_DIR): Ephemeral sockets and helper runtime files.
 type Paths struct {
 	// DataDir is the canonical data directory the resources belong to.
 	DataDir string
@@ -87,10 +89,10 @@ func pathsFor(canonicalDataDir string) Paths {
 		OwnershipRecord: filepath.Join(dir, ownershipRecordName),
 		DataLock:        filepath.Join(dir, dataLockName),
 		ServiceSpec:     filepath.Join(stateDir, serviceSpecName),
-		RuntimeRecord:   filepath.Join(runtimeDir, runtimeRecordName),
-		ControlToken:    filepath.Join(runtimeDir, controlTokenName),
-		OperationLock:   filepath.Join(runtimeDir, operationLockName),
-		RuntimeLock:     filepath.Join(runtimeDir, runtimeLockName),
+		RuntimeRecord:   filepath.Join(dir, runtimeRecordName),
+		ControlToken:    filepath.Join(dir, controlTokenName),
+		OperationLock:   filepath.Join(dir, operationLockName),
+		RuntimeLock:     filepath.Join(dir, runtimeLockName),
 		Logs:            filepath.Join(stateDir, logsDirName),
 	}
 }

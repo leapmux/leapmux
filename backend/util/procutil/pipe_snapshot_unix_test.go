@@ -26,17 +26,13 @@ func TestPipeReadStateContinuesAfterSignalInterruption(t *testing.T) {
 
 	// A concurrent fork can retain the closed-on-exec writer until exec.
 	// Wait for hangup before taking the snapshots with injected interruptions.
-	var events int16
-	var pollErr error
-	require.NoError(t, conn.Control(func(handle uintptr) {
-		fds := []unix.PollFd{{Fd: int32(handle), Events: unix.POLLHUP}}
-		_, pollErr = retryInterruptedPipeQuery(func() (int, error) {
-			return unix.Poll(fds, int((30 * time.Second).Milliseconds()))
-		})
-		events = fds[0].Revents
-	}))
-	require.NoError(t, pollErr)
-	require.NotZero(t, events&unix.POLLHUP, "the kernel must observe the last writer close")
+	// A blocking poll with Events: unix.POLLHUP alone is impossible on Darwin:
+	// XNU does not register a pipe read wakeup without POLLIN, so a writer
+	// closing after poll enters sleep never wakes it and the call times out.
+	require.Eventually(t, func() bool {
+		count, atEOF, err := PipeReadState(reader)
+		return err == nil && count == len(payload) && atEOF
+	}, 30*time.Second, 5*time.Millisecond, "the kernel must observe the last writer close")
 
 	for _, interrupted := range []string{"count", "poll"} {
 		t.Run(interrupted, func(t *testing.T) {

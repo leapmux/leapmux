@@ -14,10 +14,12 @@ import (
 	"github.com/spf13/pflag"
 
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/util/canonicalpath"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/solo"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 const localHubProbeTimeout = 150 * time.Millisecond
@@ -27,11 +29,13 @@ const localHubProbeTimeout = 150 * time.Millisecond
 // `leapmux up`. Priority order is deterministic: solo, then dev, then
 // standalone.
 //
-// On Unix, solo and dev Hubs bind `<data_dir>/hub/hub.sock`, and a standalone
-// Hub binds `<data_dir>/hub.sock`, where LocalInstances selects the data_dir
-// of each mode. On Windows, local Hubs bind the per-user named pipe
-// `npipe:leapmux-hub-<SID>`. LEAPMUX_CONTROL_CONFIG_DIR isolates the CLI, so
-// with it set, no Hub is discovered on any platform.
+// On Unix, solo and dev Hubs bind `<runtime_dir(data_dir/hub)>/hub.sock`, and a
+// standalone Hub binds `<runtime_dir(data_dir)>/hub.sock`, where LocalInstances
+// selects the data_dir of each mode (with a fallback to ShortRuntimeRoot when
+// LEAPMUX_RUNTIME_DIR is unset, so a login shell discovers a Linux boot service
+// started without XDG_RUNTIME_DIR). On Windows, local Hubs bind the per-user
+// named pipe `npipe:leapmux-hub-<SID>`. LEAPMUX_CONTROL_CONFIG_DIR isolates the
+// CLI, so with it set, no Hub is discovered on any platform.
 func DiscoverLocalHub() string {
 	candidates := localHubCandidates()
 	if len(candidates) == 0 {
@@ -173,6 +177,12 @@ func localHubCandidates() []string {
 		return nil
 	}
 	var out []string
+	fallbackRoot := ""
+	if os.Getenv(accountpaths.RuntimeDirEnv) == "" {
+		if short := accountpaths.ShortRuntimeRoot(); short != accountpaths.RuntimeRoot(os.Getenv) {
+			fallbackRoot = short
+		}
+	}
 	for _, instance := range instances {
 		if instance.Err != nil {
 			continue
@@ -186,6 +196,19 @@ func localHubCandidates() []string {
 		if _, err := os.Stat(locallisten.DefaultHubSocketPath(hubDir)); err == nil {
 			if addr, err := locallisten.DefaultHubAddress(hubDir); err == nil {
 				out = append(out, addr)
+			}
+		} else if fallbackRoot != "" {
+			// A Linux systemd boot service runs without XDG_RUNTIME_DIR and
+			// binds hub.sock beneath ShortRuntimeRoot (/tmp/leapmux-<uid>).
+			canonical := hubDir
+			if resolved, err := canonicalpath.Directory(hubDir); err == nil {
+				canonical = resolved
+			} else {
+				canonical = filepath.Clean(hubDir)
+			}
+			fallbackSock := filepath.Join(fallbackRoot, accountpaths.InstanceHash(canonical), locallisten.HubSocketName)
+			if _, err := os.Stat(fallbackSock); err == nil {
+				out = append(out, string(locallisten.SchemeUnix)+":"+fallbackSock)
 			}
 		}
 	}

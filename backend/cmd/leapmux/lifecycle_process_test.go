@@ -420,6 +420,7 @@ func TestForegroundVersionDoesNotStartRuntime(t *testing.T) {
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
+			t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 			result := invokeLifecycleCLI(t, home, mode, "run", "--version")
 			assert.Equal(t, cli.ExitUsage, result.exitCode, result.stderr)
 			assert.Contains(t, result.stderr, "unknown flag: --version")
@@ -522,7 +523,7 @@ func TestStoppedStatusUsesNullForUnavailableScalars(t *testing.T) {
 func TestForegroundFailureAppearsInAttemptLogAndStatus(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
 	require.NoError(t, os.Mkdir(filepath.Join(cfg.DataDir, "worker.db"), 0o700))
 	result := invokeLifecycleCLI(t, home, "worker", "run", "--data-dir", cfg.DataDir)

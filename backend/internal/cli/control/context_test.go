@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 func TestContextConfig_LoadSaveClear(t *testing.T) {
@@ -420,12 +421,37 @@ func TestDiscoverLocalHub_FollowsTheDataDirOfTheConfigFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
 	}
-	root := isolateLocalDataRoot(t)
-	home := filepath.Dir(filepath.Dir(filepath.Dir(root)))
+	_ = isolateLocalDataRoot(t)
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
 	hubDir := filepath.Join(home, "moved-hub")
 	writeModeConfig(t, home, "hub", "data_dir: "+hubDir+"\n")
 	controltest.ListenLocalHubSocket(t, hubDir)
 	assert.Equal(t, "unix:"+locallisten.DefaultHubSocketPath(hubDir), control.DiscoverLocalHub())
+}
+
+func TestDiscoverLocalHubFallsBackToShortRuntimeRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix domain socket discovery applies only to non-Windows hosts")
+	}
+	root := isolateLocalDataRoot(t)
+	// Start the Hub socket without XDG_RUNTIME_DIR (as a Linux systemd boot
+	// service does, binding beneath ShortRuntimeRoot).
+	t.Setenv("LEAPMUX_RUNTIME_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	hubDir := filepath.Join(root, "solo", "hub")
+	controltest.ListenLocalHubSocket(t, hubDir)
+	bootSock := locallisten.DefaultHubSocketPath(hubDir)
+
+	// Switch the caller to an unrelated XDG_RUNTIME_DIR (as a PAM login shell
+	// has) and confirm DiscoverLocalHub still finds the boot service's socket.
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	assert.Equal(t, "unix:"+bootSock, control.DiscoverLocalHub())
+
+	// An explicit LEAPMUX_RUNTIME_DIR override isolates discovery and disables
+	// the ShortRuntimeRoot fallback.
+	t.Setenv("LEAPMUX_RUNTIME_DIR", t.TempDir())
+	assert.Empty(t, control.DiscoverLocalHub())
 }
 
 func TestLocalInstances(t *testing.T) {
@@ -459,7 +485,8 @@ func TestLocalInstances(t *testing.T) {
 	})
 	t.Run("follows data_dir in the default config file of the mode", func(t *testing.T) {
 		root := controltest.IsolateLocalDataRoot(t)
-		home := filepath.Dir(filepath.Dir(filepath.Dir(root)))
+		home, err := os.UserHomeDir()
+		require.NoError(t, err)
 		moved := filepath.Join(home, "moved")
 		writeModeConfig(t, home, "worker", "data_dir: "+moved+"\n")
 		dirs := dataDirs(t)
@@ -482,8 +509,9 @@ func TestLocalInstances(t *testing.T) {
 		assert.Equal(t, moved, dataDirs(t)[control.ModeWorker])
 	})
 	t.Run("reports a config file that does not parse", func(t *testing.T) {
-		root := controltest.IsolateLocalDataRoot(t)
-		home := filepath.Dir(filepath.Dir(filepath.Dir(root)))
+		_ = controltest.IsolateLocalDataRoot(t)
+		home, err := os.UserHomeDir()
+		require.NoError(t, err)
 		writeModeConfig(t, home, "hub", "data_dir: [\n")
 		instances, err := control.LocalInstances(control.ModeHub, control.ModeWorker)
 		require.NoError(t, err)
@@ -502,7 +530,7 @@ func TestLocalInstances(t *testing.T) {
 // writeModeConfig writes the default config file of mode in home.
 func writeModeConfig(t *testing.T, home, mode, content string) {
 	t.Helper()
-	dir := filepath.Join(home, ".config", "leapmux", mode)
+	dir := filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), mode)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, mode+".yaml"), []byte(content), 0o600))
 }

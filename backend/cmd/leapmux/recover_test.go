@@ -632,6 +632,7 @@ func TestCLI_ReadsNoConfigurationWithoutTheFlag(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("LEAPMUX_HUB_STORAGE_TYPE", "postgres")
 	hubFile := filepath.Join(home, ".config", "leapmux", "hub", "hub.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(hubFile), 0o700))

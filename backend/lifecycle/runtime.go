@@ -494,7 +494,7 @@ func OperationLock(dataDirectory string) (release func(), err error) {
 	if err := atomicfile.MkdirAllDurable(canonical); err != nil {
 		return nil, err
 	}
-	if err := atomicfile.MkdirAllPrivate(paths.RuntimeDir); err != nil {
+	if err := atomicfile.MkdirAllPrivate(paths.Dir); err != nil {
 		return nil, err
 	}
 	lock, err := filelock.Open(paths.OperationLock, false)

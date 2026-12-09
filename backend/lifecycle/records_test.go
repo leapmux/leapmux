@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,10 +99,10 @@ func TestPathsLayout(t *testing.T) {
 	assert.Equal(t, filepath.Join(paths.StateDir, "logs", "a9a0425886d148f68a8f94716ed47a78.log"),
 		paths.AttemptLogPath("a9a0425886d148f68a8f94716ed47a78"))
 	assert.Equal(t, filepath.Join(stateRoot, "leapmux", "instances"), filepath.Dir(paths.StateDir))
-	assert.Equal(t, filepath.Join(paths.RuntimeDir, "runtime.yaml"), paths.RuntimeRecord)
-	assert.Equal(t, filepath.Join(paths.RuntimeDir, "control.token"), paths.ControlToken)
-	assert.Equal(t, filepath.Join(paths.RuntimeDir, "operation.lock"), paths.OperationLock)
-	assert.Equal(t, filepath.Join(paths.RuntimeDir, "runtime.lock"), paths.RuntimeLock)
+	assert.Equal(t, filepath.Join(paths.Dir, "runtime.yaml"), paths.RuntimeRecord)
+	assert.Equal(t, filepath.Join(paths.Dir, "control.token"), paths.ControlToken)
+	assert.Equal(t, filepath.Join(paths.Dir, "operation.lock"), paths.OperationLock)
+	assert.Equal(t, filepath.Join(paths.Dir, "runtime.lock"), paths.RuntimeLock)
 	assert.Equal(t, filepath.Join(runRoot, "leapmux"), filepath.Dir(paths.RuntimeDir))
 }
 
@@ -119,7 +120,7 @@ func TestControlURLDerivesFromIdentity(t *testing.T) {
 // intact, and a zero-value record survives too: the stop verb reads
 // records a crashed writer may have left half-defaulted.
 func TestRuntimeRecordRoundTrip(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "runtime")
 	path := filepath.Join(dir, "runtime.yaml")
 
 	in := RuntimeRecord{
@@ -134,6 +135,7 @@ func TestRuntimeRecordRoundTrip(t *testing.T) {
 		ControlURL:   "unix:/tmp/leapmux-501/5fe1.sock",
 	}
 	require.NoError(t, WriteRuntimeRecord(path, in))
+	require.NoError(t, useronly.VerifyDirectory(dir))
 	out, err := ReadRuntimeRecord(path)
 	require.NoError(t, err)
 	assert.Equal(t, in, out)

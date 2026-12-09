@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // IsolateLocalDataRoot gives the test a new home directory, without the XDG
@@ -40,7 +41,7 @@ func IsolateLocalDataRoot(t *testing.T) string {
 		t.Setenv(name, "")
 		require.NoError(t, os.Unsetenv(name))
 	}
-	return filepath.Join(home, ".local", "share", "leapmux")
+	return accountpaths.DataRootIn(os.Getenv, home)
 }
 
 // ListenLocalHubSocket creates hubDir and the Hub's runtime socket directory,

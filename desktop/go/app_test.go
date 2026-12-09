@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -184,9 +185,10 @@ func TestShutdownBoundsWaitForStuckTransition(t *testing.T) {
 
 // setTestHome sets HOME and USERPROFILE to one t.TempDir and returns it.
 // os.UserHomeDir reads HOME on Unix and USERPROFILE on Windows; setting both
-// ensures the redirect takes on every GOOS. It also clears XDG_CONFIG_HOME and
-// XDG_DATA_HOME, which move the configuration and the data of the desktop, so
-// that both lie in that home whatever the machine sets.
+// ensures the redirect takes on every GOOS. It also clears the XDG base
+// directory variables (and on Windows redirects APPDATA and LOCALAPPDATA under
+// home) so that desktop config, data, state, and cache stay inside that home
+// whatever the machine sets.
 func setTestHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -194,13 +196,23 @@ func setTestHome(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	if runtime.GOOS == "windows" {
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	}
 	return home
 }
 
 func makeConfigUnwritable(t *testing.T) {
 	t.Helper()
-	home := setTestHome(t)
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".config"), []byte("not a directory"), 0o600))
+	setTestHome(t)
+	cfgPath, err := configPath()
+	require.NoError(t, err)
+	blocker := filepath.Dir(filepath.Dir(cfgPath))
+	require.NoError(t, os.MkdirAll(filepath.Dir(blocker), 0o700))
+	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
 }
 
 func installTestConnection(app *App, proxy *HubProxy, solo soloInstance, hubURL string) *desktopConnection {

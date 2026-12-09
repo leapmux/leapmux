@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/solo/solotest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/stretchr/testify/assert"
@@ -29,7 +30,7 @@ func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string)
 	stageNativeDirectory(t, nativeDevtoolsState(t, home))
 	config, err := configPath()
 	require.NoError(t, err)
-	assertNativePath(t, filepath.Join(home, ".config", "leapmux", "desktop", "desktop.json"), config)
+	assertNativePath(t, filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "desktop", "desktop.json"), config)
 	stageNativeDirectory(t, filepath.Dir(config))
 
 	inventory := nativeStatus(t, cli)

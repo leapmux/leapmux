@@ -308,9 +308,9 @@ Missing YAML config files are skipped silently.
 
 | Path | Mode | Holds |
 |---|---|---|
-| `<data-dir>/lifecycle/` | every mode | Storage ownership record (`directory.yaml`) and storage lock (`data.lock`) — do not edit. |
+| `<data-dir>/lifecycle/` | every mode | Storage ownership record (`directory.yaml`), storage lock (`data.lock`), live attempt state (`runtime.yaml`, `control.token`), and lifecycle locks (`runtime.lock`, `operation.lock`) — do not edit. |
 | `<state-dir>/service.yaml`, `<state-dir>/logs/` | every mode | Saved service settings and last ten start logs (under `~/.local/state/leapmux/<mode>`). |
-| `<runtime-dir>/` | every mode | Ephemeral live sockets (`hub.sock`, `control/`), `endpoints.json`, `runtime.yaml`, `control.token`, runtime locks (under `$XDG_RUNTIME_DIR/leapmux/`). |
+| `<runtime-dir>/` | every mode | Ephemeral live sockets (`hub.sock`, `control/`) and `endpoints.json` (under `$XDG_RUNTIME_DIR/leapmux/`). |
 | `<data-dir>/credentials.json` | `worker` | Hub URL, Worker ID, auth token, private E2EE keys (secret). |
 | `<state-dir>/pending-registration.json` | `worker` | Unfinished registration state and private keys (secret; deleted on completion). |
 | `<state-dir>/cross-worker-pins.json` | `worker` | TOFU public-key pins for sibling Workers. |
