@@ -628,12 +628,22 @@ func TestArtifactLibraryHideUnhideLinkDiscoveryAndBudget(t *testing.T) {
 	assert.EqualValues(t, codes.InvalidArgument, badCursor.errors[0].code)
 
 	// Budget-capped pagination emits next_cursor and walks every family cleanly.
+	// Size the cap from the first family's actual wire length plus the 256-byte
+	// cursor reserve so long t.TempDir() WorkingDir paths still fit one family
+	// while excluding the second.
+	var fullList leapmuxv1.ListArtifactsResponse
+	callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure,
+		&leapmuxv1.ListArtifactsRequest{Limit: 10}, &fullList)
+	require.Len(t, fullList.GetArtifacts(), 2)
+	singleFamilyBudget := proto.Size(&leapmuxv1.ListArtifactsResponse{
+		Artifacts: fullList.GetArtifacts()[:1],
+	}) + 256
 	payload, err := proto.Marshal(&leapmuxv1.ListArtifactsRequest{Limit: 10})
 	require.NoError(t, err)
 	writer := newTestWriter()
 	dispatcher.DispatchWith(t.Context(), direct, &leapmuxv1.InnerRpcRequest{
 		Method: leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure, Payload: payload,
-	}, &budgetWriter{ResponseWriter: writer, budget: 512})
+	}, &budgetWriter{ResponseWriter: writer, budget: singleFamilyBudget})
 	require.Empty(t, writer.rejections())
 	require.Len(t, writer.responses, 1)
 	var page1 leapmuxv1.ListArtifactsResponse

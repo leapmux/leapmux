@@ -1014,6 +1014,9 @@ func TestPreparePopupReturnsDeadlineExceededOnViewportTimeout(t *testing.T) {
 	s.mu.Unlock()
 	defer s.releasePageSlot(opening)
 
+	popupTimer := clock.Trap().NewTimer("browser", "popup-setup")
+	defer popupTimer.Close()
+
 	done := make(chan error, 1)
 	go func() {
 		p, err := s.preparePopup(opening)
@@ -1023,6 +1026,7 @@ func TestPreparePopupReturnsDeadlineExceededOnViewportTimeout(t *testing.T) {
 		done <- err
 	}()
 	testutil.Receive(t, secondStarted, "second SetDeviceMetricsOverride to start")
+	assert.Equal(t, pageCallTimeout, testutil.WaitForTimer(t, testutil.DeadlineContext(t), popupTimer))
 	clock.Advance(pageCallTimeout).MustWait(t.Context())
 	err := testutil.Receive(t, done, "preparePopup to time out")
 	require.ErrorIs(t, err, context.DeadlineExceeded)

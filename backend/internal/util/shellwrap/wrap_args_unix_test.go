@@ -102,6 +102,7 @@ func TestPowerShellPreservesNativeArguments(t *testing.T) {
 							}
 							cmd, delimiter, _ := wrapTestCommand(t, t.Context(), spec)
 							cmd.Env = append(cmd.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home,
+								"XDG_CACHE_HOME="+t.TempDir(),
 								"PATH="+home+string(os.PathListSeparator)+os.Getenv("PATH"),
 								wrappedArgumentsHelperEnv+"=1", "LEAPMUX_TEST_GATE_A=", "LEAPMUX_TEST_GATE_B=")
 							output, err := cmd.Output()
@@ -137,7 +138,8 @@ func TestPowerShellResolvesLiteralProgramPaths(t *testing.T) {
 						Shell: shell, Launch: Spec{Program: program},
 						BaseArgs: []string{"-test.run=^TestWrappedArgumentsHelper$", "--", "literal path"}, WorkingDir: home,
 					})
-					cmd.Env = append(cmd.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home, wrappedArgumentsHelperEnv+"=1")
+					cmd.Env = append(cmd.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home,
+						"XDG_CACHE_HOME="+t.TempDir(), wrappedArgumentsHelperEnv+"=1")
 					output, err := cmd.CombinedOutput()
 					require.NoError(t, err, "output: %s", output)
 					_, body, found := strings.Cut(string(output), delimiter+"\n")
@@ -186,6 +188,7 @@ func TestPowerShellPreservesNativeExitStatus(t *testing.T) {
 						BaseArgs: []string{"-test.run=^TestWrappedArgumentsHelper$", "--"}, WorkingDir: home,
 					})
 					cmd.Env = append(cmd.Environ(), "HOME="+home, "XDG_CONFIG_HOME="+home,
+						"XDG_CACHE_HOME="+t.TempDir(),
 						wrappedArgumentsHelperEnv+"=1", "LEAPMUX_WRAPPED_ARGUMENTS_FAILURE=1")
 					output, err := cmd.CombinedOutput()
 					if tc.wantCode == 0 {
@@ -216,7 +219,7 @@ func TestPowerShellPreservesEmptyArgumentLists(t *testing.T) {
 					t.Parallel()
 					_, output := runWrapped(t, WrapSpec{
 						Shell: shell, Launch: Spec{Program: program}, WorkingDir: home,
-					}, "HOME="+home, "XDG_CONFIG_HOME="+home)
+					}, "HOME="+home, "XDG_CONFIG_HOME="+home, "XDG_CACHE_HOME="+t.TempDir())
 					if program == "/bin/sh" {
 						assert.Empty(t, output)
 						return
