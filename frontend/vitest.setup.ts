@@ -1,3 +1,4 @@
+import { cleanup } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
 import { afterAll, afterEach, beforeEach, vi } from 'vitest'
 import {
@@ -8,9 +9,7 @@ import {
   setStorageAccountForTests,
 } from './src/lib/browserStorage'
 import { setCRDTBridge } from './src/lib/crdt'
-import { _resetDiagramFontsForTests } from './src/lib/diagramFontStore'
-import { _resetPierreSurfaceLoaderForTests } from './src/lib/pierreSurfaceLoader'
-import { _resetSyntaxThemeForTests } from './src/lib/syntaxThemeStore'
+import { runTestResetHooks } from './src/lib/testResetHooks'
 import { settle } from './src/test-support/async'
 import { installTestBridge, TEST_USER_ID } from './src/test-support/crdtBridge'
 import {
@@ -22,24 +21,191 @@ import {
 import { installNetworkGuard } from './src/test-support/networkGuard'
 import '@testing-library/jest-dom/vitest'
 
-// jsdom answers window.scrollTo with a "Not implemented" stub that logs an
-// error on every call. The scroll code under test needs the call recorded,
-// not the platform behavior, so a no-op states that contract quietly.
-window.scrollTo = () => {}
+declare const jsdom: { window: Window & typeof globalThis } | undefined
 
-// jsdom has no Worker, and no worker client has a path without one. The
-// stand-in answers each message through the real request handler of the worker
-// module, so a Markdown body, a diff or a token request completes after the
-// stand-in replies, as in the browser. A test awaits it (`findBy*`, `waitFor`,
-// or `settleWorkerReplies`), and a test that needs a client to wait holds the
-// replies of its worker module (`holdWorkerReplies`). A test that stubs its own
-// Worker restores this one with `vi.unstubAllGlobals()`.
-installAnsweringWorkers()
+// Stub HTMLCanvasElement.getContext() to suppress jsdom's
+// "Not implemented" warning when the canvas npm package is not installed.
+//
+// `2d` is the one context that answers, because xterm's overview ruler THROWS
+// on a null one ("Ctx cannot be null") in its constructor -- and every terminal
+// asks for that ruler now, since its width is what `FitAddon` reserves for the
+// scrollbar (see `scrollbarWidthPx` in `~/styles/tokens`). A null answer
+// there is not a degraded ruler, it is a terminal that cannot be constructed at
+// all. The DOM renderer also measures glyph widths through this context. The
+// stub gives each code unit a fixed width because jsdom supplies no font data.
+//
+// Every other context stays null, so the WebGL paths keep taking the branch
+// they took before.
+function canvas2dStub(): CanvasRenderingContext2D {
+  return {
+    canvas: null,
+    clearRect: () => {},
+    fillRect: () => {},
+    fillStyle: '',
+    font: '',
+    measureText: (text: string) => ({ width: text.length * 8 }) as TextMetrics,
+  } as unknown as CanvasRenderingContext2D
+}
 
-// Refuse every request to the jsdom document host (`http://localhost:3000`).
-// Any process on this machine can listen there, and a 401 from it signs the
-// test's user out. `installNetworkGuard` states the full rule.
-installNetworkGuard()
+type PopoverProto = HTMLElement & {
+  showPopover: () => void
+  hidePopover: () => void
+  togglePopover: () => boolean
+}
+
+function ensurePopoverStyle(): void {
+  if (typeof document === 'undefined' || document.head.querySelector('style[data-leapmux-popover-stub]'))
+    return
+  // jsdom hides closed popovers through its default stylesheet and refuses focus
+  // in hidden elements. Its selector engine cannot read the stub's open state.
+  // Its closed-popover rule overrides normal author styles, so this needs !important.
+  const popoverStyle = document.createElement('style')
+  popoverStyle.dataset.leapmuxPopoverStub = ''
+  popoverStyle.textContent = '[popover][data-popover-open] { display: block !important; }'
+  document.head.append(popoverStyle)
+}
+
+const patchedPrototypes = new WeakSet<object>()
+
+function installJsdomPatches(): void {
+  if (typeof window === 'undefined' || typeof HTMLElement === 'undefined' || patchedPrototypes.has(HTMLElement.prototype))
+    return
+  patchedPrototypes.add(HTMLElement.prototype)
+
+  // jsdom answers window.scrollTo with a "Not implemented" stub that logs an
+  // error on every call. The scroll code under test needs the call recorded,
+  // not the platform behavior, so a no-op states that contract quietly.
+  window.scrollTo = () => {}
+
+  // jsdom has no Worker, and no worker client has a path without one. The
+  // stand-in answers each message through the real request handler of the worker
+  // module, so a Markdown body, a diff or a token request completes after the
+  // stand-in replies, as in the browser. A test awaits it (`findBy*`, `waitFor`,
+  // or `settleWorkerReplies`), and a test that needs a client to wait holds the
+  // replies of its worker module (`holdWorkerReplies`). A test that stubs its own
+  // Worker restores this one with `vi.unstubAllGlobals()`.
+  installAnsweringWorkers()
+
+  // Refuse every request to the jsdom document host (`http://localhost:3000`).
+  // Any process on this machine can listen there, and a 401 from it signs the
+  // test's user out. `installNetworkGuard` states the full rule.
+  installNetworkGuard()
+
+  // Node.js 25+ exposes a broken localStorage/sessionStorage stub on globalThis
+  // (bare object with no Storage methods). Vitest's jsdom environment uses
+  // populateGlobal() which skips keys already present on globalThis, so jsdom's
+  // proper Storage never gets applied. Fix this by re-defining the properties
+  // as getters that delegate to the jsdom window's Storage implementations.
+  if (typeof globalThis.localStorage?.getItem !== 'function' && typeof jsdom !== 'undefined') {
+    Object.defineProperty(globalThis, 'localStorage', {
+      get: () => jsdom.window.localStorage,
+      configurable: true,
+    })
+  }
+  if (typeof globalThis.sessionStorage?.getItem !== 'function' && typeof jsdom !== 'undefined') {
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      get: () => jsdom.window.sessionStorage,
+      configurable: true,
+    })
+  }
+
+  HTMLCanvasElement.prototype.getContext = ((kind: string) =>
+    kind === '2d'
+      ? canvas2dStub()
+      : null) as typeof HTMLCanvasElement.prototype.getContext
+
+  // jsdom does not implement ResizeObserver; provide an inert stub so
+  // components that observe layout changes render without throwing.
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver
+  }
+
+  // Run requestAnimationFrame synchronously in tests. Production code uses
+  // rAF to coalesce per-frame work (e.g. resize-drag pointermove), but
+  // tests assert on the synchronous result of dispatched events. The
+  // asynchronous timing of jsdom's setTimeout-backed rAF would force every
+  // test to await a frame; running synchronously is simpler and equivalent
+  // in correctness terms (one event in → one rAF callback out, just
+  // without the wait).
+  globalThis.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
+    cb(performance.now())
+    return 0
+  }) as typeof globalThis.requestAnimationFrame
+  globalThis.cancelAnimationFrame = (() => {}) as typeof globalThis.cancelAnimationFrame
+
+  // jsdom does not implement the HTML Popover API. Provide minimal stubs so
+  // components that toggle popovers (DropdownMenu, GridSizePopover) don't
+  // throw under test. The stubs flip a data-attribute and dispatch a
+  // `beforetoggle` event before the state changes, followed by `toggle`.
+  if (typeof (HTMLElement.prototype as Partial<PopoverProto>).showPopover !== 'function') {
+    ensurePopoverStyle()
+    const proto = HTMLElement.prototype as PopoverProto
+    const beforeToggle = (element: HTMLElement, oldState: string, newState: string) => {
+      const event = new Event('beforetoggle', { cancelable: newState === 'open' })
+      Object.defineProperties(event, {
+        oldState: { value: oldState },
+        newState: { value: newState },
+      })
+      return element.dispatchEvent(event)
+    }
+    proto.showPopover = function showPopover(this: HTMLElement) {
+      if (this.matches('[data-popover-open]'))
+        return
+      if (!beforeToggle(this, 'closed', 'open'))
+        return
+      this.setAttribute('data-popover-open', '')
+      this.dispatchEvent(new Event('toggle', { bubbles: true }))
+    }
+    proto.hidePopover = function hidePopover(this: HTMLElement) {
+      if (!this.matches('[data-popover-open]'))
+        return
+      beforeToggle(this, 'open', 'closed')
+      this.removeAttribute('data-popover-open')
+      this.dispatchEvent(new Event('toggle', { bubbles: true }))
+    }
+    proto.togglePopover = function togglePopover(this: HTMLElement) {
+      if (this.matches('[data-popover-open]')) {
+        this.hidePopover()
+        return false
+      }
+      this.showPopover()
+      return this.matches('[data-popover-open]')
+    }
+  }
+
+  // jsdom doesn't recognize the :popover-open pseudo-class; intercept
+  // matches() to handle it via the data-attribute the stubs above set.
+  const originalMatches = HTMLElement.prototype.matches
+  // Cast because lib.dom declares `matches` as a set of overloads whose tag-name
+  // forms are TYPE PREDICATES (`selectors: K): this is HTMLElementTagNameMap[K]`),
+  // and a plain `(selector: string) => boolean` is not assignable to those. The
+  // runtime contract is unchanged -- the delegate below preserves it -- so the
+  // assertion is about the declaration's shape, not about behaviour.
+  HTMLElement.prototype.matches = function matches(this: HTMLElement, selector: string): boolean {
+    if (selector === ':popover-open')
+      return this.hasAttribute('data-popover-open')
+    return originalMatches.call(this, selector)
+  } as typeof HTMLElement.prototype.matches
+
+  // jsdom doesn't implement the native <dialog> API; provide stubs so
+  // components that wrap <dialog> (Dialog, ConfirmDialog, CloseGridDialog)
+  // can mount in tests. Individual tests still override these as needed.
+  if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
+      this.setAttribute('open', '')
+    }
+    HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
+      this.removeAttribute('open')
+      this.dispatchEvent(new Event('close'))
+    }
+  }
+}
+
+installJsdomPatches()
 
 // Install a default CRDT bridge before every test so the projection-
 // driven layout / tab / floating-window stores have a workspace +
@@ -58,6 +224,8 @@ installNetworkGuard()
 let disposeBridgeRoot: (() => void) | null = null
 
 beforeEach(() => {
+  installJsdomPatches()
+  ensurePopoverStyle()
   createRoot((dispose) => {
     disposeBridgeRoot = dispose
     // No `userId`: `installTestBridge` defaults to `TEST_USER_ID`, the RAW Hub
@@ -103,16 +271,18 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  // Terminate the Pierre worker pool (if loaded), reset handler state, and
-  // clear syntax polarity overrides before draining worker stand-ins so
-  // pending pool timers do not outlive jsdom teardown.
-  _resetPierreSurfaceLoaderForTests()
+  // Explicitly unmount Solid renders and clear stray nodes in every test file
+  // so shared-worker (`isolate: false`) files do not leak mounted DOM trees
+  // when `@solidjs/testing-library`'s module-level auto-cleanup only registered
+  // on the first file loaded in that worker.
+  cleanup()
+  document.body.innerHTML = ''
+  // Run registered test reset hooks only for stores imported in this isolate
+  // (e.g. Pierre surface loader before draining worker stand-ins, and syntax
+  // theme / diagram font stores after worker resets).
+  runTestResetHooks('beforeWorkers')
   runWorkerResetHooks()
-  _resetSyntaxThemeForTests()
-  // Also clears `renderMermaid.ts` caches via its registered reset hook.
-  // Importing `renderMermaid.ts` directly here is impossible because setup runs
-  // before per-file `vi.mock` factories for `mermaidWorkerClient` and `renderArtifactStore`.
-  _resetDiagramFontsForTests()
+  runTestResetHooks('afterWorkers')
   // A reply of the stand-in Worker that lands after its test re-runs whatever
   // still reads it: a later test's state, or the render effects of a file whose
   // jsdom is already gone ("document is not defined"). The holds and the
@@ -143,152 +313,3 @@ afterAll(async () => {
   if (!vi.isFakeTimers())
     await settle()
 })
-
-// Node.js 25+ exposes a broken localStorage/sessionStorage stub on globalThis
-// (bare object with no Storage methods). Vitest's jsdom environment uses
-// populateGlobal() which skips keys already present on globalThis, so jsdom's
-// proper Storage never gets applied. Fix this by re-defining the properties
-// as getters that delegate to the jsdom window's Storage implementations.
-declare const jsdom: { window: Window & typeof globalThis } | undefined
-
-if (typeof globalThis.localStorage?.getItem !== 'function' && typeof jsdom !== 'undefined') {
-  Object.defineProperty(globalThis, 'localStorage', {
-    get: () => jsdom.window.localStorage,
-    configurable: true,
-  })
-}
-if (typeof globalThis.sessionStorage?.getItem !== 'function' && typeof jsdom !== 'undefined') {
-  Object.defineProperty(globalThis, 'sessionStorage', {
-    get: () => jsdom.window.sessionStorage,
-    configurable: true,
-  })
-}
-
-// Stub HTMLCanvasElement.getContext() to suppress jsdom's
-// "Not implemented" warning when the canvas npm package is not installed.
-//
-// `2d` is the one context that answers, because xterm's overview ruler THROWS
-// on a null one ("Ctx cannot be null") in its constructor -- and every terminal
-// asks for that ruler now, since its width is what `FitAddon` reserves for the
-// scrollbar (see `scrollbarWidthPx` in `~/styles/tokens`). A null answer
-// there is not a degraded ruler, it is a terminal that cannot be constructed at
-// all. The DOM renderer also measures glyph widths through this context. The
-// stub gives each code unit a fixed width because jsdom supplies no font data.
-//
-// Every other context stays null, so the WebGL paths keep taking the branch
-// they took before.
-function canvas2dStub(): CanvasRenderingContext2D {
-  return {
-    canvas: null,
-    clearRect: () => {},
-    fillRect: () => {},
-    fillStyle: '',
-    font: '',
-    measureText: (text: string) => ({ width: text.length * 8 }) as TextMetrics,
-  } as unknown as CanvasRenderingContext2D
-}
-
-HTMLCanvasElement.prototype.getContext = ((kind: string) =>
-  kind === '2d'
-    ? canvas2dStub()
-    : null) as typeof HTMLCanvasElement.prototype.getContext
-
-// jsdom does not implement ResizeObserver; provide an inert stub so
-// components that observe layout changes render without throwing.
-if (typeof globalThis.ResizeObserver === 'undefined') {
-  globalThis.ResizeObserver = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver
-}
-
-// Run requestAnimationFrame synchronously in tests. Production code uses
-// rAF to coalesce per-frame work (e.g. resize-drag pointermove), but
-// tests assert on the synchronous result of dispatched events. The
-// asynchronous timing of jsdom's setTimeout-backed rAF would force every
-// test to await a frame; running synchronously is simpler and equivalent
-// in correctness terms (one event in → one rAF callback out, just
-// without the wait).
-globalThis.requestAnimationFrame = ((cb: FrameRequestCallback): number => {
-  cb(performance.now())
-  return 0
-}) as typeof globalThis.requestAnimationFrame
-globalThis.cancelAnimationFrame = (() => {}) as typeof globalThis.cancelAnimationFrame
-
-// jsdom does not implement the HTML Popover API. Provide minimal stubs so
-// components that toggle popovers (DropdownMenu, GridSizePopover) don't
-// throw under test. The stubs flip a data-attribute and dispatch a
-// `beforetoggle` event before the state changes, followed by `toggle`.
-type PopoverProto = HTMLElement & {
-  showPopover: () => void
-  hidePopover: () => void
-  togglePopover: () => boolean
-}
-if (typeof (HTMLElement.prototype as Partial<PopoverProto>).showPopover !== 'function') {
-  // jsdom hides closed popovers through its default stylesheet and refuses focus
-  // in hidden elements. Its selector engine cannot read the stub's open state.
-  // Its closed-popover rule overrides normal author styles, so this needs !important.
-  const popoverStyle = document.createElement('style')
-  popoverStyle.textContent = '[popover][data-popover-open] { display: block !important; }'
-  document.head.append(popoverStyle)
-  const proto = HTMLElement.prototype as PopoverProto
-  const beforeToggle = (element: HTMLElement, oldState: string, newState: string) => {
-    const event = new Event('beforetoggle', { cancelable: newState === 'open' })
-    Object.defineProperties(event, {
-      oldState: { value: oldState },
-      newState: { value: newState },
-    })
-    return element.dispatchEvent(event)
-  }
-  proto.showPopover = function showPopover(this: HTMLElement) {
-    if (this.matches('[data-popover-open]'))
-      return
-    if (!beforeToggle(this, 'closed', 'open'))
-      return
-    this.setAttribute('data-popover-open', '')
-    this.dispatchEvent(new Event('toggle', { bubbles: true }))
-  }
-  proto.hidePopover = function hidePopover(this: HTMLElement) {
-    if (!this.matches('[data-popover-open]'))
-      return
-    beforeToggle(this, 'open', 'closed')
-    this.removeAttribute('data-popover-open')
-    this.dispatchEvent(new Event('toggle', { bubbles: true }))
-  }
-  proto.togglePopover = function togglePopover(this: HTMLElement) {
-    if (this.matches('[data-popover-open]')) {
-      this.hidePopover()
-      return false
-    }
-    this.showPopover()
-    return this.matches('[data-popover-open]')
-  }
-}
-
-// jsdom doesn't recognize the :popover-open pseudo-class; intercept
-// matches() to handle it via the data-attribute the stubs above set.
-const originalMatches = HTMLElement.prototype.matches
-// Cast because lib.dom declares `matches` as a set of overloads whose tag-name
-// forms are TYPE PREDICATES (`selectors: K): this is HTMLElementTagNameMap[K]`),
-// and a plain `(selector: string) => boolean` is not assignable to those. The
-// runtime contract is unchanged -- the delegate below preserves it -- so the
-// assertion is about the declaration's shape, not about behaviour.
-HTMLElement.prototype.matches = function matches(this: HTMLElement, selector: string): boolean {
-  if (selector === ':popover-open')
-    return this.hasAttribute('data-popover-open')
-  return originalMatches.call(this, selector)
-} as typeof HTMLElement.prototype.matches
-
-// jsdom doesn't implement the native <dialog> API; provide stubs so
-// components that wrap <dialog> (Dialog, ConfirmDialog, CloseGridDialog)
-// can mount in tests. Individual tests still override these as needed.
-if (typeof HTMLDialogElement !== 'undefined' && !HTMLDialogElement.prototype.showModal) {
-  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
-    this.setAttribute('open', '')
-  }
-  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
-    this.removeAttribute('open')
-    this.dispatchEvent(new Event('close'))
-  }
-}

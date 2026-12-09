@@ -253,11 +253,9 @@ func TestBrowserChooserStagingCannotOutliveClose(t *testing.T) {
 	}()
 	<-entered
 	closing := startCloseAs(t, d, t.Context(), browserUserCaller(), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	eventuallyTrue(t, "close waits for in-flight chooser staging or returns", func() bool {
-		select {
-		case <-closing.done:
-			return true
-		default:
+	eventuallyTrue(t, "close waits for in-flight chooser staging", func() bool {
+		if closing.finished(svc) {
+			t.Fatalf("close finished before in-flight chooser staging unwound")
 		}
 		return browserTabMutationWaiters(svc, tabID) >= 1
 	})
@@ -350,13 +348,11 @@ func TestBrowserOwnerCloseWaitsForTheUsersRecordingStart(t *testing.T) {
 	go func() { started <- startLifetimeTestRecording(t, d, tabID) }()
 	<-recording
 	closing := startCloseAs(t, d, t.Context(), browserAgentCaller("agent-tab"), closeBrowserRequest(tabID, leapmuxv1.TabType_TAB_TYPE_BROWSER))
-	eventuallyTrue(t, "close waits for in-flight recording start or returns", func() bool {
-		select {
-		case <-closing.done:
-			return true
-		default:
-			return browserTabMutationWaiters(svc, tabID) >= 1
+	eventuallyTrue(t, "close waits for in-flight recording start", func() bool {
+		if closing.finished(svc) {
+			t.Fatalf("close finished before in-flight recording start unwound")
 		}
+		return browserTabMutationWaiters(svc, tabID) >= 1
 	})
 	release()
 	recordingResponse := <-started

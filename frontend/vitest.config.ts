@@ -5,7 +5,14 @@ import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import solid from 'vite-plugin-solid'
 import { defineConfig } from 'vitest/config'
 import { VITE_SOURCE_DIRECTORIES } from './viteAssetAccess.ts'
-import { NODE_TEST_FILES, PINNED_TEST_TIMEZONE, TIMEZONE_TEST_FILES } from './vitest.node.ts'
+import {
+  DOM_SHARED_TEST_FILES,
+  NODE_ISOLATED_TEST_FILES,
+  NODE_SHARED_TEST_FILES,
+  NODE_TEST_FILES,
+  PINNED_TEST_TIMEZONE,
+  TIMEZONE_TEST_FILES,
+} from './vitest.node.ts'
 
 const require = createRequire(import.meta.url)
 const TEST_TIMEOUT_MS = 30_000
@@ -98,6 +105,8 @@ export default defineConfig({
         // root's Solid plugin then resolves packages such as
         // decode-named-character-reference to their DOM builds, which fail at
         // import under the node environment.
+        // Stateless Node tests share a worker module graph (`isolate: false`) so
+        // thousands of shared modules are evaluated once per worker thread.
         extends: false,
         resolve: { tsconfigPaths: true },
         test: {
@@ -105,9 +114,26 @@ export default defineConfig({
           environment: 'node',
           globals: true,
           pool: 'threads',
-          include: NODE_TEST_FILES,
+          isolate: false,
+          include: NODE_SHARED_TEST_FILES,
           // This project does not extend the root, so its tests and hooks
           // need the same timeouts here.
+          testTimeout: TEST_TIMEOUT_MS,
+          hookTimeout: TEST_TIMEOUT_MS,
+        },
+      },
+      {
+        // Node tests that use module mocks, process/env mutations, or global
+        // registries keep per-file isolation.
+        extends: false,
+        resolve: { tsconfigPaths: true },
+        test: {
+          name: 'node-isolated',
+          environment: 'node',
+          globals: true,
+          pool: 'threads',
+          isolate: true,
+          include: NODE_ISOLATED_TEST_FILES,
           testTimeout: TEST_TIMEOUT_MS,
           hookTimeout: TEST_TIMEOUT_MS,
         },
@@ -132,6 +158,23 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          name: 'dom-shared',
+          environment: 'jsdom',
+          isolate: false,
+          include: DOM_SHARED_TEST_FILES,
+          // Install IDBKeyRange before Dexie and the file's broadcast bus before storage.
+          setupFiles: ['./vitest.idbKeyRange.ts', './vitest.broadcastChannel.ts', './vitest.setup.ts'],
+          sequence: { setupFiles: 'list' },
+          server: {
+            deps: {
+              inline: ['@panzoom/panzoom'],
+            },
+          },
+        },
+      },
+      {
+        extends: true,
+        test: {
           name: 'dom',
           // happy-dom builds a DOM about 2.7 times faster: the full suite takes 33.6s instead of 60.6s.
           // It returns '' from getComputedStyle(el).overflowX, although browsers and jsdom return 'visible'.
@@ -142,6 +185,7 @@ export default defineConfig({
           exclude: [
             ...NODE_TEST_FILES,
             ...TIMEZONE_TEST_FILES,
+            ...DOM_SHARED_TEST_FILES,
           ],
           // Install IDBKeyRange before Dexie and the file's broadcast bus before storage.
           setupFiles: ['./vitest.idbKeyRange.ts', './vitest.broadcastChannel.ts', './vitest.setup.ts'],

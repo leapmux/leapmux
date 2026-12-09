@@ -5,6 +5,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { MATCH_UI, resolveThemeSelection, resolveVariant } from '~/styles/themes'
 import { loadSyntaxPair } from './syntaxThemes'
 import { sameSyntaxPair, setSyntaxThemePair, syntaxThemePair } from './syntaxThemeState'
+import { registerTestResetHook } from './testResetHooks'
 import { themeStore } from './themeStore'
 
 /**
@@ -115,6 +116,8 @@ export const {
   setSyntaxTheme,
   _resetSyntaxThemeForTests,
 } = syntaxThemeStore
+
+registerTestResetHook(_resetSyntaxThemeForTests)
 
 /**
  * Resolve the syntax preference against the UI theme to both the dual-theme

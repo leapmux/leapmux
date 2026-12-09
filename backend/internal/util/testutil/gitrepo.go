@@ -71,6 +71,7 @@ var gitTestConfig = [][]string{
 	{"config", "gc.auto", "0"},
 	{"config", "maintenance.auto", "false"},
 	{"config", "core.longpaths", "true"},
+	{"config", "core.fsync", "none"},
 }
 
 // NewEmptyGitRepo creates a repo with an UNBORN HEAD -- initialized, no commit
@@ -201,7 +202,7 @@ func buildTemplateFromSteps(scratchPrefix, dirName string, steps [][]string) (gi
 			tmpl.dirs = append(tmpl.dirs, rel)
 			return nil
 		}
-		if !d.Type().IsRegular() {
+		if !d.Type().IsRegular() || strings.HasSuffix(d.Name(), ".sample") {
 			return nil
 		}
 		info, err := d.Info()

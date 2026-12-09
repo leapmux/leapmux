@@ -8,6 +8,7 @@
 
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 
 export interface DiagramFontStacks {
   readonly sans: string
@@ -96,3 +97,5 @@ export function _resetDiagramFontsForTests(): void {
   for (const reset of testResetHooks)
     reset()
 }
+
+registerTestResetHook(_resetDiagramFontsForTests)

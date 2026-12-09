@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { collectE2EFiles, e2eRoot } from '~/test-support/e2eFiles'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 import { isAllowedE2ESpecPath, isPlaywrightSpec, isUnitTest, providerSpecDependencies, siblingModulePath } from '~/test-support/testFileNaming'
-import { NODE_TEST_FILES, TIMEZONE_TEST_FILES } from '../../vitest.node'
+import { DOM_SHARED_TEST_FILES, NODE_TEST_FILES, TIMEZONE_TEST_FILES } from '../../vitest.node'
 
 // Repo layout guard: the file EXTENSION decides which runner collects a test,
 // everywhere in the repo. `.spec.ts` is Playwright, `.test.ts` is vitest.
@@ -135,8 +135,10 @@ describe('test file naming', () => {
   })
 
   it('lists each test once in its explicit environment', () => {
-    for (const entries of [NODE_TEST_FILES, TIMEZONE_TEST_FILES])
+    for (const entries of [NODE_TEST_FILES, TIMEZONE_TEST_FILES, DOM_SHARED_TEST_FILES])
       expect(new Set(entries).size).toBe(entries.length)
+    expect(DOM_SHARED_TEST_FILES.filter(entry => !existsSync(join(frontendRoot, entry)))).toEqual([])
+    expect(DOM_SHARED_TEST_FILES.filter(entry => NODE_TEST_FILES.includes(entry) || TIMEZONE_TEST_FILES.includes(entry))).toEqual([])
   })
 
   /**

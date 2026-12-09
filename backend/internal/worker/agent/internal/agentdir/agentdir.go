@@ -69,6 +69,7 @@ import (
 
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // Spec states the agent directories of one provider.
@@ -228,7 +229,7 @@ func prepareBases(dataDir string) []string {
 	}
 	if dataDir != "" {
 		run := accountpaths.RuntimeDirForDataDir(dataDir)
-		if err := os.MkdirAll(run, 0o700); err != nil {
+		if err := atomicfile.MkdirAllPrivate(run); err != nil {
 			slog.Warn("leave out the agent directory base under the runtime directory", "dir", run, "error", err)
 		} else if abs, err := filepath.Abs(run); err == nil {
 			bases = append(bases, abs)

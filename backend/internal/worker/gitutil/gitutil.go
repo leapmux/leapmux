@@ -578,6 +578,30 @@ func parseReportedGitPath(output, option string) (string, error) {
 	return pathutil.Canonicalize(path), nil
 }
 
+// parseReportedGitPaths splits a combined `rev-parse --path-format=absolute`
+// response into count canonicalized absolute paths. Because each requested flag
+// produces at least one line, receiving exactly count lines proves none of the
+// paths contained an embedded newline; any other line count signals a newline
+// path or unexpected framing so the caller falls back to separate queries.
+func parseReportedGitPaths(output string, count int) ([]string, bool) {
+	body, framed := strings.CutSuffix(output, "\n")
+	if !framed {
+		return nil, false
+	}
+	lines := strings.Split(body, "\n")
+	if len(lines) != count {
+		return nil, false
+	}
+	paths := make([]string, count)
+	for i, line := range lines {
+		if line == "" || !filepath.IsAbs(line) {
+			return nil, false
+		}
+		paths[i] = pathutil.Canonicalize(line)
+	}
+	return paths, true
+}
+
 // QueryToplevel removes one framing LF, then canonicalizes the complete path.
 func QueryToplevel(ctx context.Context, dir string) (string, error) {
 	return queryGitPath(ctx, dir, "--show-toplevel")
@@ -608,18 +632,46 @@ func QueryCommonGitDir(ctx context.Context, dir string) (string, error) {
 	return parseReportedGitPath(reportedPath, option)
 }
 
-// QueryWorktreePaths gives each unrestricted path its own output stream.
+// QueryWorktreePaths resolves toplevel, git-dir, and common-dir in a single
+// rev-parse when none of the paths contain a newline, falling back to separate
+// output streams so unrestricted Unix paths with embedded newlines stay unambiguous.
 func QueryWorktreePaths(ctx context.Context, dir string) (WorktreePaths, error) {
+	output, err := Output(ctx, dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+	if err != nil {
+		return WorktreePaths{}, err
+	}
+	if paths, ok := parseReportedGitPaths(output, 3); ok {
+		return WorktreePaths{
+			TopLevel:  paths[0],
+			GitDir:    paths[1],
+			CommonDir: paths[2],
+		}, nil
+	}
 	topLevel, err := QueryToplevel(ctx, dir)
 	if err != nil {
 		return WorktreePaths{}, err
 	}
-	return QueryWorktreePathsFromTopLevel(ctx, dir, topLevel)
+	return queryWorktreePathsIndividually(ctx, dir, topLevel)
 }
 
 // QueryWorktreePathsFromTopLevel reads administrative paths after Git has
 // resolved the checkout's top level.
 func QueryWorktreePathsFromTopLevel(ctx context.Context, dir, topLevel string) (WorktreePaths, error) {
+	output, err := Output(ctx, dir, "rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir")
+	if err != nil {
+		return WorktreePaths{}, err
+	}
+	if paths, ok := parseReportedGitPaths(output, 2); ok {
+		return WorktreePaths{
+			TopLevel:  topLevel,
+			GitDir:    paths[0],
+			CommonDir: paths[1],
+		}, nil
+	}
+	return queryWorktreePathsIndividually(ctx, dir, topLevel)
+}
+
+func queryWorktreePathsIndividually(ctx context.Context, dir, topLevel string) (WorktreePaths, error) {
 	paths := WorktreePaths{TopLevel: topLevel}
 	var err error
 	paths.GitDir, err = queryGitPath(ctx, dir, "--absolute-git-dir")

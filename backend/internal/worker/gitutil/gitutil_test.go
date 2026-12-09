@@ -854,3 +854,27 @@ func TestStripRemotePrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestParseReportedGitPaths(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	a := filepath.Join(root, "repo")
+	b := filepath.Join(a, ".git")
+	c := filepath.Join(root, "common")
+
+	got, ok := parseReportedGitPaths(a+"\n"+b+"\n"+c+"\n", 3)
+	require.True(t, ok)
+	assert.Equal(t, []string{pathutil.Canonicalize(a), pathutil.Canonicalize(b), pathutil.Canonicalize(c)}, got)
+
+	_, ok = parseReportedGitPaths(a+"\nextra\n"+b+"\n"+c+"\n", 3)
+	assert.False(t, ok, "embedded newline increases line count and must trigger separate-query fallback")
+
+	_, ok = parseReportedGitPaths(a+"\n"+b, 2)
+	assert.False(t, ok, "missing trailing newline must be rejected")
+
+	_, ok = parseReportedGitPaths("relative/path\n"+b+"\n", 2)
+	assert.False(t, ok, "relative path must be rejected")
+
+	_, ok = parseReportedGitPaths("\n"+b+"\n", 2)
+	assert.False(t, ok, "empty line must be rejected")
+}

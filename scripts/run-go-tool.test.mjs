@@ -268,7 +268,6 @@ func main() {
     ], {
       cwd,
       env: { PATH: '/bin' },
-      platform: 'linux',
       run: context.run,
     })).toBe(0)
     expect(context.calls[2].command).toBe('go')
@@ -284,57 +283,6 @@ func main() {
       './alpha',
     ])
     expect(PRIORITY_GO_TEST_PACKAGES[0]).toBe('./internal/worker/service')
-  })
-
-  it('adds -parallel=8 on Windows when expanding backend ./... without an explicit -parallel flag', () => {
-    const cwd = scratch.create('backend-module-win32')
-    writeFileSync(join(cwd, 'go.mod'), 'module github.com/leapmux/leapmux\ngo 1.27.0\n')
-    const listed = {
-      status: 0,
-      stdout: 'github.com/leapmux/leapmux/internal/worker/service\n',
-    }
-    const defaultParallel = fixture([
-      host,
-      built,
-      listed,
-      { status: 0 },
-    ])
-    expect(runGoTool('gotestsum', ['--', '-vet=off', './...'], {
-      cwd,
-      env: { PATH: '/bin' },
-      platform: 'win32',
-      run: defaultParallel.run,
-    })).toBe(0)
-    expect(defaultParallel.calls[3].args).toEqual([
-      '--',
-      '-parallel=8',
-      '-vet=off',
-      './internal/worker/service',
-    ])
-
-    const explicitParallel = fixture([
-      host,
-      built,
-      listed,
-      { status: 0 },
-    ])
-    expect(runGoTool('gotestsum', [
-      '--',
-      '-parallel=2',
-      '-vet=off',
-      './...',
-    ], {
-      cwd,
-      env: { PATH: '/bin' },
-      platform: 'win32',
-      run: explicitParallel.run,
-    })).toBe(0)
-    expect(explicitParallel.calls[3].args).toEqual([
-      '--',
-      '-parallel=2',
-      '-vet=off',
-      './internal/worker/service',
-    ])
   })
 
   it('falls back to ./... when go list fails', () => {

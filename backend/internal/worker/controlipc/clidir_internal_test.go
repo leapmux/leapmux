@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // cliTarget writes a program that prints marker, and returns its path. Only
@@ -124,12 +125,12 @@ func TestPrepareCLIDirectory(t *testing.T) {
 		t.Parallel()
 		dataDir := t.TempDir()
 		runDir := runDirOf(t, dataDir)
-		require.NoError(t, os.MkdirAll(filepath.Join(runDir, "cli-old"), 0o700))
+		require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Join(runDir, "cli-old")))
 		testutil.WriteExecutable(t, filepath.Join(runDir, "cli-old", "leapmux"), "#!/bin/sh\n")
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "cli-file"), []byte("x"), 0o600))
-		require.NoError(t, os.MkdirAll(filepath.Join(runDir, "control"), 0o700))
+		require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Join(runDir, "control")))
 		require.NoError(t, os.WriteFile(filepath.Join(runDir, "control", "keep"), []byte("x"), 0o600))
-		require.NoError(t, os.MkdirAll(filepath.Join(runDir, "other"), 0o700))
+		require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Join(runDir, "other")))
 		outside := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(outside, "precious"), []byte("x"), 0o600))
 		linkedOutside := os.Symlink(outside, filepath.Join(runDir, "cli-link")) == nil

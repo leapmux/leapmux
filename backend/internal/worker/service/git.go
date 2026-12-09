@@ -346,9 +346,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		defer cancel()
 
 		probe, err := preflightGitRepository(ctx, dirPath)
-		var topLevel string
+		var paths gitutil.WorktreePaths
 		if err == nil {
-			topLevel, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryToplevel)
+			paths, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePaths)
 		}
 		if err != nil {
 			if hint, report := gitDiscoveryHint(err); report {
@@ -370,11 +370,6 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		)
 		g, gctx := errgroup.WithContext(ctx)
 		g.Go(func() error {
-			paths, err := gitutil.QueryWorktreePathsFromTopLevel(gctx, dirPath, topLevel)
-			if err != nil {
-				infoErr = err
-				return nil
-			}
 			info, infoErr = buildGitPathInfo(gctx, dirPath, probe.Directory, paths)
 			return nil
 		})

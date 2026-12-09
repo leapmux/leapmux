@@ -51,7 +51,7 @@ function readGoModulePath(cwd) {
   return match?.[1] ?? null
 }
 
-function expandPriorityGoTestArgs(args, { cwd, env, platform = process.platform, run }) {
+function expandPriorityGoTestArgs(args, { cwd, env, run }) {
   const separator = args.indexOf('--')
   if (separator === -1)
     return args
@@ -83,17 +83,8 @@ function expandPriorityGoTestArgs(args, { cwd, env, platform = process.platform,
   if (packages.length === 0)
     return args
   const ordered = orderGoTestPackages(packages)
-  const goTestArgs = args.slice(separator + 1)
-  const hasParallelFlag = goTestArgs.some(arg => arg === '-parallel' || arg.startsWith('-parallel='))
-  // Windows git/worktree tests spend most of their time waiting on CreateProcess
-  // and NTFS I/O; raising -parallel above the 4-vCPU default overlaps that I/O.
-  const extraFlags = platform === 'win32' && !hasParallelFlag
-    ? ['-parallel=8']
-    : []
   return [
-    ...args.slice(0, separator + 1),
-    ...extraFlags,
-    ...args.slice(separator + 1, wildcardIndex),
+    ...args.slice(0, wildcardIndex),
     ...ordered,
     ...args.slice(wildcardIndex + 1),
   ]
@@ -108,7 +99,7 @@ function exitStatus(result) {
 }
 
 /** Build with the tool's graph, then execute with the caller's directory and environment. */
-export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), env = process.env, platform = process.platform, run = spawnSync } = {}) {
+export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), env = process.env, run = spawnSync } = {}) {
   if (!GO_TOOL_NAMES.includes(name))
     throw new Error(`Unknown Go tool: ${name ?? '(missing)'}.`)
   if (name === 'gotestsum' && env.LEAPMUX_TEST_RESULTS_DIR && !args.some(arg => arg === '--junitfile' || arg.startsWith('--junitfile='))) {
@@ -154,7 +145,7 @@ export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), en
   const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
   const toolEnv = { ...env, [pathKey]: `${join(GOROOT, 'bin')}${delimiter}${env[pathKey] ?? ''}` }
   const toolArgs = name === 'gotestsum'
-    ? expandPriorityGoTestArgs(args, { cwd, env: toolEnv, platform, run })
+    ? expandPriorityGoTestArgs(args, { cwd, env: toolEnv, run })
     : args
   return exitStatus(run(executable, toolArgs, {
     cwd,

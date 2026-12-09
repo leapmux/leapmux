@@ -1478,7 +1478,7 @@ func TestFileChooserReportsItsRealFramesOrigin(t *testing.T) {
 	const input = `<body style="margin:0">
 <input type="file" style="width:300px;height:100px"
  onchange="this.files[0].text().then(text => parent.postMessage(text, '*'))">
-<script>parent.postMessage('ready', '*')</script>
+<script>requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage('ready', '*')))</script>
 </body>`
 	child := servePages(t, map[string]string{"/": input})
 	_, childPort, err := net.SplitHostPort(child.Listener.Addr().String())
@@ -1504,7 +1504,12 @@ func TestFileChooserReportsItsRealFramesOrigin(t *testing.T) {
 			integrationEventually(t, "the frame to load", func() bool {
 				return evalJSONOn(t, ctx, s, "window.received || null") == `"ready"`
 			})
-			_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{
+			// Ensure the parent compositor has committed the OOPIF surface and
+			// hit-test region before dispatching a coordinate click into the frame.
+			evalJSONOn(t, ctx, s, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+			_, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{}, Actor{User: true})
+			require.NoError(t, err)
+			_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{
 				Click: &leapmuxv1.BrowserPointerAction{Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Point{
 					Point: &leapmuxv1.BrowserPoint{X: 75, Y: 50},
 				}}},

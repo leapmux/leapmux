@@ -3,6 +3,7 @@ import { createEffect, createSignal, on, untrack } from 'solid-js'
 import { ensureHighlightsWasm, highlightsStatus } from './highlightsEngine'
 import { monotonicNow } from './monotonicNow'
 import { canUsePierreWorkerPool } from './pierreConstants'
+import { registerTestResetHook } from './testResetHooks'
 
 export type PierreSurfaceModule = typeof import('./pierreSurface')
 export type PierreSurfaceLoadStatus = 'idle' | 'loading' | 'ready' | 'failed'
@@ -121,6 +122,8 @@ export function _resetPierreSurfaceLoaderForTests(): void {
   importer = defaultImporter
   _setPierreSurfaceModuleForTests(defaultTestModule)
 }
+
+registerTestResetHook(_resetPierreSurfaceLoaderForTests, 'beforeWorkers')
 
 /** Test hook: preload or clear the cached `pierreSurface` module. */
 export function _setPierreSurfaceModuleForTests(mod: PierreSurfaceModule | undefined): void {

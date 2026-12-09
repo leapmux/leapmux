@@ -18,6 +18,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/worker/browser/cdp"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -206,7 +207,7 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 		cfg.startTimeout = defaultStartTimeout
 	}
 	runDir := filepath.Join(RunDir(cfg.dataDir), randomID())
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
+	if err := atomicfile.MkdirAllPrivate(runDir); err != nil {
 		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
 	}
 	refuse, err := newRefusingListener()

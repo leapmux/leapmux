@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -480,7 +481,7 @@ func TestManagerStartSweepsLeftovers(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 	leftoverRun := filepath.Join(RunDir(dataDir), "abc123")
-	require.NoError(t, os.MkdirAll(filepath.Join(leftoverRun, "Default"), 0o755))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Join(leftoverRun, "Default")))
 	staging := filepath.Join(ChromeDir(dataDir), "leapmux-chrome-staging-abcdefghij012345")
 	require.NoError(t, os.MkdirAll(staging, 0o755))
 	keep := []string{
