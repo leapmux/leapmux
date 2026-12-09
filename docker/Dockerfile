@@ -88,7 +88,7 @@ ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=${GOCACHE} \
     --mount=type=cache,target=/root/.bun/install/cache \
-    VERSION=${VERSION} COMMIT_HASH=${COMMIT_HASH} COMMIT_TIME=${COMMIT_TIME} GOFLAGS=${GOFLAGS} \
+    VERSION=${VERSION} COMMIT_HASH=${COMMIT_HASH} COMMIT_TIME=${COMMIT_TIME} GOFLAGS="${GOFLAGS:+${GOFLAGS} }-trimpath" \
     task build-backend-docker GOOS=${TARGETOS} GOARCH=${TARGETARCH}
 
 # ------------------------------------------------------------------

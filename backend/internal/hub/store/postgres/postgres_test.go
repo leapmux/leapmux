@@ -1,4 +1,4 @@
-package postgres_test
+package postgres
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/hub/store/postgres"
+
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 )
 
@@ -45,12 +45,12 @@ func TestOpenRejectsNilKeystore(t *testing.T) {
 	ctx := context.Background()
 	cfg := config.PostgresConfig{DSN: "postgres://test:test@127.0.0.1:5432/leapmux_test?sslmode=disable"}
 
-	st, err := postgres.Open(ctx, cfg, nil)
+	st, err := Open(ctx, cfg, nil)
 	require.Error(t, err)
 	assert.Nil(t, st)
 	assert.Contains(t, err.Error(), "keystore")
 
-	st, err = postgres.OpenWithoutMigrate(ctx, cfg, nil)
+	st, err = OpenWithoutMigrate(ctx, cfg, nil)
 	require.Error(t, err)
 	assert.Nil(t, st)
 	assert.Contains(t, err.Error(), "keystore")
@@ -70,7 +70,7 @@ func TestPostgresStore(t *testing.T) {
 	t.Cleanup(pool.Close)
 
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	st, err := postgres.NewTestableFromPool(pool, sqlDB)
+	st, err := NewTestableFromPool(pool, sqlDB)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
@@ -122,7 +122,7 @@ func TestPostgresBinaryCollationLive(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	st, err := postgres.NewTestableFromPool(pool, sqlDB)
+	st, err := NewTestableFromPool(pool, sqlDB)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(ctx))
@@ -186,7 +186,7 @@ func TestPostgresTimestamptzColumnsLive(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	sqlDB := stdlib.OpenDBFromPool(pool)
-	st, err := postgres.NewTestableFromPool(pool, sqlDB)
+	st, err := NewTestableFromPool(pool, sqlDB)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(ctx))

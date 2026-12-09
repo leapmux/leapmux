@@ -1,4 +1,4 @@
-package mysql_test
+package mysql
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	mysqlstore "github.com/leapmux/leapmux/internal/hub/store/mysql"
+
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 )
 
@@ -44,12 +44,12 @@ func startMySQLContainer(t *testing.T) string {
 func TestOpenRejectsNilKeystore(t *testing.T) {
 	cfg := config.MySQLConfig{DSN: "test:test@tcp(127.0.0.1:3306)/leapmux_test?parseTime=true"}
 
-	st, err := mysqlstore.Open(cfg, nil)
+	st, err := Open(cfg, nil)
 	require.Error(t, err)
 	assert.Nil(t, st)
 	assert.Contains(t, err.Error(), "keystore")
 
-	st, err = mysqlstore.OpenWithoutMigrate(cfg, nil)
+	st, err = OpenWithoutMigrate(cfg, nil)
 	require.Error(t, err)
 	assert.Nil(t, st)
 	assert.Contains(t, err.Error(), "keystore")
@@ -64,7 +64,7 @@ func TestMySQLStore(t *testing.T) {
 	dsn := startMySQLContainer(t)
 
 	// Create ONE store and run migrations once.
-	st, err := mysqlstore.OpenTestable(config.MySQLConfig{DSN: dsn})
+	st, err := OpenTestable(config.MySQLConfig{DSN: dsn})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
@@ -103,7 +103,7 @@ func TestMySQLBinaryCollationLive(t *testing.T) {
 	ctx := context.Background()
 	dsn := startMySQLContainer(t)
 
-	st, err := mysqlstore.OpenTestable(config.MySQLConfig{DSN: dsn})
+	st, err := OpenTestable(config.MySQLConfig{DSN: dsn})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(ctx))
@@ -156,7 +156,7 @@ func TestMySQLDatetimeColumnsLive(t *testing.T) {
 	ctx := context.Background()
 	dsn := startMySQLContainer(t)
 
-	st, err := mysqlstore.OpenTestable(config.MySQLConfig{DSN: dsn})
+	st, err := OpenTestable(config.MySQLConfig{DSN: dsn})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(ctx))

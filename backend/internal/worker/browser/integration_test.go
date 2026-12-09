@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,9 +21,43 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/worker/browser"
-	"github.com/leapmux/leapmux/internal/worker/browser/browsertest"
 )
+
+const (
+	testBrowserExecutableEnv = "LEAPMUX_TEST_BROWSER_EXECUTABLE"
+	testBrowserRequireEnv    = "LEAPMUX_TEST_REQUIRE_BROWSER"
+)
+
+var (
+	testBrowserInstallOnce sync.Once
+	testBrowserInstalled   string
+	testBrowserInstallErr  error
+)
+
+func testBrowserExecutable(t testing.TB) string {
+	t.Helper()
+	if path := os.Getenv(testBrowserExecutableEnv); path != "" {
+		return path
+	}
+	if os.Getenv(testBrowserRequireEnv) != "1" {
+		t.Skipf("no browser: set %s to a browser executable, or %s=1 to install the pinned Chrome for Testing", testBrowserExecutableEnv, testBrowserRequireEnv)
+	}
+	testBrowserInstallOnce.Do(func() {
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			testBrowserInstallErr = err
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		defer cancel()
+		exe, err := Install(ctx, InstallOptions{Dir: filepath.Join(cache, "leapmux", "test-browser"), Prune: PruneStale})
+		testBrowserInstalled, testBrowserInstallErr = exe.Path, err
+	})
+	if testBrowserInstallErr != nil {
+		t.Fatalf("install the pinned Chrome for Testing: %v", testBrowserInstallErr)
+	}
+	return testBrowserInstalled
+}
 
 // integrationTimeout limits one wait of an integration test. A cold start of
 // Chrome for Testing takes about a second; a loaded CI runner takes longer,
@@ -32,18 +67,18 @@ const integrationTimeout = 90 * time.Second
 
 type harness struct {
 	t       *testing.T
-	manager *browser.Manager
+	manager *Manager
 	dataDir string
 }
 
 // newHarness starts a manager of the real browser; each configure function
 // adjusts its configuration first.
-func newHarness(t *testing.T, configure ...func(*browser.ManagerConfig)) *harness {
+func newHarness(t *testing.T, configure ...func(*ManagerConfig)) *harness {
 	t.Helper()
-	exe := browsertest.Executable(t)
+	exe := testBrowserExecutable(t)
 	dataDir := t.TempDir()
-	cfg := browser.ManagerConfig{
-		Locate: browser.LocateConfig{ExplicitPath: exe, DataDir: dataDir},
+	cfg := ManagerConfig{
+		Locate: LocateConfig{ExplicitPath: exe, DataDir: dataDir},
 		// The sandbox of a CI container or a root runner refuses to start;
 		// the tests exercise LeapMux, not Chromium's sandbox.
 		NoSandbox: true,
@@ -51,7 +86,7 @@ func newHarness(t *testing.T, configure ...func(*browser.ManagerConfig)) *harnes
 	for _, fn := range configure {
 		fn(&cfg)
 	}
-	m := browser.NewManager(cfg)
+	m := NewManager(cfg)
 	// Registered before Shutdown so it runs after it (cleanup is LIFO).
 	// Windows holds Chromium's Collaboration/MessageDB for a moment after
 	// the process tree exits. t.TempDir's RemoveAll then fails the test even
@@ -75,9 +110,9 @@ func retryRemoveAll(t *testing.T, dir string) {
 	t.Logf("remove %s: %v", dir, err)
 }
 
-func (h *harness) open(tabID, url string) *browser.Session {
+func (h *harness) open(tabID, url string) *Session {
 	h.t.Helper()
-	s, err := h.manager.Session(h.t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: url})
+	s, err := h.manager.Session(h.t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: url})
 	require.NoError(h.t, err)
 	ctx, cancel := context.WithTimeout(h.t.Context(), integrationTimeout)
 	defer cancel()
@@ -86,7 +121,7 @@ func (h *harness) open(tabID, url string) *browser.Session {
 }
 
 // waitState polls the session's state until ok accepts it.
-func waitState(t *testing.T, s *browser.Session, what string, ok func(*leapmuxv1.BrowserState) bool) *leapmuxv1.BrowserState {
+func waitState(t *testing.T, s *Session, what string, ok func(*leapmuxv1.BrowserState) bool) *leapmuxv1.BrowserState {
 	t.Helper()
 	changes, unsubscribe := s.Subscribe()
 	defer unsubscribe()
@@ -175,9 +210,9 @@ func TestSessionOpensThePageAndReportsItsTitle(t *testing.T) {
 func TestSessionSendsNoStrayTraffic(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout+browser.StrayTrafficWindow)
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout+StrayTrafficWindow)
 	defer cancel()
-	report, err := h.manager.CheckStrayTraffic(ctx, browser.StrayTrafficWindow)
+	report, err := h.manager.CheckStrayTraffic(ctx, StrayTrafficWindow)
 	require.NoError(t, err)
 	// Err fails both a connection that the page did not make, and a page
 	// that did not go through the proxy.
@@ -185,9 +220,9 @@ func TestSessionSendsNoStrayTraffic(t *testing.T) {
 }
 
 // consoleTexts reads every console entry of a page as the user.
-func consoleTexts(t *testing.T, s *browser.Session, pageID string) []string {
+func consoleTexts(t *testing.T, s *Session, pageID string) []string {
 	t.Helper()
-	res, _, err := s.Console(t.Context(), pageID, browser.UserCaller, &leapmuxv1.BrowserConsoleQuery{IncludeRead: true, Limit: 500})
+	res, _, err := s.Console(t.Context(), pageID, UserCaller, &leapmuxv1.BrowserConsoleQuery{IncludeRead: true, Limit: 500})
 	require.NoError(t, err)
 	var out []string
 	for _, e := range res.GetEntries() {
@@ -197,7 +232,7 @@ func consoleTexts(t *testing.T, s *browser.Session, pageID string) []string {
 }
 
 // eventually polls cond until it holds or the integration timeout passes.
-func eventually(t *testing.T, what string, cond func() bool) {
+func integrationEventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	require.Eventually(t, cond, integrationTimeout, 50*time.Millisecond, "timed out waiting for %s", what)
 }
@@ -220,7 +255,7 @@ console.error('bad thing', 42);
 setTimeout(() => { throw new Error('uncaught boom'); }, 0);
 </script>`})
 	s := h.open("tab-console", srv.URL+"/")
-	eventually(t, "the console entries", func() bool {
+	integrationEventually(t, "the console entries", func() bool {
 		lines := consoleTexts(t, s, "")
 		return containsText(lines, "BROWSER_CONSOLE_LEVEL_ERROR bad thing 42") && containsText(lines, "uncaught boom")
 	})
@@ -256,8 +291,8 @@ fetch('/missing').then(() => fetch(` + "`" + refusedURL + "`" + `)).catch(() => 
 	// The page's own favicon.ico also fails with a 404, so the test looks for
 	// its two requests by URL.
 	byURL := map[string]*leapmuxv1.BrowserNetworkEntry{}
-	eventually(t, "the failed requests", func() bool {
-		res, _, err := s.NetworkList(t.Context(), "", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{FailedOnly: true, IncludeRead: true})
+	integrationEventually(t, "the failed requests", func() bool {
+		res, _, err := s.NetworkList(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkListQuery{FailedOnly: true, IncludeRead: true})
 		require.NoError(t, err)
 		for _, e := range res.GetEntries() {
 			byURL[e.GetUrl()] = e
@@ -285,9 +320,9 @@ setTimeout(() => { document.title = confirm('Proceed?') ? 'accepted' : 'dismisse
 	assert.Equal(t, "Proceed?", state.GetDialog().GetMessage())
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+	_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 		Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}},
-	}, browser.ActionOptions{})
+	}, ActionOptions{})
 	require.NoError(t, err)
 	waitState(t, s, "the dialog to close", func(st *leapmuxv1.BrowserState) bool {
 		page := activePage(st)
@@ -309,7 +344,7 @@ func TestSessionAdoptsAPopupAsTheNextPage(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	require.NoError(t, browser.ClickForTest(ctx, s, 20, 20))
+	require.NoError(t, ClickForTest(ctx, s, 20, 20))
 	state := waitState(t, s, "the popup", func(st *leapmuxv1.BrowserState) bool {
 		for _, p := range st.GetPages() {
 			if p.GetPageId() == "p2" && p.GetTitle() == "the popup" {
@@ -334,10 +369,10 @@ func TestSessionAttachesACrossSiteIframe(t *testing.T) {
 		}
 	})
 	s := h.open("tab-oopif", srv.URL+"/")
-	eventually(t, "the child frame's console line", func() bool {
+	integrationEventually(t, "the child frame's console line", func() bool {
 		return containsText(consoleTexts(t, s, ""), "from the child frame")
 	})
-	assert.Contains(t, browser.ChildKindsForTest(s, ""), "iframe")
+	assert.Contains(t, ChildKindsForTest(s, ""), "iframe")
 }
 
 func TestSessionRunsAServiceWorker(t *testing.T) {
@@ -403,7 +438,7 @@ func TestSnapshotOfARealFormPage(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
 	var outline string
-	eventually(t, "both frames in the outline", func() bool {
+	integrationEventually(t, "both frames in the outline", func() bool {
 		res, _, err := s.Snapshot(ctx, "", &leapmuxv1.BrowserSnapshotQuery{})
 		require.NoError(t, err)
 		outline = res.GetText()
@@ -441,9 +476,9 @@ func TestSnapshotOfARealFormPage(t *testing.T) {
 		return page != nil && page.GetTitle() == "Next"
 	})
 	_, _, err = s.Snapshot(ctx, "", &leapmuxv1.BrowserSnapshotQuery{Ref: save})
-	require.ErrorIs(t, err, browser.ErrStaleRef, "a navigation makes the old page's refs stale")
+	require.ErrorIs(t, err, ErrStaleRef, "a navigation makes the old page's refs stale")
 	_, _, err = s.Snapshot(ctx, "", &leapmuxv1.BrowserSnapshotQuery{Ref: "e9999"})
-	require.ErrorIs(t, err, browser.ErrUnknownRef)
+	require.ErrorIs(t, err, ErrUnknownRef)
 }
 
 // actionsPage is the page of Item 14's integration cases: one control of
@@ -503,7 +538,7 @@ document.title = 'Noise ready';
 
 type actionHarness struct {
 	t   *testing.T
-	s   *browser.Session
+	s   *Session
 	ctx context.Context
 }
 
@@ -514,7 +549,7 @@ func (a *actionHarness) ref(role, name string) string {
 	return ref
 }
 
-func findRef(t *testing.T, ctx context.Context, s *browser.Session, role, name string) string {
+func findRef(t *testing.T, ctx context.Context, s *Session, role, name string) string {
 	t.Helper()
 	found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: name, Role: role})
 	require.NoError(t, err)
@@ -527,7 +562,7 @@ func findRef(t *testing.T, ctx context.Context, s *browser.Session, role, name s
 }
 
 func (a *actionHarness) act(req *leapmuxv1.ActOnBrowserRequest) (*leapmuxv1.ActOnBrowserResponse, error) {
-	return a.s.Act(a.ctx, browser.Actor{User: true}, req, browser.ActionOptions{})
+	return a.s.Act(a.ctx, Actor{User: true}, req, ActionOptions{})
 }
 
 func (a *actionHarness) click(ref string) (*leapmuxv1.ActOnBrowserResponse, error) {
@@ -554,14 +589,14 @@ func (a *actionHarness) events() []string {
 
 func (a *actionHarness) value(ref string) string {
 	a.t.Helper()
-	res, _, err := a.s.Read(a.ctx, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE}, browser.Actor{User: true})
+	res, _, err := a.s.Read(a.ctx, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE}, Actor{User: true})
 	require.NoError(a.t, err)
 	return res.GetValue()
 }
 
 func requireActionError(t *testing.T, err error, part string) {
 	t.Helper()
-	var action *browser.ActionError
+	var action *ActionError
 	require.ErrorAs(t, err, &action)
 	assert.Contains(t, action.Message, part)
 }
@@ -669,7 +704,7 @@ func TestActionsOnARealPage(t *testing.T) {
 		require.NotNil(t, resp.GetEffects().GetDialog())
 		assert.Equal(t, leapmuxv1.BrowserDialogKind_BROWSER_DIALOG_KIND_CONFIRM, resp.GetEffects().GetDialog().GetKind())
 		_, err = a.click(ok)
-		var refused *browser.RefusedError
+		var refused *RefusedError
 		require.ErrorAs(t, err, &refused)
 		assert.Contains(t, refused.Message, `"Sure?"`)
 		_, _, err = s.Snapshot(ctx, "", &leapmuxv1.BrowserSnapshotQuery{})
@@ -698,11 +733,11 @@ func TestActionsOnARealPage(t *testing.T) {
 	t.Run("a refused URL leaves the page where it is", func(t *testing.T) {
 		for _, url := range []string{"javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi"} {
 			_, err := a.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{NavigateUrl: url}})
-			var argErr *browser.ArgumentError
+			var argErr *ArgumentError
 			require.ErrorAs(t, err, &argErr)
 		}
 		_, err := a.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Page{Page: &leapmuxv1.BrowserPageAction{Operation: leapmuxv1.BrowserPageOperation_BROWSER_PAGE_OPERATION_NEW, Url: "file:///etc/passwd"}}})
-		var argErr *browser.ArgumentError
+		var argErr *ArgumentError
 		require.ErrorAs(t, err, &argErr)
 		assert.Equal(t, srv.URL+"/", s.URL())
 		assert.Len(t, s.Pages(), 1)
@@ -711,7 +746,7 @@ func TestActionsOnARealPage(t *testing.T) {
 	})
 	t.Run("a click in the cross-site iframe reaches it", func(t *testing.T) {
 		var ref string
-		eventually(t, "the frame's button", func() bool {
+		integrationEventually(t, "the frame's button", func() bool {
 			found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Frame button", Role: "button"})
 			require.NoError(t, err)
 			if len(found.GetElements()) == 0 {
@@ -722,14 +757,14 @@ func TestActionsOnARealPage(t *testing.T) {
 		})
 		_, err := a.click(ref)
 		require.NoError(t, err)
-		eventually(t, "the frame's message", func() bool { return slices.Contains(a.events(), "frame clicked") })
+		integrationEventually(t, "the frame's message", func() bool { return slices.Contains(a.events(), "frame clicked") })
 	})
 	t.Run("explicit reads refuse a password field for an agent and allow the user", func(t *testing.T) {
 		secret := a.ref("textbox", "Secret")
-		agent := browser.Actor{AgentTabID: "agent-1"}
-		user := browser.Actor{User: true}
+		agent := Actor{AgentTabID: "agent-1"}
+		user := Actor{User: true}
 
-		var refused *browser.RefusedError
+		var refused *RefusedError
 		_, _, err := s.Read(ctx, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_VALUE}, agent)
 		require.ErrorAs(t, err, &refused)
 		_, _, err = s.Read(ctx, "", &leapmuxv1.BrowserReadQuery{Ref: secret, Field: leapmuxv1.BrowserReadField_BROWSER_READ_FIELD_ATTRIBUTE, Attribute: "VALUE"}, agent)
@@ -752,7 +787,7 @@ func TestActionsOnARealPage(t *testing.T) {
 	t.Run("scroll and the viewport", func(t *testing.T) {
 		_, err := a.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Scroll{Scroll: &leapmuxv1.BrowserScrollAction{DeltaY: 600}}})
 		require.NoError(t, err)
-		eventually(t, "the scroll", func() bool {
+		integrationEventually(t, "the scroll", func() bool {
 			resp, err := a.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: "scrollY > 0"}}})
 			require.NoError(t, err)
 			return resp.GetEvalJson() == "true"
@@ -779,12 +814,12 @@ func TestActionsOnARealPage(t *testing.T) {
 			page := activePage(st)
 			return page != nil && page.GetTitle() == "Noise ready"
 		})
-		shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, browser.Actor{User: true})
+		shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{FullPage: true}, Actor{User: true})
 		require.NoError(t, err)
 		assert.LessOrEqual(t, len(shot.GetImage()), 8<<20)
 		assert.Equal(t, "image/png", shot.GetMimeType())
 		assert.LessOrEqual(t, shot.GetWidth(), int32(1568))
-		jpeg, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Format: leapmuxv1.BrowserImageFormat_BROWSER_IMAGE_FORMAT_JPEG, MaxWidth: 400}, browser.Actor{User: true})
+		jpeg, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Format: leapmuxv1.BrowserImageFormat_BROWSER_IMAGE_FORMAT_JPEG, MaxWidth: 400}, Actor{User: true})
 		require.NoError(t, err)
 		assert.Equal(t, "image/jpeg", jpeg.GetMimeType())
 		assert.Equal(t, int32(400), jpeg.GetWidth())
@@ -814,7 +849,7 @@ setTimeout(() => { document.getElementById('box').style.display = 'block'; docum
 	require.NoError(t, err)
 	assert.False(t, resp.GetMet())
 	_, err = s.Wait(ctx, &leapmuxv1.WaitForBrowserRequest{Condition: &leapmuxv1.WaitForBrowserRequest_Selector{Selector: "##bad"}})
-	var argErr *browser.ArgumentError
+	var argErr *ArgumentError
 	require.ErrorAs(t, err, &argErr)
 }
 
@@ -826,7 +861,7 @@ let n = 0;
 setInterval(() => { document.getElementById('n').textContent = String(++n); }, 50);
 </script>`})
 	s := h.open("tab-screencast", srv.URL+"/")
-	v := s.Watch(browser.ViewSize{Width: 640, Height: 400, DPR: 1})
+	v := s.Watch(ViewSize{Width: 640, Height: 400, DPR: 1})
 	defer v.Close()
 	var last uint64
 	for range 3 {
@@ -858,10 +893,10 @@ func TestScreencastSendsAFrameOfANewViewportSize(t *testing.T) {
 			t.Parallel()
 			url := srv.URL + "/"
 			if opensAtBlank {
-				url = browser.AboutBlank
+				url = AboutBlank
 			}
 			s := h.open("tab-viewport-"+strconv.FormatBool(opensAtBlank), url)
-			v := s.Watch(browser.ViewSize{Width: 1000, Height: 600, DPR: 1})
+			v := s.Watch(ViewSize{Width: 1000, Height: 600, DPR: 1})
 			defer v.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 			defer cancel()
@@ -902,7 +937,7 @@ func TestScreencastSendsAFrameOfANewViewportSize(t *testing.T) {
 				// back, forward, and a reload.
 				act := func(req *leapmuxv1.ActOnBrowserRequest) {
 					t.Helper()
-					_, err := s.Act(ctx, browser.Actor{User: true}, req, browser.ActionOptions{})
+					_, err := s.Act(ctx, Actor{User: true}, req, ActionOptions{})
 					require.NoError(t, err)
 				}
 				history := func(step leapmuxv1.BrowserHistoryStep) *leapmuxv1.ActOnBrowserRequest {
@@ -924,7 +959,7 @@ func TestScreencastSendsAFrameOfANewViewportSize(t *testing.T) {
 			close(stopDrain)
 			<-drained
 
-			_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 390, Height: 844}}}, browser.ActionOptions{})
+			_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Viewport{Viewport: &leapmuxv1.BrowserViewport{Width: 390, Height: 844}}}, ActionOptions{})
 			require.NoError(t, err)
 			deadline := time.Now().Add(30 * time.Second)
 			for {
@@ -950,9 +985,9 @@ func mouseClickBatch(x, y float64) []*leapmuxv1.BrowserInputEvent {
 	}
 }
 
-func evalJSONOn(t *testing.T, ctx context.Context, s *browser.Session, expression string) string {
+func evalJSONOn(t *testing.T, ctx context.Context, s *Session, expression string) string {
 	t.Helper()
-	resp, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: expression}}}, browser.ActionOptions{})
+	resp, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{Expression: expression}}}, ActionOptions{})
 	require.NoError(t, err)
 	return resp.GetEvalJson()
 }
@@ -968,7 +1003,7 @@ func TestInputTypesKoreanThroughAComposition(t *testing.T) {
 	// composition then reaches no field. So click until the textarea has the
 	// focus, as a user clicks again.
 	seq := uint64(0)
-	eventually(t, "the textarea to take the focus", func() bool {
+	integrationEventually(t, "the textarea to take the focus", func() bool {
 		seq++
 		require.NoError(t, s.ApplyInput(ctx, "viewer", seq, mouseClickBatch(50, 50)))
 		return evalJSONOn(t, ctx, s, "document.activeElement && document.activeElement.id") == `"t"`
@@ -995,7 +1030,7 @@ func TestHistoryStatesTheWayForwardAfterEachStepBack(t *testing.T) {
 	})
 	// A Browser tab opens at about:blank and navigates from there, as the
 	// user's first URL does.
-	s := h.open("tab-history-flags", browser.AboutBlank)
+	s := h.open("tab-history-flags", AboutBlank)
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
 	settled := func(what, title string, forward bool) {
@@ -1007,7 +1042,7 @@ func TestHistoryStatesTheWayForwardAfterEachStepBack(t *testing.T) {
 	}
 	act := func(req *leapmuxv1.ActOnBrowserRequest) {
 		t.Helper()
-		_, err := s.Act(ctx, browser.Actor{User: true}, req, browser.ActionOptions{})
+		_, err := s.Act(ctx, Actor{User: true}, req, ActionOptions{})
 		require.NoError(t, err)
 	}
 	history := func(step leapmuxv1.BrowserHistoryStep) *leapmuxv1.ActOnBrowserRequest {
@@ -1043,7 +1078,7 @@ func TestInputWheelScrollsThePage(t *testing.T) {
 	defer cancel()
 	wheel := &leapmuxv1.BrowserInputEvent{Event: &leapmuxv1.BrowserInputEvent_Wheel{Wheel: &leapmuxv1.BrowserWheelInput{X: 100, Y: 100, DeltaY: 400}}}
 	require.NoError(t, s.ApplyInput(ctx, "viewer", 1, []*leapmuxv1.BrowserInputEvent{wheel}))
-	eventually(t, "the page to scroll", func() bool {
+	integrationEventually(t, "the page to scroll", func() bool {
 		var scrollY float64
 		require.NoError(t, json.Unmarshal([]byte(evalJSONOn(t, ctx, s, "window.scrollY")), &scrollY))
 		return scrollY > 0
@@ -1066,7 +1101,7 @@ func TestInputOpensASelectPopupForTheUser(t *testing.T) {
 
 	var state *leapmuxv1.BrowserState
 	seq := uint64(0)
-	eventually(t, "the popup", func() bool {
+	integrationEventually(t, "the popup", func() bool {
 		seq++
 		require.NoError(t, s.ApplyInput(ctx, "viewer", seq, mouseClickBatch(60, 25)))
 		state = waitStateTimeout(s, 2*time.Second, func(st *leapmuxv1.BrowserState) bool { return st.GetSelectPopup() != nil })
@@ -1078,7 +1113,7 @@ func TestInputOpensASelectPopupForTheUser(t *testing.T) {
 	assert.Equal(t, "Cool", popup.GetOptions()[1].GetGroup())
 	assert.InDelta(t, 10, popup.GetAnchor().GetX(), 1)
 
-	_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: popup.GetPopupId(), Indices: []int32{1}}}}, browser.ActionOptions{})
+	_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_SelectPopup{SelectPopup: &leapmuxv1.BrowserSelectPopupAnswer{PopupId: popup.GetPopupId(), Indices: []int32{1}}}}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, `"b"`, evalJSONOn(t, ctx, s, "window.changed"), "the answer dispatches change")
 	assert.Nil(t, s.State().GetSelectPopup())
@@ -1095,7 +1130,7 @@ func TestInputOpensASelectPopupForTheUser(t *testing.T) {
 
 // waitStateTimeout polls the state for up to d, and returns nil when ok never
 // accepted it.
-func waitStateTimeout(s *browser.Session, d time.Duration, ok func(*leapmuxv1.BrowserState) bool) *leapmuxv1.BrowserState {
+func waitStateTimeout(s *Session, d time.Duration, ok func(*leapmuxv1.BrowserState) bool) *leapmuxv1.BrowserState {
 	deadline := time.Now().Add(d)
 	for time.Now().Before(deadline) {
 		if state := s.State(); ok(state) {
@@ -1153,14 +1188,14 @@ func pickFixtures(t *testing.T) (*httptest.Server, string) {
 
 type pickHarness struct {
 	t   *testing.T
-	s   *browser.Session
+	s   *Session
 	ctx context.Context
 	seq uint64
 }
 
 func openPickPage(t *testing.T, h *harness, srv *httptest.Server, dir, tabID, page, title string) *pickHarness {
 	t.Helper()
-	s, err := h.manager.Session(t.Context(), browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: srv.URL + "/" + page, WorkingDir: dir})
+	s, err := h.manager.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: srv.URL + "/" + page, WorkingDir: dir})
 	require.NoError(t, err)
 	// The harness outlives open, a Find, and a pickAt that each take up to
 	// integrationTimeout on a loaded runner.
@@ -1290,14 +1325,14 @@ func TestPickReadsEachFrameworksSource(t *testing.T) {
 	t.Run("a button in the cross-site iframe", func(t *testing.T) {
 		p := openPickPage(t, h, srv, dir, "pick-frame", "frame.html", "frame")
 		var pick *leapmuxv1.BrowserPick
-		eventually(t, "the frame's button", func() bool {
+		integrationEventually(t, "the frame's button", func() bool {
 			found, _, err := p.s.Find(p.ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Inner button", Role: "button"})
 			return err == nil && len(found.GetElements()) == 1
 		})
 		pick = p.pickAt(200, 100)
 		assert.Equal(t, "Inner button", pick.GetName())
 		assert.Equal(t, "button", pick.GetRole())
-		resp, err := p.s.Act(p.ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Hover{Hover: &leapmuxv1.BrowserPointerAction{Locator: refLocator(pick.GetRef())}}}, browser.ActionOptions{})
+		resp, err := p.s.Act(p.ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Hover{Hover: &leapmuxv1.BrowserPointerAction{Locator: refLocator(pick.GetRef())}}}, ActionOptions{})
 		require.NoError(t, err, "the pick's ref is live for the next command")
 		assert.Equal(t, "p1", resp.GetTarget().GetPageId())
 	})
@@ -1305,11 +1340,11 @@ func TestPickReadsEachFrameworksSource(t *testing.T) {
 
 // selectorClick clicks the first element that a CSS selector matches, as the
 // user.
-func selectorClick(t *testing.T, ctx context.Context, s *browser.Session, selector string) {
+func selectorClick(t *testing.T, ctx context.Context, s *Session, selector string) {
 	t.Helper()
-	_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{
+	_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{Click: &leapmuxv1.BrowserPointerAction{
 		Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Selector{Selector: selector}},
-	}}}, browser.ActionOptions{})
+	}}}, ActionOptions{})
 	require.NoError(t, err)
 }
 
@@ -1323,13 +1358,13 @@ func TestRecordingOfARealPageWithNoViewer(t *testing.T) {
 	defer cancel()
 	record := func(op leapmuxv1.BrowserRecordOperation) {
 		t.Helper()
-		_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: op}}}, browser.ActionOptions{})
+		_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Record{Record: &leapmuxv1.BrowserRecordAction{Operation: op}}}, ActionOptions{})
 		require.NoError(t, err)
 	}
 	record(leapmuxv1.BrowserRecordOperation_BROWSER_RECORD_OPERATION_START)
 	id := s.State().GetRecordingId()
 	require.NotEmpty(t, id)
-	eventually(t, "three recorded frames with no viewer", func() bool {
+	integrationEventually(t, "three recorded frames with no viewer", func() bool {
 		list, err := s.Recordings(ctx)
 		return err == nil && len(list.GetRecordings()) == 1 && list.GetRecordings()[0].GetFrameCount() >= 3
 	})
@@ -1360,7 +1395,7 @@ func TestDownloadOfARealPage(t *testing.T) {
 	complete := func(n int) []*leapmuxv1.BrowserDownload {
 		t.Helper()
 		var downloads []*leapmuxv1.BrowserDownload
-		eventually(t, "the completed downloads", func() bool {
+		integrationEventually(t, "the completed downloads", func() bool {
 			downloads = s.Downloads().GetDownloads()
 			if len(downloads) != n {
 				return false
@@ -1409,7 +1444,7 @@ func TestFileChooserOfARealPage(t *testing.T) {
 		{FileName: "b.pdf", Data: []byte("pdf bytes")},
 	}}, nil))
 	assert.Nil(t, s.State().GetFileChooser())
-	eventually(t, "the page's change event", func() bool {
+	integrationEventually(t, "the page's change event", func() bool {
 		return evalJSONOn(t, ctx, s, "window.names || null") == `["a.png","b.pdf"]`
 	})
 	assert.Equal(t, `"pdf bytes"`, evalJSONOn(t, ctx, s, "document.getElementById('f').files[1].text()"), "the page reads the user's file")
@@ -1443,14 +1478,14 @@ func TestFileChooserReportsItsRealFramesOrigin(t *testing.T) {
 			s := h.open("tab-frame-chooser", srv.URL+"/")
 			ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 			defer cancel()
-			eventually(t, "the frame to load", func() bool {
+			integrationEventually(t, "the frame to load", func() bool {
 				return evalJSONOn(t, ctx, s, "window.received || null") == `"ready"`
 			})
-			_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{
+			_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Click{
 				Click: &leapmuxv1.BrowserPointerAction{Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Point{
 					Point: &leapmuxv1.BrowserPoint{X: 75, Y: 50},
 				}}},
-			}}, browser.ActionOptions{})
+			}}, ActionOptions{})
 			require.NoError(t, err)
 			state := waitState(t, s, "the frame's file chooser", func(st *leapmuxv1.BrowserState) bool { return st.GetFileChooser() != nil })
 			chooser := state.GetFileChooser()
@@ -1460,7 +1495,7 @@ func TestFileChooserReportsItsRealFramesOrigin(t *testing.T) {
 				ChooserId: chooser.GetChooserId(),
 				Files:     []*leapmuxv1.BrowserProvidedFile{{FileName: "report.txt", Data: []byte("contents of report")}},
 			}, nil))
-			eventually(t, "the frame to receive the file", func() bool {
+			integrationEventually(t, "the frame to receive the file", func() bool {
 				return evalJSONOn(t, ctx, s, "window.received || null") == `"contents of report"`
 			})
 		})

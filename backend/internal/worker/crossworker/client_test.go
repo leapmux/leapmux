@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/tunnel"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -364,8 +363,4 @@ func TestOpenChannel_ReachesAHubOverASocket(t *testing.T) {
 	default:
 		t.Fatal("the channel open never reached the hub over the socket")
 	}
-}
-
-func (c *Client) AcquireChannelForTest(ctx context.Context, workerID string, userID userid.UserID) (*tunnel.Channel, error) {
-	return c.channelFor(ctx, workerID, userID)
 }

@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // loginPages are a sign-in form and the fields that the password rule
@@ -42,9 +41,9 @@ root.innerHTML = '<input type="password" aria-label="Shadow password">';
 type loginHarness struct {
 	t     *testing.T
 	ctx   context.Context
-	s     *browser.Session
-	agent browser.Actor
-	user  browser.Actor
+	s     *Session
+	agent Actor
+	user  Actor
 }
 
 func newLoginHarness(t *testing.T) *loginHarness {
@@ -53,11 +52,11 @@ func newLoginHarness(t *testing.T) *loginHarness {
 	h := newHarness(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*integrationTimeout)
 	t.Cleanup(cancel)
-	s, err := h.manager.Session(ctx, browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-login", URL: srv.URL + "/", OwnerTabID: "agent-tab"})
+	s, err := h.manager.Session(ctx, SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-login", URL: srv.URL + "/", OwnerTabID: "agent-tab"})
 	require.NoError(t, err)
 	require.NoError(t, s.EnsureOpen(ctx))
-	l := &loginHarness{t: t, ctx: ctx, s: s, agent: browser.Actor{AgentTabID: "agent-tab"}, user: browser.Actor{User: true}}
-	eventually(t, "the frame's field", func() bool { return findRef(t, ctx, s, "textbox", "Frame password") != "" })
+	l := &loginHarness{t: t, ctx: ctx, s: s, agent: Actor{AgentTabID: "agent-tab"}, user: Actor{User: true}}
+	integrationEventually(t, "the frame's field", func() bool { return findRef(t, ctx, s, "textbox", "Frame password") != "" })
 	return l
 }
 
@@ -68,17 +67,17 @@ func (l *loginHarness) ref(name string) string {
 	return ref
 }
 
-func (l *loginHarness) act(actor browser.Actor, req *leapmuxv1.ActOnBrowserRequest) error {
-	_, err := l.s.Act(l.ctx, actor, req, browser.ActionOptions{})
+func (l *loginHarness) act(actor Actor, req *leapmuxv1.ActOnBrowserRequest) error {
+	_, err := l.s.Act(l.ctx, actor, req, ActionOptions{})
 	return err
 }
 
-func (l *loginHarness) read(actor browser.Actor, ref string, field leapmuxv1.BrowserReadField, attribute string) (string, error) {
+func (l *loginHarness) read(actor Actor, ref string, field leapmuxv1.BrowserReadField, attribute string) (string, error) {
 	res, _, err := l.s.Read(l.ctx, "", &leapmuxv1.BrowserReadQuery{Ref: ref, Field: field, Attribute: attribute}, actor)
 	return res.GetValue(), err
 }
 
-func fillRequest(loc *leapmuxv1.BrowserLocator, text string) *leapmuxv1.ActOnBrowserRequest {
+func handoffFillRequest(loc *leapmuxv1.BrowserLocator, text string) *leapmuxv1.ActOnBrowserRequest {
 	return &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Fill{Fill: &leapmuxv1.BrowserFillAction{Locator: loc, Text: text}}}
 }
 
@@ -91,22 +90,22 @@ func TestHandoffOnARealPage(t *testing.T) {
 	assert.Equal(t, "Sign in, then hand back.", state.GetHandoff().GetMessage())
 	assert.Equal(t, "agent-tab", state.GetHandoff().GetAgentId())
 
-	err := l.act(l.agent, fillRequest(refLocator(l.ref("User")), "would interrupt"))
-	var refused *browser.RefusedError
+	err := l.act(l.agent, handoffFillRequest(refLocator(l.ref("User")), "would interrupt"))
+	var refused *RefusedError
 	require.ErrorAs(t, err, &refused)
 	require.Contains(t, refused.Message, "the user controls this browser tab")
 
 	// The user signs in during the hand-off.
-	require.NoError(t, l.act(l.user, fillRequest(refLocator(l.ref("User")), "ada")))
-	require.NoError(t, l.act(l.user, fillRequest(refLocator(l.ref("Password")), "hunter2")))
+	require.NoError(t, l.act(l.user, handoffFillRequest(refLocator(l.ref("User")), "ada")))
+	require.NoError(t, l.act(l.user, handoffFillRequest(refLocator(l.ref("Password")), "hunter2")))
 	signIn := findRef(t, l.ctx, l.s, "button", "Sign in")
 	require.NotEmpty(t, signIn)
 	require.NoError(t, l.act(l.user, clickRequest(signIn)))
 	// The state reads no title that a script sets after the load, so the
 	// test waits for the request itself.
 	var login *leapmuxv1.BrowserNetworkEntry
-	eventually(t, "the sign-in request", func() bool {
-		list, _, err := l.s.NetworkList(l.ctx, "", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: "/login"})
+	integrationEventually(t, "the sign-in request", func() bool {
+		list, _, err := l.s.NetworkList(l.ctx, "", UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: "/login"})
 		require.NoError(t, err)
 		for _, entry := range list.GetEntries() {
 			if entry.GetStatus() == 200 {
@@ -123,9 +122,9 @@ func TestHandoffOnARealPage(t *testing.T) {
 	got, _, err := l.s.NetworkGet(l.ctx, "", query)
 	require.NoError(t, err)
 	assert.Contains(t, string(got.GetRequestBody()), "hunter2")
-	require.NoError(t, l.act(l.agent, fillRequest(refLocator(l.ref("Password")), "dev-test-password")))
-	require.NoError(t, l.act(l.agent, fillRequest(refLocator(l.ref("New password")), "new-secret")))
-	require.NoError(t, l.act(l.agent, fillRequest(refLocator(l.ref("Current")), "current-secret")))
+	require.NoError(t, l.act(l.agent, handoffFillRequest(refLocator(l.ref("Password")), "dev-test-password")))
+	require.NoError(t, l.act(l.agent, handoffFillRequest(refLocator(l.ref("New password")), "new-secret")))
+	require.NoError(t, l.act(l.agent, handoffFillRequest(refLocator(l.ref("Current")), "current-secret")))
 
 	for _, name := range []string{"Password", "New password", "Current", "Controlled"} {
 		ref := l.ref(name)

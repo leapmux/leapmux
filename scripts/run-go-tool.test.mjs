@@ -158,7 +158,7 @@ func main() {
       GOWORK: 'off',
       GOOS: 'linux',
       GOARCH: 'arm64',
-      GOFLAGS: '-mod=readonly',
+      GOFLAGS: '-mod=readonly -trimpath',
     })
     expect(context.calls[2]).toEqual({
       command: '/cache with spaces/tool',

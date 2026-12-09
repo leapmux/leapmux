@@ -10,13 +10,6 @@ vi.mock('~/lib/systemInfo', () => ({
     buildTime: '2026-01-15T00:00:00Z',
     branch: 'main',
   }),
-  getFrontendBuildInfo: () => ({
-    version: '1.0.0',
-    commitHash: 'abc1234',
-    commitTime: '2026-01-15T00:00:00Z',
-    buildTime: '2026-01-15T00:00:00Z',
-    branch: 'main',
-  }),
   formatVersionLine: () => '1.0.0 (abc1234)',
 }))
 
@@ -66,5 +59,14 @@ describe('AboutDialog', () => {
     ])
     expect(links[0]).toHaveTextContent('leapmux.dev')
     expect(links[1]).toHaveTextContent('github.com/leapmux/leapmux')
+  })
+
+  it('renders a single Version row from backend build info without a separate Frontend row', () => {
+    render(() => <AboutDialog onClose={() => {}} />)
+
+    const version = screen.getByText('Version').parentElement!
+    expect(version).toHaveTextContent('1.0.0 (abc1234)')
+    expect(screen.queryByText('Frontend')).toBeNull()
+    expect(screen.queryByText('Backend')).toBeNull()
   })
 })

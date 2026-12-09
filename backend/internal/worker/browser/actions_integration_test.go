@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // moreActionsPage holds the controls of the actions that the fake browser
@@ -79,7 +78,7 @@ func TestActionsThatOnlyARealBrowserProves(t *testing.T) {
 	t.Run("a scroll at an element scrolls that element", func(t *testing.T) {
 		_, err := a.act(&leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Scroll{Scroll: &leapmuxv1.BrowserScrollAction{Locator: selectorOf("#scroller"), DeltaY: 300}}})
 		require.NoError(t, err)
-		eventually(t, "the box to scroll", func() bool {
+		integrationEventually(t, "the box to scroll", func() bool {
 			return evalJSONOn(t, ctx, s, "document.getElementById('scroller').scrollTop > 0") == "true"
 		})
 		assert.Equal(t, "0", evalJSONOn(t, ctx, s, "window.scrollY"), "the page itself stays")
@@ -165,11 +164,11 @@ func TestSelectRefusesDisabledControlsAndOptions(t *testing.T) {
 		return activePage(state).GetTitle() == "Disabled controls"
 	})
 	for _, selector := range []string{"#fieldset", "#group", "#option"} {
-		_, err := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+		_, err := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 			Action: &leapmuxv1.ActOnBrowserRequest_Select{
 				Select: &leapmuxv1.BrowserSelectAction{Locator: selectorOf(selector), Values: []string{"b"}},
 			},
-		}, browser.ActionOptions{})
+		}, ActionOptions{})
 		require.ErrorContains(t, err, "disabled", selector)
 	}
 	assert.JSONEq(t, `["a","a","a"]`, evalJSONOn(t, ctx, s, "Array.from(document.querySelectorAll('select'), s => s.value)"))
@@ -190,9 +189,9 @@ func TestBackThroughAFragmentReturnsWithTheUpdatedURL(t *testing.T) {
 	// cross-document load timer.
 	backCtx, cancelBack := context.WithTimeout(ctx, 10*time.Second)
 	defer cancelBack()
-	response, err := s.Act(backCtx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+	response, err := s.Act(backCtx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 		Action: &leapmuxv1.ActOnBrowserRequest_History{History: leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_BACK},
-	}, browser.ActionOptions{})
+	}, ActionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, srv.URL+"/", response.GetTarget().GetUrl())
 	assert.True(t, response.GetEffects().GetNavigated())
@@ -214,7 +213,7 @@ func TestClickOnAnIframeRefUsesItsCurrentPositionAndParentHit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
 	var ref string
-	eventually(t, "the child button to appear in Find", func() bool {
+	integrationEventually(t, "the child button to appear in Find", func() bool {
 		found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Child action", Role: "button"})
 		if err != nil || len(found.GetElements()) != 1 {
 			return false
@@ -227,13 +226,13 @@ func TestClickOnAnIframeRefUsesItsCurrentPositionAndParentHit(t *testing.T) {
 			Locator: &leapmuxv1.BrowserLocator{Locator: &leapmuxv1.BrowserLocator_Ref{Ref: ref}},
 		}},
 	}
-	user := browser.Actor{User: true}
-	_, err := s.Act(ctx, user, click, browser.ActionOptions{})
+	user := Actor{User: true}
+	_, err := s.Act(ctx, user, click, ActionOptions{})
 	require.NoError(t, err)
-	eventually(t, "the child button to receive the click after scrolling", func() bool {
+	integrationEventually(t, "the child button to receive the click after scrolling", func() bool {
 		return containsText(consoleTexts(t, s, ""), "child clicked")
 	})
 	evalJSONOn(t, ctx, s, "(document.getElementById('overlay').hidden = false)")
-	_, err = s.Act(ctx, user, click, browser.ActionOptions{})
+	_, err = s.Act(ctx, user, click, ActionOptions{})
 	require.ErrorContains(t, err, "covered by an element in a parent frame")
 }

@@ -8,7 +8,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -476,9 +475,9 @@ func notificationTransportByteMetrics(t *testing.T, event *leapmuxv1.AgentEvent,
 
 func writeNotificationTransportReceipt(t *testing.T, metrics any) {
 	t.Helper()
-	_, source, _, valid := runtime.Caller(0)
-	require.True(t, valid)
-	root := filepath.Clean(filepath.Join(filepath.Dir(source), "../../../.."))
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	root := filepath.Clean(filepath.Join(wd, "../../../.."))
 	directory := filepath.Join(root, ".tmp")
 	require.NoError(t, os.MkdirAll(directory, 0700))
 	encoded, err := json.MarshalIndent(metrics, "", "  ")

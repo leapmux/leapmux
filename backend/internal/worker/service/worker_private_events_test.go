@@ -1,4 +1,4 @@
-package service_test
+package service
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/worker/service"
 )
 
 // subscribeReady registers a bus subscriber and returns once the bus actually
@@ -30,7 +29,7 @@ import (
 func subscribeReady(
 	t *testing.T,
 	ctx context.Context,
-	bus *service.PrivateEventsBus,
+	bus *PrivateEventsBus,
 	owner string,
 	send func(*leapmuxv1.WorkerPrivateEvent) error,
 ) <-chan struct{} {
@@ -56,7 +55,7 @@ func subscribeReady(
 func TestPrivateEventsBus_PublishesToSubscribersOfSameOwner(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	defer bus.Stop()
 
 	got := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
@@ -82,7 +81,7 @@ func TestPrivateEventsBus_PublishesToSubscribersOfSameOwner(t *testing.T) {
 func TestPrivateEventsBus_PublishesTheQuakePanelCommand(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	defer bus.Stop()
 
 	got := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
@@ -122,7 +121,7 @@ func TestTabPayloadStore_SnapshotReplaysFactsAndNoCommands(t *testing.T) {
 
 	// One real fact for the snapshot to carry, so an empty result cannot pass
 	// this test by accident.
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID:  owner.String(),
 		TabID:   "file-1",
 		Payload: filePayload(testutil.NativeAbsPath("/repo/README.md")),
@@ -147,7 +146,7 @@ func TestTabPayloadStore_SnapshotReplaysFactsAndNoCommands(t *testing.T) {
 func TestPrivateEventsBus_DoesNotReplayTheQuakePanelCommand(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	defer bus.Stop()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -177,7 +176,7 @@ func TestPrivateEventsBus_DoesNotReplayTheQuakePanelCommand(t *testing.T) {
 func TestPrivateEventsBus_DoesNotLeakAcrossOwners(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	defer bus.Stop()
 
 	got := make(chan *leapmuxv1.WorkerPrivateEvent, 4)
@@ -209,7 +208,7 @@ func TestPrivateEventsBus_DoesNotLeakAcrossOwners(t *testing.T) {
 func TestPrivateEventsBus_StopClosesSubscribers(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 
 	registered := make(chan struct{})
 	done := make(chan struct{})
@@ -246,7 +245,7 @@ func TestPrivateEventsBus_StopClosesSubscribers(t *testing.T) {
 func TestPrivateEventsBus_MultipleSubscribersOnSameOwnerAllReceive(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	defer bus.Stop()
 
 	got1 := make(chan *leapmuxv1.WorkerPrivateEvent, 1)
@@ -280,7 +279,7 @@ func TestPrivateEventsBus_MultipleSubscribersOnSameOwnerAllReceive(t *testing.T)
 func TestPrivateEventsBus_OverflowCancelsTheSnapshot(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		bus := service.NewPrivateEventsBus()
+		bus := NewPrivateEventsBus()
 		defer bus.Stop()
 		owner := userid.MustNew("user-1")
 		started := make(chan struct{})
@@ -316,7 +315,7 @@ func TestPrivateEventsBus_OverflowCancelsTheSnapshot(t *testing.T) {
 func TestPrivateEventsBus_EventCarriesOriginClientId(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	defer bus.Stop()
 
 	var observedOrigin string
@@ -358,7 +357,7 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 	t.Parallel()
 
 	const goroutines = 24
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	owner := userid.MustNew("user-1")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -404,7 +403,7 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 	t.Parallel()
 
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	alice := userid.MustNew("alice")
 	bob := userid.MustNew("bob")
 
@@ -458,7 +457,7 @@ func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
 func TestPrivateEventsBus_OverflowRetiresOnlyTheSlowSubscriber(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		bus := service.NewPrivateEventsBus()
+		bus := NewPrivateEventsBus()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		owner := userid.MustNew("user-1")

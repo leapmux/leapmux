@@ -11,6 +11,12 @@ method: checksum
 # shell, which is what VERSION below does.
 dotenv: ['versions.env']
 
+env:
+  # Share GOCACHE entries across git worktrees by excluding absolute source
+  # paths from compiler action IDs. Every Go tool invocation (go build, go test,
+  # go vet, gotestsum, and golangci-lint's go list -export) reads GOFLAGS.
+  GOFLAGS: -trimpath
+
 vars:
   SPINNERS_CACHE_DIR:
     sh: echo "${HOME:-$USERPROFILE}/.cache/awesome-claude-spinners"
@@ -127,7 +133,7 @@ tasks:
       GOENV: 'off'
       GOWORK: 'off'
       GOTOOLCHAIN: local
-      GOFLAGS: -mod=readonly
+      GOFLAGS: -mod=readonly -trimpath
       CGO_ENABLED: '0'
     cmds:
       - mkdir -p .tmp
@@ -636,10 +642,14 @@ tasks:
     cmds:
       - *forget_artifacts
       # Preserve identical files so Go and development servers see only real changes.
+      # Embed source maps (*.map) only as Brotli-compressed .map.br files (~9.3 MB
+      # instead of 40 MB raw): spautil serves .br directly to Brotli clients and
+      # decompresses on the fly for non-Brotli clients.
       - >-
         bun scripts/sync-generated.mjs
         --copy backend/internal/hub/frontend.embed frontend/embed.go
         --copy frontend/.output/public frontend/public
+        --brotli-only '**/*.map'
         --out frontend backend/internal/hub/generated/frontend
       - *record_artifacts
 
@@ -759,14 +769,17 @@ tasks:
     vars:
       JS_CONTEXT:
         sh: *js_context_command
-      CACHE_CONTEXT: '{{.BUILD_CONTEXT}}/{{.JS_CONTEXT}}/{{.LEAPMUX_DEV | default ""}}/{{.NODE_ENV | default ""}}'
+      # Do not include BUILD_CONTEXT (COMMIT_HASH, COMMIT_TIME, BRANCH, BUILD_TIME):
+      # version metadata is served by the Go Hub (GetSystemInfo) and desktop sidecar,
+      # so backend-only commits must not rebuild and re-embed the frontend bundle.
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{.LEAPMUX_DEV | default ""}}/{{.NODE_ENV | default ""}}'
       OUTPUTS: &outputs_build_frontend
         - frontend/.output/**/*
     generates: *outputs_build_frontend
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      - cd frontend && LEAPMUX_VERSION={{.VERSION | shellQuote}} LEAPMUX_COMMIT_HASH={{.COMMIT_HASH | shellQuote}} LEAPMUX_COMMIT_TIME={{.COMMIT_TIME | shellQuote}} LEAPMUX_BUILD_TIME={{.EFFECTIVE_BUILD_TIME | shellQuote}} LEAPMUX_BRANCH={{.BRANCH | shellQuote}} bun run build
+      - cd frontend && bun run build
       - *record_artifacts
 
   build-setup-e2e:
@@ -1278,7 +1291,7 @@ tasks:
     cmds:
       - task: prepare-backend
       - task: lint-backend
-      # lint-backend already runs vet for each supported operating system.
+      # lint-backend already runs go vet for the host operating system.
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
 
   test-cli-services:
@@ -1415,7 +1428,9 @@ tasks:
       - task: test-ci-monitor
       - task: test-ci-results
       - task: test-backend-no-docker
+      - task: lint-backend-cross-os
       - task: test-desktop
+      - task: lint-desktop-cross-os
       - task: test-cache-native
 
   test-no-docker:
@@ -1463,7 +1478,9 @@ tasks:
       - task: lint-proto
       - task: lint-frontend
       - task: lint-backend
+      - task: lint-backend-cross-os
       - task: lint-desktop
+      - task: lint-desktop-cross-os
 
   validate-json:
     desc: Validate every project-written JSON file against its schema
@@ -1651,6 +1668,43 @@ tasks:
       - *forget_artifacts
       # The linter uses one process lock across worktrees. Wait for its current owner.
       - cd backend && node ../scripts/run-go-tool.mjs golangci-lint run --allow-serial-runners ./...
+      # Run host-OS go vet here so local test-backend loops reuse the host GOCACHE
+      # without compiling windows/linux archives on every edit. Cross-OS vet runs
+      # in lint-backend-cross-os (invoked by `task lint` and Linux CI).
+      - cd backend && go vet ./...
+      - *record_artifacts
+
+  lint-backend-cross-os:
+    desc: Run cross-platform go vet across Windows, Linux, and macOS for backend
+    deps: [prepare-backend]
+    sources:
+      - go.work.sum
+      - desktop/go/go.mod
+      - desktop/go/go.sum
+      - versions.env
+      - scripts/task-state.mjs
+      - go.work
+      - tools/*/go.mod
+      - tools/*/go.sum
+      - scripts/go-tools.mjs
+      - scripts/run-go-tool.mjs
+      - backend/internal/hub/store/*/db/migrations/*.sql
+      - backend/internal/worker/db/migrations/*.sql
+      - backend/internal/hub/generated/frontend/public/**/*
+      - backend/internal/skills/generated/catalog/files/**/*
+      - backend/go.mod
+      - backend/go.sum
+      - backend/**/*.go
+      - *control_guide_source
+      - *shell_completion_source
+    vars:
+      GO_CONTEXT:
+        sh: *go_context_command
+      OUTPUTS: []
+      CACHE_CONTEXT: '{{.GO_CONTEXT}}'
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
       # golangci-lint checks only the host build configuration.
       # An untagged caller can compile here but fail on Windows if its callee exists only in a Unix-tagged file.
       # Cross-platform go vet checks test files also. go build omits _test.go files and cannot detect that failure.
@@ -1705,13 +1759,49 @@ tasks:
     cmds:
       - *forget_artifacts
       - cd desktop/go && node ../../scripts/run-go-tool.mjs golangci-lint run --allow-serial-runners ./...
-      # Check the desktop's platform-specific files, including tests, as lint-backend does.
-      - cd desktop/go && GOOS=windows go vet ./...
-      - cd desktop/go && GOOS=linux go vet ./...
-      - cd desktop/go && GOOS=darwin go vet ./...
+      # Run host-OS go vet here; cross-OS vet runs in lint-desktop-cross-os.
+      - cd desktop/go && go vet ./...
       # rustfmt follows every module regardless of its cfg, so one OS covers all.
       - cd desktop/rust && cargo fmt --check
       - cd desktop/rust && cargo clippy --all-targets -- -D warnings
+      - *record_artifacts
+
+  lint-desktop-cross-os:
+    desc: Run cross-platform go vet across Windows, Linux, and macOS for desktop sidecar
+    deps: [prepare-backend]
+    sources:
+      - go.work.sum
+      - backend/go.mod
+      - backend/go.sum
+      - versions.env
+      - scripts/task-state.mjs
+      - backend/**/*.go
+      - desktop/go/go.mod
+      - desktop/go/go.sum
+      - proto/**/*
+      - go.work
+      - tools/*/go.mod
+      - tools/*/go.sum
+      - scripts/go-tools.mjs
+      - scripts/run-go-tool.mjs
+      - backend/internal/hub/store/*/db/migrations/*.sql
+      - backend/internal/worker/db/migrations/*.sql
+      - backend/internal/hub/generated/frontend/public/**/*
+      - backend/internal/skills/generated/catalog/files/**/*
+      - desktop/**/*.go
+      - exclude: desktop/go/bin/**/*
+    vars:
+      GO_CONTEXT:
+        sh: *go_context_command
+      OUTPUTS: []
+      CACHE_CONTEXT: '{{.GO_CONTEXT}}'
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      # Check the desktop's platform-specific files, including tests, as lint-backend-cross-os does.
+      - cd desktop/go && GOOS=windows go vet ./...
+      - cd desktop/go && GOOS=linux go vet ./...
+      - cd desktop/go && GOOS=darwin go vet ./...
       - *record_artifacts
 
   lint-fix:

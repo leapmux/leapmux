@@ -76,7 +76,14 @@ describe('native CI validation', () => {
     expect(tests).toBeGreaterThan(build)
   })
 
-  it('keeps cross-platform Go vet in lint instead of repeating it during tests', () => {
+  it('enables -trimpath in Taskfile GOFLAGS and Dockerfile so builds share GOCACHE across worktrees', () => {
+    const taskfile = readYaml('Taskfile.yaml')
+    expect(String(taskfile.env?.GOFLAGS ?? '').split(/\s+/)).toContain('-trimpath')
+    const dockerfile = readFileSync(resolve(root, 'docker/Dockerfile'), 'utf8')
+    expect(dockerfile).toMatch(/GOFLAGS="\$\{GOFLAGS:\+\$\{GOFLAGS\} \}-trimpath"/)
+  })
+
+  it('keeps cross-platform Go vet in full lint and Linux arm64 CI instead of repeating it during local tests', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
     for (const name of ['test-backend', 'test-backend-no-docker-run', 'test-desktop-run']) {
       const testCommands = commands(tasks, name).filter(cmd => cmd.includes('run-go-tool.mjs gotestsum'))
@@ -89,13 +96,20 @@ describe('native CI validation', () => {
     for (const arch of ['amd64', 'arm64'])
       expect(linux.strategy.matrix.include.map(entry => entry.arch)).toContain(arch)
     expect(linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-linux task test-native-linux')?.if).toBe('matrix.arch == \'arm64\'')
+    const fullLint = commands(tasks, 'lint')
     const armTests = commands(tasks, 'test-native-linux')
     for (const module of ['backend', 'desktop/go']) {
-      const lint = commands(tasks, module === 'backend'
+      const hostLint = commands(tasks, module === 'backend'
         ? 'lint-backend'
         : 'lint-desktop')
+      const crossLint = commands(tasks, module === 'backend'
+        ? 'lint-backend-cross-os'
+        : 'lint-desktop-cross-os')
+      expect(hostLint).toContain(`cd ${module} && go vet ./...`)
+      expect(hostLint.join('\n')).not.toContain('GOOS=')
       for (const os of ['windows', 'linux', 'darwin']) {
-        expect(lint).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
+        expect(crossLint).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
+        expect(fullLint).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
         expect(armTests).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
       }
     }

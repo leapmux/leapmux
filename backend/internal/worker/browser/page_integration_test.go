@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"bytes"
@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // redirectServer serves /start, which redirects to /final.
@@ -46,8 +45,8 @@ func TestNetworkRecordsEachHopOfARealRedirect(t *testing.T) {
 		return page != nil && page.GetTitle() == "Final"
 	})
 	var hops []*leapmuxv1.BrowserNetworkEntry
-	eventually(t, "both hops", func() bool {
-		res, _, err := s.NetworkList(t.Context(), "", browser.UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: srv.URL})
+	integrationEventually(t, "both hops", func() bool {
+		res, _, err := s.NetworkList(t.Context(), "", UserCaller, &leapmuxv1.BrowserNetworkListQuery{IncludeRead: true, UrlContains: srv.URL})
 		require.NoError(t, err)
 		hops = nil
 		for _, e := range res.GetEntries() {
@@ -107,7 +106,7 @@ func TestScreenshotOfAnElementFarDownARealPage(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, found.GetElements(), 1)
 
-	shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Ref: found.GetElements()[0].GetRef()}, browser.Actor{User: true})
+	shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Ref: found.GetElements()[0].GetRef()}, Actor{User: true})
 	require.NoError(t, err)
 	assert.Equal(t, "image/png", shot.GetMimeType())
 	assert.Equal(t, int32(120), shot.GetWidth())

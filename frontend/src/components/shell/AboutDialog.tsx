@@ -1,10 +1,9 @@
 import type { Component } from 'solid-js'
-import { Show } from 'solid-js'
 import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import { Dialog } from '~/components/common/Dialog'
 import { labelRow } from '~/components/common/Dialog.css'
 import { createLogger } from '~/lib/logger'
-import { formatVersionLine, getBackendBuildInfo, getFrontendBuildInfo } from '~/lib/systemInfo'
+import { formatVersionLine, getBackendBuildInfo } from '~/lib/systemInfo'
 
 interface AboutDialogProps {
   onClose: () => void
@@ -21,8 +20,6 @@ function openNoticeInTauriWindow(event: MouseEvent) {
 
 export const AboutDialog: Component<AboutDialogProps> = (props) => {
   const backend = getBackendBuildInfo()
-  const frontend = getFrontendBuildInfo()
-  const same = formatVersionLine(backend) === formatVersionLine(frontend)
   const buildYear = backend.commitTime
     ? new Date(backend.commitTime).getFullYear()
     : new Date().getFullYear()
@@ -35,24 +32,10 @@ export const AboutDialog: Component<AboutDialogProps> = (props) => {
             <strong>LeapMux</strong>
             {' - AI Coding Agent Multiplexer'}
           </div>
-          <Show
-            when={!same}
-            fallback={(
-              <div>
-                <div class={labelRow}>Version</div>
-                {formatVersionLine(backend)}
-              </div>
-            )}
-          >
-            <div>
-              <div class={labelRow}>Backend</div>
-              {formatVersionLine(backend)}
-            </div>
-            <div>
-              <div class={labelRow}>Frontend</div>
-              {formatVersionLine(frontend)}
-            </div>
-          </Show>
+          <div>
+            <div class={labelRow}>Version</div>
+            {formatVersionLine(backend)}
+          </div>
           <div>
             <div class={labelRow}>Homepage</div>
             <div class="vstack gap-1">

@@ -1,4 +1,4 @@
-package store_test
+package store
 
 import (
 	"testing"
@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -28,7 +27,7 @@ func TestFilterTabIndexKeys(t *testing.T) {
 	uid := userid.MustNew("u-real")
 
 	t.Run("drops a zero owner", func(t *testing.T) {
-		bound, dropped := store.FilterTabIndexKeys([]store.TabIndexKey{
+		bound, dropped := FilterTabIndexKeys([]TabIndexKey{
 			{UserID: userid.UserID{}, TabID: "t1"},
 		})
 		assert.Empty(t, bound)
@@ -41,7 +40,7 @@ func TestFilterTabIndexKeys(t *testing.T) {
 		// zero key instead of skipping it (the shape postgres used to have)
 		// silently discards "real" too, so the batch reports success having
 		// deleted nothing.
-		got, _ := store.FilterTabIndexKeys([]store.TabIndexKey{
+		got, _ := FilterTabIndexKeys([]TabIndexKey{
 			{UserID: userid.UserID{}, TabID: "blank"},
 			{UserID: uid, TabID: "real"},
 		})
@@ -52,7 +51,7 @@ func TestFilterTabIndexKeys(t *testing.T) {
 	})
 
 	t.Run("keeps every valid key after a zero one", func(t *testing.T) {
-		got, _ := store.FilterTabIndexKeys([]store.TabIndexKey{
+		got, _ := FilterTabIndexKeys([]TabIndexKey{
 			{UserID: userid.UserID{}, TabID: "blank"},
 			{UserID: uid, TabID: "a"},
 			{UserID: uid, TabID: "b"},
@@ -64,7 +63,7 @@ func TestFilterTabIndexKeys(t *testing.T) {
 	t.Run("unwraps every survivor for binding", func(t *testing.T) {
 		// The survivors' whole purpose is to be bound, so Owner() must never be
 		// the empty string a dialect would splice into the IN-list.
-		got, _ := store.FilterTabIndexKeys([]store.TabIndexKey{
+		got, _ := FilterTabIndexKeys([]TabIndexKey{
 			{UserID: uid, TabID: "a"},
 			{UserID: userid.UserID{}, TabID: "blank"},
 			{UserID: userid.MustNew("u-other"), TabID: "b"},
@@ -76,11 +75,11 @@ func TestFilterTabIndexKeys(t *testing.T) {
 	})
 
 	t.Run("empty input", func(t *testing.T) {
-		bound, dropped := store.FilterTabIndexKeys(nil)
+		bound, dropped := FilterTabIndexKeys(nil)
 		assert.Empty(t, bound)
 		assert.Zero(t, dropped)
 
-		bound, dropped = store.FilterTabIndexKeys([]store.TabIndexKey{})
+		bound, dropped = FilterTabIndexKeys([]TabIndexKey{})
 		assert.Empty(t, bound)
 		assert.Zero(t, dropped)
 	})
@@ -96,7 +95,7 @@ func TestFilterTabIndexKeys(t *testing.T) {
 func TestFilterTabIndexKeys_ReportsItsDrops(t *testing.T) {
 	uid := userid.MustNew("u-real")
 
-	bound, dropped := store.FilterTabIndexKeys([]store.TabIndexKey{
+	bound, dropped := FilterTabIndexKeys([]TabIndexKey{
 		{UserID: userid.UserID{}, TabID: "blank-1"},
 		{UserID: uid, TabID: "real"},
 		{UserID: userid.UserID{}, TabID: "blank-2"},
@@ -108,7 +107,7 @@ func TestFilterTabIndexKeys_ReportsItsDrops(t *testing.T) {
 
 	// Control: a clean batch reports nothing, so a caller logging on
 	// dropped > 0 stays quiet in the normal case.
-	bound, dropped = store.FilterTabIndexKeys([]store.TabIndexKey{{UserID: uid, TabID: "real"}})
+	bound, dropped = FilterTabIndexKeys([]TabIndexKey{{UserID: uid, TabID: "real"}})
 	assert.Zero(t, dropped)
 	assert.Len(t, bound, 1)
 }

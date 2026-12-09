@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/andybalholm/brotli"
 )
 
 func init() {
@@ -64,7 +66,7 @@ func (h *handler) serveFile(w http.ResponseWriter, r *http.Request, path string)
 
 	f, err := h.fs.Open(path)
 	if err != nil {
-		return false
+		return h.tryDecompressBrotli(w, r, path)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -78,6 +80,34 @@ func (h *handler) serveFile(w http.ResponseWriter, r *http.Request, path string)
 		w.Header().Set("Content-Type", ct)
 	}
 	http.ServeContent(w, r, path, stat.ModTime(), f.(io.ReadSeeker))
+	return true
+}
+
+// tryDecompressBrotli serves an asset that is stored only as a precompressed
+// .br file (such as embedded source maps) to clients that did not advertise
+// Brotli support (for example browsers over plain HTTP to a non-localhost IP).
+func (h *handler) tryDecompressBrotli(w http.ResponseWriter, r *http.Request, originalPath string) bool {
+	f, err := h.fs.Open(originalPath + ".br")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+
+	stat, err := f.Stat()
+	if err != nil || stat.IsDir() {
+		return false
+	}
+
+	setCacheHeaders(w, originalPath)
+	if ct := mime.TypeByExtension(filepath.Ext(originalPath)); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.Header().Set("Vary", "Accept-Encoding")
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return true
+	}
+	_, _ = io.Copy(w, brotli.NewReader(f))
 	return true
 }
 

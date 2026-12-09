@@ -1,4 +1,4 @@
-package webauthn_test
+package webauthn
 
 import (
 	"context"
@@ -15,20 +15,20 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/hub/webauthn"
+
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-func newMigratedWebAuthnService(t *testing.T) (*webauthn.Service, store.TestableStore, *webauthn.SessionStore) {
+func newMigratedWebAuthnService(t *testing.T) (*Service, store.TestableStore, *SessionStore) {
 	t.Helper()
 	st, err := sqlite.OpenTestable(":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(context.Background()))
 
-	sessions := webauthn.NewSessionStore()
-	svc, err := webauthn.NewService(webauthn.RPConfig{
+	sessions := NewSessionStore()
+	svc, err := NewService(RPConfig{
 		RPID:          "localhost",
 		RPDisplayName: "LeapMux",
 		RPOrigins:     []string{"http://localhost"},
@@ -68,7 +68,7 @@ func TestVerifyRegistration_KeepsTheCeremonyGuards(t *testing.T) {
 		sessionID, _, err := svc.BeginRegistration(context.Background(), owner, "")
 		require.NoError(t, err)
 		_, err = svc.VerifyRegistration(context.Background(), other, sessionID, "{}")
-		require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid,
+		require.ErrorIs(t, err, ErrCeremonyInvalid,
 			"a ceremony belongs to the user who started it")
 	})
 
@@ -82,13 +82,13 @@ func TestVerifyRegistration_KeepsTheCeremonyGuards(t *testing.T) {
 		require.Error(t, first)
 
 		_, second := svc.VerifyRegistration(context.Background(), owner, sessionID, "{}")
-		require.ErrorIs(t, second, webauthn.ErrCeremonyInvalid,
+		require.ErrorIs(t, second, ErrCeremonyInvalid,
 			"the verify half owns the single-use consume, so a replay finds no session")
 	})
 
 	t.Run("refuses an unknown session", func(t *testing.T) {
 		_, err := svc.VerifyRegistration(context.Background(), owner, id.Generate(), "{}")
-		require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid)
+		require.ErrorIs(t, err, ErrCeremonyInvalid)
 	})
 }
 
@@ -99,7 +99,7 @@ func TestStoreCredential_DefaultsTheFriendlyName(t *testing.T) {
 	svc, st, _ := newMigratedWebAuthnService(t)
 	userID := seedUser(t, st)
 
-	cred := webauthn.FinishedSignUpCredential{
+	cred := FinishedSignUpCredential{
 		CredentialID: []byte("credential-id"),
 		PublicKey:    []byte("public-key"),
 		SignCount:    0,
@@ -108,7 +108,7 @@ func TestStoreCredential_DefaultsTheFriendlyName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Passkey", row.FriendlyName)
 
-	named, err := svc.StoreCredential(context.Background(), st, id.Generate(), userID, webauthn.FinishedSignUpCredential{
+	named, err := svc.StoreCredential(context.Background(), st, id.Generate(), userID, FinishedSignUpCredential{
 		CredentialID: []byte("credential-id-2"), PublicKey: []byte("public-key"),
 	}, "Work laptop")
 	require.NoError(t, err)
@@ -118,7 +118,7 @@ func TestStoreCredential_DefaultsTheFriendlyName(t *testing.T) {
 func TestBeginSignUp_AllocatesStableUserID(t *testing.T) {
 	svc, _, sessions := newMigratedWebAuthnService(t)
 
-	sessionID, optionsJSON, err := svc.BeginSignUp(context.Background(), webauthn.SignupDraft{
+	sessionID, optionsJSON, err := svc.BeginSignUp(context.Background(), SignupDraft{
 		Username:    "newuser",
 		Email:       "new@example.com",
 		DisplayName: "New User",
@@ -129,7 +129,7 @@ func TestBeginSignUp_AllocatesStableUserID(t *testing.T) {
 
 	sess, ok := sessions.Get(sessionID)
 	require.True(t, ok)
-	assert.Equal(t, webauthn.KindSignup, sess.Kind)
+	assert.Equal(t, KindSignup, sess.Kind)
 	assert.True(t, sess.UserID.IsZero(), "signup ceremony has no user id yet")
 	assert.NotEmpty(t, sess.SignupDraft.UserID)
 	assert.Equal(t, "newuser", sess.SignupDraft.Username)
@@ -238,7 +238,7 @@ func TestBeginRegistration_StoresSessionInMemory(t *testing.T) {
 
 	sess, ok := sessions.Get(sessionID)
 	require.True(t, ok)
-	assert.Equal(t, webauthn.KindRegister, sess.Kind)
+	assert.Equal(t, KindRegister, sess.Kind)
 	assert.Equal(t, userID, sess.UserID.String())
 	require.NotNil(t, sess.SessionData)
 	assert.NotEmpty(t, sess.SessionData.Challenge)
@@ -291,11 +291,11 @@ func TestBeginElevation_ConstrainsAllowCredentials(t *testing.T) {
 }
 
 func TestRejectIfCloneWarning(t *testing.T) {
-	assert.NoError(t, webauthn.RejectIfCloneWarning(nil))
-	assert.NoError(t, webauthn.RejectIfCloneWarning(&gowebauthn.Credential{}))
-	assert.ErrorIs(t, webauthn.RejectIfCloneWarning(&gowebauthn.Credential{
+	assert.NoError(t, RejectIfCloneWarning(nil))
+	assert.NoError(t, RejectIfCloneWarning(&gowebauthn.Credential{}))
+	assert.ErrorIs(t, RejectIfCloneWarning(&gowebauthn.Credential{
 		Authenticator: gowebauthn.Authenticator{CloneWarning: true},
-	}), webauthn.ErrCloneDetected)
+	}), ErrCloneDetected)
 }
 
 // TestBeginSignUpAllocatesItsOwnUserID pins that a caller cannot choose a
@@ -312,7 +312,7 @@ func TestBeginSignUpAllocatesItsOwnUserID(t *testing.T) {
 	svc, _, _ := newMigratedWebAuthnService(t)
 
 	const attackerChosen = "victim-user-id"
-	_, optionsJSON, err := svc.BeginSignUp(context.Background(), webauthn.SignupDraft{
+	_, optionsJSON, err := svc.BeginSignUp(context.Background(), SignupDraft{
 		UserID:      attackerChosen,
 		Username:    "newcomer",
 		Email:       "newcomer@example.com",
@@ -395,7 +395,7 @@ func TestVerifyRecoveryRegistration_TokenMismatchDoesNotConsume(t *testing.T) {
 	require.NoError(t, err)
 
 	_, _, err = svc.VerifyRecoveryRegistration(context.Background(), sessionID, "{}", "other-hash")
-	require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid)
+	require.ErrorIs(t, err, ErrCeremonyInvalid)
 
 	_, ok := sessions.Get(sessionID)
 	require.True(t, ok, "a hash mismatch must leave the ceremony session in place")
@@ -441,7 +441,7 @@ func TestFinishElevationReturnsTheExactVerifiedRegistrationIdentity(t *testing.T
 	require.NoError(t, err)
 	assert.NotNil(t, row.LastUsedAt)
 	replay, err := svc.FinishElevation(t.Context(), userID, ceremonyID, assertion)
-	require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid)
+	require.ErrorIs(t, err, ErrCeremonyInvalid)
 	assert.Empty(t, replay.RowID)
 	assert.Empty(t, replay.CredentialID)
 }
@@ -500,16 +500,16 @@ func TestCeremonyRejectsStaleUserAuthGeneration(t *testing.T) {
 	require.EqualValues(t, 1, n)
 
 	_, _, err = svc.FinishLogin(t.Context(), loginID, loginAssertion)
-	require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid, "FinishLogin must reject a ceremony from an older auth_generation")
+	require.ErrorIs(t, err, ErrCeremonyInvalid, "FinishLogin must reject a ceremony from an older auth_generation")
 
 	_, err = svc.FinishElevation(t.Context(), userID, elevID, elevAssertion)
-	require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid, "FinishElevation must reject a ceremony from an older auth_generation")
+	require.ErrorIs(t, err, ErrCeremonyInvalid, "FinishElevation must reject a ceremony from an older auth_generation")
 
 	_, err = svc.VerifyRegistration(t.Context(), userID, secondRegID, secondAttestation)
-	require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid, "VerifyRegistration must reject a ceremony from an older auth_generation")
+	require.ErrorIs(t, err, ErrCeremonyInvalid, "VerifyRegistration must reject a ceremony from an older auth_generation")
 
 	_, _, err = svc.VerifyRecoveryRegistration(t.Context(), recID, recAttestation, recoveryTokenHash)
-	require.ErrorIs(t, err, webauthn.ErrCeremonyInvalid, "VerifyRecoveryRegistration must reject a ceremony from an older auth_generation")
+	require.ErrorIs(t, err, ErrCeremonyInvalid, "VerifyRecoveryRegistration must reject a ceremony from an older auth_generation")
 	_, ok := sessions.Get(recID)
 	assert.False(t, ok, "VerifyRecoveryRegistration must consume the stale recovery session")
 }

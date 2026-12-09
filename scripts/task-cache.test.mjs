@@ -575,7 +575,9 @@ describe('task build cache', () => {
     'build-backend-docker',
     'build-desktop-sidecar',
     'lint-backend',
+    'lint-backend-cross-os',
     'lint-desktop',
+    'lint-desktop-cross-os',
   ])('checks every Go workspace manifest for %s', (target) => {
     const dir = fixture()
     const file = join(dir, 'Taskfile.yaml')
@@ -633,17 +635,39 @@ describe('task build cache', () => {
   })
 
   it.each([
-    'VERSION=2.0.0',
-    'COMMIT_HASH=def456',
-    'BRANCH=feature',
     'LEAPMUX_DEV=1',
-    'BUILD_TIME=explicit',
-  ])('invalidates changed build metadata: %s', (option) => {
+    'NODE_ENV=development',
+  ])('invalidates build-frontend on changed frontend build option: %s', (option) => {
     const dir = fixture()
     run(dir, 'build-frontend')
     expect(run(dir, 'build-frontend', option)).toContain('build-frontend')
     expect(run(dir, 'build-frontend', option)).toEqual([])
     expect(run(dir, 'build-frontend')).toContain('build-frontend')
+  })
+
+  it.each([
+    'VERSION=2.0.0',
+    'COMMIT_HASH=def456',
+    'COMMIT_TIME=2026-02-01T00:00:00Z',
+    'BRANCH=feature',
+    'BUILD_TIME=explicit',
+  ])('keeps build-frontend cached when only Go build metadata changes: %s', (option) => {
+    const dir = fixture()
+    run(dir, 'build-frontend')
+    expect(run(dir, 'build-frontend', option)).toEqual([])
+  })
+
+  it.each([
+    'VERSION=2.0.0',
+    'COMMIT_HASH=def456',
+    'BRANCH=feature',
+    'BUILD_TIME=explicit',
+  ])('invalidates build-backend on changed build metadata: %s', (option) => {
+    const dir = fixture()
+    run(dir, 'build-backend')
+    expect(run(dir, 'build-backend', option)).toContain('build-backend')
+    expect(run(dir, 'build-backend', option)).toEqual([])
+    expect(run(dir, 'build-backend')).toContain('build-backend')
   })
 
   it('does not rebuild frontend assets for a test-only edit', () => {
@@ -924,7 +948,12 @@ describe('task build cache', () => {
       : ['build-backend'])
   })
 
-  it.each(['build-backend', 'build-backend-docker', 'lint-backend'])('invalidates %s when a CLI embed changes', (target) => {
+  it.each([
+    'build-backend',
+    'build-backend-docker',
+    'lint-backend',
+    'lint-backend-cross-os',
+  ])('invalidates %s when a CLI embed changes', (target) => {
     const dir = fixture()
     const guide = 'backend/internal/cli/control/cmd/guide/agent-guide.md'
     const completion = 'backend/cmd/leapmux/completion_elvish.elv'
@@ -946,6 +975,7 @@ describe('task build cache', () => {
     'build-backend',
     'build-backend-docker',
     'lint-backend',
+    'lint-backend-cross-os',
     'build-desktop-sidecar',
   ])('re-embeds skills and invalidates %s when a skill source changes', (target) => {
     const dir = fixture()
@@ -998,33 +1028,28 @@ writeFileSync('../leapmux', 'docker')
     expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
   })
 
-  it.each(['build-frontend', 'build-backend'])('passes build metadata as data through %s', (target) => {
+  it('passes build metadata as data through build-backend', () => {
     const dir = fixture()
-    run(dir, target)
+    run(dir, 'build-backend')
     const file = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
     const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    const frontend = target === 'build-frontend'
-    const commandText = frontend ? 'bun run build' : 'go build'
-    const command = production.tasks[target].cmds.find(cmd => typeof cmd === 'string' && cmd.includes(commandText))
-    config.tasks[target].cmds = config.tasks[target].cmds.map(cmd =>
-      cmd === `bun fixture.mjs ${target}`
-        ? command.replace(commandText, 'bun metadata.mjs')
+    const command = production.tasks['build-backend'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('go build'))
+    config.tasks['build-backend'].cmds = config.tasks['build-backend'].cmds.map(cmd =>
+      cmd === 'bun fixture.mjs build-backend'
+        ? command.replace('go build', 'bun metadata.mjs')
         : cmd,
     )
     writeFileSync(file, Bun.YAML.stringify(config))
-    const moduleDir = frontend ? 'frontend' : 'backend'
-    write(dir, `${moduleDir}/metadata.mjs`, `
+    write(dir, 'backend/metadata.mjs', `
 import { writeFileSync } from 'node:fs'
-writeFileSync('metadata-result', JSON.stringify({ args: process.argv.slice(2), branch: process.env.LEAPMUX_BRANCH }))
+writeFileSync('metadata-result', JSON.stringify({ args: process.argv.slice(2) }))
 `)
     const branch = 'literal$((1+2))$(>injected)'
-    run(dir, target, `BRANCH=${branch}`)
-    expect(existsSync(join(dir, moduleDir, 'injected'))).toBe(false)
-    const result = JSON.parse(readFileSync(join(dir, moduleDir, 'metadata-result'), 'utf8'))
-    expect(frontend
-      ? result.branch
-      : result.args.join(' ')).toContain(branch)
+    run(dir, 'build-backend', `BRANCH=${branch}`)
+    expect(existsSync(join(dir, 'backend', 'injected'))).toBe(false)
+    const result = JSON.parse(readFileSync(join(dir, 'backend', 'metadata-result'), 'utf8'))
+    expect(result.args.join(' ')).toContain(branch)
   })
 
   it.each(['missing', 'modified'])('repairs a %s registry dependency file with the real package manager', async (damage) => {

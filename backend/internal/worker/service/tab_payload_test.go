@@ -1,4 +1,4 @@
-package service_test
+package service
 
 import (
 	"context"
@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/internal/worker/service"
 )
 
 // Every fixture path in this file and in orphan_reconciler_test.go goes through
@@ -40,16 +39,16 @@ import (
 
 // newTabPayloadTestStore creates a worker DB and TabPayloadStore for
 // tests. Returns the store along with the bus so tests can subscribe.
-func newTabPayloadTestStore(t *testing.T) (*service.TabPayloadStore, *service.PrivateEventsBus, *db.Queries) {
+func newTabPayloadTestStore(t *testing.T) (*TabPayloadStore, *PrivateEventsBus, *db.Queries) {
 	t.Helper()
 	sqlDB, err := workerdb.Open(":memory:", sqlitedb.Config{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, workerdb.Migrate(context.Background(), sqlDB))
 	q := db.New(sqlDB)
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	t.Cleanup(bus.Stop)
-	return service.NewTabPayloadStore(q, bus, &service.WorktreeLifecycle{}), bus, q
+	return NewTabPayloadStore(q, bus, &WorktreeLifecycle{}), bus, q
 }
 
 func TestTabPayload_RegisterAndGet(t *testing.T) {
@@ -57,7 +56,7 @@ func TestTabPayload_RegisterAndGet(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayloadIn(testutil.NativeAbsPath("/repo/pkg/README.md"), testutil.NativeAbsPath("/repo")),
 	}))
 	loc, err := store.Get(ctx, "user-1", "t1")
@@ -76,7 +75,7 @@ func TestTabPayload_RegisterWithoutWorkingDirFallsBackToFileDir(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayload(testutil.NativeAbsPath("/repo/pkg/README.md")),
 	}))
 	loc, err := store.Get(ctx, "user-1", "t1")
@@ -94,7 +93,7 @@ func TestTabPayload_RegisterTreatsBlankWorkingDirAsAbsent(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayloadIn(testutil.NativeAbsPath("/repo/pkg/README.md"), "   "),
 	}))
 	loc, err := store.Get(ctx, "user-1", "t1")
@@ -114,7 +113,7 @@ func TestTabPayload_RegisterRefusesRelativeWorkingDir(t *testing.T) {
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
 	for _, dir := range []string{".", "..", "../peer-repo", "src", "./x"} {
-		err := store.Register(ctx, service.RegisterTabPayloadParams{
+		err := store.Register(ctx, RegisterTabPayloadParams{
 			UserID: "user-1", TabID: "t1", Payload: filePayloadIn(testutil.NativeAbsPath("/repo/pkg/README.md"), dir),
 		})
 		require.Error(t, err, "working_dir %q must be refused", dir)
@@ -124,7 +123,7 @@ func TestTabPayload_RegisterRefusesRelativeWorkingDir(t *testing.T) {
 		// what happened on Windows while these fixtures were POSIX literals.
 		assert.Contains(t, err.Error(), "working_dir must be absolute")
 		_, getErr := store.Get(ctx, "user-1", "t1")
-		assert.ErrorIs(t, getErr, service.ErrTabPayloadNotFound,
+		assert.ErrorIs(t, getErr, ErrTabPayloadNotFound,
 			"a refused registration must not leave a row behind")
 	}
 }
@@ -138,10 +137,10 @@ func TestTabPayload_RegisterOverwritesWorkingDir(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayloadIn(testutil.NativeAbsPath("/repo/a.go"), testutil.NativeAbsPath("/repo")),
 	}))
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayloadIn(testutil.NativeAbsPath("/wt/a.go"), testutil.NativeAbsPath("/wt")),
 	}))
 	loc, err := store.Get(ctx, "user-1", "t1")
@@ -155,7 +154,7 @@ func TestTabPayload_GetMissingReturnsNotFound(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	_, err := store.Get(context.Background(), "user-1", "ghost")
-	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
+	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 }
 
 func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
@@ -163,7 +162,7 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 
 	store, bus, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayload(testutil.NativeAbsPath("/repo/a.go")),
 	}))
 
@@ -203,7 +202,7 @@ func TestTabPayload_RevokeRemovesAndEmits(t *testing.T) {
 
 	// Row gone.
 	_, err := store.Get(ctx, "user-1", "t1")
-	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
+	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 }
 
 // The bootstrap snapshot replays every row the CALLER owns, and only those.
@@ -219,11 +218,11 @@ func TestTabPayload_SnapshotForOwnerBindsTheOwner(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: filePayload(testutil.NativeAbsPath("/mine-a"))}))
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t2", Payload: filePayload(testutil.NativeAbsPath("/mine-b"))}))
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-2", TabID: "t3", Payload: filePayload(testutil.NativeAbsPath("/theirs"))}))
 
 	mine, err := store.SnapshotForOwner(ctx, userid.MustNew("user-1"))
@@ -251,7 +250,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 
 	store, bus, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "tBootstrap", Payload: filePayload(testutil.NativeAbsPath("/repo/seed")),
 	}))
 
@@ -287,7 +286,7 @@ func TestTabPayload_SnapshotAndSubscribe_RaceFreeBootstrap(t *testing.T) {
 
 	// A live Register after subscribe should arrive after the bootstrap
 	// snapshot.
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "tLive", Payload: filePayload(testutil.NativeAbsPath("/repo/live")),
 	}))
 
@@ -310,7 +309,7 @@ func TestTabPayload_RegisterRequiresAllFields(t *testing.T) {
 	t.Parallel()
 
 	store, _, _ := newTabPayloadTestStore(t)
-	cases := []service.RegisterTabPayloadParams{
+	cases := []RegisterTabPayloadParams{
 		{UserID: "", TabID: "t1", Payload: filePayload(testutil.NativeAbsPath("/p"))},
 		{UserID: "user-1", TabID: "", Payload: filePayload(testutil.NativeAbsPath("/p"))},
 		{UserID: "user-1", TabID: "t1", Payload: filePayload("")},
@@ -354,7 +353,7 @@ func TestTabPayloadStore_RefusesBlankOwner(t *testing.T) {
 	}), "the schema must refuse a blank owner even when sqlc is driven directly")
 
 	// A real owner's row, which every control below resolves against.
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "shared-tab", Payload: filePayload(testutil.NativeAbsPath("/real/a.go")),
 	}))
 
@@ -364,7 +363,7 @@ func TestTabPayloadStore_RefusesBlankOwner(t *testing.T) {
 	t.Run("get", func(t *testing.T) {
 		_, err := store.Get(ctx, "", "shared-tab")
 		require.Error(t, err)
-		assert.NotErrorIs(t, err, service.ErrTabPayloadNotFound,
+		assert.NotErrorIs(t, err, ErrTabPayloadNotFound,
 			"a blank owner is a caller bug, not a missing row")
 
 		loc, err := store.Get(ctx, "user-1", "shared-tab")
@@ -399,7 +398,7 @@ func TestTabPayload_ImageArm(t *testing.T) {
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
 
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "img-1", Payload: imagePayload("agent-1", 42, 1, testutil.NativeAbsPath("/repo")),
 	}))
 
@@ -429,7 +428,7 @@ func TestTabPayload_ImageArm(t *testing.T) {
 		{"negative index", imagePayload("agent-1", 42, -1, "")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			err := store.Register(ctx, service.RegisterTabPayloadParams{
+			err := store.Register(ctx, RegisterTabPayloadParams{
 				UserID: "user-1", TabID: "img-bad", Payload: c.payload,
 			})
 			require.Error(t, err)
@@ -451,17 +450,17 @@ func TestTabPayload_BrowserBranch(t *testing.T) {
 	}
 	for i, url := range []string{"", "https://example.com", "about:blank"} {
 		tabID := fmt.Sprintf("browser-%d", i)
-		require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserPayload(url)}), url)
+		require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{UserID: "user-1", TabID: tabID, Payload: browserPayload(url)}), url)
 		tabType, err := store.TabTypeOf(ctx, "user-1", tabID)
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_BROWSER, tabType, url)
 	}
 	for _, url := range []string{"file:///", "javascript:alert(1)", "http://[::1"} {
-		err := store.Register(ctx, service.RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-bad", Payload: browserPayload(url)})
+		err := store.Register(ctx, RegisterTabPayloadParams{UserID: "user-1", TabID: "browser-bad", Payload: browserPayload(url)})
 		require.Error(t, err, url)
 	}
 	_, err := store.Get(ctx, "user-1", "browser-bad")
-	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
+	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 }
 
 // TestTabPayload_RefusesAPayloadWithNoKind pins the default branch: a payload
@@ -470,7 +469,7 @@ func TestTabPayload_RefusesAPayloadWithNoKind(t *testing.T) {
 	t.Parallel()
 
 	store, _, _ := newTabPayloadTestStore(t)
-	err := store.Register(context.Background(), service.RegisterTabPayloadParams{
+	err := store.Register(context.Background(), RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "t1", Payload: &leapmuxv1.TabPayload{WorkingDir: testutil.NativeAbsPath("/repo")},
 	})
 	require.Error(t, err)
@@ -486,7 +485,7 @@ func TestTabPayload_ImageWorkingDirIsNotDerived(t *testing.T) {
 
 	store, _, _ := newTabPayloadTestStore(t)
 	ctx := context.Background()
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "img-1", Payload: imagePayload("agent-1", 7, 0, ""),
 	}))
 
@@ -529,26 +528,26 @@ func TestTabPayload_CallerFaultsCarryTheInvalidSentinel(t *testing.T) {
 
 	cases := []struct {
 		name   string
-		params service.RegisterTabPayloadParams
+		params RegisterTabPayloadParams
 	}{
 		{
 			name:   "a missing required field",
-			params: service.RegisterTabPayloadParams{UserID: "user-1", TabID: "", Payload: filePayload(testutil.NativeAbsPath("/repo/a.txt"))},
+			params: RegisterTabPayloadParams{UserID: "user-1", TabID: "", Payload: filePayload(testutil.NativeAbsPath("/repo/a.txt"))},
 		},
 		{
 			name:   "a payload that specifies no kind",
-			params: service.RegisterTabPayloadParams{UserID: "user-1", TabID: "t1", Payload: &leapmuxv1.TabPayload{}},
+			params: RegisterTabPayloadParams{UserID: "user-1", TabID: "t1", Payload: &leapmuxv1.TabPayload{}},
 		},
 		{
 			name:   "a relative file path",
-			params: service.RegisterTabPayloadParams{UserID: "user-1", TabID: "t1", Payload: filePayload("a.txt")},
+			params: RegisterTabPayloadParams{UserID: "user-1", TabID: "t1", Payload: filePayload("a.txt")},
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := store.Register(ctx, tc.params)
 			require.Error(t, err)
-			assert.ErrorIs(t, err, service.ErrInvalidTabPayload,
+			assert.ErrorIs(t, err, ErrInvalidTabPayload,
 				"the handler branches on this sentinel to pick invalid-argument over internal")
 		})
 	}
@@ -567,9 +566,9 @@ func TestTabPayload_TabTypeOfReportsNotFoundDistinctly(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := store.TabTypeOf(ctx, "user-1", "never-registered")
-	assert.ErrorIs(t, err, service.ErrTabPayloadNotFound)
+	assert.ErrorIs(t, err, ErrTabPayloadNotFound)
 
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "img-1", Payload: imagePayload("agent-1", 7, 0, testutil.NativeAbsPath("/repo")),
 	}))
 	got, err := store.TabTypeOf(ctx, "user-1", "img-1")
@@ -606,7 +605,7 @@ func TestTabPayload_ArtifactLibraryPreservesBlobWorkingDirWithoutSQLWorkingDir(t
 	ctx := context.Background()
 	wantDir := testutil.NativeAbsPath("/repo/worktree-a")
 
-	require.NoError(t, store.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, store.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1",
 		TabID:  "lib-1",
 		Payload: &leapmuxv1.TabPayload{

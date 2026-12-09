@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -63,7 +63,7 @@ func TestDownloadInProgressOnARealPageEndsWithItsContext(t *testing.T) {
 	defer cancel()
 	selectorClick(t, ctx, s, "#dl")
 	var started *leapmuxv1.BrowserDownload
-	eventually(t, "the download's progress", func() bool {
+	integrationEventually(t, "the download's progress", func() bool {
 		downloads := s.Downloads().GetDownloads()
 		if len(downloads) != 1 || downloads[0].GetBytes() == 0 {
 			return false
@@ -83,7 +83,7 @@ func TestDownloadInProgressOnARealPageEndsWithItsContext(t *testing.T) {
 
 	h.manager.SuspendSession("tab-slow-download")
 	assert.Empty(t, s.Downloads().GetDownloads(), "the download ended with the browser context")
-	eventually(t, "the partial file to go", func() bool {
+	integrationEventually(t, "the partial file to go", func() bool {
 		_, err := os.Stat(partial)
 		return errors.Is(err, os.ErrNotExist)
 	})

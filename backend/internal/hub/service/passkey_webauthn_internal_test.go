@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,9 +81,7 @@ func TestClassifyWebAuthnError_CoversEveryExportedSentinel(t *testing.T) {
 	}
 
 	// The declarations the package actually exports.
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "webauthn", "service.go"))
+	src, err := os.ReadFile(filepath.Join("..", "webauthn", "service.go"))
 	require.NoError(t, err, "the sentinel declarations must stay findable")
 
 	declared := regexp.MustCompile(`(?m)^var (Err\w+) = errors\.New\(`).FindAllStringSubmatch(string(src), -1)

@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // activeTitleIs accepts a state whose active page shows title.
@@ -31,7 +30,7 @@ func TestSessionReopensTheLastPageThatTheBrowserClosed(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	require.NoError(t, browser.CloseTargetForTest(ctx, s, "p1"))
+	require.NoError(t, CloseTargetForTest(ctx, s, "p1"))
 	state := waitState(t, s, "the reopened page", func(st *leapmuxv1.BrowserState) bool {
 		return st.GetActivePageId() == "p2" && activeTitleIs("Reopened")(st)
 	})
@@ -56,7 +55,7 @@ func TestSessionStartsANewBrowserAfterTheOldOneWasKilled(t *testing.T) {
 
 	pids := h.manager.BrowserPIDs()
 	require.Len(t, pids, 1)
-	runs, err := os.ReadDir(browser.RunDir(h.dataDir))
+	runs, err := os.ReadDir(RunDir(h.dataDir))
 	require.NoError(t, err)
 	require.Len(t, runs, 1, "the running browser has one run directory")
 	process, err := os.FindProcess(pids[0])
@@ -68,11 +67,11 @@ func TestSessionStartsANewBrowserAfterTheOldOneWasKilled(t *testing.T) {
 	})
 	assert.Equal(t, "The browser stopped unexpectedly. The next use starts it again.", state.GetStatusMessage())
 	assert.Empty(t, state.GetPages())
-	eventually(t, "the killed browser to leave no PID", func() bool {
+	integrationEventually(t, "the killed browser to leave no PID", func() bool {
 		return len(h.manager.BrowserPIDs()) == 0
 	})
-	eventually(t, "the run directory of the killed browser to go", func() bool {
-		entries, err := os.ReadDir(browser.RunDir(h.dataDir))
+	integrationEventually(t, "the run directory of the killed browser to go", func() bool {
+		entries, err := os.ReadDir(RunDir(h.dataDir))
 		return err == nil && len(entries) == 0
 	})
 

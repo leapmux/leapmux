@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
+import { brotliDecompressSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'bun:test'
 
 const root = resolve(import.meta.dirname, '..')
@@ -118,5 +119,48 @@ describe('generated output publication', () => {
     expect(result.stderr).toContain('Generator output is not a regular file')
     expect(readFileSync(join(dir, 'output', 'file'), 'utf8')).toBe('previous output')
     expect(readdirSync(dir).filter(name => name.startsWith('.gen-stage-'))).toEqual([])
+  })
+
+  it('publishes brotli-only files, prunes stale raw copies, and preserves mtime when unchanged', () => {
+    const dir = fixture()
+    mkdirSync(join(dir, 'source', 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'source', 'root.map'), '{"version":3,"file":"root.js"}')
+    writeFileSync(join(dir, 'source', 'assets', 'app.js'), 'bundle')
+    writeFileSync(join(dir, 'source', 'assets', 'app.js.map'), '{"version":3,"file":"app.js"}')
+    mkdirSync(join(dir, 'output', 'assets'), { recursive: true })
+    writeFileSync(join(dir, 'output', 'assets', 'app.js.map'), 'stale raw map')
+    expect(run(dir, ['--brotli-only', '**/*.map']).status).toBe(0)
+    expect(readdirSync(join(dir, 'output')).sort()).toEqual(['assets', 'file', 'root.map.br'])
+    expect(readdirSync(join(dir, 'output', 'assets')).sort()).toEqual(['app.js', 'app.js.map.br'])
+    expect(brotliDecompressSync(readFileSync(join(dir, 'output', 'root.map.br'))).toString('utf8')).toBe('{"version":3,"file":"root.js"}')
+    expect(brotliDecompressSync(readFileSync(join(dir, 'output', 'assets', 'app.js.map.br'))).toString('utf8')).toBe('{"version":3,"file":"app.js"}')
+    const before = statSync(join(dir, 'output', 'assets', 'app.js.map.br')).mtimeMs
+    expect(run(dir, ['--brotli-only', '**/*.map']).status).toBe(0)
+    expect(statSync(join(dir, 'output', 'assets', 'app.js.map.br')).mtimeMs).toBe(before)
+  })
+
+  it('handles empty brotli-only files and missing --brotli-only glob argument', () => {
+    const dir = fixture()
+    writeFileSync(join(dir, 'source', 'empty.map'), '')
+    expect(run(dir, ['--brotli-only', '**/*.map']).status).toBe(0)
+    expect(brotliDecompressSync(readFileSync(join(dir, 'output', 'empty.map.br'))).toString('utf8')).toBe('')
+    const missingArg = run(dir, ['--brotli-only'])
+    expect(missingArg.status).toBe(2)
+    expect(missingArg.stderr).toContain('--brotli-only needs GLOB')
+  })
+
+  it.skipIf(process.platform === 'win32')('replaces a destination symlink for a brotli-only output and rejects a source symlink', () => {
+    const dir = fixture()
+    writeFileSync(join(dir, 'outside'), 'keep this')
+    writeFileSync(join(dir, 'source', 'app.js.map'), '{"version":3}')
+    symlinkSync(join(dir, 'outside'), join(dir, 'output', 'app.js.map.br'))
+    expect(run(dir, ['--brotli-only', '**/*.map']).status).toBe(0)
+    expect(readFileSync(join(dir, 'outside'), 'utf8')).toBe('keep this')
+    expect(brotliDecompressSync(readFileSync(join(dir, 'output', 'app.js.map.br'))).toString('utf8')).toBe('{"version":3}')
+
+    symlinkSync(join(dir, 'source', 'app.js.map'), join(dir, 'source', 'link.map'))
+    const rejected = run(dir, ['--brotli-only', '**/*.map'])
+    expect(rejected.status).not.toBe(0)
+    expect(rejected.stderr).toContain('Generator output is not a regular file')
   })
 })

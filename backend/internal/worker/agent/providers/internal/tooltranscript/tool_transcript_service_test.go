@@ -1,4 +1,4 @@
-package tooltranscript_test
+package tooltranscript
 
 import (
 	"context"
@@ -12,8 +12,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers"
-	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/tooltranscript"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/service"
@@ -22,7 +20,7 @@ import (
 )
 
 type historicalServiceSource struct {
-	tooltranscript.SourceDefaults
+	SourceDefaults
 	captured atomic.Bool
 	reads    atomic.Int32
 	started  chan struct{}
@@ -31,8 +29,8 @@ type historicalServiceSource struct {
 }
 
 func (*historicalServiceSource) ProviderName() string { return "historical service test" }
-func (*historicalServiceSource) Locate(sessionID string) tooltranscript.Location {
-	return tooltranscript.Location{SessionKey: sessionID, Path: sessionID, Ready: sessionID != ""}
+func (*historicalServiceSource) Locate(sessionID string) Location {
+	return Location{SessionKey: sessionID, Path: sessionID, Ready: sessionID != ""}
 }
 func (*historicalServiceSource) ToolCallID(original []byte) string {
 	var value struct {
@@ -43,10 +41,10 @@ func (*historicalServiceSource) ToolCallID(original []byte) string {
 	}
 	return value.ToolCallID
 }
-func (*historicalServiceSource) ReadSupplements(context.Context, tooltranscript.Location, map[string]agent.MessageContent, bool) (map[string][]byte, error) {
+func (*historicalServiceSource) ReadSupplements(context.Context, Location, map[string]agent.MessageContent, bool) (map[string][]byte, error) {
 	return nil, nil
 }
-func (source *historicalServiceSource) CaptureSupplement(tooltranscript.Location, agent.MessageContent, agent.SpanInfo) tooltranscript.SupplementReader {
+func (source *historicalServiceSource) CaptureSupplement(Location, agent.MessageContent, agent.SpanInfo) SupplementReader {
 	if !source.captured.CompareAndSwap(false, true) {
 		return nil
 	}
@@ -105,7 +103,9 @@ func TestToolTranscriptHistoricalReadPreservesRealServiceCASAndGeometry(t *testi
 	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 	queries := db.New(sqlDB)
 	require.NoError(t, queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: ownerID, WorkingDir: t.TempDir(), AgentProvider: provider}))
-	output := service.NewOutputHandler(sqlDB, queries, service.NewWatcherManager(), agent.NewManager(providers.Registry(), nil), nil, testutil.NewQuartzMock(t))
+	registry, err := agent.NewRegistry()
+	require.NoError(t, err)
+	output := service.NewOutputHandler(sqlDB, queries, service.NewWatcherManager(), agent.NewManager(registry, nil), nil, testutil.NewQuartzMock(t))
 	t.Cleanup(output.CancelBackgroundCtx)
 	base, err := output.NewRootSink(ownerID, provider)
 	require.NoError(t, err)
@@ -114,7 +114,7 @@ func TestToolTranscriptHistoricalReadPreservesRealServiceCASAndGeometry(t *testi
 	source := &historicalServiceSource{started: make(chan struct{}), release: make(chan struct{})}
 	collision := &historicalCollisionServices{ProviderServices: base, result: make(chan historicalCASResult, 1)}
 	transcriptCtx, cancel := context.WithCancel(t.Context())
-	transcript := tooltranscript.New(transcriptCtx, collision, source)
+	transcript := New(transcriptCtx, collision, source)
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(source.release) }) }
 	t.Cleanup(func() { release(); cancel(); transcript.WaitForSupplementsForTest() })

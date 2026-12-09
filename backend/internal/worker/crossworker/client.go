@@ -446,3 +446,8 @@ func (c *Client) Close() {
 		}
 	}
 }
+
+// AcquireChannelForTest exposes channel acquisition for cross-package integration tests.
+func (c *Client) AcquireChannelForTest(ctx context.Context, workerID string, userID userid.UserID) (*tunnel.Channel, error) {
+	return c.channelFor(ctx, workerID, userID)
+}

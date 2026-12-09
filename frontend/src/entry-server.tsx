@@ -15,7 +15,6 @@ import {
   bootSplashLight,
   bootThemeScript,
 } from '~/lib/bootSplashTheme'
-import { frontendBuildInfo } from '~/lib/buildEnv'
 import { minifyInlineCss } from '~/lib/minifyInlineCss'
 
 /** Splash CSS minified once at module load — the source string is fixed. */
@@ -29,14 +28,7 @@ export default createHandler((event) => {
   return (
     <StartServer
       document={({ children, scripts }) => (
-        <html
-          lang="en"
-          data-version={frontendBuildInfo.version || undefined}
-          data-commit-hash={frontendBuildInfo.commitHash || undefined}
-          data-commit-time={frontendBuildInfo.commitTime || undefined}
-          data-build-time={frontendBuildInfo.buildTime || undefined}
-          data-branch={frontendBuildInfo.branch || undefined}
-        >
+        <html lang="en">
           <head>
             <meta charset="utf-8" />
             {/*

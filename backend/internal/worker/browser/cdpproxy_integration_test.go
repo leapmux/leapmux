@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -12,7 +12,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // cdpProxyFormPage is a page whose button changes a line of text.
@@ -22,7 +21,7 @@ const cdpProxyFormPage = `<title>Form</title>
 
 // evaluateOn evaluates an expression on a client's session and returns its
 // value as JSON.
-func evaluateOn(t *testing.T, client *browser.CDPTestClient, sessionID, expression string) json.RawMessage {
+func evaluateOn(t *testing.T, client *CDPTestClient, sessionID, expression string) json.RawMessage {
 	t.Helper()
 	answer := client.Call(sessionID, "Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true})
 	require.Nil(t, answer.Error, "evaluate %s", expression)
@@ -45,12 +44,12 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 	srv := servePages(t, map[string]string{"/": cdpProxyFormPage, "/other": `<title>Other</title><p>other</p>`})
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	s, err := h.manager.Session(ctx, browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-cdp", URL: srv.URL + "/", OwnerTabID: "agent-1"})
+	s, err := h.manager.Session(ctx, SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-cdp", URL: srv.URL + "/", OwnerTabID: "agent-1"})
 	require.NoError(t, err)
 	require.NoError(t, s.EnsureOpen(ctx))
 	other := h.open("tab-other", srv.URL+"/other")
-	otherContext := browser.ContextIDForTest(other)
-	otherPage := browser.PageTargetIDForTest(other, "p1")
+	otherContext := ContextIDForTest(other)
+	otherPage := PageTargetIDForTest(other, "p1")
 	require.NotEmpty(t, otherContext)
 	require.NotEmpty(t, otherPage)
 	waitState(t, s, "the form page", func(st *leapmuxv1.BrowserState) bool {
@@ -58,10 +57,10 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 		return page != nil && page.GetTitle() == "Form"
 	})
 
-	agent := browser.Actor{AgentTabID: "agent-1"}
+	agent := Actor{AgentTabID: "agent-1"}
 	endpoint, err := s.OpenCDPEndpoint(ctx, agent)
 	require.NoError(t, err)
-	client, _, err := browser.DialCDPForTest(t, endpoint.GetWsUrl())
+	client, _, err := DialCDPForTest(t, endpoint.GetWsUrl())
 	require.NoError(t, err)
 
 	// The connect sequence of Playwright's connectOverCDP.
@@ -88,7 +87,7 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 		} `json:"targetInfo"`
 	}
 	require.NoError(t, json.Unmarshal(attached[0].Params, &event))
-	assert.Equal(t, browser.PageTargetIDForTest(s, "p1"), event.TargetInfo.TargetID)
+	assert.Equal(t, PageTargetIDForTest(s, "p1"), event.TargetInfo.TargetID)
 	assert.Equal(t, srv.URL+"/", event.TargetInfo.URL)
 	page := event.SessionID
 
@@ -109,7 +108,7 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 	// At the browser level: no new context, and no session that the proxy did
 	// not attach, the other session's own page session included.
 	require.NotNil(t, client.Call("", "Target.createBrowserContext", map[string]any{}).Error)
-	for _, guessed := range []string{"0123456789ABCDEF0123456789ABCDEF", browser.PageSessionIDForTest(other, "p1"), browser.PageSessionIDForTest(s, "p1")} {
+	for _, guessed := range []string{"0123456789ABCDEF0123456789ABCDEF", PageSessionIDForTest(other, "p1"), PageSessionIDForTest(s, "p1")} {
 		refused := client.Call(guessed, "Runtime.evaluate", map[string]any{"expression": "document.title"})
 		require.NotNil(t, refused.Error, guessed)
 		assert.Equal(t, int64(-32001), refused.Error.Code, guessed)
@@ -163,14 +162,14 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 	// The client detaches a second session of its own page, as Playwright
 	// detaches a target that it does not follow: Chromium announces the
 	// detach, and the session is the client's no more.
-	second := client.Call("", "Target.attachToTarget", map[string]any{"targetId": browser.PageTargetIDForTest(s, "p1"), "flatten": true})
+	second := client.Call("", "Target.attachToTarget", map[string]any{"targetId": PageTargetIDForTest(s, "p1"), "flatten": true})
 	require.Nil(t, second.Error)
 	var secondSession struct {
 		SessionID string `json:"sessionId"`
 	}
 	require.NoError(t, json.Unmarshal(second.Result, &secondSession))
 	require.Nil(t, client.Call("", "Target.detachFromTarget", map[string]any{"sessionId": secondSession.SessionID}).Error)
-	client.WaitEvent("Target.detachedFromTarget", func(m browser.CDPTestMessage) bool {
+	client.WaitEvent("Target.detachedFromTarget", func(m CDPTestMessage) bool {
 		return m.SessionID == "" && strings.Contains(string(m.Params), secondSession.SessionID)
 	})
 	detached := client.Call(secondSession.SessionID, "Runtime.evaluate", map[string]any{"expression": "1"})
@@ -202,7 +201,7 @@ func TestCdpProxyServesPlaywrightsConnectSequence(t *testing.T) {
 	assert.Equal(t, websocket.StatusGoingAway, closeErr.Code)
 	assert.Equal(t, "the user took control of the browser tab", closeErr.Reason)
 
-	eventually(t, "the disconnect in the activity log", func() bool {
+	integrationEventually(t, "the disconnect in the activity log", func() bool {
 		res, err := s.Activity(&leapmuxv1.BrowserActivityQuery{Limit: 1000})
 		if err != nil || len(res.GetEntries()) == 0 {
 			return false
@@ -235,18 +234,18 @@ func TestCdpProxyDiscoveryListsOnlyTheSessionsTargets(t *testing.T) {
 	srv := servePages(t, map[string]string{"/": `<title>Mine</title>`, "/other": `<title>Other</title>`, "/other-next": `<title>Other next</title>`})
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	s, err := h.manager.Session(ctx, browser.SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-discover", URL: srv.URL + "/", OwnerTabID: "agent-1"})
+	s, err := h.manager.Session(ctx, SessionKey{UserID: userid.MustNew("user-1"), TabID: "tab-discover", URL: srv.URL + "/", OwnerTabID: "agent-1"})
 	require.NoError(t, err)
 	require.NoError(t, s.EnsureOpen(ctx))
 	other := h.open("tab-discover-other", srv.URL+"/other")
-	otherPage := browser.PageTargetIDForTest(other, "p1")
-	mine := browser.PageTargetIDForTest(s, "p1")
+	otherPage := PageTargetIDForTest(other, "p1")
+	mine := PageTargetIDForTest(s, "p1")
 	require.NotEmpty(t, otherPage)
 	require.NotEmpty(t, mine)
 
-	endpoint, err := s.OpenCDPEndpoint(ctx, browser.Actor{AgentTabID: "agent-1"})
+	endpoint, err := s.OpenCDPEndpoint(ctx, Actor{AgentTabID: "agent-1"})
 	require.NoError(t, err)
-	client, _, err := browser.DialCDPForTest(t, endpoint.GetWsUrl())
+	client, _, err := DialCDPForTest(t, endpoint.GetWsUrl())
 	require.NoError(t, err)
 	id := client.Send("", "Target.setDiscoverTargets", map[string]any{"discover": true})
 	answer, answerAt := client.Answer(id)
@@ -276,7 +275,7 @@ func TestCdpProxyDiscoveryListsOnlyTheSessionsTargets(t *testing.T) {
 		TargetID string `json:"targetId"`
 	}
 	require.NoError(t, json.Unmarshal(opened.Result, &newTarget))
-	client.WaitEvent("Target.targetCreated", func(m browser.CDPTestMessage) bool {
+	client.WaitEvent("Target.targetCreated", func(m CDPTestMessage) bool {
 		return strings.Contains(string(m.Params), newTarget.TargetID)
 	})
 

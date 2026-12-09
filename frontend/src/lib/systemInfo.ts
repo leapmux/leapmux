@@ -4,7 +4,6 @@ import { batch, createSignal } from 'solid-js'
 import { authClient, systemClient } from '~/api/clients'
 import { desktopHub, getCapabilities, isTauriApp } from '~/api/platformBridge'
 import { CaptchaProvider as GenCaptchaProvider, SoloAccess as GenSoloAccess } from '~/generated/proto/leapmux/v1/system_pb'
-import { frontendBuildInfo } from '~/lib/buildEnv'
 import { formatErrorMessage } from '~/lib/errors'
 import { ceremoniesRunInBrowser } from '~/lib/hubSite'
 import { formatLocalDateTime } from './dateFormat'
@@ -464,10 +463,6 @@ export function getBackendBuildInfo(): BuildInfo {
   return current().backendBuildInfo
 }
 
-export function getFrontendBuildInfo(): BuildInfo {
-  return frontendBuildInfo
-}
-
 const logoColor = '#0D9488'
 
 // FIGURE SPACE (U+2007) keeps each glyph column at a fixed digit-width
@@ -518,8 +513,6 @@ export function printConsoleBanner(): void {
   bannerPrinted = true
 
   const backend = getBackendBuildInfo()
-  const frontend = frontendBuildInfo
-  const same = formatVersionLine(backend) === formatVersionLine(frontend)
 
   // Build styled console.log arguments.
   // Each art line: logo portion in teal, then reset.
@@ -527,13 +520,7 @@ export function printConsoleBanner(): void {
   const styles = logoArt.flatMap(() => [`color:${logoColor};font-weight:bold`, ''])
 
   // Version info below the art.
-  if (same) {
-    lines.push(formatVersionLine(backend))
-  }
-  else {
-    lines.push(`Backend:  ${formatVersionLine(backend)}`)
-    lines.push(`Frontend: ${formatVersionLine(frontend)}`)
-  }
+  lines.push(formatVersionLine(backend))
   const year = backend.commitTime
     ? new Date(backend.commitTime).getFullYear()
     : new Date().getFullYear()
