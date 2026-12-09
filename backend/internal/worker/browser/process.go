@@ -383,10 +383,23 @@ func (p *browserProcess) release() {
 		_ = p.refuse.Close()
 	}
 	if p.runDir != "" {
-		if err := os.RemoveAll(p.runDir); err != nil {
-			slog.Warn("remove the browser's run directory", "dir", p.runDir, "error", err)
-		}
+		removeRunDir(p.runDir)
 	}
+}
+
+// removeRunDir deletes the browser's user-data directory. Windows keeps
+// Chromium's Collaboration/MessageDB locked for a moment after the process
+// tree exits, so one RemoveAll can leave the directory behind and the next
+// start then sees a leftover profile.
+func removeRunDir(dir string) {
+	var err error
+	for range 50 {
+		if err = os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	slog.Warn("remove the browser's run directory", "dir", dir, "error", err)
 }
 
 // newRefusingListener binds a loopback listener that closes every connection
