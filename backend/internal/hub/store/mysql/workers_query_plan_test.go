@@ -1,4 +1,4 @@
-package mysql_test
+package mysql
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/store"
-	mysqlstore "github.com/leapmux/leapmux/internal/hub/store/mysql"
+
 	gendb "github.com/leapmux/leapmux/internal/hub/store/mysql/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
@@ -24,7 +24,7 @@ import (
 
 func TestMySQLWorkerStateListingsReadOnlyTheRequestedPage(t *testing.T) {
 	dsn := startMySQLContainer(t)
-	st, err := mysqlstore.OpenTestable(config.MySQLConfig{DSN: dsn})
+	st, err := OpenTestable(config.MySQLConfig{DSN: dsn})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(context.Background()))

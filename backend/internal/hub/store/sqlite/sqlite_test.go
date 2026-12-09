@@ -1,4 +1,4 @@
-package sqlite_test
+package sqlite
 
 import (
 	"context"
@@ -7,12 +7,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/hub/store"
-	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
+
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 )
 
 func TestSQLiteStore(t *testing.T) {
-	st, err := sqlite.OpenTestable(":memory:")
+	st, err := OpenTestable(":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 
@@ -30,7 +30,7 @@ func TestSQLiteStore(t *testing.T) {
 			// path the suite exercises that forgets its strftime wrap fails
 			// here, not as a silent row drop in production.
 			t.Cleanup(func() {
-				require.NoError(t, sqlite.CheckCanonicalTimestamps(context.Background(), st))
+				require.NoError(t, CheckCanonicalTimestamps(context.Background(), st))
 			})
 			return st
 		},

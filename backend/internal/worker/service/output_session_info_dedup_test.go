@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -356,9 +355,7 @@ func TestSessionInfoKeysStateTheirDedupPolicy(t *testing.T) {
 		contracts.SessionInfoKeyGenerationProgressRevision: {},
 	}
 
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	contractPath := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "..",
+	contractPath := filepath.Join("..", "..", "..", "..",
 		"contracts", "session-info.json")
 	raw, err := os.ReadFile(contractPath)
 	require.NoError(t, err, "the session-info contract must stay readable at %s", contractPath)

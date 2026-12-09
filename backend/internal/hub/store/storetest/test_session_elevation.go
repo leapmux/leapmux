@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -237,7 +236,7 @@ func (s *Suite) testSessionElevation(t *testing.T) {
 			n, err := st.Sessions().SlideElevation(ctx, store.SlideSessionElevationParams{
 				SessionID:      sess.ID,
 				UserID:         userid.MustNew(user.ID),
-				WindowDeadline: slide.at.Add(auth.ElevationWindow),
+				WindowDeadline: slide.at.Add(2 * time.Hour),
 			}, slide.at)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, n, "the slide at %s must write the row it clamps", slide.at)

@@ -1,4 +1,4 @@
-package solo_test
+package solo
 
 import (
 	"context"
@@ -29,7 +29,6 @@ import (
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
-	"github.com/leapmux/leapmux/solo"
 )
 
 func testSetupAccount(t *testing.T) func(context.Context) (devtools.Account, error) {
@@ -55,7 +54,7 @@ func uniqueListenURL(t *testing.T) string {
 // startForTest runs solo.Start with NoTCP + a unique local listen URL + an
 // isolated home so the hub + worker don't touch shared state. Returns the
 // started Instance; teardown is wired through t.Cleanup.
-func startForTest(t *testing.T, localListen string, extraCfg solo.Config) *solo.Instance {
+func startIntegrationForTest(t *testing.T, localListen string, extraCfg Config) *Instance {
 	t.Helper()
 
 	locallistentest.SandboxHome(t)
@@ -78,7 +77,7 @@ func startForTest(t *testing.T, localListen string, extraCfg solo.Config) *solo.
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	inst, err := solo.Start(ctx, cfg)
+	inst, err := Start(ctx, cfg)
 	require.NoError(t, err, "solo.Start")
 	t.Cleanup(func() { require.NoError(t, inst.Stop()) })
 	return inst
@@ -94,7 +93,7 @@ func TestSoloStart_CancellingTheParentShutsTheInstanceDown(t *testing.T) {
 	t.Setenv("LEAPMUX_HUB_LISTEN", uniqueListenURL(t))
 
 	ctx, cancel := context.WithCancel(context.Background())
-	inst, err := solo.Start(ctx, solo.Config{NoTCP: true, SetupAccount: testSetupAccount(t)})
+	inst, err := Start(ctx, Config{NoTCP: true, SetupAccount: testSetupAccount(t)})
 	require.NoError(t, err, "solo.Start")
 	t.Cleanup(func() { require.NoError(t, inst.Stop()) })
 
@@ -117,7 +116,7 @@ func TestSoloStart_CancellingTheParentShutsTheInstanceDown(t *testing.T) {
 // the URL the caller requested (and not the platform default).
 func TestSoloStart_RespectsExplicitLocalListen(t *testing.T) {
 	explicit := uniqueListenURL(t)
-	inst := startForTest(t, explicit, solo.Config{})
+	inst := startIntegrationForTest(t, explicit, Config{})
 
 	assert.Equal(t, explicit, inst.LocalListenURL(),
 		"Instance.LocalListenURL should echo the configured URL")
@@ -148,7 +147,7 @@ func TestSoloStart_DefaultLocalListen(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	inst, err := solo.Start(ctx, solo.Config{
+	inst, err := Start(ctx, Config{
 		NoTCP:        true,
 		SetupAccount: testSetupAccount(t),
 	})
@@ -217,7 +216,7 @@ func TestSoloStart_WarnsOnNonLoopbackListen(t *testing.T) {
 			// only the local entry would drop the TCP address entirely.
 			t.Setenv("LEAPMUX_HUB_LISTEN", tc.listen+","+uniqueListenURL(t))
 
-			var inst *solo.Instance
+			var inst *Instance
 			var startErr error
 			// Restores stderr before returning, so the assertions below (and any
 			// require/t.Fatal output) reach the real terminal, not the pipe.
@@ -225,7 +224,7 @@ func TestSoloStart_WarnsOnNonLoopbackListen(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 
-				inst, startErr = solo.Start(ctx, solo.Config{
+				inst, startErr = Start(ctx, Config{
 					Listen:       tc.listen,
 					SetupAccount: testSetupAccount(t),
 				})
@@ -255,7 +254,7 @@ func TestSoloStart_InvalidListenEntryErrors(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, err := solo.Start(ctx, solo.Config{
+	_, err := Start(ctx, Config{
 		NoTCP: true,
 	})
 	require.Error(t, err, "solo.Start should reject an unparseable listen entry")
@@ -290,7 +289,7 @@ func TestSoloStart_SurfacesHubBindError(t *testing.T) {
 	type startResult struct{ err error }
 	done := make(chan startResult, 1)
 	go func() {
-		_, sErr := solo.Start(ctx, solo.Config{
+		_, sErr := Start(ctx, Config{
 			NoTCP: true,
 		})
 		done <- startResult{sErr}
@@ -324,7 +323,7 @@ func TestSoloStart_DoesNotAlsoLogANewServerFailure(t *testing.T) {
 	out := testutil.CaptureStderr(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, startErr = solo.Start(ctx, solo.Config{NoTCP: true})
+		_, startErr = Start(ctx, Config{NoTCP: true})
 	})
 
 	require.Error(t, startErr, "solo.Start should surface the bind failure")
@@ -358,12 +357,12 @@ func TestSoloStart_KeepsItsWorkerAcrossRestarts(t *testing.T) {
 	// Only each solo.Start call is captured: solo.Start runs logging.Setup, which
 	// installs a fresh default logger on stderr, so CaptureDefaultLogger cannot
 	// work here.
-	launch := func(t *testing.T) (*solo.Instance, string) {
+	launch := func(t *testing.T) (*Instance, string) {
 		t.Helper()
-		var inst *solo.Instance
+		var inst *Instance
 		var startErr error
 		out := testutil.CaptureStderr(t, func() {
-			inst, startErr = solo.Start(ctx, solo.Config{NoTCP: true, SetupAccount: testSetupAccount(t)})
+			inst, startErr = Start(ctx, Config{NoTCP: true, SetupAccount: testSetupAccount(t)})
 		})
 		require.NoError(t, startErr, "solo.Start; captured stderr:\n"+out)
 		return inst, out
@@ -479,7 +478,7 @@ func TestSoloStart_WaitsOutAnOrphanedLease(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	inst, err := solo.Start(ctx, solo.Config{
+	inst, err := Start(ctx, Config{
 		NoTCP:        true,
 		Args:         []string{"--listen=" + listen, "--data-dir=" + dataDir},
 		SetupAccount: testSetupAccount(t),

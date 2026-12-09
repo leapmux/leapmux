@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/authscope"
-	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -72,9 +71,9 @@ func (s *Suite) testAPITokenElevation(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, row.ElevationProvenAt)
 		require.NotNil(t, row.ElevationExpiresAt)
-		// Through the same reader the admission uses, which refuses half a
-		// stored pair.
-		assert.True(t, auth.NewElevation(row.ElevationProvenAt, row.ElevationExpiresAt).IsCurrent(at))
+		assert.WithinDuration(t, at, *row.ElevationProvenAt, time.Second)
+		assert.WithinDuration(t, at.Add(2*time.Hour), *row.ElevationExpiresAt, time.Second)
+		assert.True(t, row.ElevationExpiresAt.After(at))
 
 		dropped, err := st.APITokens().DropElevation(ctx, store.DropAPITokenElevationParams{
 			TokenID: tokenID,

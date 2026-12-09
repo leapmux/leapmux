@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"testing"
 
@@ -22,9 +21,7 @@ import (
 // A drift on either end denies every token for the affected procedure, and
 // no other test compiles both ends together.
 func TestCaptchaActionsMatchProcedureActions(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	contractPath := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "..",
+	contractPath := filepath.Join("..", "..", "..", "..",
 		"contracts", "captcha.json")
 	raw, err := os.ReadFile(contractPath)
 	require.NoError(t, err, "the captcha action contract must stay readable at %s", contractPath)

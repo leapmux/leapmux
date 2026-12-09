@@ -1,4 +1,4 @@
-package storetest_test
+package storetest
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
-	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -19,7 +19,7 @@ func newDoubleRunStore(t *testing.T) store.Store {
 	st, err := sqlite.OpenTestable(":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
-	return storetest.NewDoubleRunStore(st)
+	return NewDoubleRunStore(st)
 }
 
 // The decorator's whole value is that an ACCUMULATING callback becomes

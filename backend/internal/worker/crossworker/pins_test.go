@@ -1,4 +1,4 @@
-package crossworker_test
+package crossworker
 
 import (
 	"context"
@@ -9,12 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
 
 func TestWorkerPins_AutoPinOnFirstContact(t *testing.T) {
-	store, err := crossworker.NewPinStore(t.TempDir())
+	store, err := NewPinStore(t.TempDir())
 	require.NoError(t, err)
 	// Worker-side TOFU: first contact must succeed silently — agents
 	// can't answer interactive prompts, so the design is to auto-pin
@@ -31,7 +30,7 @@ func TestWorkerPins_AutoPinOnFirstContact(t *testing.T) {
 // Resolve decides; the commit publishes. A channel that never proves its
 // session records no pin.
 func TestWorkerPins_ResolveAloneRecordsNoPin(t *testing.T) {
-	store, err := crossworker.NewPinStore(t.TempDir())
+	store, err := NewPinStore(t.TempDir())
 	require.NoError(t, err)
 	ctx := context.Background()
 	_, err = store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x", "m", "s"))
@@ -44,7 +43,7 @@ func TestWorkerPins_ResolveAloneRecordsNoPin(t *testing.T) {
 
 func TestWorkerPins_MismatchRefusesUntilCleared(t *testing.T) {
 	dir := t.TempDir()
-	store, err := crossworker.NewPinStore(dir)
+	store, err := NewPinStore(dir)
 	require.NoError(t, err)
 	ctx := context.Background()
 	commit, err := store.Resolve(ctx, "target-worker", workerkeystest.LabeledKeyParts("x", "m", "s"))
@@ -70,7 +69,7 @@ func TestWorkerPins_MismatchRefusesUntilCleared(t *testing.T) {
 // Removing one target's pin must keep the pins of unrelated targets: the
 // remove verb identifies exactly one target worker id.
 func TestWorkerPins_RemovePreservesUnrelatedPins(t *testing.T) {
-	store, err := crossworker.NewPinStore(t.TempDir())
+	store, err := NewPinStore(t.TempDir())
 	require.NoError(t, err)
 	ctx := context.Background()
 	for _, id := range []string{"worker-A", "worker-B"} {
@@ -91,7 +90,7 @@ func TestWorkerPins_RemovePreservesUnrelatedPins(t *testing.T) {
 // call, and an empty answer would claim no pin is recorded.
 func TestWorkerPins_ListSurfacesAnUnreadableFile(t *testing.T) {
 	dir := t.TempDir()
-	store, err := crossworker.NewPinStore(dir)
+	store, err := NewPinStore(dir)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "cross_worker_pins.json"), []byte("{ not json"), 0o600))
 
@@ -103,13 +102,13 @@ func TestWorkerPins_ListSurfacesAnUnreadableFile(t *testing.T) {
 func TestWorkerPins_PersistsAcrossOpens(t *testing.T) {
 	dir := t.TempDir()
 	ctx := context.Background()
-	first, err := crossworker.NewPinStore(dir)
+	first, err := NewPinStore(dir)
 	require.NoError(t, err)
 	commit, err := first.Resolve(ctx, "worker-A", workerkeystest.LabeledKeyParts("x", "m", "s"))
 	require.NoError(t, err)
 	require.NoError(t, commit(ctx))
 
-	second, err := crossworker.NewPinStore(dir)
+	second, err := NewPinStore(dir)
 	require.NoError(t, err)
 	pins, err := second.Snapshot(ctx)
 	require.NoError(t, err)

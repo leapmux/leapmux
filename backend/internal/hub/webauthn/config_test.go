@@ -1,4 +1,4 @@
-package webauthn_test
+package webauthn
 
 import (
 	"context"
@@ -7,19 +7,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/internal/hub/servicetest"
 	"github.com/leapmux/leapmux/internal/hub/settings"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/testutil"
-	"github.com/leapmux/leapmux/internal/hub/webauthn"
 )
+
+func newWebAuthnSettingsManager(t *testing.T, st store.Store) *settings.Manager {
+	t.Helper()
+	mgr := settings.NewManager(st, settings.CoreDescriptors())
+	require.NoError(t, mgr.Load(context.Background()))
+	return mgr
+}
 
 func TestRPConfigFromSettings_UsesPublicURL(t *testing.T) {
 	st := testutil.OpenTestStore(t)
-	set := servicetest.NewSettingsManager(t, st)
+	set := newWebAuthnSettingsManager(t, st)
 	ctx := context.Background()
 	require.NoError(t, settings.KeyPublicURL.Set(ctx, set, "https://hub.example.com"))
 
-	cfg, err := webauthn.RPConfigFromSettings(set.Snapshot(ctx), "127.0.0.1:8080")
+	cfg, err := RPConfigFromSettings(set.Snapshot(ctx), "127.0.0.1:8080")
 	require.NoError(t, err)
 	assert.Equal(t, "hub.example.com", cfg.RPID)
 	assert.Equal(t, []string{"https://hub.example.com"}, cfg.RPOrigins)
@@ -27,12 +33,12 @@ func TestRPConfigFromSettings_UsesPublicURL(t *testing.T) {
 
 func TestRPConfigFromSettings_RejectsOriginlessListen(t *testing.T) {
 	st := testutil.OpenTestStore(t)
-	set := servicetest.NewSettingsManager(t, st)
+	set := newWebAuthnSettingsManager(t, st)
 	ctx := context.Background()
 
 	// Desktop local-only mode: no TCP listener, no public URL. Passkeys are
 	// cleanly unavailable instead of silently broken against a bogus origin.
-	_, err := webauthn.RPConfigFromSettings(set.Snapshot(ctx), "")
+	_, err := RPConfigFromSettings(set.Snapshot(ctx), "")
 	require.Error(t, err)
 }
 
@@ -48,10 +54,10 @@ func TestRPConfigFromSettings_RejectsOriginlessListen(t *testing.T) {
 // passkeysRunnableForOrigin report them honestly.
 func TestRPConfigFromSettings_LoopbackCollapsesToLocalhost(t *testing.T) {
 	st := testutil.OpenTestStore(t)
-	set := servicetest.NewSettingsManager(t, st)
+	set := newWebAuthnSettingsManager(t, st)
 	ctx := context.Background()
 
-	cfg, err := webauthn.RPConfigFromSettings(set.Snapshot(ctx), "127.0.0.1:8080")
+	cfg, err := RPConfigFromSettings(set.Snapshot(ctx), "127.0.0.1:8080")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"http://localhost:8080"}, cfg.RPOrigins,
 		"an IP-literal origin can run no ceremony, so it must not be allowlisted")
@@ -69,10 +75,10 @@ func TestRPConfigFromSettings_LoopbackCollapsesToLocalhost(t *testing.T) {
 
 func TestRPConfigFromSettings_WildcardListenServesLoopback(t *testing.T) {
 	st := testutil.OpenTestStore(t)
-	set := servicetest.NewSettingsManager(t, st)
+	set := newWebAuthnSettingsManager(t, st)
 	ctx := context.Background()
 
-	cfg, err := webauthn.RPConfigFromSettings(set.Snapshot(ctx), "0.0.0.0:9999")
+	cfg, err := RPConfigFromSettings(set.Snapshot(ctx), "0.0.0.0:9999")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"http://localhost:9999"}, cfg.RPOrigins)
 	assert.Equal(t, "localhost", cfg.RPID)
@@ -84,11 +90,11 @@ func TestRPConfigFromSettings_WildcardListenServesLoopback(t *testing.T) {
 // every passkey call down with an opaque configuration error.
 func TestRPConfigFromSettings_RejectsBareIPPublicURL(t *testing.T) {
 	st := testutil.OpenTestStore(t)
-	set := servicetest.NewSettingsManager(t, st)
+	set := newWebAuthnSettingsManager(t, st)
 	ctx := context.Background()
 	require.NoError(t, settings.KeyPublicURL.Set(ctx, set, "http://192.168.1.5:4327"))
 
-	_, err := webauthn.RPConfigFromSettings(set.Snapshot(ctx), "0.0.0.0:4327")
+	_, err := RPConfigFromSettings(set.Snapshot(ctx), "0.0.0.0:4327")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "domain name",
 		"the error must say what to do, because the remedy is to set public_url to a hostname")
@@ -96,11 +102,11 @@ func TestRPConfigFromSettings_RejectsBareIPPublicURL(t *testing.T) {
 
 func TestRPConfigFromSettings_AllowsOriginOnlyAllowsConfiguredOrigins(t *testing.T) {
 	st := testutil.OpenTestStore(t)
-	set := servicetest.NewSettingsManager(t, st)
+	set := newWebAuthnSettingsManager(t, st)
 	ctx := context.Background()
 	require.NoError(t, settings.KeyPublicURL.Set(ctx, set, "http://localhost:4327"))
 
-	cfg, err := webauthn.RPConfigFromSettings(set.Snapshot(ctx), "0.0.0.0:9999")
+	cfg, err := RPConfigFromSettings(set.Snapshot(ctx), "0.0.0.0:9999")
 	require.NoError(t, err)
 	assert.True(t, cfg.AllowsOrigin("http://localhost:4327"))
 	// The IP-literal spelling of the SAME host is refused: no RP ID exists

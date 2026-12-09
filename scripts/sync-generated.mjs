@@ -8,20 +8,25 @@
 //   bun scripts/sync-generated.mjs \
 //     [--base DIR] [--cwd-staging] \
 //     [--copy SRC DEST]... \
+//     [--brotli-only GLOB]... \
 //     --out SRC DEST [--out SRC DEST]... \
 //     [-- GENERATOR ARG...]
 //
 // Flags:
-//   --base DIR      Create staging below DIR. The default is the project's .tmp directory.
-//                   SQL generation uses backend/ to keep staging beside its published output.
-//                   The staging directory starts with a dot, so Go and Git ignore it.
-//   --cwd-staging   Run the generator with its working directory set to the
-//                   staging dir (sqlc reads sqlc.yaml from cwd and writes its
-//                   relative `out:` there).
-//   --copy SRC DEST Copy SRC (file or directory, recursively) into STAGING/DEST
-//                   before running the generator. Repeatable. Used to stage a
-//                   generator's inputs (sqlc.yaml + db) or, when there is no
-//                   generator, the material to publish (spinner JSON).
+//   --base DIR          Create staging below DIR. The default is the project's .tmp directory.
+//                       SQL generation uses backend/ to keep staging beside its published output.
+//                       The staging directory starts with a dot, so Go and Git ignore it.
+//   --cwd-staging       Run the generator with its working directory set to the
+//                       staging dir (sqlc reads sqlc.yaml from cwd and writes its
+//                       relative `out:` there).
+//   --copy SRC DEST     Copy SRC (file or directory, recursively) into STAGING/DEST
+//                       before running the generator. Repeatable. Used to stage a
+//                       generator's inputs (sqlc.yaml + db) or, when there is no
+//                       generator, the material to publish (spinner JSON).
+//   --brotli-only GLOB  Publish matching relative file paths (POSIX style, relative
+//                       to each --out root) only as Brotli-compressed `<file>.br`
+//                       files, omitting the uncompressed file and pruning any stale
+//                       uncompressed copy at the destination. Repeatable.
 //   --out SRC DEST  Publish STAGING/SRC into DEST (repeatable). SRC is relative
 //                   to the staging dir; DEST is the committed location.
 //   -- GENERATOR    Everything after `--` is the generator command and its args,
@@ -30,9 +35,10 @@
 //                   omit it to only stage (via --copy) and publish.
 
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
+import { brotliCompressSync, constants as zlibConstants } from 'node:zlib'
 
 // ---------------------------------------------------------------------------
 // Argument parsing
@@ -43,13 +49,21 @@ function usage(message) {
   process.exit(2)
 }
 
-/** @type {{base: string, cwdStaging: boolean, copies: Array<{src: string, dest: string}>, outs: Array<{src: string, dest: string}>, generator: string[]}} */
+/** @type {{base: string, cwdStaging: boolean, copies: Array<{src: string, dest: string}>, brotliOnly: Array<InstanceType<typeof Bun.Glob>>, outs: Array<{src: string, dest: string}>, generator: string[]}} */
 const opts = {
   base: resolve(import.meta.dirname, '..', '.tmp'),
   cwdStaging: false,
   copies: [],
+  brotliOnly: [],
   outs: [],
   generator: [],
+}
+
+const BROTLI_TEXT_OPTIONS = {
+  params: {
+    [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+    [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+  },
 }
 
 const argv = process.argv.slice(2)
@@ -68,6 +82,13 @@ for (let i = 0; i < argv.length; i++) {
       if (src == null || dest == null)
         usage('--copy needs SRC and DEST')
       opts.copies.push({ src, dest })
+      break
+    }
+    case '--brotli-only': {
+      const pattern = argv[++i]
+      if (pattern == null)
+        usage('--brotli-only needs GLOB')
+      opts.brotliOnly.push(new Bun.Glob(pattern))
       break
     }
     case '--out': {
@@ -117,38 +138,72 @@ function copyIfChanged(src, dest) {
   copyFileSync(src, dest)
 }
 
+/** Write bytes -> dest only when the bytes differ, so unchanged files keep mtime. */
+function writeBytesIfChanged(bytes, dest) {
+  const existing = lstatSync(dest, { throwIfNoEntry: false })
+  if (existing && !existing.isFile()) {
+    rmSync(dest, { recursive: true, force: true })
+  }
+  else if (existing && existing.size === bytes.length && readFileSync(dest).equals(bytes)) {
+    return
+  }
+  writeFileSync(dest, bytes)
+}
+
+function relativePath(prefix, name) {
+  return prefix
+    ? `${prefix}/${name}`
+    : name
+}
+
+function isBrotliOnly(relPath) {
+  return opts.brotliOnly.some(glob => glob.match(relPath))
+}
+
 /**
  * Make destDir match srcDir recursively.
  * Copy changed files and remove destination entries that the source no longer contains.
  * Identical files retain their modification times.
  */
-function syncTree(srcDir, destDir) {
+function syncTree(srcDir, destDir, relPrefix = '') {
   const existing = lstatSync(destDir, { throwIfNoEntry: false })
   if (existing && !existing.isDirectory())
     rmSync(destDir, { recursive: true, force: true })
   mkdirSync(destDir, { recursive: true })
 
   const srcEntries = readdirSync(srcDir, { withFileTypes: true })
-  const srcNames = new Set(srcEntries.map(e => e.name))
+  const destNames = new Set(srcEntries.map((entry) => {
+    const rel = relativePath(relPrefix, entry.name)
+    return entry.isFile() && isBrotliOnly(rel)
+      ? `${entry.name}.br`
+      : entry.name
+  }))
 
   // Prune orphans first.
   for (const entry of readdirSync(destDir, { withFileTypes: true })) {
-    if (!srcNames.has(entry.name)) {
+    if (!destNames.has(entry.name)) {
       rmSync(join(destDir, entry.name), { recursive: true, force: true })
     }
   }
 
   for (const entry of srcEntries) {
     const src = join(srcDir, entry.name)
-    const dest = join(destDir, entry.name)
+    const rel = relativePath(relPrefix, entry.name)
     if (entry.isDirectory()) {
+      const dest = join(destDir, entry.name)
       const existing = lstatSync(dest, { throwIfNoEntry: false })
       if (existing && !existing.isDirectory())
         rmSync(dest, { force: true })
-      syncTree(src, dest)
+      syncTree(src, dest, rel)
     }
     else if (entry.isFile()) {
-      copyIfChanged(src, dest)
+      if (isBrotliOnly(rel)) {
+        const compressed = brotliCompressSync(readFileSync(src), BROTLI_TEXT_OPTIONS)
+        writeBytesIfChanged(compressed, join(destDir, `${entry.name}.br`))
+      }
+      else {
+        copyIfChanged(src, join(destDir, entry.name))
+      }
     }
   }
 }

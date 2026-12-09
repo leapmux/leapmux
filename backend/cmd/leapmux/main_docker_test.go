@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"testing"
 
@@ -320,7 +319,7 @@ func (c capturedCommand) assertNotRun() {
 
 func dockerScriptPath(t *testing.T, name string) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	return filepath.Join(filepath.Dir(file), "..", "..", "..", "docker", "rootfs", "usr", "local", "bin", name)
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	return filepath.Join(wd, "..", "..", "..", "docker", "rootfs", "usr", "local", "bin", name)
 }

@@ -1,12 +1,10 @@
-package service_test
+package service
 
 import (
 	"context"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
-
-	"github.com/leapmux/leapmux/internal/worker/service"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -41,18 +39,8 @@ func filePayloadIn(filePath, workingDir string) *leapmuxv1.TabPayload {
 	}
 }
 
-// mustMarshalFilePayload is the blob a raw UpsertWorkerTabPayload writes, for
-// the tests that plant a row the store itself would refuse.
-func mustMarshalFilePayload(filePath, workingDir string) []byte {
-	blob, err := proto.Marshal(filePayloadIn(filePath, workingDir))
-	if err != nil {
-		panic(err)
-	}
-	return blob
-}
-
 // fixedReconciliationPass adapts a teardown probe for tests without publication.
-func fixedReconciliationPass(closeTab func(leapmuxv1.TabType, string, string)) func() service.TabReconciliationPass {
+func fixedReconciliationPass(closeTab func(leapmuxv1.TabType, string, string)) func() TabReconciliationPass {
 	return fixedReconciliationPassWithArchive(closeTab, ignoreHarnessArchiveState)
 }
 
@@ -75,8 +63,8 @@ type archiveApplyFunc func(context.Context, leapmuxv1.WorkspaceArchiveState, use
 func ignoreHarnessArchiveState(context.Context, leapmuxv1.WorkspaceArchiveState, userid.UserID, []*leapmuxv1.TabIdent) ([]string, error) {
 	return nil, nil
 }
-func fixedReconciliationPassWithArchive(closeTab func(leapmuxv1.TabType, string, string), applyArchive archiveApplyFunc) func() service.TabReconciliationPass {
-	return func() service.TabReconciliationPass {
+func fixedReconciliationPassWithArchive(closeTab func(leapmuxv1.TabType, string, string), applyArchive archiveApplyFunc) func() TabReconciliationPass {
+	return func() TabReconciliationPass {
 		return fixedTabReconciliationPass{closeTab: closeTab, applyArchive: applyArchive}
 	}
 }

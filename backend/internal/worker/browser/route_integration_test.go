@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 // loopbackRoute stands in for a network Worker: it dials every destination at
@@ -31,17 +30,17 @@ type loopbackRoute struct {
 	once sync.Once
 }
 
-func (r *loopbackRoute) Dial(ctx context.Context, host string, _ uint16, _ browser.EgressPin) (net.Conn, browser.EgressPin, error) {
+func (r *loopbackRoute) Dial(ctx context.Context, host string, _ uint16, _ EgressPin) (net.Conn, EgressPin, error) {
 	r.mu.Lock()
 	r.hosts[host] = true
 	r.mu.Unlock()
 	var dialer net.Dialer
 	conn, err := dialer.DialContext(ctx, "tcp", r.serverAddr)
 	if err != nil {
-		return nil, browser.EgressPin{}, err
+		return nil, EgressPin{}, err
 	}
-	return conn, browser.EgressPin{
-		Class:           browser.ClassLocal,
+	return conn, EgressPin{
+		Class:           ClassLocal,
 		LoopbackAddress: conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr(),
 	}, nil
 }
@@ -111,13 +110,13 @@ self.addEventListener('message', (e) => {
 
 	route := &loopbackRoute{serverAddr: serverAddr, hosts: map[string]bool{}, done: make(chan struct{})}
 	var opens, localDials atomic.Int32
-	h := newHarness(t, func(cfg *browser.ManagerConfig) {
-		cfg.OpenRoute = func(_ context.Context, _ userid.UserID, networkWorkerID string) (browser.Route, error) {
+	h := newHarness(t, func(cfg *ManagerConfig) {
+		cfg.OpenRoute = func(_ context.Context, _ userid.UserID, networkWorkerID string) (Route, error) {
 			opens.Add(1)
 			assert.Equal(t, "worker-net", networkWorkerID)
 			return route, nil
 		}
-		cfg.Dialer = &browser.EgressDialer{
+		cfg.Dialer = &EgressDialer{
 			LookupNetIP: func(context.Context, string, string) ([]netip.Addr, error) {
 				localDials.Add(1)
 				return nil, errors.New("a routed session resolved a name on its own Worker")
@@ -128,7 +127,7 @@ self.addEventListener('message', (e) => {
 			},
 		}
 	})
-	s, err := h.manager.Session(t.Context(), browser.SessionKey{
+	s, err := h.manager.Session(t.Context(), SessionKey{
 		UserID: userid.MustNew("user-1"), TabID: "tab-route", URL: srv.URL + "/", NetworkWorkerID: "worker-net",
 	})
 	require.NoError(t, err)
@@ -138,7 +137,7 @@ self.addEventListener('message', (e) => {
 
 	// The page sets its title after the workers finish. Chromium can finish
 	// the load and report the target's title before those responses arrive.
-	eventually(t, "every request of the page", func() bool {
+	integrationEventually(t, "every request of the page", func() bool {
 		title := evalJSONOn(t, ctx, s, "document.title")
 		if strings.HasPrefix(title, `"route-error:`) {
 			t.Fatalf("a routed request failed: %s", title)

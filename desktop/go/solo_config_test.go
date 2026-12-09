@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -59,9 +58,7 @@ func TestDesktopSoloConfig_UsesContractEnvName(t *testing.T) {
 // sidecarSource returns the source of desktop/rust/src/sidecar.rs.
 func sidecarSource(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "..", "rust", "src", "sidecar.rs"))
+	src, err := os.ReadFile(filepath.Join("..", "rust", "src", "sidecar.rs"))
 	require.NoError(t, err)
 	return string(src)
 }

@@ -9,8 +9,8 @@ import (
 	"github.com/chromedp/cdproto/target"
 )
 
-// The helpers below give the real-browser tests of package browser_test access
-// to unexported page, window, and CDP handles that the public Session API does
+// The helpers below give the real-browser integration tests access to
+// unexported page, window, and CDP handles that the public Session API does
 // not expose.
 
 // ClickForTest clicks the active page at a point of its viewport. The click

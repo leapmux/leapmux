@@ -1,4 +1,4 @@
-package store_test
+package store
 
 import (
 	"math"
@@ -10,7 +10,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/hub/store"
 )
 
 func TestUpsertUserStateParamsKeepOneImmutableSnapshot(t *testing.T) {
@@ -18,7 +17,7 @@ func TestUpsertUserStateParamsKeepOneImmutableSnapshot(t *testing.T) {
 		UserId: "owner", CurrentEpoch: 1,
 		CompactionWatermark: &leapmuxv1.HLC{Physical: 120, Logical: 7, ClientId: "canonical"},
 	}
-	params, err := store.NewUpsertUserStateParams(state)
+	params, err := NewUpsertUserStateParams(state)
 	require.NoError(t, err)
 	state.UserId, state.CurrentEpoch, state.CompactionWatermark.Physical = "changed", 8, 999
 	payload := params.StatePayload()
@@ -32,7 +31,7 @@ func TestUpsertUserStateParamsKeepOneImmutableSnapshot(t *testing.T) {
 	assert.EqualValues(t, 120, decoded.GetCompactionWatermark().GetPhysical())
 	assert.EqualValues(t, 7, decoded.GetCompactionWatermark().GetLogical())
 	assert.EqualValues(t, 120, params.CompactionPhysicalMs())
-	typ := reflect.TypeFor[store.UpsertUserStateParams]()
+	typ := reflect.TypeFor[UpsertUserStateParams]()
 	for i := range typ.NumField() {
 		assert.False(t, typ.Field(i).IsExported(), "the snapshot fields must not be independently writable")
 	}
@@ -42,7 +41,7 @@ func TestUpsertUserStateParamsDeriveEveryPhysicalValueFromThePayload(t *testing.
 	for _, watermark := range []*leapmuxv1.HLC{
 		nil, {}, {Physical: -1}, {Physical: 1}, {Physical: math.MaxInt64},
 	} {
-		params, err := store.NewUpsertUserStateParams(&leapmuxv1.UserCrdtState{
+		params, err := NewUpsertUserStateParams(&leapmuxv1.UserCrdtState{
 			UserId: "owner", CurrentEpoch: 1, CompactionWatermark: watermark,
 		})
 		require.NoError(t, err)
@@ -55,9 +54,9 @@ func TestUpsertUserStateParamsDeriveEveryPhysicalValueFromThePayload(t *testing.
 
 func TestUpsertUserStateParamsRefuseAbsentIdentityAndMarshalFailures(t *testing.T) {
 	for _, state := range []*leapmuxv1.UserCrdtState{nil, {}} {
-		_, err := store.NewUpsertUserStateParams(state)
-		assert.ErrorIs(t, err, store.ErrInvalidArgument)
+		_, err := NewUpsertUserStateParams(state)
+		assert.ErrorIs(t, err, ErrInvalidArgument)
 	}
-	_, err := store.NewUpsertUserStateParams(&leapmuxv1.UserCrdtState{UserId: "\xff"})
+	_, err := NewUpsertUserStateParams(&leapmuxv1.UserCrdtState{UserId: "\xff"})
 	assert.ErrorContains(t, err, "marshal user state")
 }

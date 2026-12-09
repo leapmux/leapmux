@@ -1,4 +1,4 @@
-package service_test
+package service
 
 import (
 	"context"
@@ -20,7 +20,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/internal/worker/service"
 )
 
 // newOrphanReconcilerHarness builds a worker DB + TabPayloadStore +
@@ -31,10 +30,10 @@ import (
 // authoritative for the owner it names: `setFake("user-1", nil, nil)` means
 // "user-1 has no tabs left", which is a reap instruction for user-1 and says
 // nothing at all about anyone else.
-func newOrphanReconcilerHarness(t *testing.T, opts service.OrphanReconcilerOptions, applyArchive archiveApplyFunc) (
+func newOrphanReconcilerHarness(t *testing.T, opts OrphanReconcilerOptions, applyArchive archiveApplyFunc) (
 	*db.Queries,
-	*service.TabPayloadStore,
-	*service.OrphanReconciler,
+	*TabPayloadStore,
+	*OrphanReconciler,
 	func(string, []*leapmuxv1.WorkerTabState, error),
 	*recordingTeardown,
 ) {
@@ -44,9 +43,9 @@ func newOrphanReconcilerHarness(t *testing.T, opts service.OrphanReconcilerOptio
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	require.NoError(t, workerdb.Migrate(context.Background(), sqlDB))
 	q := db.New(sqlDB)
-	bus := service.NewPrivateEventsBus()
+	bus := NewPrivateEventsBus()
 	t.Cleanup(bus.Stop)
-	files := service.NewTabPayloadStore(q, bus, &service.WorktreeLifecycle{})
+	files := NewTabPayloadStore(q, bus, &WorktreeLifecycle{})
 
 	// Guarded: Run drives listFn on its own goroutine, so a test that changes
 	// the hub's answer while the reconciler is running (to model a channel
@@ -64,7 +63,7 @@ func newOrphanReconcilerHarness(t *testing.T, opts service.OrphanReconcilerOptio
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(testWriter{t: t}, &slog.HandlerOptions{Level: slog.LevelError}))
 	}
-	quakes := service.NewQuakeTerminalStore()
+	quakes := NewQuakeTerminalStore()
 	teardown := &recordingTeardown{q: q, files: files, quakes: quakes}
 	if opts.BeginTabReconciliation == nil {
 		opts.BeginTabReconciliation = fixedReconciliationPassWithArchive(teardown.closeTab, applyArchive)
@@ -82,7 +81,7 @@ func newOrphanReconcilerHarness(t *testing.T, opts service.OrphanReconcilerOptio
 	if opts.TabGrace == 0 {
 		opts.TabGrace = -1
 	}
-	rec := service.NewOrphanReconciler(q, listFn, opts)
+	rec := NewOrphanReconciler(q, listFn, opts)
 	setFake := func(ownerUserID string, tabs []*leapmuxv1.WorkerTabState, err error) {
 		fakeMu.Lock()
 		defer fakeMu.Unlock()
@@ -119,10 +118,10 @@ func TestNewOrphanReconciler_RequiresResumeWithHubReads(t *testing.T) {
 	}
 	factory := fixedReconciliationPass(func(leapmuxv1.TabType, string, string) {})
 	assert.Panics(t, func() {
-		service.NewOrphanReconciler(nil, listFn, service.OrphanReconcilerOptions{BeginTabReconciliation: factory})
+		NewOrphanReconciler(nil, listFn, OrphanReconcilerOptions{BeginTabReconciliation: factory})
 	})
 	assert.NotPanics(t, func() {
-		service.NewOrphanReconciler(nil, listFn, service.OrphanReconcilerOptions{BeginTabReconciliation: factory, ResumeAgents: func([]string) {}})
+		NewOrphanReconciler(nil, listFn, OrphanReconcilerOptions{BeginTabReconciliation: factory, ResumeAgents: func([]string) {}})
 	})
 }
 
@@ -130,7 +129,7 @@ func TestNewOrphanReconciler_LocalOnlyNeedsNoArchiveHooks(t *testing.T) {
 	t.Parallel()
 
 	assert.NotPanics(t, func() {
-		service.NewOrphanReconciler(nil, nil, service.OrphanReconcilerOptions{
+		NewOrphanReconciler(nil, nil, OrphanReconcilerOptions{
 			BeginTabReconciliation: fixedReconciliationPass(func(leapmuxv1.TabType, string, string) {}),
 		})
 	})
@@ -139,11 +138,11 @@ func TestNewOrphanReconciler_LocalOnlyNeedsNoArchiveHooks(t *testing.T) {
 func TestOrphanReconciler_FileTab_MissingOnHub_Revoked(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	// Local row that the hub no longer knows about.
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "ghost", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	setFake("user-1", nil, nil)
@@ -159,7 +158,7 @@ func TestOrphanReconciler_FileTab_MissingOnHub_Revoked(t *testing.T) {
 func TestOrphanReconciler_Agent_MissingOnHub_Closed(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
@@ -177,7 +176,7 @@ func TestOrphanReconciler_Agent_MissingOnHub_Closed(t *testing.T) {
 func TestOrphanReconciler_Terminal_MissingOnHub_Closed(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.UpsertTerminal(ctx, db.UpsertTerminalParams{
@@ -205,8 +204,8 @@ func TestOrphanReconciler_Terminal_MissingOnHub_Closed(t *testing.T) {
 // to fake.
 type recordingTeardown struct {
 	q      *db.Queries
-	files  *service.TabPayloadStore
-	quakes *service.QuakeTerminalStore
+	files  *TabPayloadStore
+	quakes *QuakeTerminalStore
 
 	agents    []string
 	terminals []string
@@ -252,7 +251,7 @@ func (r *recordingTeardown) closeTab(tabType leapmuxv1.TabType, userID, tabID st
 func TestOrphanReconciler_Agent_MissingOnHub_StopsInMemory(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
@@ -276,7 +275,7 @@ func TestOrphanReconciler_Agent_MissingOnHub_StopsInMemory(t *testing.T) {
 func TestOrphanReconciler_Terminal_MissingOnHub_StopsInMemory(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.UpsertTerminal(ctx, db.UpsertTerminalParams{
@@ -299,7 +298,7 @@ func TestOrphanReconciler_Terminal_MissingOnHub_StopsInMemory(t *testing.T) {
 func TestOrphanReconciler_Agent_PresentOnHub_DoesNotStop(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
@@ -329,13 +328,13 @@ func TestOrphanReconciler_Agent_PresentOnHub_DoesNotStop(t *testing.T) {
 func TestOrphanReconciler_QuakeTerminal_DirectoryStillHasATab_Survives(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "live-agent", WorkingDir: "/repo", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
-	_, created := teardown.quakes.RegisterOrAdopt(service.QuakeTerminal{ID: "quake", WorkingDir: "/repo"})
+	_, created := teardown.quakes.RegisterOrAdopt(QuakeTerminal{ID: "quake", WorkingDir: "/repo"})
 	require.True(t, created)
 	// The hub lists the agent tab and knows nothing of the quake terminal,
 	// which is the steady state for every quake panel the user ever opened.
@@ -356,13 +355,13 @@ func TestOrphanReconciler_QuakeTerminal_DirectoryStillHasATab_Survives(t *testin
 func TestOrphanReconciler_QuakeTerminal_DirectoryHasNoTabsLeft_Closed(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "ghost-agent", WorkingDir: "/repo", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
-	_, created := teardown.quakes.RegisterOrAdopt(service.QuakeTerminal{ID: "quake", WorkingDir: "/repo"})
+	_, created := teardown.quakes.RegisterOrAdopt(QuakeTerminal{ID: "quake", WorkingDir: "/repo"})
 	require.True(t, created)
 	setFake("user-1", nil, nil)
 
@@ -378,13 +377,13 @@ func TestOrphanReconciler_QuakeTerminal_DirectoryHasNoTabsLeft_Closed(t *testing
 func TestOrphanReconciler_QuakeTerminal_ATabInAnotherDirectoryIsNoReference(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
 		ID: "elsewhere", WorkingDir: "/other", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 	}))
-	_, created := teardown.quakes.RegisterOrAdopt(service.QuakeTerminal{ID: "quake", WorkingDir: "/repo"})
+	_, created := teardown.quakes.RegisterOrAdopt(QuakeTerminal{ID: "quake", WorkingDir: "/repo"})
 	require.True(t, created)
 	setFake("user-1", []*leapmuxv1.WorkerTabState{
 		{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "elsewhere"}},
@@ -399,10 +398,10 @@ func TestOrphanReconciler_QuakeTerminal_ATabInAnotherDirectoryIsNoReference(t *t
 func TestOrphanReconciler_ReapsQuakeWhenSQLiteTablesEmpty(t *testing.T) {
 	t.Parallel()
 
-	_, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	_, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
-	_, created := teardown.quakes.RegisterOrAdopt(service.QuakeTerminal{ID: "orphan-quake", WorkingDir: "/empty-worker"})
+	_, created := teardown.quakes.RegisterOrAdopt(QuakeTerminal{ID: "orphan-quake", WorkingDir: "/empty-worker"})
 	require.True(t, created)
 	setFake("user-1", nil, nil)
 
@@ -416,7 +415,7 @@ func TestOrphanReconciler_AppliesArchiveStateBeforeConvergence(t *testing.T) {
 	t.Parallel()
 
 	var calls []leapmuxv1.WorkspaceArchiveState
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, func(_ context.Context, state leapmuxv1.WorkspaceArchiveState, _ userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, func(_ context.Context, state leapmuxv1.WorkspaceArchiveState, _ userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {
 		calls = append(calls, state)
 		require.Equal(t, "agent-archived", tabs[0].GetTabId())
 		return nil, nil
@@ -446,7 +445,7 @@ func TestOrphanReconciler_ArchivePassForwardsTheResponseOwner(t *testing.T) {
 
 	received := map[leapmuxv1.WorkspaceArchiveState][]*leapmuxv1.TabIdent{}
 	owners := map[leapmuxv1.WorkspaceArchiveState]string{}
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, func(_ context.Context, state leapmuxv1.WorkspaceArchiveState, owner userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, func(_ context.Context, state leapmuxv1.WorkspaceArchiveState, owner userid.UserID, tabs []*leapmuxv1.TabIdent) ([]string, error) {
 		received[state] = append(received[state], tabs...)
 		owners[state] = owner.String()
 		return nil, nil
@@ -480,7 +479,7 @@ func TestOrphanReconciler_ArchivePassForwardsTheResponseOwner(t *testing.T) {
 func TestOrphanReconciler_ArchiveFailurePreventsConvergenceAndReaping(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, func(context.Context, leapmuxv1.WorkspaceArchiveState, userid.UserID, []*leapmuxv1.TabIdent) ([]string, error) {
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, func(context.Context, leapmuxv1.WorkspaceArchiveState, userid.UserID, []*leapmuxv1.TabIdent) ([]string, error) {
 		return nil, assert.AnError
 	})
 	require.NoError(t, q.CreateAgent(t.Context(), db.CreateAgentParams{
@@ -514,7 +513,7 @@ func TestOrphanReconciler_ResumesUnarchivedAgentsWithoutWaitingForConvergence(t 
 	now := time.Now()
 	firstApply := true
 	var resumed []string
-	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{
+	q, _, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
 		Now:      func() time.Time { return now },
 		TabGrace: 10 * time.Second,
 
@@ -554,10 +553,10 @@ func TestOrphanReconciler_ResumesUnarchivedAgentsWithoutWaitingForConvergence(t 
 func TestOrphanReconciler_ListError_DoesNotPanic_DoesNotCloseRows(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "live", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
@@ -579,14 +578,14 @@ func TestOrphanReconciler_ListError_DoesNotPanic_DoesNotCloseRows(t *testing.T) 
 func TestOrphanReconciler_TriggerRunsPassImmediately(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
 		// A long interval keeps the tick from racing with Trigger.
 		Interval: time.Hour,
 	}, ignoreHarnessArchiveState)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "ghost", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	setFake("user-1", nil, nil)
@@ -599,7 +598,7 @@ func TestOrphanReconciler_TriggerRunsPassImmediately(t *testing.T) {
 	}, 2*time.Second, 10*time.Millisecond, "startup pass should revoke the orphan")
 
 	// Add another orphan and confirm Trigger fires a fresh pass.
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "ghost2", Payload: filePayload(testutil.NativeAbsPath("/r/b.go")),
 	}))
 	rec.Trigger()
@@ -627,13 +626,13 @@ func TestOrphanReconciler_TriggerRunsPassImmediately(t *testing.T) {
 func TestOrphanReconciler_RetriesAfterHubListFailure(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
 		Interval: time.Hour,
 	}, ignoreHarnessArchiveState)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "ghost", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	// The startup pass and any retry before the switch below both fail.
@@ -679,7 +678,7 @@ func TestOrphanReconciler_RetriesAfterHubListFailure(t *testing.T) {
 // Run's own loop semantics -- the startup pass, ticks, Trigger coalescing and
 // the retry backoff -- are covered by the Trigger and retry tests below, which
 // genuinely are about the loop.
-func runOnce(ctx context.Context, rec *service.OrphanReconciler) bool {
+func runOnce(ctx context.Context, rec *OrphanReconciler) bool {
 	return rec.ReconcileOnceForTest(ctx)
 }
 
@@ -694,14 +693,14 @@ func runOnce(ctx context.Context, rec *service.OrphanReconciler) bool {
 func TestOrphanReconciler_FileTab_SharedTabIDStaysWithItsOwner(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	const sharedTabID = "file-1700000000000-1"
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-a", TabID: sharedTabID, Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-b", TabID: sharedTabID, Payload: filePayload(testutil.NativeAbsPath("/r/b.go")),
 	}))
 
@@ -736,14 +735,14 @@ func TestOrphanReconciler_FileTab_SharedTabIDStaysWithItsOwner(t *testing.T) {
 func TestOrphanReconciler_FileTab_SharedTabIDReapsOnlyTheStaleOwner(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	const sharedTabID = "file-1700000000000-1"
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-a", TabID: sharedTabID, Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-b", TabID: sharedTabID, Payload: filePayload(testutil.NativeAbsPath("/r/b.go")),
 	}))
 
@@ -774,13 +773,13 @@ func TestOrphanReconciler_FileTab_SharedTabIDReapsOnlyTheStaleOwner(t *testing.T
 func TestOrphanReconciler_FileTab_OutOfScopeOwnerIsNotReaped(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-a", TabID: "file-a", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-b", TabID: "file-b", Payload: filePayload(testutil.NativeAbsPath("/r/b.go")),
 	}))
 	// Link user-b's tab to a worktree: the reap drops that link FIRST, so an
@@ -818,14 +817,14 @@ func TestOrphanReconciler_FileTab_OutOfScopeOwnerIsNotReaped(t *testing.T) {
 func TestOrphanReconciler_UndeclaredScopeReapsNothing(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
 		// Warn-level: the skipped pass logs at Warn and the harness default
 		// only prints Errors, which would hide it.
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-a", TabID: "file-a", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	require.NoError(t, q.CreateAgent(ctx, db.CreateAgentParams{
@@ -869,7 +868,7 @@ func tabPayloadsByUser(t *testing.T, q *db.Queries, ctx context.Context) map[str
 func TestReconcileAgentsSkipsChildAgents(t *testing.T) {
 	t.Parallel()
 
-	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
+	q, _, rec, setFake, teardown := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{}, ignoreHarnessArchiveState)
 	ctx := context.Background()
 
 	// Root + child, both open, both absent from the hub. The child is linked to
@@ -923,7 +922,7 @@ func TestOrphanReconciler_OnConvergedReportsOnlyAConvergedPass(t *testing.T) {
 
 	var mu sync.Mutex
 	converged := 0
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
 		Interval: time.Hour,
 		OnConverged: func() {
 			mu.Lock()
@@ -934,7 +933,7 @@ func TestOrphanReconciler_OnConvergedReportsOnlyAConvergedPass(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "ghost", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	setFake("user-1", nil, errors.New("channel not ready"))
@@ -978,13 +977,13 @@ func TestOrphanReconciler_OnConvergedReportsOnlyAConvergedPass(t *testing.T) {
 func TestOrphanReconciler_NoOnConvergedHookIsFine(t *testing.T) {
 	t.Parallel()
 
-	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, service.OrphanReconcilerOptions{
+	q, files, rec, setFake, _ := newOrphanReconcilerHarness(t, OrphanReconcilerOptions{
 		Interval: time.Hour,
 	}, ignoreHarnessArchiveState)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	require.NoError(t, files.Register(ctx, service.RegisterTabPayloadParams{
+	require.NoError(t, files.Register(ctx, RegisterTabPayloadParams{
 		UserID: "user-1", TabID: "ghost", Payload: filePayload(testutil.NativeAbsPath("/r/a.go")),
 	}))
 	setFake("user-1", nil, nil)

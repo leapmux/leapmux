@@ -1,4 +1,4 @@
-package browser_test
+package browser
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/worker/browser"
 )
 
 func TestOfflineDocumentRendersCanvasAndBlocksFetchAndTopLevelNavigation(t *testing.T) {
@@ -34,9 +33,9 @@ func TestOfflineDocumentRendersCanvasAndBlocksFetchAndTopLevelNavigation(t *test
 
 	const tabID = "tab-offline-doc"
 	const docID = "doc-canvas-1"
-	tabDir, err := browser.TabDir(h.dataDir, browser.TabDirDocuments, tabID)
+	tabDir, err := TabDir(h.dataDir, TabDirDocuments, tabID)
 	require.NoError(t, err)
-	docDir, err := browser.ChildDir(tabDir, docID)
+	docDir, err := ChildDir(tabDir, docID)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(docDir, 0o700))
 
@@ -60,14 +59,14 @@ func TestOfflineDocumentRendersCanvasAndBlocksFetchAndTopLevelNavigation(t *test
   </script>
 </body>
 </html>`, probeSrv.URL, probeSrv.URL)
-	require.NoError(t, browser.StageDocument(docDir, "text/html; charset=utf-8", []byte(html)))
+	require.NoError(t, StageDocument(docDir, "text/html; charset=utf-8", []byte(html)))
 
-	store, err := browser.NewDocumentStore(h.dataDir, tabID)
+	store, err := NewDocumentStore(h.dataDir, tabID)
 	require.NoError(t, err)
-	s, err := h.manager.Session(ctx, browser.SessionKey{
+	s, err := h.manager.Session(ctx, SessionKey{
 		UserID:    userid.MustNew("user-1"),
 		TabID:     tabID,
-		URL:       browser.DocumentURL(docID),
+		URL:       DocumentURL(docID),
 		Offline:   true,
 		Documents: store,
 	})
@@ -99,12 +98,12 @@ func TestOfflineDocumentRendersCanvasAndBlocksFetchAndTopLevelNavigation(t *test
 
 	// 2. Attempt a top-level navigation to the local httptest probe server on 127.0.0.1
 	// (connect-src 'none' does NOT block top-level navigation; offline EgressProxy MUST block it).
-	_, navErr := s.Act(ctx, browser.Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+	_, navErr := s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 		Target: &leapmuxv1.BrowserTarget{TabId: tabID},
 		Action: &leapmuxv1.ActOnBrowserRequest_NavigateUrl{
 			NavigateUrl: probeSrv.URL + "/nav",
 		},
-	}, browser.ActionOptions{})
+	}, ActionOptions{})
 	require.Error(t, navErr, "top-level navigation to loopback must fail at offline EgressProxy")
 	assert.Zero(t, probeHits.Load(), "probe server must receive zero HTTP requests from offline tab")
 }

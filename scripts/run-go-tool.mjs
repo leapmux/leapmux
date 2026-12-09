@@ -30,7 +30,7 @@ export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), en
   // Application build flags can select another module file or cross-compile a binary
   // that cannot run here. They apply to the tool's work, never to its compilation.
   // An empty GOFLAGS falls back to the user's persisted Go settings.
-  const buildEnv = { ...env, GOWORK: 'off', GOFLAGS: '-mod=readonly' }
+  const buildEnv = { ...env, GOWORK: 'off', GOFLAGS: '-mod=readonly -trimpath' }
   const host = run('go', [
     'env',
     '-json',
