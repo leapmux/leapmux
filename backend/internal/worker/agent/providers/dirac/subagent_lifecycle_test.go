@@ -243,7 +243,8 @@ func TestDiracAcceptedTaskletKeepsRunningPastTheRemovedArchiveDeadline(t *testin
 	timer := clock.Trap().NewTimer(diracArchiveTimerTag)
 	t.Cleanup(func() { timer.Close(); a.CancelForTest(); a.archiveWG.Wait() })
 	a.HandleOutput(diracFrame(t, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "native-spawn-card", "name": "subagents", "status": "completed"}))
-	ctx := testutil.DeadlineContext(t)
+	// Each poll performs real archive filesystem reads, so 720 ticks need the wall-clock window.
+	ctx := testutil.WallClockContext(t)
 	for elapsed := time.Duration(0); elapsed < 3*time.Minute; {
 		interval := testutil.WaitForTimer(t, ctx, timer)
 		clock.Advance(interval).MustWait(ctx)
@@ -503,7 +504,7 @@ func TestDiracTaskletOutcomeMismatchSettlesAfterGraceOrExit(t *testing.T) {
 		t.Cleanup(func() { timer.Close(); a.CancelForTest(); a.archiveWG.Wait() })
 		a.HandleOutput(diracFrame(t, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "native-spawn-card", "name": "subagents", "status": "completed"}))
 
-		ctx := testutil.DeadlineContext(t)
+		ctx := testutil.WallClockContext(t)
 		first := testutil.WaitForTimer(t, ctx, timer)
 		assert.Equal(t, diracArchiveRetryInterval, first)
 		rows := sink.BackgroundTasks()
@@ -593,7 +594,7 @@ func TestDiracResumedTaskletWithStalePriorOutcomeStaysRunningPastGrace(t *testin
 			t.Cleanup(func() { timer.Close(); a.CancelForTest(); a.archiveWG.Wait() })
 			a.HandleOutput(diracFrame(t, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "native-spawn-card", "name": "subagents", "status": "completed"}))
 
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			for elapsed := time.Duration(0); elapsed < 15*time.Second; {
 				interval := testutil.WaitForTimer(t, ctx, timer)
 				clock.Advance(interval).MustWait(ctx)
