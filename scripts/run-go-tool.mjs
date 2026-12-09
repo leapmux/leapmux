@@ -26,34 +26,17 @@ export const PRIORITY_GO_TEST_PACKAGES = [
   './internal/worker/gitutil',
 ]
 
-export const SERVICE_BACKEND_TEST_PACKAGE = './internal/worker/service'
-
-// Native CI shards run these heaviest non-browser backend packages outside
-// `core`, while `core` runs the browser-dependent packages (`./cmd/leapmux`,
-// `./internal/worker/browser`), the remaining lighter backend packages,
-// desktop, frontend-native, packaging, and native CLI verification.
-// macOS runs all of them together in `heavy`; Windows splits `service`
-// (`./internal/worker/service`) from `backend` (the rest) so `service` runs
-// without multi-package contention.
-export const HEAVY_BACKEND_TEST_PACKAGES = [
-  SERVICE_BACKEND_TEST_PACKAGE,
-  './internal/cli/control/cmd',
-  './solo',
-  './internal/worker/inputqueue',
-  './internal/worker/agent/internal/launch',
-  './internal/worker/agent/providers/dirac',
-  './internal/hub/service',
-  './hub',
-  './internal/worker/gitutil',
-  './internal/worker/agent/providers/muse',
-  './internal/worker/agent/providers/kimi',
-  './internal/util/shellwrap',
-  './internal/worker/terminal',
-  './internal/util/testutil',
-  './internal/worker/agent/providers/codebuddy',
-  './internal/worker/agent/providers/amp',
-  './internal/worker/agent/providers/zcode',
+// Browser-dependent backend packages stay in `core`, where the pinned test
+// browser is installed alongside desktop, frontend-native, packaging, and
+// native CLI verification. All other backend packages run outside `core`:
+// macOS runs them together in `heavy`, while Windows isolates
+// `./internal/worker/service` in `service` and runs the rest in `backend`.
+export const CORE_BACKEND_TEST_PACKAGES = [
+  './cmd/leapmux',
+  './internal/worker/browser',
 ]
+
+export const SERVICE_BACKEND_TEST_PACKAGE = './internal/worker/service'
 
 export function selectBackendTestShard(packages, shard) {
   if (!shard)
@@ -61,17 +44,21 @@ export function selectBackendTestShard(packages, shard) {
   if (shard !== 'core' && shard !== 'heavy' && shard !== 'backend' && shard !== 'service')
     throw new Error(`Unknown backend test shard: ${shard}. Expected "core", "heavy", "backend", or "service".`)
   const packageSet = new Set(packages)
-  const missing = HEAVY_BACKEND_TEST_PACKAGES.filter(pkg => !packageSet.has(pkg))
+  const required = [
+    ...CORE_BACKEND_TEST_PACKAGES,
+    SERVICE_BACKEND_TEST_PACKAGE,
+  ]
+  const missing = required.filter(pkg => !packageSet.has(pkg))
   if (missing.length > 0)
     throw new Error(`Backend test shard "${shard}" references missing package(s): ${missing.join(', ')}.`)
-  const heavySet = new Set(HEAVY_BACKEND_TEST_PACKAGES)
+  const coreSet = new Set(CORE_BACKEND_TEST_PACKAGES)
+  if (shard === 'core')
+    return packages.filter(pkg => coreSet.has(pkg))
   if (shard === 'heavy')
-    return packages.filter(pkg => heavySet.has(pkg))
+    return packages.filter(pkg => !coreSet.has(pkg))
   if (shard === 'service')
     return packages.filter(pkg => pkg === SERVICE_BACKEND_TEST_PACKAGE)
-  if (shard === 'backend')
-    return packages.filter(pkg => heavySet.has(pkg) && pkg !== SERVICE_BACKEND_TEST_PACKAGE)
-  return packages.filter(pkg => !heavySet.has(pkg))
+  return packages.filter(pkg => !coreSet.has(pkg) && pkg !== SERVICE_BACKEND_TEST_PACKAGE)
 }
 
 export function orderGoTestPackages(packages, priority = PRIORITY_GO_TEST_PACKAGES) {

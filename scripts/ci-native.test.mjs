@@ -275,9 +275,11 @@ describe('native CI validation', () => {
       expect(reached.has('test-backend-no-docker-run'), entry).toBe(true)
     }
     // The full run on Linux amd64 fails when Docker is absent instead of skipping the container tests.
-    const full = new Set()
-    commands(tasks, 'test', full)
-    expect(full.has('test-backend-no-docker-run')).toBe(false)
+    for (const entry of ['test', 'test-ci']) {
+      const full = new Set()
+      commands(tasks, entry, full)
+      expect(full.has('test-backend-no-docker-run'), entry).toBe(false)
+    }
     expect(taskfile.env?.[name]).toBeUndefined()
     for (const [task, definition] of Object.entries(tasks)) {
       if (task !== 'test-backend-no-docker-run')
@@ -288,7 +290,7 @@ describe('native CI validation', () => {
 
   it('runs complete validation on Linux and native validation plus packaging on macOS and Windows', () => {
     const { jobs } = readYaml('.github/workflows/ci.yaml')
-    expect(jobs.linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs full task test')?.if).toBe('matrix.role == \'test\'')
+    expect(jobs.linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs full task test-ci')?.if).toBe('matrix.role == \'test\'')
     expect(jobs.linux.steps.find(step => step.run === 'task lint')?.if).toBe('matrix.role == \'build\'')
     for (const { os, shards, shardIf, shardEnv } of [
       {
@@ -327,7 +329,7 @@ describe('native CI validation', () => {
     const uploads = steps.filter(step => step.uses === './.github/actions/upload-test-results')
     expect(uploads).toHaveLength(1)
     expect(uploads[0].if).toBe('always()')
-    const lastTest = steps.findLastIndex(step => /\btask test(?:-native(?:-linux|-backend-shard)?)?$/.test(step.run ?? ''))
+    const lastTest = steps.findLastIndex(step => /\btask test(?:-ci|-native(?:-linux|-backend-shard)?)?$/.test(step.run ?? ''))
     expect(lastTest).toBeGreaterThan(-1)
     expect(steps.indexOf(uploads[0])).toBeGreaterThan(lastTest)
   })
@@ -368,7 +370,7 @@ describe('native CI validation', () => {
     const stop = steps.findIndex(step => step.uses === './.github/actions/ci-resource-monitor' && step.with.mode === 'stop')
     const setupIndex = steps.findIndex(step => step.uses === './.github/actions/setup-build')
     const setup = steps[setupIndex]
-    const tests = steps.findIndex(step => /\btask test(?:-native(?:-linux)?)?$/.test(step.run ?? ''))
+    const tests = steps.findIndex(step => /\btask test(?:-ci|-native(?:-linux)?)?$/.test(step.run ?? ''))
     // The job keeps only the stop step; the start moved into the setup.
     expect(steps.filter(step => step.uses === './.github/actions/ci-resource-monitor')).toHaveLength(1)
     expect(stop).toBe(steps.length - 1)

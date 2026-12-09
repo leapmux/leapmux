@@ -1265,6 +1265,17 @@ tasks:
       - task: test-backend
       - task: test-desktop
 
+  test-ci:
+    desc: Run all test suites without repeating lint tasks owned by the Linux build job
+    cmds:
+      # Run schema validation first in every complete test pipeline.
+      # Every test runner must validate the schemas.
+      - task: validate-json
+      - task: test-scripts
+      - task: test-frontend-run
+      - task: test-backend-run
+      - task: test-desktop-run
+
   test-scripts:
     desc: Test repository scripts
     # Bun tests repository and desktop build scripts outside the frontend Vitest project, and the
@@ -1284,6 +1295,13 @@ tasks:
     deps: [build-backend]
     cmds:
       - task: lint-frontend
+      - task: test-frontend-run
+        vars: { CLI_ARGS: '{{.CLI_ARGS}}' }
+
+  test-frontend-run:
+    internal: true
+    deps: [build-backend]
+    cmds:
       - cd frontend && bun run test {{.CLI_ARGS}}
 
   test-backend:
@@ -1291,6 +1309,13 @@ tasks:
     cmds:
       - task: prepare-backend
       - task: lint-backend
+      - task: test-backend-run
+        vars: { CLI_ARGS: '{{.CLI_ARGS}}' }
+
+  test-backend-run:
+    internal: true
+    deps: [prepare-backend]
+    cmds:
       # lint-backend already runs go vet for the host operating system.
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
 

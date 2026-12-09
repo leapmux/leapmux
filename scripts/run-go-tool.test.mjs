@@ -4,7 +4,7 @@ import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GO_TOOL_MODULES } from './go-tools.mjs'
-import { HEAVY_BACKEND_TEST_PACKAGES, orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, runGoTool, selectBackendTestShard, SERVICE_BACKEND_TEST_PACKAGE } from './run-go-tool.mjs'
+import { CORE_BACKEND_TEST_PACKAGES, orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, runGoTool, selectBackendTestShard, SERVICE_BACKEND_TEST_PACKAGE } from './run-go-tool.mjs'
 import { scratchDirectories } from './test-support.mjs'
 
 const scratch = scratchDirectories()
@@ -307,21 +307,26 @@ func main() {
       '.',
       './alpha',
       './cmd/leapmux',
+      './internal/cli/control/cmd',
       './internal/worker/browser',
-      ...HEAVY_BACKEND_TEST_PACKAGES,
+      './internal/worker/service',
     ]
     const core = selectBackendTestShard(all, 'core')
     const heavy = selectBackendTestShard(all, 'heavy')
     const backend = selectBackendTestShard(all, 'backend')
     const service = selectBackendTestShard(all, 'service')
-    expect(heavy).toEqual(HEAVY_BACKEND_TEST_PACKAGES)
+    expect(core).toEqual(CORE_BACKEND_TEST_PACKAGES)
     expect(service).toEqual([SERVICE_BACKEND_TEST_PACKAGE])
-    expect(backend).toEqual(HEAVY_BACKEND_TEST_PACKAGES.filter(pkg => pkg !== SERVICE_BACKEND_TEST_PACKAGE))
-    expect(core).toEqual([
+    expect(backend).toEqual([
       '.',
       './alpha',
-      './cmd/leapmux',
-      './internal/worker/browser',
+      './internal/cli/control/cmd',
+    ])
+    expect(heavy).toEqual([
+      '.',
+      './alpha',
+      './internal/cli/control/cmd',
+      './internal/worker/service',
     ])
     expect([
       ...core,
@@ -336,12 +341,15 @@ func main() {
     expect(backend.filter(pkg => service.includes(pkg))).toEqual([])
     expect(() => selectBackendTestShard(all, 'unknown')).toThrow('Unknown backend test shard')
     expect(() => selectBackendTestShard(['./alpha'], 'core')).toThrow('missing package')
-    expect(HEAVY_BACKEND_TEST_PACKAGES).toContain('./internal/worker/service')
-    expect(HEAVY_BACKEND_TEST_PACKAGES).toContain('./internal/cli/control/cmd')
-    expect(HEAVY_BACKEND_TEST_PACKAGES).not.toContain('./cmd/leapmux')
-    expect(HEAVY_BACKEND_TEST_PACKAGES).not.toContain('./internal/worker/browser')
+    expect(CORE_BACKEND_TEST_PACKAGES).toEqual([
+      './cmd/leapmux',
+      './internal/worker/browser',
+    ])
     const backendDir = resolve(import.meta.dirname, '..', 'backend')
-    for (const pkg of HEAVY_BACKEND_TEST_PACKAGES)
+    for (const pkg of [
+      ...CORE_BACKEND_TEST_PACKAGES,
+      SERVICE_BACKEND_TEST_PACKAGE,
+    ])
       expect(readdirSync(resolve(backendDir, pkg)).some(file => file.endsWith('_test.go')), pkg).toBe(true)
   })
 
@@ -354,7 +362,9 @@ func main() {
         'github.com/leapmux/leapmux',
         'github.com/leapmux/leapmux/alpha',
         'github.com/leapmux/leapmux/cmd/leapmux',
-        ...HEAVY_BACKEND_TEST_PACKAGES.map(pkg => `github.com/leapmux/leapmux/${pkg.slice(2)}`),
+        'github.com/leapmux/leapmux/internal/cli/control/cmd',
+        'github.com/leapmux/leapmux/internal/worker/browser',
+        'github.com/leapmux/leapmux/internal/worker/service',
       ].join('\n'),
     }
     const coreCtx = fixture([
@@ -372,8 +382,7 @@ func main() {
       '--',
       '-vet=off',
       './cmd/leapmux',
-      '.',
-      './alpha',
+      './internal/worker/browser',
     ])
 
     const heavyCtx = fixture([
@@ -390,7 +399,46 @@ func main() {
     expect(heavyCtx.calls[3].args).toEqual([
       '--',
       '-vet=off',
-      ...orderGoTestPackages(HEAVY_BACKEND_TEST_PACKAGES),
+      './internal/worker/service',
+      './internal/cli/control/cmd',
+      '.',
+      './alpha',
+    ])
+
+    const backendCtx = fixture([
+      host,
+      built,
+      listed,
+      { status: 0 },
+    ])
+    expect(runGoTool('gotestsum', ['--', '-vet=off', './...'], {
+      cwd,
+      env: { PATH: '/bin', LEAPMUX_BACKEND_TEST_SHARD: 'backend' },
+      run: backendCtx.run,
+    })).toBe(0)
+    expect(backendCtx.calls[3].args).toEqual([
+      '--',
+      '-vet=off',
+      './internal/cli/control/cmd',
+      '.',
+      './alpha',
+    ])
+
+    const serviceCtx = fixture([
+      host,
+      built,
+      listed,
+      { status: 0 },
+    ])
+    expect(runGoTool('gotestsum', ['--', '-vet=off', './...'], {
+      cwd,
+      env: { PATH: '/bin', LEAPMUX_BACKEND_TEST_SHARD: 'service' },
+      run: serviceCtx.run,
+    })).toBe(0)
+    expect(serviceCtx.calls[3].args).toEqual([
+      '--',
+      '-vet=off',
+      './internal/worker/service',
     ])
 
     const failCtx = fixture([

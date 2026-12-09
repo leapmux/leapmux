@@ -243,10 +243,10 @@ jobs:
 
       - name: Test (full)
         if: matrix.role == 'test'
-        # `task test` tests every module. amd64 is the canonical
-        # runner, so it runs the full suite, which includes the Docker-backed
-        # storage backends (postgres/mysql/cockroachdb/tidb/yugabytedb).
-        run: node scripts/run-test-suite.mjs full task test
+        # `task test-ci` runs every module's tests, including Docker-backed
+        # storage backends (postgres/mysql/cockroachdb/tidb/yugabytedb), without
+        # repeating the lint tasks already run by the `build` role.
+        run: node scripts/run-test-suite.mjs full task test-ci
 
       - name: Test native modules and cross-platform Go analysis
         if: matrix.arch == 'arm64'
