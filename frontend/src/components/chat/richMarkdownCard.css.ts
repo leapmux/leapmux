@@ -15,6 +15,7 @@ export const card = style({
 
 export const header = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
@@ -29,12 +30,15 @@ export const headerLeft = style({
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
-  minWidth: 0,
+  flexShrink: 0,
+  maxWidth: '100%',
 })
 
 export const headerRight = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   gap: 'var(--space-1)',
-  flexShrink: 0,
+  marginInlineStart: 'auto',
+  maxWidth: '100%',
 })

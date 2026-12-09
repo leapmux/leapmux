@@ -3,7 +3,9 @@ import { diffContainer } from '~/components/chat/diff/diffStyles.css'
 import { codeViewContainer } from '~/components/chat/markdownEditor/codeViewStyles.css'
 import { codeTypography } from '~/styles/codeBlock'
 import { controlReset } from '~/styles/shared.css'
-import { floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
+import { breakpoints, floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
+
+const fileViewerTopBarContainer = 'file-viewer-top-bar'
 
 export const container = style({
   display: 'flex',
@@ -25,11 +27,15 @@ export const htmlControls = style({
   alignItems: 'center',
   gap: 'var(--space-2)',
   padding: 'var(--space-2) var(--space-3)',
-  marginRight: floatingToolbarClearance,
 })
 
 // Marker class applied to `content` when an outer floating toolbar is visible.
 export const hasFloatingToolbar = style({})
+
+// Clear the floating top bar when HTML controls render inside FileViewer.
+globalStyle(`${hasFloatingToolbar} ${htmlControls}`, {
+  paddingTop: floatingToolbarClearance,
+})
 
 // Remove border/margin from diff views when used inside the file viewer.
 globalStyle(`${content} ${diffContainer}`, {
@@ -198,18 +204,34 @@ export const toggleViewContainer = style({
   overflow: 'auto',
 })
 
-// Absolutely-positioned slot at the top-right of the file viewer that
-// hosts the floating action surfaces — the optional view-mode toggle
-// row and the file-actions menu. Both render as flex children with a
-// gap between them, so callers don't have to coordinate offsets.
-export const floatingTopRight = style({
+// Single coordinated floating chrome bar at the top of the file viewer.
+// Hosting `DiffModeToolbar` and `floatingTopRight` inside one wrapping flex
+// container guarantees they never overlap at any pane width.
+export const floatingTopBar = style({
   position: 'absolute',
   top: 'var(--space-2)',
+  left: 'var(--space-3)',
   right: 'var(--space-3)',
   zIndex: 10,
   display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: 'var(--space-2)',
+  pointerEvents: 'none',
+  containerType: 'inline-size',
+  containerName: fileViewerTopBarContainer,
+})
+
+// Right-hand cluster inside `floatingTopBar` that hosts the optional view-mode
+// toggle row, the artifact promotion trigger, and the file-actions menu.
+export const floatingTopRight = style({
+  display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
+  flexShrink: 0,
+  maxWidth: '100%',
+  pointerEvents: 'auto',
 })
 
 // Segmented view-mode toggle row. Placement is owned by the parent
@@ -292,8 +314,22 @@ export const artifactMenuTrigger = style([
         outlineOffset: '2px',
       },
     },
+    '@container': {
+      [`${fileViewerTopBarContainer} (max-width: ${breakpoints.sm - 1}px)`]: {
+        width: floatingToolbarButtonSize,
+        paddingInline: 0,
+      },
+    },
   },
 ])
+
+export const artifactMenuTriggerLabel = style({
+  '@container': {
+    [`${fileViewerTopBarContainer} (max-width: ${breakpoints.sm - 1}px)`]: {
+      display: 'none',
+    },
+  },
+})
 
 export const markdownContainer = style({
   boxSizing: 'border-box',

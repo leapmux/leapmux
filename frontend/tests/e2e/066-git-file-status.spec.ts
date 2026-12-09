@@ -356,6 +356,63 @@ test.describe('Git File Status', () => {
     // File should open with diff toolbar showing unified as active.
     await expect(page.locator('[data-testid="diff-mode-toolbar"]')).toBeVisible()
   })
+
+  test('diff mode toolbar and top-right actions do not overlap in a split tile', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+
+    await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
+
+    // Open a changed file and wait for its diff viewer to settle, then split
+    // vertically so the viewer sits inside a ~450px tiled pane where
+    // independent absolute overlays collide.
+    await page.locator('[data-testid="files-filter-changed"]').click()
+    const changedFile = treeRow(page, 'file_b.txt')
+    await expect(changedFile).toBeVisible()
+    await changedFile.click()
+
+    const tile = page.locator('[data-testid="tile"]').first()
+    const toolbar = tile.locator('[data-testid="diff-mode-toolbar"]:visible').first()
+    await expect(toolbar).toBeVisible()
+
+    await tile.locator('[data-testid="split-vertical"]').click()
+    await expect(page.locator('[data-testid="tile"]')).toHaveCount(2)
+
+    const saveArtifact = tile.locator('[data-testid="file-save-artifact-trigger"]:visible').first()
+    const actionsTrigger = tile.locator('[data-testid="file-actions-trigger"]:visible').first()
+    await expect(toolbar).toBeVisible()
+    await expect(saveArtifact).toBeVisible()
+    await expect(actionsTrigger).toBeVisible()
+
+    const boxesOverlap = (
+      a: { x: number, y: number, width: number, height: number },
+      b: { x: number, y: number, width: number, height: number },
+    ) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+    const toolbarBox = await toolbar.boundingBox()
+    const saveBox = await saveArtifact.boundingBox()
+    const actionsBox = await actionsTrigger.boundingBox()
+    expect(toolbarBox).not.toBeNull()
+    expect(saveBox).not.toBeNull()
+    expect(actionsBox).not.toBeNull()
+    expect(boxesOverlap(toolbarBox!, saveBox!)).toBe(false)
+    expect(boxesOverlap(toolbarBox!, actionsBox!)).toBe(false)
+
+    // Clicking Split must succeed without Save as artifact intercepting pointer events,
+    // and activate the Split mode button.
+    const splitButton = toolbar.locator('[data-testid="diff-mode-split"]')
+    await splitButton.click({ timeout: 5_000 })
+    // Move the pointer off the button so `:hover` (`--primary-hover`) does not mask `--primary`.
+    await page.mouse.move(0, 0)
+    const primaryColor = await page.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.style.backgroundColor = 'var(--primary)'
+      document.body.append(probe)
+      const color = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return color
+    })
+    await expect(splitButton).toHaveCSS('background-color', primaryColor)
+  })
 })
 
 test.describe('git file versions past the read limit', () => {

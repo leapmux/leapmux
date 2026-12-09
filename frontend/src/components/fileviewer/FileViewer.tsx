@@ -1241,125 +1241,135 @@ export const FileViewer: Component<{
 
   return (
     <div class={styles.container}>
-      <Show when={showToolbar()}>
-        <DiffModeToolbar
-          mode={fileViewModeValue()!}
-          {...(props.fileDiffBase !== undefined
-            ? { diffBase: props.fileDiffBase }
-            : {})}
-          {...(props.hasStagedAndUnstaged !== undefined
-            ? { hasStagedAndUnstaged: props.hasStagedAndUnstaged }
-            : {})}
-          diffAvailable={diffAvailable()}
-          onModeChange={mode => props.onFileViewModeChange?.(mode)}
-          onDiffBaseChange={base => props.onFileDiffBaseChange?.(base)}
-        />
-      </Show>
-      <Show when={showFloatingActions()}>
-        <div class={styles.floatingTopRight}>
-          <Show when={showViewToggle()}>
-            <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
+      <Show when={hasTopChrome()}>
+        <div class={styles.floatingTopBar} data-testid="file-viewer-top-bar">
+          <Show when={showToolbar()}>
+            <DiffModeToolbar
+              mode={fileViewModeValue()!}
+              {...(props.fileDiffBase !== undefined
+                ? { diffBase: props.fileDiffBase }
+                : {})}
+              {...(props.hasStagedAndUnstaged !== undefined
+                ? { hasStagedAndUnstaged: props.hasStagedAndUnstaged }
+                : {})}
+              diffAvailable={diffAvailable()}
+              onModeChange={mode => props.onFileViewModeChange?.(mode)}
+              onDiffBaseChange={base => props.onFileDiffBaseChange?.(base)}
+            />
           </Show>
-          <Show
-            when={!artifactDisabledReason()}
-            fallback={(
-              <Tooltip text={artifactDisabledReason()!}>
-                <button
-                  type="button"
-                  class={styles.artifactMenuTrigger}
-                  data-testid="file-save-artifact-trigger"
-                  disabled
-                >
-                  <Icon icon={BookmarkPlus} size="sm" />
-                  <span>Save as artifact</span>
-                </button>
-              </Tooltip>
-            )}
-          >
-            <DropdownMenu
-              trigger={(
-                <button
-                  type="button"
-                  class={styles.artifactMenuTrigger}
-                  data-testid="file-save-artifact-trigger"
-                  disabled={savingArtifact()}
-                >
-                  <Icon icon={BookmarkPlus} size="sm" />
-                  <span>Save as artifact</span>
-                </button>
-              )}
-            >
-              <Show when={matchingSameKindFamily()}>
-                {(family) => {
-                  const rev = () => family().latest!.revision!
-                  const nextOrdinal = () => Number(rev().ordinal) + 1
-                  const familyTitle = () => rev().title || basename(filePathValue(), flavor())
-                  return (
+          <Show when={showFloatingActions()}>
+            <div class={styles.floatingTopRight}>
+              <Show when={showViewToggle()}>
+                <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
+              </Show>
+              <Show
+                when={!artifactDisabledReason()}
+                fallback={(
+                  <Tooltip text={artifactDisabledReason()!} ariaLabel="Save as artifact">
                     <button
                       type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        const ref = rev().ref
-                        if (!ref)
-                          return
-                        const base = libraryArtifactAddress(ref.artifactId, ref.revisionId)
-                        void runDirectArtifactSave({
-                          base,
-                          title: familyTitle(),
-                        })
-                      }}
+                      class={styles.artifactMenuTrigger}
+                      data-testid="file-save-artifact-trigger"
+                      disabled
                     >
-                      {`Save as v${nextOrdinal()} of "${familyTitle()}"`}
+                      <Icon icon={BookmarkPlus} size="sm" />
+                      <span class={styles.artifactMenuTriggerLabel}>Save as artifact</span>
                     </button>
-                  )
-                }}
+                  </Tooltip>
+                )}
+              >
+                <DropdownMenu
+                  trigger={triggerProps => (
+                    <Tooltip text="Save as artifact" ariaLabel>
+                      <button
+                        ref={triggerProps.ref}
+                        type="button"
+                        class={styles.artifactMenuTrigger}
+                        data-testid="file-save-artifact-trigger"
+                        aria-expanded={triggerProps['aria-expanded']}
+                        disabled={savingArtifact()}
+                        onPointerDown={triggerProps.onPointerDown}
+                        onClick={triggerProps.onClick}
+                      >
+                        <Icon icon={BookmarkPlus} size="sm" />
+                        <span class={styles.artifactMenuTriggerLabel}>Save as artifact</span>
+                      </button>
+                    </Tooltip>
+                  )}
+                >
+                  <Show when={matchingSameKindFamily()}>
+                    {(family) => {
+                      const rev = () => family().latest!.revision!
+                      const nextOrdinal = () => Number(rev().ordinal) + 1
+                      const familyTitle = () => rev().title || basename(filePathValue(), flavor())
+                      return (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            const ref = rev().ref
+                            if (!ref)
+                              return
+                            const base = libraryArtifactAddress(ref.artifactId, ref.revisionId)
+                            void runDirectArtifactSave({
+                              base,
+                              title: familyTitle(),
+                            })
+                          }}
+                        >
+                          {`Save as v${nextOrdinal()} of "${familyTitle()}"`}
+                        </button>
+                      )
+                    }}
+                  </Show>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { void runDirectArtifactSave({}) }}
+                  >
+                    Save as new artifact
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setRevisionPickerOpen(true)}
+                  >
+                    Add as version…
+                  </button>
+                </DropdownMenu>
               </Show>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => { void runDirectArtifactSave({}) }}
-              >
-                Save as new artifact
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => setRevisionPickerOpen(true)}
-              >
-                Add as version…
-              </button>
-            </DropdownMenu>
+              <FileActionsMenu
+                workerId={workerIdValue()}
+                path={filePathValue()}
+                flavor={flavor()}
+                {...(props.rootPath !== undefined
+                  ? { rootPath: props.rootPath }
+                  : {})}
+                {...(props.homeDir !== undefined
+                  ? { homeDir: props.homeDir }
+                  : {})}
+                // The size the viewer already loaded, so its own three-dot menu
+                // shows the Size row the identical menu shows in the sidebar tree.
+                // Omitted when 0, because 0 here means "not loaded yet", not "an
+                // empty file" -- the signal starts at 0 before the read resolves.
+                {...(totalSize() > 0
+                  ? {
+                      size: totalSize(),
+                    }
+                  : {})}
+                {...(modTime()
+                  ? {
+                      modTime: modTime(),
+                    }
+                  : {})}
+                selectionCheckout={props.selectionCheckout}
+                allowMention={props.allowMention}
+                triggerClass={styles.viewToggleButton}
+                triggerTestId="file-actions-trigger"
+                actions={saveActions}
+              />
+            </div>
           </Show>
-          <FileActionsMenu
-            workerId={workerIdValue()}
-            path={filePathValue()}
-            flavor={flavor()}
-            {...(props.rootPath !== undefined
-              ? { rootPath: props.rootPath }
-              : {})}
-            {...(props.homeDir !== undefined
-              ? { homeDir: props.homeDir }
-              : {})}
-            // The size the viewer already loaded, so its own three-dot menu
-            // shows the Size row the identical menu shows in the sidebar tree.
-            // Omitted when 0, because 0 here means "not loaded yet", not "an
-            // empty file" -- the signal starts at 0 before the read resolves.
-            {...(totalSize() > 0
-              ? {
-                  size: totalSize(),
-                }
-              : {})}
-            {...(modTime()
-              ? {
-                  modTime: modTime(),
-                }
-              : {})}
-            selectionCheckout={props.selectionCheckout}
-            allowMention={props.allowMention}
-            triggerClass={styles.viewToggleButton}
-            triggerTestId="file-actions-trigger"
-            actions={saveActions}
-          />
         </div>
       </Show>
       <div

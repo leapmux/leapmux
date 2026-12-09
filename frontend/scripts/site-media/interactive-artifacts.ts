@@ -81,7 +81,7 @@ export async function captureInteractiveArtifacts(
     await typeComposerAndSend(page, prompt)
     const reply = assistantBubbles(page).filter({ hasText: marker }).first()
     await reply.getByRole('cell', { name: '78', exact: true }).waitFor({ state: 'visible', timeout: 25_000 })
-    await reply.locator('[data-artifact-title="Mermaid diagram"]').getByRole('button', { name: 'Open in tab' }).click()
+    await reply.locator('[data-artifact-title="Mermaid diagram"]').getByRole('button', { name: 'Turn into artifact' }).click()
     const reader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
     await reader.locator('[data-mermaid-block] svg').waitFor({ state: 'visible', timeout: 20_000 })
     const clip = await centerCanvasClip(page)

@@ -138,6 +138,7 @@ describe('FileViewer artifact promotion', () => {
 
     const trigger = await screen.findByTestId('file-save-artifact-trigger')
     expect(trigger).toBeEnabled()
+    expect(trigger).toHaveAttribute('aria-label', 'Save as artifact')
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
 
@@ -329,7 +330,12 @@ describe('FileViewer artifact promotion', () => {
         gitFileStatus={{ path: 'docs/notes.md' } as never}
       />
     ))
-    expect(await diffRender.findByTestId('file-save-artifact-trigger')).toBeDisabled()
+    const diffTrigger = await diffRender.findByTestId('file-save-artifact-trigger')
+    expect(diffTrigger).toBeDisabled()
+    expect(diffTrigger).toHaveAttribute('aria-label', 'Save as artifact')
+    const topBar = diffRender.getByTestId('file-viewer-top-bar')
+    expect(topBar).toContainElement(diffRender.getByTestId('diff-mode-toolbar'))
+    expect(topBar).toContainElement(diffTrigger)
     diffRender.unmount()
 
     vi.mocked(workerFile.readFile).mockResolvedValue(

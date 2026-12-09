@@ -1,21 +1,21 @@
 import { style } from '@vanilla-extract/css'
 import { floatingToolbarButtonSize } from '~/styles/tokens'
 
-// Wrapper positioned absolutely to center the toolbar without affecting layout.
+// Flex item centered inside `FileViewer`'s coordinated `floatingTopBar` so it
+// never overlaps the top-right actions when a tile narrows.
 export const toolbarWrapper = style({
-  position: 'absolute',
-  top: 'var(--space-2)',
-  left: 0,
-  right: 0,
   display: 'flex',
   justifyContent: 'center',
-  zIndex: 10,
+  marginInline: 'auto',
+  maxWidth: '100%',
   pointerEvents: 'none',
 })
 
 export const toolbar = style({
   display: 'flex',
   gap: '1px',
+  maxWidth: '100%',
+  overflowX: 'auto',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
   backgroundColor: 'var(--card)',
