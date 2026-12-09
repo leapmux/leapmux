@@ -37,3 +37,21 @@ export function buildIco(frames) {
     ...frames.map(frame => frame.png),
   ])
 }
+
+// The pixel size of each frame of an ICO, in directory order. The one-byte width field encodes
+// 256 as zero.
+export function icoFrameSizes(ico) {
+  if (ico.length < 6 || ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1)
+    throw new Error('icoFrameSizes: not an ICO container')
+  const count = ico.readUInt16LE(4)
+  if (count === 0 || ico.length < 6 + 16 * count)
+    throw new Error('icoFrameSizes: truncated directory')
+  const sizes = []
+  for (let index = 0; index < count; index++) {
+    const width = ico[6 + index * 16]
+    sizes.push(width === 0
+      ? 256
+      : width)
+  }
+  return sizes
+}

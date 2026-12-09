@@ -8,7 +8,7 @@ import process from 'node:process'
 import { createSiteRouteIndex, ROOT } from './built-site.mjs'
 import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 import { verifySiteMermaidDiagrams } from './verify-site-diagrams.mjs'
-import { verifySiteFavicons } from './verify-site-favicons.mjs'
+import { faviconLinkErrors, verifySiteFavicons } from './verify-site-favicons.mjs'
 import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, verifyAgentPages, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage } from './verify-site-matrix.mjs'
 import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
 import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
@@ -30,6 +30,8 @@ if (import.meta.main) {
   const homeHTML = readFileSync(resolve(publicDir, 'index.html'), 'utf8')
   errors.push(...verifyHomePage(homeHTML, features, checklist, detailNotes).map(error => `home: ${error}`))
   errors.push(...posterPreloadErrors(homeHTML).map(error => `home: ${error}`))
+  if (existsSync(resolve(publicDir, 'favicon.ico')))
+    errors.push(...faviconLinkErrors(homeHTML, readFileSync(resolve(publicDir, 'favicon.ico'))))
   errors.push(...verifyAgentPages(publicDir, features, checklist, detailNotes))
   errors.push(...verifyReleaseLinks(publicDir, readReleaseManifest(ROOT)))
   errors.push(...verifySecurityTxt(publicDir))

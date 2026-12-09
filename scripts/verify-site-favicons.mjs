@@ -7,7 +7,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { paletteColorToHex } from '../frontend/src/styles/colorMath.ts'
-import { ROOT } from './built-site.mjs'
+import { icoFrameSizes } from './build-ico.mjs'
+import { ROOT, withDocument } from './built-site.mjs'
 
 // Each published file and the file it must copy. The icon generator writes the raster sources;
 // favicon.svg is the master at the repository root; site.webmanifest is a static file of the site.
@@ -40,6 +41,38 @@ export function verifySiteFavicons(publicDir, theme, root = ROOT) {
   }
   errors.push(...manifestErrors(publicDir, theme))
   return errors
+}
+
+/**
+ * The icon link of favicon.ico of a page must state the sizes of the frames its container
+ * carries. The theme declares "32x32" for its own icon; this is what fails a build whose
+ * favicons.html falls back to that copy.
+ */
+export function faviconLinkErrors(html, ico) {
+  let expected
+  try {
+    expected = [
+      ...new Set(icoFrameSizes(ico).map(size => `${size}x${size}`)),
+    ].toSorted()
+  }
+  catch {
+    return ['favicon.ico: not an ICO container']
+  }
+  return withDocument(html, (document) => {
+    const links = Array.from(document.querySelectorAll('link[rel~="icon"]'))
+      .filter(link => /favicon\.ico$/i.test(link.getAttribute('href') ?? ''))
+    if (links.length === 0)
+      return ['favicon.ico: no icon link in the page head']
+    const errors = []
+    for (const link of links) {
+      const sizes = [
+        ...new Set((link.getAttribute('sizes') ?? '').split(/\s+/).filter(Boolean)),
+      ].toSorted()
+      if (sizes.join(' ') !== expected.join(' '))
+        errors.push(`favicon.ico: link declares sizes="${link.getAttribute('sizes') ?? ''}", expected "${expected.join(' ')}"`)
+    }
+    return errors
+  })
 }
 
 function manifestErrors(publicDir, theme) {

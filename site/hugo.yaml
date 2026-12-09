@@ -128,7 +128,7 @@ module:
     - source: ../frontend/public/icons/leapmux-icon-square-apple-touch.png
       target: static/apple-touch-icon.png
     # The favicon set. The Hextra theme ships its own default art under these
-    # names; these mounts replace every file its favicons.html serves with the
+    # names; these mounts replace every file that favicons.html serves with the
     # official LeapMux icon. site/static/site.webmanifest replaces the manifest
     # of the theme the same way.
     - source: ../icons/leapmux-icon.svg

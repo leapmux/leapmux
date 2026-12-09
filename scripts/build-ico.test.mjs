@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { describe, expect, it } from 'bun:test'
-import { buildIco } from './build-ico.mjs'
+import { buildIco, icoFrameSizes } from './build-ico.mjs'
 
 describe('buildIco', () => {
   // Payload stand-ins: the container frames the bytes and never reads them.
@@ -67,5 +67,51 @@ describe('buildIco', () => {
         size: 0,
       },
     ])).toThrow()
+  })
+})
+
+describe('icoFrameSizes', () => {
+  const png = size => Buffer.from(`png-${size}`)
+
+  it('reads the frame sizes of a container, in directory order', () => {
+    expect(icoFrameSizes(buildIco([
+      {
+        png: png(16),
+        size: 16,
+      },
+      {
+        png: png(32),
+        size: 32,
+      },
+      {
+        png: png(48),
+        size: 48,
+      },
+    ]))).toEqual([16, 32, 48])
+    expect(icoFrameSizes(buildIco([
+      {
+        png: png(256),
+        size: 256,
+      },
+      {
+        png: png(48),
+        size: 48,
+      },
+    ]))).toEqual([256, 48])
+  })
+
+  it('rejects bytes that are no ICO container, an empty count, and a truncated directory', () => {
+    expect(() => icoFrameSizes(Buffer.from('not an ico'))).toThrow()
+    expect(() => icoFrameSizes(Buffer.alloc(0))).toThrow()
+    const ico = buildIco([
+      {
+        png: png(16),
+        size: 16,
+      },
+    ])
+    expect(() => icoFrameSizes(ico.subarray(0, 10))).toThrow()
+    const noFrames = Buffer.from(ico)
+    noFrames.writeUInt16LE(0, 4)
+    expect(() => icoFrameSizes(noFrames)).toThrow()
   })
 })

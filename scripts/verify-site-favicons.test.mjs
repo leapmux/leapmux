@@ -1,9 +1,11 @@
+import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { paletteColorToHex } from '../frontend/src/styles/colorMath.ts'
+import { buildIco } from './build-ico.mjs'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
-import { FAVICON_COPIES, verifySiteFavicons } from './verify-site-favicons.mjs'
+import { FAVICON_COPIES, faviconLinkErrors, verifySiteFavicons } from './verify-site-favicons.mjs'
 
 describe('verifySiteFavicons', () => {
   const scratch = scratchDirectories()
@@ -117,5 +119,42 @@ describe('verifySiteFavicons', () => {
     const published = FAVICON_COPIES.map(([name]) => name)
     for (const icon of manifest.icons)
       expect(published).toContain(icon.src)
+  })
+})
+
+describe('faviconLinkErrors', () => {
+  const ico = buildIco([
+    {
+      png: Buffer.from('a'),
+      size: 16,
+    },
+    {
+      png: Buffer.from('b'),
+      size: 32,
+    },
+    {
+      png: Buffer.from('c'),
+      size: 48,
+    },
+  ])
+  const page = sizes => `<html><head><link rel="icon shortcut" href="/favicon.ico" sizes="${sizes}" /></head></html>`
+
+  it('accepts a link that states the sizes of the frames, in any order', () => {
+    expect(faviconLinkErrors(page('16x16 32x32 48x48'), ico)).toEqual([])
+    expect(faviconLinkErrors(page('48x48 32x32 16x16'), ico)).toEqual([])
+  })
+
+  it('rejects the sizes that the theme declares for its own icon', () => {
+    expect(faviconLinkErrors(page('32x32'), ico))
+      .toEqual(['favicon.ico: link declares sizes="32x32", expected "16x16 32x32 48x48"'])
+    expect(faviconLinkErrors(page(''), ico))
+      .toEqual(['favicon.ico: link declares sizes="", expected "16x16 32x32 48x48"'])
+  })
+
+  it('rejects a page with no icon link to favicon.ico and bytes that are no ICO', () => {
+    expect(faviconLinkErrors('<html><head></head></html>', ico))
+      .toEqual(['favicon.ico: no icon link in the page head'])
+    expect(faviconLinkErrors(page('16x16 32x32 48x48'), Buffer.from('the art of the theme')))
+      .toEqual(['favicon.ico: not an ICO container'])
   })
 })
