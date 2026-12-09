@@ -105,12 +105,25 @@ func configPath() (string, error) {
 	return filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "desktop", "desktop.json"), nil
 }
 
+// desktopStateDir is the desktop state directory, in the state root of the
+// account (XDG_STATE_HOME/leapmux/desktop).
+func desktopStateDir() (string, error) {
+	if root := accountpaths.StateRoot(os.Getenv); filepath.IsAbs(root) {
+		return filepath.Join(root, "desktop"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(accountpaths.StateRootIn(os.Getenv, home), "desktop"), nil
+}
+
 func sshKeyringIndexPath() string {
-	p, err := configPath()
+	dir, err := desktopStateDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(p), "ssh-keyring-index.json")
+	return filepath.Join(dir, "ssh-keyring-index.json")
 }
 
 // LoadConfig reads the saved desktop config. Returns a zero-value config if the file does not exist.

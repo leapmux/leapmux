@@ -28,6 +28,7 @@ func IsolateLocalDataRoot(t *testing.T) string {
 	home := locallistentest.SandboxHome(t)
 	for _, name := range []string{
 		"LEAPMUX_CONTROL_CONFIG_DIR",
+		"LEAPMUX_CONTROL_STATE_DIR",
 		"LEAPMUX_HUB",
 		"LEAPMUX_CONTROL_SOCK",
 		"LEAPMUX_HUB_DATA_DIR",
@@ -42,14 +43,15 @@ func IsolateLocalDataRoot(t *testing.T) string {
 	return filepath.Join(home, ".local", "share", "leapmux")
 }
 
-// ListenLocalHubSocket creates hubDir, the data directory of a local Hub, and
-// listens on the Hub socket in it until the test ends. The listener accepts
-// each connection and closes it, so that a probe of the socket finds a live
-// Hub.
+// ListenLocalHubSocket creates hubDir and the Hub's runtime socket directory,
+// and listens on the Hub socket until the test ends. The listener accepts each
+// connection and closes it, so that a probe of the socket finds a live Hub.
 func ListenLocalHubSocket(t testing.TB, hubDir string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(hubDir, 0o700))
-	ln, err := net.Listen("unix", locallisten.DefaultHubSocketPath(hubDir))
+	sockPath := locallisten.DefaultHubSocketPath(hubDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(sockPath), 0o700))
+	ln, err := net.Listen("unix", sockPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {

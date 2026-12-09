@@ -1,7 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import type { ServerOutput } from './serverOutput'
 import { rmSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   closeTestChannels,
   getUserId,
@@ -15,7 +14,7 @@ import { spawnRegisteredWorker } from './nativeWorker'
 import { stopProcess, stopProcesses } from './process'
 import { spawnTestProcess } from './processRegistry'
 import { createTestDirectory } from './runDirectory'
-import { getGlobalState, hubSpawnEnv, waitForHubStart } from './server'
+import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './server'
 import { createServerOutput, reportStartupFailure } from './serverOutput'
 
 /** A registered worker with its own process and database directory. */
@@ -93,7 +92,7 @@ export async function startMultiWorkerHarness(count = 2): Promise<MultiWorkerHar
     processes.add(hubProc)
     output.capture(hubProc, 'hub')
     // The localhost URL matches the cookies that loginViaToken installs.
-    hubUrl = (await waitForHubStart(join(hubDataDir, 'state.json'), hubProc)).hubUrl
+    hubUrl = (await waitForHubStart(hubEndpointsFilePath(hubDataDir), hubProc)).hubUrl
     const adminToken = await signUpViaAPI(hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD, TEST_ADMIN_DISPLAY_NAME)
     const adminUserId = await getUserId(hubUrl, adminToken)
     const workers: HarnessWorker[] = []

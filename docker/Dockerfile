@@ -190,11 +190,11 @@ ENV S6_CMD_ARG0=/usr/local/bin/leapmux-switch
 ENV S6_CMD_RECEIVE_SIGNALS=1
 
 # Create the unprivileged leapmux account that runs LeapMux, and the default
-# roots of its files (DefaultConfigRoot and DefaultDataRoot in
+# roots of its files (Config, Data, State, and Cache in
 # backend/util/accountpaths). UID and GID 1000 match the first account of most
 # Linux hosts. Ubuntu ships an ubuntu account with UID 1000, so the build
 # removes it. The leapmux account owns these directories:
-# - Its home directory and the two roots, so that a new named volume takes
+# - Its home directory and the four XDG roots, so that a new named volume takes
 #   this ownership, and Docker creates no parent of a mount point as root.
 # - /run, because s6-overlay stops when /run belongs to another account and
 #   the container cannot gain the privileges to fix it, as under
@@ -207,7 +207,7 @@ RUN if [ -f /etc/alpine-release ]; then \
       groupadd --gid 1000 leapmux && \
       useradd --uid 1000 --gid 1000 --create-home --home-dir /home/leapmux --shell /bin/bash leapmux; \
     fi && \
-    mkdir -p /home/leapmux/.config/leapmux /home/leapmux/.local/share/leapmux /etc/leapmux && \
+    mkdir -p /home/leapmux/.config/leapmux /home/leapmux/.local/share/leapmux /home/leapmux/.local/state/leapmux /home/leapmux/.cache/leapmux /etc/leapmux && \
     touch /etc/leapmux/container-installation && \
     chown -R leapmux:leapmux /home/leapmux && \
     chown leapmux:leapmux /run

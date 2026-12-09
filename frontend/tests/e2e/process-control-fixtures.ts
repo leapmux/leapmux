@@ -32,7 +32,7 @@ import { spawnRegisteredWorker, spawnWorkerProcess } from './helpers/nativeWorke
 import { stopProcess, stopProcesses } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { createTestDirectory } from './helpers/runDirectory'
-import { getGlobalState, hubSpawnEnv, mockAgentEnv, waitForHubStart, waitForServer } from './helpers/server'
+import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, mockAgentEnv, waitForHubStart, waitForServer } from './helpers/server'
 import { attachServerLog, createServerOutput, reportStartupFailure } from './helpers/serverOutput'
 import { attachToastLog, installToastRecorder } from './helpers/toast'
 import { createTranscriptGuard } from './helpers/transcriptGuard'
@@ -205,7 +205,7 @@ export const processTest = base.extend<
         started.push(hubProc)
 
         // Startup waits run outside a test. Print recent server output on failure because no test attachment exists yet.
-        const hub = await waitForHubStart(join(dataDir, 'hub', 'state.json'), hubProc)
+        const hub = await waitForHubStart(hubEndpointsFilePath(join(dataDir, 'hub'), hubSpawnEnv(agentDefaultsEnv())), hubProc)
           .catch(error => reportStartupFailure(output, 'Hub startup', error))
         hubUrl = hub.hubUrl
         const hubPort = Number(new URL(hubUrl).port)

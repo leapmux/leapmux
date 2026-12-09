@@ -22,6 +22,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 const ephemeralHubShutdownTimeout = 45 * time.Second
@@ -237,7 +239,12 @@ func newEphemeralHubTempDir() (dir, listenURL string, err error) {
 		pipeID := strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 		return dir, fmt.Sprintf("npipe:leapmux-ephem-%d-%s", os.Getpid(), pipeID), nil
 	}
-	dir, err = os.MkdirTemp("", "lmx-")
+	runtimeRoot := accountpaths.RuntimeRoot(os.Getenv)
+	if mkErr := atomicfile.MkdirAllPrivate(runtimeRoot); mkErr == nil {
+		dir, err = os.MkdirTemp(runtimeRoot, "lmx-")
+	} else {
+		dir, err = os.MkdirTemp("", "lmx-")
+	}
 	if err != nil {
 		return "", "", fmt.Errorf("create ephemeral Hub temp directory: %w", err)
 	}

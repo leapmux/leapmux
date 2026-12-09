@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -114,7 +115,9 @@ func TestCrossWorkerPinsRemoveRepairsASelectedOffCurvePin(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, commit(t.Context()))
 	}
-	path := filepath.Join(dataDir, "cross_worker_pins.json")
+	stateDir, err := accountpaths.StateDirForDataDir(dataDir)
+	require.NoError(t, err)
+	path := filepath.Join(stateDir, "cross-worker-pins.json")
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	var document struct {

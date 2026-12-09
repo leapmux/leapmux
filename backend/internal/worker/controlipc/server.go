@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // AuthHeader is the request header the per-agent socket expects to
@@ -216,14 +217,11 @@ func shortPrefix(s string, n int) string {
 	return s[:n]
 }
 
-// runDirName is the directory of the data directory that holds what lives only
-// while the Worker runs: the control sockets and the CLI directory.
-const runDirName = "run"
-
-// SocketDir returns the preferred private directory for control sockets.
+// SocketDir returns the preferred private directory for control sockets,
+// located in the Worker's runtime directory under XDG_RUNTIME_DIR.
 // PrepareSocketDirectory selects a short private namespace when this path cannot fit.
 func SocketDir(dataDir string) string {
-	return filepath.Join(dataDir, runDirName, "control")
+	return filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), "control")
 }
 
 // SocketURL derives a socket URL from the directory and spawn identity.

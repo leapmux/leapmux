@@ -340,7 +340,7 @@ func (m *Manager) sweep() {
 	if m.ctx.Err() != nil {
 		return
 	}
-	chromeDir := ChromeDir(dataDir)
+	chromeDir := ChromeDir(m.cfg.Locate.CacheDir)
 	lockFile, err := filelock.Open(filepath.Join(chromeDir, installLockName), false)
 	if err != nil {
 		return

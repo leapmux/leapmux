@@ -14,6 +14,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/execfile"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/useronly"
 )
 
@@ -60,8 +62,8 @@ func PrepareCLIDirectory(dataDir, executable string) (*CLIDirectory, error) {
 	if err != nil {
 		return nil, err
 	}
-	runDir := filepath.Join(canonical, runDirName)
-	if err := os.MkdirAll(runDir, 0o700); err != nil {
+	runDir := accountpaths.RuntimeDirFor(os.Getenv, canonical)
+	if err := atomicfile.MkdirAllPrivate(runDir); err != nil {
 		return nil, fmt.Errorf("create the run directory %s: %w", runDir, err)
 	}
 	if err := removeCLIDirectories(runDir); err != nil {

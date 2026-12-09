@@ -195,6 +195,8 @@ switch_account() {
 	home="$(awk -F: -v account="$account" '$1 == account { print $6; exit }' /etc/passwd)"
 	config_root="$(root_in "${XDG_CONFIG_HOME:-}" "$home/.config")"
 	data_root="$(root_in "${XDG_DATA_HOME:-}" "$home/.local/share")"
+	state_root="$(root_in "${XDG_STATE_HOME:-}" "$home/.local/state")"
+	cache_root="$(root_in "${XDG_CACHE_HOME:-}" "$home/.cache")"
 	refuse_foreign_data_root
 	if ! account_has_ids; then
 		# sed -i writes a new file beside each account file. For root, test -w
@@ -211,6 +213,8 @@ switch_account() {
 	claim_home
 	claim_new_root "$config_root"
 	claim_new_root "$data_root"
+	claim_new_root "$state_root"
+	claim_new_root "$cache_root"
 	groups="$(supplementary_groups)"
 	HOME="$home"
 	export HOME

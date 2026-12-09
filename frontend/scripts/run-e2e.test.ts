@@ -532,6 +532,7 @@ describe('end-to-end launcher', () => {
     expect(child.env.E2E_STATE_PATH).toBeUndefined()
     expect(child.env.LEAPMUX_E2E_NONCE_PATH).not.toBe('/older-run/nonce')
     expect(child.env.LEAPMUX_E2E_NONCE).not.toBe('older-nonce')
+    expect(child.env.LEAPMUX_RUNTIME_DIR).toBe(join(dirname(child.env.LEAPMUX_E2E_NONCE_PATH!), 'r'))
     expect(child.env.PLAYWRIGHT_JSON_OUTPUT_FILE).toBe('public-report.json')
     expect(child.args).toContain(`--output=${join(outputFileDir, 'test-results')}`)
     expect(child.args).not.toContain('--output=public-output')

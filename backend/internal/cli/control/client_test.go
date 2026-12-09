@@ -39,6 +39,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
+	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
 
@@ -855,7 +856,7 @@ func TestNewClientFromEnv_PrecedenceAndErrorPaths(t *testing.T) {
 		root := controltest.IsolateLocalDataRoot(t)
 		soloDir := filepath.Join(root, "solo", "hub")
 
-		soloSock := filepath.Join(soloDir, "hub.sock")
+		soloSock := locallisten.DefaultHubSocketPath(soloDir)
 		controltest.ListenLocalHubSocket(t, soloDir)
 
 		p, err := control.NewClientFromEnv("")

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/errwrap"
@@ -451,7 +453,14 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// ListenEntries guarantees at least one; see its INVARIANT.
 	var localLns []net.Listener
 	localListenURLs := append([]string(nil), localEntries...)
+	defaultLocalSocket := locallisten.DefaultHubSocketPath(cfg.DataDir)
 	for _, e := range localEntries {
+		if scheme, target, parseErr := locallisten.Parse(e); parseErr == nil && scheme == locallisten.SchemeUnix && target == defaultLocalSocket {
+			if mkErr := atomicfile.MkdirAllPrivate(filepath.Dir(target)); mkErr != nil {
+				return nil, acquired.close(
+					fmt.Errorf("prepare local runtime directory for %q: %w", e, mkErr))
+			}
+		}
 		ln, listenErr := so.listenLocal(e)
 		if listenErr != nil {
 			return nil, acquired.close(

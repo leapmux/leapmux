@@ -160,7 +160,9 @@ func TestListenEntries_DefaultPerPlatform(t *testing.T) {
 		assert.True(t, strings.HasPrefix(local[0], "npipe:leapmux-hub"),
 			"expected Windows default to start with npipe:leapmux-hub, got %q", local[0])
 	default:
-		assert.Equal(t, "unix:/data/leapmux/hub/hub.sock", local[0])
+		want, addrErr := locallisten.DefaultHubAddress(shortDataDir)
+		require.NoError(t, addrErr)
+		assert.Equal(t, want, local[0])
 	}
 }
 

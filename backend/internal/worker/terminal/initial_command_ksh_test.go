@@ -136,7 +136,7 @@ func TestKsh93InitialCommandRefusesAnotherShellUsingTheKshName(t *testing.T) {
 	}, quartz.NewReal(), func(Output) {})
 	require.ErrorContains(t, err, "must run KornShell 93 or mksh for an initial command")
 	assert.Nil(t, term)
-	entries, err := os.ReadDir(filepath.Join(dir, initialCommandLaunchRoot))
+	entries, err := os.ReadDir(initialCommandRoot(dir))
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }

@@ -27,7 +27,7 @@ import { createMockModelServer } from './mockModelServer'
 import { stopProcess } from './process'
 import { trackProcess } from './processRegistry'
 import { QODER_BOOTSTRAP_HOSTS } from './qoderSurface'
-import { hubDataDir, hubSpawnEnv, waitForHubStart } from './server'
+import { hubDataDir, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './server'
 import { setupFixtureEnvironment, verifyFixtureRoots } from './setupFixture'
 import { startTlsProxy } from './tlsProxy'
 
@@ -172,12 +172,19 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
         ...setupEnv,
       }))
     }
+    const hubEnvOverrides = {
+      ...agentDefaultsEnv(),
+      ...mockAgent.env,
+      ...setupEnv,
+      LEAPMUX_WORKER_NAME: 'Local',
+      ...options.env,
+    }
     const log = openSync(serverLogPath, 'a')
     try {
       // The hub's local socket binds at a short path: macOS `sun_path` caps a
       // Unix socket at 104 bytes, and the run's data directory is already long.
       // `--listen` carries both addresses: an ephemeral TCP port (the operating
-      // system assigns it and the hub reports it in its state file -- scanning
+      // system assigns it and the hub reports it in its endpoints file -- scanning
       // for a free port and rebinding it is a window another process can win)
       // and the local IPC socket at the short path.
       socketDir = mkdtempSync(join(tmpdir(), 'lm-e2e-sock-'))
@@ -194,13 +201,7 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
         dataDir,
       ], {
         stdio: ['ignore', log, log],
-        env: hubSpawnEnv({
-          ...agentDefaultsEnv(),
-          ...mockAgent.env,
-          ...setupEnv,
-          LEAPMUX_WORKER_NAME: 'Local',
-          ...options.env,
-        }),
+        env: hubSpawnEnv(hubEnvOverrides),
       })
       trackProcess(options.tmpDir, proc)
     }
@@ -208,9 +209,9 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
       closeSync(log)
     }
 
-    // The hub writes its resolved bind set to <data-dir>/state.json once every
+    // The hub writes its resolved bind set to <runtime-dir>/endpoints.json once every
     // listener is bound; the TCP entry there is the port the browser reaches.
-    const { hubUrl, listen } = await waitForHubStart(join(hubDataDir(dataDir), 'state.json'), proc)
+    const { hubUrl, listen } = await waitForHubStart(hubEndpointsFilePath(hubDataDir(dataDir), hubSpawnEnv(hubEnvOverrides)), proc)
     const boundHubUrl = `http://${listen}`
     const adminToken = await loginViaAPI(hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD)
     await elevateSessionViaAPI(hubUrl, adminToken, TEST_ADMIN_PASSWORD)

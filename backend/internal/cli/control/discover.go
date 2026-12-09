@@ -84,10 +84,10 @@ func DiscoverLocalHub() string {
 // account.
 var ErrIsolated = errors.New("LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from the local instances of its account")
 
-// isolated reports whether LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI. It
-// reads the variable as ConfigDir does.
+// isolated reports whether LEAPMUX_CONTROL_CONFIG_DIR or
+// LEAPMUX_CONTROL_STATE_DIR isolates this CLI.
 func isolated() bool {
-	return os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != ""
+	return os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR") != "" || os.Getenv("LEAPMUX_CONTROL_STATE_DIR") != ""
 }
 
 // The local modes of LeapMux, as LocalInstances takes them.

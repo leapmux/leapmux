@@ -19,7 +19,7 @@ func nativeDevtoolsState(t *testing.T, _ string) string {
 	require.NoError(t, err)
 	base, err = filepath.EvalSymlinks(base)
 	require.NoError(t, err)
-	return filepath.Join(base, "LeapMux", "devtools")
+	return filepath.Join(base, "leapmux", "state", "devtools")
 }
 
 // removeNativeStage removes the extracted MSI. Windows signals the end of a

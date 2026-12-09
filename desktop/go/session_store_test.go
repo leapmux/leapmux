@@ -354,7 +354,7 @@ func TestSessionStoreUsesFixedSizeOriginDigestNames(t *testing.T) {
 		jar := openPersistentJar(base, dir)
 		jar.SetCookies(base, []*http.Cookie{cookieFor(testSessionCookieName, string(rune('a'+i)))})
 		name := sessionFileName(base)
-		assert.Len(t, name, len("session_")+sha256.Size*2+len(".json"))
+		assert.Len(t, name, len("session-")+sha256.Size*2+len(".json"))
 		assert.False(t, seen[name], "different origins require different session files")
 		seen[name] = true
 		require.FileExists(t, filepath.Join(dir, name))

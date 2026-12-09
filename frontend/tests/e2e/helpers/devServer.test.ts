@@ -22,7 +22,10 @@ vi.mock('./server', async (importOriginal) => {
   return {
     ...actual,
     getGlobalState: () => ({ binaryPath: 'mock-leapmux', tmpDir: state.tmpDir }),
-    hubSpawnEnv: () => ({}),
+    hubSpawnEnv: (extra: Record<string, string | undefined> = {}) => ({
+      LEAPMUX_RUNTIME_DIR: join(state.tmpDir, 'r'),
+      ...extra,
+    }),
     findFreePort: () => { throw new Error('the hub must assign its own port') },
     // The state file is real. No server answers the readiness request, so the mock records its URL instead.
     waitForHubStart: async (statePath: string, proc: ChildProcess, browserHost?: string) => {
@@ -56,19 +59,22 @@ vi.mock('./processRegistry', async (importOriginal) => {
   const { EventEmitter } = await import('node:events')
   const { PassThrough } = await import('node:stream')
   const { mkdirSync, writeFileSync } = await import('node:fs')
-  const { join } = await import('node:path')
+  const { dirname, join } = await import('node:path')
+  const { hubEndpointsFilePath } = await import('./server')
   return {
     ...await importOriginal<typeof import('./processRegistry')>(),
-    spawnTestProcess: (_binary: string, args: string[]) => {
+    spawnTestProcess: (_binary: string, args: string[], options?: { env?: NodeJS.ProcessEnv }) => {
       state.args = args
       const dataDir = args[args.indexOf('--data-dir') + 1]
       if (!dataDir)
         throw new Error('the hub needs its data directory')
-      const stateDir = join(dataDir, 'hub')
-      mkdirSync(stateDir, { recursive: true })
+      const hubDir = join(dataDir, 'hub')
+      mkdirSync(hubDir, { recursive: true })
+      const endpointsPath = hubEndpointsFilePath(hubDir, options?.env)
+      mkdirSync(dirname(endpointsPath), { recursive: true })
       const requested = args[args.indexOf('--listen') + 1] ?? ''
       const host = requested.slice(0, requested.lastIndexOf(':'))
-      writeFileSync(join(stateDir, 'state.json'), JSON.stringify({
+      writeFileSync(endpointsPath, JSON.stringify({
         listen: [`${host}:49123`],
       }))
       const proc = Object.assign(new EventEmitter(), {

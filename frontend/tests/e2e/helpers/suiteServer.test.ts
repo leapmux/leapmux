@@ -50,6 +50,9 @@ describe('startSuiteServer', () => {
       binaryPath: join(root, 'no-such-leapmux'),
       tmpDir: root,
       runRoot: root,
+      env: {
+        LEAPMUX_RUNTIME_DIR: join(root, 'r'),
+      },
     }))
       .rejects
       .toThrow(/ENOENT|no-such-leapmux/)
@@ -62,6 +65,9 @@ describe('startSuiteServer', () => {
       binaryPath: join(root, 'no-such-leapmux'),
       tmpDir: root,
       runRoot: root,
+      env: {
+        LEAPMUX_RUNTIME_DIR: join(root, 'r'),
+      },
     }).catch(() => {})
     expect(readdirSync(root).filter(entry => entry.startsWith('leapmux-e2e-dev-'))).toEqual([])
   })
@@ -74,6 +80,9 @@ describe('startSuiteServer', () => {
       binaryPath: join(root, 'no-such-leapmux'),
       tmpDir: root,
       runRoot: root,
+      env: {
+        LEAPMUX_RUNTIME_DIR: join(root, 'r'),
+      },
     }).catch(() => {})
     expect(await settledNewServerCount(before)).toBe(0)
   })
@@ -88,7 +97,14 @@ describe('startSuiteServer', () => {
     // a missing record then reports why the binary never ran, instead of an
     // anonymous ENOENT.
     let startFailure: unknown
-    await startSuiteServer({ binaryPath: binary, tmpDir: root, runRoot: root })
+    await startSuiteServer({
+      binaryPath: binary,
+      tmpDir: root,
+      runRoot: root,
+      env: {
+        LEAPMUX_RUNTIME_DIR: join(root, 'r'),
+      },
+    })
       .catch((error: unknown) => { startFailure = error })
     let raw: string
     try {
@@ -120,7 +136,14 @@ describe('startSuiteServer', () => {
     const root = scratchRoot()
     const { binary } = writeRecordingFakeBinary(root)
 
-    const failure = await startSuiteServer({ binaryPath: binary, tmpDir: root, runRoot: root }).then(
+    const failure = await startSuiteServer({
+      binaryPath: binary,
+      tmpDir: root,
+      runRoot: root,
+      env: {
+        LEAPMUX_RUNTIME_DIR: join(root, 'r'),
+      },
+    }).then(
       () => null,
       (error: unknown) => error,
     )
@@ -143,20 +166,24 @@ function writeRecordingFakeBinary(root: string): { binary: string, recorded: str
   writeFileSync(binary, `#!/bin/sh
 if [ "$1" = "daemon" ] && [ "$2" = "dev" ]; then
   node -e '
-    const fs = require("fs"), path = require("path");
+    const crypto = require("crypto"), fs = require("fs"), path = require("path");
     const recorded = process.argv[1];
     const args = process.argv.slice(2);
     const dataDir = args[args.indexOf("--data-dir") + 1];
     const unixEntry = args.find(a => a.startsWith("unix:")) ?? null;
-    const stateDir = path.join(dataDir, "hub");
-    fs.mkdirSync(stateDir, { recursive: true });
-    // The state file is the ready signal the suite waits for, so the record
-    // lands first: a reader that wakes on the state file must find the record.
+    const hubDir = path.join(dataDir, "hub");
+    fs.mkdirSync(hubDir, { recursive: true });
+    // The endpoints file is the ready signal the suite waits for, so the record
+    // lands first: a reader that wakes on the endpoints file must find the record.
     fs.writeFileSync(recorded, JSON.stringify({ argv: args, listenEnv: process.env.LEAPMUX_HUB_LISTEN ?? null, localListenEnv: process.env.LEAPMUX_HUB_LOCAL_LISTEN ?? null }));
-    const statePath = path.join(stateDir, "state.json");
-    const pendingState = statePath + ".tmp";
+    const canonical = fs.realpathSync.native(hubDir);
+    const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
+    const endpointsDir = path.join(process.env.LEAPMUX_RUNTIME_DIR, hash);
+    fs.mkdirSync(endpointsDir, { recursive: true });
+    const endpointsPath = path.join(endpointsDir, "endpoints.json");
+    const pendingState = endpointsPath + ".tmp";
     fs.writeFileSync(pendingState, JSON.stringify({ pid: 1, listen: ["127.0.0.1:44321", unixEntry] }));
-    fs.renameSync(pendingState, statePath);
+    fs.renameSync(pendingState, endpointsPath);
   ' ${JSON.stringify(recorded)} "$@"
   exit 1
 fi

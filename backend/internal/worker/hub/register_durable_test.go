@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -158,6 +159,7 @@ func TestEnsureDurableRegistration_ExistingStateReuse(t *testing.T) {
 		t.Parallel()
 		cfg := &workerconfig.Config{DataDir: t.TempDir()}
 		require.NoError(t, atomicfile.WriteFileDurable(cfg.StatePath(), []byte(`{"hub_url":"https://hub.example.test"}`), 0o600))
+		require.NoError(t, os.MkdirAll(filepath.Dir(cfg.PendingPath()), 0o700))
 		require.NoError(t, atomicfile.WriteFileDurable(cfg.PendingPath(), []byte(`{malformed`), 0o600))
 
 		_, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{
@@ -211,6 +213,7 @@ func TestEnsureDurableRegistration_ExistingStateReuse(t *testing.T) {
 				}
 				tempCopy := cfg.PendingPath() + ".tmp-interrupted"
 				if tc.withTempCopy {
+					require.NoError(t, os.MkdirAll(filepath.Dir(tempCopy), 0o700))
 					require.NoError(t, os.WriteFile(tempCopy, []byte("partial"), 0o600))
 				}
 
@@ -277,6 +280,7 @@ func TestEnsureDurableRegistration_ExistingStateReuse(t *testing.T) {
 			t.Parallel()
 			cfg := &workerconfig.Config{DataDir: t.TempDir()}
 			seedCompleteState(t, cfg, "https://hub.example.test", "wrk-1", "tok-1")
+			require.NoError(t, os.MkdirAll(filepath.Dir(cfg.PendingPath()), 0o700))
 			require.NoError(t, atomicfile.WriteFileDurable(cfg.PendingPath(), []byte("{broken"), 0o600))
 
 			_, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{

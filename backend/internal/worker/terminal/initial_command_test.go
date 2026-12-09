@@ -153,7 +153,7 @@ func assertInitialCommandRefusalKeepsPrivate(t *testing.T, opts Options, witness
 	if witnessPath != "" {
 		assert.NoFileExists(t, witnessPath)
 	}
-	entries, err := os.ReadDir(filepath.Join(opts.InitialCommandDir, initialCommandLaunchRoot))
+	entries, err := os.ReadDir(initialCommandRoot(opts.InitialCommandDir))
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }

@@ -22,7 +22,7 @@ const crossWorkerPinsOpTimeout = 10 * time.Second
 
 // newCrossWorkerPinsCommand builds `leapmux daemon worker cross-worker-pins`.
 //
-// The trust-on-first-use (TOFU) pin store lives in the Worker's data
+// The trust-on-first-use (TOFU) pin store lives in the Worker's state
 // directory, so these commands work on local files alone; no Worker process
 // needs to run. Remove a pin after a mismatch, once the presented fingerprint
 // matches the one that the sibling Worker logs when it starts.

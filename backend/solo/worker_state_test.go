@@ -111,7 +111,7 @@ func writeState(t *testing.T, dir string, s soloState) string {
 	t.Helper()
 	canonical, err := lifecycle.CanonicalDir(dir)
 	require.NoError(t, err)
-	path := filepath.Join(canonical, "state.json")
+	path := filepath.Join(canonical, "credentials.json")
 	data, err := json.MarshalIndent(s, "", "  ")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o600))
@@ -182,7 +182,7 @@ func loadWithLease(t *testing.T, reg workerRegistrar, stateDir string) (*soloSta
 // keys the Hub pinned.
 func TestLoadOrCreateWorkerState_RegistersWithTheKeysItPersists(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "state.json")
+	path := filepath.Join(dir, "credentials.json")
 	reg := &fakeRegistrar{
 		adminID:   "admin-1",
 		newWorker: hub.WorkerCredentials{WorkerID: "w-new", AuthToken: "tok-new"},
@@ -294,9 +294,9 @@ func TestLoadOrCreateWorkerState_ARetireFailureFailsTheLaunch(t *testing.T) {
 		_, _, err := loadWithLease(t, reg, dir)
 		require.ErrorIs(t, err, boom)
 		assert.Zero(t, reg.registered, "a failed retire must not proceed to register")
-		assert.Equal(t, "w-old", readState(t, filepath.Join(dir, "state.json")).WorkerID,
+		assert.Equal(t, "w-old", readState(t, filepath.Join(dir, "credentials.json")).WorkerID,
 			"state.json must stay in place for a retry")
-		matches, globErr := filepath.Glob(filepath.Join(dir, "state.json") + ".corrupt-*")
+		matches, globErr := filepath.Glob(filepath.Join(dir, "credentials.json") + ".corrupt-*")
 		require.NoError(t, globErr)
 		assert.Empty(t, matches, "a failed retire must not preserve (and thus hide) the file")
 	})
@@ -337,12 +337,12 @@ func TestLoadOrCreateWorkerState_AFailedWriteRetiresTheNewWorker(t *testing.T) {
 				adminID:    "admin-1",
 				newWorker:  hub.WorkerCredentials{WorkerID: "w-new", AuthToken: "tok"},
 				retireErr:  retireErr,
-				onRegister: func() { require.NoError(t, os.Mkdir(filepath.Join(stateDir, "state.json"), 0o700)) },
+				onRegister: func() { require.NoError(t, os.Mkdir(filepath.Join(stateDir, "credentials.json"), 0o700)) },
 			}
 
 			_, _, err := loadWithLease(t, reg, dir)
 			require.Error(t, err, "a failed write must fail the launch")
-			require.ErrorContains(t, err, filepath.Join(stateDir, "state.json"))
+			require.ErrorContains(t, err, filepath.Join(stateDir, "credentials.json"))
 			assert.Equal(t, []string{"w-new"}, reg.retiredIDs, "the row whose keys were lost must be retired")
 			if retireErr != nil {
 				assert.ErrorIs(t, err, retireErr, "the retire failure must be reported too")
@@ -368,14 +368,14 @@ func TestLoadOrCreateWorkerState_AFailedWriteRetiresTheNewWorkerAfterACancel(t *
 		newWorker: hub.WorkerCredentials{WorkerID: "w-new", AuthToken: "tok"},
 		onRegister: func() {
 			// The destination becomes a directory only after registration.
-			require.NoError(t, os.Mkdir(filepath.Join(blocked, "state.json"), 0o700))
+			require.NoError(t, os.Mkdir(filepath.Join(blocked, "credentials.json"), 0o700))
 			cancel()
 		},
 	}
 
 	_, _, err := loadOrCreateWorkerStateCancelled(ctx, t, reg, blocked)
 	require.Error(t, err, "a failed write must fail the launch")
-	require.ErrorContains(t, err, filepath.Join(blocked, "state.json"))
+	require.ErrorContains(t, err, filepath.Join(blocked, "credentials.json"))
 	require.Equal(t, []string{"w-new"}, reg.retiredIDs, "the row whose keys were lost must be retired")
 	assert.NoError(t, reg.retireCtxErrs[0], "the compensating retire must not inherit the launch's cancellation")
 }
@@ -645,7 +645,7 @@ func TestLoadOrCreateWorkerState_CorruptStateReRegistersLoudlyAndPreserves(t *te
 	dir := t.TempDir()
 	canonical, canonicalErr := lifecycle.CanonicalDir(dir)
 	require.NoError(t, canonicalErr)
-	path := filepath.Join(canonical, "state.json")
+	path := filepath.Join(canonical, "credentials.json")
 	require.NoError(t, os.WriteFile(path, []byte("{not valid json"), 0o600))
 	reg := &fakeRegistrar{
 		adminID:   "admin-1",
@@ -691,7 +691,7 @@ func TestPersistState_RoundTripsAndLeavesNoTempRemnants(t *testing.T) {
 // what keeps the credentials in it to their owner.
 func TestPersistState_PIDIsFirstAndModeIs0600(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "state.json")
+	path := filepath.Join(dir, "credentials.json")
 	in := soloState{WorkerID: "w1", AuthToken: "tok"}
 
 	require.NoError(t, persistState(path, &in))
@@ -753,7 +753,7 @@ func TestLoadOrCreateWorkerState_OnlyTheMissingAdminIsDeferrable(t *testing.T) {
 func TestPreserveDiscardedState_MovesTheFileAsideSoTheNextLoadCannotSeeIt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "state.json")
+	path := filepath.Join(dir, "credentials.json")
 	require.NoError(t, os.WriteFile(path, []byte("{ this is not json"), 0o600))
 
 	preserveDiscardedState(path, []byte("{ this is not json"))

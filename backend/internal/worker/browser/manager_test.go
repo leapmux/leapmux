@@ -441,7 +441,7 @@ func TestManagerSharesOneDownloadAcrossCallers(t *testing.T) {
 	var progressMu sync.Mutex
 	var progress []int32
 	m := NewManager(ManagerConfig{Locate: LocateConfig{
-		DataDir: dataDir, AllowDownload: true, HTTPClient: server.Client(), pin: pinFor(server, archive, "158.0.8127.107"),
+		DataDir: dataDir, CacheDir: dataDir, AllowDownload: true, HTTPClient: server.Client(), pin: pinFor(server, archive, "158.0.8127.107"),
 		OnProgress: func(percent int32) {
 			progressMu.Lock()
 			progress = append(progress, percent)
@@ -481,7 +481,7 @@ func TestManagerStartSweepsLeftovers(t *testing.T) {
 	dataDir := t.TempDir()
 	leftoverRun := filepath.Join(RunDir(dataDir), "abc123")
 	require.NoError(t, os.MkdirAll(filepath.Join(leftoverRun, "Default"), 0o755))
-	staging := filepath.Join(ChromeDir(dataDir), ".leapmux-chrome-staging-abcdefghij012345")
+	staging := filepath.Join(ChromeDir(dataDir), "leapmux-chrome-staging-abcdefghij012345")
 	require.NoError(t, os.MkdirAll(staging, 0o755))
 	keep := []string{
 		filepath.Join(ChromeDir(dataDir), "158.0.8127.107-linux64"),
@@ -491,7 +491,7 @@ func TestManagerStartSweepsLeftovers(t *testing.T) {
 	for _, dir := range keep {
 		require.NoError(t, os.MkdirAll(dir, 0o755))
 	}
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir}})
+	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir, CacheDir: dataDir}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	<-m.sweepDone
 	assert.NoDirExists(t, leftoverRun)
@@ -504,7 +504,7 @@ func TestManagerStartSweepsLeftovers(t *testing.T) {
 func TestManagerStartSkipsTheStagingSweepWhileAnInstallRuns(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	staging := filepath.Join(ChromeDir(dataDir), ".leapmux-chrome-staging-abcdefghij012345")
+	staging := filepath.Join(ChromeDir(dataDir), "leapmux-chrome-staging-abcdefghij012345")
 	require.NoError(t, os.MkdirAll(staging, 0o755))
 	lock, err := filelock.Open(filepath.Join(ChromeDir(dataDir), installLockName), false)
 	require.NoError(t, err)
@@ -514,7 +514,7 @@ func TestManagerStartSkipsTheStagingSweepWhileAnInstallRuns(t *testing.T) {
 	require.True(t, locked)
 	t.Cleanup(func() { _ = filelock.Unlock(lock) })
 
-	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir}})
+	m := NewManager(ManagerConfig{Locate: LocateConfig{DataDir: dataDir, CacheDir: dataDir}})
 	t.Cleanup(func() { m.Shutdown(time.Second) })
 	testutil.Receive(t, m.sweepDone, "the start not to wait for the install's lock")
 	assert.DirExists(t, staging, "an install in progress keeps its staging directory")

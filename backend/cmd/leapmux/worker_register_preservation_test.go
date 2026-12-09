@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
@@ -56,6 +57,7 @@ func TestWorkerRegisterPreservesIncompleteSavedCredentials(t *testing.T) {
 					files[cfg.PendingPath()+".tmp-a"] = []byte("saved interrupted pending copy")
 				}
 				for path, content := range files {
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 					require.NoError(t, atomicfile.WriteFileDurable(path, content, 0o600))
 				}
 

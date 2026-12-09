@@ -55,6 +55,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/drain"
 
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
@@ -72,9 +73,10 @@ func newTestHubClient(t *testing.T, url string) *hub.Client {
 }
 
 func TestFactoryLeavesDelegationUnsetWhenPinStoreCannotOpen(t *testing.T) {
-	t.Parallel()
-	dataDir := filepath.Join(t.TempDir(), "unavailable-directory")
-	require.NoError(t, os.WriteFile(dataDir, nil, 0o600))
+	blockedStateRoot := filepath.Join(t.TempDir(), "unavailable-state-root")
+	require.NoError(t, os.WriteFile(blockedStateRoot, nil, 0o600))
+	t.Setenv("XDG_STATE_HOME", blockedStateRoot)
+	dataDir := t.TempDir()
 	_, handle := setupTestDBWithHandle(t)
 	params := Params{
 		Ctx: t.Context(), Client: newTestHubClient(t, "http://127.0.0.1:0"), DB: handle,
@@ -488,18 +490,17 @@ func TestWire_BuildsTheBrowserManagerFromTheBrowserSettings(t *testing.T) {
 		if _, ok := browser.HostPin(); !ok {
 			t.Skip("Chrome for Testing has no build for this platform")
 		}
-		var dataDir string
+		t.Setenv("XDG_CACHE_HOME", t.TempDir())
 		w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
 			p.Browser = browser.DefaultSettings()
 			p.Browser.Download = false
-			dataDir = p.DataDir
 		})
 
 		require.NotNil(t, w.Service.Browsers)
 		availability := w.Service.Browsers.Availability(t.Context())
 		assert.False(t, availability.Available)
 		assert.Contains(t, availability.Reason, "--browser-download=false")
-		assert.Contains(t, availability.Reason, dataDir, "the manager looks for the pinned browser in the Worker's data directory")
+		assert.Contains(t, availability.Reason, "leapmux daemon worker browser install", "the manager explains how to install the pinned browser into the cache")
 	})
 
 	t.Run("browser tabs turned off", func(t *testing.T) {
@@ -1238,6 +1239,7 @@ func TestWire_SweepsTheAgentDirectoriesOfEndedWorkers(t *testing.T) {
 	// directory. Both point into the test, so the sweep finds nothing of the
 	// user's own. t.Setenv keeps the test serial.
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv(accountpaths.RuntimeDirEnv, "")
 	parent := "leapmux-agents"
 	if runtime.GOOS == "windows" {
 		temp := t.TempDir()
@@ -1248,9 +1250,9 @@ func TestWire_SweepsTheAgentDirectoriesOfEndedWorkers(t *testing.T) {
 		parent += "-" + strconv.Itoa(os.Getuid())
 	}
 	dataDir := t.TempDir()
-	stale := filepath.Join(dataDir, "run", parent, "amp-1-1")
+	stale := filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), parent, "amp-1-1")
 	require.NoError(t, os.MkdirAll(stale, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(stale, ".owner.lock"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(stale, "owner.lock"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "helper.json"), []byte(`{"secret":"s"}`), 0o600))
 
 	wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { p.DataDir = dataDir })
@@ -1502,12 +1504,12 @@ func TestWire_ShutdownJoinsInventoryBeforeFlush(t *testing.T) {
 	require.ErrorIs(t, <-result, context.Canceled)
 }
 
-func TestNewControlIPCFactory_PlacesSocketsInTheDataDir(t *testing.T) {
+func TestNewControlIPCFactory_PlacesSocketsInRuntimeDir(t *testing.T) {
 	var dataDir string
 	w, _, _ := wireForTestWithKeypair(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) { dataDir = p.DataDir })
 	factory, ok := w.Service.ControlIPC.(*controlipc.Factory)
 	require.True(t, ok)
-	assert.Equal(t, filepath.Join(dataDir, "run", "control"), factory.SocketDir)
+	assert.Equal(t, controlipc.SocketDir(dataDir), factory.SocketDir)
 }
 
 // shortWorkerDataDir keeps tests of the preferred socket location below native

@@ -743,7 +743,7 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 					"The Hub may have deleted this Worker more than 7 days ago. "+
 					"A rotated token pepper or a replaced encryption.key also invalidates its token. "+
 					"If the pepper or key file changed, remove the Worker in the Hub's Worker list first. "+
-					"Stop the Worker. Delete state.json. Register the Worker again.",
+					"Stop the Worker. Delete credentials.json. Register the Worker again.",
 					"refusals", bareUnauthenticated, "error", err)
 			}
 		case refusalWorkerDeleted:

@@ -19,6 +19,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/useronly"
 )
@@ -97,10 +98,14 @@ type initialCommandBootstrap struct {
 	sourceCommand func(string) string
 }
 
+func initialCommandRoot(dataDir string) string {
+	return filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), initialCommandLaunchRoot)
+}
+
 func newInitialCommandBootstrap(parent string) (*initialCommandBootstrap, error) {
 	if parent != "" {
-		parent = filepath.Join(parent, initialCommandLaunchRoot)
-		if err := useronly.Mkdir(parent); err != nil && !errors.Is(err, os.ErrExist) {
+		parent = initialCommandRoot(parent)
+		if err := atomicfile.MkdirAllPrivate(parent); err != nil {
 			return nil, fmt.Errorf("create the initial command root: %w", err)
 		}
 		if err := useronly.VerifyDirectory(parent); err != nil {
@@ -126,7 +131,7 @@ func ReapInitialCommandLaunches(dataDir string) error {
 	if dataDir == "" {
 		return nil
 	}
-	root := filepath.Join(dataDir, initialCommandLaunchRoot)
+	root := initialCommandRoot(dataDir)
 	if err := useronly.VerifyDirectory(root); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil

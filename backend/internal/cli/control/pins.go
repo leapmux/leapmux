@@ -15,7 +15,7 @@ import (
 type PinEntry = tofupins.Entry
 
 // PinStore is the CLI's TOFU keystore. Pins live under
-// <ConfigDir>/<hub-host>/pins.json with mode 0644 (pins aren't
+// <StateDir>/<hub-host>/pins.json with mode 0644 (pins aren't
 // secrets — losing them only forces a TOFU re-pin on the next call).
 type PinStore struct {
 	inner *tofupins.Store
@@ -23,7 +23,7 @@ type PinStore struct {
 
 // NewPinStore opens (or initializes) the pin file for hubURL.
 func NewPinStore(hubURL string) (*PinStore, error) {
-	dir, err := ConfigDir()
+	dir, err := StateDir()
 	if err != nil {
 		return nil, err
 	}

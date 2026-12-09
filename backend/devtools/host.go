@@ -54,34 +54,60 @@ type Account struct {
 	InstallationID                    string
 	LoginShell                        string
 	LocalData, RoamingData, Documents string
-	// DataRoot is the LeapMux data root of the account, which holds the
-	// developer tools state, the shell init scripts, and on Windows the
-	// command directory. Host.resolveAccount fills it when the account source
-	// leaves it empty.
+	// DataRoot is the LeapMux data root of the account, which holds the shell
+	// init scripts and on Windows the command directory. Host.resolveAccount
+	// fills it when the account source leaves it empty.
 	DataRoot string
+	// StateRoot is the LeapMux state root of the account, which holds the
+	// developer tools state, account lock, and backups. Host.resolveAccount
+	// fills it when the account source leaves it empty.
+	StateRoot string
 }
 
 func (a Account) destinationID() string {
 	return digestParts("destination-v1", a.InstallationID, a.ID)
 }
 
-// stateRoot is the directory of the setup history and backups.
+// stateRoot is the directory of the setup history and backups, under StateRoot.
 func (a Account) stateRoot() string {
-	return filepath.Join(a.DataRoot, "devtools", a.InstallationID)
+	return filepath.Join(a.StateRoot, "devtools", a.InstallationID)
+}
+
+func accountEnv(a Account, getenv func(string) string) func(string) string {
+	return func(name string) string {
+		if getenv != nil {
+			if v := getenv(name); v != "" {
+				return v
+			}
+		}
+		if runtime.GOOS == "windows" {
+			switch name {
+			case "LOCALAPPDATA":
+				return a.LocalData
+			case "APPDATA":
+				return a.RoamingData
+			}
+		}
+		return ""
+	}
 }
 
 // DataRootIn returns the LeapMux data root of the account a in the environment
-// getenv: LocalData\LeapMux on Windows, and elsewhere the data root that
-// XDG_DATA_HOME selects, where each mode of LeapMux keeps its data too.
+// getenv: XDG_DATA_HOME/leapmux when absolute, else LocalData\leapmux\data on
+// Windows or ~/.local/share/leapmux elsewhere.
 func DataRootIn(a Account, getenv func(string) string) string {
-	if runtime.GOOS == "windows" {
-		return joinUnder(a.LocalData, "LeapMux")
-	}
-	return accountpaths.DataRootIn(getenv, a.Home)
+	return accountpaths.DataRootIn(accountEnv(a, getenv), a.Home)
+}
+
+// StateRootIn returns the LeapMux state root of the account a in the
+// environment getenv: XDG_STATE_HOME/leapmux when absolute, else
+// LocalData\leapmux\state on Windows or ~/.local/state/leapmux elsewhere.
+func StateRootIn(a Account, getenv func(string) string) string {
+	return accountpaths.StateRootIn(accountEnv(a, getenv), a.Home)
 }
 
 func checkAccount(a Account) bool {
-	if a.ID == "" || a.InstallationID == "" || !filepath.IsAbs(a.Home) || !filepath.IsAbs(a.DataRoot) {
+	if a.ID == "" || a.InstallationID == "" || !filepath.IsAbs(a.Home) || !filepath.IsAbs(a.DataRoot) || !filepath.IsAbs(a.StateRoot) {
 		return false
 	}
 	if runtime.GOOS == "windows" && !filepath.IsAbs(a.LocalData) {
@@ -135,6 +161,9 @@ func (h *Host) resolveAccount(ctx context.Context) (Account, error) {
 	}
 	if a.DataRoot == "" {
 		a.DataRoot = DataRootIn(a, h.cfg.Getenv)
+	}
+	if a.StateRoot == "" {
+		a.StateRoot = StateRootIn(a, h.cfg.Getenv)
 	}
 	if !checkAccount(a) {
 		return a, errInvalidAccount

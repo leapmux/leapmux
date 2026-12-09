@@ -33,6 +33,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle/lifecycletest"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker/mux"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -1661,4 +1662,22 @@ func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 		assert.False(t, r3.AwaitingAck)
 		require.NoError(t, <-done)
 	})
+}
+
+func TestBridgeSocketPathHonorsAbsoluteRuntimeVarsAndIgnoresRelative(t *testing.T) {
+	xdgRun := testutil.ShortTempDir(t, "br-xdg-")
+	t.Setenv(accountpaths.RuntimeDirEnv, "relative/runtime")
+	t.Setenv("XDG_RUNTIME_DIR", xdgRun)
+
+	dir, sock, err := BridgeSocketPath("0123456789abcdef")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(xdgRun, "leapmux", "ssh"), dir)
+	assert.Equal(t, filepath.Join(xdgRun, "leapmux", "ssh", "b-0123456789abcdef.sock"), sock)
+
+	explicitRun := testutil.ShortTempDir(t, "br-exp-")
+	t.Setenv(accountpaths.RuntimeDirEnv, explicitRun)
+	dir, sock, err = BridgeSocketPath("0123456789abcdef")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(explicitRun, "ssh"), dir)
+	assert.Equal(t, filepath.Join(explicitRun, "ssh", "b-0123456789abcdef.sock"), sock)
 }

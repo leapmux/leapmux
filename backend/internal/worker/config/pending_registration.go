@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/useronly"
 )
@@ -26,8 +27,12 @@ type PendingRegistration struct {
 	KeyMaterial
 }
 
-// PendingPath returns the pending record's path under the data dir.
+// PendingPath returns the pending record's path under the Worker's state
+// directory (XDG_STATE_HOME).
 func (c *Config) PendingPath() string {
+	if stateDir, err := accountpaths.StateDirForDataDir(c.DataDir); err == nil {
+		return filepath.Join(stateDir, pendingRecordName)
+	}
 	return filepath.Join(c.DataDir, pendingRecordName)
 }
 
@@ -60,7 +65,11 @@ func (c *Config) SavePendingRegistration(p *PendingRegistration) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.WriteFileDurable(c.PendingPath(), data, 0o600)
+	path := c.PendingPath()
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(path)); err != nil {
+		return err
+	}
+	return atomicfile.WriteFileDurable(path, data, 0o600)
 }
 
 // RemovePendingRegistration removes the attempt record and every

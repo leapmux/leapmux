@@ -117,3 +117,31 @@ func TestLoadConfigLogsWarningOnCorruptJSON(t *testing.T) {
 	assert.True(t, capture.hasLevel(slog.LevelWarn),
 		"LoadConfig must emit a slog.Warn record when desktop.json cannot be parsed")
 }
+
+func TestDesktopConfigAndStateFollowSeparateXDGRoots(t *testing.T) {
+	home := setTestHome(t)
+	xdgConfig := filepath.Join(t.TempDir(), "xdg-config")
+	xdgState := filepath.Join(t.TempDir(), "xdg-state")
+	t.Setenv("XDG_CONFIG_HOME", xdgConfig)
+	t.Setenv("XDG_STATE_HOME", xdgState)
+
+	cfgPath, err := configPath()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(xdgConfig, "leapmux", "desktop", "desktop.json"), cfgPath)
+
+	stateDir, err := desktopStateDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(xdgState, "leapmux", "desktop"), stateDir)
+	assert.Equal(t, filepath.Join(xdgState, "leapmux", "desktop", "sessions"), sessionsDir())
+	assert.Equal(t, filepath.Join(xdgState, "leapmux", "desktop", "ssh-keyring-index.json"), sshKeyringIndexPath())
+
+	// A relative XDG_STATE_HOME is ignored per the XDG Base Directory spec.
+	t.Setenv("XDG_STATE_HOME", "relative/state")
+	fallbackStateDir, err := desktopStateDir()
+	require.NoError(t, err)
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, filepath.Join(home, "AppData", "Local", "leapmux", "state", "desktop"), fallbackStateDir)
+	} else {
+		assert.Equal(t, filepath.Join(home, ".local", "state", "leapmux", "desktop"), fallbackStateDir)
+	}
+}

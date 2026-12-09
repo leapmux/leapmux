@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -23,7 +22,7 @@ import (
 )
 
 // CredentialFile is the per-hub credential payload stored under
-// ~/.config/leapmux/control/credentials/<hub-host>.json (mode 0600).
+// ~/.local/state/leapmux/control/credentials/<hub-host>.json (mode 0600).
 //
 // TokenID, ClientID and Scope are ADVISORY: they let the CLI say which row it
 // holds, which app owns it and what it was granted, without a round trip. The
@@ -161,21 +160,15 @@ func HubHost(hubURL string) (string, error) {
 
 // ConfigDir returns the control CLI configuration directory:
 // $LEAPMUX_CONTROL_CONFIG_DIR, else control in the configuration root of the
-// account when XDG_CONFIG_HOME moves it, else %APPDATA%\leapmux\control on
-// Windows, else control in the default configuration root,
-// ~/.config/leapmux/control. XDG_CONFIG_HOME applies only when it holds an
-// absolute path, as accountpaths reads it.
+// account (XDG_CONFIG_HOME/leapmux/control, %APPDATA%\leapmux\control on
+// Windows, or ~/.config/leapmux/control). Holds user-editable config such as
+// context.json and ssh-hosts.json.
 func ConfigDir() (string, error) {
 	if env := os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR"); env != "" {
 		return env, nil
 	}
 	if root := accountpaths.ConfigRoot(os.Getenv); filepath.IsAbs(root) {
 		return filepath.Join(root, "control"), nil
-	}
-	if runtime.GOOS == "windows" {
-		if dir, err := os.UserConfigDir(); err == nil && dir != "" {
-			return filepath.Join(dir, "leapmux", "control"), nil
-		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -184,11 +177,34 @@ func ConfigDir() (string, error) {
 	return filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "control"), nil
 }
 
+// StateDir returns the control CLI state directory:
+// $LEAPMUX_CONTROL_STATE_DIR, else $LEAPMUX_CONTROL_CONFIG_DIR when set to
+// isolate the CLI in one directory, else control in the state root of the
+// account (XDG_STATE_HOME/leapmux/control, %LOCALAPPDATA%\leapmux\state\control
+// on Windows, or ~/.local/state/leapmux/control). Holds machine-local state:
+// auth credentials, TOFU key pins, and event checkpoint locks.
+func StateDir() (string, error) {
+	if env := os.Getenv("LEAPMUX_CONTROL_STATE_DIR"); env != "" {
+		return env, nil
+	}
+	if env := os.Getenv("LEAPMUX_CONTROL_CONFIG_DIR"); env != "" {
+		return env, nil
+	}
+	if root := accountpaths.StateRoot(os.Getenv); filepath.IsAbs(root) {
+		return filepath.Join(root, "control"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(accountpaths.StateRootIn(os.Getenv, home), "control"), nil
+}
+
 const credentialsDirName = "credentials"
 
 // CredentialsPath returns the full path of the credential file for hubURL.
 func CredentialsPath(hubURL string) (string, error) {
-	dir, err := ConfigDir()
+	dir, err := StateDir()
 	if err != nil {
 		return "", err
 	}
@@ -265,9 +281,9 @@ func DeleteCredentials(hubURL string) error {
 }
 
 // ListCredentialFiles returns every credential file under
-// <ConfigDir>/credentials.
+// <StateDir>/credentials.
 func ListCredentialFiles() ([]CredentialFile, error) {
-	dir, err := ConfigDir()
+	dir, err := StateDir()
 	if err != nil {
 		return nil, err
 	}

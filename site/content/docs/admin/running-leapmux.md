@@ -183,8 +183,10 @@ Set `LEAPMUX_MODE` to `hub`, `worker`, `dev`, or `solo`. The container keeps Lea
 
 | Path | Holds |
 | --- | --- |
-| `/home/leapmux/.config/leapmux` | The config file of each mode, such as `hub/hub.yaml`, and the credentials of the `leapmux` CLI |
-| `/home/leapmux/.local/share/leapmux` | The data directory of each mode, with its databases, encryption keys, and Worker credentials, and the developer-tools installation identity, desired-state configuration (`state.json`), file backups, and shell init scripts |
+| `/home/leapmux/.config/leapmux` | The user-editable config file of each mode (`hub/hub.yaml`, `worker/worker.yaml`, …) and CLI preferences (`control/context.json`, `control/ssh-hosts.json`) |
+| `/home/leapmux/.local/share/leapmux` | The data directory of each mode, with its databases (`hub.db`, `worker.db`), encryption keys, Worker credentials (`credentials.json`), and developer-tools shell init scripts (`shell/`) |
+| `/home/leapmux/.local/state/leapmux` | Logs, service manifests, pending registration state, cross-worker and CLI TOFU pins, CLI credentials, and developer-tools installation identity (`installation-id`) and state (`devtools/`) |
+| `/home/leapmux/.cache/leapmux` | Redownloadable Chrome for Testing (`browser/chrome/`) and SSH Worker binaries (`ssh-binaries/`) |
 
 Configure the selected mode through `/home/leapmux/.config/leapmux/<mode>/<mode>.yaml` or its environment variables (`LEAPMUX_HUB_*` or `LEAPMUX_WORKER_*`). The file is optional. Use the YAML file for nested `storage.*` settings; see [Configuration Reference](/docs/admin/configuration-reference/). Keep the data volume even with an external database, because `encryption.key` still lives on disk.
 

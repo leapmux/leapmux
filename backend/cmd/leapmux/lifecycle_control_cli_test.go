@@ -16,6 +16,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // The `leapmux` binary serves control commands, so a solo or dev run states
@@ -75,7 +76,7 @@ func TestWorkerRunLinksItsOwnExecutableAsTheControlCLI(t *testing.T) {
 		t.Fatal("local worker initialization did not finish")
 	}
 
-	pattern := filepath.Join(mustCanonicalDir(t, cfg.DataDir), "run", "cli-*", linkName)
+	pattern := filepath.Join(accountpaths.RuntimeDirFor(os.Getenv, mustCanonicalDir(t, cfg.DataDir)), "cli-*", linkName)
 	links, err := filepath.Glob(pattern)
 	require.NoError(t, err)
 	require.Len(t, links, 1, "a running Worker holds one link")

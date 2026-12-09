@@ -581,9 +581,10 @@ func (c *Config) ValidateRuntime() error {
 	return nil
 }
 
-// StatePath returns the path to the state file.
+// StatePath returns the path to the Worker's persisted credentials and private
+// E2EE keypair file (<DataDir>/credentials.json).
 func (c *Config) StatePath() string {
-	return filepath.Join(c.DataDir, "state.json")
+	return filepath.Join(c.DataDir, "credentials.json")
 }
 
 // DBPath returns the path to the worker database file.

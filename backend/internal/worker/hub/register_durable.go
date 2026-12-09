@@ -283,7 +283,7 @@ func reuseExistingState(
 			updated := *state
 			updated.HubURL = targetHubURL
 			if err := store.SaveState(&updated); err != nil {
-				return nil, false, fmt.Errorf("update HubURL in state.json: %w", err)
+				return nil, false, fmt.Errorf("update HubURL in credentials.json: %w", err)
 			}
 			state = &updated
 		case ExistingStateMismatchReplace:

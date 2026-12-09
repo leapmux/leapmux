@@ -28,6 +28,13 @@ func SandboxHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	if runtime.GOOS == "windows" {
 		t.Setenv("USERPROFILE", home)
+		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	} else {
+		// Isolate runtime sockets and ephemeral files inside the short sandbox
+		// so tests never touch /tmp/leapmux-<uid> or the developer's live
+		// $XDG_RUNTIME_DIR, and cleanup removes everything automatically.
+		t.Setenv("XDG_RUNTIME_DIR", filepath.Join(home, "r"))
 	}
 	return home
 }

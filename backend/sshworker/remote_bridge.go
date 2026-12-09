@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker/mux"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -39,10 +40,10 @@ import (
 // `leapmux _ssh-bridge` before entering binary mux framing on stdout.
 const MuxSentinel = "__LEAPMUX_SSH_MUX_V1__ "
 
-// ErrRegistrationRequired reports that remote state.json is absent (and no
-// recoverable pending-registration.json exists) while no registration_key was
-// supplied in the bootstrap envelope.
-var ErrRegistrationRequired = errors.New("registration_key is required when state.json is absent")
+// ErrRegistrationRequired reports that remote credentials.json is absent (and
+// no recoverable pending-registration.json exists) while no registration_key
+// was supplied in the bootstrap envelope.
+var ErrRegistrationRequired = errors.New("registration_key is required when credentials.json is absent")
 
 // bridgeTempSuffixBytes is the fixed length of `.<8hex>` appended to the final
 // bridge Unix socket path during atomic bind-and-rename replacement.
@@ -228,8 +229,11 @@ func BridgeSocketPath(hubKey string) (socketDir, socketPath string, err error) {
 	fileName := "b-" + hubKey + ".sock"
 
 	var candidates []string
-	if xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); xdg != "" {
-		candidates = append(candidates, filepath.Join(xdg, subDir))
+	if dir := strings.TrimSpace(os.Getenv(accountpaths.RuntimeDirEnv)); filepath.IsAbs(dir) {
+		candidates = append(candidates, filepath.Join(dir, "ssh"))
+	}
+	if xdg := strings.TrimSpace(os.Getenv("XDG_RUNTIME_DIR")); filepath.IsAbs(xdg) {
+		candidates = append(candidates, filepath.Join(xdg, "leapmux", "ssh"))
 	}
 	candidates = append(candidates, filepath.Join("/tmp", subDir))
 
@@ -1064,7 +1068,7 @@ func ensureRemoteRegistration(
 	if existing, loadErr := wcfg.LoadState(); loadErr == nil && existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
 		return existing, true, true, nil
 	} else if loadErr != nil {
-		return nil, false, false, fmt.Errorf("load state.json: %w", loadErr)
+		return nil, false, false, fmt.Errorf("load credentials.json: %w", loadErr)
 	}
 
 	// Acquire OperationLock -> AcquireDirectory (matching lifecycle_native.go)
@@ -1147,7 +1151,7 @@ func acquireStateLocks(
 		if allowReuse {
 			existing, loadErr := wcfg.LoadState()
 			if loadErr != nil {
-				return nil, nil, fmt.Errorf("load state.json: %w", loadErr)
+				return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
 			}
 			if existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
 				return nil, existing, nil
@@ -1254,9 +1258,17 @@ func wakeOrSpawnDetachedWorker(
 		return nil
 	}
 
+	stateDir, err := accountpaths.StateDirForDataDir(dataDir)
+	if err != nil {
+		return fmt.Errorf("resolve remote worker state directory: %w", err)
+	}
+	if err := atomicfile.MkdirAllPrivate(stateDir); err != nil {
+		return fmt.Errorf("create remote worker state directory: %w", err)
+	}
+
 	// Ensure isolated worker.yaml exists so the spawned Worker never reads an
 	// unrelated ~/.config/leapmux/worker/worker.yaml.
-	workerConfigPath := filepath.Join(dataDir, "worker.yaml")
+	workerConfigPath := filepath.Join(stateDir, "worker.yaml")
 	if _, statErr := os.Stat(workerConfigPath); errors.Is(statErr, os.ErrNotExist) {
 		if writeErr := atomicfile.WriteFile(workerConfigPath, []byte("{}\n"), 0o600); writeErr != nil {
 			return fmt.Errorf("write isolated worker.yaml: %w", writeErr)
@@ -1286,7 +1298,7 @@ func wakeOrSpawnDetachedWorker(
 		ephemeralSetup = "1"
 	}
 	cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"="+ephemeralSetup)
-	logPath := filepath.Join(dataDir, "worker.log")
+	logPath := filepath.Join(stateDir, "worker.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("open worker.log: %w", err)

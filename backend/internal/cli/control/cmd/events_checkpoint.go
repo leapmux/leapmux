@@ -151,11 +151,11 @@ func openEventCheckpoint(path string) (*eventCheckpointFile, error) {
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "resolve checkpoint path")
 	}
-	cfgDir, err := control.ConfigDir()
+	stateDir, err := control.StateDir()
 	if err != nil {
-		return nil, cli.Wrap(cli.CodeInternal, err, "resolve control config directory")
+		return nil, cli.Wrap(cli.CodeInternal, err, "resolve control state directory")
 	}
-	lockDir := filepath.Join(cfgDir, eventCheckpointLockDirName)
+	lockDir := filepath.Join(stateDir, eventCheckpointLockDirName)
 	if err := os.MkdirAll(lockDir, 0o700); err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "create checkpoint lock directory")
 	}

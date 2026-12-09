@@ -34,8 +34,8 @@ const (
 // StartManaged. It exposes only public types so external modules such as
 // desktop/go can embed a standalone Worker without importing internal packages.
 type ManagedConfig struct {
-	// DataDir holds the Worker's state.json, pending-registration.json,
-	// worker.db, and runtime locks.
+	// DataDir holds the Worker's credentials.json, worker.db, and directory
+	// ownership lock (pending-registration.json lives in its paired state dir).
 	DataDir string
 	// HubEndpoint is the cookie-free Hub transport endpoint. The Hub URL is
 	// derived from HubEndpoint.URL().
@@ -54,7 +54,7 @@ type ManagedConfig struct {
 	// authentication broker into the managed Worker's SSH supervisor.
 	SshAuthBroker sshworker.InteractiveAuthBroker
 	// MintRegistrationKey mints a one-time Hub registration key when no reusable
-	// state.json or pending-registration.json exists.
+	// credentials.json or pending-registration.json exists.
 	MintRegistrationKey func(ctx context.Context) (registrationKey string, err error)
 	// RevokeRegistrationKey revokes a minted key best-effort when registration
 	// fails before reaching the Hub or after a permanent Hub refusal.

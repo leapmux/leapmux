@@ -61,6 +61,8 @@ function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: 
     mkdirSync(directory, { mode: 0o700 })
     fixtureBinary = copyRunBinary(setupSource, directory)
   }
+  const runtimeDir = join(runDir, 'r')
+  mkdirSync(runtimeDir, { mode: 0o700 })
   const noncePath = join(runDir, 'nonce')
   const nonce = crypto.randomUUID()
   // Global setup verifies this nonce before it starts any fixture.
@@ -69,6 +71,7 @@ function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: 
   // through a parent directory.
   return deleteRepositoryGitEnv({
     ...env,
+    LEAPMUX_RUNTIME_DIR: runtimeDir,
     LEAPMUX_E2E_SETUP_BINARY: fixtureBinary,
     LEAPMUX_E2E_SETUP_SOURCE: undefined,
     E2E_STATE_PATH: undefined,

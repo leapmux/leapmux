@@ -246,7 +246,7 @@ func TestServerRejectionConsumesLeaseBeforeConfigWrites(t *testing.T) {
 		_, err := NewServer(&config.Config{DataDir: dataDir, Storage: config.StorageConfig{Type: "invalid"}}, lease)
 		require.Error(t, err)
 		assert.True(t, lease.Closed())
-		assert.NoFileExists(t, filepath.Join(dataDir, "state.json"))
+		assert.NoFileExists(t, stateFilePath(dataDir))
 	})
 	t.Run("listener failure releases the lease", func(t *testing.T) {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -257,7 +257,7 @@ func TestServerRejectionConsumesLeaseBeforeConfigWrites(t *testing.T) {
 		_, err = NewServer(&config.Config{DataDir: dataDir, Listen: []string{listener.Addr().String()}}, lease)
 		require.Error(t, err)
 		assert.True(t, lease.Closed())
-		_, err = os.Stat(filepath.Join(dataDir, "state.json"))
+		_, err = os.Stat(stateFilePath(dataDir))
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("database failure releases the lease and listeners", func(t *testing.T) {
@@ -269,7 +269,7 @@ func TestServerRejectionConsumesLeaseBeforeConfigWrites(t *testing.T) {
 		_, err := NewServer(&config.Config{DataDir: dataDir, Listen: []string{listen}}, lease)
 		require.Error(t, err)
 		assert.True(t, lease.Closed())
-		assert.NoFileExists(t, filepath.Join(dataDir, "state.json"))
+		assert.NoFileExists(t, stateFilePath(dataDir))
 		listener, err := locallisten.Listen(listen)
 		require.NoError(t, err, "constructor cleanup must release the bound local listener")
 		require.NoError(t, listener.Close())

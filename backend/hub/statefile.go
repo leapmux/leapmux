@@ -8,17 +8,19 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
-// stateFileName is the file the hub writes in its data directory, beside the
-// database: the process id and the addresses it actually serves.
+// stateFileName is the ephemeral runtime file the hub writes in its runtime
+// directory (under XDG_RUNTIME_DIR): the process id and the addresses it
+// actually serves.
 //
 // It is how a client discovers an address the operator did not name -- the
 // port the operating system chose for a `--listen :0` request -- and how a
 // reader tells a live hub from a crashed one: a crash leaves the file behind
 // with a pid that answers nothing, and the next start overwrites it.
-const stateFileName = "state.json"
+const stateFileName = "endpoints.json"
 
 // hubState is the whole file. Two fields, because those two are what a
 // reader needs and nothing else has earned a place yet.
@@ -27,13 +29,14 @@ type hubState struct {
 	Listen []string `json:"listen"`
 }
 
-// stateFilePath is where the state file lives for a hub on dataDir.
+// stateFilePath is where the ephemeral runtime state file lives for a hub on
+// dataDir.
 func stateFilePath(dataDir string) string {
-	return filepath.Join(dataDir, stateFileName)
+	return filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), stateFileName)
 }
 
-// writeStateFile writes <data-dir>/state.json atomically and returns the path
-// it wrote. Call it only after every listener is bound and its address is
+// writeStateFile writes <runtime-dir>/endpoints.json atomically and returns the
+// path it wrote. Call it only after every listener is bound and its address is
 // resolved, so the file never claims an address the hub does not answer on.
 //
 // Atomic through atomicfile.WriteFile: a reader sees the old content or the
@@ -46,6 +49,9 @@ func writeStateFile(dataDir string, listen []string) (string, error) {
 		return "", fmt.Errorf("marshal state file: %w", err)
 	}
 	path := stateFilePath(dataDir)
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(path)); err != nil {
+		return "", fmt.Errorf("create runtime directory for state file: %w", err)
+	}
 	if err := atomicfile.WriteFile(path, payload, 0o600); err != nil {
 		return "", fmt.Errorf("write state file: %w", err)
 	}

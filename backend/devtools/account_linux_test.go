@@ -35,28 +35,28 @@ func TestLinuxInstallationIdentityUsesAValidFallback(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestContainerInstallationIdentityReadsTheDataRootOfTheAccount(t *testing.T) {
+func TestContainerInstallationIdentityReadsTheStateRootOfTheAccount(t *testing.T) {
 	want := "bd928058-8de9-481d-8a43-23dce66f28c3"
 	noEnv := func(string) string { return "" }
 	write := func(t *testing.T, root, content string, mode os.FileMode) {
 		t.Helper()
 		require.NoError(t, os.MkdirAll(root, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(root, ".setup-installation-id"), []byte(content), mode))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "installation-id"), []byte(content), mode))
 	}
-	dataRoot := func(home string) string { return filepath.Join(home, ".local", "share", "leapmux") }
+	stateRoot := func(home string) string { return filepath.Join(home, ".local", "state", "leapmux") }
 
 	t.Run("a valid identifier", func(t *testing.T) {
 		home := t.TempDir()
-		write(t, dataRoot(home), want+"\n", 0o600)
+		write(t, stateRoot(home), want+"\n", 0o600)
 		id, err := readContainerInstallationIdentity(home, noEnv)
 		require.NoError(t, err)
 		assert.Equal(t, want, id)
 	})
-	t.Run("an identifier in the data root of XDG_DATA_HOME", func(t *testing.T) {
+	t.Run("an identifier in the state root of XDG_STATE_HOME", func(t *testing.T) {
 		xdg := t.TempDir()
 		write(t, filepath.Join(xdg, "leapmux"), want+"\n", 0o600)
 		id, err := readContainerInstallationIdentity(t.TempDir(), func(name string) string {
-			if name == "XDG_DATA_HOME" {
+			if name == "XDG_STATE_HOME" {
 				return xdg
 			}
 			return ""
@@ -66,13 +66,13 @@ func TestContainerInstallationIdentityReadsTheDataRootOfTheAccount(t *testing.T)
 	})
 	t.Run("an invalid identifier", func(t *testing.T) {
 		home := t.TempDir()
-		write(t, dataRoot(home), "00000000-0000-0000-0000-000000000000\n", 0o600)
+		write(t, stateRoot(home), "00000000-0000-0000-0000-000000000000\n", 0o600)
 		_, err := readContainerInstallationIdentity(home, noEnv)
 		assert.ErrorContains(t, err, "the private container installation identifier is invalid")
 	})
 	t.Run("a file that other accounts can read", func(t *testing.T) {
 		home := t.TempDir()
-		write(t, dataRoot(home), want+"\n", 0o644)
+		write(t, stateRoot(home), want+"\n", 0o644)
 		_, err := readContainerInstallationIdentity(home, noEnv)
 		assert.ErrorContains(t, err, "is wider than this account")
 	})
@@ -87,7 +87,7 @@ func TestContainerInstallationIdentityReadsTheDataRootOfTheAccount(t *testing.T)
 		second, err := readContainerInstallationIdentity(home, noEnv)
 		require.NoError(t, err)
 		assert.Equal(t, first, second)
-		info, err := os.Stat(filepath.Join(dataRoot(home), ".setup-installation-id"))
+		info, err := os.Stat(filepath.Join(stateRoot(home), "installation-id"))
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	})

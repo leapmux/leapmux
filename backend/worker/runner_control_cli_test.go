@@ -14,6 +14,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/worker"
 )
 
@@ -57,7 +58,7 @@ func TestRunLinksTheControlCLIWhileItRuns(t *testing.T) {
 		t.Fatal("the worker never became locally ready")
 	}
 
-	links, err := filepath.Glob(filepath.Join(dataDir, "run", "cli-*", linkName))
+	links, err := filepath.Glob(filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), "cli-*", linkName))
 	require.NoError(t, err)
 	require.Len(t, links, 1, "a running Worker holds one link")
 	linkInfo, err := os.Stat(links[0])

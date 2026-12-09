@@ -80,7 +80,7 @@ test.describe('registration dialog CLI', () => {
       expect(await completion, output.since(0)).toEqual({ code: 3, signal: null })
       expect(output.since(0)).toContain('generate a new registration key in the Register worker dialog of the Hub')
       expect(output.since(0)).not.toContain('auth login')
-      expect(existsSync(join(directory, 'state.json'))).toBe(false)
+      expect(existsSync(join(directory, 'credentials.json'))).toBe(false)
       expect(existsSync(join(directory, 'worker.db'))).toBe(false)
       expect(new Set((await listWorkersViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken)).map(worker => worker.id))).toEqual(previous)
     }, async () => {
@@ -162,7 +162,7 @@ test.describe('registration dialog CLI', () => {
         registration!.once('close', (code, signal) => resolve({ code, signal }))
       })
       expect(result, output.since(0)).toEqual({ code: 0, signal: null })
-      expect(existsSync(join(directory, 'state.json'))).toBe(true)
+      expect(existsSync(join(directory, 'credentials.json'))).toBe(true)
       expect(existsSync(join(directory, 'worker.db'))).toBe(false)
       const registered = (await listWorkersViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken)).filter(worker => !previous.has(worker.id))
       expect(registered).toHaveLength(1)

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 func TestWorkerPins_AutoPinOnFirstContact(t *testing.T) {
@@ -89,10 +90,14 @@ func TestWorkerPins_RemovePreservesUnrelatedPins(t *testing.T) {
 // read as an empty pin map: `cross-worker-pins list` and `show` share this
 // call, and an empty answer would claim no pin is recorded.
 func TestWorkerPins_ListSurfacesAnUnreadableFile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	dir := t.TempDir()
 	store, err := NewPinStore(dir)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "cross_worker_pins.json"), []byte("{ not json"), 0o600))
+	stateDir, err := accountpaths.StateDirForDataDir(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(stateDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(stateDir, "cross-worker-pins.json"), []byte("{ not json"), 0o600))
 
 	_, err = store.Snapshot(context.Background())
 	require.Error(t, err)

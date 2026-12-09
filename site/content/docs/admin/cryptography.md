@@ -88,8 +88,8 @@ In-band rekey rotates transport keys on a live channel without interrupting chat
 
 `leapmux daemon worker register` generates the Worker's long-term composite keypair (`P-521` + `ML-KEM-1024` + `SLH-DSA-SHAKE-256f`) locally:
 
-- **`<data_dir>/pending-registration.json` (mode `0600`):** holds the Hub URL, registration key, and private keys while registration is unfinished; deleted on completion.
-- **`<data_dir>/state.json` (mode `0600`):** holds the Hub URL, Worker ID, Hub auth token, and private keys in unencrypted JSON. Protect and back it up as a secret.
+- **`<state_dir>/pending-registration.json` (mode `0600`):** holds the Hub URL, registration key, and private keys while registration is unfinished; deleted on completion.
+- **`<data_dir>/credentials.json` (mode `0600`):** holds the Hub URL, Worker ID, Hub auth token, and private keys in unencrypted JSON. Protect and back it up as a secret.
 
 The Hub pins the public keys permanently to the Worker ID and refuses connections presenting different keys. Because public keys are public, a stolen Worker auth token still allows displacing the live Worker stream, reading tab IDs, minting or revoking delegation tokens for the Worker's owner, or clearing the Worker's tab inventory. Registration recovery requires proof of possession of the pinned private keys and rotates the Worker auth token. Replacing a Worker's keys requires registering a new Worker ID.
 
@@ -99,7 +99,7 @@ Separately from channel E2EE, the Hub encrypts sensitive database columns at res
 
 ### Compare Worker public keys
 
-The Worker console prints `worker_id`, `public_key_hex`, and `key_sha256` in the `worker initialized` record. For an SSH-hosted Worker, read that record on the remote host in `<remote-data-dir>/worker.log`.
+The Worker console prints `worker_id`, `public_key_hex`, and `key_sha256` in the `worker initialized` record. For an SSH-hosted Worker, read that record on the remote host in `<remote-state-dir>/worker.log` (under `~/.local/state/leapmux/ssh-worker/`).
 
 The full key is lowercase hexadecimal for the 133-byte P-521 point, 1,568-byte ML-KEM-1024 public key, and 64-byte SLH-DSA public key, in that order. The SHA-256 digest is 64 lowercase hexadecimal digits calculated over those raw bytes. The comparison dialog groups characters visually. Selecting or copying a value preserves its exact text.
 
@@ -108,8 +108,8 @@ The full key is lowercase hexadecimal for the 133-byte P-521 point, 1,568-byte M
 | Client | Local trust | What happens on a key change |
 | --- | --- | --- |
 | **Browser and Desktop** | Per-account IndexedDB trust store | Compare the announced public key and SHA-256 digest with the Worker console. Choose **Accept** only after they match. |
-| **Worker to sibling Worker** | `<data_dir>/cross_worker_pins.json` | The initiating Worker refuses the key and reports the presented SHA-256 digest. |
-| **`leapmux` CLI** | `<config-dir>/<scheme>_<hub-host>/pins.json` | The CLI refuses the key and reports the presented SHA-256 digest. |
+| **Worker to sibling Worker** | `<state_dir>/cross-worker-pins.json` | The initiating Worker refuses the key and reports the presented SHA-256 digest. |
+| **`leapmux` CLI** | `<state-dir>/<scheme>_<hub-host>/pins.json` | The CLI refuses the key and reports the presented SHA-256 digest. |
 
 Clients automatically pin an unpinned Worker after the signature and encrypted Ping succeed. All browser pins for an account expire together after a year without access to that account's pin store. To remove a browser pin, open **Preferences → Advanced → Trusted worker keys**. For the CLI and sibling Worker pin commands, see [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning).
 

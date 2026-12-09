@@ -36,7 +36,7 @@ Default locations:
 | Solo | `~/.local/share/leapmux/solo/` (split into `hub/` and `worker/` subdirectories) |
 | Dev | `~/.local/share/leapmux/dev/` (split into `hub/` and `worker/` subdirectories) |
 | Hub | `~/.local/share/leapmux/hub/` (`hub.db`, `encryption.key`) |
-| Worker | `~/.local/share/leapmux/worker/` (`worker.db`, `state.json`) |
+| Worker | `~/.local/share/leapmux/worker/` (`worker.db`, `credentials.json`) |
 | Docker | `/home/leapmux/.local/share/leapmux/<mode>/` inside the data volume |
 
 Each mode reads its optional config file from `~/.config/leapmux/<mode>/<mode>.yaml`.

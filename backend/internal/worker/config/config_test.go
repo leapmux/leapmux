@@ -593,7 +593,7 @@ func TestValidate(t *testing.T) {
 func TestPaths(t *testing.T) {
 	cfg := &Config{DataDir: "/test/dir"}
 	assert.Equal(t, filepath.Join("/test/dir", "worker.db"), cfg.DBPath())
-	assert.Equal(t, filepath.Join("/test/dir", "state.json"), cfg.StatePath())
+	assert.Equal(t, filepath.Join("/test/dir", "credentials.json"), cfg.StatePath())
 }
 
 // TestAgentStartupConcurrency covers the knob that caps concurrent agent

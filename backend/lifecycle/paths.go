@@ -2,24 +2,25 @@ package lifecycle
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // lifecycleDirName is the private area under each data directory that
-// holds the ownership record, the locks, the persisted records, the
-// control token, and the attempt logs.
-const lifecycleDirName = ".lifecycle"
+// holds the ownership record and the storage data lock.
+const lifecycleDirName = "lifecycle"
 
 // accountRuntimePath separates private scratch resources beneath a shared parent.
 func accountRuntimePath(parent, account string) string {
 	return filepath.Join(parent, "leapmux-"+hashID(account))
 }
 
-// File names inside the lifecycle directory. The locks are
-// directory-scoped on purpose: neither name includes the mode or the
-// instance identity, so a second mode resolving to the same directory
-// contends for the very same file and cannot proceed by spelling its
-// identity differently.
+// File names for lifecycle resources. The locks are directory-scoped on
+// purpose: neither name includes the mode or the instance identity, so a
+// second mode resolving to the same directory contends for the very same file
+// and cannot proceed by spelling its identity differently.
 const (
 	ownershipRecordName = "directory.yaml"
 	dataLockName        = "data.lock"
@@ -31,12 +32,23 @@ const (
 	logsDirName         = "logs"
 )
 
-// Paths identifies every lifecycle resource of one data directory.
+// Paths identifies every lifecycle resource of one data directory, split across
+// the XDG roots:
+//   - Dir (<DataDir>/lifecycle): OwnershipRecord and DataLock (co-located with
+//     storage so two processes targeting the same canonical directory always
+//     contend on the same lock regardless of XDG_STATE_HOME / XDG_RUNTIME_DIR).
+//   - StateDir (XDG_STATE_HOME): ServiceSpec and attempt Logs.
+//   - RuntimeDir (XDG_RUNTIME_DIR): RuntimeRecord, ControlToken, OperationLock,
+//     and RuntimeLock.
 type Paths struct {
 	// DataDir is the canonical data directory the resources belong to.
 	DataDir string
-	// Dir is its lifecycle directory.
+	// Dir is the private storage-co-located lifecycle directory (<DataDir>/lifecycle).
 	Dir string
+	// StateDir is the persistent machine-local state directory for this instance.
+	StateDir string
+	// RuntimeDir is the ephemeral runtime directory for this instance.
+	RuntimeDir string
 
 	OwnershipRecord string
 	DataLock        string
@@ -49,7 +61,7 @@ type Paths struct {
 }
 
 // PathsFor resolves dataDirectory to its canonical form and returns the
-// lifecycle resource paths beneath it.
+// lifecycle resource paths for it.
 func PathsFor(dataDirectory string) (Paths, error) {
 	canonical, err := CanonicalDir(dataDirectory)
 	if err != nil {
@@ -62,17 +74,24 @@ func PathsFor(dataDirectory string) (Paths, error) {
 // directory.
 func pathsFor(canonicalDataDir string) Paths {
 	dir := filepath.Join(canonicalDataDir, lifecycleDirName)
+	stateDir, err := accountpaths.StateDirForDataDir(canonicalDataDir)
+	if err != nil {
+		stateDir = dir
+	}
+	runtimeDir := accountpaths.RuntimeDirFor(os.Getenv, canonicalDataDir)
 	return Paths{
 		DataDir:         canonicalDataDir,
 		Dir:             dir,
+		StateDir:        stateDir,
+		RuntimeDir:      runtimeDir,
 		OwnershipRecord: filepath.Join(dir, ownershipRecordName),
 		DataLock:        filepath.Join(dir, dataLockName),
-		ServiceSpec:     filepath.Join(dir, serviceSpecName),
-		RuntimeRecord:   filepath.Join(dir, runtimeRecordName),
-		ControlToken:    filepath.Join(dir, controlTokenName),
-		OperationLock:   filepath.Join(dir, operationLockName),
-		RuntimeLock:     filepath.Join(dir, runtimeLockName),
-		Logs:            filepath.Join(dir, logsDirName),
+		ServiceSpec:     filepath.Join(stateDir, serviceSpecName),
+		RuntimeRecord:   filepath.Join(runtimeDir, runtimeRecordName),
+		ControlToken:    filepath.Join(runtimeDir, controlTokenName),
+		OperationLock:   filepath.Join(runtimeDir, operationLockName),
+		RuntimeLock:     filepath.Join(runtimeDir, runtimeLockName),
+		Logs:            filepath.Join(stateDir, logsDirName),
 	}
 }
 
@@ -95,7 +114,7 @@ func ControlURL(id InstanceID) string {
 // fails at a limit the kernel states, and the error identifies the path so an
 // operator can move the runtime directory rather than guess.
 func controlSocketPathError(path string) error {
-	return fmt.Errorf("lifecycle: the control socket path %s is too long for the kernel; set LEAPMUX_RUNTIME_DIR to a shorter directory", path)
+	return fmt.Errorf("lifecycle: the control socket path %s is too long for the kernel; set XDG_RUNTIME_DIR or LEAPMUX_RUNTIME_DIR to a shorter directory", path)
 }
 
 // PathsOf identifies the lifecycle resources of one canonical data

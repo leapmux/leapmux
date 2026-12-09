@@ -137,7 +137,7 @@ leapmux daemon solo logs -f
 
 Exit codes for `status`: `0` when running (including a running Worker waiting to reconnect or a `dev` Hub awaiting `/setup`), `8` when stopped, `1` on failure or no response, and `2` for invalid flags. Use `status --json` for scripts (`{"data": ...}`); see [CLI Reference](/docs/reference/cli-reference/#status---json).
 
-Each start writes a log file under `<data-dir>/.lifecycle/logs/`, retaining the last ten starts. When `start` fails or times out, it prints the tail of the log and its path.
+Each start writes a log file under `<state-dir>/logs/` (default `~/.local/state/leapmux/<mode>/logs/`), retaining the last ten starts. When `start` fails or times out, it prints the tail of the log and its path.
 
 ## Stop, restart, and remove the service
 

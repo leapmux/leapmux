@@ -2600,7 +2600,7 @@ func TestNativeTunnelTransfersAfterAWorkerKeyRefusal(t *testing.T) {
 		Mlkem  string `json:"mlkem_private_key"`
 		Slhdsa string `json:"slhdsa_private_key"`
 	}
-	raw, err := os.ReadFile(filepath.Join(instance.WorkerDataDirectory, "state.json"))
+	raw, err := os.ReadFile(filepath.Join(instance.WorkerDataDirectory, "credentials.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &state))
 	decode := func(encoded string) []byte {

@@ -84,6 +84,7 @@ func (s *stubbedSystemd) flat() string {
 // boot mode, the graphical-session integration in login mode, and the
 // run command -- never start.
 func TestSystemdDefinitionArguments(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/home/trustin/My State")
 	spec, err := LaunchSpecFromService(testSpec())
 	require.NoError(t, err)
 	spec.ConfigFile = "/home/trustin/My Config/worker.yaml"
@@ -92,7 +93,7 @@ func TestSystemdDefinitionArguments(t *testing.T) {
 
 	unit := string(newStubbedSystemd().definitionUnit(spec))
 	assert.Contains(t, unit, `ExecStart=/opt/homebrew/bin/leapmux daemon worker run --data-dir "/home/trustin/My Data/worker"`)
-	assert.Contains(t, unit, `--service-spec "/home/trustin/My Data/worker/.lifecycle/service.yaml"`)
+	assert.Contains(t, unit, `--service-spec "`+lifecycle.PathsOf(spec.DataDirectory).ServiceSpec+`"`)
 	assert.NotContains(t, unit, "a worker's laptop")
 	assert.Contains(t, unit, "After=graphical-session.target", "login mode starts with the graphical session")
 	assert.NotContains(t, unit, "PartOf=", "the account-wide supervisor decides final logout")

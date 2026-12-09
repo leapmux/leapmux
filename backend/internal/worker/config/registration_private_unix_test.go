@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,10 +23,13 @@ func makeRegistrationRecordPublic(t *testing.T, path string) {
 }
 
 func TestPrivateRegistrationReadersRejectFIFOs(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, reader := range registrationRecordReaders(t) {
 		t.Run(reader.name, func(t *testing.T) {
 			cfg := &Config{DataDir: t.TempDir()}
-			require.NoError(t, unix.Mkfifo(reader.path(cfg), 0o600))
+			path := reader.path(cfg)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, unix.Mkfifo(path, 0o600))
 			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 			defer cancel()
 			command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperPrivateRegistrationFIFO$")

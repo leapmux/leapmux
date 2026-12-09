@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -32,7 +33,7 @@ func listenPrivateUnixSocket(prefix string) (net.Listener, string, func(), error
 	fileName := fmt.Sprintf("%s-%s.sock", prefix, hex.EncodeToString(randBytes))
 	subDir := fmt.Sprintf("lmx-s-%d", os.Getuid())
 
-	dir := filepath.Join(os.TempDir(), subDir)
+	dir := filepath.Join(accountpaths.RuntimeRoot(os.Getenv), "sshauth")
 	sockPath := filepath.Join(dir, fileName)
 	if len(sockPath) > locallisten.MaxUnixSocketPathBytes() {
 		dir = filepath.Join("/tmp", subDir)

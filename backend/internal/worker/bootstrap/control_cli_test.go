@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/service"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // spawnAgentEnv spawns one agent through the wired factory and returns the
@@ -30,10 +31,10 @@ func spawnAgentEnv(t *testing.T, w *Wiring) []string {
 	return envs
 }
 
-// cliDirectoriesIn lists the CLI directories in the run directory of dataDir.
+// cliDirectoriesIn lists the CLI directories in the runtime directory of dataDir.
 func cliDirectoriesIn(t *testing.T, dataDir string) []string {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(dataDir, "run", "cli-*"))
+	matches, err := filepath.Glob(filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), "cli-*"))
 	require.NoError(t, err)
 	return matches
 }
@@ -51,8 +52,8 @@ func TestWire_LinksTheControlCLIForEverySpawn(t *testing.T) {
 
 	link := envutil.ValuesFor(spawnAgentEnv(t, w), controlenv.CLIVariable)
 	require.Len(t, link, 1, "the spawn advertises the CLI once")
-	assert.True(t, strings.HasPrefix(link[0], filepath.Join(dataDir, "run", "cli-")),
-		"the link lives in a directory of this Worker process in its data directory: %s", link[0])
+	assert.True(t, strings.HasPrefix(link[0], filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), "cli-")),
+		"the link lives in a directory of this Worker process in its runtime directory: %s", link[0])
 	assert.FileExists(t, link[0])
 
 	w.Shutdown()

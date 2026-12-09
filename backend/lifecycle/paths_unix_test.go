@@ -15,14 +15,24 @@ import (
 
 func TestStartupRejectsUnsafeExistingRecordsBeforeReplacement(t *testing.T) {
 	lifecycletest.IsolateRuntimeDir(t)
-	for _, recordName := range []string{ownershipRecordName, controlTokenName, runtimeRecordName, serviceSpecName} {
-		t.Run(recordName, func(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, tc := range []struct {
+		name   string
+		pathOf func(Paths) string
+	}{
+		{name: ownershipRecordName, pathOf: func(p Paths) string { return p.OwnershipRecord }},
+		{name: controlTokenName, pathOf: func(p Paths) string { return p.ControlToken }},
+		{name: runtimeRecordName, pathOf: func(p Paths) string { return p.RuntimeRecord }},
+		{name: serviceSpecName, pathOf: func(p Paths) string { return p.ServiceSpec }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := mustCanonical(t, t.TempDir())
 			initial := startTestRuntime(t, RoleHub, root)
 			require.NoError(t, initial.Shutdown())
-			path := filepath.Join(pathsFor(root).Dir, recordName)
-			if recordName == serviceSpecName {
-				require.NoError(t, os.WriteFile(path, []byte("mode: hub\n"), 0o600))
+			paths := pathsFor(root)
+			path := tc.pathOf(paths)
+			if tc.name == serviceSpecName {
+				require.NoError(t, WriteServiceSpec(path, ServiceSpec{Mode: RoleHub, DataDirectory: root}))
 			}
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)

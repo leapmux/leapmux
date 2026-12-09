@@ -155,7 +155,7 @@ func TestInstallDownloadsExtractsAndReturnsTheExecutable(t *testing.T) {
 		assert.Equal(t, "locales/en-US.pak", link)
 	}
 	assert.NotEmpty(t, progress)
-	assert.ElementsMatch(t, []string{".install.lock", "158.0.8127.107-linux64"}, dirNames(t, dir), "no staging directory remains")
+	assert.ElementsMatch(t, []string{"install.lock", "158.0.8127.107-linux64"}, dirNames(t, dir), "no staging directory remains")
 
 	// A second install finds it and downloads nothing.
 	again, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), runningExecutables: noProcesses})
@@ -195,7 +195,7 @@ func TestInstallRefusesADigestMismatch(t *testing.T) {
 	require.ErrorAs(t, err, &install)
 	assert.Contains(t, install.Message, "SHA-256 mismatch")
 	assert.Contains(t, install.Message, testPlatform)
-	assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+	assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 	assert.Equal(t, int32(1), server.requests.Load(), "a wrong digest is never downloaded again")
 }
 
@@ -257,7 +257,7 @@ func TestInstallRefusesAnEntryThatEscapes(t *testing.T) {
 			_, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), runningExecutables: noProcesses})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "escapes")
-			assert.Equal(t, []string{".install.lock"}, dirNames(t, dir), "the staging directory is removed")
+			assert.Equal(t, []string{"install.lock"}, dirNames(t, dir), "the staging directory is removed")
 			assert.Equal(t, []string{"chrome"}, dirNames(t, root), "nothing is written outside the install directory")
 		})
 	}
@@ -270,7 +270,7 @@ func TestInstallRefusesAnArchiveAboveTheCap(t *testing.T) {
 	dir := t.TempDir()
 	_, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), runningExecutables: noProcesses, maxExtractedBytes: 1024})
 	require.ErrorIs(t, err, errTooLarge)
-	assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+	assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 }
 
 func TestInstallTwoAtOnceDownloadOnce(t *testing.T) {
@@ -341,7 +341,7 @@ func TestInstallKeepsADirectoryCreatedDuringExtraction(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, os.SameFile(before, after))
 	assert.Empty(t, dirNames(t, target))
-	assert.ElementsMatch(t, []string{".install.lock", filepath.Base(target)}, dirNames(t, dir))
+	assert.ElementsMatch(t, []string{"install.lock", filepath.Base(target)}, dirNames(t, dir))
 }
 
 func TestInstallCancelledDuringTheExtractionLeavesNoStaging(t *testing.T) {
@@ -360,7 +360,7 @@ func TestInstallCancelledDuringTheExtractionLeavesNoStaging(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, context.Canceled)
-	assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+	assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 }
 
 func TestInstallRemovesLeftoverStagingAndNothingElse(t *testing.T) {
@@ -368,9 +368,9 @@ func TestInstallRemovesLeftoverStagingAndNothingElse(t *testing.T) {
 	archive := chromeArchive(t)
 	server := newArchiveServer(t, archive)
 	dir := t.TempDir()
-	leftover := filepath.Join(dir, ".leapmux-chrome-staging-abcdefghij012345")
+	leftover := filepath.Join(dir, "leapmux-chrome-staging-abcdefghij012345")
 	require.NoError(t, os.MkdirAll(filepath.Join(leftover, "tree"), 0o755))
-	for _, keep := range []string{"node-v20", "foo-bar", ".staging-other", ".leapmux-chrome-staging-short", "1.2.3.4-linux64"} {
+	for _, keep := range []string{"node-v20", "foo-bar", "staging-other", "leapmux-chrome-staging-short", "1.2.3.4-linux64"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, keep), 0o755))
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644))
@@ -378,8 +378,8 @@ func TestInstallRemovesLeftoverStagingAndNothingElse(t *testing.T) {
 	_, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), Prune: PruneUnused, runningExecutables: noProcesses})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{
-		".install.lock", "158.0.8127.107-linux64",
-		"node-v20", "foo-bar", ".staging-other", ".leapmux-chrome-staging-short",
+		"install.lock", "158.0.8127.107-linux64",
+		"node-v20", "foo-bar", "staging-other", "leapmux-chrome-staging-short",
 		"1.2.3.4-linux64", "notes.txt",
 	}, dirNames(t, dir), "only the exact staging pattern is removed, and a version without its executable is not a version")
 }
@@ -482,7 +482,7 @@ func TestInstallUnderPruneStaleTouchesAnExistingVersion(t *testing.T) {
 	require.NoError(t, err)
 	info, err := os.Stat(filepath.Join(dir, "158.0.8127.107-linux64", lastUsedName))
 	require.NoError(t, err)
-	assert.True(t, info.ModTime().Equal(now), "the re-check writes .last-used under the lock")
+	assert.True(t, info.ModTime().Equal(now), "the re-check writes last-used under the lock")
 }
 
 func TestInstallRefusesAnArchiveWithoutTheBrowserExecutable(t *testing.T) {
@@ -499,7 +499,7 @@ func TestInstallRefusesAnArchiveWithoutTheBrowserExecutable(t *testing.T) {
 	var install *InstallError
 	require.ErrorAs(t, err, &install)
 	assert.Equal(t, "the Chrome for Testing 158.0.8127.107 archive for linux64 holds no browser executable", install.Message)
-	assert.Equal(t, []string{".install.lock"}, dirNames(t, dir), "no version and no staging directory remain")
+	assert.Equal(t, []string{"install.lock"}, dirNames(t, dir), "no version and no staging directory remain")
 }
 
 // The cap applies to the total of every entry: an archive whose entries each
@@ -526,7 +526,7 @@ func TestInstallCapCountsTheTotalOfTheEntries(t *testing.T) {
 			exe, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pinFor(server, archive, "158.0.8127.107"), HTTPClient: server.Client(), runningExecutables: noProcesses, maxExtractedBytes: 1024})
 			if tc.refused {
 				require.ErrorIs(t, err, errTooLarge)
-				assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+				assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 				return
 			}
 			require.NoError(t, err)
@@ -549,7 +549,7 @@ func TestInstallRefusesAnEntryThatIsNotAFileADirectoryOrALink(t *testing.T) {
 	var install *InstallError
 	require.ErrorAs(t, err, &install)
 	assert.Contains(t, install.Message, `the archive entry "chrome-linux64/fifo" is not a file, a directory, or a link`)
-	assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+	assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 }
 
 func TestInstallReportsADirectoryThatItCannotCreate(t *testing.T) {
@@ -585,7 +585,7 @@ func TestInstallWaitsForTheLockOfAnotherInstall(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Contains(t, err.Error(), "wait for another browser install")
 	assert.Zero(t, server.requests.Load(), "nothing downloads while another install holds the lock")
-	assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+	assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 
 	require.NoError(t, filelock.Unlock(holder))
 	exe, err := Install(t.Context(), InstallOptions{Dir: dir, Pin: pin, HTTPClient: server.Client(), runningExecutables: noProcesses})
@@ -878,7 +878,7 @@ func TestInstallRefusesChainedSymlinkEscapeAndOversizedLinkTarget(t *testing.T) 
 			if name == "link target over 4096 bytes" {
 				assert.Contains(t, err.Error(), "longer than 4096 bytes")
 			}
-			assert.Equal(t, []string{".install.lock"}, dirNames(t, dir))
+			assert.Equal(t, []string{"install.lock"}, dirNames(t, dir))
 		})
 	}
 }

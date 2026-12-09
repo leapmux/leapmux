@@ -83,7 +83,7 @@ echo "$$|$profile_kind|$login_value|$home|$HOME|$cwd" >! "$LM_TEST_FIRST"
 				got, err := os.ReadFile(next)
 				return err == nil && string(got) == wantNext
 			}, "the next command sees the initial command state")
-			entries, err := os.ReadDir(filepath.Join(worker, initialCommandLaunchRoot))
+			entries, err := os.ReadDir(initialCommandRoot(worker))
 			require.NoError(t, err)
 			assert.Empty(t, entries)
 		})

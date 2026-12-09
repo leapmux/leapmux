@@ -15,15 +15,15 @@
 // Windows the parent is <base>\leapmux-agents, because Windows has no numeric
 // user id. The owner check keeps other users out of it.
 //
-// Control sockets live separately under <data-dir>/run/control when it fits.
-// Deep data directories use a private short namespace selected by controlipc.
+// Control sockets live separately under <runtime-dir>/control when it fits.
+// Deep runtime directories use a private short namespace selected by controlipc.
 //
 // # Bases
 //
 // The bases, the preferred one first, are:
 //
 //  1. $XDG_RUNTIME_DIR, which is private to the user and empty after each login.
-//  2. The "run" directory under the worker's data directory.
+//  2. The worker's runtime directory (accountpaths.RuntimeDirForDataDir).
 //  3. os.TempDir(): $TMPDIR on Unix, %TEMP% on Windows.
 //  4. /tmp, on Unix.
 //
@@ -68,6 +68,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // Spec states the agent directories of one provider.
@@ -216,21 +217,19 @@ func (d *Dirs) Swept() <-chan struct{} {
 	return d.allSwept
 }
 
-// runDirName is the base under the worker's data directory.
-const runDirName = "run"
-
 // prepareBases returns the default bases of a worker whose data directory is
-// dataDir, the preferred one first. It creates the base under dataDir, and
-// leaves that base out when it cannot.
+// dataDir, the preferred one first. It prefers XDG_RUNTIME_DIR (via
+// accountpaths.RuntimeRoot), then the worker's runtime directory, then
+// os.TempDir() and /tmp.
 func prepareBases(dataDir string) []string {
 	var bases []string
 	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" && filepath.IsAbs(dir) {
 		bases = append(bases, dir)
 	}
 	if dataDir != "" {
-		run := filepath.Join(dataDir, runDirName)
+		run := accountpaths.RuntimeDirForDataDir(dataDir)
 		if err := os.MkdirAll(run, 0o700); err != nil {
-			slog.Warn("leave out the agent directory base under the data directory", "dir", run, "error", err)
+			slog.Warn("leave out the agent directory base under the runtime directory", "dir", run, "error", err)
 		} else if abs, err := filepath.Abs(run); err == nil {
 			bases = append(bases, abs)
 		}

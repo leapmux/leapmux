@@ -39,15 +39,15 @@ func installationIdentity(home string) (string, error) {
 }
 
 // readContainerInstallationIdentity reads the identifier of the container
-// installation, which the data root of the account keeps, so that the identity
+// installation, which the state root of the account keeps, so that the identity
 // survives the replacement of the container along with its volumes. The first
 // read creates it, whatever command the container runs.
 func readContainerInstallationIdentity(home string, getenv func(string) string) (string, error) {
 	if !filepath.IsAbs(home) {
 		return "", errors.New("the container account has no absolute home directory")
 	}
-	root := accountpaths.DataRootIn(getenv, home)
-	path := filepath.Join(root, ".setup-installation-id")
+	root := accountpaths.StateRootIn(getenv, home)
+	path := filepath.Join(root, "installation-id")
 	id, err := readContainerInstallationIdentityFile(path)
 	if !errors.Is(err, os.ErrNotExist) {
 		return id, err

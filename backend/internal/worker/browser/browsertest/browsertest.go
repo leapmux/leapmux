@@ -36,7 +36,7 @@ var (
 //   - otherwise it skips the test
 //
 // It calls browser.Install on every run, which writes the version's
-// .last-used under the install's lock before it prunes or returns, so a
+// last-used under the install's lock before it prunes or returns, so a
 // concurrent run of another pin never loses its browser, and a version unused
 // for 7 days is removed.
 func Executable(t testing.TB) string {

@@ -7,7 +7,6 @@ import type { Buffer } from 'node:buffer'
 import type { ChildProcess } from 'node:child_process'
 import type { CLIConfigDir } from './cli'
 import { rmSync } from 'node:fs'
-import { join } from 'node:path'
 import {
   closeTestChannels,
   getUserId,
@@ -22,7 +21,7 @@ import { mintCLITokenForAdmin } from './cli'
 import { stopProcess } from './process'
 import { spawnTestProcess } from './processRegistry'
 import { createTestDirectory } from './runDirectory'
-import { getGlobalState, hubDataDir, hubSpawnEnv, waitForHubStart } from './server'
+import { getGlobalState, hubDataDir, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './server'
 
 export interface DevServerHandle {
   hubUrl: string
@@ -92,7 +91,7 @@ export async function startUnseededDevServer(opts: StartDevServerOptions = {}): 
 
   const handle = { hubUrl: '', proc, dataDir }
   return cleanupOnFailure(async () => {
-    handle.hubUrl = (await waitForHubStart(join(hubDataDir(dataDir), 'state.json'), proc)).hubUrl
+    handle.hubUrl = (await waitForHubStart(hubEndpointsFilePath(hubDataDir(dataDir), hubSpawnEnv(opts.env)), proc)).hubUrl
     return handle
   }, () => stopDevServer(handle))
 }
@@ -193,7 +192,7 @@ export async function startSoloServer(opts: StartSoloServerOptions = {}): Promis
     dataDir,
   }
   return cleanupOnFailure(async () => {
-    const { hubUrl, listen, tcp, local } = await waitForHubStart(join(hubDataDir(dataDir), 'state.json'), proc, '127.0.0.1')
+    const { hubUrl, listen, tcp, local } = await waitForHubStart(hubEndpointsFilePath(hubDataDir(dataDir), hubSpawnEnv(opts.env)), proc, '127.0.0.1')
     handle.hubUrl = hubUrl
     handle.listen = listen
     handle.tcp = tcp

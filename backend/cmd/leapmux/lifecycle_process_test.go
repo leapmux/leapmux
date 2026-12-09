@@ -53,7 +53,7 @@ func TestCombinedConflictPrecedesRuntimePublication(t *testing.T) {
 					}
 					credentials := []byte("preserve these credentials exactly")
 					database := []byte("preserve this database exactly")
-					statePath := filepath.Join(canonical, "state.json")
+					statePath := filepath.Join(canonical, "credentials.json")
 					databasePath := filepath.Join(canonical, component.String()+".db")
 					require.NoError(t, os.WriteFile(statePath, credentials, 0o600))
 					require.NoError(t, os.WriteFile(databasePath, database, 0o600))
@@ -96,7 +96,7 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 							state, err := os.ReadFile(cfg.StatePath())
 							require.NoError(t, err)
 							require.NoError(t, os.MkdirAll(firstRoot, 0o700))
-							require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(firstRoot, "state.json"), state, 0o600))
+							require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(firstRoot, "credentials.json"), state, 0o600))
 						}
 						arguments := []string{"daemon", firstMode, "run", "--data-dir", firstRoot}
 						if firstMode != "worker" {
@@ -131,7 +131,7 @@ func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.
 							stop()
 						}
 						before := make(map[string][]byte)
-						for _, name := range []string{"state.json", component + ".db"} {
+						for _, name := range []string{"credentials.json", component + ".db"} {
 							path := filepath.Join(componentRoot, name)
 							data, err := os.ReadFile(path)
 							if errors.Is(err, os.ErrNotExist) {
@@ -424,7 +424,7 @@ func TestForegroundVersionDoesNotStartRuntime(t *testing.T) {
 			assert.Equal(t, cli.ExitUsage, result.exitCode, result.stderr)
 			assert.Contains(t, result.stderr, "unknown flag: --version")
 			assert.NotContains(t, result.stderr, "panic:")
-			assert.NoDirExists(t, filepath.Join(home, ".local", "share", "leapmux", mode, ".lifecycle"))
+			assert.NoDirExists(t, filepath.Join(home, ".local", "share", "leapmux", mode, "lifecycle"))
 		})
 	}
 }
@@ -520,9 +520,11 @@ func TestStoppedStatusUsesNullForUnavailableScalars(t *testing.T) {
 }
 
 func TestForegroundFailureAppearsInAttemptLogAndStatus(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
 	require.NoError(t, os.Mkdir(filepath.Join(cfg.DataDir, "worker.db"), 0o700))
-	home := t.TempDir()
 	result := invokeLifecycleCLI(t, home, "worker", "run", "--data-dir", cfg.DataDir)
 	require.Equal(t, 1, result.exitCode, result.stdout+result.stderr)
 	require.Contains(t, result.stderr, "open worker db")
@@ -652,7 +654,7 @@ func TestStopControlsForegroundProcess(t *testing.T) {
 	// Move the state into the lifecycle data dir the run verb uses.
 	stateBytes, err := os.ReadFile(cfg.StatePath())
 	require.NoError(t, err)
-	require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(dataDir, "state.json"), stateBytes, 0o600))
+	require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(dataDir, "credentials.json"), stateBytes, 0o600))
 
 	cmd := exec.Command(os.Args[0], "daemon", "worker", "run", "--data-dir", dataDir, "--log-level", "warn")
 	cmd.Env = append(os.Environ(), runMainEnv+"=1")

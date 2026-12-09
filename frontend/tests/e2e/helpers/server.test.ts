@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { Server } from 'node:net'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
@@ -7,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createProcessStub } from '~/test-support/childProcess'
 import { collectE2EFiles } from '~/test-support/e2eFiles'
 import { frontendRoot, posixRelative } from '~/test-support/sourceTree'
-import { findFreePort, hubSpawnEnv, hubUrlFromStateJson, mockAgentEnv, resolvedHubListenAddresses, resolvedHubTCPFromStateJson, waitForHubStart, waitForServer } from './server'
+import { findFreePort, hubEndpointsFilePath, hubSpawnEnv, hubUrlFromStateJson, mockAgentEnv, resolvedHubListenAddresses, resolvedHubTCPFromStateJson, runtimeRoot, waitForHubStart, waitForServer } from './server'
 
 describe('hubUrlFromStateJson', () => {
   it('takes the assigned port from the primary TCP entry', () => {
@@ -466,6 +467,44 @@ describe('findFreePort', () => {
     finally {
       address.mockRestore()
       listen.mockRestore()
+    }
+  })
+})
+
+describe('runtimeRoot', () => {
+  it('prefers an absolute LEAPMUX_RUNTIME_DIR over XDG_RUNTIME_DIR', () => {
+    const base = resolve(process.cwd(), '../.tmp')
+    const explicit = join(base, 'explicit-runtime')
+    const xdg = join(base, 'xdg-runtime')
+    expect(runtimeRoot({ LEAPMUX_RUNTIME_DIR: explicit, XDG_RUNTIME_DIR: xdg })).toBe(explicit)
+  })
+
+  it('appends leapmux to an absolute XDG_RUNTIME_DIR and ignores relative paths', () => {
+    const xdg = resolve(process.cwd(), '../.tmp/xdg-runtime')
+    expect(runtimeRoot({ LEAPMUX_RUNTIME_DIR: 'relative/runtime', XDG_RUNTIME_DIR: xdg })).toBe(join(xdg, 'leapmux'))
+  })
+
+  it.skipIf(process.platform === 'win32')('falls back to /tmp/leapmux-<uid> on Unix when both env vars are absent or relative', () => {
+    expect(runtimeRoot({ LEAPMUX_RUNTIME_DIR: 'relative', XDG_RUNTIME_DIR: 'also-relative' }))
+      .toBe(join('/tmp', `leapmux-${process.getuid!()}`))
+  })
+})
+
+describe('hubEndpointsFilePath', () => {
+  it('hashes the canonical hub directory under the runtime root even before leaf creation', () => {
+    const scratch = resolve(process.cwd(), '../.tmp')
+    mkdirSync(scratch, { recursive: true })
+    const dir = mkdtempSync(join(scratch, 'endpoints-path-'))
+    try {
+      const runtime = join(dir, 'runtime')
+      const leaf = join(dir, 'missing-hub')
+      const canonicalLeaf = join(realpathSync.native(dir), 'missing-hub')
+      const hash = createHash('sha256').update(canonicalLeaf).digest('hex').slice(0, 16)
+      expect(hubEndpointsFilePath(leaf, { LEAPMUX_RUNTIME_DIR: runtime }))
+        .toBe(join(runtime, hash, 'endpoints.json'))
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

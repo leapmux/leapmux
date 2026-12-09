@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // cliTarget writes a program that prints marker, and returns its path. Only
@@ -31,7 +32,7 @@ func runDirOf(t *testing.T, dataDir string) string {
 	t.Helper()
 	canonical, err := lifecycle.CanonicalDir(dataDir)
 	require.NoError(t, err)
-	return filepath.Join(canonical, runDirName)
+	return accountpaths.RuntimeDirFor(os.Getenv, canonical)
 }
 
 // cliDirectories lists the CLI directories in runDir.
@@ -189,22 +190,23 @@ func TestPrepareCLIDirectory(t *testing.T) {
 		assert.NoDirExists(t, filepath.Dir(first.Executable()), "the second start removed the first one's directory")
 		assert.NoError(t, first.Close(), "closing a directory that a later start removed is not a failure")
 	})
+}
 
-	t.Run("accepts a data directory that holds the PATH separator", func(t *testing.T) {
-		t.Parallel()
-		if runtime.GOOS == "windows" {
-			t.Skip("this case names a directory with ':', which Windows forbids in a file name")
-		}
-		dataDir := filepath.Join(t.TempDir(), "odd:name")
-		require.NoError(t, os.MkdirAll(dataDir, 0o700))
+func TestPrepareCLIDirectoryAcceptsRuntimeDirWithPathSeparator(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this case names a directory with ':', which Windows forbids in a file name")
+	}
+	oddRuntime := filepath.Join(t.TempDir(), "odd:name")
+	require.NoError(t, os.MkdirAll(oddRuntime, 0o700))
+	t.Setenv(accountpaths.RuntimeDirEnv, oddRuntime)
+	dataDir := t.TempDir()
 
-		directory, err := PrepareCLIDirectory(dataDir, cliTarget(t, "worker-cli"))
-		require.NoError(t, err, "LEAPMUX_CONTROL_CLI still gives the executable")
-		t.Cleanup(func() { assert.NoError(t, directory.Close()) })
+	directory, err := PrepareCLIDirectory(dataDir, cliTarget(t, "worker-cli"))
+	require.NoError(t, err, "LEAPMUX_CONTROL_CLI still gives the executable")
+	t.Cleanup(func() { assert.NoError(t, directory.Close()) })
 
-		assert.False(t, controlenv.PathEntryAllowed(filepath.Dir(directory.Executable())),
-			"the directory cannot be a PATH entry, so Apply leaves PATH alone")
-	})
+	assert.False(t, controlenv.PathEntryAllowed(filepath.Dir(directory.Executable())),
+		"the directory cannot be a PATH entry, so Apply leaves PATH alone")
 }
 
 func TestPrepareCLIDirectoryRefusesAnUnusableExecutable(t *testing.T) {

@@ -104,7 +104,7 @@ sequenceDiagram
 | **Protects** | Gateway Worker ↔ remote `sshd` server identity | Browser / CLI ↔ remote Worker identity across the Hub |
 | **Verifier** | OpenSSH on the gateway Worker (or local CLI) | Browser, Desktop, CLI, or sibling Worker |
 | **Fingerprint format** | `SHA256:<base64>` | Full public key and lowercase hexadecimal SHA-256 digest |
-| **Trust store** | OpenSSH `known_hosts` on the gateway (or `LEAPMUX_SSH_KNOWN_HOSTS`) | Browser IndexedDB `leapmux-trust`, CLI `pins.json`, or `cross_worker_pins.json` |
+| **Trust store** | OpenSSH `known_hosts` on the gateway (or `LEAPMUX_SSH_KNOWN_HOSTS`) | Browser IndexedDB `leapmux-trust`, CLI `pins.json`, or `cross-worker-pins.json` |
 | **First contact** | Explicit prompt (**Verify SSH host key**); pins the exact displayed fingerprint | The client automatically pins the proved bundle |
 | **Changed key** | Refused (**SSH host key changed**, no bypass); remove on the gateway with `ssh-keygen -R` (`-f <file>` for custom `known_hosts`) after out-of-band verification | Halts (**Worker public key changed** in browser; hard abort in CLI) |
 

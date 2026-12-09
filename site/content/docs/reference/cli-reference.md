@@ -181,7 +181,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | Flag | Default | Meaning |
 |---|---|---|
 | `--name` | hostname | Worker display name. |
-| `--data-dir` / `--config` | `~/.local/share/leapmux/worker`; `~/.config/leapmux/worker/worker.yaml` | Data dir (`state.json`, `worker.db`) and config file. |
+| `--data-dir` / `--config` | `~/.local/share/leapmux/worker`; `~/.config/leapmux/worker/worker.yaml` | Data dir (`credentials.json`, `worker.db`) and config file. |
 | `--encryption-mode` / `--use-login-shell` / `--log-level` | `post-quantum` / `true` / `info` | E2EE mode, login-shell wrap, log level. |
 | `--ssh-enabled` | `true` (standalone Workers only) | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (bundled Solo/Dev and Desktop local Workers always enable SSH; SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`). |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel. |
@@ -268,8 +268,9 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_SSH_WORKER_BINARY` | Local Worker binary path that preempts cached and downloaded binaries during SSH bootstrap. |
 | `LEAPMUX_RELEASES_URL` | Override HTTPS releases base URL used to download remote Worker binaries during SSH bootstrap (default `https://leapmux.dev/releases`; HTTP URLs are refused). |
 | `LEAPMUX_CHANNEL` | Release channel selected during SSH bootstrap (`default`, `stable`, or `prerelease`). |
-| `LEAPMUX_CONTROL_CONFIG_DIR` | Override credential/context/pin dir (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). It isolates the CLI, so it also turns off local auto-discovery. |
-| `XDG_CONFIG_HOME` | POSIX base config dir when `LEAPMUX_CONTROL_CONFIG_DIR` is unset. |
+| `LEAPMUX_CONTROL_CONFIG_DIR` | Override CLI config directory (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). Also isolates CLI state unless `LEAPMUX_CONTROL_STATE_DIR` is set, and turns off local auto-discovery. |
+| `LEAPMUX_CONTROL_STATE_DIR` | Override CLI state directory for credentials, TOFU pins, and event locks (default `$XDG_STATE_HOME/leapmux/control`, `%LOCALAPPDATA%\leapmux\state\control`, or `~/.local/state/leapmux/control`). Turns off local auto-discovery. |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | Standard XDG base directories (absolute paths only). |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Disable interactive step-up elevation prompts. |
 | `LEAPMUX_NO_CONTROL_HANDOFF` | Disable automatic hand-off to `$LEAPMUX_CONTROL_CLI` inside a managed tab when non-empty (for example, `1`). |
 | `LEAPMUX_FOCUS_NEW` | Default focus for `agent`/`terminal`/`file open` (`0` = background, `1` = focus). |
@@ -301,13 +302,17 @@ Missing YAML config files are skipped silently.
 | `hub` | `~/.config/leapmux/hub/hub.yaml` | `~/.local/share/leapmux/hub` |
 | `worker` | `~/.config/leapmux/worker/worker.yaml` | `~/.local/share/leapmux/worker` |
 | `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.local/share/leapmux/dev` (`hub/`, `worker/`) |
-| `control` | `<ConfigDir>/credentials/<hub-key>.json` (`0600`), `context.json`, `ssh-hosts.json` (`0600`), `<hub-key>/pins.json` | — |
+| `control` | `<ConfigDir>/context.json`, `ssh-hosts.json` (`0600`) | State in `<StateDir>/`: `credentials/<hub-key>.json` (`0600`), `<hub-key>/pins.json`, `event-locks/` |
 
-**Managed files inside `<data-dir>`** (internal schema — use `status --json` in scripts, and see [Managing Workers](/docs/admin/managing-workers/) for backups):
+**Managed files across XDG roots** (internal schema — use `status --json` in scripts, and see [Managing Workers](/docs/admin/managing-workers/) for backups):
 
 | Path | Mode | Holds |
 |---|---|---|
-| `<data-dir>/.lifecycle/` | every mode | Locks, saved service settings, local control token, last ten start logs (do not edit). |
-| `<data-dir>/state.json` | `worker` | Hub URL, Worker ID, auth token, private keys (secret). |
-| `<data-dir>/pending-registration.json` | `worker` | Unfinished registration state and private keys (secret; deleted on completion). |
+| `<data-dir>/lifecycle/` | every mode | Storage ownership record (`directory.yaml`) and storage lock (`data.lock`) — do not edit. |
+| `<state-dir>/service.yaml`, `<state-dir>/logs/` | every mode | Saved service settings and last ten start logs (under `~/.local/state/leapmux/<mode>`). |
+| `<runtime-dir>/` | every mode | Ephemeral live sockets (`hub.sock`, `control/`), `endpoints.json`, `runtime.yaml`, `control.token`, runtime locks (under `$XDG_RUNTIME_DIR/leapmux/`). |
+| `<data-dir>/credentials.json` | `worker` | Hub URL, Worker ID, auth token, private E2EE keys (secret). |
+| `<state-dir>/pending-registration.json` | `worker` | Unfinished registration state and private keys (secret; deleted on completion). |
+| `<state-dir>/cross-worker-pins.json` | `worker` | TOFU public-key pins for sibling Workers. |
 | `<data-dir>/worker.db` | `worker` | Agent transcripts, input queues, terminal state. |
+| `~/.cache/leapmux/browser/chrome/`, `~/.cache/leapmux/ssh-binaries/` | `worker`, `ssh` | Redownloadable Chrome for Testing and SSH Worker binaries. |

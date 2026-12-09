@@ -8,15 +8,21 @@ import (
 	"path/filepath"
 
 	"github.com/leapmux/leapmux/internal/util/tofupins"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
-// NewPinStore opens (or creates) the on-disk pin file under dataDir.
+// NewPinStore opens (or creates) the on-disk pin file in the Worker's state
+// directory (XDG_STATE_HOME) derived from dataDir.
 func NewPinStore(dataDir string) (*tofupins.Store, error) {
 	if dataDir == "" {
 		return nil, errors.New("crossworker: data dir required")
 	}
+	stateDir, err := accountpaths.StateDirForDataDir(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	return tofupins.Open(tofupins.Options{
-		Path:             filepath.Join(dataDir, "cross_worker_pins.json"),
+		Path:             filepath.Join(stateDir, "cross-worker-pins.json"),
 		DirMode:          0o700,
 		FileMode:         0o600,
 		MismatchHintTmpl: "the target Worker keeps its keys while it stays registered. Verify that the presented fingerprint matches the one the target Worker logs at startup, then clear the pin with `leapmux daemon worker cross-worker-pins remove %s`",

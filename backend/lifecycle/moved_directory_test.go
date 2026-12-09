@@ -17,16 +17,21 @@ import (
 // behind, then moves the whole directory to a second path.
 func moveInstance(t *testing.T, mode Role) (from, to string) {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	parent := mustCanonical(t, t.TempDir())
 	from = filepath.Join(parent, "before")
 	lease, err := AcquireDirectory(NewDirectoryOwner(mode, from), mode, from)
 	require.NoError(t, err)
 	require.NoError(t, lease.Close())
-	paths := pathsFor(from)
-	require.NoError(t, WriteServiceSpec(paths.ServiceSpec, ServiceSpec{Mode: mode, DataDirectory: from, InstanceID: "old"}))
-	require.NoError(t, WriteRuntimeRecord(paths.RuntimeRecord, RuntimeRecord{InstanceID: "old", Mode: mode, DataDir: from, StartedAt: time.Now()}))
 	to = filepath.Join(parent, "after")
 	require.NoError(t, os.Rename(from, to))
+	// Plant stale path-bound records at the destination's state and runtime
+	// directories naming the old path to verify adoption removes them and
+	// unlocked readers ignore them.
+	paths := pathsFor(to)
+	require.NoError(t, WriteServiceSpec(paths.ServiceSpec, ServiceSpec{Mode: mode, DataDirectory: from, InstanceID: "old"}))
+	require.NoError(t, WriteRuntimeRecord(paths.RuntimeRecord, RuntimeRecord{InstanceID: "old", Mode: mode, DataDir: from, StartedAt: time.Now()}))
 	return from, to
 }
 

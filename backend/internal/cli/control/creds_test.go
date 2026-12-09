@@ -13,6 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/locallisten"
 )
 
 // TestDeleteCredentials_SweepsWhatAnInterruptedWriteLeft is what makes
@@ -198,7 +199,7 @@ func TestIsLocalIPCLive_InvalidAddrAndCanceledContext(t *testing.T) {
 	}
 	dir := testutil.ShortTempDir(t, "lmxlive-")
 
-	sockPath := filepath.Join(dir, "hub.sock")
+	sockPath := locallisten.DefaultHubSocketPath(dir)
 	controltest.ListenLocalHubSocket(t, dir)
 
 	assert.True(t, isLocalIPCLive(t.Context(), "unix:"+sockPath))
@@ -254,7 +255,7 @@ func TestResolveDefaultHub_ReturnsSourceProvenance(t *testing.T) {
 		root := controltest.IsolateLocalDataRoot(t)
 		soloDir := filepath.Join(root, "solo", "hub")
 
-		sockPath := filepath.Join(soloDir, "hub.sock")
+		sockPath := locallisten.DefaultHubSocketPath(soloDir)
 		controltest.ListenLocalHubSocket(t, soloDir)
 
 		hub, source, err := DefaultHubWithSource()
@@ -404,4 +405,63 @@ func TestConfigDir(t *testing.T) {
 			assert.Equal(t, tc.want, dir)
 		})
 	}
+}
+
+func TestStateDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	defaultDir := filepath.Join(home, ".local", "state", "leapmux", "control")
+	if runtime.GOOS == "windows" {
+		localAppData := filepath.Join(home, "AppData", "Local")
+		t.Setenv("LOCALAPPDATA", localAppData)
+		defaultDir = filepath.Join(localAppData, "leapmux", "state", "control")
+	}
+	xdg := t.TempDir()
+	cfgOverride := filepath.Join(home, "isolated-config")
+	stateOverride := filepath.Join(home, "isolated-state")
+
+	for _, tc := range []struct {
+		name, stateEnv, cfgEnv, xdg, want string
+	}{
+		{name: "the default", want: defaultDir},
+		{name: "an empty XDG_STATE_HOME", xdg: "", want: defaultDir},
+		{name: "a relative XDG_STATE_HOME", xdg: "relative", want: defaultDir},
+		{name: "an absolute XDG_STATE_HOME", xdg: xdg, want: filepath.Join(xdg, "leapmux", "control")},
+		{name: "LEAPMUX_CONTROL_CONFIG_DIR isolates state when LEAPMUX_CONTROL_STATE_DIR is unset", cfgEnv: cfgOverride, xdg: xdg, want: cfgOverride},
+		{name: "LEAPMUX_CONTROL_STATE_DIR overrides both config dir and XDG_STATE_HOME", stateEnv: stateOverride, cfgEnv: cfgOverride, xdg: xdg, want: stateOverride},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LEAPMUX_CONTROL_STATE_DIR", tc.stateEnv)
+			t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", tc.cfgEnv)
+			t.Setenv("XDG_STATE_HOME", tc.xdg)
+			dir, err := StateDir()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, dir)
+		})
+	}
+}
+
+func TestStateDirIsolationSeparatesCredentialsFromConfig(t *testing.T) {
+	cfgDir := t.TempDir()
+	stateDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", "")
+	t.Setenv("LEAPMUX_CONTROL_STATE_DIR", stateDir)
+	t.Setenv("LEAPMUX_HUB", "")
+
+	assert.True(t, isolated(), "setting LEAPMUX_CONTROL_STATE_DIR alone must isolate CLI state")
+
+	require.NoError(t, SaveContext(ContextConfig{Hub: "https://cfg.example"}))
+	require.NoError(t, SaveCredentials("https://state.example", CredentialFile{
+		HubURL:      "https://state.example",
+		AccessToken: "lmx_state_tok",
+		ExpiresAt:   time.Now().Add(time.Hour),
+	}))
+
+	credPath, err := CredentialsPath("https://state.example")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(stateDir, credentialsDirName), filepath.Dir(credPath))
+	assert.FileExists(t, filepath.Join(cfgDir, "leapmux", "control", "context.json"))
+	assert.NoFileExists(t, filepath.Join(stateDir, "context.json"))
 }

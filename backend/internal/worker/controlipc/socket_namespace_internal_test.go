@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,6 +39,10 @@ func namespaceDeepDataDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), strings.Repeat("d", 120))
 	require.NoError(t, os.MkdirAll(dir, 0o700))
+	if socketPathFits(SocketDir(dir)) {
+		overlongRuntime := filepath.Join(t.TempDir(), strings.Repeat("r", 120))
+		t.Setenv(accountpaths.RuntimeDirEnv, overlongRuntime)
+	}
 	return dir
 }
 func namespaceListener(t *testing.T, dir, file string, orphan bool) *net.UnixListener {
@@ -62,25 +67,22 @@ func TestSocketDirectorySelectsByCompleteByteLength(t *testing.T) {
 		for _, unicodePath := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%d/%t", extra, unicodePath), func(t *testing.T) {
 				root := namespaceTestRoot(t)
-				desired := locallisten.MaxUnixSocketPathBytes() - 28 + extra
+				data := t.TempDir()
+				canonical, err := lifecycle.CanonicalDir(data)
+				require.NoError(t, err)
+				// Socket path under LEAPMUX_RUNTIME_DIR is:
+				// <runtimeDir>/<16hex>/control/a-12345678.sock
+				suffixLen := len("/" + accountpaths.InstanceHash(canonical) + "/control/a-12345678.sock")
+				desired := locallisten.MaxUnixSocketPathBytes() - suffixLen + extra
 				prefix := root + string(filepath.Separator)
 				component := ""
 				if unicodePath {
 					component = "é"
 				}
 				component += strings.Repeat("x", desired-len(prefix)-len(component))
-				data := filepath.Join(root, component)
-				require.NoError(t, os.MkdirAll(data, 0o700))
-				canonical, err := lifecycle.CanonicalDir(data)
-				require.NoError(t, err)
-				// macOS resolves /tmp to /private/tmp. Budget the canonical spelling.
-				delta := len(canonical) - desired
-				if delta != 0 {
-					data = filepath.Join(root, component[:len(component)-delta])
-					require.NoError(t, os.MkdirAll(data, 0o700))
-					canonical, err = lifecycle.CanonicalDir(data)
-					require.NoError(t, err)
-				}
+				runtimeDir := filepath.Join(root, component)
+				require.NoError(t, os.MkdirAll(runtimeDir, 0o700))
+				t.Setenv(accountpaths.RuntimeDirEnv, runtimeDir)
 				directory, err := prepareSocketDirectory(data, root)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, directory.Close()) })
@@ -436,12 +438,15 @@ func TestSocketDirectoryRejectsMissingIdentityAndNonDirectoryParents(t *testing.
 	directory, err := prepareSocketDirectory("", namespaceTestRoot(t))
 	require.Nil(t, directory)
 	require.Error(t, err)
-	root := namespaceTestRoot(t)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "run"), []byte("keep"), 0o600))
-	directory, err = prepareSocketDirectory(root, namespaceTestRoot(t))
+	runRoot := namespaceTestRoot(t)
+	t.Setenv(accountpaths.RuntimeDirEnv, runRoot)
+	dataDir := namespaceTestRoot(t)
+	blockedParent := filepath.Dir(SocketDir(dataDir))
+	require.NoError(t, os.WriteFile(blockedParent, []byte("keep"), 0o600))
+	directory, err = prepareSocketDirectory(dataDir, namespaceTestRoot(t))
 	require.Nil(t, directory)
 	require.Error(t, err)
-	content, err := os.ReadFile(filepath.Join(root, "run"))
+	content, err := os.ReadFile(blockedParent)
 	require.NoError(t, err)
 	assert.Equal(t, "keep", string(content))
 }

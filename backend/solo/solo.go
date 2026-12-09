@@ -1382,7 +1382,7 @@ func loadOrCreateWorkerState(ctx context.Context, server workerRegistrar, lease 
 	// The component directory exists durably and is owned by this
 	// instance: acquisition created and validated it before any state
 	// read. Every path derives from the lease.
-	statePath := filepath.Join(lease.Path(), "state.json")
+	statePath := filepath.Join(lease.Path(), "credentials.json")
 
 	saved, savedKey, err := reuseSavedWorkerState(ctx, server, statePath)
 	if err != nil || saved != nil {

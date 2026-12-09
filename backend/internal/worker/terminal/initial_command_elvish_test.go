@@ -127,10 +127,10 @@ func TestInitialCommandDoesNotReachElvishWhenReleaseIsDenied(t *testing.T) {
 	opts.InitialCommand = "echo released > released"
 	assertInitialCommandRefusalKeepsPrivate(t, opts, filepath.Join(opts.WorkingDir, "released"), func() {
 		assert.FileExists(t, filepath.Join(opts.WorkingDir, "profile-ready"))
-		entries, err := os.ReadDir(filepath.Join(opts.InitialCommandDir, initialCommandLaunchRoot))
+		entries, err := os.ReadDir(initialCommandRoot(opts.InitialCommandDir))
 		assert.NoError(t, err)
 		if assert.Len(t, entries, 1) {
-			assert.NoFileExists(t, filepath.Join(opts.InitialCommandDir, initialCommandLaunchRoot, entries[0].Name(), "command"))
+			assert.NoFileExists(t, filepath.Join(initialCommandRoot(opts.InitialCommandDir), entries[0].Name(), "command"))
 		}
 	})
 	entries, err := os.ReadDir(filepath.Dir(profile))

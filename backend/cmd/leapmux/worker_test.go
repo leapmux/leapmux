@@ -33,7 +33,7 @@ func TestRejectedStandaloneWorkerReleasesDirectory(t *testing.T) {
 				dataDir := t.TempDir()
 				switch scenario {
 				case "malformed":
-					require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(dataDir, "state.json"), []byte("invalid JSON"), 0o600))
+					require.NoError(t, atomicfile.WriteFileDurable(filepath.Join(dataDir, "credentials.json"), []byte("invalid JSON"), 0o600))
 				case "missing keys", "invalid keys", "invalid endpoint":
 					cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
 					dataDir = cfg.DataDir
@@ -248,7 +248,7 @@ func TestReregistrationStepsDeleteNoFileByHand(t *testing.T) {
 
 	assert.Contains(t, reregistrationSteps, "leapmux daemon worker deregister")
 	assert.Contains(t, reregistrationSteps, "leapmux daemon worker register")
-	assert.NotContains(t, reregistrationSteps, "state.json")
+	assert.NotContains(t, reregistrationSteps, "credentials.json")
 	assert.NotContains(t, reregistrationSteps, "delete")
 }
 
@@ -357,7 +357,7 @@ func TestWorkerCommandReportsDeregistrationCleanupFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, lifecycle.ProcessFailed, status.Process.State)
 	require.NotNil(t, status.Attempt.Error)
-	assert.Contains(t, *status.Attempt.Error, filepath.Join(canonical, filepath.Base(cfg.PendingPath())))
+	assert.Contains(t, *status.Attempt.Error, cfg.PendingPath())
 	after, err := os.ReadFile(cfg.StatePath())
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "retain the token until pending material cleanup succeeds")

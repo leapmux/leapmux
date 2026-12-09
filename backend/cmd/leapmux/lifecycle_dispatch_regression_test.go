@@ -14,10 +14,13 @@ import (
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 func TestWorkerPinListForwardsItsArguments(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	selected := t.TempDir()
 	for directory, id := range map[string]string{
 		filepath.Join(home, ".local", "share", "leapmux", "worker"): "default-worker",
@@ -48,6 +51,8 @@ func TestWorkerPinListForwardsItsArguments(t *testing.T) {
 
 func TestWorkerPinRemoveUpdatesAnExistingHandle(t *testing.T) {
 	home, workerDir := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	store, err := crossworker.NewPinStore(workerDir)
 	require.NoError(t, err)
 	for _, workerID := range []string{"worker-to-remove", "worker-to-keep"} {
@@ -73,7 +78,9 @@ func TestWorkerPinRemoveUpdatesAnExistingHandle(t *testing.T) {
 
 func TestWorkerPinListAndGetDistinguishReadErrorsFromMissingPins(t *testing.T) {
 	home, workerDir := t.TempDir(), t.TempDir()
-	path := filepath.Join(workerDir, "cross_worker_pins.json")
+	stateDir := accountpaths.StateDirFor(func(string) string { return "" }, home, workerDir)
+	require.NoError(t, os.MkdirAll(stateDir, 0o700))
+	path := filepath.Join(stateDir, "cross-worker-pins.json")
 	require.NoError(t, os.WriteFile(path, []byte("{invalid"), 0o600))
 	list := []string{"worker", "cross-worker-pins", "list", "--data-dir=" + workerDir}
 	get := []string{"worker", "cross-worker-pins", "get", "missing", "--data-dir=" + workerDir}

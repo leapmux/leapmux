@@ -2,6 +2,7 @@ package controlipc_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -24,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // fakeDelegationLifecycle records every Acquire/Release call so the
@@ -448,8 +450,8 @@ func TestFactory_SpawnAdvertisesTheControlCLI(t *testing.T) {
 		}
 		assert.Equal(t, link, got, "every %s spawn of one Worker advertises the same link", kind)
 	}
-	assert.True(t, strings.HasPrefix(link, filepath.Join(canonical, "run")+string(filepath.Separator)),
-		"the link lives in the run directory of the data directory: %s", link)
+	assert.True(t, strings.HasPrefix(link, accountpaths.RuntimeDirFor(os.Getenv, canonical)+string(filepath.Separator)),
+		"the link lives in the runtime directory of the Worker: %s", link)
 	assert.FileExists(t, link)
 }
 

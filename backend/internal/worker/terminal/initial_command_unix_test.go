@@ -172,7 +172,7 @@ func TestInitialCommandClaimFailureDoesNotExposeTheCommand(t *testing.T) {
 	}, quartz.NewReal(), func(Output) {})
 	require.ErrorIs(t, err, claimFailure)
 	assert.Nil(t, term)
-	entries, err := os.ReadDir(filepath.Join(dir, initialCommandLaunchRoot))
+	entries, err := os.ReadDir(initialCommandRoot(dir))
 	require.NoError(t, err)
 	assert.Empty(t, entries, "failed admission leaves no launch directory or payload")
 }
@@ -189,12 +189,12 @@ func TestInitialCommandReleaseSeesTheRegisteredTerminal(t *testing.T) {
 		ExtraEnv:       []string{"ENV="},
 		ReleaseInitialCommand: func(_ context.Context, expose func() error) error {
 			wasRegistered = manager.HasTerminal(terminalID)
-			files, err := os.ReadDir(filepath.Join(dir, initialCommandLaunchRoot))
+			files, err := os.ReadDir(initialCommandRoot(dir))
 			if err != nil {
 				return err
 			}
 			require.Len(t, files, 1)
-			assert.NoFileExists(t, filepath.Join(dir, initialCommandLaunchRoot, files[0].Name(), "command"))
+			assert.NoFileExists(t, filepath.Join(initialCommandRoot(dir), files[0].Name(), "command"))
 			return expose()
 		},
 	}, func(Output) {}, nil)

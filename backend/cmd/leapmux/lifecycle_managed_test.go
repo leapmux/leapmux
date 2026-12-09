@@ -79,9 +79,10 @@ func TestManagedRunRejectsInvalidIdentityBeforeRuntime(t *testing.T) {
 }
 
 func TestManagedRunUsesSavedRootAndReportsService(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	spec := managedTestSpec(t)
 	saveManagedTestSpec(t, spec)
-	home := t.TempDir()
 	defaultConfig := filepath.Join(home, ".config", "leapmux", "hub", "hub.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(defaultConfig), 0o700))
 	require.NoError(t, os.WriteFile(defaultConfig, []byte("listen: [unterminated"), 0o600))
@@ -90,6 +91,9 @@ func TestManagedRunUsesSavedRootAndReportsService(t *testing.T) {
 	ctx := testutil.WallClockContext(t)
 	command := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessLifecycleCLI$", "--"}, launch.RunArguments()...)...)
 	command.Env = lifecycleCLIEnvironment(home)
+	if rtDir := os.Getenv("LEAPMUX_RUNTIME_DIR"); rtDir != "" {
+		command.Env = append(command.Env, "LEAPMUX_RUNTIME_DIR="+rtDir)
+	}
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
 	require.NoError(t, command.Start())
@@ -137,11 +141,13 @@ func TestManagedRunRejectsSelectorOverridesBeforeRuntime(t *testing.T) {
 		{"relative specification", func(string) []string { return []string{"--service-spec", "service.yaml"} }, "absolute service specification path", cli.ExitFailure},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 			spec := managedTestSpec(t)
 			path := saveManagedTestSpec(t, spec)
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
-			result := invokeLifecycleCLI(t, t.TempDir(), append([]string{"hub", "run"}, test.args(path)...)...)
+			result := invokeLifecycleCLI(t, home, append([]string{"hub", "run"}, test.args(path)...)...)
 			require.Equal(t, test.code, result.exitCode, result.stderr)
 			require.Contains(t, result.stderr, test.message)
 			require.NoFileExists(t, lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord)
@@ -153,10 +159,12 @@ func TestManagedRunRejectsSelectorOverridesBeforeRuntime(t *testing.T) {
 }
 
 func TestManagedRunRejectsMalformedSavedConfigurationBeforeRuntime(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	spec := managedTestSpec(t)
 	path := saveManagedTestSpec(t, spec)
 	require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("listen: [unterminated"), 0o600))
-	result := invokeLifecycleCLI(t, t.TempDir(), "hub", "run", "--service-spec", path)
+	result := invokeLifecycleCLI(t, home, "hub", "run", "--service-spec", path)
 	require.Equal(t, 1, result.exitCode)
 	require.Contains(t, result.stderr, "config")
 	require.Contains(t, result.stderr, "yaml")

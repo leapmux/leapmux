@@ -298,7 +298,7 @@ A browser tab can run its browser on one Worker and send every connection of its
 The Worker runs one of two browsers:
 
 1. The executable that `--browser-executable` gives.
-2. Otherwise, a pinned version of Chrome for Testing. At the first use, the Worker downloads it (about 200 MB), checks its SHA-256 checksum, and installs it under `<data_dir>/browser/chrome/`. `--browser-download=false` forbids the download.
+2. Otherwise, a pinned version of Chrome for Testing. At the first use, the Worker downloads it (about 200 MB), checks its SHA-256 checksum, and installs it under `~/.cache/leapmux/browser/chrome/` (`XDG_CACHE_HOME`). `--browser-download=false` forbids the download.
 
 The Worker never runs your own Chrome, Chromium, or Edge. Chrome for Testing is a separate application with its own name and icon, and the policies that your organization sets for Chrome do not reach it.
 

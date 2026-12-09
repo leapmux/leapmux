@@ -336,8 +336,8 @@ type OpenChannelOptions struct {
 
 // KeyPinStore captures the per-hub TOFU key-pinning behaviour the
 // CLI / cross-worker callers need. Implementations are responsible for
-// persistence (CLI: ~/.config/leapmux/control/<hub-host>/pins.json;
-// worker: <datadir>/cross_worker_pins.json).
+// persistence (CLI: ~/.local/state/leapmux/control/<hub-host>/pins.json;
+// worker: <state-dir>/cross-worker-pins.json).
 type KeyPinStore interface {
 	// Resolve checks the presented keys against the durable pin and
 	// returns a commit function that publishes the result after the

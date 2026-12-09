@@ -17,12 +17,16 @@ esac
 
 bin="${LEAPMUX_BIN:-/usr/local/bin/leapmux}"
 home="${HOME%/}"
-# The data root of LeapMux, as the daemon resolves it: leapmux in
-# XDG_DATA_HOME when that variable holds an absolute path, and in
-# ~/.local/share otherwise.
+# The data and state roots of LeapMux, as the daemon resolves them: leapmux in
+# XDG_DATA_HOME / XDG_STATE_HOME when those hold an absolute path, and in
+# ~/.local/share / ~/.local/state otherwise.
 case "${XDG_DATA_HOME:-}" in
 /*) data_root="${XDG_DATA_HOME%/}/leapmux" ;;
 *) data_root="$home/.local/share/leapmux" ;;
+esac
+case "${XDG_STATE_HOME:-}" in
+/*) state_root="${XDG_STATE_HOME%/}/leapmux" ;;
+*) state_root="$home/.local/state/leapmux" ;;
 esac
 
 uid="$(id -u)"
@@ -42,9 +46,10 @@ esac
 # and explains the cause. A command that failed to write it printed its own
 # error before.
 cannot_write() {
-	printf 'error: UID %s cannot write %s.' "$uid" "$data_root" >&2
+	target="${1:-$data_root}"
+	printf 'error: UID %s cannot write %s.' "$uid" "$target" >&2
 	# ls prints the numeric owner on every platform, unlike stat.
-	owner="$(ls -ldn "$data_root" 2>/dev/null | awk '{ print $3 }')" || owner=
+	owner="$(ls -ldn "$target" 2>/dev/null | awk '{ print $3 }')" || owner=
 	if [ "$uid" = 0 ]; then
 		printf '\n' >&2
 	elif [ -z "$home" ]; then
@@ -59,10 +64,12 @@ cannot_write() {
 	exit 1
 }
 
-mkdir -p "$data_root" || cannot_write
+mkdir -p "$data_root" || cannot_write "$data_root"
 # An existing root, such as a mounted host directory, can refuse the account
 # although mkdir succeeds.
-[ -w "$data_root" ] || cannot_write
+[ -w "$data_root" ] || cannot_write "$data_root"
+mkdir -p "$state_root" || cannot_write "$state_root"
+[ -w "$state_root" ] || cannot_write "$state_root"
 # The daemon reads its default configuration file, and creates its data
 # directory, by itself.
 exec "$bin" daemon "$mode" run

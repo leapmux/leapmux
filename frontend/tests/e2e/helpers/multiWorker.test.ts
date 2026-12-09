@@ -6,7 +6,7 @@ import { SESSION_COOKIE_NAME } from '~/generated/contracts/headers'
 import { createProcessStub } from '~/test-support/childProcess'
 import { startMultiWorkerHarness } from './multiWorker'
 import { spawnTestProcess } from './processRegistry'
-import { findFreePort, startedHubFromStateJson, waitForHubStart } from './server'
+import { findFreePort, hubEndpointsFilePath, startedHubFromStateJson, waitForHubStart } from './server'
 import { reportStartupFailure } from './serverOutput'
 
 let root: string
@@ -46,6 +46,7 @@ beforeEach(() => {
   const scratch = resolve(import.meta.dirname, '../../../..', '.tmp')
   mkdirSync(scratch, { recursive: true })
   root = mkdtempSync(join(scratch, 'multi-worker-test-'))
+  vi.stubEnv('LEAPMUX_RUNTIME_DIR', join(root, 'r'))
   children = []
   streams = []
   workerIDs = []
@@ -128,6 +129,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const child of children)
     child.emitter.emit('exit', 0, null)
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   rmSync(root, { recursive: true, force: true })
 })
@@ -314,7 +316,12 @@ describe('multi-worker port ownership', () => {
         '--data-dir',
         harness.hubDataDir,
       ], expect.any(Object))
-      expect(waitForHubStart).toHaveBeenCalledWith(join(harness.hubDataDir, 'state.json'), harness.hubProc)
+      expect(waitForHubStart).toHaveBeenCalledWith(
+        hubEndpointsFilePath(harness.hubDataDir, {
+          LEAPMUX_RUNTIME_DIR: join(root, 'r'),
+        }),
+        harness.hubProc,
+      )
       expect(spawnTestProcess).toHaveBeenNthCalledWith(2, 'leapmux', expect.arrayContaining(['register', '--hub', harness.hubUrl]), expect.any(Object))
       expect(spawnTestProcess).toHaveBeenNthCalledWith(3, 'leapmux', expect.arrayContaining(['run']), expect.any(Object))
     }

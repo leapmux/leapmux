@@ -258,7 +258,9 @@ func TestConsentAndNoninteractiveSetup(t *testing.T) {
 		err := runModeCommand("worker", []string{"enable", "--yes", "--data-dir", dataDir})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "--startup")
-		assert.NoFileExists(t, dataDir+"/.lifecycle/service.yaml",
+		paths, pathErr := lifecycle.PathsFor(dataDir)
+		require.NoError(t, pathErr)
+		assert.NoFileExists(t, paths.ServiceSpec,
 			"the refusal changed nothing")
 	})
 }

@@ -29,7 +29,7 @@ import { CLIError, mintCLITokenForAdmin, runCLI, runCLILocal } from './helpers/c
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { createTestDirectory } from './helpers/runDirectory'
-import { getGlobalState, hubSpawnEnv, waitForHubStart } from './helpers/server'
+import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './helpers/server'
 import { closeServer, listen } from './helpers/testPages'
 
 /** Wait for a spawned child process to exit and return its exit code or signal. */
@@ -85,7 +85,7 @@ test.describe('control CLI daemons and recover commands', () => {
     })
 
     try {
-      await waitForHubStart(join(hubDir, 'state.json'), hubProc)
+      await waitForHubStart(hubEndpointsFilePath(hubDir), hubProc)
 
       // Live `daemon hub status`, `logs`, and graceful `stop`.
       const status = await runCLILocal([
@@ -258,7 +258,7 @@ test.describe('control CLI daemons and recover commands', () => {
       env: hubSpawnEnv(),
     })
     try {
-      const started = await waitForHubStart(join(hubDir, 'state.json'), restartedHub)
+      const started = await waitForHubStart(hubEndpointsFilePath(hubDir), restartedHub)
       const cookie = await loginViaAPI(started.hubUrl, 'breakglass', newPass)
       expect(cookie).toBeTruthy()
     }
@@ -420,7 +420,7 @@ test.describe('control CLI daemons and recover commands', () => {
       '--data-dir',
       workerDir,
     ])
-    const workerState = JSON.parse(readFileSync(join(workerDir, 'state.json'), 'utf8')) as {
+    const workerState = JSON.parse(readFileSync(join(workerDir, 'credentials.json'), 'utf8')) as {
       worker_id: string
     }
     const newWorkerId = workerState.worker_id
@@ -469,7 +469,7 @@ test.describe('control CLI daemons and recover commands', () => {
       expect(workerLogs.lines.length).toBeGreaterThan(0)
 
       // Trigger a real cross-worker E2EE connection from the new worker to the
-      // primary sibling worker so `cross_worker_pins.json` is populated naturally.
+      // primary sibling worker so `cross-worker-pins.json` is populated naturally.
       const ws = await runCLI(cli, ['workspace', 'create', 'Cross Worker Pin E2E']) as { id: string }
       wsId = ws.id
       const term = await runCLI(cli, [
@@ -551,7 +551,7 @@ test.describe('control CLI daemons and recover commands', () => {
     // Exercise non-mutating native service verbs while the worker is registered and stopped.
     await exerciseNonMutatingServiceVerbs('worker', workerDir)
 
-    // 3. `daemon worker deregister` removes the worker from Hub and deletes local state.json.
+    // 3. `daemon worker deregister` removes the worker from Hub and deletes local credentials.json.
     const dereg = await runCLILocal([
       'daemon',
       'worker',
@@ -561,7 +561,7 @@ test.describe('control CLI daemons and recover commands', () => {
     ]) as { status: string, worker_id: string }
     expect(dereg.status).toBe('deregistered')
     expect(dereg.worker_id).toBe(newWorkerId)
-    expect(existsSync(join(workerDir, 'state.json'))).toBe(false)
+    expect(existsSync(join(workerDir, 'credentials.json'))).toBe(false)
   })
 
   test('installs, lists the packages of, and checks the browser of a worker', async () => {
@@ -575,7 +575,11 @@ test.describe('control CLI daemons and recover commands', () => {
     ]
     // The sandbox of a Linux runner or container refuses to start, and the
     // command checks LeapMux, not the sandbox.
-    const env = { LEAPMUX_WORKER_BROWSER_EXECUTABLE: '', LEAPMUX_WORKER_BROWSER_NO_SANDBOX: 'true' }
+    const env = {
+      LEAPMUX_WORKER_BROWSER_EXECUTABLE: '',
+      LEAPMUX_WORKER_BROWSER_NO_SANDBOX: 'true',
+      XDG_CACHE_HOME: join(workerDir, 'cache'),
+    }
 
     // The download goes through a proxy that refuses every tunnel, so the
     // install fails before it downloads anything. The Go tests install from a

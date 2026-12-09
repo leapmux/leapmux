@@ -43,11 +43,15 @@ func registrationRecordReaders(t *testing.T) []registrationRecordReader {
 
 func TestPrivateRegistrationRecordReaders(t *testing.T) {
 	const recordLimit = 16 << 20
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, reader := range registrationRecordReaders(t) {
 		for _, kind := range []string{"missing", "valid", "empty", "malformed", "directory", "linked", "public", "size maximum", "oversized"} {
 			t.Run(reader.name+"/"+kind, func(t *testing.T) {
 				cfg := &Config{DataDir: t.TempDir()}
 				path := reader.path(cfg)
+				if kind != "missing" {
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+				}
 				data := reader.data
 				switch kind {
 				case "missing":

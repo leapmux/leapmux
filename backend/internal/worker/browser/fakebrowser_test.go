@@ -55,15 +55,16 @@ type fakeBehavior struct {
 }
 
 func fakeBehaviorPath(dataDir string) string {
-	return filepath.Join(dataDir, "browser", "fake-browser.json")
+	return filepath.Join(filepath.Dir(RunDir(dataDir)), "fake-browser.json")
 }
 
 func writeFakeBehavior(t *testing.T, dataDir string, b fakeBehavior) {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "browser"), 0o755))
+	path := fakeBehaviorPath(dataDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	data, err := json.Marshal(b)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(fakeBehaviorPath(dataDir), data, 0o644))
+	require.NoError(t, os.WriteFile(path, data, 0o600))
 }
 
 // fakeRun is what one fake browser process recorded.

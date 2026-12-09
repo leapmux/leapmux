@@ -21,6 +21,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 func TestFilterBrowserEnvKeepsOnlyTheAllowlist(t *testing.T) {
@@ -195,11 +196,11 @@ func TestStartBrowserOfAMissingExecutableLeavesNothing(t *testing.T) {
 	assert.Empty(t, runDirEntries(t, dataDir), "the run directory of a start that failed is removed")
 }
 
-func TestStartBrowserRefusesADataDirectoryItCannotCreate(t *testing.T) {
-	t.Parallel()
+func TestStartBrowserRefusesARuntimeDirectoryItCannotCreate(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
-	_, err := startBrowser(t.Context(), processConfig{exe: Executable{Path: testBinary(t)}, dataDir: file})
+	t.Setenv(accountpaths.RuntimeDirEnv, file)
+	_, err := startBrowser(t.Context(), processConfig{exe: Executable{Path: testBinary(t)}, dataDir: t.TempDir()})
 	require.ErrorContains(t, err, "create the browser's user data directory")
 }
 

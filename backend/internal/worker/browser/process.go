@@ -17,6 +17,7 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -79,11 +80,17 @@ func filterBrowserEnv(environ []string, windows bool) []string {
 	return out
 }
 
-// RunDir is the directory that holds the user data directories of the shared
-// browser processes that this Worker runs. Every start creates a new
-// run/<random> directory, and the stop, the idle stop, and the crash path
-// remove it. The manager's start sweeps the directories a killed Worker left.
-func RunDir(dataDir string) string { return filepath.Join(dataDir, "browser", "run") }
+// RunDir is the ephemeral runtime directory (under XDG_RUNTIME_DIR) that holds
+// the user data directories of the shared browser processes that this Worker
+// runs. Every start creates a new <random> directory, and the stop, the idle
+// stop, and the crash path remove it. The manager's start sweeps the
+// directories a killed Worker left.
+func RunDir(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), "browser")
+}
 
 // processConfig is how one browser process starts.
 type processConfig struct {

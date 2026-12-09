@@ -47,8 +47,8 @@ func SweepSocketDir(dir string) error {
 }
 
 const (
-	socketNamespaceLockName     = ".namespace.lock"
-	socketNamespaceIdentityName = ".namespace-directory"
+	socketNamespaceLockName     = "namespace.lock"
+	socketNamespaceIdentityName = "namespace-directory"
 )
 
 // SocketDirectory owns a selected directory and its optional namespace lock.

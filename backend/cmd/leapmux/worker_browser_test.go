@@ -325,15 +325,17 @@ func TestWorkerBrowserInstallIntoADirectoryKeepsItsOtherVersions(t *testing.T) {
 	assert.Equal(t, int32(1), requests.Load(), "an installed version downloads nothing")
 }
 
-func TestWorkerBrowserInstallIntoTheDataDirectoryPrunesOlderVersions(t *testing.T) {
+func TestWorkerBrowserInstallIntoTheCacheDirectoryPrunesOlderVersions(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	requests := serveBrowserArchive(t, "9.0.0.1", nil)
 	dataDir := t.TempDir()
-	older := plantVersion(t, browser.ChromeDir(dataDir), "8.0.0.1")
+	chromeDir := browser.DefaultChromeDir()
+	older := plantVersion(t, chromeDir, "8.0.0.1")
 
 	got := installResult(t, runBrowserCLI(t, dataDir, "install", "--json"))
-	assert.Equal(t, fixtureExecutable(browser.ChromeDir(dataDir), "9.0.0.1"), got.Executable, "the default is the Worker's own directory")
+	assert.Equal(t, fixtureExecutable(chromeDir, "9.0.0.1"), got.Executable, "the default is the LeapMux cache directory")
 	assert.FileExists(t, got.Executable)
-	assert.NoDirExists(t, older, "the Worker's directory drops a version that no process runs")
+	assert.NoDirExists(t, older, "the cache directory drops a version that no process runs")
 	assert.Equal(t, int32(1), requests.Load())
 }
 
@@ -465,13 +467,17 @@ func TestWorkerBrowserDepsResolvesTheDebDepsOfTheExecutable(t *testing.T) {
 	assert.JSONEq(t, `{"data":{"packages":["libasound2t64","libgbm1"]}}`, o.stdout)
 }
 
-func TestWorkerBrowserDepsReadsTheBrowserOfTheDataDirectory(t *testing.T) {
-	pin, ok := browser.HostPin()
-	if !ok || runtime.GOOS != "linux" {
+func TestWorkerBrowserDepsReadsTheBrowserOfTheCacheDirectory(t *testing.T) {
+	if runtime.GOOS != "linux" {
 		t.Skip("only Linux resolves packages, and its layout is chrome-<platform>/chrome")
 	}
+	pin, ok := browser.HostPin()
+	if !ok {
+		t.Skip("only Linux resolves packages, and its layout is chrome-<platform>/chrome")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	dataDir := t.TempDir()
-	plantDebDeps(t, filepath.Join(browser.ChromeDir(dataDir), pin.Version+"-"+pin.Platform, "chrome-"+pin.Platform, "chrome"))
+	plantDebDeps(t, filepath.Join(browser.DefaultChromeDir(), pin.Version+"-"+pin.Platform, "chrome-"+pin.Platform, "chrome"))
 	fakeAptCache(t, "libasound2", "libgbm1t64", "libgone0")
 
 	o := runBrowserCLI(t, dataDir, "deps", "-q")
@@ -484,6 +490,7 @@ func TestWorkerBrowserDepsRefusesAMissingExecutable(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Debian package resolution only applies to Linux")
 	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	fakeAptCache(t, "libasound2")
 	o := runBrowserCLI(t, t.TempDir(), "deps", "--exe", filepath.Join(t.TempDir(), "absent", "chrome"))
 	assert.Equal(t, cli.ExitNotFound, o.code)
@@ -567,13 +574,14 @@ func TestWorkerBrowserCheckDownloadsNothing(t *testing.T) {
 		t.Skip("Chrome for Testing has no build for this platform")
 	}
 	clearBrowserEnv(t)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	dataDir := t.TempDir()
 
 	o := runBrowserCLI(t, dataDir, "check")
 	assert.Equal(t, cli.ExitNotFound, o.code)
 	assert.Contains(t, o.stderr, "no browser is installed yet")
 	assert.Contains(t, o.stderr, "leapmux daemon worker browser install")
-	assert.NoDirExists(t, browser.ChromeDir(dataDir), "the check downloads nothing")
+	assert.NoDirExists(t, browser.DefaultChromeDir(), "the check downloads nothing")
 
 	t.Setenv("LEAPMUX_WORKER_BROWSER_DOWNLOAD", "false")
 	o = runBrowserCLI(t, dataDir, "check")

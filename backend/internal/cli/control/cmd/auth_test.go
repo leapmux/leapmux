@@ -1543,7 +1543,7 @@ func TestRunAuthLogin_IgnoresAutoDiscoveredLocalSoloSocket(t *testing.T) {
 	root := controltest.IsolateLocalDataRoot(t)
 	soloDir := filepath.Join(root, "solo", "hub")
 
-	soloSock := filepath.Join(soloDir, "hub.sock")
+	soloSock := locallisten.DefaultHubSocketPath(soloDir)
 	controltest.ListenLocalHubSocket(t, soloDir)
 	require.Equal(t, "unix:"+soloSock, control.DiscoverLocalHub())
 
@@ -2127,7 +2127,8 @@ func TestAuthCommands_NoticeAutoDiscoveredLocalHubInTextMode(t *testing.T) {
 	soloDir := filepath.Join(root, "solo", "hub")
 	require.NoError(t, os.MkdirAll(soloDir, 0o700))
 
-	soloSock := filepath.Join(soloDir, "hub.sock")
+	soloSock := locallisten.DefaultHubSocketPath(soloDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(soloSock), 0o700))
 	sockURL := "unix:" + soloSock
 	hub := &localSoloAuthHub{}
 	connectServer := connect.NewServer()

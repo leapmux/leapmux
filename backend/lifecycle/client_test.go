@@ -214,7 +214,7 @@ func TestObserveRejectsDifferentInstanceResponse(t *testing.T) {
 // unresponsive, never stopped: the evidence says the process still
 // exists, and a missing endpoint alone cannot outweigh it.
 func TestHeldRuntimeWithoutEndpointIsUnresponsive(t *testing.T) {
-	lifecycletest.IsolateRuntimeDir(t)
+	runDir := lifecycletest.IsolateRuntimeDir(t)
 	root := filepath.Join(t.TempDir(), "held")
 	paths := pathsFor(mustCanonical(t, root))
 	require.NoError(t, os.MkdirAll(paths.Dir, 0o700))
@@ -229,7 +229,7 @@ func TestHeldRuntimeWithoutEndpointIsUnresponsive(t *testing.T) {
 		Execution:  ExecutionService,
 		DataDir:    mustCanonical(t, root),
 		PID:        4127,
-		ControlURL: "unix:" + lifecycletest.IsolateRuntimeDir(t) + "/nonexistent.sock",
+		ControlURL: "unix:" + runDir + "/nonexistent.sock",
 	}
 	require.NoError(t, WriteRuntimeRecord(paths.RuntimeRecord, record))
 

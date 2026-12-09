@@ -105,7 +105,7 @@ func TestInitialCommandDoesNotReachNushellWhenReleaseIsDenied(t *testing.T) {
 	opts.InitialCommand = "'released' | %save --raw released"
 	assertInitialCommandRefusalKeepsPrivate(t, opts, witness, func() {
 		assert.FileExists(t, filepath.Join(opts.WorkingDir, "profile-ready"))
-		root := filepath.Join(opts.InitialCommandDir, initialCommandLaunchRoot)
+		root := initialCommandRoot(opts.InitialCommandDir)
 		entries, err := os.ReadDir(root)
 		assert.NoError(t, err)
 		if assert.Len(t, entries, 1) {

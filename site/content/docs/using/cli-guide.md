@@ -46,7 +46,7 @@ Pass `--device-name` to label the machine in [Connected Apps](/docs/using/accoun
 
 - **Solo mode over local IPC:** Commands talking to a local `solo` socket need no login. TCP connections require a normal login once the `solo` password is set.
 - **Persistent defaults:** Save default `--hub`, `--worker`, `--ssh`, `--workspace`, and `--provider` outside a tab with `leapmux context use` (inspect with `context show`, reset with `context clear`). Run `leapmux doctor` to verify daemons, connectivity, credentials, OpenSSH availability, configured SSH hosts, and online Workers.
-- **Credential storage:** Stored one file per Hub (`credentials/<scheme>_<host>.json`, mode `0600`) under the first matching location: `LEAPMUX_CONTROL_CONFIG_DIR`, `$XDG_CONFIG_HOME/leapmux/control`, `~/.config/leapmux/control` (Unix/macOS), or `%APPDATA%\leapmux\control` (Windows). Set `LEAPMUX_CONTROL_CONFIG_DIR` in CI to isolate job credentials. The variable also turns off the discovery of local Hubs, so pass `--hub` or set `LEAPMUX_HUB` with it.
+- **Credential storage:** Stored one file per Hub (`credentials/<scheme>_<host>.json`, mode `0600`) under the first matching location: `LEAPMUX_CONTROL_STATE_DIR`, `LEAPMUX_CONTROL_CONFIG_DIR`, `$XDG_STATE_HOME/leapmux/control`, `~/.local/state/leapmux/control` (Unix/macOS), or `%LOCALAPPDATA%\leapmux\state\control` (Windows). Set `LEAPMUX_CONTROL_CONFIG_DIR` (or `LEAPMUX_CONTROL_STATE_DIR`) in CI to isolate job credentials. Either variable also turns off the discovery of local Hubs, so pass `--hub` or set `LEAPMUX_HUB` with it.
 
 ## Command syntax, aliases, and completions
 

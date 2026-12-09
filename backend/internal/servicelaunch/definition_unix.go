@@ -45,9 +45,13 @@ func publishNativeDefinitionWith(ctx context.Context, spec LaunchSpec, path stri
 	if err := validateSystemDefinitionPath(spec, path); err != nil {
 		return err
 	}
-	// Stage under the instance's private directory. Administrator
+	// Stage under the instance's private runtime directory. Administrator
 	// authorization applies only to publication of this native definition.
-	stage := filepath.Join(lifecycle.PathsOf(spec.DataDirectory).Dir, "native-definition")
+	runtimeDir := lifecycle.PathsOf(spec.DataDirectory).RuntimeDir
+	if err := atomicfile.MkdirAllPrivate(runtimeDir); err != nil {
+		return err
+	}
+	stage := filepath.Join(runtimeDir, "native-definition")
 	if err := atomicfile.WriteFileDurable(stage, data, 0o600); err != nil {
 		return err
 	}

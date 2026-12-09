@@ -98,7 +98,7 @@ Running `leapmux` inside a LeapMux terminal or agent prints `error: not_logged_i
 Inside a spawned tab, `leapmux` connects through the Worker-injected `LEAPMUX_CONTROL_SOCK` and `LEAPMUX_CONTROL_TOKEN` environment variables. If a sub-shell cleared the environment or the Worker failed to bind its local control endpoint, those variables are missing.
 
 {{< details title="Control-endpoint socket path and namespace rules" closed="true" >}}
-- **Unix:** The socket lives under `<data-dir>/run/control` when the path fits the OS socket path limit; deeper data directories fall back to a private per-account namespace under `/tmp`.
+- **Unix:** The socket lives under `<runtime-dir>/control` (inside `$XDG_RUNTIME_DIR/leapmux` or `/tmp/leapmux-<uid>`) when the path fits the OS socket path limit; deeper runtime directories fall back to a private per-account namespace under `/tmp`.
 - **Unix refusals:** The Worker refuses insecure directory permissions, conflicting namespace ownership, or a fallback path that still exceeds the platform limit.
 - **Windows:** Uses a named pipe independent of the Worker data directory path.
 {{< /details >}}

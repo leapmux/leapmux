@@ -27,7 +27,7 @@ import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { createTestDirectory } from './helpers/runDirectory'
-import { getGlobalState, hubSpawnEnv, waitForHubStart } from './helpers/server'
+import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
 import { startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
 import { activeXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
@@ -836,7 +836,7 @@ const zeroGatewayTest = devServerTest<ZeroGatewayHubHandle>(async (use) => {
     })
     proc.stdout?.resume()
     proc.stderr?.resume()
-    const { hubUrl } = await waitForHubStart(join(dataDir, 'state.json'), proc)
+    const { hubUrl } = await waitForHubStart(hubEndpointsFilePath(dataDir), proc)
     const adminToken = await signUpViaAPI(hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD, TEST_ADMIN_DISPLAY_NAME)
     return { hubUrl, adminToken, proc, dataDir }
   }, cleanup)

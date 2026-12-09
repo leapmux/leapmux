@@ -82,30 +82,30 @@ The first `start` configures login or boot startup; see [Starting and Stopping](
 
 ### Handling interrupted or refused registrations
 
-If `daemon worker register` stops before completing (Ctrl+C or timeout), run the exact same command with the same `--hub`, `--registration-key`, and `--data-dir`. While unfinished, `<data_dir>/pending-registration.json` (mode `0600`) preserves the key and private identity material so retrying completes the same Worker without consuming the key twice.
+If `daemon worker register` stops before completing (Ctrl+C or timeout), run the exact same command with the same `--hub`, `--registration-key`, and `--data-dir`. While unfinished, `<state_dir>/pending-registration.json` (mode `0600`) preserves the key and private identity material so retrying completes the same Worker without consuming the key twice.
 
 | Error | Cause | Resolution |
 | --- | --- | --- |
-| Key is invalid or already consumed | Key was used, revoked, or expired. | Mint a new key, delete `<data_dir>/pending-registration.json`, and register again. |
+| Key is invalid or already consumed | Key was used, revoked, or expired. | Mint a new key, delete `<state_dir>/pending-registration.json`, and register again. |
 | Account reached `max_workers_per_user` | Account hit its live Worker limit. | Deregister an unused Worker or raise `limits.max_workers_per_user`. |
 | Pending registration for another Hub/key exists | Earlier attempt did not finish. | Re-run the earlier command to finish it, or check the Hub's **Workers** list and delete `pending-registration.json` before starting fresh. |
-| Worker is already registered | `state.json` already exists. | Run `leapmux daemon worker start`, or [register it again](#register-a-worker-again). |
+| Worker is already registered | `credentials.json` already exists. | Run `leapmux daemon worker start`, or [register it again](#register-a-worker-again). |
 
 ### Auto-registered Workers (`solo` and `dev`)
 
-`solo` and `dev` modes auto-register their bundled local Worker without a registration key (in `dev`, after `/setup` completes). The Hub refuses to deregister an auto-registered Worker while it is connected; if its local `state.json` is lost, you can deregister the offline entry so the next launch registers a fresh Worker ID.
+`solo` and `dev` modes auto-register their bundled local Worker without a registration key (in `dev`, after `/setup` completes). The Hub refuses to deregister an auto-registered Worker while it is connected; if its local `credentials.json` is lost, you can deregister the offline entry so the next launch registers a fresh Worker ID.
 
-## Files in the Worker data directory
+## Files in the Worker data and state directories
 
-`--data-dir` defaults to `~/.local/share/leapmux/worker`. A relative path resolves against the directory of the config file, whether the file exists or not:
+`--data-dir` defaults to `~/.local/share/leapmux/worker` (with matching state in `~/.local/state/leapmux/worker`). A relative path resolves against the directory of the config file, whether the file exists or not:
 
 | File | Contents | Secret | Back up |
 | --- | --- | --- | --- |
-| `state.json` | Hub URL, Worker ID, Hub auth token, and private E2EE identity keys (mode `0600`) | Yes | Yes |
-| `pending-registration.json` | Present only during an incomplete registration (mode `0600`) | Yes | Until registration finishes |
-| `worker.db` | Local SQLite database holding agent transcripts and terminal state | No | To retain local history |
+| `<data_dir>/credentials.json` | Hub URL, Worker ID, Hub auth token, and private E2EE identity keys (mode `0600`) | Yes | Yes |
+| `<state_dir>/pending-registration.json` | Present only during an incomplete registration (mode `0600`) | Yes | Until registration finishes |
+| `<data_dir>/worker.db` | Local SQLite database holding agent transcripts and terminal state | No | To retain local history |
 
-The `.lifecycle/` directory holds service locks, saved service settings, and recent startup logs — do not edit it directly.
+The `<data_dir>/lifecycle/` directory holds the storage lock and ownership marker, while `<state_dir>/` holds saved service settings, TOFU pins (`cross-worker-pins.json`), and recent startup logs (`logs/`) — do not edit them directly.
 
 ## Register a Worker again
 

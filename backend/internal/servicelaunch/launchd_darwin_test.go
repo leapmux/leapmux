@@ -205,6 +205,7 @@ func TestLaunchdMissingDefinitionStillReportsLoadedProcess(t *testing.T) {
 // the intended account in boot mode, and the program runs the mode's
 // run command -- never a shell, never start.
 func TestLaunchdDefinitionArguments(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/Users/trustin/My State & Files")
 	spec := launchdTestSpec()
 	spec.Executable = "/opt/homebrew/bin/leapmux"
 	spec.ConfigFile = "/Users/trustin/My Config/worker & settings.yaml"
@@ -215,7 +216,9 @@ func TestLaunchdDefinitionArguments(t *testing.T) {
 	text := string(plist)
 
 	assert.Contains(t, text, "<string>/opt/homebrew/bin/leapmux</string>", "the executable is literal")
-	assert.Contains(t, text, "My Data &amp; Files/.lifecycle/service.yaml", "the private specification path is escaped")
+	assert.Contains(t, text, "My Data &amp; Files", "the data directory path is escaped")
+	assert.Contains(t, text, "My State &amp; Files/leapmux/", "the private specification path is escaped")
+	assert.Contains(t, text, "/service.yaml</string>")
 	assert.NotContains(t, text, "settings.yaml", "configuration paths remain in the private specification")
 	assert.NotContains(t, text, "a worker", "runtime overrides remain private")
 	assert.Contains(t, text, "<string>run</string>", "the job runs the run command")

@@ -688,7 +688,8 @@ func runWorkerKeyEmail(inv *cli.Invocation) (any, error) {
 }
 
 // The `worker pins` verbs read and change this machine's TOFU pin store
-// for one hub. The file lives under $LEAPMUX_CONTROL_CONFIG_DIR, keyed by the
+// for one hub. The file lives under control.StateDir() (XDG_STATE_HOME, or
+// $LEAPMUX_CONTROL_STATE_DIR / $LEAPMUX_CONTROL_CONFIG_DIR), keyed by the
 // hub, and no hub RPC is involved: a <worker> here is an id, or a unique
 // prefix of an id, among the pins.
 

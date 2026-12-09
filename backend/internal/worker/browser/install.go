@@ -68,10 +68,10 @@ type InstallOptions struct {
 
 const (
 	// installLockName is the cross-process lock of one install directory.
-	installLockName = ".install.lock"
+	installLockName = "install.lock"
 	// lastUsedName marks the time that an install last used a version, for
 	// PruneStale.
-	lastUsedName = ".last-used"
+	lastUsedName = "last-used"
 	// staleAfter is the age at which PruneStale deletes a version.
 	staleAfter = 7 * 24 * time.Hour
 	// maxExtractedBytes caps the total size of an extracted archive. Chrome
@@ -80,11 +80,11 @@ const (
 	// stagingPrefix starts the name of every staging directory. The name is
 	// specific to LeapMux, so that the sweep never touches a directory that
 	// another program made.
-	stagingPrefix = ".leapmux-chrome-staging-"
+	stagingPrefix = "leapmux-chrome-staging-"
 )
 
 // stagingName matches exactly a staging directory of Install.
-var stagingName = regexp.MustCompile(`^\.leapmux-chrome-staging-[a-z0-9]{16}$`)
+var stagingName = regexp.MustCompile(`^leapmux-chrome-staging-[a-z0-9]{16}$`)
 
 // versionDirName matches a directory of an installed version.
 var versionDirName = regexp.MustCompile(`^(\d+\.\d+\.\d+\.\d+)-([a-z0-9-]+)$`)
@@ -105,9 +105,9 @@ func (e *InstallError) Unwrap() error { return e.Err }
 // caller that leaves does not stop a download.
 //
 // Its steps, in this order:
-//  1. Take the cross-process lock <Dir>/.install.lock, held to the end.
+//  1. Take the cross-process lock <Dir>/install.lock, held to the end.
 //  2. Check again whether <version>-<platform> exists. Return a valid
-//     install without a download, and write .last-used under PruneStale.
+//     install without a download, and write last-used under PruneStale.
 //     Refuse a path that exists without a valid install.
 //  3. Remove every leftover staging directory of an interrupted install.
 //  4. Create a new staging directory.
@@ -117,7 +117,7 @@ func (e *InstallError) Unwrap() error { return e.Err }
 //  6. Extract the zip into the staging directory.
 //  7. Rename the extracted tree to <version>-<platform> if the destination
 //     is still absent.
-//  8. Under PruneStale, write .last-used in it.
+//  8. Under PruneStale, write last-used in it.
 //  9. Prune the other versions as opts.Prune says.
 //
 // On every failure it removes its staging directory.
@@ -228,7 +228,7 @@ func (opts InstallOptions) touchLastUsed(dir string) {
 	path := filepath.Join(dir, lastUsedName)
 	now := opts.clock()
 	if err := os.WriteFile(path, []byte(now.UTC().Format(time.RFC3339)+"\n"), 0o644); err != nil {
-		slog.Warn("browser install: write .last-used failed", "path", path, "error", err)
+		slog.Warn("browser install: write last-used failed", "path", path, "error", err)
 		return
 	}
 	_ = os.Chtimes(path, now, now)

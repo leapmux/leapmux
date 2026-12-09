@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // isolateAgentDirBases points $XDG_RUNTIME_DIR and the system's temporary
@@ -29,6 +30,7 @@ func isolateAgentDirBases(t *testing.T) string {
 	t.Helper()
 	xdg := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", xdg)
+	t.Setenv(accountpaths.RuntimeDirEnv, "")
 	temp := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("TMP", temp)
@@ -53,7 +55,7 @@ func staleAgentDir(t *testing.T, base, prefix string, n int) string {
 	t.Helper()
 	dir := filepath.Join(agentDirParent(base), fmt.Sprintf("%s-1-%d", prefix, n))
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, ".owner.lock"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "owner.lock"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "record.json"), []byte("{}"), 0o600))
 	return dir
 }
@@ -65,7 +67,7 @@ func TestPrepareAgentDirsSweepsAtStartAndHandsTheDirectoriesToEachStart(t *testi
 	xdg := isolateAgentDirBases(t)
 	dataDir := t.TempDir()
 	inXDG := staleAgentDir(t, xdg, "test", 1)
-	inDataDir := staleAgentDir(t, filepath.Join(dataDir, "run"), "test", 2)
+	inDataDir := staleAgentDir(t, accountpaths.RuntimeDirForDataDir(dataDir), "test", 2)
 
 	var mu sync.Mutex
 	var hooked []string
@@ -103,7 +105,7 @@ func TestPrepareAgentDirsSweepsAtStartAndHandsTheDirectoriesToEachStart(t *testi
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(inDataDir)
 		return os.IsNotExist(err)
-	}, 30*time.Second, 10*time.Millisecond, "the sweep of the base under the data directory ends by itself")
+	}, 30*time.Second, 10*time.Millisecond, "the sweep of the runtime base for the data directory ends by itself")
 	mu.Lock()
 	defer mu.Unlock()
 	assert.ElementsMatch(t, []string{inXDG, inDataDir}, hooked)

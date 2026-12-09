@@ -4,18 +4,17 @@ package lifecycle
 
 import (
 	"os"
-	"path/filepath"
+
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
-// runtimeDir returns the account-owned directory for runtime scratch
-// state. Mode bits alone do not restrict inherited access control lists
-// on Windows, so the directory is created with the account-only SDDL
-// and its ownership verified.
+// runtimeDir returns the account-owned directory for runtime scratch state:
+// LEAPMUX_RUNTIME_DIR if absolute, else $XDG_RUNTIME_DIR\leapmux if absolute,
+// else a per-account directory under the temporary directory. Mode bits alone
+// do not restrict inherited access control lists on Windows, so the directory
+// is created with the account-only SDDL and its ownership verified.
 func runtimeDir() (string, error) {
-	if fromEnv := os.Getenv("LEAPMUX_RUNTIME_DIR"); fromEnv != "" {
-		return filepath.Clean(fromEnv), nil
-	}
-	return accountRuntimePath(os.TempDir(), currentAccount()), nil
+	return accountpaths.RuntimeRoot(os.Getenv), nil
 }
 
 // controlURLFor derives the named-pipe control endpoint from the

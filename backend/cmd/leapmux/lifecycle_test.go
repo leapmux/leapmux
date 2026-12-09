@@ -97,10 +97,10 @@ func TestWorkerForegroundRefusesDifferentConfigurationDirectory(t *testing.T) {
 	t.Cleanup(func() { _ = runtime.Finish(nil) })
 	other := t.TempDir()
 	state := []byte("invalid credentials that must not be read")
-	require.NoError(t, os.WriteFile(filepath.Join(other, "state.json"), state, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(other, "credentials.json"), state, 0o600))
 	err = runWorkerForeground(t.Context(), runtime, preparedWorkerConfig(t, other))
 	require.ErrorContains(t, err, "held data directory")
-	unchanged, err := os.ReadFile(filepath.Join(other, "state.json"))
+	unchanged, err := os.ReadFile(filepath.Join(other, "credentials.json"))
 	require.NoError(t, err)
 	assert.Equal(t, state, unchanged)
 }
@@ -114,7 +114,7 @@ func TestWorkerForegroundRefusesAnInvalidBrowserWindow(t *testing.T) {
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleWorker, DataDir: dataDir, Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = runtime.Finish(nil) })
-	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "state.json"), []byte("invalid credentials"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "credentials.json"), []byte("invalid credentials"), 0o600))
 	cfg := preparedWorkerConfig(t, dataDir)
 	cfg.BrowserWindow = "sometimes"
 

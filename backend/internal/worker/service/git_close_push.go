@@ -17,6 +17,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -348,7 +350,14 @@ func reviewedPushAlreadyPublished(output []byte, destinationRef string) bool {
 }
 
 func (svc *Service) prepareReviewedPushTransport(ctx context.Context, selection reviewedPushSelection) (string, []string, error) {
-	repoDir, err := os.MkdirTemp(svc.DataDir, "reviewed-push-")
+	parentDir := ""
+	if svc.DataDir != "" {
+		parentDir = accountpaths.RuntimeDirForDataDir(svc.DataDir)
+		if err := atomicfile.MkdirAllPrivate(parentDir); err != nil {
+			return "", nil, errors.New("the Worker could not prepare an isolated Git directory")
+		}
+	}
+	repoDir, err := os.MkdirTemp(parentDir, "reviewed-push-")
 	if err != nil {
 		return "", nil, errors.New("the Worker could not prepare an isolated Git directory")
 	}

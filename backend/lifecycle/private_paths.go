@@ -18,7 +18,21 @@ func verifyExistingPrivateFile(path string) error {
 	return verifyPrivateFile(path)
 }
 
+func verifyExistingPrivateDir(path string) error {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return useronly.VerifyDirectory(path)
+}
+
 func verifyExistingLifecycleResources(paths Paths) error {
+	for _, dir := range []string{paths.StateDir, paths.RuntimeDir, paths.Logs} {
+		if err := verifyExistingPrivateDir(dir); err != nil {
+			return err
+		}
+	}
 	for _, path := range []string{
 		paths.OwnershipRecord, paths.DataLock, paths.RuntimeLock, paths.OperationLock,
 		paths.RuntimeRecord, paths.ControlToken, paths.ServiceSpec,
@@ -27,10 +41,5 @@ func verifyExistingLifecycleResources(paths Paths) error {
 			return err
 		}
 	}
-	if _, err := os.Lstat(paths.Logs); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	return useronly.VerifyDirectory(paths.Logs)
+	return nil
 }

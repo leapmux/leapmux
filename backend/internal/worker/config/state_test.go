@@ -65,7 +65,7 @@ func TestSaveState_LeavesNoTemporaryFileBehind(t *testing.T) {
 			names = append(names, e.Name())
 		}
 	}
-	assert.Equal(t, []string{"state.json"}, names,
+	assert.Equal(t, []string{"credentials.json"}, names,
 		"a successful write must leave only the state file beside the lifecycle metadata")
 
 	// A destination the rename cannot replace: the write fails after the temp
@@ -83,7 +83,7 @@ func TestSaveState_LeavesNoTemporaryFileBehind(t *testing.T) {
 			after = append(after, e.Name())
 		}
 	}
-	assert.Equal(t, []string{"state.json"}, after,
+	assert.Equal(t, []string{"credentials.json"}, after,
 		"a failed write must not leave its temporary file behind")
 }
 

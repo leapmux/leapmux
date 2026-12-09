@@ -416,7 +416,7 @@ func TestConnectWithReconnect_LogsTheRemedyOnceForAWorkerTheHubDoesNotKnow(t *te
 			assert.Contains(t, logged, "level=ERROR")
 			assert.Contains(t, logged, "saved Hub endpoint")
 			assert.NotContains(t, logged, "Check --hub")
-			assert.Contains(t, logged, "state.json")
+			assert.Contains(t, logged, "credentials.json")
 			assert.Contains(t, logged, "more than 7 days ago")
 			assert.Contains(t, logged, "token pepper")
 			assert.Contains(t, logged, "encryption.key")

@@ -12,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
+	"github.com/leapmux/leapmux/locallisten"
 )
 
 func TestContextConfig_LoadSaveClear(t *testing.T) {
@@ -118,12 +119,13 @@ func TestDiscoverLocalHub_FindsLiveSoloSocketAndIgnoresStale(t *testing.T) {
 	require.NoError(t, os.MkdirAll(devHubDir, 0o700))
 
 	// Stale solo socket file (no listener) -> ignored.
-	staleSock := filepath.Join(soloHubDir, "hub.sock")
+	staleSock := locallisten.DefaultHubSocketPath(soloHubDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(staleSock), 0o700))
 	require.NoError(t, os.WriteFile(staleSock, nil, 0o600))
 	assert.Equal(t, "", control.DiscoverLocalHub())
 
-	// Live dev socket at dev/hub/hub.sock -> discovered when solo is stale.
-	devSock := filepath.Join(devHubDir, "hub.sock")
+	// Live dev socket -> discovered when solo is stale.
+	devSock := locallisten.DefaultHubSocketPath(devHubDir)
 	controltest.ListenLocalHubSocket(t, devHubDir)
 	assert.Equal(t, "unix:"+devSock, control.DiscoverLocalHub())
 
@@ -159,12 +161,13 @@ func TestDiscoverLocalHub_PrefersHighestPriorityUnderConcurrentProbes(t *testing
 		require.NoError(t, os.MkdirAll(d, 0o700))
 	}
 
-	devSock := filepath.Join(devDir, "hub.sock")
+	devSock := locallisten.DefaultHubSocketPath(devDir)
 	controltest.ListenLocalHubSocket(t, devDir)
 	controltest.ListenLocalHubSocket(t, hubDir)
 
 	// Stale solo socket + live dev + live standalone -> dev wins.
-	soloSock := filepath.Join(soloDir, "hub.sock")
+	soloSock := locallisten.DefaultHubSocketPath(soloDir)
+	require.NoError(t, os.MkdirAll(filepath.Dir(soloSock), 0o700))
 	require.NoError(t, os.WriteFile(soloSock, nil, 0o600))
 	assert.Equal(t, "unix:"+devSock, control.DiscoverLocalHub())
 
@@ -227,7 +230,7 @@ func TestConfiguredDefaultHub_SkipsLocalDiscoveryAndHonorsPrecedence(t *testing.
 	root := isolateLocalDataRoot(t)
 	soloDir := filepath.Join(root, "solo", "hub")
 
-	soloSock := filepath.Join(soloDir, "hub.sock")
+	soloSock := locallisten.DefaultHubSocketPath(soloDir)
 	controltest.ListenLocalHubSocket(t, soloDir)
 
 	// DefaultHub discovers the live solo socket, while ConfiguredDefaultHub must skip it.
@@ -372,10 +375,11 @@ func TestDiscoverLocalHub_AllDeadOrMissingAndStandaloneFallback(t *testing.T) {
 	assert.Empty(t, control.DiscoverLocalHub())
 
 	// All three candidates exist on disk as stale files -> concurrent probes all fail -> empty string.
-	soloSock := filepath.Join(soloDir, "hub.sock")
-	devSock := filepath.Join(devDir, "hub.sock")
-	hubSock := filepath.Join(hubDir, "hub.sock")
+	soloSock := locallisten.DefaultHubSocketPath(soloDir)
+	devSock := locallisten.DefaultHubSocketPath(devDir)
+	hubSock := locallisten.DefaultHubSocketPath(hubDir)
 	for _, sock := range []string{soloSock, devSock, hubSock} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
 		require.NoError(t, os.WriteFile(sock, nil, 0o600))
 	}
 	assert.Empty(t, control.DiscoverLocalHub())
@@ -400,7 +404,7 @@ func TestDiscoverLocalHub_IsolatedCLIIgnoresTheAccountsLiveHub(t *testing.T) {
 	}
 	root := isolateLocalDataRoot(t)
 	soloDir := filepath.Join(root, "solo", "hub")
-	soloSock := filepath.Join(soloDir, "hub.sock")
+	soloSock := locallisten.DefaultHubSocketPath(soloDir)
 	controltest.ListenLocalHubSocket(t, soloDir)
 	require.Equal(t, "unix:"+soloSock, control.DiscoverLocalHub(), "the account's own Hub is live")
 
@@ -421,7 +425,7 @@ func TestDiscoverLocalHub_FollowsTheDataDirOfTheConfigFile(t *testing.T) {
 	hubDir := filepath.Join(home, "moved-hub")
 	writeModeConfig(t, home, "hub", "data_dir: "+hubDir+"\n")
 	controltest.ListenLocalHubSocket(t, hubDir)
-	assert.Equal(t, "unix:"+filepath.Join(hubDir, "hub.sock"), control.DiscoverLocalHub())
+	assert.Equal(t, "unix:"+locallisten.DefaultHubSocketPath(hubDir), control.DiscoverLocalHub())
 }
 
 func TestLocalInstances(t *testing.T) {

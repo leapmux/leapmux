@@ -20,6 +20,7 @@ func TestControlStartupDoesNotClaimAnotherAccountScratchPath(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("TEMP", parent)
 	t.Setenv("TMP", parent)
+	t.Setenv("XDG_RUNTIME_DIR", "")
 	t.Setenv(lifecycletest.RuntimeDirEnv, "")
 	unrelated := filepath.Join(parent, "leapmux")
 	contents := []byte("an unrelated account resource")

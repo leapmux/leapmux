@@ -194,11 +194,14 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	env := serveRegisterEnv(t, st, "")
 	key := mintRegistrationFixtureKey(t, st)
 	env.dropRegisterResponse.Store(true)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	dataDir := t.TempDir()
 	cfg := workerConfigOf(t, dataDir)
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcessLifecycleCLI$", "--",
 		"daemon", "worker", "register", "--hub", env.url, "--registration-key", key, "--data-dir", dataDir)
-	command.Env = lifecycleCLIEnvironment(t.TempDir())
+	command.Env = lifecycleCLIEnvironment(home)
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
 	require.NoError(t, command.Start())
@@ -243,7 +246,7 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := serveRegisterEnv(t, reopened, address)
 	require.Equal(t, hubURL, restarted.url)
-	result := invokeLifecycleCLI(t, t.TempDir(), "worker", "register", "--hub", hubURL,
+	result := invokeLifecycleCLI(t, home, "worker", "register", "--hub", hubURL,
 		"--registration-key", key, "--data-dir", dataDir)
 	require.Equal(t, 0, result.exitCode, result.stdout+result.stderr)
 	state, err := cfg.LoadState()

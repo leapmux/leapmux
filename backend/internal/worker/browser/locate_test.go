@@ -43,7 +43,7 @@ func TestLocatePrefersTheExplicitExecutable(t *testing.T) {
 	installedVersion(t, ChromeDir(dataDir), "158.0.8127.107")
 	pin := &Pin{Platform: testPlatform, Version: "158.0.8127.107", URL: "https://example.invalid/a.zip", Size: 1, SHA256: "a"}
 
-	exe, err := Locate(t.Context(), LocateConfig{ExplicitPath: explicit, DataDir: dataDir, pin: pin, HTTPClient: &http.Client{Transport: failingTransport{t}}})
+	exe, err := Locate(t.Context(), LocateConfig{ExplicitPath: explicit, DataDir: dataDir, CacheDir: dataDir, pin: pin, HTTPClient: &http.Client{Transport: failingTransport{t}}})
 	require.NoError(t, err)
 	assert.Equal(t, Executable{Path: explicit, Version: "158.0.8127.36", Managed: false}, exe)
 }
@@ -59,13 +59,11 @@ func TestLocateRefusesAMissingExplicitExecutable(t *testing.T) {
 func TestLocateWithDownloadsOffIsUnavailableWithTheRemedy(t *testing.T) {
 	t.Parallel()
 	pin := &Pin{Platform: testPlatform, Version: "158.0.8127.107", URL: "https://example.invalid/a.zip", Size: 1, SHA256: "a"}
-	dataDir := t.TempDir()
-	_, err := Locate(t.Context(), LocateConfig{DataDir: dataDir, AllowDownload: false, pin: pin, HTTPClient: &http.Client{Transport: failingTransport{t}}})
+	cacheDir := t.TempDir()
+	_, err := Locate(t.Context(), LocateConfig{DataDir: cacheDir, CacheDir: cacheDir, AllowDownload: false, pin: pin, HTTPClient: &http.Client{Transport: failingTransport{t}}})
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
 	assert.Contains(t, unavailable.Reason, "--browser-download=false")
-	assert.Contains(t, unavailable.Reason, "with this Worker's --data-dir ("+dataDir+")",
-		"the install command needs the Worker's data directory, or it installs where the Worker does not look")
 	assert.Contains(t, unavailable.Reason, "leapmux daemon worker browser install")
 	assert.Contains(t, unavailable.Reason, testPlatform)
 }
@@ -74,12 +72,12 @@ func TestLocateDownloadsThePinnedArchiveOnce(t *testing.T) {
 	t.Parallel()
 	archive := chromeArchive(t)
 	server := newArchiveServer(t, archive)
-	dataDir := t.TempDir()
-	cfg := LocateConfig{DataDir: dataDir, AllowDownload: true, HTTPClient: server.Client(), pin: pinFor(server, archive, "158.0.8127.107")}
+	cacheDir := t.TempDir()
+	cfg := LocateConfig{DataDir: cacheDir, CacheDir: cacheDir, AllowDownload: true, HTTPClient: server.Client(), pin: pinFor(server, archive, "158.0.8127.107")}
 	exe, err := Locate(t.Context(), cfg)
 	require.NoError(t, err)
 	assert.True(t, exe.Managed)
-	assert.Equal(t, filepath.Join(ChromeDir(dataDir), "158.0.8127.107-linux64", "chrome-linux64", "chrome"), exe.Path)
+	assert.Equal(t, filepath.Join(ChromeDir(cacheDir), "158.0.8127.107-linux64", "chrome-linux64", "chrome"), exe.Path)
 	again, err := Locate(t.Context(), cfg)
 	require.NoError(t, err)
 	assert.Equal(t, exe, again)
@@ -91,20 +89,20 @@ func TestProbeNeverDownloads(t *testing.T) {
 	pin := &Pin{Platform: testPlatform, Version: "158.0.8127.107", URL: "https://example.invalid/a.zip", Size: 1, SHA256: "a"}
 	never := &http.Client{Transport: failingTransport{t}}
 
-	availability := Probe(t.Context(), LocateConfig{DataDir: t.TempDir(), AllowDownload: true, pin: pin, HTTPClient: never})
+	emptyDir := t.TempDir()
+	availability := Probe(t.Context(), LocateConfig{DataDir: emptyDir, CacheDir: emptyDir, AllowDownload: true, pin: pin, HTTPClient: never})
 	assert.True(t, availability.Available, "a platform with a pin can download at the first use")
 	assert.Empty(t, availability.Executable)
 	assert.Equal(t, "158.0.8127.107", availability.Version)
 
-	emptyDir := t.TempDir()
-	availability = Probe(t.Context(), LocateConfig{DataDir: emptyDir, AllowDownload: false, pin: pin, HTTPClient: never})
+	availability = Probe(t.Context(), LocateConfig{DataDir: emptyDir, CacheDir: emptyDir, AllowDownload: false, pin: pin, HTTPClient: never})
 	assert.False(t, availability.Available)
 	assert.Contains(t, availability.Reason, "--browser-download=false")
-	assert.Contains(t, availability.Reason, "with this Worker's --data-dir ("+emptyDir+")")
+	assert.Contains(t, availability.Reason, "leapmux daemon worker browser install")
 
-	dataDir := t.TempDir()
-	installed := installedVersion(t, ChromeDir(dataDir), "158.0.8127.107")
-	availability = Probe(t.Context(), LocateConfig{DataDir: dataDir, AllowDownload: false, pin: pin, HTTPClient: never})
+	cacheDir := t.TempDir()
+	installed := installedVersion(t, ChromeDir(cacheDir), "158.0.8127.107")
+	availability = Probe(t.Context(), LocateConfig{DataDir: cacheDir, CacheDir: cacheDir, AllowDownload: false, pin: pin, HTTPClient: never})
 	assert.True(t, availability.Available)
 	assert.Equal(t, filepath.Join(installed, "chrome-linux64", "chrome"), availability.Executable)
 }
@@ -172,7 +170,8 @@ func TestLocateReportsAnInstallThatFails(t *testing.T) {
 	server := newArchiveServer(t, archive)
 	pin := pinFor(server, archive, "158.0.8127.107")
 	pin.SHA256 = strings.Repeat("0", 64)
-	_, err := Locate(t.Context(), LocateConfig{DataDir: t.TempDir(), AllowDownload: true, HTTPClient: server.Client(), pin: pin})
+	cacheDir := t.TempDir()
+	_, err := Locate(t.Context(), LocateConfig{DataDir: cacheDir, CacheDir: cacheDir, AllowDownload: true, HTTPClient: server.Client(), pin: pin})
 	var unavailable *UnavailableError
 	require.ErrorAs(t, err, &unavailable)
 	assert.Contains(t, unavailable.Reason, "download Chrome for Testing 158.0.8127.107 for linux64")
@@ -181,7 +180,7 @@ func TestLocateReportsAnInstallThatFails(t *testing.T) {
 
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
-	_, err = Locate(t.Context(), LocateConfig{DataDir: file, AllowDownload: true, HTTPClient: &http.Client{Transport: failingTransport{t}}, pin: pin})
+	_, err = Locate(t.Context(), LocateConfig{DataDir: t.TempDir(), CacheDir: file, AllowDownload: true, HTTPClient: &http.Client{Transport: failingTransport{t}}, pin: pin})
 	require.ErrorContains(t, err, "create the browser directory")
 	assert.False(t, errors.As(err, &unavailable), "a local failure is not a reason that the browser is unavailable")
 }
@@ -205,10 +204,10 @@ func TestUnavailableKeepsTheReasonAndTheCommand(t *testing.T) {
 	assert.Equal(t, Availability{Reason: "disk full"}, unavailable(errors.New("disk full")))
 }
 
-func TestDownloadOffMessageWithoutADataDirectory(t *testing.T) {
+func TestDownloadOffMessage(t *testing.T) {
 	t.Parallel()
 	pin := Pin{Platform: testPlatform, Version: "158.0.8127.107"}
-	msg := downloadOffMessage(pin, "")
+	msg := downloadOffMessage(pin)
 	assert.Equal(t, "No browser is installed, and --browser-download=false forbids the download of Chrome for Testing 158.0.8127.107 for linux64. "+
 		"Run `leapmux daemon worker browser install`, or run the Worker with --browser-executable <path>.", msg)
 }

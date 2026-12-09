@@ -382,7 +382,7 @@ func TestSoloStart_KeepsItsWorkerAcrossRestarts(t *testing.T) {
 	assert.Equal(t, firstFingerprint, secondFingerprint,
 		"a restart must restore the same keys, which is what the dialog's Actual fingerprint shows")
 
-	matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "leapmux", "*", "worker", "state.json"))
+	matches, err := filepath.Glob(filepath.Join(home, ".local", "share", "leapmux", "*", "worker", "credentials.json"))
 	require.NoError(t, err)
 	require.Len(t, matches, 1, "the launch must have written one worker state file")
 	corrupt, err := filepath.Glob(matches[0] + ".corrupt-*")

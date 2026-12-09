@@ -79,22 +79,30 @@ func TestServiceSpecRoundTrip(t *testing.T) {
 	assert.Equal(t, envFile, *stored.EnvironmentFile)
 }
 
-// Paths identifies every file the plan's layout states.
+// Paths identifies every file across the XDG data, state, and runtime roots.
 func TestPathsLayout(t *testing.T) {
+	stateRoot := mustCanonical(t, t.TempDir())
+	runRoot := mustCanonical(t, t.TempDir())
+	t.Setenv("XDG_STATE_HOME", stateRoot)
+	t.Setenv("XDG_RUNTIME_DIR", runRoot)
+	t.Setenv("LEAPMUX_RUNTIME_DIR", "")
+
 	root := mustCanonical(t, filepath.Join(t.TempDir(), "worker"))
 	paths := pathsFor(root)
 	assert.Equal(t, root, paths.DataDir)
-	assert.Equal(t, filepath.Join(root, ".lifecycle"), paths.Dir)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "directory.yaml"), paths.OwnershipRecord)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "data.lock"), paths.DataLock)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "service.yaml"), paths.ServiceSpec)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "runtime.yaml"), paths.RuntimeRecord)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "control.token"), paths.ControlToken)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "operation.lock"), paths.OperationLock)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "runtime.lock"), paths.RuntimeLock)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "logs"), paths.Logs)
-	assert.Equal(t, filepath.Join(root, ".lifecycle", "logs", "a9a0425886d148f68a8f94716ed47a78.log"),
+	assert.Equal(t, filepath.Join(root, "lifecycle"), paths.Dir)
+	assert.Equal(t, filepath.Join(root, "lifecycle", "directory.yaml"), paths.OwnershipRecord)
+	assert.Equal(t, filepath.Join(root, "lifecycle", "data.lock"), paths.DataLock)
+	assert.Equal(t, filepath.Join(paths.StateDir, "service.yaml"), paths.ServiceSpec)
+	assert.Equal(t, filepath.Join(paths.StateDir, "logs"), paths.Logs)
+	assert.Equal(t, filepath.Join(paths.StateDir, "logs", "a9a0425886d148f68a8f94716ed47a78.log"),
 		paths.AttemptLogPath("a9a0425886d148f68a8f94716ed47a78"))
+	assert.Equal(t, filepath.Join(stateRoot, "leapmux", "instances"), filepath.Dir(paths.StateDir))
+	assert.Equal(t, filepath.Join(paths.RuntimeDir, "runtime.yaml"), paths.RuntimeRecord)
+	assert.Equal(t, filepath.Join(paths.RuntimeDir, "control.token"), paths.ControlToken)
+	assert.Equal(t, filepath.Join(paths.RuntimeDir, "operation.lock"), paths.OperationLock)
+	assert.Equal(t, filepath.Join(paths.RuntimeDir, "runtime.lock"), paths.RuntimeLock)
+	assert.Equal(t, filepath.Join(runRoot, "leapmux"), filepath.Dir(paths.RuntimeDir))
 }
 
 // The control endpoint URL derives from the identity, and the two

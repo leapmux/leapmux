@@ -105,10 +105,11 @@ func newWorkerBrowserInstallCommand() *cobra.Command {
 and print the path of its executable. An install that is already there
 downloads nothing.
 
-Without --dir, the browser goes into the Worker's data directory, where the
-Worker finds it, and the install removes each older version that no process
-runs. With --dir, it goes into that directory, and nothing else there is
-removed; pass the printed path to --browser-executable.
+Without --dir, the browser goes into the LeapMux cache directory
+(~/.cache/leapmux/browser/chrome, or $XDG_CACHE_HOME/leapmux/browser/chrome),
+where every local Worker finds it, and the install removes each older version
+that no process runs. With --dir, it goes into that directory, and nothing else
+there is removed; pass the printed path to --browser-executable.
 
 Chrome for Testing has no build for Alpine Linux; install Alpine's chromium
 package there instead.`,
@@ -121,11 +122,11 @@ package there instead.`,
 			},
 		},
 	}, func(fs *pflag.FlagSet) {
-		fs.StringVar(&dir, "dir", "", "the directory to install into, instead of the Worker's data directory; nothing else in it is removed")
+		fs.StringVar(&dir, "dir", "", "the directory to install into, instead of the LeapMux cache directory; nothing else in it is removed")
 		fs.StringVar(&link, "link", "", "a path to make a symbolic link to the installed executable; an existing link there moves to it")
 	}, func(inv *cli.Invocation, cfg *config.Config) (any, error) {
 		opts := browser.InstallOptions{
-			Dir:        browser.ChromeDir(cfg.DataDir),
+			Dir:        browser.DefaultChromeDir(),
 			Pin:        browserInstallPin,
 			HTTPClient: browserInstallHTTPClient,
 			Prune:      browser.PruneUnused,
@@ -236,7 +237,7 @@ executable that has no deb.deps file, such as a distribution's Chromium.`,
 		if !browser.CanResolveDebianPackages() {
 			return browserDepsResult{Packages: []string{}}, nil
 		}
-		path, err := depsExecutable(exe, cfg.DataDir)
+		path, err := depsExecutable(exe)
 		if err != nil {
 			return nil, err
 		}
@@ -257,14 +258,14 @@ executable that has no deb.deps file, such as a distribution's Chromium.`,
 }
 
 // depsExecutable resolves the executable whose deb.deps `deps` reads: --exe,
-// or else the pinned Chrome for Testing of the data directory. A symbolic
-// link resolves to its target, beside which deb.deps lies.
-func depsExecutable(raw, dataDir string) (string, error) {
+// or else the pinned Chrome for Testing in the LeapMux cache directory. A
+// symbolic link resolves to its target, beside which deb.deps lies.
+func depsExecutable(raw string) (string, error) {
 	path := raw
 	if path == "" {
-		installed, ok := browser.Installed(dataDir)
+		installed, ok := browser.Installed("")
 		if !ok {
-			return "", cli.Newf(cli.CodeNotFound, "no Chrome for Testing is installed in %s", browser.ChromeDir(dataDir)).
+			return "", cli.Newf(cli.CodeNotFound, "no Chrome for Testing is installed in %s", browser.DefaultChromeDir()).
 				WithHint(`run "leapmux daemon worker browser install" first, or pass --exe`)
 		}
 		path = installed.Path

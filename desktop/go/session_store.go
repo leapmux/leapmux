@@ -138,14 +138,14 @@ func openPersistentJar(base *url.URL, dir string) *persistentJar {
 	return j
 }
 
-// sessionsDir returns the sessions directory beside the config file, or the
-// empty string when the config path is unknown.
+// sessionsDir returns the sessions directory under the desktop state root
+// (XDG_STATE_HOME/leapmux/desktop/sessions), or empty when unavailable.
 func sessionsDir() string {
-	p, err := configPath()
+	dir, err := desktopStateDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(p), "sessions")
+	return filepath.Join(dir, "sessions")
 }
 
 // sessionFileName returns a fixed-size file name derived from base's origin.
@@ -156,7 +156,7 @@ func sessionFileName(base *url.URL) string {
 		origin = strings.ToLower(base.String())
 	}
 	digest := sha256.Sum256([]byte(origin))
-	return fmt.Sprintf("session_%x.json", digest)
+	return fmt.Sprintf("session-%x.json", digest)
 }
 
 // SetCookies forwards to the inner jar and, for the Hub's origin, records each

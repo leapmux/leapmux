@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // Executable is the browser that the Worker runs.
@@ -31,9 +33,12 @@ type LocateConfig struct {
 	// ExplicitPath is --browser-executable; empty selects the pinned Chrome
 	// for Testing.
 	ExplicitPath string
-	// DataDir is the Worker's data directory. The pinned browser lives under
-	// <DataDir>/browser/chrome/.
+	// DataDir is the Worker's data directory (used for per-tab browser data
+	// and to key the Worker's runtime browser profile directory).
 	DataDir string
+	// CacheDir overrides the account cache root for Chrome for Testing. Empty
+	// selects accountpaths.CacheRoot (~/.cache/leapmux).
+	CacheDir string
 	// AllowDownload is --browser-download.
 	AllowDownload bool
 	// HTTPClient downloads the pinned browser. Nil selects a default.
@@ -67,8 +72,27 @@ type UnavailableError struct {
 
 func (e *UnavailableError) Error() string { return e.Reason }
 
-// ChromeDir is the directory of the pinned browser installs.
-func ChromeDir(dataDir string) string { return filepath.Join(dataDir, "browser", "chrome") }
+// DefaultChromeDir returns the account-wide cache directory for pinned Chrome
+// for Testing installs: <CacheRoot>/browser/chrome (XDG_CACHE_HOME).
+func DefaultChromeDir() string {
+	if root := accountpaths.CacheRoot(os.Getenv); filepath.IsAbs(root) {
+		return filepath.Join(root, "browser", "chrome")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return filepath.Join(accountpaths.CacheRootIn(os.Getenv, home), "browser", "chrome")
+	}
+	return filepath.Join(os.TempDir(), "leapmux-cache", "browser", "chrome")
+}
+
+// ChromeDir returns the directory of the pinned browser installs. When
+// cacheDir is non-empty (e.g. a test override), installs live under
+// <cacheDir>/browser/chrome; otherwise DefaultChromeDir is used.
+func ChromeDir(cacheDir string) string {
+	if cacheDir != "" {
+		return filepath.Join(cacheDir, "browser", "chrome")
+	}
+	return DefaultChromeDir()
+}
 
 // versionTimeout limits `<executable> --version`.
 const versionTimeout = 5 * time.Second
@@ -76,7 +100,7 @@ const versionTimeout = 5 * time.Second
 // Locate returns the browser that the Worker runs, following this order:
 //  1. The explicit executable, whose version comes from `--version`. The
 //     version is reported, never checked against the pin.
-//  2. The pinned Chrome for Testing, installed under <DataDir>/browser/chrome,
+//  2. The pinned Chrome for Testing, installed under <CacheRoot>/browser/chrome,
 //     downloaded when it is absent and AllowDownload allows it.
 //
 // On Linux it then checks the executable's shared libraries, and reports the
@@ -89,11 +113,11 @@ func Locate(ctx context.Context, cfg LocateConfig) (Executable, error) {
 	if err != nil {
 		return Executable{}, err
 	}
-	dir := ChromeDir(cfg.DataDir)
+	dir := ChromeDir(cfg.CacheDir)
 	exe, ok := installedExecutable(dir, pin)
 	if !ok {
 		if !cfg.AllowDownload {
-			return Executable{}, &UnavailableError{Reason: downloadOffMessage(pin, cfg.DataDir)}
+			return Executable{}, &UnavailableError{Reason: downloadOffMessage(pin)}
 		}
 		exe, err = Install(ctx, InstallOptions{Dir: dir, Pin: &pin, HTTPClient: cfg.HTTPClient, OnProgress: cfg.OnProgress, Prune: PruneUnused})
 		if err != nil {
@@ -126,10 +150,10 @@ func Probe(ctx context.Context, cfg LocateConfig) Availability {
 	if err != nil {
 		return unavailable(err)
 	}
-	exe, ok := installedExecutable(ChromeDir(cfg.DataDir), pin)
+	exe, ok := installedExecutable(ChromeDir(cfg.CacheDir), pin)
 	if !ok {
 		if !cfg.AllowDownload {
-			return Availability{Reason: downloadOffMessage(pin, cfg.DataDir)}
+			return Availability{Reason: downloadOffMessage(pin)}
 		}
 		// The Worker would download it at the first use.
 		return Availability{Available: true, Version: pin.Version}
@@ -149,15 +173,15 @@ func unavailable(err error) Availability {
 }
 
 // Installed returns the pinned Chrome for Testing of this platform when it is
-// installed under <dataDir>/browser/chrome. Unlike Probe, it does not check
-// the executable's libraries, so it finds a browser whose libraries are still
+// installed under ChromeDir(cacheDir). Unlike Probe, it does not check the
+// executable's libraries, so it finds a browser whose libraries are still
 // missing.
-func Installed(dataDir string) (Executable, bool) {
+func Installed(cacheDir string) (Executable, bool) {
 	pin, err := hostPinOrUnavailable()
 	if err != nil {
 		return Executable{}, false
 	}
-	return installedExecutable(ChromeDir(dataDir), pin)
+	return installedExecutable(ChromeDir(cacheDir), pin)
 }
 
 func installedExecutable(dir string, pin Pin) (Executable, bool) {
@@ -197,17 +221,10 @@ func unsupportedPlatformMessage(goos, goarch string) string {
 }
 
 // downloadOffMessage is the reason of a Worker that has no browser and may
-// not download one. The install command installs into the data directory that
-// its own --data-dir selects, so the remedy states this Worker's: without it,
-// the install of a Worker with another data directory goes where the Worker
-// does not look.
-func downloadOffMessage(pin Pin, dataDir string) string {
-	install := "Run `leapmux daemon worker browser install`"
-	if dataDir != "" {
-		install += fmt.Sprintf(" with this Worker's --data-dir (%s)", dataDir)
-	}
+// not download one.
+func downloadOffMessage(pin Pin) string {
 	return fmt.Sprintf("No browser is installed, and --browser-download=false forbids the download of Chrome for Testing %s for %s. "+
-		"%s, or run the Worker with --browser-executable <path>.", pin.Version, pin.Platform, install)
+		"Run `leapmux daemon worker browser install`, or run the Worker with --browser-executable <path>.", pin.Version, pin.Platform)
 }
 
 // isMuslLinux reports whether this Linux uses musl, as Alpine does. Chrome

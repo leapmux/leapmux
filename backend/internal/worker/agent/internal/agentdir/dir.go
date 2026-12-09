@@ -13,7 +13,7 @@ import (
 
 // lockFileName is the lock file of each agent directory. The worker that owns
 // the directory holds an exclusive lock on it.
-const lockFileName = ".owner.lock"
+const lockFileName = "owner.lock"
 
 // Dir is the private directory of one agent. The worker holds its lock until
 // Close.

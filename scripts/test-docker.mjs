@@ -19,6 +19,7 @@ const deadlineMs = 30000
 // The default roots of the leapmux account's files, in its home directory, which the image declares as a volume.
 const configRoot = '/home/leapmux/.config/leapmux'
 const dataRoot = '/home/leapmux/.local/share/leapmux'
+const stateRoot = '/home/leapmux/.local/state/leapmux'
 
 function docker(args, timeout = deadlineMs) {
   const result = spawnSync('docker', args, { encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 })
@@ -277,11 +278,16 @@ try {
   const volume = `leapmux-worker-test-${randomUUID()}`
   docker(['volume', 'create', volume])
   volumes.push(volume)
+  const stateVolume = `leapmux-state-test-${randomUUID()}`
+  docker(['volume', 'create', stateVolume])
+  volumes.push(stateVolume)
   const workerOptions = [
     '--network',
     `container:${hub}`,
     '--volume',
     `${volume}:${dataRoot}`,
+    '--volume',
+    `${stateVolume}:${stateRoot}`,
   ]
   const registration = create(workerOptions, [
     'leapmux',
@@ -300,11 +306,13 @@ try {
   const credentials = create([
     '--volume',
     `${volume}:${dataRoot}`,
+    '--volume',
+    `${stateVolume}:${stateRoot}`,
     '--entrypoint',
     '/bin/sh',
   ], [
     '-c',
-    `test -f ${dataRoot}/worker/state.json && test ! -e ${dataRoot}/worker/worker.db && test ! -e ${dataRoot}/worker/pending-registration.json`,
+    `test -f ${dataRoot}/worker/credentials.json && test ! -e ${dataRoot}/worker/worker.db && test ! -e ${stateRoot}/worker/pending-registration.json`,
   ])
   docker(['start', credentials])
   exited(credentials, 0)
@@ -629,6 +637,7 @@ test "$LEAPMUX_HUB_LOG_LEVEL" = debug
 test "$(id -u):$(id -g)" = "$PROBE_ACCOUNT"
 test "$HOME" = "$PROBE_HOME"
 test "$(stat -c %u:%g "\${HOME%/}/.local/share/leapmux")" = "$PROBE_ACCOUNT"
+test "$(stat -c %u:%g "\${HOME%/}/.local/state/leapmux")" = "$PROBE_ACCOUNT"
 # A switch leaves each mount inside the home directory to its owner, read-only or not.
 if test "$PROBE_MOUNTS" = yes; then
   test "$(stat -c %u:%g /home/leapmux/mounted /home/leapmux/scratch)" = "0:0

@@ -719,7 +719,7 @@ func TestBinaryProviderReportsAMissingArchiveAsAPlainError(t *testing.T) {
 	assertNoCachedBinary(t, cacheDir)
 }
 
-// A peer holding the cross-process .install.lock installs the cached binary
+// A peer holding the cross-process install.lock installs the cached binary
 // before releasing the lock. ResolveLocalOrDownload must wait for the lock and
 // re-check the cache before downloading the archive from the server.
 func TestBinaryProviderCrossProcessLockPreventsDuplicateDownload(t *testing.T) {
@@ -756,7 +756,7 @@ func TestBinaryProviderCrossProcessLockPreventsDuplicateDownload(t *testing.T) {
 	require.NoError(t, atomicfile.MkdirAllPrivate(targetDir))
 
 	// Hold the cross-process install lock as another process would.
-	lockFile, err := filelock.Open(filepath.Join(targetDir, ".install.lock"), false)
+	lockFile, err := filelock.Open(filepath.Join(targetDir, "install.lock"), false)
 	require.NoError(t, err)
 	defer func() { _ = lockFile.Close() }()
 	require.NoError(t, filelock.Lock(ctx, lockFile))
@@ -793,7 +793,7 @@ func TestBinaryProviderCrossProcessLockPreventsDuplicateDownload(t *testing.T) {
 	res := <-done
 	require.NoError(t, res.err)
 	assert.Equal(t, targetPath, res.path)
-	assert.Zero(t, archiveHits.Load(), "waiting for .install.lock and re-checking cache must avoid a duplicate archive download")
+	assert.Zero(t, archiveHits.Load(), "waiting for install.lock and re-checking cache must avoid a duplicate archive download")
 }
 
 func TestBinaryProviderConcurrentColdCacheDownloadSingleFlights(t *testing.T) {
@@ -977,7 +977,7 @@ func assertNoCachedBinary(t *testing.T, cacheDir string) {
 		require.NoError(t, err)
 		for _, f := range sub {
 			switch f.Name() {
-			case ".install.lock", ".leapmux-directory-publication.yaml":
+			case "install.lock", ".leapmux-directory-publication.yaml":
 			default:
 				t.Fatalf("failed download left unexpected cache entry %q behind", f.Name())
 			}
@@ -1039,4 +1039,34 @@ func TestCountingReaderCapsAtOneHundredAndIgnoresAZeroTotal(t *testing.T) {
 	_, err = io.Copy(io.Discard, zero)
 	require.NoError(t, err)
 	assert.False(t, called)
+}
+
+func TestBinaryProviderEffectiveCacheDirFollowsXDG(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	if runtime.GOOS == "windows" {
+		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	}
+
+	explicit := filepath.Join(t.TempDir(), "custom-cache")
+	got, err := (&BinaryProvider{CacheDir: explicit}).effectiveCacheDir()
+	require.NoError(t, err)
+	assert.Equal(t, explicit, got)
+
+	xdgCache := filepath.Join(t.TempDir(), "xdg-cache")
+	t.Setenv("XDG_CACHE_HOME", xdgCache)
+	got, err = (&BinaryProvider{}).effectiveCacheDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(xdgCache, "leapmux", "ssh-binaries"), got)
+
+	// Relative XDG_CACHE_HOME must be ignored per XDG spec.
+	t.Setenv("XDG_CACHE_HOME", "relative-cache")
+	got, err = (&BinaryProvider{}).effectiveCacheDir()
+	require.NoError(t, err)
+	if runtime.GOOS == "windows" {
+		assert.Equal(t, filepath.Join(home, "AppData", "Local", "leapmux", "cache", "ssh-binaries"), got)
+	} else {
+		assert.Equal(t, filepath.Join(home, ".cache", "leapmux", "ssh-binaries"), got)
+	}
 }

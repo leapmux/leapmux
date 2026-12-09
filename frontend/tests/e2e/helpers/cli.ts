@@ -664,11 +664,20 @@ export async function setHubSetting(cfg: CLIConfigDir, key: string, value: strin
  * hub).
  */
 function scrubLeapMuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const globalState = process.env.E2E_STATE_PATH
+    ? getGlobalState()
+    : undefined
+  const xdgStateHome = globalState?.agentEnv?.XDG_STATE_HOME
+  const xdgCacheHome = globalState?.agentEnv?.XDG_CACHE_HOME
   const out: NodeJS.ProcessEnv = {
     ...env,
-    ...(process.env.E2E_STATE_PATH
-      ? getGlobalState().setupEnv
+    ...(xdgStateHome
+      ? { XDG_STATE_HOME: xdgStateHome }
       : undefined),
+    ...(xdgCacheHome
+      ? { XDG_CACHE_HOME: xdgCacheHome }
+      : undefined),
+    ...globalState?.setupEnv,
   }
   for (const k of Object.keys(out)) {
     if (k.startsWith('LEAPMUX_CONTROL_') && k !== 'LEAPMUX_CONTROL_CONFIG_DIR')

@@ -20,6 +20,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/verifieddownload"
 )
@@ -106,15 +107,14 @@ func (p *BinaryProvider) effectiveCacheDir() (string, error) {
 	if p != nil && strings.TrimSpace(p.CacheDir) != "" {
 		return strings.TrimSpace(p.CacheDir), nil
 	}
-	cacheRoot, err := os.UserCacheDir()
-	if err != nil || cacheRoot == "" {
-		home, hErr := os.UserHomeDir()
-		if hErr != nil || home == "" {
-			return "", errors.New("cannot resolve local cache directory")
-		}
-		cacheRoot = filepath.Join(home, ".cache")
+	if root := accountpaths.CacheRoot(os.Getenv); filepath.IsAbs(root) {
+		return filepath.Join(root, "ssh-binaries"), nil
 	}
-	return filepath.Join(cacheRoot, "leapmux", "ssh-binaries"), nil
+	home, hErr := os.UserHomeDir()
+	if hErr != nil || home == "" {
+		return "", errors.New("cannot resolve local cache directory")
+	}
+	return filepath.Join(accountpaths.CacheRootIn(os.Getenv, home), "ssh-binaries"), nil
 }
 
 func (p *BinaryProvider) baseHTTPClient() *http.Client {
@@ -325,7 +325,7 @@ func (p *BinaryProvider) resolveLocalOrDownloadEntry(
 	if err := atomicfile.MkdirAllPrivate(targetDir); err != nil {
 		return "", fmt.Errorf("create binary cache dir: %w", err)
 	}
-	lockPath := filepath.Join(targetDir, ".install.lock")
+	lockPath := filepath.Join(targetDir, "install.lock")
 	lockFile, err := filelock.Open(lockPath, false)
 	if err != nil {
 		return "", fmt.Errorf("open binary cache lock: %w", err)

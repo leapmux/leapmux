@@ -23,8 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
-
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/util/accountpaths"
 )
 
 // testSpec is the spec of the tests that need no socket and no hook.
@@ -763,25 +763,26 @@ func setTempDir(t *testing.T, dir string) {
 	t.Setenv("TMPDIR", dir)
 }
 
-// The default bases, the preferred one first: $XDG_RUNTIME_DIR, the "run"
-// directory under the data directory, the system's temporary directory, and
+// The default bases, the preferred one first: $XDG_RUNTIME_DIR, the worker's
+// runtime directory under RuntimeRoot, the system's temporary directory, and
 // /tmp on Unix. t.Setenv keeps the test serial.
 func TestPrepareBasesListsTheDefaultBasesInOrder(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", xdg)
+	t.Setenv(accountpaths.RuntimeDirEnv, "")
 	setTempDir(t, t.TempDir())
 	dataDir := t.TempDir()
 
 	bases := prepareBases(dataDir)
 
-	run := filepath.Join(dataDir, runDirName)
+	run := accountpaths.RuntimeDirForDataDir(dataDir)
 	want := []string{xdg, run, os.TempDir()}
 	if runtime.GOOS != "windows" {
 		want = append(want, "/tmp")
 	}
 	assert.Equal(t, want, bases)
 	info, err := os.Stat(run)
-	require.NoError(t, err, "prepareBases creates the base under the data directory")
+	require.NoError(t, err, "prepareBases creates the base under the runtime directory")
 	assert.True(t, info.IsDir())
 	if runtime.GOOS != "windows" {
 		assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
@@ -789,15 +790,16 @@ func TestPrepareBasesListsTheDefaultBasesInOrder(t *testing.T) {
 }
 
 // A relative $XDG_RUNTIME_DIR would put the parent under the worker's working
-// directory, and a data directory that cannot hold "run" holds no base. Both
-// are left out, and the system's temporary directory comes first.
+// directory, and a runtime root blocked by a file holds no base. Both are left
+// out, and the system's temporary directory comes first.
 func TestPrepareBasesLeavesOutABaseThatCannotHoldAParent(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", filepath.Join("relative", "runtime"))
 	setTempDir(t, t.TempDir())
 	blocked := filepath.Join(t.TempDir(), "a-file")
 	require.NoError(t, os.WriteFile(blocked, nil, 0o600))
+	t.Setenv(accountpaths.RuntimeDirEnv, blocked)
 
-	bases := prepareBases(blocked)
+	bases := prepareBases(t.TempDir())
 	require.NotEmpty(t, bases)
 	assert.Equal(t, os.TempDir(), bases[0])
 	for _, base := range bases {
@@ -806,5 +808,6 @@ func TestPrepareBasesLeavesOutABaseThatCannotHoldAParent(t *testing.T) {
 	}
 
 	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv(accountpaths.RuntimeDirEnv, "")
 	assert.Equal(t, os.TempDir(), prepareBases("")[0], "no data directory states no base under it")
 }

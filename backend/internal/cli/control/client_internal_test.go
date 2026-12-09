@@ -30,6 +30,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
+	"github.com/leapmux/leapmux/locallisten"
 )
 
 func TestClientServiceAccessors_KeepAuthenticationAndLargeResponses(t *testing.T) {
@@ -558,7 +559,7 @@ func TestNewClientFromEnv_SetsHubSourceProvenance(t *testing.T) {
 		root := controltest.IsolateLocalDataRoot(t)
 		soloDir := filepath.Join(root, "solo", "hub")
 
-		sockPath := filepath.Join(soloDir, "hub.sock")
+		sockPath := locallisten.DefaultHubSocketPath(soloDir)
 		controltest.ListenLocalHubSocket(t, soloDir)
 
 		p, err := NewClientFromEnv("")

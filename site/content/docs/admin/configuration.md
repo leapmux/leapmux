@@ -31,7 +31,15 @@ flowchart BT
 
 ## Config files and data directories
 
-Each mode looks for an optional YAML file under `~/.config/leapmux/`, and keeps its data under `~/.local/share/leapmux/` (`~` expands to your home directory). The two roots follow the XDG Base Directory specification, which separates configuration from data. `XDG_CONFIG_HOME` moves the configuration root to `$XDG_CONFIG_HOME/leapmux`, and `XDG_DATA_HOME` moves the data root to `$XDG_DATA_HOME/leapmux`. As the specification requires, LeapMux ignores a variable that does not hold an absolute path. The defaults are:
+Each mode follows all five XDG Base Directory roots (`~` expands to your home directory on Linux/macOS; on Windows, unset XDG variables fall back to `%APPDATA%\leapmux` for config and `%LOCALAPPDATA%\leapmux\{data,state,cache}` for data, state, and cache). As the specification requires, LeapMux ignores any XDG variable that does not hold an absolute path:
+
+- **Config** (`XDG_CONFIG_HOME`, default `~/.config/leapmux`): user-editable YAML/JSON config files.
+- **Data** (`XDG_DATA_HOME`, default `~/.local/share/leapmux`): durable databases, keys, Worker credentials, and tab files.
+- **State** (`XDG_STATE_HOME`, default `~/.local/state/leapmux`): persistent machine-local state, logs, service specs, TOFU pins, CLI credentials, and Developer Tools history.
+- **Cache** (`XDG_CACHE_HOME`, default `~/.cache/leapmux`): redownloadable Chrome for Testing and SSH Worker binaries.
+- **Runtime** (`XDG_RUNTIME_DIR`, fallback `/tmp/leapmux-<uid>`): ephemeral Unix sockets, PID/endpoint files, and runtime locks.
+
+The per-mode defaults are:
 
 | Mode | Default config file | Default data directory |
 | --- | --- | --- |
@@ -42,7 +50,7 @@ Each mode looks for an optional YAML file under `~/.config/leapmux/`, and keeps 
 
 Override the file path with `--config` (accepted in any argument position) and pass the same `--config` or `--data-dir` to every command targeting that instance. A config file in another place does not move the data directory: set `data_dir` in it, or pass `--data-dir`. Without `data_dir` or `--data-dir`, the data directory is in the home directory of the account that runs the command, so a command that runs as another account, such as through `sudo`, selects another instance.
 
-`data_dir` (`--data-dir`) holds the SQLite database, `encryption.key`, and the local inter-process communication (IPC) socket. Absolute paths are used verbatim; relative paths resolve against the directory of the config file, whether the file exists or not, so that creating the file later does not move the data directory. An empty value selects the default data directory, as an absent one does. LeapMux creates `data_dir` with mode `0700`. In `solo` and `dev` modes, the in-process Hub uses `<data_dir>/hub/` and the bundled Worker uses `<data_dir>/worker/`.
+`data_dir` (`--data-dir`) holds the SQLite database, `encryption.key`, and storage lock/ownership metadata. Local inter-process communication (IPC) sockets live under `$XDG_RUNTIME_DIR/leapmux/` keyed by the canonical data directory. Absolute paths are used verbatim; relative paths resolve against the directory of the config file, whether the file exists or not, so that creating the file later does not move the data directory. An empty value selects the default data directory, as an absent one does. LeapMux creates `data_dir` with mode `0700`. In `solo` and `dev` modes, the in-process Hub uses `<data_dir>/hub/` and the bundled Worker uses `<data_dir>/worker/`.
 
 ## Environment variable mapping
 

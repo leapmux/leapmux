@@ -387,7 +387,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	var persistentStatePath string
 	var persistentStateBefore []byte
 	require.NoError(t, filepath.Walk(hubsDir, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr == nil && !info.IsDir() && filepath.Base(path) == "state.json" {
+		if walkErr == nil && !info.IsDir() && filepath.Base(path) == "credentials.json" {
 			persistentStatePath = path
 			persistentStateBefore, _ = os.ReadFile(path)
 		}

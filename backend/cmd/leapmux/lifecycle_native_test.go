@@ -320,7 +320,9 @@ func TestStatusReconcilesNativeDefinitionWithoutMutation(t *testing.T) {
 func TestStatusJSONPreservesRuntimeObservationFailure(t *testing.T) {
 	spec := managedTestSpec(t)
 	saveManagedTestSpec(t, spec)
-	require.NoError(t, os.WriteFile(lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord, []byte("[invalid YAML"), 0o600))
+	runtimeRecordPath := lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord
+	require.NoError(t, os.MkdirAll(filepath.Dir(runtimeRecordPath), 0o700))
+	require.NoError(t, os.WriteFile(runtimeRecordPath, []byte("[invalid YAML"), 0o600))
 	manager := &nativeStartRecorder{t: t, installed: true}
 	output := testutil.CaptureStdout(t, func() {
 		err := runLifecycleWithController("hub", "status", nativeRecorderController(manager), []string{"--data-dir", spec.DataDirectory, "--json"}...)
@@ -679,13 +681,12 @@ func TestNativeWorkerSelectionUsesSavedLaunchDespiteMalformedInvokingMode(t *tes
 	// The default config file lies in HOME only without the XDG base
 	// directories of the machine.
 	testutil.ClearXDGBaseDirectories(t)
-	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
-	spec.RuntimeArguments = []string{"--encryption-mode", "pq"}
-	saveManagedTestSpec(t, spec)
-
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
+	spec.RuntimeArguments = []string{"--encryption-mode", "pq"}
+	saveManagedTestSpec(t, spec)
 	defaultConfig := filepath.Join(home, ".config", "leapmux", "worker", "worker.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(defaultConfig), 0o700))
 	yaml := fmt.Sprintf("data_dir: %q\nencryption_mode: [classic]\n", filepath.ToSlash(spec.DataDirectory))

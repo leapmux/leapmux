@@ -1,9 +1,10 @@
 import type { ChildProcess } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
 import type { E2EGlobalState } from '../global-setup'
-import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createServer, isIPv6 } from 'node:net'
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { E2E_BROWSER_HOST, fetchHub } from './hubTransport'
 
@@ -11,6 +12,51 @@ import { E2E_BROWSER_HOST, fetchHub } from './hubTransport'
 // Share this path rule between fixtures and tests.
 export function hubDataDir(dataDir: string): string {
   return join(dataDir, 'hub')
+}
+
+function canonicalDirectoryPath(dir: string): string {
+  const absolute = resolve(dir)
+  const resolveAncestors = (target: string): string => {
+    try {
+      return realpathSync.native(target)
+    }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+        return target
+      const parent = dirname(target)
+      if (parent === target)
+        return target
+      return join(resolveAncestors(parent), basename(target))
+    }
+  }
+  return resolveAncestors(absolute)
+}
+
+/**
+ * Resolve the LeapMux runtime root matching Go's `accountpaths.RuntimeRoot`:
+ * `LEAPMUX_RUNTIME_DIR` when absolute, else `<XDG_RUNTIME_DIR>/leapmux`, else
+ * `/tmp/leapmux-<uid>` on Unix.
+ */
+export function runtimeRoot(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.LEAPMUX_RUNTIME_DIR
+  if (explicit && isAbsolute(explicit))
+    return resolve(explicit)
+  const xdg = env.XDG_RUNTIME_DIR
+  if (xdg && isAbsolute(xdg))
+    return join(xdg, 'leapmux')
+  if (process.platform !== 'win32' && typeof process.getuid === 'function')
+    return join('/tmp', `leapmux-${process.getuid()}`)
+  throw new Error('Set LEAPMUX_RUNTIME_DIR or XDG_RUNTIME_DIR on Windows to locate the hub runtime directory.')
+}
+
+/**
+ * Compute `<RuntimeRoot>/<InstanceHash(hubDir)>/endpoints.json`, matching Go's
+ * `accountpaths.RuntimeDirForDataDir(hubDir)` + `endpoints.json`.
+ */
+export function hubEndpointsFilePath(hubDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  const canonical = canonicalDirectoryPath(hubDir)
+  const hash = createHash('sha256').update(canonical).digest('hex').slice(0, 16)
+  return join(runtimeRoot(env), hash, 'endpoints.json')
 }
 
 /**

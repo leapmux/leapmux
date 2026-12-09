@@ -14,11 +14,13 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/service"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestWireOwnsDeepSocketNamespaceThroughShutdownAndRestart(t *testing.T) {
+	t.Setenv(accountpaths.RuntimeDirEnv, filepath.Join(t.TempDir(), strings.Repeat("r", 120)))
 	data := filepath.Join(t.TempDir(), strings.Repeat("a", 120))
 	otherData := filepath.Join(t.TempDir(), strings.Repeat("b", 120))
 	require.NoError(t, os.MkdirAll(data, 0o700))

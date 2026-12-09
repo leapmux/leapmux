@@ -158,6 +158,9 @@ func startRuntimeOwned(cfg RuntimeConfig, lease *DirectoryLease) (*Runtime, erro
 		}
 	}()
 
+	if err := atomicfile.MkdirAllPrivate(r.paths.RuntimeDir); err != nil {
+		return nil, fmt.Errorf("lifecycle: prepare the runtime directory: %w", err)
+	}
 	lock, err := filelock.Open(r.paths.RuntimeLock, false)
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: open the runtime lock: %w", err)
@@ -491,7 +494,7 @@ func OperationLock(dataDirectory string) (release func(), err error) {
 	if err := atomicfile.MkdirAllDurable(canonical); err != nil {
 		return nil, err
 	}
-	if err := atomicfile.MkdirAllPrivate(paths.Dir); err != nil {
+	if err := atomicfile.MkdirAllPrivate(paths.RuntimeDir); err != nil {
 		return nil, err
 	}
 	lock, err := filelock.Open(paths.OperationLock, false)

@@ -34,7 +34,7 @@ func nativeAccount(context.Context) (Account, error) {
 	if !samePath(canonical, root) || !samePath(actual, home) || !underFixtureRoot(canonical, actual) {
 		return Account{}, errors.New("the setup acceptance home is outside its private run")
 	}
-	for _, key := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "ZDOTDIR", "CLAUDE_CONFIG_DIR"} {
+	for _, key := range []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "ZDOTDIR", "CLAUDE_CONFIG_DIR"} {
 		if path := os.Getenv(key); path != "" {
 			if err := validateFixturePath(canonical, path); err != nil {
 				return Account{}, fmt.Errorf("%s: %w", key, err)
