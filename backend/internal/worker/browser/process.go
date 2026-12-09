@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/procutil"
+	"github.com/leapmux/leapmux/util/useronly"
 )
 
 // browserEnvNames are the variables that a browser process inherits from the
@@ -206,8 +207,21 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 	if cfg.startTimeout <= 0 {
 		cfg.startTimeout = defaultStartTimeout
 	}
-	runDir := filepath.Join(RunDir(cfg.dataDir), randomID())
-	if err := atomicfile.MkdirAllPrivate(runDir); err != nil {
+	browserDir := RunDir(cfg.dataDir)
+	// Publish the worker's runtime directory rather than browserDir itself, so
+	// atomicfile's directory-publication receipt lives in the runtime root and
+	// RunDir holds only per-process <random> directories that sweep removes.
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(browserDir)); err != nil {
+		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	if err := useronly.Mkdir(browserDir); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	if err := useronly.VerifyDirectory(browserDir); err != nil {
+		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	runDir := filepath.Join(browserDir, randomID())
+	if err := useronly.Mkdir(runDir); err != nil {
 		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
 	}
 	refuse, err := newRefusingListener()

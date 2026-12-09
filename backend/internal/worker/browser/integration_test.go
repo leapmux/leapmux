@@ -1202,8 +1202,10 @@ type pickHarness struct {
 
 func openPickPage(t *testing.T, h *harness, srv *httptest.Server, dir, tabID, page, title string) *pickHarness {
 	t.Helper()
-	s, err := h.manager.Session(t.Context(), SessionKey{UserID: userid.MustNew("user-1"), TabID: tabID, URL: srv.URL + "/" + page, WorkingDir: dir})
+	userID := userid.MustNew("user-1")
+	s, err := h.manager.Session(t.Context(), SessionKey{UserID: userID, TabID: tabID, URL: srv.URL + "/" + page, WorkingDir: dir})
 	require.NoError(t, err)
+	t.Cleanup(func() { h.manager.CloseSession(userID, tabID) })
 	// The harness outlives open, a Find, and a pickAt that each take up to
 	// integrationTimeout on a loaded runner.
 	ctx, cancel := context.WithTimeout(t.Context(), 4*integrationTimeout)
@@ -1213,6 +1215,13 @@ func openPickPage(t *testing.T, h *harness, srv *httptest.Server, dir, tabID, pa
 		page := activePage(st)
 		return page != nil && page.GetTitle() == title
 	})
+	// Inline scripts in the pick fixtures update document.title during HTML
+	// parsing, before Chromium has necessarily painted and committed the first
+	// compositor frame to Viz. Wait for two animation frames and one composite
+	// pass so coordinate clicks in pickAt always hit the committed surface.
+	evalJSONOn(t, ctx, s, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+	_, _, err = s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{}, Actor{User: true})
+	require.NoError(t, err)
 	return &pickHarness{t: t, s: s, ctx: ctx}
 }
 

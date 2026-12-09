@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/worker/browser/cdp"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // TestMain lets the test binary stand in for a browser: the manager tests
@@ -61,7 +62,7 @@ func fakeBehaviorPath(dataDir string) string {
 func writeFakeBehavior(t *testing.T, dataDir string, b fakeBehavior) {
 	t.Helper()
 	path := fakeBehaviorPath(dataDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(path)))
 	data, err := json.Marshal(b)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o600))

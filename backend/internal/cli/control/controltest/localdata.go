@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // IsolateLocalDataRoot gives the test a new home directory, without the XDG
@@ -51,7 +52,7 @@ func ListenLocalHubSocket(t testing.TB, hubDir string) {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(hubDir, 0o700))
 	sockPath := locallisten.DefaultHubSocketPath(hubDir)
-	require.NoError(t, os.MkdirAll(filepath.Dir(sockPath), 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(sockPath)))
 	ln, err := net.Listen("unix", sockPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })

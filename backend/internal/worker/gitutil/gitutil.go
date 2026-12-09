@@ -562,6 +562,16 @@ func readToplevelInfo(ctx context.Context, dir string) ToplevelInfo {
 // WorktreePaths separates checkout and administrative paths.
 type WorktreePaths struct{ TopLevel, GitDir, CommonDir string }
 
+// WorktreePathsAndHead pairs a checkout's administrative paths with HEAD
+// metadata when a single rev-parse resolved both.
+type WorktreePathsAndHead struct {
+	WorktreePaths
+	HeadSHA      string
+	HeadRef      string
+	HeadResolved bool
+	HeadUnborn   bool
+}
+
 func queryGitPath(ctx context.Context, dir, option string) (string, error) {
 	output, err := Output(ctx, dir, "rev-parse", "--path-format=absolute", option)
 	if err != nil {
@@ -652,6 +662,110 @@ func QueryWorktreePaths(ctx context.Context, dir string) (WorktreePaths, error) 
 		return WorktreePaths{}, err
 	}
 	return queryWorktreePathsIndividually(ctx, dir, topLevel)
+}
+
+// missingHeadDiagnostic is Git's exact stderr when HEAD is unborn and no
+// revision resolves it. Only this diagnostic allows unborn-HEAD fallback.
+const missingHeadDiagnostic = "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+
+// QueryWorktreePathsAndHead resolves toplevel, git-dir, common-dir, HEAD SHA,
+// and HEAD symbolic full name in a single rev-parse call when none of the
+// paths contain a newline. When a path holds a newline or framing is
+// unexpected, it falls back to QueryWorktreePaths and leaves HeadResolved
+// false so the caller queries HEAD separately.
+func QueryWorktreePathsAndHead(ctx context.Context, dir string) (WorktreePathsAndHead, error) {
+	output, diagnostic, err := Capture(ctx, dir,
+		"rev-parse", "--path-format=absolute",
+		"--show-toplevel", "--absolute-git-dir", "--git-common-dir",
+		"HEAD", "--symbolic-full-name", "HEAD",
+	)
+	if err == nil {
+		if result, ok := parseReportedGitPathsAndHead(string(output)); ok {
+			return result, nil
+		}
+		paths, pathErr := QueryWorktreePaths(ctx, dir)
+		if pathErr != nil {
+			return WorktreePathsAndHead{}, pathErr
+		}
+		return WorktreePathsAndHead{WorktreePaths: paths}, nil
+	}
+	if ctx.Err() != nil {
+		return WorktreePathsAndHead{}, err
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 128 && string(diagnostic) == missingHeadDiagnostic {
+		if paths, ok := parseUnbornPathsOutput(string(output)); ok {
+			return WorktreePathsAndHead{WorktreePaths: paths, HeadUnborn: true}, nil
+		}
+		paths, pathErr := QueryWorktreePaths(ctx, dir)
+		if pathErr != nil {
+			return WorktreePathsAndHead{}, pathErr
+		}
+		return WorktreePathsAndHead{WorktreePaths: paths, HeadUnborn: true}, nil
+	}
+	return WorktreePathsAndHead{}, err
+}
+
+func parseReportedGitPathsAndHead(output string) (WorktreePathsAndHead, bool) {
+	body, framed := strings.CutSuffix(output, "\n")
+	if !framed {
+		return WorktreePathsAndHead{}, false
+	}
+	lines := strings.Split(body, "\n")
+	if len(lines) != 5 || !isGitObjectID(lines[3]) || !isSymbolicFullNameResult(lines[4]) {
+		return WorktreePathsAndHead{}, false
+	}
+	paths, ok := parseReportedGitPaths(strings.Join(lines[:3], "\n")+"\n", 3)
+	if !ok {
+		return WorktreePathsAndHead{}, false
+	}
+	return WorktreePathsAndHead{
+		WorktreePaths: WorktreePaths{
+			TopLevel:  paths[0],
+			GitDir:    paths[1],
+			CommonDir: paths[2],
+		},
+		HeadSHA:      lines[3],
+		HeadRef:      lines[4],
+		HeadResolved: true,
+	}, true
+}
+
+func parseUnbornPathsOutput(output string) (WorktreePaths, bool) {
+	body, framed := strings.CutSuffix(output, "\n")
+	if !framed {
+		return WorktreePaths{}, false
+	}
+	lines := strings.Split(body, "\n")
+	if len(lines) != 4 || lines[3] != "HEAD" {
+		return WorktreePaths{}, false
+	}
+	paths, ok := parseReportedGitPaths(strings.Join(lines[:3], "\n")+"\n", 3)
+	if !ok {
+		return WorktreePaths{}, false
+	}
+	return WorktreePaths{
+		TopLevel:  paths[0],
+		GitDir:    paths[1],
+		CommonDir: paths[2],
+	}, true
+}
+
+func isGitObjectID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func isSymbolicFullNameResult(s string) bool {
+	return s == "HEAD" || strings.HasPrefix(s, "refs/")
 }
 
 // QueryWorktreePathsFromTopLevel reads administrative paths after Git has

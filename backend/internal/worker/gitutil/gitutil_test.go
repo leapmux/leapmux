@@ -878,3 +878,89 @@ func TestParseReportedGitPaths(t *testing.T) {
 	_, ok = parseReportedGitPaths("\n"+b+"\n", 2)
 	assert.False(t, ok, "empty line must be rejected")
 }
+
+func TestParseReportedGitPathsAndHead(t *testing.T) {
+	t.Parallel()
+	top := t.TempDir()
+	gitDir := filepath.Join(top, ".git")
+	sha1 := "0123456789abcdef0123456789abcdef01234567"
+	sha256 := sha1 + "0123456789abcdef01234567"
+
+	got, ok := parseReportedGitPathsAndHead(top + "\n" + gitDir + "\n" + gitDir + "\n" + sha1 + "\nrefs/heads/main\n")
+	require.True(t, ok)
+	assert.True(t, got.HeadResolved)
+	assert.False(t, got.HeadUnborn)
+	assert.Equal(t, sha1, got.HeadSHA)
+	assert.Equal(t, "refs/heads/main", got.HeadRef)
+	assert.True(t, pathutil.SamePath(pathutil.Canonicalize(top), got.TopLevel))
+
+	got256, ok := parseReportedGitPathsAndHead(top + "\n" + gitDir + "\n" + gitDir + "\n" + sha256 + "\nHEAD\n")
+	require.True(t, ok)
+	assert.Equal(t, sha256, got256.HeadSHA)
+	assert.Equal(t, "HEAD", got256.HeadRef)
+
+	_, ok = parseReportedGitPathsAndHead(top + "\nwith-newline\n" + gitDir + "\n" + gitDir + "\n" + sha1 + "\nrefs/heads/main\n")
+	assert.False(t, ok, "embedded newline path must trigger fallback")
+
+	_, ok = parseReportedGitPathsAndHead(top + "\n" + gitDir + "\n" + gitDir + "\nnot-a-sha\nrefs/heads/main\n")
+	assert.False(t, ok, "invalid OID must trigger fallback")
+
+	_, ok = parseReportedGitPathsAndHead(top + "\n" + gitDir + "\n" + gitDir + "\n" + sha1 + "\nmain\n")
+	assert.False(t, ok, "non-symbolic-full-name line must trigger fallback")
+
+	unborn, ok := parseUnbornPathsOutput(top + "\n" + gitDir + "\n" + gitDir + "\nHEAD\n")
+	require.True(t, ok)
+	assert.True(t, pathutil.SamePath(pathutil.Canonicalize(top), unborn.TopLevel))
+
+	_, ok = parseUnbornPathsOutput(top + "\nnewline\n" + gitDir + "\n" + gitDir + "\nHEAD\n")
+	assert.False(t, ok, "embedded newline in unborn output must trigger fallback")
+}
+
+func TestQueryWorktreePathsAndHead(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("attached branch", func(t *testing.T) {
+		t.Parallel()
+		repo := testutil.NewGitRepo(t)
+		got, err := QueryWorktreePathsAndHead(ctx, repo)
+		require.NoError(t, err)
+		assert.True(t, got.HeadResolved)
+		assert.False(t, got.HeadUnborn)
+		assert.Equal(t, "refs/heads/main", got.HeadRef)
+		assert.Len(t, got.HeadSHA, 40)
+		assert.True(t, pathutil.SamePath(pathutil.Canonicalize(repo), got.TopLevel))
+		assert.True(t, pathutil.SamePath(got.GitDir, got.CommonDir))
+	})
+
+	t.Run("detached HEAD", func(t *testing.T) {
+		t.Parallel()
+		repo := testutil.NewGitRepo(t)
+		require.NoError(t, Run(ctx, repo, "checkout", "--detach"))
+		got, err := QueryWorktreePathsAndHead(ctx, repo)
+		require.NoError(t, err)
+		assert.True(t, got.HeadResolved)
+		assert.False(t, got.HeadUnborn)
+		assert.Equal(t, "HEAD", got.HeadRef)
+		assert.Len(t, got.HeadSHA, 40)
+	})
+
+	t.Run("unborn HEAD", func(t *testing.T) {
+		t.Parallel()
+		repo := testutil.NewEmptyGitRepo(t)
+		got, err := QueryWorktreePathsAndHead(ctx, repo)
+		require.NoError(t, err)
+		assert.False(t, got.HeadResolved)
+		assert.True(t, got.HeadUnborn)
+		assert.Empty(t, got.HeadSHA)
+		assert.True(t, pathutil.SamePath(pathutil.Canonicalize(repo), got.TopLevel))
+	})
+
+	t.Run("bare repository returns error", func(t *testing.T) {
+		t.Parallel()
+		bare := t.TempDir()
+		testutil.InitBareGitRepo(t, bare)
+		_, err := QueryWorktreePathsAndHead(ctx, bare)
+		require.Error(t, err)
+	})
+}

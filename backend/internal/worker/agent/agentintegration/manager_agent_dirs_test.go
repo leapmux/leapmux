@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // isolateAgentDirBases points $XDG_RUNTIME_DIR and the system's temporary
@@ -54,7 +55,7 @@ func agentDirParent(base string) string {
 func staleAgentDir(t *testing.T, base, prefix string, n int) string {
 	t.Helper()
 	dir := filepath.Join(agentDirParent(base), fmt.Sprintf("%s-1-%d", prefix, n))
-	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(dir))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "owner.lock"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "record.json"), []byte("{}"), 0o600))
 	return dir

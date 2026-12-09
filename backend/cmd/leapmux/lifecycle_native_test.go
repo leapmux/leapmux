@@ -25,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 type nativeStartRecorder struct {
@@ -322,7 +323,7 @@ func TestStatusJSONPreservesRuntimeObservationFailure(t *testing.T) {
 	spec := managedTestSpec(t)
 	saveManagedTestSpec(t, spec)
 	runtimeRecordPath := lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord
-	require.NoError(t, os.MkdirAll(filepath.Dir(runtimeRecordPath), 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(runtimeRecordPath)))
 	require.NoError(t, os.WriteFile(runtimeRecordPath, []byte("[invalid YAML"), 0o600))
 	manager := &nativeStartRecorder{t: t, installed: true}
 	output := testutil.CaptureStdout(t, func() {

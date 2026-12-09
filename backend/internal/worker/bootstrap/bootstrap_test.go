@@ -56,6 +56,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/drain"
 
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
@@ -1251,7 +1252,7 @@ func TestWire_SweepsTheAgentDirectoriesOfEndedWorkers(t *testing.T) {
 	}
 	dataDir := t.TempDir()
 	stale := filepath.Join(accountpaths.RuntimeDirForDataDir(dataDir), parent, "amp-1-1")
-	require.NoError(t, os.MkdirAll(stale, 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(stale))
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "owner.lock"), nil, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(stale, "helper.json"), []byte(`{"secret":"s"}`), 0o600))
 

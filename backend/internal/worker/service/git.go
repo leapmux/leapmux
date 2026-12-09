@@ -346,9 +346,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		defer cancel()
 
 		probe, err := preflightGitRepository(ctx, dirPath)
-		var paths gitutil.WorktreePaths
+		var paths gitutil.WorktreePathsAndHead
 		if err == nil {
-			paths, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePaths)
+			paths, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePathsAndHead)
 		}
 		if err != nil {
 			if hint, report := gitDiscoveryHint(err); report {
@@ -3493,21 +3493,18 @@ func queryGitPathInfo(ctx context.Context, dirPath string) (*gitPathInfo, error)
 }
 
 func readGitPathInfo(ctx context.Context, dirPath string, probe gitutil.RepositoryProbe) (*gitPathInfo, error) {
-	paths, err := queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePaths)
+	paths, err := queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePathsAndHead)
 	if err != nil {
 		return nil, err
 	}
 	return buildGitPathInfo(ctx, dirPath, probe.Directory, paths)
 }
 
-func buildGitPathInfo(ctx context.Context, dirPath, directory string, paths gitutil.WorktreePaths) (*gitPathInfo, error) {
-	entries, err := (gitutil.Repository{GitDir: paths.CommonDir}).Worktrees(ctx)
-	if err != nil {
-		return nil, err
-	}
+func buildGitPathInfo(ctx context.Context, dirPath, directory string, paths gitutil.WorktreePathsAndHead) (*gitPathInfo, error) {
 	info := &gitPathInfo{Directory: directory, TopLevel: paths.TopLevel, GitDir: paths.GitDir, CommonDir: paths.CommonDir,
 		IsWorktree: !pathutil.SamePath(paths.GitDir, paths.CommonDir)}
-	info.MainWorktreeRoot, err = verifiedMainWorktreeRoot(ctx, paths, entries)
+	var err error
+	info.MainWorktreeRoot, err = resolveMainWorktreeRoot(ctx, paths.WorktreePaths, info.IsWorktree)
 	if err != nil {
 		return nil, err
 	}
@@ -3515,28 +3512,37 @@ func buildGitPathInfo(ctx context.Context, dirPath, directory string, paths gitu
 	if info.MainWorktreeRoot != "" {
 		info.RepoRoot = info.MainWorktreeRoot
 	}
-	revision, diagnostic, err := gitutil.Capture(ctx, dirPath, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
-	if err == nil {
-		framed, ok := strings.CutSuffix(string(revision), "\n")
-		fields := strings.Split(framed, "\n")
-		if !ok || len(fields) != 2 || fields[0] == "" {
-			return nil, errors.New("git returned invalid HEAD metadata")
-		}
-		info.HeadSHA = fields[0]
-		if branch, attached := strings.CutPrefix(fields[1], "refs/heads/"); attached {
+	if paths.HeadResolved {
+		info.HeadSHA = paths.HeadSHA
+		if branch, attached := strings.CutPrefix(paths.HeadRef, "refs/heads/"); attached {
 			info.BranchName = branch
 		}
 		return info, nil
 	}
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, errors.Join(ctxErr, err)
-	}
-	// Only the native unresolved-HEAD diagnostic permits unborn fallback.
-	// Config, policy, I/O and ownership cleanup failures remain errors.
-	const missingHEAD = "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
-	native := nativeGitExit(err)
-	if native == nil || native.ExitCode() != 128 || string(diagnostic) != missingHEAD {
-		return nil, err
+	if !paths.HeadUnborn {
+		revision, diagnostic, err := gitutil.Capture(ctx, dirPath, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD")
+		if err == nil {
+			framed, ok := strings.CutSuffix(string(revision), "\n")
+			fields := strings.Split(framed, "\n")
+			if !ok || len(fields) != 2 || fields[0] == "" {
+				return nil, errors.New("git returned invalid HEAD metadata")
+			}
+			info.HeadSHA = fields[0]
+			if branch, attached := strings.CutPrefix(fields[1], "refs/heads/"); attached {
+				info.BranchName = branch
+			}
+			return info, nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, errors.Join(ctxErr, err)
+		}
+		// Only the native unresolved-HEAD diagnostic permits unborn fallback.
+		// Config, policy, I/O and ownership cleanup failures remain errors.
+		const missingHEAD = "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'\n"
+		native := nativeGitExit(err)
+		if native == nil || native.ExitCode() != 128 || string(diagnostic) != missingHEAD {
+			return nil, err
+		}
 	}
 	branch, branchDiagnostic, branchErr := gitutil.Capture(ctx, dirPath, "symbolic-ref", "--quiet", "HEAD")
 	if branchErr != nil {
@@ -3557,6 +3563,125 @@ func buildGitPathInfo(ctx context.Context, dirPath, directory string, paths gitu
 		info.BranchName = attached
 	}
 	return info, nil
+}
+
+// resolveMainWorktreeRoot avoids spawning `git worktree list --porcelain -z`
+// for standard `.git` layouts where the main checkout root is already proved
+// by rev-parse, falling back to the full worktree catalog for separate git
+// dirs, submodules, bare repositories, symlinks, and any mismatch.
+func resolveMainWorktreeRoot(ctx context.Context, paths gitutil.WorktreePaths, isWorktree bool) (string, error) {
+	if !isWorktree {
+		if paths.TopLevel != "" &&
+			!pathutil.SamePath(paths.TopLevel, paths.CommonDir) &&
+			pathutil.SamePath(filepath.Join(paths.TopLevel, ".git"), paths.CommonDir) {
+			if st, err := os.Lstat(paths.CommonDir); err == nil && st.IsDir() {
+				return paths.TopLevel, nil
+			}
+		}
+	} else if filepath.Base(paths.CommonDir) == ".git" {
+		candidate := pathutil.Canonicalize(filepath.Dir(paths.CommonDir))
+		if !pathutil.SamePath(candidate, paths.CommonDir) {
+			if st, err := os.Lstat(paths.CommonDir); err == nil && st.IsDir() {
+				if cst, err := os.Stat(candidate); err == nil && cst.IsDir() {
+					if isStandardMainWorktreeConfig(paths.CommonDir) {
+						return candidate, nil
+					}
+					candPaths, err := discoverGitRepository(ctx, candidate, gitutil.QueryWorktreePaths)
+					if err == nil &&
+						pathutil.SamePath(candPaths.TopLevel, candidate) &&
+						pathutil.SamePath(candPaths.CommonDir, paths.CommonDir) &&
+						pathutil.SamePath(candPaths.GitDir, paths.CommonDir) {
+						return candidate, nil
+					}
+					if ctx.Err() != nil {
+						return "", ctx.Err()
+					}
+				}
+			}
+		}
+	}
+	entries, err := (gitutil.Repository{GitDir: paths.CommonDir}).Worktrees(ctx)
+	if err != nil {
+		return "", err
+	}
+	return verifiedMainWorktreeRoot(ctx, paths, entries)
+}
+
+// isStandardMainWorktreeConfig reports whether commonDir/config proves that
+// filepath.Dir(commonDir) is a non-bare main worktree without spawning git.
+// It fails closed on any non-standard directive (includes, core.worktree,
+// bare != false, line continuations, or external git config env overrides) so
+// callers fall back to git for every unusual repository layout.
+func isStandardMainWorktreeConfig(commonDir string) bool {
+	if os.Getenv("GIT_CONFIG_GLOBAL") != "" ||
+		os.Getenv("GIT_CONFIG_PARAMETERS") != "" ||
+		os.Getenv("GIT_CONFIG_COUNT") != "" {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(commonDir, "HEAD")); err != nil {
+		return false
+	}
+	configPath := filepath.Join(commonDir, "config")
+	st, err := os.Lstat(configPath)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 64<<10 {
+		return false
+	}
+	data, err := os.ReadFile(configPath) // #nosec G304 -- fixed <commonDir>/config path
+	if err != nil {
+		return false
+	}
+	section := ""
+	bareFalse := false
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(strings.TrimSuffix(rawLine, "\r"))
+		if line == "" || line[0] == '#' || line[0] == ';' {
+			continue
+		}
+		if strings.HasSuffix(line, `\`) {
+			return false
+		}
+		if line[0] == '[' {
+			end := strings.IndexByte(line, ']')
+			if end < 0 {
+				return false
+			}
+			if rest := strings.TrimSpace(line[end+1:]); rest != "" && rest[0] != '#' && rest[0] != ';' {
+				return false
+			}
+			header := strings.TrimSpace(line[1:end])
+			name := header
+			if sp := strings.IndexAny(header, " \t\""); sp >= 0 {
+				name = header[:sp]
+			}
+			section = strings.ToLower(name)
+			if section == "include" || section == "includeif" {
+				return false
+			}
+			continue
+		}
+		if section != "core" {
+			continue
+		}
+		// Strip trailing comments outside quotes; fall back on quoted values.
+		if strings.ContainsRune(line, '"') {
+			return false
+		}
+		if idx := strings.IndexAny(line, "#;"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		key, val, hasEq := strings.Cut(line, "=")
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "worktree" {
+			return false
+		}
+		if key == "bare" {
+			if !hasEq || strings.ToLower(strings.TrimSpace(val)) != "false" {
+				return false
+			}
+			bareFalse = true
+		}
+	}
+	return bareFalse
 }
 
 // verifiedMainWorktreeRoot verifies the catalog's candidate before publishing it.

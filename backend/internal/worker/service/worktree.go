@@ -191,7 +191,7 @@ func probeRef(ctx context.Context, g *errgroup.Group, dir, ref string, out *refE
 // out-var with their own ctx.Err() check after g.Wait().
 func probeIsRepo(ctx context.Context, g *errgroup.Group, dir string, out *bool) {
 	g.Go(func() error {
-		_, err := queryGitPathInfo(ctx, dir)
+		_, err := discoverGitRepository(ctx, dir, gitutil.QueryWorktreePaths)
 		*out = err == nil
 		if err != nil && !errors.Is(err, errNotGitRepo) && ctx.Err() == nil {
 			slog.Warn("probeIsRepo: rev-parse failed against a dir we will report as 'not a git repo'",

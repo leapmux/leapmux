@@ -1753,7 +1753,7 @@ func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T)
 	var response leapmuxv1.InspectBranchDeletionResponse
 	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
 
-	assert.Equal(t, 1, countGitTraceStarts(t, trace, "rev-parse", "HEAD", "--symbolic-full-name", "HEAD"),
+	assert.Equal(t, 1, countGitTraceStarts(t, trace, "HEAD", "--symbolic-full-name", "HEAD"),
 		"the reviewed route must reuse its first checkout discovery")
 	assert.False(t, response.GetIsWorktree())
 	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not determine the branch")
@@ -1766,6 +1766,26 @@ func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T)
 	assert.Equal(t, []string{live, "second-choice"}, local)
 	assert.True(t, response.GetGitState().GetHasUncommittedChanges(), "the dirty file must reach the dialog")
 	assert.Empty(t, response.GetRemovalSelectionId(), "a primary checkout issues no worktree removal selection")
+}
+
+func TestIsStandardMainWorktreeConfig(t *testing.T) {
+	t.Parallel()
+	writeRepo := func(t *testing.T, config string) string {
+		t.Helper()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "config"), []byte(config), 0o600))
+		return dir
+	}
+
+	assert.True(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\trepositoryformatversion = 0\n\tbare = false\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\tbare = true\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\tbare = false\n\tworktree = /tmp/other\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\tbare = false\n[include]\n\tpath = extra\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\tbare = false\n[includeIf \"gitdir:/tmp/\"]\n\tpath = extra\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core] bare = false\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\trepositoryformatversion = 0\n")))
+	assert.False(t, isStandardMainWorktreeConfig(writeRepo(t, "[core]\n\tbare = false \\\n\tworktree = /x\n")))
 }
 
 // A supplied discovery already produced the snapshot from the authoritative

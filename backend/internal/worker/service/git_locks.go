@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -71,7 +72,7 @@ func (svc *Service) withGitIndexLock(repoGitDir string, fn func() error) error {
 // withRepoIndexLockForDir resolves the mutex key, then revalidates the selected
 // checkout after waiting. The callback receives only protected current metadata.
 func (svc *Service) withRepoIndexLockForDir(ctx context.Context, dir string, fn func(*gitPathInfo) error) error {
-	captured, err := queryGitPathInfo(ctx, dir)
+	captured, err := discoverGitRepository(ctx, dir, gitutil.QueryWorktreePaths)
 	if err != nil {
 		return err
 	}

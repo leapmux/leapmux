@@ -1,9 +1,10 @@
-import type { Vite } from 'vitest/node'
+import type { TestSpecification, Vite } from 'vitest/node'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import solid from 'vite-plugin-solid'
 import { defineConfig } from 'vitest/config'
+import { BaseSequencer } from 'vitest/node'
 import { VITE_SOURCE_DIRECTORIES } from './viteAssetAccess.ts'
 import {
   DOM_SHARED_TEST_FILES,
@@ -16,6 +17,16 @@ import {
 
 const require = createRequire(import.meta.url)
 const TEST_TIMEOUT_MS = 30_000
+
+// Start slow subprocess-driving integration suites first so they run alongside
+// fast unit files instead of extending the tail of the run on Windows CI.
+class IntegrationFirstSequencer extends BaseSequencer {
+  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
+    const sorted = await super.sort(files)
+    const priority = (file: TestSpecification) => Number(!file.moduleId.endsWith('.integration.test.ts'))
+    return sorted.sort((a, b) => priority(a) - priority(b))
+  }
+}
 
 const skipVanillaExtractDiskCache: Vite.Plugin = {
   name: 'skip-vanilla-extract-disk-cache',
@@ -73,6 +84,9 @@ export default defineConfig({
     // Threads avoid the cost of one process per file. Keep isolation for per-file mocks.
     pool: 'threads',
     globals: true,
+    sequence: {
+      sequencer: IntegrationFirstSequencer,
+    },
     // One timeout for every test and hook, so no test states its own. Subprocess
     // and server-driving tests need far more time than the runner defaults,
     // above all on the two-core Windows CI runner.
