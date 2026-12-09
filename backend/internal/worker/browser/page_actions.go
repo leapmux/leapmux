@@ -22,8 +22,7 @@ import (
 // reaches stage, up to 30 s; an empty stage waits for the commit alone. A
 // navigation that fails fails with Chromium's error.
 func (p *Page) navigateAndWait(ctx context.Context, url, stage string) error {
-	events := p.proc.conn.Subscribe(p.sessionID)
-	defer events.Close()
+	before, _ := p.navigationCounts()
 	var result cdppage.NavigateResult
 	if err := p.call(ctx, cdppage.CommandNavigate, &cdppage.NavigateParams{URL: url}, &result); err != nil {
 		return err
@@ -35,23 +34,8 @@ func (p *Page) navigateAndWait(ctx context.Context, url, stage string) error {
 		// A navigation within the document, such as to a fragment.
 		return nil
 	}
-	sawRequestedLoader := false
 	return p.waitForLoad(ctx, stage, func() bool {
-		if sawRequestedLoader {
-			return true
-		}
-		for event, ok := events.TryNext(); ok; event, ok = events.TryNext() {
-			if event.Method == "Page.frameNavigated" {
-				var nav cdppage.EventFrameNavigated
-				if cdpconn.DecodeEvent(event, &nav) == nil && nav.Frame != nil && nav.Frame.ID == p.mainFrameID && nav.Frame.LoaderID == result.LoaderID {
-					sawRequestedLoader = true
-				}
-			}
-		}
-		if loader, ok := p.s.refs.FrameLoader(p.mainFrameID); ok && loader == result.LoaderID {
-			sawRequestedLoader = true
-		}
-		return sawRequestedLoader
+		return p.hasCommittedLoaderSinceLocked(result.LoaderID, before)
 	}, nil, true)
 }
 

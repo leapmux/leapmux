@@ -2202,6 +2202,205 @@ func TestHistoryBackSameDocDoesNotOverflowEventQueue(t *testing.T) {
 	assert.Equal(t, "https://example.test/doc#s1", resp.GetTarget().GetUrl())
 }
 
+func TestNavigateAndWaitWaitsForPageEventLoopCommit(t *testing.T) {
+	t.Parallel()
+	newManualPage := func(t *testing.T, tabID string) (*sessionFixture, *Session, *Page, *cdpconn.EventStream) {
+		t.Helper()
+		f := newSessionFixture(t, nil)
+		s := f.session(tabID, "")
+		f.open(s)
+		s.mu.Lock()
+		proc := s.proc
+		s.mu.Unlock()
+		p := newPage(s, proc, 2, "target-manual", "session-manual")
+		t.Cleanup(p.stop)
+		events := proc.conn.Subscribe(p.sessionID)
+		t.Cleanup(events.Close)
+		s.mu.Lock()
+		p.mainFrameID = "frame-1"
+		p.url = AboutBlank
+		p.lifecycle["load"] = true
+		p.lifecycle["DOMContentLoaded"] = true
+		s.mu.Unlock()
+		return f, s, p, events
+	}
+
+	t.Run("empty stage waits for commit and clears stale load", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		f, s, p, events := newManualPage(t, "tab-nav-order-commit")
+
+		f.server.hook("Page.navigate", func(json.RawMessage) (any, error) {
+			f.server.emit(p.sessionID, "Page.frameNavigated", map[string]any{
+				"frame": map[string]any{
+					"id": "frame-1", "loaderId": "loader-reopened",
+					"url": "https://example.test/reopened", "mimeType": "text/html",
+				},
+			})
+			return map[string]any{"frameId": "frame-1", "loaderId": "loader-reopened"}, nil
+		})
+
+		s.mu.Lock()
+		baseSubs := len(s.subscribers)
+		s.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- p.navigateAndWait(ctx, "https://example.test/reopened", "")
+		}()
+
+		navEvent, ok := events.Next(ctx)
+		require.True(t, ok, "Page.frameNavigated arrived on the page stream")
+		require.Equal(t, "Page.frameNavigated", navEvent.Method)
+
+		// waitForLoad must subscribe and block until p.handle processes navEvent
+		// rather than returning early from a separate EventStream while p still
+		// holds about:blank's stale lifecycle["load"].
+		eventually(t, "navigateAndWait to either subscribe or finish early", func() bool {
+			if len(done) > 0 {
+				return true
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return len(s.subscribers) > baseSubs
+		})
+		select {
+		case err := <-done:
+			s.mu.Lock()
+			staleLoad := p.lifecycle["load"]
+			url := p.url
+			s.mu.Unlock()
+			t.Fatalf("navigateAndWait returned before Page.handle processed frameNavigated (err=%v, url=%q, staleLoad=%v)", err, url, staleLoad)
+		default:
+		}
+
+		p.handle(navEvent)
+		require.NoError(t, <-done)
+
+		s.mu.Lock()
+		assert.Equal(t, "https://example.test/reopened", p.url)
+		assert.False(t, p.lifecycle["load"], "frameNavigated must clear about:blank's load before reopenLastPage inspects it")
+		s.mu.Unlock()
+	})
+
+	t.Run("DOMContentLoaded stage ignores previous document lifecycle", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		f, s, p, events := newManualPage(t, "tab-nav-order-dcl")
+
+		f.server.hook("Page.navigate", func(json.RawMessage) (any, error) {
+			f.server.emit(p.sessionID, "Page.frameNavigated", map[string]any{
+				"frame": map[string]any{
+					"id": "frame-1", "loaderId": "loader-next",
+					"url": "https://example.test/next", "mimeType": "text/html",
+				},
+			})
+			return map[string]any{"frameId": "frame-1", "loaderId": "loader-next"}, nil
+		})
+
+		s.mu.Lock()
+		baseSubs := len(s.subscribers)
+		s.mu.Unlock()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- p.navigateAndWait(ctx, "https://example.test/next", "DOMContentLoaded")
+		}()
+
+		navEvent, ok := events.Next(ctx)
+		require.True(t, ok)
+		require.Equal(t, "Page.frameNavigated", navEvent.Method)
+
+		eventually(t, "navigateAndWait to subscribe or finish early", func() bool {
+			if len(done) > 0 {
+				return true
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return len(s.subscribers) > baseSubs
+		})
+		select {
+		case err := <-done:
+			t.Fatalf("navigateAndWait returned on previous document's DOMContentLoaded (err=%v)", err)
+		default:
+		}
+
+		p.handle(navEvent)
+		select {
+		case err := <-done:
+			t.Fatalf("navigateAndWait returned before the new document reached DOMContentLoaded (err=%v)", err)
+		default:
+		}
+
+		f.server.emit(p.sessionID, "Page.lifecycleEvent", map[string]any{
+			"frameId": "frame-1", "loaderId": "loader-next", "name": "DOMContentLoaded", "timestamp": 2,
+		})
+		dclEvent, ok := events.Next(ctx)
+		require.True(t, ok)
+		p.handle(dclEvent)
+		require.NoError(t, <-done)
+		assert.Equal(t, "https://example.test/next", p.URL())
+	})
+
+	t.Run("ignores empty and pre-navigation loaders and wraps ring", func(t *testing.T) {
+		t.Parallel()
+		p := &Page{}
+		p.navigations = 1
+		p.recordCommittedLoaderLocked("")
+		assert.False(t, p.hasCommittedLoaderSinceLocked("", 0))
+
+		p.recordCommittedLoaderLocked("loader-old")
+		assert.True(t, p.hasCommittedLoaderSinceLocked("loader-old", 0))
+		assert.False(t, p.hasCommittedLoaderSinceLocked("loader-old", 1))
+
+		for i := range committedLoaderHistory {
+			p.navigations++
+			p.recordCommittedLoaderLocked(cdp.LoaderID(fmt.Sprintf("loader-%d", i)))
+		}
+		assert.False(t, p.hasCommittedLoaderSinceLocked("loader-old", 0), "oldest slot is overwritten after a full ring wrap")
+		assert.True(t, p.hasCommittedLoaderSinceLocked("loader-0", 1))
+		assert.True(t, p.hasCommittedLoaderSinceLocked(cdp.LoaderID(fmt.Sprintf("loader-%d", committedLoaderHistory-1)), 1))
+	})
+}
+
+func TestNavigateDoesNotOverflowEventQueue(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-nav-flood", "")
+	f.open(s)
+	p1 := pageOf(t, s, "p1")
+
+	bulk := strings.Repeat("x", 1<<20)
+	f.server.hook("Page.navigate", func(json.RawMessage) (any, error) {
+		for i := range 36 {
+			f.server.emit(p1.sessionID, "Fake.bulk", map[string]any{"data": bulk})
+			if i%4 == 3 {
+				wantSeq := uint64(i/4 + 1)
+				f.server.emit(p1.sessionID, "Runtime.consoleAPICalled", map[string]any{
+					"type": "log",
+					"args": []map[string]any{{"type": "string", "value": fmt.Sprintf("sync-%d", wantSeq)}},
+				})
+				eventually(t, "page event loop drained chunk", func() bool {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					return p1.console.lastSeq() >= wantSeq
+				})
+			}
+		}
+		f.server.emit(p1.sessionID, "Page.frameNavigated", map[string]any{
+			"frame": map[string]any{"id": "frame-1", "loaderId": "loader-flood", "url": "https://example.test/flood", "mimeType": "text/html"},
+		})
+		f.server.emit(p1.sessionID, "Page.lifecycleEvent", map[string]any{
+			"frameId": "frame-1", "loaderId": "loader-flood", "name": "DOMContentLoaded", "timestamp": 2,
+		})
+		return map[string]any{"frameId": "frame-1", "loaderId": "loader-flood"}, nil
+	})
+
+	resp, err := s.Act(t.Context(), Actor{User: true}, navigate("https://example.test/flood"), ActionOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.test/flood", resp.GetTarget().GetUrl())
+}
+
 // Element-scoped eval wraps expressions first and retries once as a function
 // body when expression parsing throws a JS SyntaxError, while runtime errors
 // do not trigger a retry.

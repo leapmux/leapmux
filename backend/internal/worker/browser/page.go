@@ -32,6 +32,9 @@ const (
 	// oldest entry leaves first.
 	consoleRingSize = 500
 	networkRingSize = 1000
+	// committedLoaderHistory caps the recent main-frame loaders remembered for
+	// navigateAndWait across immediate redirects.
+	committedLoaderHistory = 64
 	// pageCallTimeout limits one CDP call that a page's own bookkeeping makes.
 	pageCallTimeout = 10 * time.Second
 )
@@ -67,6 +70,10 @@ type Page struct {
 	metadataRevision uint64
 	// navigations counts the main frame's committed navigations.
 	navigations uint64
+	// committedLoaders is a fixed-size ring of recent main-frame loaders that
+	// frameNavigated processed, paired with the navigation count at commit.
+	committedLoaders     [committedLoaderHistory]committedLoader
+	committedLoaderIndex int
 	// sameDocNavigations counts the main frame's same-document navigations.
 	sameDocNavigations uint64
 	// worlds are LeapMux's isolated worlds in the page's documents.
@@ -107,6 +114,13 @@ type Page struct {
 	// historyReads serializes the reads of the page's history; see
 	// scheduleHistoryRefresh.
 	historyReads historyRefresher
+}
+
+// committedLoader pairs a committed main-frame loader with the page's
+// navigation counter when frameNavigated processed it.
+type committedLoader struct {
+	id         cdp.LoaderID
+	navigation uint64
 }
 
 // historyRefresher runs one read of a page's history at a time, and runs
@@ -623,6 +637,7 @@ func (p *Page) frameNavigated(sessionID string, frame *cdp.Frame, restored bool)
 	if main {
 		p.mainFrameID = frame.ID
 		p.navigations++
+		p.recordCommittedLoaderLocked(frame.LoaderID)
 		p.recordCommittedURLLocked(frame.URL + frame.URLFragment)
 		p.setDialogLocked(nil)
 		p.chooser = nil
@@ -673,6 +688,30 @@ func (p *Page) navigatedWithinDocument(event cdppage.EventNavigatedWithinDocumen
 	p.scheduleHistoryRefresh()
 	go p.refreshTitle()
 	p.s.changed()
+}
+
+// recordCommittedLoaderLocked records a main-frame loader processed by
+// frameNavigated. The caller holds mu.
+func (p *Page) recordCommittedLoaderLocked(loaderID cdp.LoaderID) {
+	if loaderID == "" {
+		return
+	}
+	p.committedLoaders[p.committedLoaderIndex] = committedLoader{id: loaderID, navigation: p.navigations}
+	p.committedLoaderIndex = (p.committedLoaderIndex + 1) % len(p.committedLoaders)
+}
+
+// hasCommittedLoaderSinceLocked reports whether frameNavigated processed
+// loaderID on a main-frame navigation after since. The caller holds mu.
+func (p *Page) hasCommittedLoaderSinceLocked(loaderID cdp.LoaderID, since uint64) bool {
+	if loaderID == "" {
+		return false
+	}
+	for _, entry := range p.committedLoaders {
+		if entry.id == loaderID && entry.navigation > since {
+			return true
+		}
+	}
+	return false
 }
 
 // recordCommittedURLLocked records the page's committed URL. The session
