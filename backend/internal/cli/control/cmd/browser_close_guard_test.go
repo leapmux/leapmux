@@ -29,10 +29,14 @@ const userControlsBrowserMessage = "the user controls this browser tab"
 type browserCloseRefusingWorker struct {
 	mu     sync.Mutex
 	closes int
+	feed   closeOutcomeFeed
 }
 
-func (w *browserCloseRefusingWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+func (w *browserCloseRefusingWorker) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerPrivateServiceWatchWorkerPrivateEventsProcedure:
+		w.feed.serve(ctx, rw)
+		return
 	case leapmuxv1connect.WorkerBrowserServiceCheckBrowserCloseProcedure:
 		var in leapmuxv1.CheckBrowserCloseRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -59,7 +63,7 @@ func (w *browserCloseRefusingWorker) DispatchWith(_ context.Context, _ channel.C
 		w.mu.Lock()
 		w.closes++
 		w.mu.Unlock()
-		writeProtoResponse(rw, &leapmuxv1.CloseTabResponse{})
+		w.feed.answer(rw, req.GetPayload(), &leapmuxv1.TabCloseOutcome{TeardownState: leapmuxv1.TabTeardownState_TAB_TEARDOWN_STATE_CONFIRMED})
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}

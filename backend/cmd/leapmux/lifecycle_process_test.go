@@ -38,10 +38,12 @@ import (
 )
 
 func TestCombinedConflictPrecedesRuntimePublication(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"solo", "dev"} {
 		for _, component := range []lifecycle.Role{lifecycle.RoleHub, lifecycle.RoleWorker} {
 			for _, running := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/%s/running=%t", mode, component, running), func(t *testing.T) {
+					t.Parallel()
 					root := t.TempDir()
 					componentPath := filepath.Join(root, component.String())
 					canonical := mustCanonicalDir(t, componentPath)
@@ -80,11 +82,13 @@ func TestCombinedConflictPrecedesRuntimePublication(t *testing.T) {
 }
 
 func TestApplicationOwnershipConflictPreservesStoredDataInBothOrders(t *testing.T) {
+	t.Parallel()
 	for _, combined := range []string{"solo", "dev"} {
 		for _, component := range []string{"hub", "worker"} {
 			for _, combinedFirst := range []bool{false, true} {
 				for _, running := range []bool{false, true} {
 					t.Run(fmt.Sprintf("%s/%s/combined-first=%t/running=%t", combined, component, combinedFirst, running), func(t *testing.T) {
+						t.Parallel()
 						root := mustCanonicalDir(t, t.TempDir())
 						componentRoot := filepath.Join(root, component)
 						firstMode, firstRoot, secondMode, secondRoot := component, componentRoot, combined, root
@@ -275,6 +279,7 @@ func lifecycleCLIEnvironment(home string) []string {
 }
 
 func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
+	t.Parallel()
 	startupCtx, cancelStartup := context.WithCancel(testutil.WallClockContext(t))
 	defer cancelStartup()
 	gate, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -363,6 +368,7 @@ func TestConcurrentForegroundProcessesHaveOneOwner(t *testing.T) {
 }
 
 func TestDevForegroundStatusAdvancesAfterAdministratorSetup(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	listen := locallistentest.UniqueListenURL(t, "lmx-dev-setup")
 	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestHelperProcessLifecycleCLI$", "--",
@@ -431,10 +437,12 @@ func TestForegroundVersionDoesNotStartRuntime(t *testing.T) {
 }
 
 func TestConfigurationMetadataAndInvalidFlagsDoNotMutate(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		for _, verb := range []string{"enable", "disable"} {
 			for _, argument := range []string{"--help", "--version", "--unknown-option", "unexpected"} {
 				t.Run(mode+"/"+verb+"/"+argument, func(t *testing.T) {
+					t.Parallel()
 					root := filepath.Join(t.TempDir(), "absent")
 					result := invokeLifecycleCLI(t, t.TempDir(), mode, verb, argument, "--data-dir", root)
 					if argument == "--help" {
@@ -452,8 +460,10 @@ func TestConfigurationMetadataAndInvalidFlagsDoNotMutate(t *testing.T) {
 }
 
 func TestWorkerRunRefusesRegistrationFlags(t *testing.T) {
+	t.Parallel()
 	for _, flag := range []string{"--hub", "--registration-key"} {
 		t.Run(flag, func(t *testing.T) {
+			t.Parallel()
 			cfg := writeRegisteredStateAgainst(t, "http://127.0.0.1:1")
 			// A database obstruction makes the old accepting path exit,
 			// while the corrected parser must refuse before reaching it.
@@ -467,6 +477,7 @@ func TestWorkerRunRefusesRegistrationFlags(t *testing.T) {
 }
 
 func TestStoppedStatusPrintsJSON(t *testing.T) {
+	t.Parallel()
 	result := invokeLifecycleCLI(t, t.TempDir(), "worker", "status", "--json", "--data-dir", t.TempDir())
 	assert.Equal(t, cli.ExitStopped, result.exitCode, result.stderr)
 	status := statusFromJSON[lifecycle.Status](t, result.stdout)
@@ -476,8 +487,10 @@ func TestStoppedStatusPrintsJSON(t *testing.T) {
 }
 
 func TestCombinedCLIStatusPreservesLiveRegistration(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []lifecycle.Role{lifecycle.RoleSolo, lifecycle.RoleDev} {
 		t.Run(mode.String(), func(t *testing.T) {
+			t.Parallel()
 			runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: mode, DataDir: t.TempDir(), Execution: lifecycle.ExecutionForeground})
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = runtime.Finish(nil) })
@@ -495,6 +508,7 @@ func TestCombinedCLIStatusPreservesLiveRegistration(t *testing.T) {
 }
 
 func TestStoppedStatusUsesNullForUnavailableScalars(t *testing.T) {
+	t.Parallel()
 	result := invokeLifecycleCLI(t, t.TempDir(), "worker", "status", "--json", "--data-dir", t.TempDir())
 	require.Equal(t, cli.ExitStopped, result.exitCode, result.stderr)
 	status := statusFromJSON[map[string]any](t, result.stdout)
@@ -549,8 +563,10 @@ func TestForegroundFailureAppearsInAttemptLogAndStatus(t *testing.T) {
 }
 
 func TestUnregisteredWorkerRefusesNativeStartupBeforePrompt(t *testing.T) {
+	t.Parallel()
 	for _, verb := range []string{"start", "restart"} {
 		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
 			home, dataDir := t.TempDir(), t.TempDir()
 			result := invokeLifecycleCLI(t, home, "worker", verb, "--startup=login",
 				"--config", filepath.Join(home, "worker.yaml"), "--data-dir", dataDir)

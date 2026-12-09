@@ -724,6 +724,14 @@ func (l *pendingTerminalLaunch) releaseAndAck(ctx context.Context) error {
 	if err := l.bootstrap.release(ctx, l.terminal, l.opts); err != nil {
 		return err
 	}
+	if l.bootstrap.awaitArmed {
+		if err := l.bootstrap.await(ctx, l.terminal, l.terminal.clock, l.bootstrap.armedPath(), errInitialCommandUnproved); err != nil {
+			return err
+		}
+		if err := l.terminal.SendInput([]byte("\r")); err != nil {
+			return fmt.Errorf("%w: %w", errInitialCommandUnproved, err)
+		}
+	}
 	return l.bootstrap.await(ctx, l.terminal, l.terminal.clock, l.bootstrap.ackPath(), errInitialCommandUnproved)
 }
 

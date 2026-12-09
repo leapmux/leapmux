@@ -26,6 +26,29 @@ export const PRIORITY_GO_TEST_PACKAGES = [
   './internal/worker/gitutil',
 ]
 
+// Native CI shards run these two heaviest backend packages on a dedicated
+// runner cell (`heavy`) while `core` runs every remaining backend package plus
+// desktop, frontend-native, packaging, and native CLI verification.
+export const HEAVY_BACKEND_TEST_PACKAGES = [
+  './internal/worker/service',
+  './internal/cli/control/cmd',
+]
+
+export function selectBackendTestShard(packages, shard) {
+  if (!shard)
+    return packages
+  if (shard !== 'core' && shard !== 'heavy')
+    throw new Error(`Unknown backend test shard: ${shard}. Expected "core" or "heavy".`)
+  const packageSet = new Set(packages)
+  const missing = HEAVY_BACKEND_TEST_PACKAGES.filter(pkg => !packageSet.has(pkg))
+  if (missing.length > 0)
+    throw new Error(`Backend test shard "${shard}" references missing package(s): ${missing.join(', ')}.`)
+  const heavySet = new Set(HEAVY_BACKEND_TEST_PACKAGES)
+  return shard === 'heavy'
+    ? packages.filter(pkg => heavySet.has(pkg))
+    : packages.filter(pkg => !heavySet.has(pkg))
+}
+
 export function orderGoTestPackages(packages, priority = PRIORITY_GO_TEST_PACKAGES) {
   const rank = new Map(priority.map((pkg, index) => [pkg, index]))
   const prioritized = []
@@ -61,14 +84,18 @@ function expandPriorityGoTestArgs(args, { cwd, env, run }) {
   const modulePath = readGoModulePath(cwd)
   if (modulePath !== BACKEND_MODULE)
     return args
+  const shard = env.LEAPMUX_BACKEND_TEST_SHARD ?? ''
   const listed = run('go', ['list', './...'], {
     cwd,
     env,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'inherit'],
   })
-  if (listed.error || listed.status !== 0)
+  if (listed.error || listed.status !== 0) {
+    if (shard)
+      throw new Error(`Failed to list backend packages for shard "${shard}".`)
     return args
+  }
   const packages = listed.stdout
     .split(/\r?\n/)
     .map(line => line.trim())
@@ -80,9 +107,12 @@ function expandPriorityGoTestArgs(args, { cwd, env, run }) {
         ? `./${pkg.slice(modulePath.length + 1)}`
         : pkg
     })
-  if (packages.length === 0)
+  if (packages.length === 0) {
+    if (shard)
+      throw new Error(`No backend packages found for shard "${shard}".`)
     return args
-  const ordered = orderGoTestPackages(packages)
+  }
+  const ordered = orderGoTestPackages(selectBackendTestShard(packages, shard))
   return [
     ...args.slice(0, wildcardIndex),
     ...ordered,

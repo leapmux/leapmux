@@ -59,8 +59,10 @@ func TestWrappedArgumentsHelper(t *testing.T) {
 }
 
 func TestPowerShellPreservesNativeArguments(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"Legacy", "Standard"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			shell, home := testutil.RequirePowerShellArgumentPassing(t, mode, "LEAPMUX_WRAPPED_ARGUMENT_MODE")
 			executable, err := os.Executable()
 			require.NoError(t, err)
@@ -82,8 +84,10 @@ func TestPowerShellPreservesNativeArguments(t *testing.T) {
 				{script, false}, {"leapmux-script-alias", false}, {"leapmux-script-wrapper", false},
 			} {
 				t.Run(filepath.Base(target.program), func(t *testing.T) {
+					t.Parallel()
 					for _, withOptionalArgs := range []bool{false, true} {
 						t.Run(map[bool]string{false: "simple", true: "conditional"}[withOptionalArgs], func(t *testing.T) {
+							t.Parallel()
 							spec := WrapSpec{
 								Shell: shell, Launch: Spec{Program: target.program, PrefixArgs: []string{"-test.run=^TestWrappedArgumentsHelper$", "--"}},
 								BaseArgs: arguments, WorkingDir: home,
@@ -117,13 +121,16 @@ func TestPowerShellPreservesNativeArguments(t *testing.T) {
 }
 
 func TestPowerShellResolvesLiteralProgramPaths(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"Legacy", "Standard"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			shell, home := testutil.RequirePowerShellArgumentPassing(t, mode, "LEAPMUX_WRAPPED_ARGUMENT_MODE")
 			executable, err := os.Executable()
 			require.NoError(t, err)
 			for _, name := range []string{"agent [", "agent ]", "agent ?", "agent *", "agent `", "agent [literal] []?*`", "agent ‘quoted’"} {
 				t.Run(name, func(t *testing.T) {
+					t.Parallel()
 					program := filepath.Join(home, name)
 					require.NoError(t, os.Symlink(executable, program))
 					cmd, delimiter, _ := wrapTestCommand(t, t.Context(), WrapSpec{
@@ -145,8 +152,10 @@ func TestPowerShellResolvesLiteralProgramPaths(t *testing.T) {
 }
 
 func TestPowerShellPreservesNativeExitStatus(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"Legacy", "Standard"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			shell, home := testutil.RequirePowerShellArgumentPassing(t, mode, "LEAPMUX_WRAPPED_ARGUMENT_MODE")
 			executable, err := os.Executable()
 			require.NoError(t, err)
@@ -169,6 +178,7 @@ func TestPowerShellPreservesNativeExitStatus(t *testing.T) {
 				{"unresolved alias", "leapmux-unresolved-alias", 127},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 					defer cancel()
 					cmd, _, _ := wrapTestCommand(t, ctx, WrapSpec{
@@ -193,14 +203,17 @@ func TestPowerShellPreservesNativeExitStatus(t *testing.T) {
 }
 
 func TestPowerShellPreservesEmptyArgumentLists(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"Legacy", "Standard"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			shell, home := testutil.RequirePowerShellArgumentPassing(t, mode, "LEAPMUX_WRAPPED_ARGUMENT_MODE")
 			appendPowerShellProfile(t, home, "function leapmux-empty-arguments { "+argumentsReportScript+" }\n")
 			script := filepath.Join(home, "empty arguments.ps1")
 			require.NoError(t, os.WriteFile(script, []byte(argumentsReportScript), 0o600))
 			for _, program := range []string{"/bin/sh", "leapmux-empty-arguments", script} {
 				t.Run(filepath.Base(program), func(t *testing.T) {
+					t.Parallel()
 					_, output := runWrapped(t, WrapSpec{
 						Shell: shell, Launch: Spec{Program: program}, WorkingDir: home,
 					}, "HOME="+home, "XDG_CONFIG_HOME="+home)

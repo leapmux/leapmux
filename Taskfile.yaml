@@ -1397,6 +1397,12 @@ tasks:
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.
       - cd desktop/rust && cargo clippy --locked --all-targets -- -D warnings
 
+  test-native-backend-shard:
+    desc: Run a sharded slice of backend no-Docker tests selected by LEAPMUX_BACKEND_TEST_SHARD
+    cmds:
+      - task: test-backend-no-docker-run
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
+
   test-ci-monitor:
     desc: Test the CI resource monitor against the probe of this OS
     # The monitor reads each OS through its own probe, so each native CI job

@@ -153,7 +153,9 @@ describe('native CLI per-commit verification', () => {
       const job = workflow.jobs[name]
       const checks = job.steps.filter(step => step.run === 'node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs')
       expect(checks).toHaveLength(1)
-      expect(checks[0].if).toBeUndefined()
+      expect(checks[0].if).toBe(name === 'linux'
+        ? undefined
+        : 'matrix.shard == \'core\'')
       const position = job.steps.indexOf(checks[0])
       expect(position).toBeGreaterThan(job.steps.findIndex(step => step.run === 'task build'))
       expect(position).toBeLessThan(job.steps.findIndex(step => step.id === 'go-cache-save'))

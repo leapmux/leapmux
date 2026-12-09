@@ -282,13 +282,17 @@ jobs:
 
   macos:
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, heavy]
     permissions:
       contents: read
       actions: write
       # The resource monitor publishes its samples to a check run.
       checks: write
     concurrency:
-      group: compiled-go-native-macos-${{ github.ref }}
+      group: compiled-go-native-macos-${{ matrix.shard }}-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     env:
@@ -304,24 +308,36 @@ jobs:
         with:
           # Native validation includes Clippy for platform-specific Rust code.
           rust-components: clippy
+          setup-desktop: ${{ matrix.shard == 'core' }}
           test-shells: 'true'
-          save-build-caches: ${{ github.ref == 'refs/heads/main' }}
+          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'core' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
 
       - name: Build the backend for the browser install
         # The tests below build it as well; this build generates the code
         # first, and the tests reuse its output.
+        if: matrix.shard == 'core'
         run: task build-backend
 
       - name: Install the browser for the tests
         # The browser integration tests run the pinned Chrome for Testing,
         # never the runner's own Chrome.
+        if: matrix.shard == 'core'
         uses: ./.github/actions/install-test-browser
 
       - name: Test native modules
         # Linux amd64 owns portable validation. Keep Go and Rust tests here
         # because filesystem, process, IPC and desktop behavior depend on the OS.
+        if: matrix.shard == 'core'
+        env:
+          LEAPMUX_BACKEND_TEST_SHARD: core
         run: node scripts/run-test-suite.mjs native task test-native
+
+      - name: Test native heavy backend packages
+        if: matrix.shard == 'heavy'
+        env:
+          LEAPMUX_BACKEND_TEST_SHARD: heavy
+        run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
 
       - name: Build
         # MACOS_CODESIGN_IDENTITY is intentionally unset here.
@@ -330,12 +346,15 @@ jobs:
         # desktop-artifacts reusable workflow produces the release artifacts
         # (signed and notarized DMG). The desktop-artifacts job below invokes
         # it only on push-to-main.
+        if: matrix.shard == 'core'
         run: task build
 
       - name: Check the unchanged native build
+        if: matrix.shard == 'core'
         run: task check-build-cache
 
       - name: Verify native CLI service lifecycle
+        if: matrix.shard == 'core'
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
 
       - name: Save the Tauri tool snapshot
@@ -405,13 +424,17 @@ jobs:
     # taken. util/procutil now links no process that started before its
     # recorded parent.
     runs-on: windows-2025-vs2026
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core, heavy]
     permissions:
       contents: read
       actions: write
       # The resource monitor publishes its samples to a check run.
       checks: write
     concurrency:
-      group: compiled-go-native-windows-${{ github.ref }}
+      group: compiled-go-native-windows-${{ matrix.shard }}-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     env:
@@ -427,42 +450,58 @@ jobs:
         with:
           # Native validation includes Clippy for platform-specific Rust code.
           rust-components: clippy
+          setup-desktop: ${{ matrix.shard == 'core' }}
           test-shells: 'true'
-          save-build-caches: ${{ github.ref == 'refs/heads/main' }}
+          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'core' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
 
       - name: Build the backend for the browser install
         # The tests below build it as well; this build generates the code
         # first, and the tests reuse its output. Run under pwsh to preserve
         # the MSVC PATH, as every task step of this job does.
+        if: matrix.shard == 'core'
         shell: pwsh
         run: task build-backend
 
       - name: Install the browser for the tests
         # The browser integration tests run the pinned Chrome for Testing,
         # never the runner's own Chrome.
+        if: matrix.shard == 'core'
         uses: ./.github/actions/install-test-browser
 
       - name: Test native modules
         # Run under pwsh to preserve the MSVC PATH. Git Bash prepends /usr/bin, whose link.exe
         # shadows the MSVC linker. That prevents task test-native from running Cargo tests
         # correctly.
+        if: matrix.shard == 'core'
+        env:
+          LEAPMUX_BACKEND_TEST_SHARD: core
         shell: pwsh
         run: node scripts/run-test-suite.mjs native task test-native
+
+      - name: Test native heavy backend packages
+        if: matrix.shard == 'heavy'
+        env:
+          LEAPMUX_BACKEND_TEST_SHARD: heavy
+        shell: pwsh
+        run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
 
       - name: Build all modules
         # Run under pwsh rather than bash. Git Bash prepends /usr/bin to
         # PATH, and /usr/bin/link.exe (a Unix hard-link utility shipped
         # with Git for Windows) shadows MSVC's link.exe. The Rust/Tauri
         # build then fails with "/usr/bin/link: extra operand".
+        if: matrix.shard == 'core'
         shell: pwsh
         run: task build
 
       - name: Check the unchanged native build
+        if: matrix.shard == 'core'
         shell: pwsh
         run: task check-build-cache
 
       - name: Verify native CLI service lifecycle
+        if: matrix.shard == 'core'
         shell: pwsh
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
 

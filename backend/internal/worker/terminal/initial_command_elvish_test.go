@@ -89,8 +89,8 @@ echo 'ELVISH_STARTUP_OUTPUT'
 		return strings.Contains(string(screen), "ELVISH_STARTUP_OUTPUT") &&
 			strings.Contains(string(screen), "ELVISH_STARTUP_PROMPT")
 	}, "the original shell should execute the initial command and return to the profile prompt")
-	require.NoError(t, term.SendInput([]byte(`echo $pid $counter $common:label $value (has-env LEAPMUX_INITIAL_COMMAND_FILE) > $E:LEAPMUX_TEST_STATE; edit:command-history &cmd-only | to-lines > $E:LEAPMUX_TEST_HISTORY`+"\r")))
-	want := fmt.Sprintf("%d 8 relative import initial-only-value π $false", term.shellPID)
+	require.NoError(t, term.SendInput([]byte(`echo $pid $counter $common:label $value (has-env LEAPMUX_INITIAL_COMMAND_FILE) (has-env LEAPMUX_INITIAL_COMMAND_ARMED) > $E:LEAPMUX_TEST_STATE; edit:command-history &cmd-only | to-lines > $E:LEAPMUX_TEST_HISTORY`+"\r")))
+	want := fmt.Sprintf("%d 8 relative import initial-only-value π $false $false", term.shellPID)
 	requireShellEventually(t, func() bool {
 		got, err := os.ReadFile(state)
 		return err == nil && strings.TrimSpace(string(got)) == want
@@ -119,6 +119,73 @@ func TestInitialCommandCanExitElvishWithoutAProfile(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Dir(profile)))
 	opts.InitialCommand = "exit 23"
 	assertInitialCommandExits(t, opts, 23, "Elvish")
+}
+
+func TestInitialCommandPreservesCustomElvishEnterBinding(t *testing.T) {
+	t.Parallel()
+	opts, profile := elvishInitialCommandOptions(t)
+	result := filepath.Join(opts.WorkingDir, "enter-result")
+	opts.ExtraEnv = append(opts.ExtraEnv, "LEAPMUX_TEST_ENTER_RESULT="+result)
+	require.NoError(t, os.WriteFile(profile, []byte(`
+var custom-enter-calls = (num 0)
+set edit:insert:binding[Enter] = {
+  set custom-enter-calls = (+ $custom-enter-calls 1)
+  edit:smart-enter
+}
+set edit:prompt = { put 'CUSTOM_ENTER_PROMPT> ' }
+`), 0o600))
+	opts.InitialCommand = "echo 'INITIAL_DONE'"
+
+	ctx := realShellStartContext(t)
+	var output testutil.LogBuffer
+	term, err := Start(ctx, opts, quartz.NewReal(), func(chunk Output) { _, _ = output.Write(chunk.Data) })
+	require.NoError(t, err, "%s", output.String())
+	t.Cleanup(func() {
+		term.Stop()
+		term.Wait()
+	})
+	requireShellEventually(t, func() bool {
+		screen, _ := term.ScreenSnapshot()
+		return strings.Contains(string(screen), "INITIAL_DONE") &&
+			strings.Contains(string(screen), "CUSTOM_ENTER_PROMPT")
+	}, "Elvish should execute the initial command and return to the prompt")
+	require.NoError(t, term.SendInput([]byte("echo $custom-enter-calls > $E:LEAPMUX_TEST_ENTER_RESULT\r")))
+	requireShellEventually(t, func() bool {
+		got, err := os.ReadFile(result)
+		return err == nil && strings.TrimSpace(string(got)) == "1"
+	}, "the profile's custom Enter binding should be restored after the initial command")
+}
+
+func TestInitialCommandRestoresMissingElvishEnterBinding(t *testing.T) {
+	t.Parallel()
+	opts, profile := elvishInitialCommandOptions(t)
+	result := filepath.Join(opts.WorkingDir, "missing-enter-result")
+	opts.ExtraEnv = append(opts.ExtraEnv, "LEAPMUX_TEST_MISSING_ENTER="+result)
+	require.NoError(t, os.WriteFile(profile, []byte(`
+set edit:insert:binding = (dissoc $edit:insert:binding Enter)
+`), 0o600))
+	opts.InitialCommand = `try {
+  var _ = $edit:insert:binding[Enter]
+  echo present > $E:LEAPMUX_TEST_MISSING_ENTER
+} catch {
+  echo absent > $E:LEAPMUX_TEST_MISSING_ENTER
+}
+exit 0`
+
+	ctx := realShellStartContext(t)
+	var output testutil.LogBuffer
+	term, err := Start(ctx, opts, quartz.NewReal(), func(chunk Output) { _, _ = output.Write(chunk.Data) })
+	require.NoError(t, err, "%s", output.String())
+	t.Cleanup(func() {
+		term.Stop()
+		term.Wait()
+	})
+	requireShellEventually(t, func() bool {
+		return term.IsExited()
+	}, "Elvish should exit after executing the initial command")
+	got, err := os.ReadFile(result)
+	require.NoError(t, err)
+	assert.Equal(t, "absent", strings.TrimSpace(string(got)))
 }
 
 func TestInitialCommandDoesNotReachElvishWhenReleaseIsDenied(t *testing.T) {

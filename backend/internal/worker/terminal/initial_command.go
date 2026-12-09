@@ -94,6 +94,7 @@ type initialCommandBootstrap struct {
 	dir           string
 	nonce         string
 	nushellPipe   string
+	awaitArmed    bool
 	sourceWriter  *os.File
 	sourceCommand func(string) string
 }
@@ -166,6 +167,7 @@ func (b *initialCommandBootstrap) close() {
 }
 
 func (b *initialCommandBootstrap) commandPath() string { return filepath.Join(b.dir, "command") }
+func (b *initialCommandBootstrap) armedPath() string   { return filepath.Join(b.dir, "armed") }
 func (b *initialCommandBootstrap) ackPath() string     { return filepath.Join(b.dir, "acknowledged") }
 func (b *initialCommandBootstrap) requestPath() string { return filepath.Join(b.dir, "ready") }
 
@@ -246,6 +248,8 @@ func (b *initialCommandBootstrap) unixStartup(ctx context.Context, shell, dialec
 		if err != nil {
 			return nil, nil, err
 		}
+		env = append(env, initialCommandEnvPrefix+"ARMED="+b.armedPath())
+		b.awaitArmed = true
 		args = append(args, "-rc", source)
 	case "posix":
 		source, err := b.writeFile("environment", posixInitialStartup, "shell startup hook")

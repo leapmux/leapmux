@@ -137,13 +137,26 @@ var ErrDeviceGrantExpired = errors.New("device grant expired")
 // The expiry error is ErrDeviceGrantExpired; context cancellation returns
 // ctx.Err(); any other error from poll is returned as it came.
 func (g DeviceGrant) Poll(ctx context.Context, poll func(context.Context) error) error {
-	interval := g.PollInterval()
-	deadline := g.Deadline(time.Now())
-	for time.Now().Before(deadline) {
+	return g.PollWithWait(ctx, func(ctx context.Context, d time.Duration) error {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(interval):
+		case <-timer.C:
+			return nil
+		}
+	}, poll)
+}
+
+// PollWithWait runs the RFC 8628 section 3.5 poll loop using wait between polls
+// so tests can exercise the loop without real multi-second sleeps.
+func (g DeviceGrant) PollWithWait(ctx context.Context, wait func(context.Context, time.Duration) error, poll func(context.Context) error) error {
+	interval := g.PollInterval()
+	deadline := g.Deadline(time.Now())
+	for time.Now().Before(deadline) {
+		if err := wait(ctx, interval); err != nil {
+			return err
 		}
 		err := poll(ctx)
 		switch {

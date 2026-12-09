@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"strings"
@@ -79,6 +80,44 @@ func TestDeviceGrant_PollIntervalAndDeadline(t *testing.T) {
 	// that specifies a negative one.
 	assert.Equal(t, DeviceCodePollFallback, DeviceGrant{}.PollInterval())
 	assert.Equal(t, DeviceCodePollFallback, DeviceGrant{Interval: -1}.PollInterval())
+}
+
+func TestDeviceGrant_PollWithWaitHonorsPendingSlowDownAndCancel(t *testing.T) {
+	t.Parallel()
+
+	grant := DeviceGrant{Interval: 2, ExpiresIn: 60}
+	var waited []time.Duration
+	attempts := 0
+	err := grant.PollWithWait(t.Context(), func(_ context.Context, d time.Duration) error {
+		waited = append(waited, d)
+		return nil
+	}, func(context.Context) error {
+		attempts++
+		switch attempts {
+		case 1:
+			return ErrAuthorizationPending
+		case 2:
+			return ErrSlowDown
+		default:
+			return nil
+		}
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []time.Duration{
+		2 * time.Second,
+		2 * time.Second,
+		2*time.Second + DeviceCodeSlowDownStep,
+	}, waited)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err = grant.PollWithWait(ctx, func(ctx context.Context, _ time.Duration) error {
+		return ctx.Err()
+	}, func(context.Context) error {
+		t.Fatal("poll should not run after wait returns cancellation")
+		return nil
+	})
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 // answerWith serves one body and status, and returns the response the

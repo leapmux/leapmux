@@ -236,7 +236,7 @@ func runDeviceCodeLogin(ctx context.Context, p *cli.Printer, ep *hubtransport.En
 	}
 	spin := cli.StartSpinner(p, "waiting for device authorization...")
 	var result *loginResult
-	err = auth.Poll(ctx, func(ctx context.Context) error {
+	err = runDeviceGrantPoll(ctx, auth, func(ctx context.Context) error {
 		var err error
 		result, err = tryExchangeDeviceCode(ctx, hc, baseURL, hubURL, auth.DeviceCode, scope)
 		return err
@@ -297,6 +297,17 @@ func exchangeAuthorizationCode(ctx context.Context, ep *hubtransport.Endpoint, h
 		return nil, cli.Newf(cli.CodeInternal, "the hub refused the authorization code: %s", resp.Status)
 	}
 	return persistTokenResponse(hubURL, resp.Body, form.Get("client_id"), requestedScope)
+}
+
+// deviceGrantPollWait controls how loginDeviceCode sleeps between RFC 8628 polls.
+// Tests replace it to avoid real multi-second sleeps.
+var deviceGrantPollWait func(context.Context, time.Duration) error
+
+func runDeviceGrantPoll(ctx context.Context, auth control.DeviceGrant, poll func(context.Context) error) error {
+	if deviceGrantPollWait != nil {
+		return auth.PollWithWait(ctx, deviceGrantPollWait, poll)
+	}
+	return auth.Poll(ctx, poll)
 }
 
 // loginResult is the result of `auth login`.

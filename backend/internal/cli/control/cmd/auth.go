@@ -556,7 +556,7 @@ func hubUnreachable(err error) bool {
 // budget to this deadline). The local answer plus a warning is the designed
 // fallback, so a hung hub must not hold the command for the transport's full
 // 60-second default -- or the rotation's 30 -- before that fallback fires.
-const hubCheckTimeout = 5 * time.Second
+var hubCheckTimeout = 5 * time.Second
 
 // hubUnconfirmedTail states, on every local-answer fallback, that the fields
 // the command printed are the file's, not the hub's. Both fallback warnings

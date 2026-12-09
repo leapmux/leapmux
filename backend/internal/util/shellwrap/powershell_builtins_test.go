@@ -99,6 +99,7 @@ func TestPowerShellCommandsCallNoUnqualifiedCmdlet(t *testing.T) {
 }
 
 func TestWrapPowerShellCallsTheCmdletsPastProfileFunctions(t *testing.T) {
+	t.Parallel()
 	interpreters := []string{"pwsh"}
 	if runtime.GOOS == "windows" {
 		interpreters = append(interpreters, "powershell")
@@ -110,6 +111,7 @@ func TestWrapPowerShellCallsTheCmdletsPastProfileFunctions(t *testing.T) {
 	const cliVar = "LEAPMUX_TEST_CONTROL_CLI"
 	for _, name := range interpreters {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			shell := requireProfileShell(t, name, name)
 			home := t.TempDir()
 			link := filepath.Join(t.TempDir(), "cli-1")

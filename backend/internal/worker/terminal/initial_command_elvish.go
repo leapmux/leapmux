@@ -124,8 +124,19 @@ func removeElvishStartupLink(dir string) error {
 }
 
 // Elvish evaluates the submitted editor buffer in the interactive scope.
-// The hook reads the complete command before it acknowledges the release.
-// Remove both one-shot callbacks by identity so existing hooks keep their order.
+// Calling edit:return-line directly inside edit:before-readline is impossible
+// here because Elvish's cli.(*app).ReadCode populates loop.returnCh before
+// starting loop.Run: loop.Run can then return before the input reader goroutine
+// calls TTY.ReadEvent (which lazily allocates the terminal reader), making
+// defer TTY.CloseReader a no-op before defer wg.Wait and deadlocking ReadCode.
+//
+// Instead, the before-readline hook reads the released command, installs a
+// one-shot Enter binding, and wraps edit:prompt (which ReadCode triggers after
+// TTY.Setup enables raw/-echo mode) to publish the armed marker. The Worker
+// then writes a single carriage return so ReadEvent completes once and exits
+// cleanly when the Enter binding acknowledges release and calls
+// edit:return-line. Remove all one-shot callbacks by identity or saved value so
+// existing hooks, prompt, and Enter bindings keep their behavior.
 const elvishInitialCommand = `
 
 if $true {
@@ -150,8 +161,9 @@ if $true {
     }
     if (leapmux-startup-os:is-regular $source) {
       var code = (leapmux-startup-builtin:slurp < $source)
+      var armed = $E:LEAPMUX_INITIAL_COMMAND_ARMED
       var acknowledgment = $E:LEAPMUX_INITIAL_COMMAND_ACK
-      for key [LEAPMUX_INITIAL_COMMAND_FILE LEAPMUX_INITIAL_COMMAND_READY LEAPMUX_INITIAL_COMMAND_ACK LEAPMUX_INITIAL_COMMAND_NONCE LEAPMUX_INITIAL_COMMAND_PID] {
+      for key [LEAPMUX_INITIAL_COMMAND_FILE LEAPMUX_INITIAL_COMMAND_READY LEAPMUX_INITIAL_COMMAND_ARMED LEAPMUX_INITIAL_COMMAND_ACK LEAPMUX_INITIAL_COMMAND_NONCE LEAPMUX_INITIAL_COMMAND_PID] {
         leapmux-startup-builtin:unset-env $key
       }
       var filter = $nil
@@ -162,9 +174,29 @@ if $true {
         leapmux-startup-builtin:put (not (leapmux-startup-builtin:eq $line $code))
       }
       set edit:add-cmd-filters = [$filter $@edit:add-cmd-filters]
-      set edit:current-command = $code
-      leapmux-startup-builtin:echo $leapmux-startup-builtin:pid $nonce > $acknowledgment
-      edit:return-line
+      var had-enter = $false
+      var old-enter = $nil
+      try {
+        set old-enter = $edit:insert:binding[Enter]
+        set had-enter = $true
+      } catch {
+      }
+      set edit:insert:binding[Enter] = {
+        if $had-enter {
+          set edit:insert:binding[Enter] = $old-enter
+        } else {
+          set edit:insert:binding = (leapmux-startup-builtin:dissoc $edit:insert:binding Enter)
+        }
+        set edit:current-command = $code
+        leapmux-startup-builtin:echo $leapmux-startup-builtin:pid $nonce > $acknowledgment
+        edit:return-line
+      }
+      var orig-prompt = $edit:prompt
+      set edit:prompt = {
+        set edit:prompt = $orig-prompt
+        leapmux-startup-builtin:echo $leapmux-startup-builtin:pid $nonce > $armed
+        $orig-prompt
+      }
     }
   }
   set edit:before-readline = [$@edit:before-readline $submit]

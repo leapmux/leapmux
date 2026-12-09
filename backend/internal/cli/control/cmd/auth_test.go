@@ -69,6 +69,11 @@ func isolateCLIEnv(t *testing.T) {
 		}
 	}
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+	prevPollWait := deviceGrantPollWait
+	deviceGrantPollWait = func(ctx context.Context, _ time.Duration) error {
+		return ctx.Err()
+	}
+	t.Cleanup(func() { deviceGrantPollWait = prevPollWait })
 }
 
 // isolateCLIEnv is what keeps every verb in this package pointed at the test's own
@@ -1399,6 +1404,9 @@ func TestRunAuthStatus_FallsBackWhenTheProxyDropsTheRoute(t *testing.T) {
 // never answered anything.
 func TestRunAuthStatus_HungHubCannotHoldTheCommand(t *testing.T) {
 	isolateCLIEnv(t)
+	prevTimeout := hubCheckTimeout
+	hubCheckTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { hubCheckTimeout = prevTimeout })
 	hang := make(chan struct{})
 	srv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-hang // accept, then stall every route the check touches
