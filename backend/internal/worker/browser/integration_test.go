@@ -1331,12 +1331,28 @@ func TestPickReadsEachFrameworksSource(t *testing.T) {
 	})
 	t.Run("a button in the cross-site iframe", func(t *testing.T) {
 		p := openPickPage(t, h, srv, dir, "pick-frame", "frame.html", "frame")
-		var pick *leapmuxv1.BrowserPick
+		var buttonRef string
 		integrationEventually(t, "the frame's button", func() bool {
 			found, _, err := p.s.Find(p.ctx, "", &leapmuxv1.BrowserFindQuery{Text: "Inner button", Role: "button"})
-			return err == nil && len(found.GetElements()) == 1
+			if err != nil || len(found.GetElements()) != 1 {
+				return false
+			}
+			buttonRef = found.GetElements()[0].GetRef()
+			return true
 		})
-		pick = p.pickAt(200, 100)
+		// Find reads the OOPIF accessibility tree before Chromium's compositor
+		// has necessarily committed the child frame and published its hit-test
+		// region to Viz. Sync both frames and force a composite pass before
+		// dispatching the picker click at (200, 100).
+		_, err := p.s.Act(p.ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Eval{Eval: &leapmuxv1.BrowserEvalAction{
+			Expression: "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))",
+			Element:    refLocator(buttonRef),
+		}}}, ActionOptions{})
+		require.NoError(t, err)
+		evalJSONOn(t, p.ctx, p.s, "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+		_, _, err = p.s.Screenshot(p.ctx, "", &leapmuxv1.BrowserScreenshotQuery{}, Actor{User: true})
+		require.NoError(t, err)
+		pick := p.pickAt(200, 100)
 		assert.Equal(t, "Inner button", pick.GetName())
 		assert.Equal(t, "button", pick.GetRole())
 		resp, err := p.s.Act(p.ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Hover{Hover: &leapmuxv1.BrowserPointerAction{Locator: refLocator(pick.GetRef())}}}, ActionOptions{})

@@ -133,3 +133,24 @@ func TestGitReposSupportLongWorktreeMarkerPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestInitBareGitRepo_AcceptsPushesAndDisablesBackgroundWriters(t *testing.T) {
+	t.Parallel()
+
+	bare := t.TempDir()
+	InitBareGitRepo(t, bare)
+	assert.Equal(t, "true", git(t, bare, "rev-parse", "--is-bare-repository"))
+	for _, tc := range []struct{ key, want string }{
+		{"core.fsmonitor", "false"},
+		{"gc.auto", "0"},
+		{"maintenance.auto", "false"},
+		{"core.longpaths", "true"},
+	} {
+		assert.Equal(t, tc.want, git(t, bare, "config", "--local", tc.key), tc.key)
+	}
+
+	repo := NewGitRepo(t)
+	git(t, repo, "remote", "add", "origin", bare)
+	git(t, repo, "push", "-u", "origin", "main")
+	assert.Equal(t, git(t, repo, "rev-parse", "HEAD"), git(t, bare, "rev-parse", "refs/heads/main"))
+}

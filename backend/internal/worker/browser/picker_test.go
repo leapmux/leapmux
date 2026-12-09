@@ -2125,3 +2125,35 @@ func TestPickerPointerDescendsNestedOOPIFsAndSkipsPlacementForSingleLevel(t *tes
 		assert.Equal(t, "inner-session", gotSession, "picker must descend into inner OOPIF")
 	})
 }
+
+func TestBuildPickResolvesSourceBeforeCropCapture(t *testing.T) {
+	t.Parallel()
+	root := sourceWorkingDir(t, map[string][]string{
+		"src/Button.svelte": {"<script></script>", "<button>Save</button>"},
+	})
+	sp := newSourcePick(t, root, "http://localhost:5173/svelte.html")
+	sp.mu.Lock()
+	sp.report = map[string]any{
+		"file": "src/Button.svelte", "line": 2, "column": 1, "component": "Button", "framework": "svelte",
+	}
+	sp.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	var captureCalled bool
+	// Simulate a slow Page.captureScreenshot exhausting pickTimeout: once
+	// cropPNG runs out of budget, pickSource must already have completed so
+	// the pick still reports its framework source.
+	sp.f.server.hook("Page.captureScreenshot", func(json.RawMessage) (any, error) {
+		captureCalled = true
+		cancel()
+		return nil, context.DeadlineExceeded
+	})
+
+	pick, err := sp.p.buildPick(ctx, sp.p.sessionID, 42)
+	require.NoError(t, err)
+	assert.True(t, captureCalled, "Page.captureScreenshot must have been invoked")
+	require.NotNil(t, pick.GetSource(), "a timed-out crop capture must not starve framework source extraction")
+	assert.Equal(t, "src/Button.svelte", pick.GetSource().GetFile())
+	assert.Equal(t, "svelte", pick.GetSource().GetFramework())
+}

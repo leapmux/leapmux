@@ -2104,8 +2104,8 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     expect(existsSync(join(brewCache, 'downloads'))).toBe(true)
 
     for (const [os, shells] of [
-      ['Linux', 'bash,zsh,sh,ash,dash,ksh,fish,csh,tcsh,nu,xonsh,pwsh'],
-      ['macOS', 'bash,zsh,sh,dash,ksh,fish,csh,tcsh,nu,xonsh,pwsh'],
+      ['Linux', 'bash,zsh,sh,ash,dash,ksh,fish,csh,tcsh,nu,elvish,xonsh,pwsh'],
+      ['macOS', 'bash,zsh,sh,dash,ksh,fish,csh,tcsh,nu,elvish,xonsh,pwsh'],
       ['Windows', 'powershell,pwsh,git-bash'],
     ]) {
       const dir = fixture()

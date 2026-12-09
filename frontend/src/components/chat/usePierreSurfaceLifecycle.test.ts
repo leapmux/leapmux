@@ -10,6 +10,7 @@ import {
 } from '~/lib/pierreSurfaceLoader'
 import { pierrePrePaintHost } from './pierrePlainStyles.css'
 import { createPierrePrePaintHost, usePierreSurfaceLifecycle } from './usePierreSurfaceLifecycle'
+import '~/test-support/preloadPierreSurface'
 
 afterEach(() => {
   vi.unstubAllGlobals()

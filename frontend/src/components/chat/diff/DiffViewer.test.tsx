@@ -33,6 +33,7 @@ import {
   diffPlainGutterHidden,
   diffPlainRemoved,
 } from './diffStyles.css'
+import '~/test-support/preloadPierreSurface'
 
 afterEach(() => {
   vi.unstubAllGlobals()

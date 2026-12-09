@@ -841,16 +841,19 @@ func (p *Page) buildPick(ctx context.Context, sessionID string, backend cdp.Back
 			pick.Styles = append(pick.Styles, &leapmuxv1.BrowserStyle{Property: style[0], Value: style[1]})
 		}
 	}
+	pick.RecentErrors = p.recentErrors()
+	if s.isAppHost(frames.byID[frames.main].host) && s.isAppHost(frame.host) {
+		pick.Source = p.pickSource(ctx, sessionID, backend, sourceCheck{tag: info.Tag, text: info.Text})
+	}
+	// Resolve framework source before capturing the PNG crop so a slow
+	// Page.captureScreenshot under load cannot exhaust pickTimeout and starve
+	// fast source metadata extraction.
 	placements, placeErr := p.iframePlacementsFromFrames(ctx, frames, sessionID, frame.ref.FrameID, false)
 	if placeErr == nil {
 		if box, err := p.borderBox(ctx, sessionID, backend, placements); err == nil && box != nil {
 			pick.Box = box
 			pick.CropPng = p.cropPNG(ctx, box)
 		}
-	}
-	pick.RecentErrors = p.recentErrors()
-	if s.isAppHost(frames.byID[frames.main].host) && s.isAppHost(frame.host) {
-		pick.Source = p.pickSource(ctx, sessionID, backend, sourceCheck{tag: info.Tag, text: info.Text})
 	}
 	limitPick(pick)
 	pick.Block = formatPickBlock(s.tabID, pick)

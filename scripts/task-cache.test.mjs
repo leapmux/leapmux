@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, describe, expect, it } from 'bun:test'
 import { ALL_ICON_FILES, ICO_FILE, TRAY_ICON_FILES } from '../desktop/rust/scripts/icon-set.mjs'
 import { cacheKey, rootActivePath, rootPayloadPath } from './cache-policy.mjs'
 import { activateCacheSnapshot, prepareCacheSnapshot } from './cache-snapshot.mjs'
@@ -14,6 +15,25 @@ import { gitRepository, writeFiles } from './test-support.mjs'
 const root = resolve(import.meta.dirname, '..')
 const scratch = join(root, '.tmp')
 const fixtures = []
+const productionTaskfile = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
+const maxConcurrentTasks = Math.min(8, Math.max(4, availableParallelism()))
+let activeTasks = 0
+const waitingTasks = []
+
+async function withTaskSlot(fn) {
+  if (activeTasks >= maxConcurrentTasks)
+    await new Promise(resolve => waitingTasks.push(resolve))
+  activeTasks += 1
+  try {
+    return await fn()
+  }
+  finally {
+    activeTasks -= 1
+    const next = waitingTasks.shift()
+    if (next)
+      next()
+  }
+}
 const SQUARE_ICON = 'icons/leapmux-icon-square.svg'
 const APPLE_TOUCH_ICON = 'frontend/public/icons/leapmux-icon-square-apple-touch.png'
 const SITE_MERMAID_SOURCE = 'frontend/src/site/mermaidCard.ts'
@@ -117,7 +137,7 @@ function fixture(platform = hostPlatform) {
   mkdirSync(scratch, { recursive: true })
   const dir = mkdtempSync(join(scratch, 'task-cache-'))
   fixtures.push(dir)
-  const config = platformTemplates(Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8')), platform)
+  const config = platformTemplates(productionTaskfile, platform)
   // Keep the baseline independent of the parent task's development environment.
   config.vars = {
     ...config.vars,
@@ -267,26 +287,38 @@ for (const path of outputs[task] ?? []) {
   return dir
 }
 
-function run(dir, ...args) {
-  write(dir, 'executed', '')
-  const result = spawnSync('task', args, {
-    cwd: dir,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      TASK_TEMP_DIR: join(dir, '.task'),
-    },
+async function runWithEnv(dir, extraEnv, ...args) {
+  return withTaskSlot(async () => {
+    write(dir, 'executed', '')
+    const child = Bun.spawn(['task', ...args], {
+      cwd: dir,
+      stdout: 'pipe',
+      stderr: 'pipe',
+      env: {
+        ...process.env,
+        ...extraEnv,
+        TASK_TEMP_DIR: join(dir, '.task'),
+      },
+    })
+    const [status, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    expect(status, stdout + stderr).toBe(0)
+    return readFileSync(join(dir, 'executed'), 'utf8').trim().split('\n').filter(Boolean)
   })
-  expect(result.error).toBeUndefined()
-  expect(result.status, result.stdout + result.stderr).toBe(0)
-  return readFileSync(join(dir, 'executed'), 'utf8').trim().split('\n').filter(Boolean)
+}
+
+function run(dir, ...args) {
+  return runWithEnv(dir, {}, ...args)
 }
 
 // Execute the real Go command recipes. The compiler stub writes the path passed through -o.
 function useGoCommandRecipes(dir, platform) {
   const path = join(dir, 'Taskfile.yaml')
   const config = Bun.YAML.parse(readFileSync(path, 'utf8'))
-  const production = platformTemplates(Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8')), platform)
+  const production = platformTemplates(productionTaskfile, platform)
   for (const [target, compilerPath] of [
     ['build-backend', '../compiler.mjs'],
     ['build-desktop-sidecar', '../../compiler.mjs'],
@@ -311,7 +343,7 @@ writeFileSync(output, 'compiled-' + task)
 `)
 }
 
-afterEach(() => {
+afterAll(() => {
   for (const dir of fixtures.splice(0))
     rmSync(dir, { recursive: true, force: true })
 })
@@ -483,19 +515,19 @@ describe('Task tool contexts', () => {
   })
 })
 
-describe('task build cache', () => {
-  it('keeps the macOS build cached when node-gyp writes hidden dependency files', () => {
+describe.concurrent('task build cache', () => {
+  it('keeps the macOS build cached when node-gyp writes hidden dependency files', async () => {
     const platform = platforms.find(({ os, arch }) => os === 'darwin' && arch === 'arm64')
     const dir = fixture(platform)
-    run(dir, 'build')
+    await run(dir, 'build')
     write(dir, 'frontend/node_modules/macos-alias/build/Release/.deps/Release/obj.target/volume/src/volume.o.d')
-    expect(run(dir, 'build')).toEqual([])
+    expect(await run(dir, 'build')).toEqual([])
   })
 
-  it.each(platforms)('reuses a complete $os/$arch build without other platforms\' files', (platform) => {
+  it.each(platforms)('reuses a complete $os/$arch build without other platforms\' files', async (platform) => {
     const dir = fixture(platform)
     useGoCommandRecipes(dir, platform)
-    const first = run(dir, 'build')
+    const first = await run(dir, 'build')
     expect(first).toContain(`build-desktop-${platform.os}`)
     for (const other of ['darwin', 'linux', 'windows'].filter(os => os !== platform.os))
       expect(first).not.toContain(`build-desktop-${other}`)
@@ -510,14 +542,14 @@ describe('task build cache', () => {
       '.cargo/config.toml',
     ])
       expect(existsSync(join(dir, optional))).toBe(false)
-    expect(run(dir, 'build')).toEqual([])
+    expect(await run(dir, 'build')).toEqual([])
   })
 
-  it.each(platforms)('repairs each missing $os/$arch artifact and then returns to a cached build', (platform) => {
+  it.each(platforms)('repairs each missing $os/$arch artifact and then returns to a cached build', async (platform) => {
     const dir = fixture(platform)
     useGoCommandRecipes(dir, platform)
     const { sidecar, bundle } = platformOutputs(platform)
-    run(dir, 'build')
+    await run(dir, 'build')
     const artifacts = [
       {
         path: platform.os === 'windows'
@@ -530,22 +562,22 @@ describe('task build cache', () => {
     ]
     for (const { path, task } of artifacts) {
       rmSync(join(dir, path))
-      expect(run(dir, 'build'), path).toContain(task)
+      expect(await run(dir, 'build'), path).toContain(task)
       expect(existsSync(join(dir, path))).toBe(true)
-      expect(run(dir, 'build'), path).toEqual([])
+      expect(await run(dir, 'build'), path).toEqual([])
     }
   })
 
-  it('ignores a consistently absent optional source but detects its creation and removal', () => {
+  it('ignores a consistently absent optional source but detects its creation and removal', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
-    expect(run(dir, 'build-frontend')).toEqual([])
+    await run(dir, 'build-frontend')
+    expect(await run(dir, 'build-frontend')).toEqual([])
     write(dir, 'frontend/.npmrc', '# Optional package-manager configuration\n')
-    expect(run(dir, 'build-frontend')).toContain('build-frontend')
-    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'build-frontend')).toContain('build-frontend')
+    expect(await run(dir, 'build-frontend')).toEqual([])
     rmSync(join(dir, 'frontend/.npmrc'))
-    expect(run(dir, 'build-frontend')).toContain('build-frontend')
-    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'build-frontend')).toContain('build-frontend')
+    expect(await run(dir, 'build-frontend')).toEqual([])
   })
 
   it.each([
@@ -553,19 +585,19 @@ describe('task build cache', () => {
     'frontend/node_modules/node-gyp/gyp/pylib/gyp/__pycache__/MSVSUtil.cpython-315.pyc',
     'frontend/node_modules/.nitro/vite/services/ssr/index.js',
     'frontend/node_modules/.vitest-cache/629580bea917285efd8a9d8aab80fc81222b2073',
-  ])('ignores %s, which a later task writes, but still repairs changed dependencies', (generated) => {
+  ])('ignores %s, which a later task writes, but still repairs changed dependencies', async (generated) => {
     const dir = fixture()
-    expect(run(dir, 'install-frontend-deps')).toEqual(['install-frontend-deps'])
+    expect(await run(dir, 'install-frontend-deps')).toEqual(['install-frontend-deps'])
     write(dir, generated, '{}')
-    expect(run(dir, 'install-frontend-deps')).toEqual([])
+    expect(await run(dir, 'install-frontend-deps')).toEqual([])
     write(dir, generated, '{"module":"generated"}')
-    expect(run(dir, 'install-frontend-deps')).toEqual([])
+    expect(await run(dir, 'install-frontend-deps')).toEqual([])
     rmSync(join(dir, generated))
-    expect(run(dir, 'install-frontend-deps')).toEqual([])
+    expect(await run(dir, 'install-frontend-deps')).toEqual([])
     write(dir, 'frontend/node_modules/package/index.js', 'changed dependency')
-    expect(run(dir, 'install-frontend-deps')).toEqual(['install-frontend-deps'])
+    expect(await run(dir, 'install-frontend-deps')).toEqual(['install-frontend-deps'])
     expect(readFileSync(join(dir, 'frontend/node_modules/package/index.js'), 'utf8')).toBe('generated-install-frontend-deps')
-    expect(run(dir, 'install-frontend-deps')).toEqual([])
+    expect(await run(dir, 'install-frontend-deps')).toEqual([])
   })
 
   it.each([
@@ -578,7 +610,7 @@ describe('task build cache', () => {
     'lint-backend-cross-os',
     'lint-desktop',
     'lint-desktop-cross-os',
-  ])('checks every Go workspace manifest for %s', (target) => {
+  ])('checks every Go workspace manifest for %s', async (target) => {
     const dir = fixture()
     const file = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
@@ -588,8 +620,8 @@ describe('task build cache', () => {
     task.generates = []
     task.vars = { ...task.vars, RUST_CONTEXT: 'rust-test', OUTPUTS: [] }
     writeFileSync(file, Bun.YAML.stringify(config))
-    expect(run(dir, target)).toEqual([target])
-    expect(run(dir, target)).toEqual([])
+    expect(await run(dir, target)).toEqual([target])
+    expect(await run(dir, target)).toEqual([])
     for (const input of [
       'go.work',
       'go.work.sum',
@@ -605,44 +637,44 @@ describe('task build cache', () => {
       'scripts/run-go-tool.mjs',
     ]) {
       write(dir, input, 'changed workspace manifest')
-      expect(run(dir, target), input).toEqual([target])
+      expect(await run(dir, target), input).toEqual([target])
     }
   })
 
-  it('does no work on the second run or after a timestamp-only change', () => {
+  it('does no work on the second run or after a timestamp-only change', async () => {
     const dir = fixture()
-    expect(run(dir, 'build-frontend')).toContain('build-frontend')
-    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'build-frontend')).toContain('build-frontend')
+    expect(await run(dir, 'build-frontend')).toEqual([])
     utimesSync(join(dir, 'frontend/src/app.ts'), new Date(0), new Date(0))
-    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'build-frontend')).toEqual([])
   })
 
-  it('checks upstream contract changes before accepting the frontend cache', () => {
+  it('checks upstream contract changes before accepting the frontend cache', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     appendFileSync(join(dir, 'contracts/wire.json'), 'changed')
-    expect(run(dir, 'build-frontend')).toContain('generate-contracts')
+    expect(await run(dir, 'build-frontend')).toContain('generate-contracts')
   })
 
-  it('repairs a deleted generated file when other outputs remain', () => {
+  it('repairs a deleted generated file when other outputs remain', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     rmSync(join(dir, 'frontend/.output/public/app.js'))
-    expect(run(dir, 'build-frontend')).toContain('build-frontend')
+    expect(await run(dir, 'build-frontend')).toContain('build-frontend')
     expect(existsSync(join(dir, 'frontend/.output/public/app.js'))).toBe(true)
   })
 
   it.each([
     'LEAPMUX_DEV=1',
     'NODE_ENV=development',
-  ])('invalidates build-frontend on changed frontend build option: %s', (option) => {
+  ])('invalidates build-frontend on changed frontend build option: %s', async (option) => {
     const dir = fixture()
-    run(dir, 'build-frontend')
-    expect(run(dir, 'build-frontend', option)).toContain('build-frontend')
-    expect(run(dir, 'build-frontend', option)).toEqual([])
-    expect(run(dir, 'build-frontend')).toContain('build-frontend')
+    await run(dir, 'build-frontend')
+    expect(await run(dir, 'build-frontend', option)).toContain('build-frontend')
+    expect(await run(dir, 'build-frontend', option)).toEqual([])
+    expect(await run(dir, 'build-frontend')).toContain('build-frontend')
   })
 
   it.each([
@@ -651,10 +683,10 @@ describe('task build cache', () => {
     'COMMIT_TIME=2026-02-01T00:00:00Z',
     'BRANCH=feature',
     'BUILD_TIME=explicit',
-  ])('keeps build-frontend cached when only Go build metadata changes: %s', (option) => {
+  ])('keeps build-frontend cached when only Go build metadata changes: %s', async (option) => {
     const dir = fixture()
-    run(dir, 'build-frontend')
-    expect(run(dir, 'build-frontend', option)).toEqual([])
+    await run(dir, 'build-frontend')
+    expect(await run(dir, 'build-frontend', option)).toEqual([])
   })
 
   it.each([
@@ -662,20 +694,20 @@ describe('task build cache', () => {
     'COMMIT_HASH=def456',
     'BRANCH=feature',
     'BUILD_TIME=explicit',
-  ])('invalidates build-backend on changed build metadata: %s', (option) => {
+  ])('invalidates build-backend on changed build metadata: %s', async (option) => {
     const dir = fixture()
-    run(dir, 'build-backend')
-    expect(run(dir, 'build-backend', option)).toContain('build-backend')
-    expect(run(dir, 'build-backend', option)).toEqual([])
-    expect(run(dir, 'build-backend')).toContain('build-backend')
+    await run(dir, 'build-backend')
+    expect(await run(dir, 'build-backend', option)).toContain('build-backend')
+    expect(await run(dir, 'build-backend', option)).toEqual([])
+    expect(await run(dir, 'build-backend')).toContain('build-backend')
   })
 
-  it('does not rebuild frontend assets for a test-only edit', () => {
+  it('does not rebuild frontend assets for a test-only edit', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     write(dir, 'frontend/src/app.test.ts', 'test change')
     write(dir, 'frontend/tests/e2e/example.spec.ts', 'browser test change')
-    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'build-frontend')).toEqual([])
   })
 
   // The site task reads the newest releases before each build. That task has no sources, so it
@@ -691,8 +723,8 @@ describe('task build cache', () => {
     'site',
   ]
 
-  function expectFirstSiteBuild(dir) {
-    const executed = run(dir, 'site')
+  async function expectFirstSiteBuild(dir, extraEnv = {}) {
+    const executed = await runWithEnv(dir, extraEnv, 'site')
     // Manifest, icon generation, and diagram preparation are independent dependencies of the site.
     expect(executed.toSorted()).toEqual(FIRST_SITE_BUILD.toSorted())
     expect(executed.indexOf('install-frontend-deps')).toBeLessThan(executed.indexOf('generate-frontend-icons'))
@@ -702,74 +734,73 @@ describe('task build cache', () => {
     expect(executed.indexOf(MANIFEST)).toBeLessThan(executed.indexOf('site'))
   }
 
-  it('propagates site Mermaid widget edits to prepare-site-diagrams and site without rebuilding build-frontend', () => {
+  it('propagates site Mermaid widget edits to prepare-site-diagrams and site without rebuilding build-frontend', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
-    run(dir, 'build-frontend')
-    expect(run(dir, 'build-frontend')).toEqual([])
+    await expectFirstSiteBuild(dir)
+    await run(dir, 'build-frontend')
+    expect(await run(dir, 'build-frontend')).toEqual([])
 
     const bundle = join(dir, SITE_MERMAID_BUNDLE)
     const before = readFileSync(bundle, 'utf8')
     appendFileSync(join(dir, SITE_MERMAID_SOURCE), '\n// updated widget\n')
 
-    const executed = run(dir, 'site')
+    const executed = await run(dir, 'site')
     expect(executed.toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams', 'site'].toSorted())
     expect(executed.indexOf('prepare-site-diagrams')).toBeLessThan(executed.indexOf('site'))
     expect(readFileSync(bundle, 'utf8')).not.toBe(before)
-    expect(run(dir, 'build-frontend')).toEqual([])
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect(await run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('repairs a missing generated Mermaid bundle without rebuilding site when its bytes match', () => {
+  it('repairs a missing generated Mermaid bundle without rebuilding site when its bytes match', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
+    await expectFirstSiteBuild(dir)
     const bundle = join(dir, SITE_MERMAID_BUNDLE)
     const before = readFileSync(bundle, 'utf8')
     rmSync(bundle)
 
-    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
+    expect((await run(dir, 'site')).toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
     expect(readFileSync(bundle, 'utf8')).toBe(before)
   })
 
-  it('ignores test-only edits under frontend/src/site for prepare-site-diagrams and site', () => {
+  it('ignores test-only edits under frontend/src/site for prepare-site-diagrams and site', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
+    await expectFirstSiteBuild(dir)
     write(dir, 'frontend/src/site/mermaidCard.test.ts', 'test change')
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('invalidates prepare-site-diagrams and site on clipboardCore.ts edits even with identical diagram bytes, and invalidates prepare-site-diagrams on rovingFocus.ts and shallowEqual.ts edits', () => {
+  it('invalidates prepare-site-diagrams and site on clipboardCore.ts edits even with identical diagram bytes, and invalidates prepare-site-diagrams on rovingFocus.ts and shallowEqual.ts edits', async () => {
     const dir = fixture()
     write(dir, 'frontend/src/lib/clipboardCore.ts', 'export const copy = 1\n')
     write(dir, 'frontend/src/lib/rovingFocus.ts', 'export const focus = 1\n')
     write(dir, 'frontend/src/lib/shallowEqual.ts', 'export const equal = 1\n')
-    expectFirstSiteBuild(dir)
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    await expectFirstSiteBuild(dir)
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
 
     // Editing clipboardCore.ts leaves fixture prepare-site-diagrams bytes identical, yet both prepare-site-diagrams and site must run.
     const bundle = join(dir, SITE_MERMAID_BUNDLE)
     const bundleBefore = readFileSync(bundle, 'utf8')
     write(dir, 'frontend/src/lib/clipboardCore.ts', 'export const copy = 2\n')
-    const afterClipboard = run(dir, 'site')
+    const afterClipboard = await run(dir, 'site')
     expect(afterClipboard.toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams', 'site'].toSorted())
     expect(afterClipboard.indexOf('prepare-site-diagrams')).toBeLessThan(afterClipboard.indexOf('site'))
     expect(readFileSync(bundle, 'utf8')).toBe(bundleBefore)
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
 
     // Editing rovingFocus.ts invalidates prepare-site-diagrams.
     write(dir, 'frontend/src/lib/rovingFocus.ts', 'export const focus = 2\n')
-    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect((await run(dir, 'site')).toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
 
     // Editing shallowEqual.ts invalidates prepare-site-diagrams.
     write(dir, 'frontend/src/lib/shallowEqual.ts', 'export const equal = 2\n')
-    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect((await run(dir, 'site')).toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('removes only the four generated site directories via clean-site, keeps tracked siblings, and invalidates the next task site', () => {
-    const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    expect(production.tasks.clean.cmds).toContainEqual({ task: 'clean-site' })
+  it('removes only the four generated site directories via clean-site, keeps tracked siblings, and invalidates the next task site', async () => {
+    expect(productionTaskfile.tasks.clean.cmds).toContainEqual({ task: 'clean-site' })
 
     const dir = fixture()
     const trackedSiblings = [
@@ -786,13 +817,13 @@ describe('task build cache', () => {
     // itself — not the sibling edits — is what invalidates prepare-site-diagrams and site.
     const taskfilePath = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(taskfilePath, 'utf8'))
-    config.tasks['clean-site'].cmds = production.tasks['clean-site'].cmds
+    config.tasks['clean-site'].cmds = productionTaskfile.tasks['clean-site'].cmds
     writeFileSync(taskfilePath, Bun.YAML.stringify(config))
 
-    expectFirstSiteBuild(dir)
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    await expectFirstSiteBuild(dir)
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
 
-    run(dir, 'clean-site')
+    await run(dir, 'clean-site')
 
     for (const removed of [
       'site/public',
@@ -806,144 +837,126 @@ describe('task build cache', () => {
       expect(readFileSync(join(dir, file), 'utf8'), file).toBe(`tracked:${file}`)
 
     // With .task/ still intact, task site must rebuild both prepare-site-diagrams and site.
-    const rebuilt = run(dir, 'site')
+    const rebuilt = await run(dir, 'site')
     expect(rebuilt).toContain('prepare-site-diagrams')
     expect(rebuilt).toContain('site')
     expect(rebuilt.indexOf('prepare-site-diagrams')).toBeLessThan(rebuilt.indexOf('site'))
   })
 
-  it('rebuilds the site when the source of the Apple touch icon changes', () => {
+  it('rebuilds the site when the source of the Apple touch icon changes', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
+    await expectFirstSiteBuild(dir)
     const icon = join(dir, APPLE_TOUCH_ICON)
     const before = readFileSync(icon, 'utf8')
     appendFileSync(join(dir, SQUARE_ICON), 'changed icon')
 
-    const executed = run(dir, 'site')
+    const executed = await run(dir, 'site')
     expect(executed.toSorted()).toEqual([MANIFEST, 'generate-frontend-icons', 'site'].toSorted())
     expect(executed.indexOf('generate-frontend-icons')).toBeLessThan(executed.indexOf('site'))
     expect(readFileSync(icon, 'utf8')).not.toBe(before)
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('repairs a missing Apple touch icon without rebuilding the site when its bytes match', () => {
+  it('repairs a missing Apple touch icon without rebuilding the site when its bytes match', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
+    await expectFirstSiteBuild(dir)
     const icon = join(dir, APPLE_TOUCH_ICON)
     const before = readFileSync(icon, 'utf8')
     rmSync(icon)
 
-    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'generate-frontend-icons'].toSorted())
+    expect((await run(dir, 'site')).toSorted()).toEqual([MANIFEST, 'generate-frontend-icons'].toSorted())
     expect(readFileSync(icon, 'utf8')).toBe(before)
   })
 
-  it('rebuilds the site after its Hugo environment changes', () => {
+  it('rebuilds the site after its Hugo environment changes', async () => {
     const dir = fixture()
-    const before = process.env.HUGO_BASEURL
-    try {
-      process.env.HUGO_BASEURL = 'https://first.example/'
-      expectFirstSiteBuild(dir)
-      expect(run(dir, 'site')).toEqual([MANIFEST])
-      process.env.HUGO_BASEURL = 'https://second.example/'
-      expect(run(dir, 'site')).toEqual([MANIFEST, 'site'])
-      expect(run(dir, 'site')).toEqual([MANIFEST])
-    }
-    finally {
-      if (before === undefined)
-        delete process.env.HUGO_BASEURL
-      else
-        process.env.HUGO_BASEURL = before
-    }
+    const first = { HUGO_BASEURL: 'https://first.example/' }
+    const second = { HUGO_BASEURL: 'https://second.example/' }
+    await expectFirstSiteBuild(dir, first)
+    expect(await runWithEnv(dir, first, 'site')).toEqual([MANIFEST])
+    expect(await runWithEnv(dir, second, 'site')).toEqual([MANIFEST, 'site'])
+    expect(await runWithEnv(dir, second, 'site')).toEqual([MANIFEST])
   })
 
-  it('rebuilds the site and validates a changed provider matrix', () => {
+  it('rebuilds the site and validates a changed provider matrix', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    await expectFirstSiteBuild(dir)
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
     write(dir, 'frontend/tests/e2e/feature-matrix/checklist.json', '{"changed":true}')
-    expect(run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect(await run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('rebuilds the site when the provider roster contract changes', () => {
+  it('rebuilds the site when the provider roster contract changes', async () => {
     const dir = fixture()
-    expectFirstSiteBuild(dir)
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    await expectFirstSiteBuild(dir)
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
     write(dir, 'contracts/providers.json', '{"changed":true}')
-    expect(run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
-    expect(run(dir, 'site')).toEqual([MANIFEST])
+    expect(await run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
+    expect(await run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('rebuilds the site when a new release changes the manifest, and not while the releases stay the same', () => {
+  it('rebuilds the site when a new release changes the manifest, and not while the releases stay the same', async () => {
     const dir = fixture()
-    const before = process.env.FIXTURE_RELEASE
-    try {
-      process.env.FIXTURE_RELEASE = 'prerelease-20261129-005600'
-      expectFirstSiteBuild(dir)
-      // The manifest task writes the same bytes again, so the site keeps its build.
-      expect(run(dir, 'site')).toEqual([MANIFEST])
-      expect(run(dir, 'site')).toEqual([MANIFEST])
-      process.env.FIXTURE_RELEASE = 'prerelease-20261130-091500'
-      // The download links of the built site would now lead to an older release.
-      expect(run(dir, 'site')).toEqual([MANIFEST, 'site'])
-      expect(run(dir, 'site')).toEqual([MANIFEST])
-    }
-    finally {
-      if (before === undefined)
-        delete process.env.FIXTURE_RELEASE
-      else
-        process.env.FIXTURE_RELEASE = before
-    }
+    const first = { FIXTURE_RELEASE: 'prerelease-20261129-005600' }
+    const second = { FIXTURE_RELEASE: 'prerelease-20261130-091500' }
+    await expectFirstSiteBuild(dir, first)
+    // The manifest task writes the same bytes again, so the site keeps its build.
+    expect(await runWithEnv(dir, first, 'site')).toEqual([MANIFEST])
+    expect(await runWithEnv(dir, first, 'site')).toEqual([MANIFEST])
+    // The download links of the built site would now lead to an older release.
+    expect(await runWithEnv(dir, second, 'site')).toEqual([MANIFEST, 'site'])
+    expect(await runWithEnv(dir, second, 'site')).toEqual([MANIFEST])
   })
 
-  it('detects content changes with an unchanged timestamp and source additions and deletions', () => {
+  it('detects content changes with an unchanged timestamp and source additions and deletions', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     write(dir, 'frontend/src/app.ts', 'different bytes')
     utimesSync(join(dir, 'frontend/src/app.ts'), new Date(0), new Date(0))
-    expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
+    expect(await run(dir, 'build-frontend')).toEqual(['build-frontend'])
     write(dir, 'frontend/src/new.ts')
-    expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
+    expect(await run(dir, 'build-frontend')).toEqual(['build-frontend'])
     rmSync(join(dir, 'frontend/src/new.ts'))
-    expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
+    expect(await run(dir, 'build-frontend')).toEqual(['build-frontend'])
   })
 
-  it('repairs upstream outputs without rebuilding a consumer of identical bytes', () => {
+  it('repairs upstream outputs without rebuilding a consumer of identical bytes', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     rmSync(join(dir, 'frontend/src/generated/contracts/wire.ts'))
-    expect(run(dir, 'build-frontend')).toEqual(['generate-contracts'])
+    expect(await run(dir, 'build-frontend')).toEqual(['generate-contracts'])
     expect(existsSync(join(dir, 'frontend/src/generated/contracts/wire.ts'))).toBe(true)
   })
 
-  it('ignores an unrelated task edit but rebuilds after its own recipe changes', () => {
+  it('ignores an unrelated task edit but rebuilds after its own recipe changes', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     const file = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
     config.tasks.site.cmds.push('echo unrelated')
     writeFileSync(file, Bun.YAML.stringify(config))
-    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(await run(dir, 'build-frontend')).toEqual([])
     config.tasks['build-frontend'].env = { BUILD_OPTION: 'changed' }
     writeFileSync(file, Bun.YAML.stringify(config))
-    expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
+    expect(await run(dir, 'build-frontend')).toEqual(['build-frontend'])
   })
 
-  it('rebuilds the backend after a migration changes but ignores a test-only edit', () => {
+  it('rebuilds the backend after a migration changes but ignores a test-only edit', async () => {
     const dir = fixture()
-    expect(run(dir, 'build-backend')).toContain('build-backend')
-    expect(run(dir, 'build-backend')).toEqual([])
+    expect(await run(dir, 'build-backend')).toContain('build-backend')
+    expect(await run(dir, 'build-backend')).toEqual([])
     write(dir, 'backend/main_test.go', 'test edit')
-    expect(run(dir, 'build-backend')).toEqual([])
+    expect(await run(dir, 'build-backend')).toEqual([])
     write(dir, 'backend/internal/hub/store/sqlite/db/migrations/001.sql', 'changed SQL')
-    expect(run(dir, 'build-backend')).toEqual(['generate-sqlc-hub', 'build-backend'])
+    expect(await run(dir, 'build-backend')).toEqual(['generate-sqlc-hub', 'build-backend'])
   })
 
-  it('rechecks the host binary after a Docker build', () => {
+  it('rechecks the host binary after a Docker build', async () => {
     const dir = fixture()
-    run(dir, 'build-backend')
-    run(dir, 'build-backend-docker')
-    expect(run(dir, 'build-backend')).toEqual(hostPlatform.os === 'windows'
+    await run(dir, 'build-backend')
+    await run(dir, 'build-backend-docker')
+    expect(await run(dir, 'build-backend')).toEqual(hostPlatform.os === 'windows'
       ? []
       : ['build-backend'])
   })
@@ -953,7 +966,7 @@ describe('task build cache', () => {
     'build-backend-docker',
     'lint-backend',
     'lint-backend-cross-os',
-  ])('invalidates %s when a CLI embed changes', (target) => {
+  ])('invalidates %s when a CLI embed changes', async (target) => {
     const dir = fixture()
     const guide = 'backend/internal/cli/control/cmd/guide/agent-guide.md'
     const completion = 'backend/cmd/leapmux/completion_elvish.elv'
@@ -961,14 +974,14 @@ describe('task build cache', () => {
     write(dir, guide, 'original guide')
     write(dir, completion, '# original completion')
     write(dir, nushellCompletion, '# original Nushell completion')
-    expect(run(dir, target)).toContain(target)
-    expect(run(dir, target)).toEqual([])
+    expect(await run(dir, target)).toContain(target)
+    expect(await run(dir, target)).toEqual([])
     write(dir, guide, 'revised guide')
-    expect(run(dir, target)).toEqual([target])
+    expect(await run(dir, target)).toEqual([target])
     write(dir, completion, '# revised completion')
-    expect(run(dir, target)).toEqual([target])
+    expect(await run(dir, target)).toEqual([target])
     write(dir, nushellCompletion, '# revised Nushell completion')
-    expect(run(dir, target)).toEqual([target])
+    expect(await run(dir, target)).toEqual([target])
   })
 
   it.each([
@@ -977,35 +990,33 @@ describe('task build cache', () => {
     'lint-backend',
     'lint-backend-cross-os',
     'build-desktop-sidecar',
-  ])('re-embeds skills and invalidates %s when a skill source changes', (target) => {
+  ])('re-embeds skills and invalidates %s when a skill source changes', async (target) => {
     const dir = fixture()
     cpSync(join(root, 'scripts/sync-generated.mjs'), join(dir, 'scripts/sync-generated.mjs'))
     const file = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
-    const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    config.tasks['embed-skills'].cmds = production.tasks['embed-skills'].cmds
+    config.tasks['embed-skills'].cmds = productionTaskfile.tasks['embed-skills'].cmds
     writeFileSync(file, Bun.YAML.stringify(config))
     write(dir, 'versions.env', '')
     write(dir, 'backend/internal/skills/catalog.embed', 'package catalog\n\nimport "embed"\n\n//go:embed files\nvar FS embed.FS\n')
     write(dir, 'skills/leapmux/SKILL.md', '# original skill\n')
-    expect(run(dir, target)).toContain(target)
+    expect(await run(dir, target)).toContain(target)
     expect(readFileSync(join(dir, 'backend/internal/skills/generated/catalog/files/leapmux/SKILL.md'), 'utf8')).toBe('# original skill\n')
-    expect(run(dir, target)).toEqual([])
+    expect(await run(dir, target)).toEqual([])
     write(dir, 'skills/leapmux/SKILL.md', '# revised skill\n')
-    expect(run(dir, target)).toEqual([target])
+    expect(await run(dir, target)).toEqual([target])
     expect(readFileSync(join(dir, 'backend/internal/skills/generated/catalog/files/leapmux/SKILL.md'), 'utf8')).toBe('# revised skill\n')
-    expect(run(dir, target)).toEqual([])
+    expect(await run(dir, target)).toEqual([])
     write(dir, 'backend/internal/skills/catalog.embed', 'package catalog\n\nimport "embed"\n\n// Revised comment\n//go:embed files\nvar FS embed.FS\n')
-    expect(run(dir, target)).toEqual([target])
-    expect(run(dir, target)).toEqual([])
+    expect(await run(dir, target)).toEqual([target])
+    expect(await run(dir, target)).toEqual([])
   })
 
-  it('exports the Docker target and CGO options to the Go compiler', () => {
+  it('exports the Docker target and CGO options to the Go compiler', async () => {
     const dir = fixture()
     const file = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
-    const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    const dockerBuild = production.tasks['build-backend-docker'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('go build'))
+    const dockerBuild = productionTaskfile.tasks['build-backend-docker'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('go build'))
     const task = config.tasks['build-backend-docker']
     task.cmds = task.cmds.map(cmd => cmd === 'bun fixture.mjs build-backend-docker'
       ? dockerBuild.replace('go build', 'bun record-env.mjs')
@@ -1017,24 +1028,23 @@ const { CGO_ENABLED, GOOS, GOARCH } = process.env
 writeFileSync('observed.json', JSON.stringify({ CGO_ENABLED, GOOS, GOARCH }))
 writeFileSync('../leapmux', 'docker')
 `)
-    run(dir, 'build-backend-docker')
+    await run(dir, 'build-backend-docker')
     expect(JSON.parse(readFileSync(join(dir, 'backend/observed.json'), 'utf8'))).toEqual({ CGO_ENABLED: '0', GOOS: 'linux', GOARCH: 'amd64' })
   })
 
-  it('detects a source rename even when its content stays the same', () => {
+  it('detects a source rename even when its content stays the same', async () => {
     const dir = fixture()
-    run(dir, 'build-frontend')
+    await run(dir, 'build-frontend')
     renameSync(join(dir, 'frontend/src/app.ts'), join(dir, 'frontend/src/moved.ts'))
-    expect(run(dir, 'build-frontend')).toEqual(['build-frontend'])
+    expect(await run(dir, 'build-frontend')).toEqual(['build-frontend'])
   })
 
-  it('passes build metadata as data through build-backend', () => {
+  it('passes build metadata as data through build-backend', async () => {
     const dir = fixture()
-    run(dir, 'build-backend')
+    await run(dir, 'build-backend')
     const file = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
-    const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    const command = production.tasks['build-backend'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('go build'))
+    const command = productionTaskfile.tasks['build-backend'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('go build'))
     config.tasks['build-backend'].cmds = config.tasks['build-backend'].cmds.map(cmd =>
       cmd === 'bun fixture.mjs build-backend'
         ? command.replace('go build', 'bun metadata.mjs')
@@ -1046,7 +1056,7 @@ import { writeFileSync } from 'node:fs'
 writeFileSync('metadata-result', JSON.stringify({ args: process.argv.slice(2) }))
 `)
     const branch = 'literal$((1+2))$(>injected)'
-    run(dir, 'build-backend', `BRANCH=${branch}`)
+    await run(dir, 'build-backend', `BRANCH=${branch}`)
     expect(existsSync(join(dir, 'backend', 'injected'))).toBe(false)
     const result = JSON.parse(readFileSync(join(dir, 'backend', 'metadata-result'), 'utf8'))
     expect(result.args.join(' ')).toContain(branch)
@@ -1056,8 +1066,7 @@ writeFileSync('metadata-result', JSON.stringify({ args: process.argv.slice(2) })
     const dir = fixture()
     const configPath = join(dir, 'Taskfile.yaml')
     const config = Bun.YAML.parse(readFileSync(configPath, 'utf8'))
-    const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
-    config.tasks['install-frontend-deps'].cmds = production.tasks['install-frontend-deps'].cmds
+    config.tasks['install-frontend-deps'].cmds = productionTaskfile.tasks['install-frontend-deps'].cmds
     writeFileSync(configPath, Bun.YAML.stringify(config))
     write(dir, 'package/package.json', JSON.stringify({ name: 'cache-fixture', version: '1.0.0' }))
     write(dir, 'package/index.js', 'export const value = 42')

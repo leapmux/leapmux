@@ -31,6 +31,7 @@ func waitForGitIndexObservation(t *testing.T, ctx context.Context, entered <-cha
 	}
 }
 func TestCheckoutIndexLockRechecksCommonDirectoryAfterWaiting(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	first, second := initRepo(t), initRepo(t)
 	firstAdmin, secondAdmin := filepath.Join(t.TempDir(), "admin-first"), filepath.Join(t.TempDir(), "admin-second")
@@ -89,6 +90,7 @@ func TestCheckoutIndexLockRechecksCommonDirectoryAfterWaiting(t *testing.T) {
 	assert.False(t, refs["refs/heads/must-not-create"])
 }
 func TestCheckoutIndexLockCancellationAfterLookupSkipsMutation(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	repo := initRepo(t)
 	info, err := queryGitPathInfo(t.Context(), repo)
@@ -129,6 +131,7 @@ func TestCheckoutIndexLockCancellationAfterLookupSkipsMutation(t *testing.T) {
 	assert.False(t, called.Load(), "a canceled operation must not enter its mutation callback")
 }
 func TestCreatedBranchFailureDoesNotOwnAnEarlierSuccessfulBranch(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	repo := initRepo(t)
 	run(t, repo, "git", "checkout", "-b", "earlier-choice")
@@ -186,6 +189,7 @@ func TestCreatedBranchFailureDoesNotOwnAnEarlierSuccessfulBranch(t *testing.T) {
 	assert.Equal(t, strings.TrimSpace(earlierRef), strings.TrimSpace(ref))
 }
 func TestCreatedBranchRollbackPreservesALaterSuccessfulCheckout(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	repo := initRepo(t)
 	run(t, repo, "git", "branch", "later-choice")

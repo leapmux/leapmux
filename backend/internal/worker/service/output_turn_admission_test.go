@@ -195,8 +195,10 @@ func TestChildSessionSetterSerializesChildRetirementAndReplacement(t *testing.T)
 		mutation.Unlock()
 		t.Fatal("the child setter did not hold its root mutation lease")
 	}
+	started := make(chan struct{})
 	replacementFinished := make(chan *agentOutputSink, 1)
 	go func() {
+		close(started)
 		root.CleanupChildAgent(childID)
 		root.ChildSink(childID)
 		root.childMu.Lock()
@@ -204,14 +206,19 @@ func TestChildSessionSetterSerializesChildRetirementAndReplacement(t *testing.T)
 		root.childMu.Unlock()
 		replacementFinished <- replacement
 	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the competing child cleanup goroutine did not start")
+	}
 	var replacement *agentOutputSink
 	crossed := false
-	// This guard releases the held setter after the test checks the competing operation.
-	// It does not advance a provider timer or determine an activity state.
+	// Release the held setter after giving the competing cleanup goroutine time
+	// to block on the root mutation lease (or fail immediately if unserialized).
 	select {
 	case replacement = <-replacementFinished:
 		crossed = true
-	case <-time.After(30 * time.Second):
+	case <-time.After(200 * time.Millisecond):
 	}
 	release()
 	select {

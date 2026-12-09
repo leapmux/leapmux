@@ -9,9 +9,7 @@ import {
 } from './src/lib/browserStorage'
 import { setCRDTBridge } from './src/lib/crdt'
 import { _resetDiagramFontsForTests } from './src/lib/diagramFontStore'
-import * as pierreSurfaceModule from './src/lib/pierreSurface'
-import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from './src/lib/pierreSurfaceLoader'
-import { resetPierreWorkerPoolForTests } from './src/lib/pierreWorkerPool'
+import { _resetPierreSurfaceLoaderForTests } from './src/lib/pierreSurfaceLoader'
 import { _resetSyntaxThemeForTests } from './src/lib/syntaxThemeStore'
 import { settle } from './src/test-support/async'
 import { installTestBridge, TEST_USER_ID } from './src/test-support/crdtBridge'
@@ -37,10 +35,6 @@ window.scrollTo = () => {}
 // replies of its worker module (`holdWorkerReplies`). A test that stubs its own
 // Worker restores this one with `vi.unstubAllGlobals()`.
 installAnsweringWorkers()
-
-// Preload the lazy Pierre surface module so synchronous-mount unit tests keep
-// deterministic timing; tests covering async chunk loading clear it explicitly.
-_setPierreSurfaceModuleForTests(pierreSurfaceModule)
 
 // Refuse every request to the jsdom document host (`http://localhost:3000`).
 // Any process on this machine can listen there, and a 401 from it signs the
@@ -109,13 +103,11 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  // Terminate the Pierre worker pool, reset handler state, and clear syntax
-  // polarity overrides before draining worker stand-ins so pending pool timers
-  // do not outlive jsdom teardown.
-  resetPierreWorkerPoolForTests()
+  // Terminate the Pierre worker pool (if loaded), reset handler state, and
+  // clear syntax polarity overrides before draining worker stand-ins so
+  // pending pool timers do not outlive jsdom teardown.
+  _resetPierreSurfaceLoaderForTests()
   runWorkerResetHooks()
-  _setPierreSurfaceImporterForTests(null)
-  _setPierreSurfaceModuleForTests(pierreSurfaceModule)
   _resetSyntaxThemeForTests()
   // Also clears `renderMermaid.ts` caches via its registered reset hook.
   // Importing `renderMermaid.ts` directly here is impossible because setup runs

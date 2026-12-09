@@ -3,6 +3,7 @@ import { registerCustomTheme } from '@pierre/diffs'
 import { WorkerPoolManager } from '@pierre/diffs/worker'
 import { highlightsStatus } from './highlightsEngine'
 import { canUsePierreWorkerPool, PIERRE_TOKENIZE_MAX_LINE_LENGTH } from './pierreConstants'
+import { _registerPierrePoolResetHookForTests } from './pierreSurfaceLoader'
 import { LOADABLE_SYNTAX_THEMES, loadSyntaxTheme } from './syntaxThemes'
 import { syntaxThemePair } from './syntaxThemeState'
 import { onSyntaxThemeApplied } from './syntaxThemeStore'
@@ -83,3 +84,5 @@ export function resetPierreWorkerPoolForTests(): void {
     poolSingleton = undefined
   }
 }
+
+_registerPierrePoolResetHookForTests(resetPierreWorkerPoolForTests)

@@ -28,6 +28,7 @@ import {
   normalizePierreLineSelection,
   ReadResultView,
 } from './ReadResultView'
+import '~/test-support/preloadPierreSurface'
 
 afterEach(() => {
   vi.unstubAllGlobals()

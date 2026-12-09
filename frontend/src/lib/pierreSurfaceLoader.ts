@@ -12,6 +12,8 @@ export const PIERRE_SURFACE_RETRY_COOLDOWN_MS = 30_000
 
 const defaultImporter = (): Promise<PierreSurfaceModule> => import('./pierreSurface')
 let importer: () => Promise<PierreSurfaceModule> = defaultImporter
+let defaultTestModule: PierreSurfaceModule | undefined
+const poolResetHooks = new Set<() => void>()
 
 const [surfaceModule, setSurfaceModule] = createSignal<PierreSurfaceModule | undefined>(undefined)
 const [loadStatus, setLoadStatus] = createSignal<PierreSurfaceLoadStatus>('idle')
@@ -99,6 +101,25 @@ export function usePierreRuntime(needed: Accessor<boolean>): void {
     if (wasm !== 'unavailable' && canUsePierreWorkerPool() && untrack(surfaceModule) === undefined)
       void ensurePierreSurfaceLoaded({ respectCooldown: true })
   }))
+}
+
+/** Test hook: register a cleanup callback (such as terminating the worker pool) to run between tests. */
+export function _registerPierrePoolResetHookForTests(reset: () => void): void {
+  poolResetHooks.add(reset)
+}
+
+/** Test hook: preload `pierreSurface` as the default state restored between tests in the current file. */
+export function _setDefaultPierreSurfaceModuleForTests(mod: PierreSurfaceModule | undefined): void {
+  defaultTestModule = mod
+  _setPierreSurfaceModuleForTests(mod)
+}
+
+/** Test hook: reset pool listeners, custom importer, and cached module back to the file default. */
+export function _resetPierreSurfaceLoaderForTests(): void {
+  for (const reset of poolResetHooks)
+    reset()
+  importer = defaultImporter
+  _setPierreSurfaceModuleForTests(defaultTestModule)
 }
 
 /** Test hook: preload or clear the cached `pierreSurface` module. */

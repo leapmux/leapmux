@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest } from './highlightsEngine'
 import * as realPierreSurface from './pierreSurface'
 import {
+  _registerPierrePoolResetHookForTests,
+  _resetPierreSurfaceLoaderForTests,
+  _setDefaultPierreSurfaceModuleForTests,
   _setPierreSurfaceImporterForTests,
   _setPierreSurfaceModuleForTests,
   ensurePierreSurfaceLoaded,
@@ -150,5 +153,22 @@ describe('pierreSurfaceLoader', () => {
     resolveFresh(realPierreSurface)
     expect(await fresh).toBe(realPierreSurface)
     expect(pierreSurfaceLoadStatus()).toBe('ready')
+  })
+
+  it('restores the file default module and invokes pool reset hooks on loader reset', () => {
+    const resetPool = vi.fn()
+    _registerPierrePoolResetHookForTests(resetPool)
+    _setDefaultPierreSurfaceModuleForTests(realPierreSurface)
+    try {
+      _setPierreSurfaceModuleForTests(undefined)
+      expect(pierreSurfaceLoadStatus()).toBe('idle')
+      _resetPierreSurfaceLoaderForTests()
+      expect(resetPool).toHaveBeenCalledTimes(1)
+      expect(pierreSurfaceLoadStatus()).toBe('ready')
+      expect(pierreSurfaceModule()).toBe(realPierreSurface)
+    }
+    finally {
+      _setDefaultPierreSurfaceModuleForTests(undefined)
+    }
   })
 })

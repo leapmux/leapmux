@@ -21,8 +21,10 @@ import (
 )
 
 func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T) {
+	t.Parallel()
 	for _, condition := range []string{"advanced commit", "tracked change", "untracked file", "ignored file", "other live owner", "unreadable status", "different branch", "detached checkout", "locked worktree", "initialized submodule", "unchanged", "unowned existing worktree"} {
 		t.Run(condition, func(t *testing.T) {
+			t.Parallel()
 			repo := canonicalRepoDir(t)
 			require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("initial data\n"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("ignored.txt\n"), 0o600))
@@ -163,6 +165,7 @@ func configureRollbackFixtureRepository(t *testing.T, directory string) {
 }
 
 func TestAutomaticWorktreeRollback_RechecksInterruptionAfterIndexWait(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		interruption string
 		phase0       bool
@@ -177,6 +180,7 @@ func TestAutomaticWorktreeRollback_RechecksInterruptionAfterIndexWait(t *testing
 		{"none", true, false},
 	} {
 		t.Run(fmt.Sprintf("%s/phase0=%t", scenario.interruption, scenario.phase0), func(t *testing.T) {
+			t.Parallel()
 			svc, _, _ := setupTestService(t)
 			repo := canonicalRepoDir(t)
 			result := createWorktreeForTest(t, svc, repo, "late-interruption")
@@ -240,8 +244,10 @@ func TestAutomaticWorktreeRollback_RechecksInterruptionAfterIndexWait(t *testing
 }
 
 func TestAutomaticWorktreeRollback_PreservesUnprovedOrReplacedTracking(t *testing.T) {
+	t.Parallel()
 	for _, condition := range []string{"missing commit", "replaced tracking"} {
 		t.Run(condition, func(t *testing.T) {
+			t.Parallel()
 			svc, _, _ := setupTestService(t)
 			repo := canonicalRepoDir(t)
 			result := createWorktreeForTest(t, svc, repo, "proof-required")
@@ -268,6 +274,7 @@ func TestAutomaticWorktreeRollback_PreservesUnprovedOrReplacedTracking(t *testin
 }
 
 func TestAutomaticWorktreeRollback_CleansAnUntrackedOwnedCreation(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	repo := canonicalRepoDir(t)
 	plan, err := svc.validateCreateWorktree(t.Context(), createWorktreeValidation{workingDir: repo, branch: "not-yet-tracked"})

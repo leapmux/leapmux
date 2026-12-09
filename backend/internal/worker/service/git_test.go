@@ -59,12 +59,7 @@ func initRepo(t *testing.T) string {
 // initBareRepo creates a bare remote without background Git processes.
 func initBareRepo(t *testing.T, dir string) {
 	t.Helper()
-	run(t, dir, "git", "-c", "core.fsmonitor=false", "init", "--bare")
-	for key, value := range map[string]string{
-		"core.fsmonitor": "false", "gc.auto": "0", "maintenance.auto": "false",
-	} {
-		run(t, dir, "git", "config", key, value)
-	}
+	testutil.InitBareGitRepo(t, dir)
 }
 
 // run executes a command in the given directory.
@@ -7909,6 +7904,7 @@ func TestGetGitWorkingTreeState_ReportsCancellation(t *testing.T) {
 }
 
 func TestCreatedBranchRollbackPreservesAnotherActorsCommittedProgress(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	repo := initRepo(t)
 	plan, err := svc.validateCreateBranch(t.Context(), repo, "progressed-create", "")
@@ -7950,9 +7946,11 @@ func TestTrackedWorktreeRequiresACommonAdministrativeDirectory(t *testing.T) {
 }
 
 func TestCreatedBranchRollbackUsesItsOwnBaseAndKeepsConfigurationPolicy(t *testing.T) {
+	t.Parallel()
 	for _, detached := range []bool{false, true} {
 		for _, progressed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("detached=%t/progressed=%t", detached, progressed), func(t *testing.T) {
+				t.Parallel()
 				svc, _, _ := setupTestService(t)
 				repo := initRepo(t)
 				original := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
@@ -7998,8 +7996,10 @@ func TestCreatedBranchRollbackUsesItsOwnBaseAndKeepsConfigurationPolicy(t *testi
 }
 
 func TestCreatedBranchRollbackPreservesAnInUseOrUnprovedRef(t *testing.T) {
+	t.Parallel()
 	for _, condition := range []string{"another worktree", "missing initial evidence", "unreadable ref"} {
 		t.Run(condition, func(t *testing.T) {
+			t.Parallel()
 			svc, _, _ := setupTestService(t)
 			repo := initRepo(t)
 			plan, err := svc.validateCreateBranch(t.Context(), repo, "owned-keep", "")

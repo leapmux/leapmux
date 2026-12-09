@@ -22,6 +22,7 @@ import (
 )
 
 func TestBareRepositoryLifecycleKeepsCommonContext(t *testing.T) {
+	t.Parallel()
 	bare, checkout := newBareCheckout(t, "project.git")
 	svc, _, _ := setupTestService(t)
 	info, err := queryGitPathInfo(t.Context(), checkout)
@@ -96,6 +97,7 @@ func TestBareRepositoryLifecycleKeepsCommonContext(t *testing.T) {
 }
 
 func TestGitInfoSeparatesAttachedAndDisplay(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	a := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
 	label := a[:7]
@@ -170,6 +172,7 @@ func TestGitInfoSeparatesAttachedAndDisplay(t *testing.T) {
 }
 
 func TestGitAbsenceRejectsCleanupAndUnknownDiagnostics(t *testing.T) {
+	t.Parallel()
 	_, _, failure := gitutil.Capture(t.Context(), t.TempDir(), "rev-parse", "--show-toplevel")
 	var command *gitutil.CommandError
 	require.ErrorAs(t, failure, &command)
@@ -213,6 +216,7 @@ func TestConfigReadPreservesOperationalFailures(t *testing.T) {
 }
 
 func TestMutationFormattingKeepsFailureCauses(t *testing.T) {
+	t.Parallel()
 	cleanup := errors.New("cleanup failed")
 	cause := errors.Join(context.Canceled, cleanup)
 	err := wrapGitErr("check out branch", "native diagnostic\n", cause)
@@ -222,6 +226,7 @@ func TestMutationFormattingKeepsFailureCauses(t *testing.T) {
 }
 
 func TestSeparateAdminPlacementUsesCommonAnchor(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	primary := filepath.Join(base, "primary")
 	admin := filepath.Join(base, "admin-storage")

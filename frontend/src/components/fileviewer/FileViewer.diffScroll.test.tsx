@@ -11,6 +11,7 @@ import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/
 import { queryComposed } from '~/test-support/shadowDomQueries'
 import { readResp } from '~/test-support/workerRpcMocks'
 import { content as scrollContainerClass } from './FileViewer.css'
+import '~/test-support/preloadPierreSurface'
 
 // ---------------------------------------------------------------------------
 // The scroll position of a diff on the browser path

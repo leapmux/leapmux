@@ -140,10 +140,17 @@ runs:
           $env:RUNNER_TEMP,
           $env:TEMP,
           $env:USERPROFILE,
-          $env:LOCALAPPDATA
+          $env:LOCALAPPDATA,
+          'C:\Program Files\Git',
+          'C:\hostedtoolcache'
         ) | Where-Object { $_ } | Select-Object -Unique
+        $processes = @(
+          'git.exe', 'go.exe', 'sh.exe', 'bash.exe', 'pwsh.exe',
+          'bun.exe', 'node.exe', 'rustc.exe', 'cargo.exe'
+        )
         try {
           Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+          Add-MpPreference -ExclusionProcess $processes -ErrorAction SilentlyContinue
           Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
         } catch {
           Write-Host "Windows Defender exclusion skipped: $_"
@@ -307,7 +314,7 @@ runs:
       if: runner.os == 'Linux' && inputs.test-shells == 'true'
       shell: bash
       run: |
-        bash scripts/ci-apt.sh install busybox csh fish ksh nushell tcsh xonsh zsh
+        bash scripts/ci-apt.sh install busybox csh elvish fish ksh mksh nushell posh tcsh xonsh yash zsh
         # Ubuntu ships the Ash applet in busybox without a separate ash binary.
         shell_bin="$RUNNER_TEMP/leapmux-test-shells"
         mkdir -p "$shell_bin"
@@ -345,7 +352,7 @@ runs:
         HOMEBREW_NO_AUTO_UPDATE: '1'
         HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      run: brew install fish nushell xonsh zsh
+      run: brew install elvish fish mksh nushell posh xonsh yash zsh
 
     - name: Save the Homebrew download snapshot
       if: runner.os == 'macOS' && inputs.test-shells == 'true' && steps.homebrew-restore.outputs.save-required == 'true'
@@ -359,8 +366,8 @@ runs:
       shell: bash
       run: |
         case "$RUNNER_OS" in
-          Linux) shells=bash,zsh,sh,ash,dash,ksh,fish,csh,tcsh,nu,xonsh,pwsh ;;
-          macOS) shells=bash,zsh,sh,dash,ksh,fish,csh,tcsh,nu,xonsh,pwsh ;;
+          Linux) shells=bash,zsh,sh,ash,dash,ksh,fish,csh,tcsh,nu,elvish,xonsh,pwsh ;;
+          macOS) shells=bash,zsh,sh,dash,ksh,fish,csh,tcsh,nu,elvish,xonsh,pwsh ;;
           Windows) shells=powershell,pwsh,git-bash ;;
           *) printf 'Unsupported test runner %s\n' "$RUNNER_OS" >&2; exit 1 ;;
         esac
@@ -406,17 +413,21 @@ runs:
         fi
 
     - name: Locate the Windows dependency caches on the runner volume
-      # Place GOMODCACHE and BUN_INSTALL_CACHE_DIR on RUNNER_TEMP (D:, the same
-      # NTFS volume as the workspace and cache staging root) so cache activation
-      # moves them in O(1) instead of copying tens of thousands of files across
-      # drives on EXDEV, and bun install can hardlink on the same volume.
+      # Place GOMODCACHE, BUN_INSTALL_CACHE_DIR and GOTMPDIR on RUNNER_TEMP (D:,
+      # the local SSD volume shared with the workspace and cache staging root)
+      # so cache activation moves them in O(1) instead of copying tens of
+      # thousands of files across drives on EXDEV, bun install can hardlink on
+      # the same volume, and Go test binaries plus t.TempDir() avoid the slower
+      # OS volume (C:).
       if: runner.os == 'Windows'
       shell: bash
       run: |
+        mkdir -p "$RUNNER_TEMP/leapmux-go-tmp"
         win_temp="$(cygpath -w "$RUNNER_TEMP")"
         {
           echo "GOMODCACHE=$win_temp\\leapmux-go-mod"
           echo "BUN_INSTALL_CACHE_DIR=$win_temp\\leapmux-bun-cache"
+          echo "GOTMPDIR=$win_temp\\leapmux-go-tmp"
         } >> "$GITHUB_ENV"
 
     - name: Restore the dependency caches

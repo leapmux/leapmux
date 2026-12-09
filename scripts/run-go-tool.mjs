@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { constants } from 'node:os'
 import { basename, delimiter, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -8,6 +9,86 @@ import { GO_TOOL_NAMES } from './go-tools.mjs'
 import { testReportPath } from './test-results-path.mjs'
 
 const root = resolve(import.meta.dirname, '..')
+const BACKEND_MODULE = 'github.com/leapmux/leapmux'
+
+// Schedule the slowest Go test packages first when expanding `./...` so
+// `go test` starts them immediately alongside smaller packages instead of
+// reaching them late in alphabetical order and stranding them in a long tail.
+export const PRIORITY_GO_TEST_PACKAGES = [
+  './internal/worker/service',
+  './cmd/leapmux',
+  './internal/cli/control/cmd',
+  './internal/worker/browser',
+  './internal/worker/inputqueue',
+  './solo',
+  './internal/hub/store/mysql',
+  './internal/hub/store/postgres',
+  './internal/worker/gitutil',
+]
+
+export function orderGoTestPackages(packages, priority = PRIORITY_GO_TEST_PACKAGES) {
+  const rank = new Map(priority.map((pkg, index) => [pkg, index]))
+  const prioritized = []
+  const remaining = []
+  for (const pkg of packages) {
+    if (rank.has(pkg))
+      prioritized.push(pkg)
+    else
+      remaining.push(pkg)
+  }
+  prioritized.sort((a, b) => rank.get(a) - rank.get(b))
+  return [
+    ...prioritized,
+    ...remaining,
+  ]
+}
+
+function readGoModulePath(cwd) {
+  const goMod = join(cwd, 'go.mod')
+  if (!existsSync(goMod))
+    return null
+  const match = /^module\s+(\S+)/m.exec(readFileSync(goMod, 'utf8'))
+  return match?.[1] ?? null
+}
+
+function expandPriorityGoTestArgs(args, { cwd, env, run }) {
+  const separator = args.indexOf('--')
+  if (separator === -1)
+    return args
+  const wildcardIndex = args.indexOf('./...', separator + 1)
+  if (wildcardIndex === -1)
+    return args
+  const modulePath = readGoModulePath(cwd)
+  if (modulePath !== BACKEND_MODULE)
+    return args
+  const listed = run('go', ['list', './...'], {
+    cwd,
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  if (listed.error || listed.status !== 0)
+    return args
+  const packages = listed.stdout
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map((pkg) => {
+      if (pkg === modulePath)
+        return '.'
+      return pkg.startsWith(`${modulePath}/`)
+        ? `./${pkg.slice(modulePath.length + 1)}`
+        : pkg
+    })
+  if (packages.length === 0)
+    return args
+  const ordered = orderGoTestPackages(packages)
+  return [
+    ...args.slice(0, wildcardIndex),
+    ...ordered,
+    ...args.slice(wildcardIndex + 1),
+  ]
+}
 
 function exitStatus(result) {
   if (result.error)
@@ -62,9 +143,13 @@ export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), en
     throw new Error(`Go returned an invalid executable path for ${name}.`)
   // Match go tool: subprocesses use the Go toolchain that compiled the tool.
   const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
-  return exitStatus(run(executable, args, {
+  const toolEnv = { ...env, [pathKey]: `${join(GOROOT, 'bin')}${delimiter}${env[pathKey] ?? ''}` }
+  const toolArgs = name === 'gotestsum'
+    ? expandPriorityGoTestArgs(args, { cwd, env: toolEnv, run })
+    : args
+  return exitStatus(run(executable, toolArgs, {
     cwd,
-    env: { ...env, [pathKey]: `${join(GOROOT, 'bin')}${delimiter}${env[pathKey] ?? ''}` },
+    env: toolEnv,
     stdio: 'inherit',
   }))
 }

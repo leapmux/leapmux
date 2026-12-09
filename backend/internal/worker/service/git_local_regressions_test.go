@@ -172,6 +172,7 @@ func TestMergedBranchInspectionParity(t *testing.T) {
 	for _, checkout := range checkouts {
 		for _, merge := range merges {
 			t.Run(checkout.label+"/"+merge.label, func(t *testing.T) {
+				t.Parallel()
 				svc, _, _ := setupTestService(t)
 				repo := initRepo(t)
 				remote := t.TempDir()

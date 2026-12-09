@@ -4,7 +4,7 @@ import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GO_TOOL_MODULES } from './go-tools.mjs'
-import { runGoTool } from './run-go-tool.mjs'
+import { orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, runGoTool } from './run-go-tool.mjs'
 import { scratchDirectories } from './test-support.mjs'
 
 const scratch = scratchDirectories()
@@ -223,5 +223,82 @@ func main() {
         { status: 0, stdout },
       ]).run })).toThrow('invalid executable path')
     }
+  })
+
+  it('orders slow backend packages ahead of alphabetical order', () => {
+    expect(orderGoTestPackages([
+      './alpha',
+      './solo',
+      './cmd/leapmux',
+      './zeta',
+      './internal/worker/service',
+    ])).toEqual([
+      './internal/worker/service',
+      './cmd/leapmux',
+      './solo',
+      './alpha',
+      './zeta',
+    ])
+  })
+
+  it('expands backend ./... with slow packages first for gotestsum', () => {
+    const cwd = scratch.create('backend-module')
+    writeFileSync(join(cwd, 'go.mod'), 'module github.com/leapmux/leapmux\ngo 1.27.0\n')
+    const listed = {
+      status: 0,
+      stdout: [
+        'github.com/leapmux/leapmux',
+        'github.com/leapmux/leapmux/alpha',
+        'github.com/leapmux/leapmux/cmd/leapmux',
+        'github.com/leapmux/leapmux/internal/worker/service',
+      ].join('\n'),
+    }
+    const context = fixture([
+      host,
+      built,
+      listed,
+      { status: 0 },
+    ])
+    expect(runGoTool('gotestsum', [
+      '--format',
+      'pkgname',
+      '--',
+      '-vet=off',
+      './...',
+    ], {
+      cwd,
+      env: { PATH: '/bin' },
+      run: context.run,
+    })).toBe(0)
+    expect(context.calls[2].command).toBe('go')
+    expect(context.calls[2].args).toEqual(['list', './...'])
+    expect(context.calls[3].args).toEqual([
+      '--format',
+      'pkgname',
+      '--',
+      '-vet=off',
+      './internal/worker/service',
+      './cmd/leapmux',
+      '.',
+      './alpha',
+    ])
+    expect(PRIORITY_GO_TEST_PACKAGES[0]).toBe('./internal/worker/service')
+  })
+
+  it('falls back to ./... when go list fails', () => {
+    const cwd = scratch.create('backend-module-list-fail')
+    writeFileSync(join(cwd, 'go.mod'), 'module github.com/leapmux/leapmux\ngo 1.27.0\n')
+    const context = fixture([
+      host,
+      built,
+      { status: 1, stdout: '' },
+      { status: 0 },
+    ])
+    expect(runGoTool('gotestsum', ['--', './...'], {
+      cwd,
+      env: { PATH: '/bin' },
+      run: context.run,
+    })).toBe(0)
+    expect(context.calls[3].args).toEqual(['--', './...'])
   })
 })
