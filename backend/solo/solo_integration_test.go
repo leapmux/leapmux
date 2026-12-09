@@ -396,7 +396,7 @@ func TestSoloStart_KeepsItsWorkerAcrossRestarts(t *testing.T) {
 func requireOnlineWorkerID(t *testing.T, listenURL string) string {
 	t.Helper()
 	client := localWorkerManagementClient(t, listenURL)
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 
 	var workerID string
 	require.Eventually(t, func() bool {

@@ -1478,7 +1478,7 @@ func TestInitialBringUpCancellationPreservesJoinedIndependentFailure(t *testing.
 	cfg := soloStartEnv(t, false)
 	d := newTestDeps()
 	serveUntilKilled(t, d, nil)
-	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	ctx, cancel := context.WithTimeout(t.Context(), soloTestTimeout)
 	defer cancel()
 	entered := make(chan struct{})
 	failure := errors.New("initial worker database failed independently")
@@ -1496,7 +1496,8 @@ func TestInitialBringUpCancellationPreservesJoinedIndependentFailure(t *testing.
 func TestStartupJoinPreservesLateIndependentWorkerFailure(t *testing.T) {
 	cfg := soloStartEnv(t, false)
 	d := newTestDeps()
-	deadline := testutil.DeadlineContext(t)
+	deadline, deadlineCancel := context.WithTimeout(t.Context(), soloTestTimeout)
+	defer deadlineCancel()
 	ctx, cancel := context.WithCancel(deadline)
 	defer cancel()
 	entered, releaseWorker, hubStopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -1708,7 +1709,7 @@ func TestCombinedWorkerCompletionReportsItsCause(t *testing.T) {
 				rc.OnConnectionState(worker.ConnectionState{Connected: true})
 				return test.run(ctx)
 			}
-			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			ctx, cancel := context.WithTimeout(t.Context(), soloTestTimeout)
 			defer cancel()
 			inst, startErr := startForTest(ctx, cfg, d.deps)
 			if inst != nil {
@@ -2351,7 +2352,7 @@ func TestUnexpectedWorkerExitEndsCombinedInstance(t *testing.T) {
 			t.Run(fmt.Sprintf("ready=%t/error=%v", ready, workerErr), func(t *testing.T) {
 				cfg := soloStartEnv(t, false)
 				d := newTestDeps()
-				ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+				ctx, cancel := context.WithTimeout(t.Context(), soloTestTimeout)
 				defer cancel()
 				entered, releaseWorker := make(chan struct{}), make(chan struct{})
 				d.runWorker = func(workerCtx context.Context, rc worker.RunConfig) error {
@@ -2436,7 +2437,7 @@ func TestDeferredDevSetupPublishesCompletionAndFailure(t *testing.T) {
 			d := newTestDeps()
 			clock := testutil.NewQuartzMock(t)
 			d.clock = clock
-			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			ctx, cancel := context.WithTimeout(t.Context(), soloTestTimeout)
 			defer cancel()
 			created := clock.Trap().NewTicker(workerSetupPollTag)
 			defer created.Close()
@@ -2484,7 +2485,8 @@ func TestDeferredDevSetupPreservesIndependentFailureDuringStop(t *testing.T) {
 	d := newTestDeps()
 	clock := testutil.NewQuartzMock(t)
 	d.clock = clock
-	ctx := testutil.DeadlineContext(t)
+	ctx, cancel := context.WithTimeout(t.Context(), soloTestTimeout)
+	defer cancel()
 	created := clock.Trap().NewTicker(workerSetupPollTag)
 	defer created.Close()
 	entered := make(chan struct{})

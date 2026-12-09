@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
@@ -75,7 +74,8 @@ func TestInstanceInspectBusyWork_WiredInspectorAndExitCleanup(t *testing.T) {
 		}
 	}
 
-	testCtx := testutil.DeadlineContext(t)
+	testCtx, cancel := context.WithTimeout(t.Context(), soloTestTimeout)
+	defer cancel()
 	inst, err := startForTest(testCtx, cfg, d.deps)
 	require.NoError(t, err)
 	t.Cleanup(func() {

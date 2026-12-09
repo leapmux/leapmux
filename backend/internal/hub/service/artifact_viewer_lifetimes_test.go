@@ -33,7 +33,7 @@ func TestArtifactViewerCloseProofSurvivesInventoryAndCompaction(t *testing.T) {
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			publishing := mode == "publish before deletion" || mode == "deletion before publish"
 			deletingTarget := mode == "move before target deletion" || mode == "target deletion before move"
 			deletionFirst := mode == "source deletion before move" || mode == "target deletion before move" || mode == "deletion before publish"
@@ -437,7 +437,7 @@ func (r artifactViewerHintReader) Get(ctx context.Context, owner userid.UserID, 
 
 func TestArtifactViewerReceiptCloseRetriesAfterACommittedPlacementChange(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "viewer-owner")
 	owner := userid.MustNew(user.ID)
