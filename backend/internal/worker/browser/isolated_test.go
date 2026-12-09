@@ -41,39 +41,31 @@ func emitSelectReport(f *sessionFixture, p *Page, contextID int, popupID string)
 func TestIsolatedWorldInstallsTheBindingBeforeTheScript(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
-	var order []string
-	for _, method := range []string{"Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument"} {
-		f.server.hook(method, func(params json.RawMessage) (any, error) {
-			f.mu.Lock()
-			order = append(order, method)
-			f.mu.Unlock()
-			if method == "Page.addScriptToEvaluateOnNewDocument" {
-				var p struct {
-					WorldName      string `json:"worldName"`
-					RunImmediately bool   `json:"runImmediately"`
-					Source         string `json:"source"`
-				}
-				_ = json.Unmarshal(params, &p)
-				assert.Equal(t, isolatedWorldName, p.WorldName, "the script never runs in the page's own world")
-				assert.True(t, p.RunImmediately)
-				assert.Contains(t, p.Source, selectBinding)
-				return map[string]any{"identifier": "1"}, nil
-			}
-			var p struct {
-				Name                 string `json:"name"`
-				ExecutionContextName string `json:"executionContextName"`
-			}
-			_ = json.Unmarshal(params, &p)
-			assert.Equal(t, selectBinding, p.Name)
-			assert.Equal(t, isolatedWorldName, p.ExecutionContextName, "the binding exists in LeapMux's world only")
-			return nil, nil
-		})
-	}
 	s := f.session("tab-world", "")
 	f.open(s)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	assert.Equal(t, []string{"Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument"}, order)
+	// Read callLog rather than recording inside hook callbacks: fakeCDPServer
+	// records arrival order in callLog and runs hook callbacks concurrently.
+	calls := f.server.callLog("Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument")
+	require.Len(t, calls, 2)
+	assert.Equal(t, []string{"Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument"}, []string{calls[0].method, calls[1].method})
+
+	var binding struct {
+		Name                 string `json:"name"`
+		ExecutionContextName string `json:"executionContextName"`
+	}
+	require.NoError(t, json.Unmarshal(calls[0].params, &binding))
+	assert.Equal(t, selectBinding, binding.Name)
+	assert.Equal(t, isolatedWorldName, binding.ExecutionContextName, "the binding exists in LeapMux's world only")
+
+	var script struct {
+		WorldName      string `json:"worldName"`
+		RunImmediately bool   `json:"runImmediately"`
+		Source         string `json:"source"`
+	}
+	require.NoError(t, json.Unmarshal(calls[1].params, &script))
+	assert.Equal(t, isolatedWorldName, script.WorldName, "the script never runs in the page's own world")
+	assert.True(t, script.RunImmediately)
+	assert.Contains(t, script.Source, selectBinding)
 }
 
 func TestSelectPopupFromLeapMuxsWorld(t *testing.T) {

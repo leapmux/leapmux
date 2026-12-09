@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 func TestWorkerPinListForwardsItsArguments(t *testing.T) {
@@ -83,7 +84,7 @@ func TestWorkerPinListAndGetDistinguishReadErrorsFromMissingPins(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	stateDir, err := accountpaths.StateDirForDataDir(workerDir)
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(stateDir, 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(stateDir))
 	path := filepath.Join(stateDir, "cross-worker-pins.json")
 	require.NoError(t, os.WriteFile(path, []byte("{invalid"), 0o600))
 	list := []string{"worker", "cross-worker-pins", "list", "--data-dir=" + workerDir}
