@@ -55,6 +55,10 @@ func TestDownloadInProgressOnARealPageEndsWithItsContext(t *testing.T) {
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 
 	s := h.open("tab-slow-download", srv.URL+"/")
+	waitState(t, s, "the download link", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "slow download"
+	})
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
 	selectorClick(t, ctx, s, "#dl")

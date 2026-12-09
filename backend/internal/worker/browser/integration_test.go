@@ -52,8 +52,27 @@ func newHarness(t *testing.T, configure ...func(*browser.ManagerConfig)) *harnes
 		fn(&cfg)
 	}
 	m := browser.NewManager(cfg)
+	// Registered before Shutdown so it runs after it (cleanup is LIFO).
+	// Windows holds Chromium's Collaboration/MessageDB for a moment after
+	// the process tree exits. t.TempDir's RemoveAll then fails the test even
+	// when every assertion passed.
+	t.Cleanup(func() { retryRemoveAll(t, dataDir) })
 	t.Cleanup(func() { m.Shutdown(10 * time.Second) })
 	return &harness{t: t, manager: m, dataDir: dataDir}
+}
+
+// retryRemoveAll removes dir, retrying while Windows still holds Chromium's
+// profile files open.
+func retryRemoveAll(t *testing.T, dir string) {
+	t.Helper()
+	var err error
+	for range 50 {
+		if err = os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("remove %s: %v", dir, err)
 }
 
 func (h *harness) open(tabID, url string) *browser.Session {

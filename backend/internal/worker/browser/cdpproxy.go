@@ -183,7 +183,8 @@ func (s *Session) OpenCDPEndpoint(ctx context.Context, actor Actor) (*leapmuxv1.
 	s.cdp.pruneLocked(now)
 	s.cdp.evictExcessTokensLocked()
 	expires := now.Add(cdpEndpointTTL)
-	s.cdp.tokens[token] = cdpToken{expires: expires, opener: actor}
+	s.cdp.minted++
+	s.cdp.tokens[token] = cdpToken{expires: expires, opener: actor, minted: s.cdp.minted}
 	return &leapmuxv1.OpenBrowserCdpEndpointResponse{WsUrl: s.cdp.url(token), ExpiresUnixMs: expires.UnixMilli()}, nil
 }
 
@@ -266,6 +267,7 @@ type cdpEndpoint struct {
 
 	tokens  map[string]cdpToken
 	clients map[*cdpClient]struct{}
+	minted  uint64
 	closed  bool
 }
 
@@ -275,6 +277,10 @@ type cdpEndpoint struct {
 type cdpToken struct {
 	expires time.Time
 	opener  Actor
+	// minted orders tokens that share an expiry. Windows' clock can return
+	// the same Now for a tight mint loop; eviction then drops the earliest
+	// minted first, which is the URL the caller has held longest.
+	minted uint64
 }
 
 // newCDPToken returns cdpTokenBytes random bytes in base64url.
@@ -318,14 +324,17 @@ func (ep *cdpEndpoint) pruneLocked(now time.Time) {
 }
 
 // evictExcessTokensLocked keeps ep.tokens below maxCDPTokens by dropping the
-// earliest-expiring tokens first.
+// earliest-expiring tokens first, and the earliest minted among those that
+// share an expiry.
 func (ep *cdpEndpoint) evictExcessTokensLocked() {
 	for len(ep.tokens) >= maxCDPTokens {
 		var oldestToken string
 		var oldestExpiry time.Time
+		var oldestMinted uint64
 		for candidate, t := range ep.tokens {
-			if oldestToken == "" || t.expires.Before(oldestExpiry) {
-				oldestToken, oldestExpiry = candidate, t.expires
+			if oldestToken == "" || t.expires.Before(oldestExpiry) ||
+				(t.expires.Equal(oldestExpiry) && t.minted < oldestMinted) {
+				oldestToken, oldestExpiry, oldestMinted = candidate, t.expires, t.minted
 			}
 		}
 		if oldestToken == "" {
