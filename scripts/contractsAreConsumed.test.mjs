@@ -380,9 +380,47 @@ describe('wordPattern', () => {
   })
 })
 
+const wordIndexCache = new WeakMap()
+
+/** Map each identifier token (`\w+`) to the sources that contain it, once per array. */
+function candidateSourcesForSymbol(sources, symbol) {
+  let index = wordIndexCache.get(sources)
+  if (!index) {
+    index = new Map()
+    for (const source of sources) {
+      const seen = new Set(source.text.match(/\w+/g))
+      for (const word of seen) {
+        let bucket = index.get(word)
+        if (!bucket) {
+          bucket = []
+          index.set(word, bucket)
+        }
+        bucket.push(source)
+      }
+    }
+    wordIndexCache.set(sources, index)
+  }
+  const tokens = symbol.match(/\w+/g)
+  if (!tokens || tokens.length === 0)
+    return sources
+  // Intersect by starting from the smallest candidate bucket across all word tokens.
+  let best = null
+  for (const token of tokens) {
+    const bucket = index.get(token)
+    if (!bucket)
+      return []
+    if (!best || bucket.length < best.length)
+      best = bucket
+  }
+  return best
+}
+
 function mentions(sources, symbol) {
+  const candidates = candidateSourcesForSymbol(sources, symbol)
+  if (candidates.length === 0)
+    return []
   const pattern = wordPattern(symbol)
-  return sources.filter(source => pattern.test(source.text)).map(source => source.path)
+  return candidates.filter(source => pattern.test(source.text)).map(source => source.path)
 }
 
 const contracts = new Map(PROVIDER_PROTOCOLS.map(spec =>
@@ -434,7 +472,7 @@ function startupGroupReaders(spec, table, contract, key, side, sources) {
   const symbol = side === 'go'
     ? `contracts.${spec.goPrefix}StartupOptionGroups`
     : `${spec.tsPrefix}_STARTUP_OPTION_GROUPS`
-  return sources.filter((source) => {
+  return candidateSourcesForSymbol(sources, symbol).filter((source) => {
     if (side === 'go')
       return new RegExp(`range\\s+${symbol.replaceAll('.', '\\.')}\\b`).test(source.text)
     return tsLocalNames(source.text, symbol).some(local =>
@@ -539,7 +577,7 @@ describe('tsIteratesEveryValue', () => {
 /** The TS files that read one key of one table. */
 function tsKeyReaders(spec, table, contract, key) {
   const symbol = `${spec.tsPrefix}_${table.tsTable}`
-  const direct = tsSources
+  const direct = candidateSourcesForSymbol(tsSources, symbol)
     .filter(source => tsLocalNames(source.text, symbol).some(local =>
       wordPattern(`${local}.${key}`).test(source.text) || tsIteratesEveryValue(source.text, local)))
     .map(source => source.path)

@@ -1276,7 +1276,7 @@ tasks:
       - task: install-renovate
       - task: build-dependency-imports
       - task: build-test-tar-reader
-      - node scripts/run-bun-tests.mjs scripts --timeout 30000 {{.CLI_ARGS | default "./scripts/ ./desktop/rust/scripts/ ./site/assets/"}}
+      - node scripts/run-bun-tests.mjs scripts --parallel --timeout 30000 {{.CLI_ARGS | default "./scripts/ ./desktop/rust/scripts/ ./site/assets/"}}
 
   test-frontend:
     desc: Run frontend tests

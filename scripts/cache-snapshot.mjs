@@ -260,6 +260,13 @@ function validatePayloadRoots(kind, roots) {
   return { valid: true }
 }
 
+function isAbsentOrEmptyDir(target) {
+  if (!pathExists(target))
+    return true
+  const stat = lstatSync(target)
+  return stat.isDirectory() && readdirSync(target).length === 0
+}
+
 function activateRoot(root, kind, log, fsImpl = {}) {
   const rename = fsImpl.rename ?? renameSync
   const capacityImpl = fsImpl.capacity ?? filesystemCapacity
@@ -274,9 +281,18 @@ function activateRoot(root, kind, log, fsImpl = {}) {
     return
   }
   if (root.mode === 'merge') {
-    // Merge into the active downloads without removing anything, so the next
-    // consumer reads the dependency without downloading it again. The
-    // payload stays in place for the archive transport.
+    // On an activated hit the caller never saves the payload (build-output-cache
+    // cleans staging immediately after activation). When the active root is
+    // absent or empty (the common case on a fresh CI runner), move the whole
+    // tree in O(1) instead of copying and deleting tens of thousands of files.
+    if (isAbsentOrEmptyDir(root.active)) {
+      removePath(root.active)
+      mkdirSync(dirname(root.active), { recursive: true })
+      moveTree(root.payload, root.active, kind, log, rename, capacityImpl)
+      return
+    }
+    // Merge into existing active downloads without removing anything, so the
+    // next consumer reads every previously downloaded entry as well.
     requireCopyCapacity(root.payload, root.active, kind, capacityImpl)
     copy(root.payload, root.active)
     return

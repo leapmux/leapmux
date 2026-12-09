@@ -15,9 +15,13 @@ import { resetPierreWorkerPoolForTests } from './src/lib/pierreWorkerPool'
 import { _resetSyntaxThemeForTests } from './src/lib/syntaxThemeStore'
 import { settle } from './src/test-support/async'
 import { installTestBridge, TEST_USER_ID } from './src/test-support/crdtBridge'
-import { installAnsweringWorkers, resetWorkerStandIns, settleWorkerReplies } from './src/test-support/fakeWorker'
+import {
+  installAnsweringWorkers,
+  resetWorkerStandIns,
+  runWorkerResetHooks,
+  settleWorkerRepliesIfDispatched,
+} from './src/test-support/fakeWorker'
 import { installNetworkGuard } from './src/test-support/networkGuard'
-import { resetPierreDiffsWorkerHandlerForTests } from './src/test-support/pierreDiffsWorkerHandler'
 import '@testing-library/jest-dom/vitest'
 
 // jsdom answers window.scrollTo with a "Not implemented" stub that logs an
@@ -109,7 +113,7 @@ afterEach(async () => {
   // polarity overrides before draining worker stand-ins so pending pool timers
   // do not outlive jsdom teardown.
   resetPierreWorkerPoolForTests()
-  resetPierreDiffsWorkerHandlerForTests()
+  runWorkerResetHooks()
   _setPierreSurfaceImporterForTests(null)
   _setPierreSurfaceModuleForTests(pierreSurfaceModule)
   _resetSyntaxThemeForTests()
@@ -124,7 +128,7 @@ afterEach(async () => {
   // replies of the next test from their clients, and a client whose reply it
   // keeps waits forever.
   resetWorkerStandIns()
-  await settleWorkerReplies()
+  await settleWorkerRepliesIfDispatched()
   if (disposeBridgeRoot) {
     disposeBridgeRoot()
     disposeBridgeRoot = null

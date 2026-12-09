@@ -9,6 +9,7 @@ import {
   renderFileWithHighlighter,
   replaceCustomExtensions,
 } from '@pierre/diffs'
+import { registerWorkerResetHook } from './fakeWorker'
 
 let highlighterPromise: Promise<DiffsHighlighter> | undefined
 
@@ -182,3 +183,5 @@ export function answerPierreDiffsRequest(request: WorkerRequest): Promise<Worker
 export function resetPierreDiffsWorkerHandlerForTests(): void {
   defaultHandler = createPierreDiffsWorkerHandler()
 }
+
+registerWorkerResetHook(resetPierreDiffsWorkerHandlerForTests)

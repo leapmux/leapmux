@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/moby/moby/api/types/network"
@@ -72,12 +73,22 @@ func (c SQLContainer) Start(t *testing.T) (host, port string) {
 	t.Helper()
 	testutil.RequireDocker(t)
 
+	host, port, terminate, err := c.startManaged(context.Background())
+	// testcontainers-go tries rootless Docker last, so a host without any
+	// Docker daemon fails with "rootless Docker not found". State the fix.
+	require.NoError(t, err,
+		"Cannot start the %s container. This test needs a Docker daemon that runs Linux containers. Set %s=1 to skip the tests that need Docker.",
+		c.Image, testutil.SkipDockerEnv)
+	t.Cleanup(terminate)
+	return host, port
+}
+
+func (c SQLContainer) startManaged(ctx context.Context) (host, port string, terminate func(), err error) {
 	// One number, two spellings, derived rather than retyped. A mistyped port
 	// in the readiness strategy used to burn the full 60-second startup budget
 	// and fail as `context deadline exceeded: port "26258/tcp" not found`.
 	exposed := strconv.Itoa(c.Port) + "/tcp"
 
-	ctx := context.Background()
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        c.Image,
@@ -88,19 +99,66 @@ func (c SQLContainer) Start(t *testing.T) (host, port string) {
 		},
 		Started: true,
 	})
-	// testcontainers-go tries rootless Docker last, so a host without any
-	// Docker daemon fails with "rootless Docker not found". State the fix.
-	require.NoError(t, err,
-		"Cannot start the %s container. This test needs a Docker daemon that runs Linux containers. Set %s=1 to skip the tests that need Docker.",
-		c.Image, testutil.SkipDockerEnv)
-	t.Cleanup(func() { _ = container.Terminate(ctx) })
+	if err != nil {
+		return "", "", nil, err
+	}
+	cleanup := func() { _ = container.Terminate(ctx) }
 
 	host, err = container.Host(ctx)
-	require.NoError(t, err)
+	if err != nil {
+		cleanup()
+		return "", "", nil, err
+	}
 	mapped, err := container.MappedPort(ctx, exposed)
-	require.NoError(t, err)
+	if err != nil {
+		cleanup()
+		return "", "", nil, err
+	}
 
 	// .Port() applied once, here. This is the only place in the tree that holds
 	// a network.Port.
-	return host, mapped.Port()
+	return host, mapped.Port(), cleanup, nil
+}
+
+// SharedSQLContainer boots one SQLContainer lazily on first test use so all
+// tests in a package share one server instance (with per-test databases) and
+// terminates it once from TestMain.
+type SharedSQLContainer struct {
+	Container SQLContainer
+
+	mu        sync.Mutex
+	host      string
+	port      string
+	terminate func()
+	startErr  error
+	started   bool
+}
+
+// Address returns the shared container's host and port, booting it once on
+// first call. It skips the test when testutil.SkipDockerEnv is set.
+func (s *SharedSQLContainer) Address(t *testing.T) (host, port string) {
+	t.Helper()
+	testutil.RequireDocker(t)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.started {
+		s.started = true
+		s.host, s.port, s.terminate, s.startErr = s.Container.startManaged(context.Background())
+	}
+	require.NoError(t, s.startErr,
+		"Cannot start the %s container. This test needs a Docker daemon that runs Linux containers. Set %s=1 to skip the tests that need Docker.",
+		s.Container.Image, testutil.SkipDockerEnv)
+	return s.host, s.port
+}
+
+// Close terminates the shared container if it was started. Call from TestMain.
+func (s *SharedSQLContainer) Close() {
+	s.mu.Lock()
+	terminate := s.terminate
+	s.terminate = nil
+	s.mu.Unlock()
+	if terminate != nil {
+		terminate()
+	}
 }

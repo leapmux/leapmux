@@ -319,6 +319,12 @@ const holds = new Map<WorkerRoutePath, ReplyHold>()
 /** The record of the requests to each worker module that a test records. */
 const records = new Map<WorkerRoutePath, unknown[]>()
 
+/** Whether any AnsweringWorker received a postMessage since the last settle. */
+let workerDispatched = false
+
+/** Reset hooks registered by worker handlers when imported in an isolate. */
+const workerResetHooks = new Set<() => void>()
+
 /** A hold on the replies of one worker module. */
 class ReplyHold implements WorkerReplyHold {
   /** The kept answers, oldest first. */
@@ -366,7 +372,10 @@ class ReplyHold implements WorkerReplyHold {
       return
     this.ended = true
     holds.delete(this.path)
-    for (const answer of this.kept.splice(0))
+    const kept = this.kept.splice(0)
+    if (kept.length > 0)
+      workerDispatched = true
+    for (const answer of kept)
       answer.deliver()
   }
 }
@@ -434,6 +443,7 @@ export class AnsweringWorker extends CapturingWorker<unknown> {
       this.send(() => this.emitError(error))
     })
     this.answered = answered
+    workerDispatched = true
     pendingReplies.add(answered)
     void answered.finally(() => pendingReplies.delete(answered))
   }
@@ -532,6 +542,21 @@ function nextTask(): Promise<void> {
 }
 
 /**
+ * Register a test-isolation reset hook that runs in `vitest.setup.ts`'s
+ * `afterEach` only after the module that owns the state has actually been
+ * imported in this isolate.
+ */
+export function registerWorkerResetHook(hook: () => void): void {
+  workerResetHooks.add(hook)
+}
+
+/** Run every registered worker reset hook. */
+export function runWorkerResetHooks(): void {
+  for (const hook of workerResetHooks)
+    hook()
+}
+
+/**
  * Resolve once every AnsweringWorker has answered each message posted to it, and
  * each client has taken in its replies. A reply passes through the worker
  * client, a priority gate, a cache and a version bump, each of which takes
@@ -546,4 +571,16 @@ export async function settleWorkerReplies(): Promise<void> {
     await Promise.all(pendingReplies)
     await nextTask()
   } while (pendingReplies.size > 0)
+  workerDispatched = false
+}
+
+/**
+ * Fast-path teardown helper for `vitest.setup.ts`: skip the MessageChannel
+ * macrotask turn when no AnsweringWorker received a message since the last
+ * settle.
+ */
+export async function settleWorkerRepliesIfDispatched(): Promise<void> {
+  if (!workerDispatched && pendingReplies.size === 0)
+    return
+  await settleWorkerReplies()
 }

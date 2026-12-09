@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -17,28 +19,59 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 )
 
-// startMySQLContainer boots a disposable MySQL 8 container and returns its
-// DSN. Shared by the store conformance suite and the live schema assertions.
+var (
+	sharedMySQL = &storetest.SharedSQLContainer{
+		Container: storetest.SQLContainer{
+			Image:  "mysql:8",
+			Port:   3306,
+			Driver: "mysql",
+			Env: map[string]string{
+				"MYSQL_ROOT_PASSWORD": "test",
+				"MYSQL_DATABASE":      "leapmux_test",
+				"MYSQL_USER":          "test",
+				"MYSQL_PASSWORD":      "test",
+			},
+			ReadyDSN: func(host, port string) string {
+				return fmt.Sprintf("root:test@tcp(%s:%s)/leapmux_test?parseTime=true", host, port)
+			},
+		},
+	}
+	mysqlDBSeq atomic.Int64
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sharedMySQL.Close()
+	os.Exit(code)
+}
+
+// startMySQLContainer returns a fresh isolated database DSN on the package's
+// shared MySQL 8 container. Shared by the store conformance suite and the live
+// schema assertions so the package boots MySQL once instead of four times.
 func startMySQLContainer(t *testing.T) string {
 	t.Helper()
 
-	dsn := func(host, port string) string {
-		return fmt.Sprintf("test:test@tcp(%s:%s)/leapmux_test?parseTime=true", host, port)
-	}
-	host, port := storetest.SQLContainer{
-		Image:  "mysql:8",
-		Port:   3306,
-		Driver: "mysql",
-		Env: map[string]string{
-			"MYSQL_ROOT_PASSWORD": "test",
-			"MYSQL_DATABASE":      "leapmux_test",
-			"MYSQL_USER":          "test",
-			"MYSQL_PASSWORD":      "test",
-		},
-		ReadyDSN: dsn,
-	}.Start(t)
+	host, port := sharedMySQL.Address(t)
+	dbName := fmt.Sprintf("leapmux_test_%d", mysqlDBSeq.Add(1))
+	rootDB, err := sql.Open("mysql", fmt.Sprintf("root:test@tcp(%s:%s)/?parseTime=true", host, port))
+	require.NoError(t, err)
+	defer func() { _ = rootDB.Close() }()
 
-	return dsn(host, port)
+	ctx := context.Background()
+	_, err = rootDB.ExecContext(ctx, "CREATE DATABASE `"+dbName+"`")
+	require.NoError(t, err)
+	_, err = rootDB.ExecContext(ctx, "GRANT ALL PRIVILEGES ON `"+dbName+"`.* TO 'test'@'%'")
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanupDB, err := sql.Open("mysql", fmt.Sprintf("root:test@tcp(%s:%s)/?parseTime=true", host, port))
+		if err != nil {
+			return
+		}
+		defer func() { _ = cleanupDB.Close() }()
+		_, _ = cleanupDB.ExecContext(context.Background(), "DROP DATABASE IF EXISTS `"+dbName+"`")
+	})
+
+	return fmt.Sprintf("test:test@tcp(%s:%s)/%s?parseTime=true", host, port, dbName)
 }
 
 func TestOpenRejectsNilKeystore(t *testing.T) {

@@ -54,7 +54,7 @@ func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 	commandDir := filepath.Join(home, ".local", "bin")
 	source := filepath.Join(home, "leapmux-src")
 	if runtime.GOOS == "windows" {
-		commandDir = filepath.Join(account.LocalData, "LeapMux", "bin")
+		commandDir = filepath.Join(account.DataRoot, "bin")
 		source += ".exe"
 	}
 	gen := filepath.Join(home, "completion-gen")

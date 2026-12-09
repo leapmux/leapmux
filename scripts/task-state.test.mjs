@@ -115,4 +115,24 @@ describe('task output state', () => {
     mkdirSync(join(dir, 'empty', 'nested'), { recursive: true })
     expect(() => recordState(dir, 'build', ['empty/**/*'])).toThrow('No output matches')
   })
+
+  it('detects same-size content changes within the racy mtime window and matches older unchanged files', () => {
+    const dir = fixture()
+    const target = join(dir, 'output', 'one')
+    const old = new Date(Date.now() - 10_000)
+    utimesSync(target, old, old)
+    recordState(dir, 'build', patterns)
+    expect(checkState(dir, 'build', patterns)).toBe(true)
+
+    // Overwrite with the exact same byte length (5 bytes: 'first' -> '12345')
+    // immediately after recording (within the racy mtime window).
+    writeFileSync(target, '12345')
+    expect(checkState(dir, 'build', patterns)).toBe(false)
+
+    // Re-record and confirm an older unchanged file remains valid.
+    recordState(dir, 'build', patterns)
+    utimesSync(target, old, old)
+    recordState(dir, 'build', patterns)
+    expect(checkState(dir, 'build', patterns)).toBe(true)
+  })
 })

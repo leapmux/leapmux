@@ -13,7 +13,17 @@ import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
 import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import * as syntaxThemes from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
-import { AnsweringWorker, holdWorkerReplies, installCapturingWorkers, recordWorkerRequests, resetWorkerStandIns, settleWorkerReplies } from './fakeWorker'
+import {
+  AnsweringWorker,
+  holdWorkerReplies,
+  installCapturingWorkers,
+  recordWorkerRequests,
+  registerWorkerResetHook,
+  resetWorkerStandIns,
+  runWorkerResetHooks,
+  settleWorkerReplies,
+  settleWorkerRepliesIfDispatched,
+} from './fakeWorker'
 
 const DIFF_WORKER_URL = new URL('../components/chat/diff/diffWorker.ts', import.meta.url)
 const MARKDOWN_WORKER_URL = new URL('../lib/markdownWorker.ts', import.meta.url)
@@ -759,5 +769,28 @@ describe('installCapturingWorkers', () => {
     worker.addEventListener('message', preAbortedListener, { signal: controller.signal })
     worker.reply({ id: 5 })
     expect(preAbortedListener).not.toHaveBeenCalled()
+  })
+
+  it('invokes registered worker reset hooks once per registration', () => {
+    const hook = vi.fn()
+    registerWorkerResetHook(hook)
+    registerWorkerResetHook(hook)
+
+    runWorkerResetHooks()
+    expect(hook).toHaveBeenCalledTimes(1)
+  })
+
+  it('drains replies released by resetWorkerStandIns through settleWorkerRepliesIfDispatched', async () => {
+    const hold = holdWorkerReplies('components/chat/diff/diffWorker.ts')
+    const { worker, replies } = answeringWorker(DIFF_WORKER_URL)
+
+    worker.postMessage(diffRequest(1, 'a\n', 'b\n'))
+    await settleWorkerReplies()
+    expect(replies).toEqual([])
+    expect(hold.pending()).toBe(1)
+
+    resetWorkerStandIns()
+    await settleWorkerRepliesIfDispatched()
+    expect(replies).toHaveLength(1)
   })
 })

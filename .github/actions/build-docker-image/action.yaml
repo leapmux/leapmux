@@ -82,6 +82,8 @@ runs:
           ${{ inputs.build-args }}
           GO_CACHE_IMPORT_TOKEN=${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant }}-${{ inputs.arch }}
         outputs: type=cacheonly
+        provenance: false
+        sbom: false
         push: false
       env:
         DOCKER_BUILD_SUMMARY: 'false'
@@ -100,6 +102,8 @@ runs:
         target: tools
         platforms: linux/${{ inputs.arch }}
         outputs: type=cacheonly
+        provenance: false
+        sbom: false
         push: false
         build-args: ${{ inputs.build-args }}
         cache-from: type=gha,scope=tools-${{ inputs.arch }}
@@ -178,9 +182,12 @@ runs:
 
     - name: Export the Go build cache
       # Only a writer that missed its exact key exports a replacement
-      # snapshot, and only after the image passed its runtime tests. The
-      # export lands in the active root that the snapshot preparation reads.
-      # A stage-local token reruns the export while retaining the cache mount.
+      # snapshot, and only after the image passed its runtime tests. Export via
+      # type=tar rather than type=local: BuildKit's local FileSync exporter can
+      # deadlock on arm64 docker-container builders when streaming thousands of
+      # Go cache files, whereas type=tar writes a single stream. Disable
+      # provenance and SBOM attestations because this is an internal cache
+      # transfer, not a published image.
       if: inputs.writes-shared == 'true' && inputs.write-snapshot == 'true'
       uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
       with:
@@ -192,8 +199,21 @@ runs:
           GO_CACHE_EXPORT_TOKEN=${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.variant }}-${{ inputs.arch }}
         target: go-cache-files
         platforms: linux/${{ inputs.arch }}
-        outputs: type=local,dest=${{ inputs.cache-path }}
+        outputs: type=tar,dest=${{ runner.temp }}/docker-go-build.tar
+        provenance: false
+        sbom: false
         push: false
       env:
         DOCKER_BUILD_SUMMARY: 'false'
         DOCKER_BUILD_RECORD_UPLOAD: 'false'
+
+    - name: Extract the exported Go build cache
+      if: inputs.writes-shared == 'true' && inputs.write-snapshot == 'true'
+      shell: bash
+      env:
+        CACHE_PATH: ${{ inputs.cache-path }}
+      run: |
+        rm -rf "$CACHE_PATH"
+        mkdir -p "$CACHE_PATH"
+        tar -xf "$RUNNER_TEMP/docker-go-build.tar" -C "$CACHE_PATH"
+        rm -f "$RUNNER_TEMP/docker-go-build.tar"

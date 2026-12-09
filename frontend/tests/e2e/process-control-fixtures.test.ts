@@ -7,7 +7,7 @@ import { callHub, listOnlineWorkerIDsViaAPI, listWorkersViaAPI, loginViaAPI, wai
 import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { stopProcess, stopProcesses } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
-import { findFreePort, waitForHubStart, waitForServer } from './helpers/server'
+import { findFreePort, hubEndpointsFilePath, waitForHubStart, waitForServer } from './helpers/server'
 import { reportStartupFailure } from './helpers/serverOutput'
 import { loginViaToken, openWorkspace, useQueuedSendByDefault } from './helpers/ui'
 import { ensureWorkerOnline, restartHub, restartWorker, SEPARATE_WORKER_NAME } from './process-control-fixtures'
@@ -298,7 +298,9 @@ describe('initial process fixture port ownership', () => {
       '--data-dir',
       expect.any(String),
     ], expect.any(Object))
-    expect(waitForHubStart).toHaveBeenCalledWith(expect.stringMatching(/hub[/\\]state\.json$/), children[0]?.proc)
+    const hubDataDir = vi.mocked(spawnTestProcess).mock.calls[0]?.[1]?.[6]
+    expect(hubDataDir).toMatch(/[/\\]hub$/)
+    expect(waitForHubStart).toHaveBeenCalledWith(hubEndpointsFilePath(hubDataDir!, {}), children[0]?.proc)
     expect(use).toHaveBeenCalledWith(expect.objectContaining({
       agentEnv: { DIRAC_DIR: '/private/native-dirac' },
       hubUrl: 'http://localhost:24680',

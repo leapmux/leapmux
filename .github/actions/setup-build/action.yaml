@@ -128,6 +128,27 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Exclude build and cache directories from Windows Defender
+      # GitHub-hosted Windows runners are disposable VMs with Defender real-time
+      # scanning active by default, which scans every extracted cache file,
+      # compiled Go test binary, and temporary SQLite/Git file synchronously.
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $paths = @(
+          $env:GITHUB_WORKSPACE,
+          $env:RUNNER_TEMP,
+          $env:TEMP,
+          $env:USERPROFILE,
+          $env:LOCALAPPDATA
+        ) | Where-Object { $_ } | Select-Object -Unique
+        try {
+          Add-MpPreference -ExclusionPath $paths -ErrorAction SilentlyContinue
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+        } catch {
+          Write-Host "Windows Defender exclusion skipped: $_"
+        }
+
     - name: Setup MSVC environment
       # Before anything that compiles: Rust's MSVC toolchain and the Go
       # sidecar both need cl.exe/link.exe on PATH.
@@ -321,6 +342,8 @@ runs:
       if: runner.os == 'macOS' && inputs.test-shells == 'true'
       shell: bash
       env:
+        HOMEBREW_NO_AUTO_UPDATE: '1'
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
       run: brew install fish nushell xonsh zsh
 
@@ -353,6 +376,7 @@ runs:
         cache: false
 
     - name: Setup Rust
+      if: inputs.setup-desktop == 'true'
       uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
         toolchain: ${{ env.RUST_VERSION }}
@@ -381,6 +405,20 @@ runs:
           exit 1
         fi
 
+    - name: Locate the Windows dependency caches on the runner volume
+      # Place GOMODCACHE and BUN_INSTALL_CACHE_DIR on RUNNER_TEMP (D:, the same
+      # NTFS volume as the workspace and cache staging root) so cache activation
+      # moves them in O(1) instead of copying tens of thousands of files across
+      # drives on EXDEV, and bun install can hardlink on the same volume.
+      if: runner.os == 'Windows'
+      shell: bash
+      run: |
+        win_temp="$(cygpath -w "$RUNNER_TEMP")"
+        {
+          echo "GOMODCACHE=$win_temp\\leapmux-go-mod"
+          echo "BUN_INSTALL_CACHE_DIR=$win_temp\\leapmux-bun-cache"
+        } >> "$GITHUB_ENV"
+
     - name: Restore the dependency caches
       id: deps
       # After the tool installs above: each fill step downloads with the tool
@@ -396,13 +434,26 @@ runs:
       id: go-build
       # golangci-lint caches in os.UserCacheDir()/golangci-lint. Do not derive
       # it with `dirname`: that splits `C:\` paths at the wrong place.
+      # On Windows, place GOCACHE and GOLANGCI_LINT_CACHE under RUNNER_TEMP (on
+      # D:, the same volume as the workspace staging root) so cache activation
+      # renames them in O(1) instead of copying tens of thousands of files
+      # across drives on EXDEV.
       shell: bash
       run: |
-        gocache="$(go env GOCACHE)"
         case "$RUNNER_OS" in
-          Windows) lint_cache="$LOCALAPPDATA\\golangci-lint" ;;
-          macOS) lint_cache="$HOME/Library/Caches/golangci-lint" ;;
-          *) lint_cache="${XDG_CACHE_HOME:-$HOME/.cache}/golangci-lint" ;;
+          Windows)
+            win_temp="$(cygpath -w "$RUNNER_TEMP")"
+            gocache="$win_temp\\leapmux-go-build"
+            lint_cache="$win_temp\\leapmux-golangci-lint"
+            ;;
+          macOS)
+            gocache="$(go env GOCACHE)"
+            lint_cache="$HOME/Library/Caches/golangci-lint"
+            ;;
+          *)
+            gocache="$(go env GOCACHE)"
+            lint_cache="${XDG_CACHE_HOME:-$HOME/.cache}/golangci-lint"
+            ;;
         esac
         echo "GOCACHE=$gocache" >> "$GITHUB_ENV"
         echo "GOLANGCI_LINT_CACHE=$lint_cache" >> "$GITHUB_ENV"

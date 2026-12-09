@@ -475,7 +475,7 @@ func checkNativeCommands(t *testing.T, cli, home string) string {
 	userDir := filepath.Dir(commands[0].path)
 	expectDir := filepath.Join(home, ".local", "bin")
 	if runtime.GOOS == "windows" {
-		expectDir = filepath.Join(strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoProfile", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"))), "LeapMux", "bin")
+		expectDir = filepath.Join(strings.TrimSpace(string(nativeOutput(t, "pwsh", "-NoProfile", "-Command", "[Environment]::GetFolderPath('LocalApplicationData')"))), "leapmux", "data", "bin")
 	}
 	assertNativePath(t, expectDir, userDir)
 	if runtime.GOOS != "windows" {

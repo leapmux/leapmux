@@ -47,7 +47,37 @@ export function taskRecipe(root, task) {
   ]
 }
 
-function outputStateDetails(root, patterns, context = '') {
+// Files modified within this window of recording or checking are always
+// re-hashed to prevent missing same-second/racy-timestamp overwrites.
+const RACY_MTIME_WINDOW_MS = 1500
+
+function readStoredManifest(root, task) {
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath(root, task), 'utf8'))
+    if (Array.isArray(parsed)) {
+      return {
+        recordedAt: 0,
+        entries: new Map(parsed.map(([path, fp]) => [
+          path,
+          { fp },
+        ])),
+      }
+    }
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.entries)) {
+      const entries = new Map()
+      for (const [path, fp, mtimeMs, ctimeMs, size, mode] of parsed.entries)
+        entries.set(path, { fp, mtimeMs, ctimeMs, size, mode })
+      return { recordedAt: Number(parsed.recordedAt) || 0, entries }
+    }
+  }
+  catch {}
+  return {
+    recordedAt: 0,
+    entries: new Map(),
+  }
+}
+
+function outputStateDetails(root, patterns, context = '', statCache = null) {
   const files = new Map()
   const exclusions = patterns.filter(p => typeof p !== 'string').map(({ exclude }) => {
     const segments = exclude.split('/')
@@ -95,50 +125,77 @@ function outputStateDetails(root, patterns, context = '') {
   }
   const hash = createHash('sha256')
   hash.update(JSON.stringify([context, patterns]))
-  const buffer = Buffer.allocUnsafe(256 * 1024)
+  const now = Date.now()
+  const cachedEntries = statCache?.entries
+  const cachedRecordedAt = statCache?.recordedAt ?? 0
+  let buffer = null
   const manifest = []
   for (const path of [
     ...files.keys(),
   ].sort()) {
     const absolute = join(root, path)
     const stat = files.get(path)
+    const mode = stat.mode & 0o777
     const metadata = JSON.stringify([
       path.replaceAll('\\', '/'),
-      stat.mode & 0o777,
+      mode,
       stat.size,
     ])
-    hash.update(metadata)
-    const fileHash = createHash('sha256').update(metadata)
     if (stat.isSymbolicLink()) {
       const target = readlinkSync(absolute)
       const linkData = JSON.stringify(['symlink', target])
-      hash.update(linkData)
-      fileHash.update(linkData)
-      const linkFingerprint = fileHash.digest('hex')
+      const linkFingerprint = createHash('sha256').update(metadata).update(linkData).digest('hex')
+      hash.update(metadata)
+      hash.update(linkFingerprint)
       manifest.push([path, linkFingerprint])
       continue
     }
     if (!stat.isFile())
       throw new Error(`Output is not a regular file: ${path}`)
-    const fd = openSync(absolute, 'r')
-    try {
-      while (true) {
-        const count = readSync(fd, buffer)
-        if (count === 0)
-          break
-        const content = buffer.subarray(0, count)
-        hash.update(content)
-        fileHash.update(content)
+    const prev = cachedEntries?.get(path)
+    let fileFingerprint
+    if (prev
+      && prev.fp
+      && prev.mode === mode
+      && prev.size === stat.size
+      && prev.mtimeMs === stat.mtimeMs
+      && prev.ctimeMs === stat.ctimeMs
+      && cachedRecordedAt - stat.mtimeMs > RACY_MTIME_WINDOW_MS
+      && now - stat.mtimeMs > RACY_MTIME_WINDOW_MS) {
+      fileFingerprint = prev.fp
+    }
+    else {
+      if (!buffer)
+        buffer = Buffer.allocUnsafe(256 * 1024)
+      const fileHash = createHash('sha256').update(metadata)
+      const fd = openSync(absolute, 'r')
+      try {
+        while (true) {
+          const count = readSync(fd, buffer)
+          if (count === 0)
+            break
+          fileHash.update(buffer.subarray(0, count))
+        }
       }
+      finally {
+        closeSync(fd)
+      }
+      fileFingerprint = fileHash.digest('hex')
     }
-    finally {
-      closeSync(fd)
-    }
-    const fileFingerprint = fileHash.digest('hex')
-    manifest.push([path, fileFingerprint])
+    hash.update(metadata)
+    hash.update(fileFingerprint)
+    manifest.push([
+      path,
+      fileFingerprint,
+      stat.mtimeMs,
+      stat.ctimeMs,
+      stat.size,
+      mode,
+    ])
   }
   return {
     fingerprint: hash.digest('hex'),
+    recordedAt: now,
     manifest,
   }
 }
@@ -150,7 +207,8 @@ export function outputState(root, patterns, context = '') {
 export function checkState(root, task, patterns, context = '') {
   try {
     const stored = readFileSync(statePath(root, task), 'utf8')
-    const current = outputStateDetails(root, patterns, context)
+    const storedManifest = readStoredManifest(root, task)
+    const current = outputStateDetails(root, patterns, context, storedManifest)
     if (stored === current.fingerprint)
       return true
     const details = {
@@ -162,8 +220,12 @@ export function checkState(root, task, patterns, context = '') {
     }
     if (process.env.LEAPMUX_TASK_STATE_DEBUG === '1') {
       try {
-        const previousManifest = new Map(JSON.parse(readFileSync(manifestPath(root, task), 'utf8')))
-        const currentManifest = new Map(current.manifest)
+        const previousManifest = new Map(
+          [
+            ...storedManifest.entries.entries(),
+          ].map(([path, entry]) => [path, entry.fp]),
+        )
+        const currentManifest = new Map(current.manifest.map(([path, fp]) => [path, fp]))
         const added = []
         const removed = []
         const modified = []
@@ -221,7 +283,10 @@ export function recordState(root, task, patterns, context = '') {
   try {
     writeFileSync(temporary, details.fingerprint)
     renameSync(temporary, path)
-    writeFileSync(temporaryManifest, JSON.stringify(details.manifest))
+    writeFileSync(temporaryManifest, JSON.stringify({
+      recordedAt: details.recordedAt,
+      entries: details.manifest,
+    }))
     renameSync(temporaryManifest, manifest)
   }
   finally {

@@ -3,7 +3,9 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,28 +19,56 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 )
 
-// startPostgresContainer boots a disposable PostgreSQL 17 container and
-// returns its connection string. Shared by the store conformance suite and the
-// live schema assertions.
+var (
+	sharedPostgres = &storetest.SharedSQLContainer{
+		Container: storetest.SQLContainer{
+			Image:  "postgres:17-alpine",
+			Port:   5432,
+			Driver: "pgx",
+			Env: map[string]string{
+				"POSTGRES_USER":     "test",
+				"POSTGRES_PASSWORD": "test",
+				"POSTGRES_DB":       "leapmux_test",
+			},
+			ReadyDSN: func(host, port string) string {
+				return fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port)
+			},
+		},
+	}
+	postgresDBSeq atomic.Int64
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	sharedPostgres.Close()
+	os.Exit(code)
+}
+
+// startPostgresContainer returns a fresh isolated database DSN on the
+// package's shared PostgreSQL 17 container so the package boots PostgreSQL
+// once instead of three times.
 func startPostgresContainer(t *testing.T) string {
 	t.Helper()
 
-	dsn := func(host, port string) string {
-		return fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port)
-	}
-	host, port := storetest.SQLContainer{
-		Image:  "postgres:17-alpine",
-		Port:   5432,
-		Driver: "pgx",
-		Env: map[string]string{
-			"POSTGRES_USER":     "test",
-			"POSTGRES_PASSWORD": "test",
-			"POSTGRES_DB":       "leapmux_test",
-		},
-		ReadyDSN: dsn,
-	}.Start(t)
+	host, port := sharedPostgres.Address(t)
+	dbName := fmt.Sprintf("leapmux_test_%d", postgresDBSeq.Add(1))
+	ctx := context.Background()
+	adminPool, err := pgxpool.New(ctx, fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port))
+	require.NoError(t, err)
+	defer adminPool.Close()
 
-	return dsn(host, port)
+	_, err = adminPool.Exec(ctx, "CREATE DATABASE "+dbName)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanupPool, err := pgxpool.New(context.Background(), fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port))
+		if err != nil {
+			return
+		}
+		defer cleanupPool.Close()
+		_, _ = cleanupPool.Exec(context.Background(), "DROP DATABASE IF EXISTS "+dbName+" WITH (FORCE)")
+	})
+
+	return fmt.Sprintf("postgres://test:test@%s:%s/%s?sslmode=disable", host, port, dbName)
 }
 
 func TestOpenRejectsNilKeystore(t *testing.T) {

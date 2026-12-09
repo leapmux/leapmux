@@ -242,6 +242,34 @@ describe('cache snapshot core', () => {
       })
       expect(readFileSync(join(env.GOMODCACHE, 'module', 'current'), 'utf8')).toBe('restored')
     })
+    it('moves a merge-mode snapshot in place when the active root is absent or empty', async () => {
+      for (const precreateEmpty of [false, true]) {
+        const dir = fixture()
+        const env = runnerEnv(dir, {
+          GOMODCACHE: join(dir, 'active'),
+        })
+        if (precreateEmpty)
+          mkdirSync(env.GOMODCACHE, { recursive: true })
+        const payload = join(snapshotPaths('go-modules', dir).payloadRoot, 'gomod')
+        writeTree(join(payload, 'module'), { current: 'restored' })
+        let copyCalled = false
+        await activateCacheSnapshot({
+          kind: 'go-modules',
+          key: cacheKey('go-modules', { hash }, env),
+          matchedKey: cacheKey('go-modules', { hash }, env),
+          workspace: dir,
+          env,
+          fsImpl: {
+            copy() {
+              copyCalled = true
+            },
+          },
+        })
+        expect(copyCalled).toBe(false)
+        expect(existsSync(payload)).toBe(false)
+        expect(readFileSync(join(env.GOMODCACHE, 'module', 'current'), 'utf8')).toBe('restored')
+      }
+    })
     it('activates an exact hit for a compiled kind by replacing the active root', async () => {
       const dir = fixture()
       const env = goEnv(dir)
