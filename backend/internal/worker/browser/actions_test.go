@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	cdpconn "github.com/leapmux/leapmux/internal/worker/browser/cdp"
 )
 
 func navigate(url string) *leapmuxv1.ActOnBrowserRequest {
@@ -444,14 +445,16 @@ type actionTimer struct {
 	duration time.Duration
 }
 
-// driveActionTimers moves the mock clock to each timer that the session arms,
-// one at a time, until done closes, and returns the timers in order. The
-// overall limit of an action's effects starts beside its quiet timer, which
-// ends the wait first, so the clock never moves to the limit.
-func driveActionTimers(t *testing.T, ctx context.Context, clock *quartz.Mock, done <-chan struct{}) []actionTimer {
+// actAndDriveTimers installs the timer trap BEFORE launching Act so the
+// background goroutine cannot arm its first timer ahead of trap.Wait, then
+// moves the mock clock to each timer until Act returns. The overall limit of
+// an action's effects starts beside its quiet timer, which ends the wait first,
+// so the clock never moves to the limit.
+func actAndDriveTimers(t *testing.T, ctx context.Context, clock *quartz.Mock, s *Session, actor Actor, req *leapmuxv1.ActOnBrowserRequest) (actOutcome, []actionTimer) {
 	t.Helper()
 	trap := clock.Trap().NewTimer("browser")
 	defer trap.Close()
+	done, outcome := actInBackground(ctx, s, actor, req)
 	waitCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
@@ -465,7 +468,7 @@ func driveActionTimers(t *testing.T, ctx context.Context, clock *quartz.Mock, do
 	for {
 		call, err := trap.Wait(waitCtx)
 		if err != nil {
-			return timers
+			return outcome(), timers
 		}
 		call.MustRelease(ctx)
 		tag := call.Tags[len(call.Tags)-1]
@@ -524,9 +527,8 @@ func TestActClickWaitsUntilTheElementHoldsStill(t *testing.T) {
 		{boxQuad(100, 200, 40, 20)},
 	}})
 
-	done, outcome := actInBackground(ctx, s, Actor{User: true}, clickRequestAt(selectorLocator("#save")))
-	timers := driveActionTimers(t, ctx, clock, done)
-	require.NoError(t, outcome().err)
+	got, timers := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, clickRequestAt(selectorLocator("#save")))
+	require.NoError(t, got.err)
 	assert.Equal(t, []actionTimer{
 		{"stable-box", stableBoxDelay},
 		{"actionability", actionabilityInterval},
@@ -570,9 +572,8 @@ func TestActClickGivesUpWhenTheElementStaysUnactionable(t *testing.T) {
 			scriptActionTarget(f, tc.target)
 			start := clock.Now()
 
-			done, outcome := actInBackground(ctx, s, Actor{User: true}, clickRequestAt(selectorLocator("#save")))
-			timers := driveActionTimers(t, ctx, clock, done)
-			requireActionErrorMessage(t, outcome().err, "the element is not actionable: "+tc.reason)
+			got, timers := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, clickRequestAt(selectorLocator("#save")))
+			requireActionErrorMessage(t, got.err, "the element is not actionable: "+tc.reason)
 			elapsed := clock.Since(start)
 			assert.GreaterOrEqual(t, elapsed, actionabilityTimeout, "the action retries for the whole 5 s")
 			assert.Less(t, elapsed, actionabilityTimeout+actionabilityInterval+stableBoxDelay, "the action gives up at its deadline, not a round later")
@@ -1060,9 +1061,8 @@ func TestActTypePausesBetweenCharacters(t *testing.T) {
 	f.open(s)
 	typeText := func(text string, delay int32) []actionTimer {
 		t.Helper()
-		done, outcome := actInBackground(ctx, s, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Type{Type: &leapmuxv1.BrowserTypeAction{Text: text, DelayMs: delay}}})
-		timers := driveActionTimers(t, ctx, clock, done)
-		require.NoError(t, outcome().err)
+		got, timers := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Type{Type: &leapmuxv1.BrowserTypeAction{Text: text, DelayMs: delay}}})
+		require.NoError(t, got.err)
 		return timers
 	}
 
@@ -1230,9 +1230,7 @@ func TestActReloadThatNeverCommitsEndsAtTheLoadTimeout(t *testing.T) {
 	f := newSessionFixture(t, clock)
 	s := f.session("tab-reload", "")
 	f.open(s)
-	done, outcome := actInBackground(ctx, s, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_History{History: leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_RELOAD}})
-	timers := driveActionTimers(t, ctx, clock, done)
-	got := outcome()
+	got, timers := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_History{History: leapmuxv1.BrowserHistoryStep_BROWSER_HISTORY_STEP_RELOAD}})
 	require.NoError(t, got.err)
 	assert.Equal(t, []actionTimer{{"load", navigationTimeout}, {"effects", effectsLimit}, {"effects-quiet", effectsQuiet}}, timers)
 	assert.Equal(t, 1, f.server.called("Page.reload"))
@@ -1259,14 +1257,12 @@ func TestActNavigateReportsAFailedLoadAndSkipsTheWaitOfAFragment(t *testing.T) {
 		return map[string]any{"frameId": "frame-1"}, nil
 	})
 
-	done, outcome := actInBackground(ctx, s, Actor{User: true}, navigate("https://nowhere.example/"))
-	timers := driveActionTimers(t, ctx, clock, done)
-	requireActionErrorMessage(t, outcome().err, "https://nowhere.example/ did not load: net::ERR_NAME_NOT_RESOLVED")
+	got, timers := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, navigate("https://nowhere.example/"))
+	requireActionErrorMessage(t, got.err, "https://nowhere.example/ did not load: net::ERR_NAME_NOT_RESOLVED")
 	assert.Empty(t, timers, "a refused navigation waits for nothing")
 
-	done, outcome = actInBackground(ctx, s, Actor{User: true}, navigate("https://example.com/#section"))
-	timers = driveActionTimers(t, ctx, clock, done)
-	require.NoError(t, outcome().err)
+	got, timers = actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, navigate("https://example.com/#section"))
+	require.NoError(t, got.err)
 	assert.Equal(t, []actionTimer{{"effects", effectsLimit}, {"effects-quiet", effectsQuiet}}, timers, "no load timeout for a fragment")
 }
 
@@ -1670,9 +1666,42 @@ func TestNavigateDoesNotCompleteForAnotherLoader(t *testing.T) {
 		})
 		return map[string]any{"frameId": "frame-1", "loaderId": "loader-requested"}, nil
 	})
-	done, outcome := actInBackground(ctx, s, Actor{User: true}, navigate("https://example.test/requested"))
-	driveActionTimers(t, ctx, clock, done)
-	require.ErrorContains(t, outcome().err, "the requested document")
+	got, _ := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, navigate("https://example.test/requested"))
+	require.ErrorContains(t, got.err, "the requested document")
+}
+
+func TestResolveSelectorRetriesAfterStaleIsolatedWorld(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	s := f.session("tab-stale-selector", "")
+	f.open(s)
+	p := pageOf(t, s, "p1")
+	p.worldCreated(p.sessionID, runtime.EventExecutionContextCreated{
+		Context: &runtime.ExecutionContextDescription{
+			ID:       999,
+			UniqueID: "stale-world",
+			Name:     isolatedWorldName,
+			AuxData:  json.RawMessage(`{"frameId":"frame-1"}`),
+		},
+	})
+	var calls atomic.Int32
+	f.server.hook("Runtime.evaluate", func(raw json.RawMessage) (any, error) {
+		var params runtime.EvaluateParams
+		_ = json.Unmarshal(raw, &params)
+		if !strings.HasPrefix(params.Expression, "document.querySelector(") {
+			return map[string]any{"result": map[string]any{"type": "undefined"}}, nil
+		}
+		if calls.Add(1) == 1 {
+			assert.Equal(t, runtime.ExecutionContextID(999), params.ContextID)
+			return nil, &cdpconn.Error{Code: -32000, Message: "Cannot find context with specified id"}
+		}
+		assert.NotEqual(t, runtime.ExecutionContextID(999), params.ContextID)
+		return map[string]any{"result": map[string]any{"type": "object", "objectId": "obj-dl"}}, nil
+	})
+	el, err := p.resolveSelector(t.Context(), "#dl", false)
+	require.NoError(t, err)
+	assert.Equal(t, runtime.RemoteObjectID("obj-dl"), el.objectID)
+	assert.Equal(t, int32(2), calls.Load())
 }
 
 func TestEvalJSONPreviewHandlesInvalidUTF8ContinuationBytes(t *testing.T) {
@@ -1774,13 +1803,12 @@ func TestActUncheckClicksMixedCheckbox(t *testing.T) {
 		},
 	})
 	_ = target
-	done, outcome := actInBackground(ctx, s, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
+	got, _ := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{
 		Action: &leapmuxv1.ActOnBrowserRequest_Check{
 			Check: &leapmuxv1.BrowserCheckAction{Locator: selectorLocator("#mix"), Checked: false},
 		},
 	})
-	driveActionTimers(t, ctx, clock, done)
-	require.NoError(t, outcome().err)
+	require.NoError(t, got.err)
 	events := actionMouseEvents(t, f.server, 0)
 	pressed := 0
 	for _, ev := range events {
@@ -1964,10 +1992,9 @@ func TestActNavigateCompletesAfterImmediateClientSideRedirect(t *testing.T) {
 		})
 		return map[string]any{"frameId": "frame-1", "loaderId": "loader-requested"}, nil
 	})
-	done, outcome := actInBackground(ctx, s, Actor{User: true}, navigate("https://example.test/start"))
-	driveActionTimers(t, ctx, clock, done)
-	require.NoError(t, outcome().err, "immediate client-side redirect after requested loader must not time out")
-	assert.Equal(t, "https://example.test/final", outcome().resp.GetTarget().GetUrl())
+	got, _ := actAndDriveTimers(t, ctx, clock, s, Actor{User: true}, navigate("https://example.test/start"))
+	require.NoError(t, got.err, "immediate client-side redirect after requested loader must not time out")
+	assert.Equal(t, "https://example.test/final", got.resp.GetTarget().GetUrl())
 }
 
 func TestActAnswerSelectPopupDismissesOnDialogOpenAndNotFound(t *testing.T) {

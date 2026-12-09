@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 
@@ -3436,6 +3437,11 @@ func (s *claudeReserveErrorSink) ReserveTranscriptOutput(queue *agent.OutputQueu
 
 func newClaudeRespondingInterruptAgent(t *testing.T, services agent.ProviderServices, apiTimeout time.Duration) *Agent {
 	t.Helper()
+	return newClaudeRespondingInterruptAgentWithClock(t, services, apiTimeout, nil)
+}
+
+func newClaudeRespondingInterruptAgentWithClock(t *testing.T, services agent.ProviderServices, apiTimeout time.Duration, clock quartz.Clock) *Agent {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	stdinReader, stdinWriter := io.Pipe()
 	a := &Agent{
@@ -3448,6 +3454,7 @@ func newClaudeRespondingInterruptAgent(t *testing.T, services agent.ProviderServ
 			ProcessDone:  make(chan struct{}),
 			StderrDone:   make(chan struct{}),
 			APITimeout:   apiTimeout,
+			Clock:        clock,
 		}),
 		sink: services,
 	}
@@ -3828,33 +3835,13 @@ func TestClaudeConversationResetAndSessionChangeResetOpenTools(t *testing.T) {
 	})
 }
 
-type claudeReserveNotifySink struct {
-	agent.ProviderServices
-	label    string
-	reserved chan struct{}
-	once     sync.Once
-}
-
-func (s *claudeReserveNotifySink) ReserveTranscriptOutput(queue *agent.OutputQueue, writes ...agent.OutputWrite) ([]*agent.OutputTicket, error) {
-	tickets, err := s.ProviderServices.ReserveTranscriptOutput(queue, writes...)
-	for _, w := range writes {
-		if w.Label == s.label {
-			s.once.Do(func() { close(s.reserved) })
-		}
-	}
-	return tickets, err
-}
-
 func TestClaudeDelayedIdleCloseDoesNotWipeReplacementSession(t *testing.T) {
 	t.Parallel()
+	ctx := testutil.DeadlineContext(t)
+	clock := testutil.NewQuartzMock(t)
 	sink := &agenttest.Sink{}
 	services := agent.NewProviderServices(sink)
-	notify := &claudeReserveNotifySink{
-		ProviderServices: services,
-		label:            "close idle Claude open tools",
-		reserved:         make(chan struct{}),
-	}
-	a := newClaudeRespondingInterruptAgent(t, notify, 2*time.Second)
+	a := newClaudeRespondingInterruptAgentWithClock(t, services, 2*time.Second, clock)
 
 	a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"sess-1"}`))
 	require.NoError(t, agenttest.SendInput(a, "run bash", nil))
@@ -3869,12 +3856,17 @@ func TestClaudeDelayedIdleCloseDoesNotWipeReplacementSession(t *testing.T) {
 		return agent.ErrOutputInFlight
 	}})
 
+	// Wait on the post-route wait timer rather than ReserveTranscriptOutput so
+	// closeIdleOpenRootTools has finished draining a.outputOrder and bound its
+	// capture to sess-1 before sess-2's system init is routed.
+	waitTrap := clock.Trap().NewTimer("claude idle interrupt close")
+	defer waitTrap.Close()
+
 	idleDone := make(chan error, 1)
 	go func() {
 		idleDone <- a.Interrupt(agent.StopContext{})
 	}()
-	// Wait until the idle close callback has been reserved on the root queue.
-	<-notify.reserved
+	waitTrap.MustWait(ctx).MustRelease(ctx)
 
 	// Switch to sess-2 and start live work with progress in the replacement session.
 	a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"sess-2"}`))

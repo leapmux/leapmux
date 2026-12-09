@@ -99,20 +99,37 @@ func (p *Page) resolveRefInWorld(ctx context.Context, ref string, pageWorld bool
 
 func (p *Page) resolveSelector(ctx context.Context, selector string, pageWorld bool) (*element, error) {
 	frameID := p.mainFrame()
+	quoted, _ := json.Marshal(selector)
+	expression := "document.querySelector(" + string(quoted) + ")"
 	var contextID runtime.ExecutionContextID
-	if !pageWorld {
-		var err error
-		contextID, err = p.isolatedContext(ctx)
+	var result runtime.EvaluateResult
+	for attempt := 0; ; attempt++ {
+		var cached *world
+		if !pageWorld {
+			var err error
+			contextID, err = p.isolatedContext(ctx)
+			if err != nil {
+				return nil, err
+			}
+			key := worldKey{p.sessionID, contextID}
+			p.s.mu.Lock()
+			cached = p.worlds[key]
+			p.s.mu.Unlock()
+		}
+		err := p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{
+			Expression: expression, ContextID: contextID,
+		}, &result)
+		var browserErr *cdpconn.Error
+		if !pageWorld && errors.As(err, &browserErr) && strings.Contains(browserErr.Message, "context") && attempt == 0 {
+			if cached != nil {
+				p.forgetWorld(cached)
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-	}
-	quoted, _ := json.Marshal(selector)
-	var result runtime.EvaluateResult
-	if err := p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{
-		Expression: "document.querySelector(" + string(quoted) + ")", ContextID: contextID,
-	}, &result); err != nil {
-		return nil, err
+		break
 	}
 	if result.ExceptionDetails != nil {
 		return nil, &ArgumentError{Message: fmt.Sprintf("the selector %s is not valid: %s", selector, exceptionText(result.ExceptionDetails))}

@@ -19,6 +19,7 @@ func TestLoginShellArgs(t *testing.T) {
 		{"fish", "/usr/bin/fish", []string{"-i", "-l"}},
 		{"sh", "/bin/sh", []string{"-i", "-l"}},
 		{"nu", "/usr/bin/nu", []string{"-i", "-l"}},
+		{"elvish", "/usr/bin/elvish", []string{"-i"}},
 		{"tcsh", "/bin/tcsh", []string{"-l"}},
 		{"csh", "/bin/csh", []string{"-l"}},
 		{"pwsh", "/usr/bin/pwsh", []string{"-Login"}},
@@ -74,6 +75,10 @@ func TestCommandArgs(t *testing.T) {
 		CommandArgs("/bin/csh", true, "inner"))
 	assert.Equal(t, []string{"-Login", "-Command", "inner"},
 		CommandArgs("/usr/bin/pwsh", true, "inner"))
+	assert.Equal(t, []string{"-i", "-c", "inner"},
+		CommandArgs("/usr/bin/elvish", true, "inner"))
+	assert.Equal(t, []string{"-c", "inner"},
+		CommandArgs("/usr/bin/elvish", false, "inner"))
 }
 
 func TestIsPwsh(t *testing.T) {

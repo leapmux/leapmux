@@ -135,7 +135,7 @@ runs:
       if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        $paths = @(
+        $rawPaths = @(
           $env:GITHUB_WORKSPACE,
           $env:RUNNER_TEMP,
           $env:TEMP,
@@ -143,7 +143,14 @@ runs:
           $env:LOCALAPPDATA,
           'C:\Program Files\Git',
           'C:\hostedtoolcache'
-        ) | Where-Object { $_ } | Select-Object -Unique
+        ) | Where-Object { $_ }
+        $paths = @($rawPaths)
+        foreach ($p in $rawPaths) {
+          if (Test-Path -LiteralPath $p) {
+            $paths += (Get-Item -LiteralPath $p).FullName
+          }
+        }
+        $paths = $paths | Select-Object -Unique
         $processes = @(
           'git.exe', 'go.exe', 'sh.exe', 'bash.exe', 'pwsh.exe',
           'bun.exe', 'node.exe', 'rustc.exe', 'cargo.exe'
@@ -352,7 +359,9 @@ runs:
         HOMEBREW_NO_AUTO_UPDATE: '1'
         HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
         HOMEBREW_NO_INSTALL_CLEANUP: '1'
-      run: brew install elvish fish mksh nushell posh xonsh yash zsh
+      # Homebrew's posh 0.14.6 macOS arm64 bottle segfaults (SIGSEGV) on login
+      # startup (`posh -l`), so posh is verified on Linux only.
+      run: brew install elvish fish mksh nushell xonsh yash zsh
 
     - name: Save the Homebrew download snapshot
       if: runner.os == 'macOS' && inputs.test-shells == 'true' && steps.homebrew-restore.outputs.save-required == 'true'
@@ -413,21 +422,18 @@ runs:
         fi
 
     - name: Locate the Windows dependency caches on the runner volume
-      # Place GOMODCACHE, BUN_INSTALL_CACHE_DIR and GOTMPDIR on RUNNER_TEMP (D:,
-      # the local SSD volume shared with the workspace and cache staging root)
-      # so cache activation moves them in O(1) instead of copying tens of
-      # thousands of files across drives on EXDEV, bun install can hardlink on
-      # the same volume, and Go test binaries plus t.TempDir() avoid the slower
-      # OS volume (C:).
+      # Place GOMODCACHE and BUN_INSTALL_CACHE_DIR on RUNNER_TEMP (D:, the same
+      # NTFS volume as the workspace and cache staging root) so cache activation
+      # moves them in O(1) instead of copying tens of thousands of files across
+      # drives on EXDEV, and bun install can hardlink on the same volume.
+      # Leave GOTMPDIR unset so Go keeps test binaries and t.TempDir() on C:.
       if: runner.os == 'Windows'
       shell: bash
       run: |
-        mkdir -p "$RUNNER_TEMP/leapmux-go-tmp"
         win_temp="$(cygpath -w "$RUNNER_TEMP")"
         {
           echo "GOMODCACHE=$win_temp\\leapmux-go-mod"
           echo "BUN_INSTALL_CACHE_DIR=$win_temp\\leapmux-bun-cache"
-          echo "GOTMPDIR=$win_temp\\leapmux-go-tmp"
         } >> "$GITHUB_ENV"
 
     - name: Restore the dependency caches

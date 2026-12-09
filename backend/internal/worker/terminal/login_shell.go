@@ -51,6 +51,8 @@ func ShellBaseName(path string) string {
 //     and can leave %ERRORLEVEL% non-zero or otherwise mutate state in
 //     ways that surface as flaky `exit N` parsing.
 //   - tcsh/csh:                 ["-l"]  — tcsh requires -l as the only flag
+//   - elvish:                   ["-i"]  — Elvish 0.20 (Ubuntu 24.04) rejects -l,
+//     and Elvish 0.21+ treats -l as a no-op; interactive mode always loads rc.elv.
 //   - all others:               ["-i", "-l"]
 func LoginShellArgs(shellPath string) []string {
 	name := ShellBaseName(shellPath)
@@ -63,6 +65,8 @@ func LoginShellArgs(shellPath string) []string {
 		return []string{"/D"}
 	case name == "tcsh" || name == "csh":
 		return []string{"-l"}
+	case name == "elvish":
+		return []string{"-i"}
 	default:
 		return []string{"-i", "-l"}
 	}
