@@ -570,6 +570,21 @@ func (f *workerFeed) runSession(ctx context.Context, session int) (bool, error) 
 				if errors.Is(err, streamevents.ErrSubscriptionClosed) {
 					return delivered.Load(), nil
 				}
+				// If the stream ended concurrently with the revision, report the
+				// stream's own terminal error (e.g. Unavailable from the Worker)
+				// instead of a secondary context-canceled write failure.
+				if endErr := sub.EndErr(); endErr != nil {
+					return delivered.Load(), endErr
+				}
+				if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+					select {
+					case <-sub.Done():
+						if endErr := sub.EndErr(); endErr != nil {
+							return delivered.Load(), endErr
+						}
+					case <-ctx.Done():
+					}
+				}
 				// The next session states the interest anew.
 				return delivered.Load(), err
 			}

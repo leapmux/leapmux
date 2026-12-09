@@ -835,3 +835,61 @@ func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
 		p.mu.Unlock()
 	})
 }
+
+type failingUpdateHandle struct {
+	done   chan struct{}
+	endErr error
+}
+
+func (h *failingUpdateHandle) Update(*leapmuxv1.WatchEventsRequest) error {
+	close(h.done)
+	return context.Canceled
+}
+
+func (h *failingUpdateHandle) Cancel() {}
+
+func (h *failingUpdateHandle) Done() <-chan struct{} { return h.done }
+
+func (h *failingUpdateHandle) EndErr() error { return h.endErr }
+
+type failingUpdateTransport struct {
+	handle *failingUpdateHandle
+	opened chan struct{}
+}
+
+func (t *failingUpdateTransport) OpenWatchEvents(_ context.Context, _ *leapmuxv1.WatchEventsRequest, _ func(*leapmuxv1.WatchEventsResponse)) (streamevents.Handle, error) {
+	close(t.opened)
+	return t.handle, nil
+}
+
+// TestWorkerFeed_RevisionRacingStreamErrorReportsServerError reproduces the
+// race where an interest revision calls sub.Update while the server closes the
+// stream with an error: runSession must surface the stream's EndErr rather than
+// the secondary context.Canceled write error.
+func TestWorkerFeed_RevisionRacingStreamErrorReportsServerError(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	serverErr := cli.Newf(cli.CodeUnavailable, "the worker restarts")
+	handle := &failingUpdateHandle{done: make(chan struct{}), endErr: serverErr}
+	opened := make(chan struct{})
+	feed := newWorkerFeed("worker-A", workerFeedSource{
+		openTransport: func(context.Context) (streamevents.Transport, func(), error) {
+			return &failingUpdateTransport{handle: handle, opened: opened}, func() {}, nil
+		},
+		clock: testutil.NewQuartzMock(t),
+	}, make(chan feedOutput, 4))
+	feed.setInterest(watchInterest{agents: []string{"ag-1"}})
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := feed.runSession(ctx, 1)
+		done <- err
+	}()
+	receive(t, ctx, opened)
+	// Trigger a revision on the live session so handle.Update races stream end.
+	feed.setInterest(watchInterest{agents: []string{"ag-1", "ag-2"}})
+
+	err := receive(t, ctx, done)
+	require.ErrorIs(t, err, serverErr)
+	assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
+	assert.Equal(t, "the worker restarts", cli.FromError(err).Message)
+}
