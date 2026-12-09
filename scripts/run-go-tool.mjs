@@ -26,12 +26,29 @@ export const PRIORITY_GO_TEST_PACKAGES = [
   './internal/worker/gitutil',
 ]
 
-// Native CI shards run these two heaviest backend packages on a dedicated
-// runner cell (`heavy`) while `core` runs every remaining backend package plus
-// desktop, frontend-native, packaging, and native CLI verification.
+// Native CI shards run these heaviest non-browser backend packages on a
+// dedicated runner cell (`heavy`) while `core` runs the browser-dependent
+// packages (`./cmd/leapmux`, `./internal/worker/browser`), the remaining lighter
+// backend packages, desktop, frontend-native, packaging, and native CLI
+// verification.
 export const HEAVY_BACKEND_TEST_PACKAGES = [
   './internal/worker/service',
   './internal/cli/control/cmd',
+  './solo',
+  './internal/worker/inputqueue',
+  './internal/worker/agent/internal/launch',
+  './internal/worker/agent/providers/dirac',
+  './internal/hub/service',
+  './hub',
+  './internal/worker/gitutil',
+  './internal/worker/agent/providers/muse',
+  './internal/worker/agent/providers/kimi',
+  './internal/util/shellwrap',
+  './internal/worker/terminal',
+  './internal/util/testutil',
+  './internal/worker/agent/providers/codebuddy',
+  './internal/worker/agent/providers/amp',
+  './internal/worker/agent/providers/zcode',
 ]
 
 export function selectBackendTestShard(packages, shard) {

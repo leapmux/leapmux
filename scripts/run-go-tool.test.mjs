@@ -307,16 +307,18 @@ func main() {
       '.',
       './alpha',
       './cmd/leapmux',
-      './internal/cli/control/cmd',
-      './internal/worker/service',
+      './internal/worker/browser',
+      ...HEAVY_BACKEND_TEST_PACKAGES,
     ]
     const core = selectBackendTestShard(all, 'core')
     const heavy = selectBackendTestShard(all, 'heavy')
-    expect(heavy).toEqual([
-      './internal/cli/control/cmd',
-      './internal/worker/service',
+    expect(heavy).toEqual(HEAVY_BACKEND_TEST_PACKAGES)
+    expect(core).toEqual([
+      '.',
+      './alpha',
+      './cmd/leapmux',
+      './internal/worker/browser',
     ])
-    expect(core).toEqual(['.', './alpha', './cmd/leapmux'])
     expect([
       ...core,
       ...heavy,
@@ -324,10 +326,10 @@ func main() {
     expect(core.filter(pkg => heavy.includes(pkg))).toEqual([])
     expect(() => selectBackendTestShard(all, 'unknown')).toThrow('Unknown backend test shard')
     expect(() => selectBackendTestShard(['./alpha'], 'core')).toThrow('missing package')
-    expect(HEAVY_BACKEND_TEST_PACKAGES).toEqual([
-      './internal/worker/service',
-      './internal/cli/control/cmd',
-    ])
+    expect(HEAVY_BACKEND_TEST_PACKAGES).toContain('./internal/worker/service')
+    expect(HEAVY_BACKEND_TEST_PACKAGES).toContain('./internal/cli/control/cmd')
+    expect(HEAVY_BACKEND_TEST_PACKAGES).not.toContain('./cmd/leapmux')
+    expect(HEAVY_BACKEND_TEST_PACKAGES).not.toContain('./internal/worker/browser')
     const backendDir = resolve(import.meta.dirname, '..', 'backend')
     for (const pkg of HEAVY_BACKEND_TEST_PACKAGES)
       expect(readdirSync(resolve(backendDir, pkg)).some(file => file.endsWith('_test.go')), pkg).toBe(true)
@@ -342,8 +344,7 @@ func main() {
         'github.com/leapmux/leapmux',
         'github.com/leapmux/leapmux/alpha',
         'github.com/leapmux/leapmux/cmd/leapmux',
-        'github.com/leapmux/leapmux/internal/cli/control/cmd',
-        'github.com/leapmux/leapmux/internal/worker/service',
+        ...HEAVY_BACKEND_TEST_PACKAGES.map(pkg => `github.com/leapmux/leapmux/${pkg.slice(2)}`),
       ].join('\n'),
     }
     const coreCtx = fixture([
@@ -379,8 +380,7 @@ func main() {
     expect(heavyCtx.calls[3].args).toEqual([
       '--',
       '-vet=off',
-      './internal/worker/service',
-      './internal/cli/control/cmd',
+      ...orderGoTestPackages(HEAVY_BACKEND_TEST_PACKAGES),
     ])
 
     const failCtx = fixture([

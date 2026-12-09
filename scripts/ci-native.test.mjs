@@ -288,8 +288,8 @@ describe('native CI validation', () => {
 
   it('runs complete validation on Linux and native validation plus packaging on macOS and Windows', () => {
     const { jobs } = readYaml('.github/workflows/ci.yaml')
-    expect(jobs.linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs full task test')?.if).toBe('matrix.arch == \'amd64\'')
-    expect(jobs.linux.steps.find(step => step.run === 'task lint')?.if).toBe('matrix.arch == \'amd64\'')
+    expect(jobs.linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs full task test')?.if).toBe('matrix.role == \'test\'')
+    expect(jobs.linux.steps.find(step => step.run === 'task lint')?.if).toBe('matrix.role == \'build\'')
     for (const os of ['macos', 'windows']) {
       expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'heavy'])
       const steps = jobs[os].steps

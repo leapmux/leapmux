@@ -27,8 +27,13 @@ jobs:
       matrix:
         include:
           - arch: amd64
+            role: build
+            runner_suffix: ''
+          - arch: amd64
+            role: test
             runner_suffix: ''
           - arch: arm64
+            role: native
             runner_suffix: '-arm'
     permissions:
       contents: read
@@ -36,7 +41,7 @@ jobs:
       # The resource monitor publishes its samples to a check run.
       checks: write
     concurrency:
-      group: compiled-go-native-linux-${{ matrix.arch }}-${{ github.ref }}
+      group: compiled-go-native-linux-${{ matrix.arch }}-${{ matrix.role }}-${{ github.ref }}
       cancel-in-progress: false
       queue: max
     env:
@@ -47,7 +52,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Hugo reads Git history in the canonical site check.
-          fetch-depth: ${{ matrix.arch == 'amd64' && '0' || '1' }}
+          fetch-depth: ${{ matrix.role == 'build' && '0' || '1' }}
 
       - name: Setup build toolchain
         id: setup
@@ -56,14 +61,14 @@ jobs:
           rust-components: clippy,rustfmt
           test-shells: 'true'
           # Only push-to-main saves the compiled caches; see the input's docs.
-          save-build-caches: ${{ github.ref == 'refs/heads/main' }}
+          save-build-caches: ${{ github.ref == 'refs/heads/main' && matrix.role != 'test' }}
           monitor-resources: ${{ vars.CI_RESOURCE_MONITOR == 'true' }}
 
       - name: Generate code (proto + sqlc)
         run: task generate
 
       - name: Validate the locked site tools
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'build'
         run: task validate-site-tools
 
       - name: Install the pinned Renovate packages
@@ -111,15 +116,15 @@ jobs:
         with:
           kind: renovate-re2
           key: ${{ steps.re2-key.outputs.key }}
-          restore-keys: ${{ github.ref != 'refs/heads/main' && steps.re2-key.outputs.restore-keys || '' }}
-          writer: ${{ github.ref == 'refs/heads/main' }}
+          restore-keys: ${{ (github.ref != 'refs/heads/main' || matrix.role != 'build') && steps.re2-key.outputs.restore-keys || '' }}
+          writer: ${{ github.ref == 'refs/heads/main' && matrix.role == 'build' }}
 
       - name: Validate Renovate dependency extraction
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'build'
         run: task renovate-extract
 
       - name: Save the compiled Renovate RE2 engine
-        if: github.ref == 'refs/heads/main' && matrix.arch == 'amd64' && steps.re2-restore.outputs.save-required == 'true'
+        if: github.ref == 'refs/heads/main' && matrix.role == 'build' && steps.re2-restore.outputs.save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
           kind: renovate-re2
@@ -134,14 +139,21 @@ jobs:
       - name: Install frontend dependencies
         run: task prepare-frontend
 
+      - name: Build the backend for the browser install
+        if: matrix.role == 'test'
+        run: task build-backend
+
       - name: Build
         id: build
+        if: matrix.role != 'test'
         run: task build
 
       - name: Check the unchanged native build
+        if: matrix.role != 'test'
         run: task check-build-cache
 
       - name: Verify native CLI service lifecycle
+        if: matrix.role != 'test'
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
 
       - name: Save the Tauri tool snapshot
@@ -170,12 +182,12 @@ jobs:
         run: bash scripts/diagnose-linuxdeploy.sh
 
       - name: Lint (full)
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'build'
         run: task lint
 
       - name: Compute the site resources key
         id: site-resources-key
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'build'
         env:
           CACHE_HASH: ${{ hashFiles('site/go.mod', 'site/go.sum') }}
         run: |
@@ -187,7 +199,7 @@ jobs:
       - name: Restore the processed site images
         # The site publish job writes this snapshot, and this job only reads it, with the
         # older snapshots as a fallback: Hugo encodes only the images that it misses.
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'build'
         uses: ./.github/actions/build-output-cache
         with:
           kind: site-resources
@@ -196,7 +208,7 @@ jobs:
           writer: 'false'
 
       - name: Build and validate the documentation site
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'build'
         # The site task reads the newest releases for its download links. The token makes
         # that read reliable: an anonymous read from a shared runner address meets the rate
         # limit, and the site then builds without release data.
@@ -209,12 +221,14 @@ jobs:
         # which the Worker and the Ubuntu browser image install through the
         # same command, and never the runner's own Chrome.
         id: browser
+        if: matrix.role != 'build'
         uses: ./.github/actions/install-test-browser
 
       - name: Prepare the runner for the browser
         # The runner lacks some of the browser's libraries, and its AppArmor
         # restriction of unprivileged user namespaces keeps Chrome for Testing
         # from its sandbox.
+        if: matrix.role != 'build'
         env:
           BROWSER_EXECUTABLE: ${{ steps.browser.outputs.executable }}
         run: |
@@ -228,7 +242,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       - name: Test (full)
-        if: matrix.arch == 'amd64'
+        if: matrix.role == 'test'
         # `task test` tests every module. amd64 is the canonical
         # runner, so it runs the full suite, which includes the Docker-backed
         # storage backends (postgres/mysql/cockroachdb/tidb/yugabytedb).

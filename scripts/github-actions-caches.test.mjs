@@ -1561,10 +1561,10 @@ describe('renovate workflow and protection', () => {
     const linux = yaml('.github/workflows/ci.yaml').jobs.linux
     const site = linux.steps.find(step => step.run === 'task site')
     expect(site).toBeDefined()
-    expect(site.if).toBe('matrix.arch == \'amd64\'')
+    expect(site.if).toBe('matrix.role == \'build\'')
     expect(site['continue-on-error']).toBeUndefined()
     const checkout = linux.steps.find(step => String(step.uses).startsWith('actions/checkout@'))
-    expect(checkout.with['fetch-depth']).toBe(expression('matrix.arch == \'amd64\' && \'0\' || \'1\''))
+    expect(checkout.with['fetch-depth']).toBe(expression('matrix.role == \'build\' && \'0\' || \'1\''))
     const noticeCheckout = yaml('.github/workflows/notice.yaml').jobs.check.steps.find(step => String(step.uses).startsWith('actions/checkout@'))
     expect(noticeCheckout.with['fetch-depth']).toBe(1)
     expect(noticeCheckout.with['fetch-tags']).toBe(false)
@@ -1866,9 +1866,9 @@ describe('renovate workflow and protection', () => {
     const buildImageSteps = actionSteps('.github/actions/build-docker-image/action.yaml')
     expect(buildImageSteps.find(step => step.id === 'image')?.with?.target).toBe('runtime')
     expect(buildImageSteps.find(step => step.id === 'browser-image')?.with?.target).toBe('runtime-browser')
-    expect(ci.jobs.linux.steps.find(step => step.run === 'task lint').if).toBe('matrix.arch == \'amd64\'')
-    expect(ci.jobs.linux.steps.find(step => step.run === 'task validate-site-tools').if).toBe('matrix.arch == \'amd64\'')
-    expect(ci.jobs.linux.steps.find(step => step.run === 'task renovate-extract').if).toBe('matrix.arch == \'amd64\'')
+    expect(ci.jobs.linux.steps.find(step => step.run === 'task lint').if).toBe('matrix.role == \'build\'')
+    expect(ci.jobs.linux.steps.find(step => step.run === 'task validate-site-tools').if).toBe('matrix.role == \'build\'')
+    expect(ci.jobs.linux.steps.find(step => step.run === 'task renovate-extract').if).toBe('matrix.role == \'build\'')
     // Every JavaScript tool comes from a lockfile that the release-age check reads.
     expect(yaml('Taskfile.yaml').tasks['validate-site-tools']).toMatchObject({
       dir: 'site',

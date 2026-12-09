@@ -69,11 +69,13 @@ describe('checkProtection', () => {
     const ci = Bun.YAML.parse(readFileSync(new URL('../.github/workflows/ci.yaml', import.meta.url), 'utf8'))
     const notice = Bun.YAML.parse(readFileSync(new URL('../.github/workflows/notice.yaml', import.meta.url), 'utf8'))
     const linux = ci.jobs.linux.strategy.matrix.include.map(variant => `linux (${Object.values(variant).filter(Boolean).join(', ')})`)
+    const macos = ci.jobs.macos.strategy.matrix.shard.map(shard => `macos (${shard})`)
+    const windows = ci.jobs.windows.strategy.matrix.shard.map(shard => `windows (${shard})`)
     const docker = ci.jobs.docker.strategy.matrix.variant.map(variant => `docker (${variant})`)
     const names = [
       ...linux,
-      ci.jobs.macos.name ?? 'macos',
-      ci.jobs.windows.name ?? 'windows',
+      ...macos,
+      ...windows,
       ...docker,
       ci.jobs['dependency-age'].name ?? 'dependency-age',
       notice.jobs.check.name,

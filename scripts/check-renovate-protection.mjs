@@ -17,10 +17,13 @@ const checkRequirements = Object.freeze({
   do_not_enforce_on_create: false,
 })
 const requiredChecks = Object.freeze([
-  'linux (amd64)',
-  'linux (arm64, -arm)',
-  'macos',
-  'windows',
+  'linux (amd64, build)',
+  'linux (amd64, test)',
+  'linux (arm64, native, -arm)',
+  'macos (core)',
+  'macos (heavy)',
+  'windows (core)',
+  'windows (heavy)',
   'docker (alpine)',
   'docker (ubuntu)',
   'dependency-age',

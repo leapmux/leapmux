@@ -148,13 +148,17 @@ describe('native CLI per-commit verification', () => {
     const workflow = Bun.YAML.parse(readFileSync(new URL('../.github/workflows/ci.yaml', import.meta.url), 'utf8'))
     expect(workflow.on.push.branches).toEqual(['main'])
     expect(workflow.on.pull_request.branches).toEqual(['main'])
-    expect(workflow.jobs.linux.strategy.matrix.include.map(entry => entry.arch)).toEqual(['amd64', 'arm64'])
+    expect(workflow.jobs.linux.strategy.matrix.include.map(({ arch, role }) => ({ arch, role }))).toEqual([
+      { arch: 'amd64', role: 'build' },
+      { arch: 'amd64', role: 'test' },
+      { arch: 'arm64', role: 'native' },
+    ])
     for (const name of ['linux', 'macos', 'windows']) {
       const job = workflow.jobs[name]
       const checks = job.steps.filter(step => step.run === 'node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs')
       expect(checks).toHaveLength(1)
       expect(checks[0].if).toBe(name === 'linux'
-        ? undefined
+        ? 'matrix.role != \'test\''
         : 'matrix.shard == \'core\'')
       const position = job.steps.indexOf(checks[0])
       expect(position).toBeGreaterThan(job.steps.findIndex(step => step.run === 'task build'))
