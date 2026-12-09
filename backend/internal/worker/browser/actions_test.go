@@ -1415,6 +1415,14 @@ func TestActOnARefOfAnOutOfProcessFrameAddsTheFrameOffset(t *testing.T) {
 	for _, c := range f.server.callLog("DOM.getFrameOwner", "DOM.getBoxModel") {
 		assert.Equal(t, pageOf(t, s, "p1").sessionID, c.sessionID, "the page's session places the iframe")
 	}
+	var syncedSessions []string
+	for _, c := range f.server.callLog("Runtime.evaluate") {
+		if strings.Contains(string(c.params), "requestAnimationFrame") {
+			syncedSessions = append(syncedSessions, c.sessionID)
+		}
+	}
+	assert.Contains(t, syncedSessions, "oopif-session", "scroll syncs the OOPIF compositor before pointer dispatch")
+	assert.Contains(t, syncedSessions, pageOf(t, s, "p1").sessionID, "scroll syncs the top-level page compositor before pointer dispatch")
 	resolved := f.server.callLog("DOM.resolveNode")
 	require.NotEmpty(t, resolved)
 	assert.Equal(t, "oopif-session", resolved[0].sessionID)

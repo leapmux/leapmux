@@ -112,10 +112,10 @@ func TestServeSweepsWorkspaceLifecycleWithoutWorkers(t *testing.T) {
 		}
 	}
 
-	// The deadline window limits the mock-clock waits only. The seeding above
-	// takes several seconds on a loaded Windows runner, so it runs on the
-	// test's own context, and so does the server that the waits observe.
-	waitCtx := testutil.DeadlineContext(t)
+	// Draining the seeded SQLite outbox rows before the ticker arms performs
+	// real database transactions, which can exceed DeadlineContext on a loaded
+	// Windows runner, so use WallClockContext for the wait budget.
+	waitCtx := testutil.WallClockContext(t)
 	clock := testutil.NewQuartzMock(t)
 	srv.lifecycleSweepClock = clock
 	trap := clock.Trap().NewTicker("periodic.ticker")

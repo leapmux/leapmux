@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/useronly"
 )
 
 func TestWorkerPins_AutoPinOnFirstContact(t *testing.T) {
@@ -118,4 +119,13 @@ func TestWorkerPins_PersistsAcrossOpens(t *testing.T) {
 	pins, err := second.Snapshot(ctx)
 	require.NoError(t, err)
 	assert.Contains(t, pins, "worker-A")
+}
+
+func TestWorkerPins_CreatesPrivateStateDirectory(t *testing.T) {
+	dir := t.TempDir()
+	_, err := NewPinStore(dir)
+	require.NoError(t, err)
+	stateDir, err := accountpaths.StateDirForDataDir(dir)
+	require.NoError(t, err)
+	require.NoError(t, useronly.VerifyDirectory(stateDir))
 }

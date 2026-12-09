@@ -9,6 +9,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/tofupins"
 	"github.com/leapmux/leapmux/util/accountpaths"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // NewPinStore opens (or creates) the on-disk pin file in the Worker's state
@@ -19,6 +20,12 @@ func NewPinStore(dataDir string) (*tofupins.Store, error) {
 	}
 	stateDir, err := accountpaths.StateDirForDataDir(dataDir)
 	if err != nil {
+		return nil, err
+	}
+	// Create the instance state directory with account-only permissions before
+	// tofupins.Open calls os.MkdirAll, which leaves inherited Windows ACLs that
+	// lifecycle.AcquireDirectory later rejects.
+	if err := atomicfile.MkdirAllPrivate(stateDir); err != nil {
 		return nil, err
 	}
 	return tofupins.Open(tofupins.Options{

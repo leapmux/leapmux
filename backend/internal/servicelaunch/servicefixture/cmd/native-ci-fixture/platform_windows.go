@@ -22,10 +22,42 @@ type credential struct {
 	TargetAlias, Username   *uint16
 }
 
+type userInfo1 struct {
+	Name        *uint16
+	Password    *uint16
+	PasswordAge uint32
+	Priv        uint32
+	HomeDir     *uint16
+	Comment     *uint16
+	Flags       uint32
+	ScriptPath  *uint16
+}
+
+const ufLockout = 0x0010
+
 var credDLL = windows.NewLazySystemDLL("advapi32.dll")
 var credWrite = credDLL.NewProc("CredWriteW")
 var credDelete = credDLL.NewProc("CredDeleteW")
 var netSet = windows.NewLazySystemDLL("netapi32.dll").NewProc("NetUserSetInfo")
+
+func unlockLocalUser(username *uint16) error {
+	var raw *byte
+	if err := windows.NetUserGetInfo(nil, username, 1, &raw); err != nil {
+		return fmt.Errorf("read disposable runner account flags: %w", err)
+	}
+	defer func() { _ = windows.NetApiBufferFree(raw) }()
+	flags := (*userInfo1)(unsafe.Pointer(raw)).Flags
+	if flags&ufLockout == 0 {
+		return nil
+	}
+	updated := struct{ Flags uint32 }{Flags: flags &^ ufLockout}
+	status, _, _ := netSet.Call(0, uintptr(unsafe.Pointer(username)), 1008, uintptr(unsafe.Pointer(&updated)), 0)
+	runtime.KeepAlive(updated)
+	if status != 0 {
+		return fmt.Errorf("unlock disposable runner account: Windows code %d", status)
+	}
+	return nil
+}
 
 func prepareCredential(account *user.User, reference string) (string, error) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
@@ -63,6 +95,9 @@ func prepareCredential(account *user.User, reference string) (string, error) {
 	runtime.KeepAlive(encoded)
 	if status != 0 {
 		return "", fmt.Errorf("prepare disposable runner password: Windows code %d", status)
+	}
+	if err := unlockLocalUser(username); err != nil {
+		return "", err
 	}
 	target, err := windows.UTF16PtrFromString(reference)
 	if err != nil {

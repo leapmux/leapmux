@@ -288,6 +288,11 @@ func sameBox(a, b *leapmuxv1.BrowserRect) bool {
 		math.Abs(a.GetWidth()-b.GetWidth()) < tolerance && math.Abs(a.GetHeight()-b.GetHeight()) < tolerance
 }
 
+// compositorSyncExpr waits for two animation frames so Chromium commits any
+// post-scroll layout and publishes updated OOPIF hit-test regions to Viz, with
+// a 250ms timeout fallback so a throttled hidden tab cannot stall.
+const compositorSyncExpr = `new Promise(r => { const t = setTimeout(() => r(false), 250); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(true); })); })`
+
 // scrollIntoView scrolls the element into the viewport, and reports an
 // element that has no layout box.
 func (e *element) scrollIntoView(ctx context.Context) error {
@@ -297,7 +302,30 @@ func (e *element) scrollIntoView(ctx context.Context) error {
 		// element that display:none or a detached tree hides.
 		return &ActionError{Message: "the element is not rendered: it has no layout box"}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if e.sessionID != e.p.sessionID {
+		// Scrolling an out-of-process iframe updates parent layout asynchronously
+		// and Viz routes pointer input using the last committed HitTestRegionList.
+		// Sync both the OOPIF and top-level page before reading coordinates or
+		// dispatching pointer events.
+		if err := e.p.syncFrameCompositor(ctx, e.sessionID); err != nil {
+			return err
+		}
+		if err := e.p.syncFrameCompositor(ctx, e.p.sessionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Page) syncFrameCompositor(ctx context.Context, sessionID string) error {
+	return p.callOn(ctx, sessionID, runtime.CommandEvaluate, &runtime.EvaluateParams{
+		Expression:    compositorSyncExpr,
+		ReturnByValue: ptrconv.Ptr(true),
+		AwaitPromise:  ptrconv.Ptr(true),
+	}, nil)
 }
 
 // ---- DOM JavaScript helpers ------------------------------------------------
