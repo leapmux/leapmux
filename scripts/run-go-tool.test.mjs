@@ -4,7 +4,7 @@ import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GO_TOOL_MODULES } from './go-tools.mjs'
-import { HEAVY_BACKEND_TEST_PACKAGES, orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, runGoTool, selectBackendTestShard } from './run-go-tool.mjs'
+import { HEAVY_BACKEND_TEST_PACKAGES, orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, runGoTool, selectBackendTestShard, SERVICE_BACKEND_TEST_PACKAGE } from './run-go-tool.mjs'
 import { scratchDirectories } from './test-support.mjs'
 
 const scratch = scratchDirectories()
@@ -302,7 +302,7 @@ func main() {
     expect(context.calls[3].args).toEqual(['--', './...'])
   })
 
-  it('partitions backend packages cleanly across core and heavy shards without loss or overlap', () => {
+  it('partitions backend packages cleanly across core, heavy, backend, and service shards without loss or overlap', () => {
     const all = [
       '.',
       './alpha',
@@ -312,7 +312,11 @@ func main() {
     ]
     const core = selectBackendTestShard(all, 'core')
     const heavy = selectBackendTestShard(all, 'heavy')
+    const backend = selectBackendTestShard(all, 'backend')
+    const service = selectBackendTestShard(all, 'service')
     expect(heavy).toEqual(HEAVY_BACKEND_TEST_PACKAGES)
+    expect(service).toEqual([SERVICE_BACKEND_TEST_PACKAGE])
+    expect(backend).toEqual(HEAVY_BACKEND_TEST_PACKAGES.filter(pkg => pkg !== SERVICE_BACKEND_TEST_PACKAGE))
     expect(core).toEqual([
       '.',
       './alpha',
@@ -323,7 +327,13 @@ func main() {
       ...core,
       ...heavy,
     ].sort()).toEqual([...all].sort())
+    expect([
+      ...core,
+      ...backend,
+      ...service,
+    ].sort()).toEqual([...all].sort())
     expect(core.filter(pkg => heavy.includes(pkg))).toEqual([])
+    expect(backend.filter(pkg => service.includes(pkg))).toEqual([])
     expect(() => selectBackendTestShard(all, 'unknown')).toThrow('Unknown backend test shard')
     expect(() => selectBackendTestShard(['./alpha'], 'core')).toThrow('missing package')
     expect(HEAVY_BACKEND_TEST_PACKAGES).toContain('./internal/worker/service')

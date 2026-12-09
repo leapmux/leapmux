@@ -290,15 +290,28 @@ describe('native CI validation', () => {
     const { jobs } = readYaml('.github/workflows/ci.yaml')
     expect(jobs.linux.steps.find(step => step.run === 'node scripts/run-test-suite.mjs full task test')?.if).toBe('matrix.role == \'test\'')
     expect(jobs.linux.steps.find(step => step.run === 'task lint')?.if).toBe('matrix.role == \'build\'')
-    for (const os of ['macos', 'windows']) {
-      expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'heavy'])
+    for (const { os, shards, shardIf, shardEnv } of [
+      {
+        os: 'macos',
+        shards: ['core', 'heavy'],
+        shardIf: 'matrix.shard == \'heavy\'',
+        shardEnv: 'heavy',
+      },
+      {
+        os: 'windows',
+        shards: ['core', 'backend', 'service'],
+        shardIf: 'matrix.shard != \'core\'',
+        shardEnv: expression('matrix.shard'),
+      },
+    ]) {
+      expect(jobs[os].strategy.matrix.shard).toEqual(shards)
       const steps = jobs[os].steps
       const nativeStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native task test-native')
       const heavyStep = steps.find(step => step.run === 'node scripts/run-test-suite.mjs native-backend task test-native-backend-shard')
       expect(nativeStep?.if).toBe('matrix.shard == \'core\'')
       expect(nativeStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe('core')
-      expect(heavyStep?.if).toBe('matrix.shard == \'heavy\'')
-      expect(heavyStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe('heavy')
+      expect(heavyStep?.if).toBe(shardIf)
+      expect(heavyStep?.env?.LEAPMUX_BACKEND_TEST_SHARD).toBe(shardEnv)
       expect(steps.some(step => step.run === 'task test-no-docker')).toBe(false)
       expect(steps.some(step => step.run === 'task build')).toBe(true)
       expect(steps.some(step => step.run === 'task check-build-cache')).toBe(true)

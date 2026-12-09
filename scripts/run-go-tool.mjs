@@ -26,13 +26,17 @@ export const PRIORITY_GO_TEST_PACKAGES = [
   './internal/worker/gitutil',
 ]
 
-// Native CI shards run these heaviest non-browser backend packages on a
-// dedicated runner cell (`heavy`) while `core` runs the browser-dependent
-// packages (`./cmd/leapmux`, `./internal/worker/browser`), the remaining lighter
-// backend packages, desktop, frontend-native, packaging, and native CLI
-// verification.
+export const SERVICE_BACKEND_TEST_PACKAGE = './internal/worker/service'
+
+// Native CI shards run these heaviest non-browser backend packages outside
+// `core`, while `core` runs the browser-dependent packages (`./cmd/leapmux`,
+// `./internal/worker/browser`), the remaining lighter backend packages,
+// desktop, frontend-native, packaging, and native CLI verification.
+// macOS runs all of them together in `heavy`; Windows splits `service`
+// (`./internal/worker/service`) from `backend` (the rest) so `service` runs
+// without multi-package contention.
 export const HEAVY_BACKEND_TEST_PACKAGES = [
-  './internal/worker/service',
+  SERVICE_BACKEND_TEST_PACKAGE,
   './internal/cli/control/cmd',
   './solo',
   './internal/worker/inputqueue',
@@ -54,16 +58,20 @@ export const HEAVY_BACKEND_TEST_PACKAGES = [
 export function selectBackendTestShard(packages, shard) {
   if (!shard)
     return packages
-  if (shard !== 'core' && shard !== 'heavy')
-    throw new Error(`Unknown backend test shard: ${shard}. Expected "core" or "heavy".`)
+  if (shard !== 'core' && shard !== 'heavy' && shard !== 'backend' && shard !== 'service')
+    throw new Error(`Unknown backend test shard: ${shard}. Expected "core", "heavy", "backend", or "service".`)
   const packageSet = new Set(packages)
   const missing = HEAVY_BACKEND_TEST_PACKAGES.filter(pkg => !packageSet.has(pkg))
   if (missing.length > 0)
     throw new Error(`Backend test shard "${shard}" references missing package(s): ${missing.join(', ')}.`)
   const heavySet = new Set(HEAVY_BACKEND_TEST_PACKAGES)
-  return shard === 'heavy'
-    ? packages.filter(pkg => heavySet.has(pkg))
-    : packages.filter(pkg => !heavySet.has(pkg))
+  if (shard === 'heavy')
+    return packages.filter(pkg => heavySet.has(pkg))
+  if (shard === 'service')
+    return packages.filter(pkg => pkg === SERVICE_BACKEND_TEST_PACKAGE)
+  if (shard === 'backend')
+    return packages.filter(pkg => heavySet.has(pkg) && pkg !== SERVICE_BACKEND_TEST_PACKAGE)
+  return packages.filter(pkg => !heavySet.has(pkg))
 }
 
 export function orderGoTestPackages(packages, priority = PRIORITY_GO_TEST_PACKAGES) {

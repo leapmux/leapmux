@@ -441,7 +441,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, heavy]
+        shard: [core, backend, service]
     permissions:
       contents: read
       actions: write
@@ -494,9 +494,9 @@ jobs:
         run: node scripts/run-test-suite.mjs native task test-native
 
       - name: Test native heavy backend packages
-        if: matrix.shard == 'heavy'
+        if: matrix.shard != 'core'
         env:
-          LEAPMUX_BACKEND_TEST_SHARD: heavy
+          LEAPMUX_BACKEND_TEST_SHARD: ${{ matrix.shard }}
         shell: pwsh
         run: node scripts/run-test-suite.mjs native-backend task test-native-backend-shard
 
