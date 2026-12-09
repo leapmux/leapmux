@@ -1,23 +1,39 @@
 import { Buffer } from 'node:buffer'
 
-// Wraps raw PNG data in a single-image ICO container.
-// ICO format: header (6 bytes) + directory entry (16 bytes) + PNG data.
-export function buildIco(pngData, size) {
-  const header = Buffer.alloc(22)
+// Wraps raw PNG images in one ICO container.
+// ICO format: header (6 bytes) + one directory entry (16 bytes) per frame + the PNG data of
+// each frame. A reader picks the frame whose size it draws.
+export function buildIco(frames) {
+  if (frames.length === 0)
+    throw new Error('buildIco: an ICO needs at least one frame')
+  for (const { size } of frames) {
+    if (size < 1 || size > 256)
+      throw new Error(`buildIco: frame size ${size} does not fit the one-byte size field`)
+  }
+  const directoryBytes = 6 + 16 * frames.length
+  const header = Buffer.alloc(directoryBytes)
   header.writeUInt16LE(0, 0) // reserved
   header.writeUInt16LE(1, 2) // type: ICO
-  header.writeUInt16LE(1, 4) // image count
-  header[6] = size < 256
-    ? size
-    : 0 // width (0 = 256)
-  header[7] = size < 256
-    ? size
-    : 0 // height (0 = 256)
-  header[8] = 0 // color palette
-  header[9] = 0 // reserved
-  header.writeUInt16LE(1, 10) // color planes
-  header.writeUInt16LE(32, 12) // bits per pixel
-  header.writeUInt32LE(pngData.length, 14) // image size
-  header.writeUInt32LE(22, 18) // offset to image data
-  return Buffer.concat([header, pngData])
+  header.writeUInt16LE(frames.length, 4) // image count
+  let offset = directoryBytes
+  frames.forEach(({ png, size }, index) => {
+    const entry = 6 + index * 16
+    header[entry] = size < 256
+      ? size
+      : 0 // width (0 = 256)
+    header[entry + 1] = size < 256
+      ? size
+      : 0 // height (0 = 256)
+    header[entry + 2] = 0 // color palette
+    header[entry + 3] = 0 // reserved
+    header.writeUInt16LE(1, entry + 4) // color planes
+    header.writeUInt16LE(32, entry + 6) // bits per pixel
+    header.writeUInt32LE(png.length, entry + 8) // image size
+    header.writeUInt32LE(offset, entry + 12) // image data offset
+    offset += png.length
+  })
+  return Buffer.concat([
+    header,
+    ...frames.map(frame => frame.png),
+  ])
 }

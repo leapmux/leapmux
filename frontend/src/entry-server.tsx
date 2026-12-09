@@ -54,7 +54,7 @@ export default createHandler((event) => {
               visible region.
             */}
             <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
-            <link rel="icon" href="/icons/leapmux-icon.ico" sizes="48x48" />
+            <link rel="icon" href="/icons/leapmux-icon.ico" sizes="16x16 32x32 48x48" />
             <link rel="icon" href="/icons/leapmux-icon.svg" type="image/svg+xml" />
             <link rel="manifest" href="/manifest.webmanifest" />
             {/*

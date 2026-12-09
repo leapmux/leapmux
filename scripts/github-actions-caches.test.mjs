@@ -957,14 +957,21 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(matches('backend/cmd/leapmux/main.go')).toBe(false)
   })
 
-  it('deploys changes to the inputs of the generated Apple touch icon and verifies the built icon', () => {
+  it('deploys changes to the inputs of every generated site icon and verifies the built files', () => {
     const workflow = yaml('.github/workflows/publish-site.yaml')
     const paths = workflow.on.push.paths.map(pattern => new Bun.Glob(pattern))
     const tasks = yaml('Taskfile.yaml').tasks
     const iconTask = tasks['generate-frontend-icons']
-    const mount = yaml('site/hugo.yaml').module.mounts.find(mount => mount.target === 'static/apple-touch-icon.png')
-    const icon = mount.source.slice(3)
-    expect(iconTask.generates).toContain(icon)
+    const generatedMounts = yaml('site/hugo.yaml').module.mounts.filter(mount =>
+      mount.source.startsWith('../') && iconTask.generates.includes(mount.source.slice(3)))
+    expect(generatedMounts.length).toBeGreaterThan(0)
+    for (const mount of generatedMounts) {
+      const icon = mount.source.slice(3)
+      const published = mount.target.replace(/^static\//, '')
+      expect(iconTask.generates).toContain(icon)
+      expect(raw('scripts/verify-site-favicons.mjs'), icon).toContain(icon)
+      expect(raw('scripts/verify-site-favicons.mjs'), published).toContain(published)
+    }
     for (const source of iconTask.sources) {
       const probe = source.replace('/**/*', '/changed.patch')
       expect(paths.some(pattern => pattern.match(probe)), source).toBe(true)
@@ -973,6 +980,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       'Taskfile.yaml',
       'scripts/validate-json.mjs',
       'scripts/verify-site.mjs',
+      'scripts/verify-site-favicons.mjs',
       'scripts/built-site.mjs',
       '.github/actions/setup-cli-tools/action.yaml',
     ])
@@ -989,8 +997,6 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
         .replace('/**/*', '/changed.ts')
       expect(paths.some(pattern => pattern.match(probe)), source).toBe(true)
     }
-    expect(raw('scripts/verify-site.mjs')).toContain(icon)
-    expect(raw('scripts/verify-site.mjs')).toContain('apple-touch-icon.png')
     const steps = workflow.jobs.publish.steps
     const names = steps.map(step => step.name)
     const build = names.indexOf('Build and validate the documentation site')

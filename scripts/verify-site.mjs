@@ -8,6 +8,7 @@ import process from 'node:process'
 import { createSiteRouteIndex, ROOT } from './built-site.mjs'
 import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 import { verifySiteMermaidDiagrams } from './verify-site-diagrams.mjs'
+import { verifySiteFavicons } from './verify-site-favicons.mjs'
 import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, verifyAgentPages, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage } from './verify-site-matrix.mjs'
 import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
 import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
@@ -32,11 +33,9 @@ if (import.meta.main) {
   errors.push(...verifyAgentPages(publicDir, features, checklist, detailNotes))
   errors.push(...verifyReleaseLinks(publicDir, readReleaseManifest(ROOT)))
   errors.push(...verifySecurityTxt(publicDir))
-  const appleTouchIcon = readFileSync(resolve(ROOT, 'frontend/public/icons/leapmux-icon-square-apple-touch.png'))
-  if (!readFileSync(resolve(publicDir, 'apple-touch-icon.png')).equals(appleTouchIcon))
-    errors.push('apple-touch-icon.png: expected the generated LeapMux icon')
   const theme = JSON.parse(readFileSync(resolve(ROOT, 'contracts/theme-default.json'), 'utf8'))
   const designTokens = JSON.parse(readFileSync(resolve(ROOT, 'contracts/design-tokens.json'), 'utf8'))
+  errors.push(...verifySiteFavicons(publicDir, theme))
   errors.push(...verifyThemeColors(publicDir, theme))
   errors.push(...verifySiteGrays(publicDir, theme))
   errors.push(...verifyDesignTokens(publicDir, designTokens))
@@ -61,6 +60,6 @@ if (import.meta.main) {
   }
   else {
     const dimensions = codingAgentMatrixDimensions(features, checklist)
-    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, ${checklist.providerGroups.flat().length} agent pages, release links, theme colors, themed provider icons, Markdown endpoints, and Pagefind index.`)
+    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, ${checklist.providerGroups.flat().length} agent pages, release links, theme colors, themed provider icons, the favicon set, Markdown endpoints, and Pagefind index.`)
   }
 }

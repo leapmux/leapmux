@@ -584,6 +584,8 @@ tasks:
       OUTPUTS: &outputs_generate_frontend_icons
         - frontend/public/icons/leapmux-icon.ico
         - frontend/public/icons/leapmux-icon.svg
+        - frontend/public/icons/leapmux-icon-16.png
+        - frontend/public/icons/leapmux-icon-32.png
         - frontend/public/icons/leapmux-icon-192.png
         - frontend/public/icons/leapmux-icon-512.png
         - frontend/public/icons/leapmux-icon-maskable-512.png
@@ -2060,6 +2062,12 @@ tasks:
       - site/layouts/**/*
       - site/assets/**/*
       - site/i18n/**/*
+      - icons/leapmux-icon.svg
+      - frontend/public/icons/leapmux-icon.ico
+      - frontend/public/icons/leapmux-icon-16.png
+      - frontend/public/icons/leapmux-icon-32.png
+      - frontend/public/icons/leapmux-icon-192.png
+      - frontend/public/icons/leapmux-icon-512.png
       - frontend/public/icons/leapmux-icon-square-apple-touch.png
       - frontend/src/lib/clipboardCore.ts
       - icons/agents/**/*

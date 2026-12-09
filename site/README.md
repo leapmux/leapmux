@@ -208,6 +208,7 @@ anchors. Each concern has its own module beside it, with its own test:
   isolation, and diagram links
 - `verify-site-releases.mjs`: the download links and the release indexes
 - `verify-site-theme.mjs`: the colors against the theme contract
+- `verify-site-favicons.mjs`: the favicon set against the official LeapMux icon
 - `verify-site-security.mjs`: security.txt, the CDN integrity, and the
   immutable assets
 - `built-site.mjs`: the helpers that every module reads

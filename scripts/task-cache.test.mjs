@@ -146,6 +146,8 @@ function fixture(platform = hostPlatform) {
     'generate-frontend-icons': [
       'frontend/public/icons/leapmux-icon.ico',
       'frontend/public/icons/leapmux-icon.svg',
+      'frontend/public/icons/leapmux-icon-16.png',
+      'frontend/public/icons/leapmux-icon-32.png',
       'frontend/public/icons/leapmux-icon-192.png',
       'frontend/public/icons/leapmux-icon-512.png',
       'frontend/public/icons/leapmux-icon-maskable-512.png',

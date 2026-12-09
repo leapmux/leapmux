@@ -104,8 +104,8 @@ module:
   imports:
     - path: github.com/imfing/hextra
   # Project mounts replace Hugo's defaults, so the defaults are listed here.
-  # The provider logos live once, at the repository root: the README and this
-  # site both show them, and the mount keeps one copy.
+  # The LeapMux icon and the provider logos live once, at the repository root:
+  # the README and this site both show them, and the mounts keep one copy.
   mounts:
     - source: assets
       target: assets
@@ -127,6 +127,22 @@ module:
       target: assets/images/docs
     - source: ../frontend/public/icons/leapmux-icon-square-apple-touch.png
       target: static/apple-touch-icon.png
+    # The favicon set. The Hextra theme ships its own default art under these
+    # names; these mounts replace every file its favicons.html serves with the
+    # official LeapMux icon. site/static/site.webmanifest replaces the manifest
+    # of the theme the same way.
+    - source: ../icons/leapmux-icon.svg
+      target: static/favicon.svg
+    - source: ../frontend/public/icons/leapmux-icon.ico
+      target: static/favicon.ico
+    - source: ../frontend/public/icons/leapmux-icon-16.png
+      target: static/favicon-16x16.png
+    - source: ../frontend/public/icons/leapmux-icon-32.png
+      target: static/favicon-32x32.png
+    - source: ../frontend/public/icons/leapmux-icon-192.png
+      target: static/android-chrome-192x192.png
+    - source: ../frontend/public/icons/leapmux-icon-512.png
+      target: static/android-chrome-512x512.png
     - source: ../icons/agents
       target: static/icons/agents
     - source: ../icons/agents

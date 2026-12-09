@@ -57,7 +57,12 @@ for (const name of ALL_ICON_FILES) {
 
 // The ICO always comes from the rounded source: Windows draws the icon as
 // authored, with no mask of its own.
-writeFileSync(join(outDir, ICO_FILE), buildIco(renderPng(icoSvg, ICO_SIZE), ICO_SIZE))
+writeFileSync(join(outDir, ICO_FILE), buildIco([
+  {
+    png: renderPng(icoSvg, ICO_SIZE),
+    size: ICO_SIZE,
+  },
+]))
 
 // The tray icons. Their corners are never checked: a status icon is a
 // silhouette on a transparent square, so `opaqueCorners: false` would be true
