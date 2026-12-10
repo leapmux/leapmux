@@ -114,6 +114,9 @@ type Page struct {
 	// historyReads serializes the reads of the page's history; see
 	// scheduleHistoryRefresh.
 	historyReads historyRefresher
+	// titleReads serializes Target.getTargetInfo reads so concurrent lifecycle
+	// events coalesce instead of cancelling each other.
+	titleReads historyRefresher
 }
 
 // committedLoader pairs a committed main-frame loader with the page's
@@ -686,7 +689,7 @@ func (p *Page) navigatedWithinDocument(event cdppage.EventNavigatedWithinDocumen
 	p.recordCommittedURLLocked(event.URL)
 	p.s.mu.Unlock()
 	p.scheduleHistoryRefresh()
-	go p.refreshTitle()
+	p.scheduleTitleRefresh()
 	p.s.changed()
 }
 
@@ -770,9 +773,44 @@ func (p *Page) lifecycleEvent(ev cdppage.EventLifecycleEvent) {
 		// Chromium reports a URL change through Target.targetInfoChanged, but
 		// not a <title> that the document sets, so the page reads its title at
 		// each stage of the load.
-		go p.refreshTitle()
+		p.scheduleTitleRefresh()
 	}
 	p.s.changed()
+}
+
+func (p *Page) hasLoadedTitleStageLocked() bool {
+	return p.lifecycle["DOMContentLoaded"] || p.lifecycle["load"] || p.lifecycle["networkIdle"]
+}
+
+// scheduleTitleRefresh coalesces Target.getTargetInfo reads so rapid lifecycle
+// events or a delayed Target.targetInfoChanged run sequentially instead of
+// invalidating each other.
+func (p *Page) scheduleTitleRefresh() {
+	r := &p.titleReads
+	r.mu.Lock()
+	r.dirty = true
+	if r.running {
+		r.mu.Unlock()
+		return
+	}
+	r.running = true
+	r.mu.Unlock()
+	go p.runTitleRefresh()
+}
+
+func (p *Page) runTitleRefresh() {
+	r := &p.titleReads
+	for {
+		r.mu.Lock()
+		if !r.dirty {
+			r.running = false
+			r.mu.Unlock()
+			return
+		}
+		r.dirty = false
+		r.mu.Unlock()
+		p.refreshTitle()
+	}
 }
 
 // refreshTitle reads the title and URL of the page's target. An update or
@@ -788,7 +826,7 @@ func (p *Page) refreshTitle() {
 	readRevision := *revision
 	p.s.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(p.ctx, pageCallTimeout)
+	ctx, cancel := context.WithTimeout(p.ctx, defaultStartTimeout)
 	defer cancel()
 	var info target.GetTargetInfoResult
 	if err := p.proc.conn.Call(ctx, "", target.CommandGetTargetInfo, &target.GetTargetInfoParams{TargetID: p.targetID}, &info); err != nil || info.TargetInfo == nil || info.TargetInfo.TargetID != p.targetID {
@@ -800,9 +838,9 @@ func (p *Page) refreshTitle() {
 		p.s.mu.Unlock()
 		return
 	}
-	refreshHistory, changed := p.s.updateTargetInfoLocked(p.proc, info.TargetInfo)
+	refreshHistory, refreshTitle, changed := p.s.updateTargetInfoLocked(p.proc, info.TargetInfo, false)
 	p.s.mu.Unlock()
-	p.s.finishTargetInfoUpdate(refreshHistory, changed)
+	p.s.finishTargetInfoUpdate(refreshHistory, refreshTitle, changed)
 }
 
 // currentMetadataRevisionLocked finds the revision while the page is opening

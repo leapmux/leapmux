@@ -754,6 +754,143 @@ func TestDelayedPageTitleReadKeepsNewerTargetMetadata(t *testing.T) {
 	assert.Equal(t, "Newer title", s.Pages()[0].GetTitle())
 }
 
+func TestLateTargetInfoChangedAfterLoadReReadsTheDocumentTitle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("during in-flight refresh", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s := f.session("tab-title-race-inflight", "")
+		f.open(s)
+		p := pageOf(t, s, "p1")
+		started, respond := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(respond) })
+		defer release()
+		var calls atomic.Int32
+		f.server.hook("Target.getTargetInfo", func(json.RawMessage) (any, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+				<-respond
+			}
+			return map[string]any{"targetInfo": &target.Info{TargetID: p.targetID, Type: "page", URL: "http://127.0.0.1/", Title: "More actions"}}, nil
+		})
+		p.lifecycleEvent(cdppage.EventLifecycleEvent{FrameID: p.mainFrameID, Name: "load"})
+		testutil.Receive(t, started, "the load title read to start")
+		// Delayed provisional Target.targetInfoChanged arrives from the browser session while Target.getTargetInfo is in flight.
+		s.onTargetInfoChanged(p.proc, &target.Info{TargetID: p.targetID, Type: "page", URL: "http://127.0.0.1/", Title: "127.0.0.1"})
+		release()
+		eventually(t, "page title to recover after delayed targetInfoChanged", func() bool {
+			return s.Pages()[0].GetTitle() == "More actions"
+		})
+	})
+
+	t.Run("after refresh already completed", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s := f.session("tab-title-race-after", "")
+		f.open(s)
+		p := pageOf(t, s, "p1")
+		f.server.hook("Target.getTargetInfo", func(json.RawMessage) (any, error) {
+			return map[string]any{"targetInfo": &target.Info{TargetID: p.targetID, Type: "page", URL: "http://127.0.0.1/", Title: "More actions"}}, nil
+		})
+		p.lifecycleEvent(cdppage.EventLifecycleEvent{FrameID: p.mainFrameID, Name: "load"})
+		eventually(t, "initial load title read", func() bool {
+			return s.Pages()[0].GetTitle() == "More actions"
+		})
+		// Delayed provisional Target.targetInfoChanged arrives after refreshTitle already wrote the document title.
+		s.onTargetInfoChanged(p.proc, &target.Info{TargetID: p.targetID, Type: "page", URL: "http://127.0.0.1/", Title: "127.0.0.1"})
+		eventually(t, "page title to re-read document title", func() bool {
+			return s.Pages()[0].GetTitle() == "More actions"
+		})
+	})
+
+	t.Run("provisional targetInfoChanged clobbered opening before publish", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		const pageURL = "http://127.0.0.1/"
+		s, err := f.m.Session(t.Context(), SessionKey{TabID: "tab-title-race-opening", URL: pageURL})
+		require.NoError(t, err)
+		var targetID, sessionID atomic.Value
+		f.server.hook("Target.createTarget", func(params json.RawMessage) (any, error) {
+			res, err := f.server.defaultAnswer("Target.createTarget", params)
+			if err == nil {
+				targetID.Store(res.(map[string]any)["targetId"].(string))
+			}
+			return res, err
+		})
+		f.server.hook("Target.attachToTarget", func(params json.RawMessage) (any, error) {
+			res, err := f.server.defaultAnswer("Target.attachToTarget", params)
+			if err == nil {
+				sessionID.Store(res.(map[string]any)["sessionId"].(string))
+			}
+			return res, err
+		})
+		f.server.hook("Target.getTargetInfo", func(params json.RawMessage) (any, error) {
+			var req target.GetTargetInfoParams
+			_ = json.Unmarshal(params, &req)
+			return map[string]any{"targetInfo": &target.Info{TargetID: req.TargetID, Type: "page", URL: pageURL, Title: "More actions"}}, nil
+		})
+		// Emit frameNavigated + load and then a provisional hostname Target.targetInfoChanged
+		// while the page is still in pageOpenings before publishPageLocked runs.
+		f.server.hook("Page.navigate", func(params json.RawMessage) (any, error) {
+			res, err := f.server.defaultAnswer("Page.navigate", params)
+			if err != nil {
+				return nil, err
+			}
+			tid := targetID.Load().(string)
+			sid := sessionID.Load().(string)
+			loaderID := res.(map[string]any)["loaderId"].(string)
+			f.server.emit(sid, "Page.frameNavigated", map[string]any{
+				"frame": map[string]any{"id": "frame-1", "loaderId": loaderID, "url": pageURL, "mimeType": "text/html"},
+			})
+			f.server.emit(sid, "Page.lifecycleEvent", map[string]any{
+				"frameId": "frame-1", "loaderId": loaderID, "name": "load", "timestamp": 1,
+			})
+			f.server.emit("", "Target.targetInfoChanged", map[string]any{
+				"targetInfo": &target.Info{TargetID: target.ID(tid), Type: "page", URL: pageURL, Title: "127.0.0.1"},
+			})
+			return res, nil
+		})
+		require.NoError(t, s.EnsureOpen(testutil.DeadlineContext(t)))
+		eventually(t, "published page to recover document title", func() bool {
+			pages := s.Pages()
+			return len(pages) == 1 && pages[0].GetTitle() == "More actions"
+		})
+	})
+
+	t.Run("rapid lifecycle stages coalesce without cancelling in-flight read", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s := f.session("tab-title-coalesce", "")
+		f.open(s)
+		p := pageOf(t, s, "p1")
+		started, respond := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(respond) })
+		defer release()
+		var calls atomic.Int32
+		f.server.hook("Target.getTargetInfo", func(json.RawMessage) (any, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				close(started)
+				<-respond
+				return map[string]any{"targetInfo": &target.Info{TargetID: p.targetID, Type: "page", URL: "http://127.0.0.1/", Title: "First stage"}}, nil
+			}
+			return map[string]any{"targetInfo": &target.Info{TargetID: p.targetID, Type: "page", URL: "http://127.0.0.1/", Title: "Final stage"}}, nil
+		})
+		p.lifecycleEvent(cdppage.EventLifecycleEvent{FrameID: p.mainFrameID, Name: "DOMContentLoaded"})
+		testutil.Receive(t, started, "first lifecycle title read to start")
+		// Fire load and networkIdle while the first read is still in flight; they must coalesce into one follow-up read.
+		p.lifecycleEvent(cdppage.EventLifecycleEvent{FrameID: p.mainFrameID, Name: "load"})
+		p.lifecycleEvent(cdppage.EventLifecycleEvent{FrameID: p.mainFrameID, Name: "networkIdle"})
+		assert.Equal(t, int32(1), calls.Load(), "in-flight title read must serialize subsequent lifecycle triggers")
+		release()
+		eventually(t, "coalesced follow-up title read to publish final title", func() bool {
+			return s.Pages()[0].GetTitle() == "Final stage"
+		})
+		assert.Equal(t, int32(2), calls.Load(), "load and networkIdle while running must coalesce into one follow-up read")
+	})
+}
+
 func TestPageSerializesInitialAndNavigationHistoryReads(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)

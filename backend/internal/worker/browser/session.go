@@ -625,6 +625,7 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 		s.mu.Unlock()
 		return err
 	}
+	refreshTitle := first.hasLoadedTitleStageLocked()
 	s.proc = proc
 	s.contextID = contextID
 	s.proxy = proxy
@@ -641,6 +642,9 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 		}
 	}
 	s.mu.Unlock()
+	if refreshTitle {
+		first.scheduleTitleRefresh()
+	}
 	for _, popup := range popups {
 		go s.adoptPopup(popup)
 	}
@@ -1282,7 +1286,7 @@ func (s *Session) adoptPopup(opening *pageOpening) {
 	}
 	_ = s.syncPageGuard(p)
 	p.syncWorldModes()
-	go p.refreshTitle()
+	p.scheduleTitleRefresh()
 	s.changed()
 }
 
@@ -1512,8 +1516,12 @@ func (s *Session) reopenLastPage(plan *reopenPlan) {
 		return
 	}
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY
+	var refreshTitle bool
 	if err == nil {
 		err = s.publishPageLocked(plan.slot, p)
+		if err == nil {
+			refreshTitle = p.hasLoadedTitleStageLocked()
+		}
 	}
 	if err != nil {
 		slog.Warn("browser: open the last page of a browser tab again", "tab_id", s.tabID, "error", err)
@@ -1531,6 +1539,9 @@ func (s *Session) reopenLastPage(plan *reopenPlan) {
 	}
 	s.mu.Unlock()
 	if err == nil {
+		if refreshTitle {
+			p.scheduleTitleRefresh()
+		}
 		s.syncInputGuard()
 	} else {
 		s.discardPage(plan.slot, p)
@@ -1552,20 +1563,23 @@ func (s *Session) clearReopenStatusLocked() {
 
 // onTargetInfoChanged stores metadata for a page that is opening or updates a
 // published page. A published page reads its history again on a new browser
-// URL because the renderer's first history read can precede the commit.
+// URL because the renderer's first history read can precede the commit. If a
+// provisional commit-time Target.targetInfoChanged arrives after the renderer
+// already reached DOMContentLoaded/load/networkIdle, re-read Target.getTargetInfo
+// so the provisional hostname title cannot overwrite or cancel the document title.
 func (s *Session) onTargetInfoChanged(proc *browserProcess, info *target.Info) {
 	s.mu.Lock()
-	refreshHistory, changed := s.updateTargetInfoLocked(proc, info)
+	refreshHistory, refreshTitle, changed := s.updateTargetInfoLocked(proc, info, true)
 	s.mu.Unlock()
-	s.finishTargetInfoUpdate(refreshHistory, changed)
+	s.finishTargetInfoUpdate(refreshHistory, refreshTitle, changed)
 }
 
-func (s *Session) updateTargetInfoLocked(proc *browserProcess, info *target.Info) (refreshHistory *Page, changed bool) {
+func (s *Session) updateTargetInfoLocked(proc *browserProcess, info *target.Info, fromEvent bool) (refreshHistory, refreshTitle *Page, changed bool) {
 	for opening := range s.pageOpenings {
 		if opening.proc == proc && opening.target == info.TargetID {
 			opening.metadataRevision++
 			opening.targetInfo = info
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	if p := s.pageByTargetLocked(info.TargetID); p != nil && p.proc == proc {
@@ -1579,19 +1593,25 @@ func (s *Session) updateTargetInfoLocked(proc *browserProcess, info *target.Info
 			if !s.pageVisibleLocked(p) {
 				changed = false
 			}
-			return nil, changed
+			return nil, nil, changed
 		}
 		if p.browserTargetURL != info.URL {
 			p.browserTargetURL = info.URL
 			refreshHistory = p
 		}
+		if fromEvent && p.hasLoadedTitleStageLocked() {
+			refreshTitle = p
+		}
 	}
-	return refreshHistory, changed
+	return refreshHistory, refreshTitle, changed
 }
 
-func (s *Session) finishTargetInfoUpdate(refreshHistory *Page, changed bool) {
+func (s *Session) finishTargetInfoUpdate(refreshHistory, refreshTitle *Page, changed bool) {
 	if refreshHistory != nil {
 		refreshHistory.scheduleHistoryRefresh()
+	}
+	if refreshTitle != nil {
+		refreshTitle.scheduleTitleRefresh()
 	}
 	if changed {
 		s.changed()

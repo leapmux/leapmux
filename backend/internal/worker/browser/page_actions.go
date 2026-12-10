@@ -168,6 +168,7 @@ func (s *Session) openPage(ctx context.Context, url string, activate bool) (*Pag
 		s.discardFailedPage(ctx, opening, p)
 		return nil, err
 	}
+	refreshTitle := p.hasLoadedTitleStageLocked()
 	if activate || s.active == "" {
 		s.setActivePageLocked(p.id)
 	}
@@ -175,6 +176,9 @@ func (s *Session) openPage(ctx context.Context, url string, activate bool) (*Pag
 	// tab has no page (reopenLastPage).
 	s.clearReopenStatusLocked()
 	s.mu.Unlock()
+	if refreshTitle {
+		p.scheduleTitleRefresh()
+	}
 	s.syncInputGuard()
 	s.changed()
 	return p, nil
