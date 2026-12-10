@@ -19,7 +19,7 @@ import { enclosingFunctionName, lineOf } from '~/test-support/syntaxSite'
 // The analysis behind the E2E guard that refuses a fixed wait.
 //
 // `waitForTimeout` ends a window after a fixed wall-clock time. Under load, the state change that the window covers can
-// come later, and the wait then ends too early. When nothing happens, the wait costs its full length. AGENTS.md
+// come later, and the wait then ends too early. When nothing happens, the wait costs its full length. CONTRIBUTING.md
 // requires the injected end of the transient state, or a proof that cannot pass early ("never size a window with a
 // sleep"). `helpers/frames.ts` holds the waits that end at a rendered frame.
 //

@@ -1,0 +1,958 @@
+# Contributing to LeapMux
+
+This guide covers building, developing, testing, and maintaining LeapMux from source.
+
+> **Contribution policy:** LeapMux does not accept external code contributions yet. The project uses the Functional Source License (`FSL-1.1-ALv2`), which converts to Apache 2.0 two years after each release. That conversion requires the maintainers to hold the rights to every line of code. Until a Contributor License Agreement (CLA) is in place, please [open an issue](https://github.com/leapmux/leapmux/issues) instead of a pull request — include a plan from a frontier model if possible.
+>
+> **AI coding agents:** Read [AGENTS.md](AGENTS.md) alongside this guide for agent-specific verification and workflow rules.
+
+## Table of Contents
+
+- [Getting Started](#getting-started)
+  - [Prerequisites](#prerequisites)
+  - [Platform Setup](#platform-setup)
+  - [Quick Start](#quick-start)
+- [Architecture & Codebase Map](#architecture--codebase-map)
+  - [Components & Runtime Modes](#components--runtime-modes)
+  - [Protocols & Cryptography](#protocols--cryptography)
+  - [Project Structure](#project-structure)
+  - [Technology Stack](#technology-stack)
+- [Project Constraints & Cross-Language Contracts](#project-constraints--cross-language-contracts)
+  - [Pre-Release Schema and Protobuf Rules](#pre-release-schema-and-protobuf-rules)
+  - [Cross-Language Contracts](#cross-language-contracts)
+  - [JSON Schema Validation](#json-schema-validation)
+  - [Tool Versions](#tool-versions)
+- [Daily Workflows](#daily-workflows)
+  - [Running Task Pipelines](#running-task-pipelines)
+  - [Code Generation & Preparation](#code-generation--preparation)
+  - [Building & Cleaning](#building--cleaning)
+  - [Linting](#linting)
+  - [Documentation Site](#documentation-site)
+  - [Docker Images](#docker-images)
+  - [Third-Party License Notice](#third-party-license-notice)
+- [Backend Conventions (Go & SQL)](#backend-conventions-go--sql)
+  - [Database & `sqlc` Rules](#database--sqlc-rules)
+  - [Enum Columns Store Proto Enum Ordinals](#enum-columns-store-proto-enum-ordinals)
+  - [Agent Providers](#agent-providers)
+  - [Backend Provider Package Roles](#backend-provider-package-roles)
+  - [Failure Handling & Git Operations](#failure-handling--git-operations)
+- [Frontend Conventions (SolidJS, CSS & UI)](#frontend-conventions-solidjs-css--ui)
+  - [Three-Layer Chat Render Pipeline](#three-layer-chat-render-pipeline)
+  - [Design Language (Warm Precision)](#design-language-warm-precision)
+  - [Styling with vanilla-extract (`.css.ts`)](#styling-with-vanilla-extract-cssts)
+  - [Component & Code Patterns](#component--code-patterns)
+- [Testing](#testing)
+  - [Running Tests](#running-tests)
+  - [Go Testing Conventions](#go-testing-conventions)
+  - [Frontend Testing Conventions (Vitest)](#frontend-testing-conventions-vitest)
+  - [End-to-End Testing (Playwright)](#end-to-end-testing-playwright)
+  - [Coding Agent Feature Matrix](#coding-agent-feature-matrix)
+- [CI, Caching & Maintainer Operations](#ci-caching--maintainer-operations)
+  - [CI Matrix & Native Service Tests](#ci-matrix--native-service-tests)
+  - [Build Cache Snapshots](#build-cache-snapshots)
+  - [Dependency Updates with Renovate](#dependency-updates-with-renovate)
+  - [GitHub Issues, Pull Requests & Labels](#github-issues-pull-requests--labels)
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+Install the following toolchains before building from source:
+
+- **Go** 1.27.4 or later
+- **Node.js** 26 or later
+- **Bun** 1.4.5 or later - JavaScript runtime and package manager
+- **Task** — Task runner (`Taskfile.yaml`, replaces Make)
+- **buf** CLI — Protocol Buffer code generation ([authentication](https://buf.build/docs/bsr/authentication/) is recommended to avoid rate-limit errors)
+- **protobuf** (`protoc`) — Protocol Buffer compiler (required by Tauri's `prost-build`)
+- **SQLite** — Usually pre-installed on most systems
+- **Docker** — Required for Docker image builds and Postgres/MySQL store tests (on macOS, [Rancher Desktop](https://rancherdesktop.io/) is recommended; Docker Desktop and OrbStack work as well)
+- **dekit** — Multi-process runner (required for `task dev`, `task dev-solo`, and `task dev-desktop`; follow the [official installation instructions](https://github.com/pvolok/dekit#install))
+- **Rust toolchain** — Required for the Tauri v2 desktop app (built by `task build`)
+- **Tauri desktop prerequisites** — Platform WebView and native libraries (see [Platform Setup](#platform-setup) and [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/))
+
+You do **not** need to install `sqlc`, `golangci-lint`, or `gotestsum` manually. Each lives as a `tool` dependency in its own Go module under `tools/`, outside `go.work`. Task invokes them through `scripts/run-go-tool.mjs`, which builds each tool with its own dependency graph and runs it in the caller's directory without altering the application workspace.
+
+### Platform Setup
+
+#### macOS
+
+1. Install Xcode Command Line Tools (supplies system WebKit and native toolchains for Tauri).
+2. Install [Bun](https://bun.sh/).
+3. Install the remaining dependencies with [Homebrew](https://brew.sh/):
+
+   ```bash
+   brew install buf go go-task node protobuf rust
+   ```
+
+4. Install [Rancher Desktop](https://rancherdesktop.io/) (or Docker Desktop / OrbStack) if you need Docker image builds or Postgres/MySQL store tests.
+
+#### Arch Linux
+
+1. Install the official repository packages with [pacman](https://wiki.archlinux.org/title/Pacman):
+
+   ```bash
+   sudo pacman -S buf bun go go-task nodejs npm protobuf rust
+   ```
+
+2. Arch installs `go-task` as `go-task`. Add an alias to `~/.bashrc` or `~/.zshrc`:
+
+   ```bash
+   alias task=go-task
+   ```
+
+3. For desktop app builds, install the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux), GStreamer (included in the AppImage by `bundleMediaFramework`), and `dpkg` (whose `dpkg-deb` command builds the `.deb` bundle):
+
+   ```bash
+   sudo pacman -S webkit2gtk-4.1 libayatana-appindicator librsvg patchelf dpkg \
+     gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad-libs gst-libav
+   ```
+
+On other Linux distributions, install Rust plus the WebKitGTK/Tauri native packages and GStreamer packages for your distribution.
+
+#### Windows
+
+1. Install dependencies with [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/):
+
+   ```powershell
+   winget install --id Microsoft.PowerShell --source winget
+   winget install --id GoLang.Go --source winget
+   winget install --id OpenJS.NodeJS.LTS --source winget  # or OpenJS.NodeJS for the current (non-LTS) release
+   winget install --id Oven-sh.Bun --source winget
+   winget install --id Task.Task --source winget
+   winget install --id bufbuild.buf --source winget
+   winget install --id SUSE.RancherDesktop --source winget  # or Docker.DockerDesktop / Podman.Podman
+   winget install --id Rustlang.Rust.MSVC --source winget
+   winget install --id Google.Protobuf --source winget
+   winget install --id Microsoft.VisualStudio.BuildTools --source winget  # or Microsoft.VisualStudio.2022.Community
+   ```
+
+2. Open the Visual Studio Installer and enable the **"Desktop development with C++"** workload. Winget installs only the bootstrapper and selects no workload automatically.
+3. Verify the remaining [Tauri Windows prerequisites](https://v2.tauri.app/start/prerequisites/#windows) (WebView2, Rust MSVC toolchain).
+
+### Quick Start
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/leapmux/leapmux.git
+cd leapmux
+
+# 2. Generate code and download assets (protobuf, contracts, sqlc, spinner JSON — gitignored)
+task generate
+
+# 3. Start the backend and frontend dev servers (requires dekit)
+task dev
+```
+
+Open `http://localhost:4327` once all services start.
+
+Each `dev` target runs code generation and builds prerequisites before starting its processes via `dekit mprocs`:
+
+| Command | Processes | Description |
+|---|---|---|
+| `task dev` | Go backend (`leapmux daemon dev run`) + Bun frontend dev server | Full-featured dev mode on all interfaces; login required |
+| `task dev-solo` | Go backend (`leapmux daemon solo run`) + Bun frontend dev server | Localhost-only, single-user; browser sets the first `solo` password |
+| `task dev-desktop` | Bun frontend dev server + Tauri desktop app | Desktop app development (builds Go sidecar first) |
+
+---
+
+## Architecture & Codebase Map
+
+### Components & Runtime Modes
+
+LeapMux ships one Go binary (`leapmux`), a SolidJS web app, and a Tauri desktop shell organized into three runtime components:
+
+- **Frontend** — SolidJS web app (also embedded in the Tauri desktop app) rendering the tiling layout, coding agents, terminals, and file browser.
+- **Hub** — Go service managing authentication, workspaces, worker registration, and an authenticated **relay** for encrypted Frontend↔Worker traffic. Storage supports SQLite (default), PostgreSQL, MySQL, CockroachDB, YugabyteDB, and TiDB.
+- **Worker** — Go process with its own SQLite database that connects **outbound** to the Hub (so it works behind NAT) and runs agents, PTYs, file browsing, and Git operations.
+
+The `leapmux` binary supports these modes:
+
+| Command | Description |
+|---|---|
+| `leapmux up` / `leapmux down` | Start or stop the local solo daemon (`daemon solo start` / `stop`) |
+| `leapmux daemon solo` | Hub + Worker, single-user; local IPC needs no credential and TCP starts with password setup |
+| `leapmux daemon hub` | Central service only (auth, relay, database) |
+| `leapmux daemon worker` | Connects to a remote Hub |
+| `leapmux daemon dev` | Hub + Worker on all interfaces; login required |
+| `leapmux <noun>` (`lmx`) | Control CLI for workspaces, agents, terminals, files, git, layouts, and `admin` |
+| `leapmux recover` | Offline break-glass CLI: first-admin bootstrap, password reset, encryption keys, database |
+
+Each daemon mode takes a lifecycle subcommand:
+
+- `start` / `stop` — Start as an OS service (waiting until ready) or stop it.
+- `restart` / `status` / `logs` — Operate on a running instance.
+- `enable` / `disable` — Configure automatic startup without starting, or remove it from a stopped instance.
+- `run` — Run in the foreground (used by container images and `task dev`).
+
+Register a standalone Worker before starting it:
+
+```sh
+leapmux daemon worker register --hub https://hub.example.com --registration-key YOUR_KEY
+leapmux daemon worker start
+```
+
+`solo` and `dev` register their embedded Worker automatically. A fresh `dev` instance reports `ready_for_setup` until an administrator completes `/setup`.
+
+**Single active Hub per database:** The Hub holds a runtime lease in the database and refuses to serve while another live Hub owns that lease. A replacement takes over after release or expiry. Administrative CLI commands can still access the database while the Hub runs.
+
+### Protocols & Cryptography
+
+- **Frontend↔Hub:** ConnectRPC.
+- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content.
+- **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream.
+
+The Worker's `--encryption-mode` defaults to `post-quantum`, the only supported mode:
+
+- The handshake combines P-521 ECDH with ML-KEM-1024.
+- The Worker's SLH-DSA-SHAKE-256f signature authenticates the transcript, including the selected `EncryptionMode` ID.
+- The client requests an in-band rekey after one hour or at the soft nonce limit to rotate transport keys without dropping the channel.
+
+Wire formats live in [`proto/leapmux/v1/`](proto/leapmux/v1/). Shared cross-language constants live once in [`contracts/`](contracts/) and generate into Go, TypeScript, and Rust. For the full deployment architecture and threat model, see [Concepts](https://leapmux.dev/docs/getting-started/concepts/), [Security & Authentication](https://leapmux.dev/docs/admin/security-and-auth/), and the [Cryptography Operator Guide](https://leapmux.dev/docs/admin/cryptography/).
+
+### Project Structure
+
+```text
+leapmux/
+├── backend/             # Go backend: unified `leapmux` binary (hub + worker)
+│   ├── cmd/leapmux/     # Entry point, subcommand routing, recover + control trees
+│   └── internal/
+│       ├── hub/         # Hub: auth, channel relay, pluggable store, keystore, OAuth
+│       └── worker/      # Worker: agents, terminals, file browser, git, E2EE channel
+│           └── agent/   # Neutral agent API + one package per provider in providers/
+├── contracts/           # Cross-language constant contracts (JSON + sibling JSON Schema)
+├── desktop/             # Tauri v2 desktop app (Rust shell + Go sidecar)
+├── docker/              # Dockerfile and s6-overlay service definitions
+├── frontend/            # SolidJS web app
+│   └── src/components/  # UI: chat (with provider plugins), terminal, files, shell
+├── icons/               # App and agent-provider SVG icons
+├── proto/leapmux/v1/    # Protocol Buffer service and message definitions
+├── scripts/             # Build, generation, schema validation, NOTICE, icon, and CI scripts
+├── site/                # Hugo + Hextra documentation site (leapmux.dev)
+│   └── content/docs/    # User manual
+├── testdata/            # Cross-language conformance corpora (JSON + JSON Schema)
+├── tools/               # Isolated Go tool modules (sqlc, golangci-lint, gotestsum)
+├── go.work              # Go workspace (backend + desktop/go)
+├── Taskfile.yaml        # Build orchestration (go-task.dev)
+└── versions.env         # Single source of truth for version string and tool/image pins
+```
+
+### Technology Stack
+
+- **Frontend:** [SolidJS](https://www.solidjs.com/), [SolidStart](https://start.solidjs.com/), [Vite](https://vite.dev/), [Nitro](https://nitro.build/), [Bun](https://bun.sh/), [ConnectRPC](https://connectrpc.com/), [Noble](https://paulmillr.com/noble/) (P-521, ML-KEM-1024, SLH-DSA, ChaCha20-Poly1305, BLAKE2b), [Oat](https://oat.ink/), [Vanilla Extract](https://vanilla-extract.style/), [Lucide](https://lucide.dev/), [Milkdown](https://milkdown.dev/), [Pierre Diffs & Highlights](https://diffs.com/), [Solid DnD](https://solid-dnd.com/), [xterm.js](https://xtermjs.org/), [Vitest](https://vitest.dev/), [Playwright](https://playwright.dev/)
+- **Hub:** [Go](https://go.dev/), [ConnectRPC](https://connectrpc.com/), [coder/websocket](https://github.com/coder/websocket), [Protocol Buffers](https://protobuf.dev/), [Goose](https://pressly.github.io/goose/), [sqlc](https://sqlc.dev/) (SQLite, PostgreSQL, MySQL), [koanf](https://github.com/knadh/koanf)
+- **Worker:** [Go](https://go.dev/), [CIRCL](https://github.com/cloudflare/circl) (SLH-DSA), [coder/websocket](https://github.com/coder/websocket), [SQLite](https://sqlite.org/), [Git](https://git-scm.com/)
+- **Desktop:** [Tauri v2](https://v2.tauri.app/) (Rust + native WebView + Go sidecar)
+- **Documentation site:** [Hugo](https://gohugo.io/) + [Hextra](https://imfing.github.io/hextra/)
+- **Build & lint tools:** [Task](https://taskfile.dev/), [dekit](https://github.com/pvolok/dekit), [buf](https://buf.build/), [golangci-lint](https://golangci-lint.run/), [ESLint](https://eslint.org/)
+
+---
+
+## Project Constraints & Cross-Language Contracts
+
+### Pre-Release Schema and Protobuf Rules
+
+LeapMux is **pre-release**. Do not add backward-compatibility shims, upgrade paths, wire-compatibility layers, or incremental migration files:
+
+- **Database schemas:** Edit `00001_initial.sql` in place across all three dialects (SQLite, PostgreSQL, MySQL). Never add a second migration file.
+- **Public interfaces:** Change a public interface whenever a better design requires it.
+- **Protobuf numbering:** Renumber, regroup, replace, or remove fields freely with **no `reserved` declarations and no numbering holes**. Delete a field and shift every later field down by one. `backend/internal/protonumbering` fails any hole or `reserved` declaration in any `leapmux` message or enum.
+  - Renumbering an enum stored in a database column is a data change: update column `CHECK` constraints to a contiguous `BETWEEN 1 AND <last>` with no carve-outs. `enum_column_numbering_test.go` asserts the exact range and contiguity.
+  - Deliberate exception (not a hole): a header starting at `1` (sometimes `1, 2`) followed by a single payload `oneof` starting at `10`, as used in `frame.proto`, `user_ops.proto`, and `worker.proto`.
+
+### Cross-Language Contracts
+
+Any constant shared across a language boundary (Go Hub/CLI/Worker, TypeScript browser client, or Rust desktop shell) lives once in `contracts/<name>.json`.
+
+`task generate-contracts` validates each contract against its sibling `<name>.schema.json`, runs semantic cross-checks (derived arithmetic, proto enum coverage via `buf build` descriptors, graph acyclicity), and emits:
+
+- Go: `backend/generated/contracts/`
+- TypeScript: `frontend/src/generated/contracts/`
+- Rust: `desktop/rust/src/generated/contracts.rs` (from `contracts/desktop.json`, included from `main.rs`; `prepare-desktop` depends on `generate-contracts`)
+
+Generated directories are gitignored; CI generates them before building.
+
+Rules for working with contracts:
+
+- Read each contract's own `_readme` field to see what it owns and why. Do not maintain a duplicate catalog in docs.
+- Import generated constants directly: `generated/contracts` in Go (one spelling per constant, such as `contracts.MaxMessageSize` or `contracts.WSRouteChannel`) and `~/generated/contracts/*` in the frontend. Never add re-export shims. `channelwire` holds only Go-only limits (`WSReadLimit`, `UserEventsReadLimit`, `WorkerStreamReadLimit`), the Worker stream route/subprotocol/close reasons, and wire helpers — never aliases of generated constants.
+- After editing `contracts/<name>.json`, run `task generate`. Adding a proto enum value fails `generate-contracts` until its contract entry exists.
+- Keep single-side values (Go-only limits in `wire.go`, frontend-only retry policies) out of `contracts/`. Keep dual-implemented algorithms differential via conformance vectors (`testdata/*_conformance.json` and `noise_handshake_vectors.json`, `noise_rekey_pq_vectors.json`, `noise_rekey_vectors.json`).
+- Contracts do not decide enum numbering; single-side database enums still use proto enum ordinals (see [Enum Columns Store Proto Enum Ordinals](#enum-columns-store-proto-enum-ordinals)).
+
+### JSON Schema Validation
+
+Every project-written JSON file validates against a JSON Schema via `task validate-json` (which `task lint`, `task test`, and `task test-no-docker` all run).
+
+`scripts/validate-json.mjs` enforces the scope:
+
+- `contracts/` and `testdata/` (root and package fixtures) resolve a sibling `<name>.schema.json`.
+- Vendored syntax themes and license-override metadata use the shared schemas declared in `scripts/validate-json.mjs`.
+- Any in-scope JSON file without a schema fails hard.
+- Tool-owned JSON (`package.json`, `tsconfig.json`, Tauri configs, lockfiles) is intentionally excluded.
+
+### Tool Versions
+
+`versions.env` at the repository root is the single source of truth for every toolchain and base-image version. JavaScript tools are pinned in lockfiles instead (`frontend/bun.lock` pins `node-gyp`; `site/bun.lock` pins `wrangler`).
+
+Direct consumers read `versions.env` automatically:
+
+- `Taskfile.yaml` loads it through `dotenv:`.
+- GitHub Actions workflows export it into `$GITHUB_ENV`.
+- `docker/Dockerfile` reads it as build arguments.
+
+Files that cannot source variables (`CONTRIBUTING.md`, `site/` docs, `go` directives in `go.mod` / `go.work`, and workflow `runs-on` labels) are updated and checked by script:
+
+```bash
+task sync-versions   # Rewrite version copies from versions.env
+task lint-versions   # Fail if any copy disagrees with versions.env (also runs in task lint)
+```
+
+After editing `versions.env`, run `task sync-versions`. When adding a new version claim in prose or config, register it in `CLAIMS` inside `scripts/sync-versions.mjs`. A claim whose pattern matches nothing fails the build so reworded lines cannot silently drift.
+
+---
+
+## Daily Workflows
+
+### Running Task Pipelines
+
+Always use `task` (`Taskfile.yaml`) targets instead of invoking underlying tools directly, and use `bun` (`bun.lock`) as the JavaScript package manager.
+
+**Warning: Run only one `task` pipeline at a time.** Any pipeline that runs `prepare-backend` deletes `backend/internal/hub/generated/frontend/public` and copies `frontend/.output/public` into it non-atomically. Running a second pipeline concurrently tests a half-copied tree and produces ~17 misleading failures in `TestPolicy`, `TestResolveFrontend`, and siblings (`does not contain "'sha256-"`), because `hub` and `internal/hub/frontend` derive CSP hashes from the inline `<script>` tags of the embedded `index.html`. Concurrent pipelines can also exhaust CPU/RAM and make tests appear to hang.
+
+### Code Generation & Preparation
+
+Regenerate all generated code and downloaded assets:
+
+```bash
+task generate
+```
+
+Or run individual generators:
+
+```bash
+task generate-proto      # Protocol Buffer code (Go and TypeScript) from proto/leapmux/v1/
+task generate-contracts  # Go/TS/Rust constants from contracts/*.json
+task generate-sqlc       # Type-safe SQL code from backend/internal/hub/store/*/db/queries/ and backend/internal/worker/db/queries/
+task generate-spinners   # Download spinner verb JSON files from awesome-claude-spinners
+```
+
+Task caches generator checksums and skips unchanged inputs; run `task --force generate` to force regeneration.
+
+Preparation targets chain code generation, dependency installation, asset generation, and frontend embedding:
+
+```bash
+task prepare           # Prepare every module
+task prepare-frontend  # Generate proto/contracts/spinners, bun install, icons, copy NOTICE.html
+task prepare-backend   # Generate proto/contracts/sqlc, build frontend, embed frontend into backend
+task prepare-desktop   # Generate proto/contracts, build frontend, prepare backend, desktop icons
+```
+
+Build targets invoke their required preparation targets automatically, so `task build` needs no separate `task prepare`.
+
+**Git hygiene:** Never commit generated files. `generated/` outputs (proto stubs, contracts, sqlc, embedded frontend) are gitignored; keep them excluded when staging.
+
+### Building & Cleaning
+
+```bash
+task build              # Build backend, frontend, and desktop bundles
+task build-backend      # Build the Go `leapmux` binary
+task build-frontend     # Build frontend assets
+task build-desktop      # Build Tauri v2 desktop bundles for the current platform
+task build-desktop-dev  # Fast unbundled debug desktop build for local iteration
+task run-desktop-dev    # Launch the unbundled debug desktop build
+```
+
+`task build-backend` writes the `leapmux` binary to the repository root. Tauri writes bundles under `desktop/rust/target/` and copies final artifacts to the repository root:
+
+- macOS: `.dmg`
+- Linux: `.AppImage` and `.deb`
+- Windows: `.msi` and `.exe`
+
+Clean build outputs and generated directories:
+
+```bash
+task clean          # Clean all modules
+task clean-backend  # Remove leapmux binaries and generated/ directories
+task clean-frontend # Remove .output, dist, node_modules, and generated/ directories
+task clean-desktop  # Remove desktop binaries, bundles, generated contracts, and Rust target/
+```
+
+### Linting
+
+```bash
+task lint             # Run all linters
+task lint-versions    # Check documented tool versions against versions.env
+task validate-json    # Validate every project-written JSON file against its schema
+task lint-proto       # Lint Protocol Buffer definitions
+task lint-backend     # Lint Go code (hub + worker)
+task lint-frontend    # TypeScript typecheck + ESLint
+task lint-desktop     # Lint desktop Go sidecar (golangci-lint) + Tauri Rust shell (clippy + rustfmt)
+```
+
+Auto-fix lint issues:
+
+```bash
+task lint-fix           # Fix Go, frontend, and desktop
+task lint-fix-backend   # golangci-lint --fix
+task lint-fix-frontend  # ESLint --fix
+task lint-fix-desktop   # Desktop Go + Rust (clippy --fix + cargo fmt)
+```
+
+Always lint Rust/desktop through `task lint-desktop`, never `cargo clippy` directly: the task first builds the Go sidecar that Tauri's bundle resources expect (`../go/bin/*`), and also runs `cargo fmt --check`. Without the sidecar, `cargo clippy` fails with a misleading build error.
+
+### Documentation Site
+
+The documentation site at [leapmux.dev](https://leapmux.dev) uses [Hugo](https://gohugo.io/) and [Hextra](https://imfing.github.io/hextra/) under `site/`. Hugo is pinned as a `go tool` dependency in `site/go.mod`, so no separate installation is required.
+
+```bash
+task site                                         # Build static site into site/public/
+task dev-site                                     # Live-reload dev server at http://localhost:1313
+task generate-site-media                          # Regenerate all light/dark docs PNGs and MP4 clips
+task generate-site-media -- transcript-navigation # Regenerate specific screenshot(s) or clip(s)
+task generate-site-media -- --list                # List all selectable media targets
+```
+
+See [site/README.md](site/README.md) for the full site structure, media rules, and verification checks.
+
+### Docker Images
+
+Build multi-stage Docker images (buf, Bun, Go; versions pinned in `versions.env`):
+
+```bash
+task docker-build                 # Build Alpine and Ubuntu variants, without and with browser
+task docker-build-alpine          # Alpine only
+task docker-build-ubuntu          # Ubuntu only
+task docker-build-alpine-browser  # Alpine with browser for Browser tabs
+task docker-build-ubuntu-browser  # Ubuntu with browser for Browser tabs
+```
+
+Override the default platforms (`linux/amd64`, `linux/arm64`) and tag:
+
+```bash
+task docker-build-alpine PLATFORM=linux/amd64 TAG=leapmux:dev
+```
+
+Browser images run `leapmux daemon worker browser check --stray-traffic` as their final build step, so any browser that fails to start or emits unsolicited network traffic fails the image build. See the [Browser Tabs guide](https://leapmux.dev/docs/using/browser/) for usage.
+
+After publishing every image variant, GitHub Actions deletes untagged versions from `ghcr.io/leapmux/leapmux` last updated more than seven days ago, preserving tagged versions and every manifest required by a tagged or recent version (up to 300 deletions per run, oldest first, stopping early if the GitHub API budget is reached).
+
+### Third-Party License Notice
+
+Regenerate `NOTICE.md` and `NOTICE.html` whenever dependencies change:
+
+```bash
+task generate-notice
+```
+
+Regular build targets do not run this task. It fails if any dependency lacks a license file or if a vendored override's license identifier differs from the upstream package.
+
+---
+
+## Backend Conventions (Go & SQL)
+
+### Database & `sqlc` Rules
+
+- **Edit `00001_initial.sql` in place** across SQLite, PostgreSQL, and MySQL (see [Pre-Release Schema and Protobuf Rules](#pre-release-schema-and-protobuf-rules)).
+- **Keep every `sqlc` input strictly ASCII.** Both `queries/*.sql` and `migrations/*.sql` under `backend/internal/hub/store/{sqlite,postgres,mysql}/db/` and `backend/internal/worker/db/` must contain only ASCII bytes. A non-ASCII character (such as an em dash `—` or smart quote inside a comment) makes `sqlc` fail with a misleading `mismatched input 'SELECr'` error at the wrong line. Use `--` and ASCII punctuation. `TestSQLCInputsAreASCII` enforces this.
+
+### Enum Columns Store Proto Enum Ordinals
+
+Any database column whose values form a closed set takes its numbering from a protobuf enum and stores the integer ordinal, never a string name. Internal Hub or Worker vocabularies that do not appear in RPC messages go in `proto/leapmux/v1/storage.proto`.
+
+Why: otherwise Go and three SQL dialects each maintain separate string lists, and a rename leaves SQL predicates stale or turns drift into a silent fallback value.
+
+Follow these five rules:
+
+1. **`CHECK` the range starting at `1`.** Proto3 fixes `UNSPECIFIED` at `0` and an unset Go field is `0`, so starting at `1` rejects forgotten writes. Two documented exceptions exist: `agents.goal_status` (`0` means "no goal") and `control_response_payloads.follow_up_kind` (`0` means "no follow-up input", tied by a `CHECK` to an empty `follow_up`).
+2. **Admit less than the enum declares** when a value is derived or owned by another table (for example, `AGENT_GOAL_STATUS_DORMANT` and the two `ControlResponseState` values representing a request without an answer row). Document the reason at the column.
+3. **Bind the ordinal as a query parameter** from the Go constant so renumbering propagates automatically. Write a numeric literal only where a bound parameter cannot work: in schema definitions or SQLite partial-index predicates (SQLite matches those syntactically, making a bound `?` ineligible for the index). Pin every such literal in `enum_column_numbering_test.go` (`hub/store` and `worker/db`) and cite the guard in a schema comment.
+4. **Define a Go domain type over the proto enum** (`type Status leapmuxv1.BackgroundTaskStatus`) — not an `iota`, not a type alias — so ordinals stay unified, conversions are casts, and the domain type keeps its own methods.
+5. **Keep wire payload vocabularies separate from storage.** Notification and RPC string formatters (`bgtask.StatusWire`, `agent.GoalStatusWire`, `oauth.ProviderTypeWire`, `store.AppRegistrationSourceWire`) state that they are not the storage format. Add an inverse parser only when a caller reads those strings inward.
+
+### Agent Providers
+
+Each backend provider lives in its own Go package under `backend/internal/worker/agent/providers/`, paired with a frontend plugin folder under `frontend/src/components/chat/providers/`.
+
+**Protocol families:**
+
+- **Native protocols (20):** `claude`, `codex`, `copilot`, `pi`, `zcode`, `codewhale`, `kimi`, `mimo`, `ohmypi`, `amp`, `cline`, `codebuddy`, `commandcode`, `deepseekharness`, `droid`, `letta`, `qoder`, `muse`, `antigravity`, `opencode`.
+- **ACP on shared `providers/acp` (`acp.Start`) (11):** `cursor`, `kilo`, `goose`, `reasonix`, `qwen`, `grok`, `kiro`, `dirac`, `fastagent`, `gemini`, `junie`.
+
+Protocol decisions to preserve:
+
+- `opencode` drives OpenCode v2's native HTTP server and reads SSE; `kilo` stays on ACP plus the shared OpenCode v1 family base.
+- `copilot` is **not** ACP (`providers/copilot/connection_test.go` and `session_lifecycle_test.go` assert no `--acp` argument).
+- `mimo` drives MiMo's native HTTP server instead of ACP because MiMo's ACP adapter mixes subagent output into parent streams and hides errors.
+- `ohmypi` shares no code with `pi` (divergent RPC events, commands, and session files).
+- `amp` shares no code with `claude` (similar JSON look, separate protocol).
+- `cline` drives Cline's hub WebSocket protocol instead of ACP because only the hub supports questions, plan approval, steering, session listing, images, and reasoning effort.
+- `muse` speaks native Muse Session Protocol (MSP) via `muse serve` for controls absent from Muse's ACP adapter.
+- `antigravity` hosts its language server via `agy acp` and speaks the LS protocol because ACP emits nothing between prompts and `agy --hub` ignores approval config.
+
+**Strict provider boundary:** Anything that depends on one provider's wire format or message shapes **must** live in that provider's package — never in package `agent`, `providers/internal/providerkit`, a shared `default*` helper, or a `switch` on provider.
+
+- **Backend:** Add a method to `Provider` in `backend/internal/worker/agent/provider.go` (for example, `IsSelfDisplayingControlTool`), implement it in each provider package, and dispatch through `Manager.Registry().Plugin(provider)`. `providers.Registrations()` lists every provider explicitly; `bootstrap` builds the single `Registry` from it.
+- **Compiler & test enforcement:** Providers import `agent` (so `agent` cannot import providers), and only `providers/**` can import `providers/internal/*`. `providers/imports_test.go` allows only three inter-provider edges: ACP providers importing `acp`, `kilo` building on `opencode`, and `opencode`/`kilo`/`zcode`/`mimo` reading `opencode/opencodestore`. `TestShippedBinaryLinksNoTestSupport` (`cmd/leapmux`) ensures test-support packages (`agenttest`, `acptest`, `claudetest`, …) never link into the shipped binary.
+- **Conformance testing:** Test each provider in its own package using shared suites from `agent/agenttest`, `acp/acptest`, and `opencode/opencodetest`. `providers/conformance_coverage_test.go` declares the required suites per provider.
+- **Frontend:** Add provider capabilities to `ProviderPlugin` (`frontend/src/components/chat/providers/capabilities.ts`: `transcript`, `session`, or `configuration`) and implement them per plugin. Permission presets live in Go's `Registration` (`PermissionPresets`) and arrive via `AgentInfo.permission_presets`. `registry.ts` only registers and looks up plugins. Neutral shapes (`{content}`, `{controlResponse}`) may share a `default*` helper; provider-specific parsing stays in its plugin.
+
+### Backend Provider Package Roles
+
+Use consistent filenames across concrete provider packages, creating a file only when the provider owns that role:
+
+| File | Role |
+|---|---|
+| `agent.go` | Concrete agent type, state, and core runtime methods |
+| `start.go` | `Start` and startup setup (include `var _ agent.StartFunc = Start`) |
+| `registration.go` | `Registration`, binary locator, and static provider metadata |
+| `catalog.go` | Model and option catalog data, discovery, and conversion |
+| `settings.go` | Live option methods, settings snapshots, and shared axis tables |
+| `control.go` | Control requests and replies |
+| `control_prompt.go` | `ReadControlRequest` and `AnswerControlRequest` (neutral prompts and answers) |
+| `output.go` | Conversation output handlers and live output state |
+| `events.go` | Protocol event decoding and dispatch when they form one unit |
+| `rpc.go` | Request/reply transport and response routing |
+| `session.go` | Session state and refresh logic when separate from core lifecycle |
+| `session_wire.go` | Session wire types when separate from lifecycle code |
+| `session_lifecycle.go` | Session open, reset, and restore operations |
+| `stop.go` | Stop lifecycle and stop-window logic when separate from core lifecycle |
+| `subagent.go` | Child-agent state and transcript handling |
+| `connection.go` | Process connection ownership and setup |
+| `family.go` | Startup shared by providers in one protocol family |
+| `family_base.go` | Base behavior shared by one protocol family |
+| `model_names.go` | Model ID normalization |
+| `launch_env.go` | Launch environment detection |
+| `reply_text.go` | `ReplyText`: reply text of a stored row matching browser transcript extraction |
+
+Additional package conventions:
+
+- Keep the locator and static fallback groups in `Registration()`. Read them at startup via `providerkit.ResolveLaunch` or a shared family start; never duplicate the locator in startup code.
+- When one axis table supplies both live settings and static defaults, derive both from that single table.
+- A transport may keep `HandleOutput` in `rpc.go` when RPC replies must be routed ahead of conversation events; keep event interpretation in `output.go` or `events.go`.
+- Protocol families may share startup and base behavior, but every concrete provider keeps its own `agent.go`, `start.go`, and `registration.go`.
+- Match test filenames to the roles they test. Do not add a redundant `native_` prefix when a package has only one transport.
+
+### Failure Handling & Git Operations
+
+Keep failure handling as simple as the workflow allows. Use transactional coordination where it protects a required invariant or prevents serious data loss.
+
+In LeapMux code that interacts with Git, treat Git operations as best effort:
+
+- Prefer existing Git commands and their built-in safety checks.
+- If a command fails, report to the user what completed and what failed or remains uncertain, and continue independent work.
+- Add stronger safeguards only when a concrete failure could cause serious data loss, such as deleting uncommitted files or an unrelated checkout.
+
+---
+
+## Frontend Conventions (SolidJS, CSS & UI)
+
+### Three-Layer Chat Render Pipeline
+
+The chat UI is split into three strict layers (each layer's `README.md` holds the complete reference):
+
+1. **Extraction (`frontend/src/components/chat/providers/`):** Each plugin reads **one** agent's wire format, owns its tool names, method names, and envelope tokens, and returns provider-neutral model values. It renders nothing (no JSX, DOM, or Solid signals). The single entry point is `extractChatRow` (`rowExtraction.ts`) via `prepareChatRow`.
+2. **Neutral model (`frontend/src/components/chat/model/`):** Owns the `ChatRow` union, `ToolCall`, and one file per `ToolKind` in `model/tools/`. Knows no provider and draws nothing (no `.tsx`, no presentation types — model-owned unions such as `ReminderSeverity` and `ToolIconHint` express intent for layer 3 to map). Imports only `~/lib/*`, `~/generated/*`, `~/models/*`, its own tree, and the three pure diff modules (including `import type`).
+3. **Rendering (`frontend/src/components/chat/results/`):** Renders markup from the neutral model and design tokens. `renderRowContent` (`rowRenderers.tsx`) is the single exhaustive `switch` (`assertNever`) mapping row kinds to markup. Layer 3 never imports `../providers/`, parses provider bytes, or branches on `AgentProvider`, a tool name, or a wire token.
+
+Control requests follow the same split: the Worker translates each provider request into a neutral prompt (`Provider.ReadControlRequest`), shared components in `components/chat/controls/` draw it, and the neutral decision returns via `Provider.AnswerControlRequest`.
+
+**Automated enforcement (`eslint/chatPipelinePlugin.ts` & `eslint.config.ts`):**
+
+- `layer-imports` — enforces import boundaries in both directions.
+- `no-provider-decision` — rejects provider comparisons, switches, keyed lookups, provider-deciding helpers, and bare wire tokens (derived automatically from `PROVIDER_PROTOCOLS` contracts in `scripts/generate-contracts.mjs`).
+- `no-forbidden-assertion` and `plugin-registration-only` (`plugin.ts` registers and imports hooks only).
+- `no-restricted-syntax` bans JSX under `providers/` outside tests and the two `testUtils.tsx` helpers.
+- `src/test-support/chatLayerStructure.test.ts` and `src/test-support/restrictedSyntaxKeepsBaseRules.test.ts` guard the directory structure and ESLint config.
+
+**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. The sole exception is `Provider.ReplyText` in Go (needed by `leapmux agent send --wait`, where no browser runs). `testdata/reply_text_conformance.json` pins Go `ReplyText` implementations to layer 1's extraction (`replyTextConformance.test.ts`).
+
+### Design Language (Warm Precision)
+
+The frontend app, desktop launcher, server-rendered OAuth pages, bundled `NOTICE.html`, and Hugo site (`site/`) share one Warm Precision design system defined in two contracts:
+
+- `contracts/theme-default.json` — warm paper/stone light and dark palettes, WCAG AA light `--primary` (`#0f766e`), and light/dark `--muted-foreground`.
+- `contracts/design-tokens.json` — radii, code tint percents, scrollbar geometry/alphas, font stacks, tracking, derived OKLab `color-mix` percents, light/dark shadows, focus halo, and motion.
+
+Design rules:
+
+- **Read from contracts; never duplicate literals.** Edit the contract JSON and run `task generate-contracts` (plus `task generate-notice` when `NOTICE.html` changes). Frontend modules import `~/generated/contracts/design-tokens`; Go OAuth pages splice `contracts.OAuthPagePaletteCSS` and `contracts.OAuthPageDesignTokensCSS`; `site/assets/css/theme-tokens.css` reads both contracts mounted by `site/hugo.yaml`.
+- **Radius ladder:** `--radius-small` (`2px`: inline code, checkboxes, tight tags), `--radius-medium` (`4px`: inputs, buttons, tabs, toolbars, code blocks, alerts), `--radius-large` (`8px`: cards, dialogs, popovers, floating windows), `--radius-full` (`9999px`: status dots, pills). Reserve `--lm-radius-showcase` (`12px`) for website showcase frames only.
+- **Flat controls and elevation hierarchy:** Keep buttons flat (no 3-sided bevel, no `:active` translate shift) and in-flow cards (`.card:not([popover])`) shadow-free (`1px` border only). Reserve `--shadow-medium` and `--shadow-large` for floating surfaces (popovers, dialogs, floating windows), using warm `--foreground`-tinted shadows in light mode and black shadows in dark mode. Text inputs use a `2px` focus halo (`--ring` / `--danger`).
+- **Color, contrast, and teal restraint:**
+  - Reserve `--primary` / `--lm-theme-primary` for primary actions, active navigation/tab indicators, focus rings, and links. Keep passive metadata (date pills, step numbers, pre-release badges, secondary tags) neutral on `--muted` or `--card` with `--muted-foreground`.
+  - Plain `<button>` inherits Oat's solid `--primary` fill. Never leave a Cancel button, secondary action, or dropdown trigger unstyled: give Cancel and secondary buttons `class="outline"` (plus `data-variant="danger"` when opening a destructive confirmation), and compose `fieldTrigger` (plus `fieldTriggerChevron` from `~/styles/shared.css`) on form-field dropdown triggers.
+  - **No one-side borders; prefer full-bleed background fills.** Do not use a one-side border or inset accent bar (`border-left`, `border-inline-start`, `box-shadow: inset Npx 0 0 …`) to mark selected, active, or highlighted list, sidebar, or table rows. Use a full-bleed background fill (`var(--secondary)`, `var(--muted)` on hover, matching `sharedTree.css.ts` and `FilesSection.css.ts`) with zero horizontal padding on the list container (`padding: var(--space-1) 0`) and horizontal inset plus zero border radius on each row.
+  - Use derived OKLab tokens (`--primary-hover`, `--warning-text`, `--success-text`, `--danger-text`) for hover fills and semantic text; raw `--warning` / `--success` / `--danger` fail light-mode text contrast. Never use a surface token (`--background`, `--card`, `--muted`, `--accent`, `--secondary`, `--faint`) as a text `color`.
+  - Style alerts (`[role="alert"]`, `.lm-callout`, `.hextra-alert`) with a `1px` neutral border, a `3px` semantic inline-start bar, a subtle semantic surface, and WCAG AA semantic text/icon tokens.
+  - Intentional exceptions: brand mark artwork (`BootSplashIcon`, favicon, app icon) keeps `#0D9488`, and website `.lm-phone-frame` mockups keep device chassis colors.
+- **Typography and icons:** Use `overlineProperties` (`~/styles/shared.css`) for uppercase section labels (`0.06em` tracking, `--muted-foreground`), keep settings row headings (`SettingRow`) at `--text-6` (`16px`), and use `lucide-solid` icons instead of raw emoji in UI controls.
+- **Website (`site/`) conventions:** Use `--lm-theme-*`, `--lm-radius-*`, `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets, `mermaid-card.css`, and `panzoom-dialog.css` instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark` gray ramp mapped to warm stone tokens (`50–950`, including `500`), keep `site/layouts/_shortcodes/callout.html` free of Tailwind `hx:bg-*-100` classes, and match or exceed Hextra's unlayered selector specificity when overriding `.hextra-code-block`, `.hextra-alert[data-alert]`, or `.hextra-scrollbar` in `site/assets/css/custom.css`. After visible UI changes, regenerate affected docs media serially with `task generate-site-media` (or `task generate-site-media -- <targets>`), then run `task site`.
+- **Guards:**
+  - `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined `var(--*)` reads and surface-as-text `color`)
+  - `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all 31 variants, Default card-surface AA, scrollbar alpha parity)
+  - `backend/internal/hub/service/oauth_page_css_internal_test.go` (OAuth token resolution)
+  - `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site palette, design tokens, `.dark` gray ramp, zero Tailwind callout classes)
+
+### Styling with vanilla-extract (`.css.ts`)
+
+- **Never write a bare `*.css.ts` basename inside a `.css.ts` file, even in a comment.** Write `~/styles/global.css.ts` or `./widgets/SpanLines.css.ts`, never `global.css.ts`. A bare basename breaks vanilla-extract's file scope with `Styles were unable to be assigned to a file` at an unrelated line, causing every importing test to fail to load.
+- **Use `@knadh/oat` tokens, never guessed Tailwind names.** Prefer `var(--space-N)` (`--space-1` = `4px`, `--space-2` = `8px`, `--space-3` = `12px`, …) over pixel literals for `gap`, `margin*`, and `padding*`, and use the `--radius-*` ladder for `borderRadius`. Reserve pixel literals for fixed dimensions (resizers, scrollbars) or absolute offsets. Oat defines `--text-1`..`--text-8` (`--text-6` / `--text-regular` = `1rem`, `--text-7` = `0.875rem`, `--text-8` = `0.75rem`), `--leading-normal` (`1.5`), and `--font-normal` / `--font-medium` / `--font-semibold` / `--font-bold`. Undefined tokens like `--text-sm` or `--radius-sm` pass TypeScript and ESLint and silently fall back to browser defaults — run `task test-frontend -- src/test-support/noUndefinedCssVars.test.ts` after editing `.css.ts` files.
+- **Align first-line indicators structurally.** To align a status dot or icon with the first line of a multi-line row, use CSS Grid (`grid-template-columns: auto minmax(0, 1fr) auto`) with `align-self: center` on row 1 instead of `calc(var(--text-7) * 1.3)` or pixel `marginTop` offsets.
+- **Pin CSS Grid tracks to `minmax(0, 1fr)` around truncating rows.** Without an explicit track, CSS Grid defaults to `minmax(auto, 1fr)` (`min-content` floor), blocking inner flex labels from shrinking and causing clipping instead of ellipsis. Set `grid-template-columns: minmax(0, 1fr)` on the grid wrapper and `min-width: 0` on its child.
+
+### Component & Code Patterns
+
+- **Direct imports:** Prefer direct imports over re-export aliases (`export { foo as bar } from '...'`). Import canonical exports directly, and rename a canonical export if it is too generic. Leave existing aliases untouched unless you are already editing that file.
+- **Tooltips (`<Tooltip>`):** Hover text on an interactive element uses `<Tooltip>` (`~/components/common/Tooltip`), never a bare DOM `title` attribute. Pass `ariaLabel` when the control has no visible text so the tooltip also serves as its accessible name:
+
+  ```tsx
+  <Tooltip text="Remove link, keeping the text" ariaLabel>
+    <button onClick={remove}><Icon icon={Trash2} size="xs" /></button>
+  </Tooltip>
+  ```
+
+  `title` on any lowercase DOM element is an ESLint error (`no-restricted-syntax` in `eslint.config.ts`), including on disabled controls (`Tooltip.tsx` documents disabled-control handling). Components that spread props onto a DOM node must omit `title` from their prop type (as `IconButton` and `ConfirmButton` do), because the linter cannot inspect spreads.
+- **Dropdowns and one-of-N choices:** Never render a native `<select>` (it opens unthemed OS pickers, cannot render swatches/icons/subtitles, and holds mutable DOM selection state that can drift from props):
+  - Use `<PillGroup>` (`~/components/common/PillGroup`) for up to four options on one row (provides `role="radiogroup"`, roving tabindex, and arrow-key navigation).
+  - Use `<DropdownMenu>` + `<DropdownMenuCheckableItem kind="radio">` (`~/components/common/DropdownMenu`) for longer, dynamic, or unbounded lists (such as `AgentProviderSelector` and `PreferencesNav`). For unbounded lists with a filter box, render the menu `as="div"` so clicks inside do not dismiss it, and close from the item's handler.
+- **Browser storage:** Never call `localStorage`, `sessionStorage`, or `indexedDB` directly. Route all reads, writes, and deletes through `~/lib/browserStorage`, and open databases through `~/lib/idb` (`createIdbConnection`). Pass a logical name (such as `'key-pins'` or `'worker-info:w-1'`); the module composes the physical key. Reset stores in tests via `localStorageClearForTests` / `sessionStorageClearForTests` / `resetBrowserStorageForTests`, not `.clear()`. Modules that mirror an account-scoped key in memory must subscribe to `onStorageAccountChange`.
+
+  To add a browser storage key:
+  1. Add the `KEY_*` constant or `PREFIX_*` prefix in `browserStorage.ts`.
+  2. Register it in `LOCAL_KEY_SPECS` (IndexedDB) or `SESSION_KEY_SPECS` (sessionStorage). For local keys, choose `access` (`'sync'` only when callers cannot `await`, such as a `createSignal` initializer, `createMemo`, or constructor; `'async'` for everything else and any unbounded key family) and `scope` (`'account'` for user-owned state; `'device'` only for origin-wide state shared across accounts).
+  3. Use the matching tier's helpers (`SyncLocalKey` / `AsyncLocalKey` reject mismatches at compile time; unregistered names throw).
+
+  Guards: `no-restricted-globals` / `no-restricted-properties` in `eslint.config.ts` reject raw storage globals and direct `dexie` imports outside `~/lib/idb`; `src/test-support/storageKeysAreRegistered.test.ts` fails on any unregistered or double-registered key constant.
+
+---
+
+## Testing
+
+### Running Tests
+
+Run all non-E2E suites:
+
+```bash
+task test
+```
+
+Run individual suites or selective subsets by passing runner flags after `--`:
+
+```bash
+# Go backend (with embedded frontend)
+task test-backend
+task test-backend -- -run '^TestMyFunction$' ./internal/hub/...
+
+# Go backend fast path (skips frontend build/embed; use -short to skip Docker/Chromium/multi-shell/SSH E2E)
+task test-backend-fast -- -run '^TestMyFunction$' ./internal/worker/...
+task test-backend-fast -- -short ./cmd/leapmux ./internal/hub/service
+
+# Go race detector
+task test-backend-race -- -short ./internal/hub/service
+
+# Frontend unit & component tests (Vitest)
+task test-frontend
+task test-frontend -- src/lib/validate.test.ts
+task test-frontend -- src/lib/validate.test.ts -t "rejects empty input"
+
+# Desktop Go sidecar + Tauri Rust shell
+task test-desktop
+
+# Repository script tests (Bun)
+task test-scripts
+task test-scripts -- scripts/sync-versions.test.mjs
+
+# Playwright E2E tests
+task test-e2e -- tests/e2e/040-chat-message-rendering.spec.ts
+task test-e2e -- tests/e2e/pi/text-attachments.spec.ts
+task test-e2e -- --grep "repaints the app"
+
+# Built Docker image smoke test
+task test-docker IMAGE=leapmux:latest
+```
+
+Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`, or `test-e2e` automatically skips the full-repo lint prerequisite; unfiltered runs run lint first. Use `test-*-run` to invoke a runner directly without lint.
+
+### Go Testing Conventions
+
+- **Assertions:** Use `testify/assert` and `testify/require`.
+- **Call `t.Parallel()` by default** on every top-level test (and table-driven subtest that builds its own harness or database) that does not mutate process-wide state. Keep a test serial when it calls `t.Setenv`, `t.Chdir`, swaps `os.Stdout`/`os.Stderr`, captures global logs (`slog.SetDefault`, `testutil.CaptureDefaultLogger`), reads/writes global Prometheus metrics counters, mutates package-level variables, or calls `testutil.RequireDocker` (which calls `t.Setenv("DOCKER_HOST", ...)`).
+- **Avoid process-global state in new tests.** Inject dependencies via structs (for example, `modeDependencies` in `cmd/leapmux`) and pass subprocess env overrides via `cmd.Env` rather than `t.Setenv` so new tests can run in parallel.
+- **Support `testing.Short()` for slow external-process suites.** Real Chromium (`browsertest.Executable` / `testBrowserExecutable`), multi-shell matrices (`internal/util/shellwrap`), Docker containers (`testutil.RequireDocker`), and real SSH bootstrap E2E (`cmd/leapmux`) skip under `go test -short` unless forced by CI environment variables (`LEAPMUX_TEST_REQUIRE_BROWSER=1`, `LEAPMUX_REQUIRE_PROFILE_SHELLS`, `LEAPMUX_TEST_SKIP_DOCKER=0`). Default `go test` and CI run everything; local iteration can use `task test-backend-fast -- -short <pkgs>`.
+- **Inject what ends a transient state; never size a window with a sleep.** Real sleeps flake under load (for example, Windows rounds timer sleeps up to ~15.6 ms, and loaded macOS runners overrun 5 ms backoffs). Inject a `quartz.Clock` (`quartz.NewReal()` in production) controlled through `internal/util/testutil` (`NewQuartzMock`, `DeadlineContext`, `WaitForTimer`), or use an explicit synchronization gate. For unasserted waits on real external work (such as starting a process or shell), use `testutil.WallClockContext` (30 s), never `DeadlineContext` (10 s, which guards only against deadlocks).
+- **Write test executables through `testutil.WriteExecutable`**, never plain `os.WriteFile`: a fork in a parallel test inherits the open file descriptor and causes random `text file busy` errors. `TestEveryExecutableGoesThroughWriteExecutable` enforces this.
+- **Do not assume `exec.Cmd.Start` makes `/proc/<pid>/cmdline` readable immediately.** Wait for the child process to emit a readiness line, as `orphanRuntime` and `startStandInDaemon` do.
+- **Pin Git repo config in tests that run `git init`.** Set `core.fsmonitor false`, `gc.auto 0`, and `maintenance.auto false` in the repository's local config (not via `-c`), because a global `core.fsmonitor=true` spawns a background daemon that writes into `.git/` and races `t.TempDir` cleanup. `testutil.NewGitRepo` sets these; any new helper must too.
+- **Postgres and MySQL store tests require Docker.** Run affected subtests with:
+
+  ```bash
+  task test-backend -- -run '^Test(PostgresStore|MySQLStore)$/^<subtest>$' ./internal/hub/store/postgres ./internal/hub/store/mysql
+  ```
+
+  SQLite alone misses MySQL locking/REPEATABLE-READ semantics and Postgres null-time behavior covered by `store/storetest/`. Set `LEAPMUX_TEST_SKIP_DOCKER=1` to skip Docker tests.
+- **Start every container through `storetest.SQLContainer`.** `task test-no-docker` and native CI jobs set `LEAPMUX_TEST_SKIP_DOCKER=1`, which `SQLContainer` honors. `depguard` rejects `testcontainers-go` in any other file so macOS and Windows runners cannot fail on stray container calls.
+
+### Frontend Testing Conventions (Vitest)
+
+- **Test titles:**
+  - `describe` spells the symbol under test in its exact casing (`describe('DirectoryTree')`, `describe('MESSAGE_UI_DEFAULTS')`, `describe('createStableContext')`, `describe('ChannelManager openChannel')`). A `describe` with no single symbol opens lowercase (`describe('parses empty input')`).
+  - `it` / `test` is a lowercase sentence continuing "it", opening with a verb (`it('returns null for an empty payload')`), never with the symbol under test. Put the symbol in the enclosing `describe` or later in the sentence.
+  - Never start a title with a capitalized identifier (`--fix` lowercases only the first letter, producing mangled names like `dEFAULT_MONO_FONT_FAMILY`), and never flatten internal capitals (`mcptoolcalldisplayname`). `src/test-support/noMangledTestTitles.test.ts` enforces all three rules.
+- **Co-location and runner selection:**
+  - Co-locate unit tests beside their module (`foo.ts` → `foo.test.ts`), including under `tests/e2e/helpers/` (`helpers/mail.ts` → `helpers/mail.test.ts`). Do not create a `tests/unit/` mirror (`src/test-support/noMirroredUnitTests.test.ts`). Put shared helpers in `src/test-support/` (`~/test-support/...`).
+  - Test provider-specific logic in that provider's test file (for example, `providers/claude/plugin.test.ts`).
+  - **The file extension selects the runner everywhere:** `.test.ts` runs in Vitest; `.spec.ts` runs in Playwright. `vitest.config.ts` excludes only `tests/e2e/**/*.spec.ts` (never widen it to `tests/e2e/**`), and `playwright.config.ts` sets `testMatch: '**/*.spec.ts'`. `src/test-support/testFileNaming.test.ts` guards both configs.
+- **Choosing the Vitest project and DOM engine (`frontend/vitest.config.ts`, `frontend/vitest.node.ts`):**
+  - **No DOM needed → Node (`node` or `node-isolated`).** Add stateless pure-logic tests to `NODE_SHARED_TEST_FILES` (`isolate: false`), or to `NODE_ISOLATED_TEST_FILES` (`isolate: true`) when they use `vi.mock`, `vi.resetModules`, or mutate globals/env/module singletons.
+  - **DOM / SolidJS component tests → `happy-dom` by default (`dom-shared` or `dom`).** Both DOM projects run on `happy-dom`. Add stateless DOM tests (no `vi.mock`, no `vi.resetModules`, no module-singleton mutation such as `__resetProviderRegistryForTest`, no `HTMLElement.prototype` or `document.head` mutation, and no leaked fake timers) to `DOM_SHARED_TEST_FILES` (`isolate: false`); leave stateful or module-mocking DOM tests in the default `dom` project (`isolate: true`). Verify every `DOM_SHARED_TEST_FILES` addition with:
+
+    ```bash
+    task test-frontend-run -- --project dom-shared --sequence.shuffle.files
+    ```
+
+  - **Opt in to `jsdom` only for browser-spec edges.** Add `// @vitest-environment jsdom` at line 1 (and keep the file **out** of `DOM_SHARED_TEST_FILES`, which forces `happy-dom`) only when a test depends on browser-spec behavior where `happy-dom` diverges: CSS selector escaping, custom-property inheritance, or computed-color normalization; `CompositionEvent` or `WheelEvent` dispatch; XML `<parsererror>` parsing; HTML5 `<pre>` leading-newline stripping; Shadow DOM `Selection`; `isContentEditable` invalid-value handling; `window` `error` event dispatch; loopback `fetch` without CORS inside a DOM test; or `jsdom.reconfigure`.
+- **Timeouts:** `vitest.config.ts` sets a single 30 s test timeout globally; do not pass per-test timeout arguments.
+
+### End-to-End Testing (Playwright)
+
+> **CI does not run Playwright E2E tests** (neither `task test` nor `task test-no-docker` invokes `test-e2e`). Always run affected E2E specs locally before claiming an E2E change works.
+
+#### Layout & Execution
+
+- Put provider-specific browser specs under `frontend/tests/e2e/<provider-name>/`.
+- Put generic browser specs (and browser tests of shared helpers) directly under `frontend/tests/e2e/`.
+- Put shared helpers and their Vitest unit tests under `frontend/tests/e2e/helpers/`.
+
+The E2E launcher (`task test-e2e`) builds the backend binary once, then splits selected spec files across isolated Playwright worker processes (default: `min(4, CPU capacity)`, capped by the number of selected files). Every process runs with `--workers=1`, `fullyParallel: false`, and zero retries, and owns:
+
+- A private copy of the built binary, a `leapmux daemon dev` instance, and a mock model server (no E2E test contacts a real model)
+- One browser context and shared tab
+- Private provider config, databases, child-process records, reports, and artifacts
+
+Control concurrency with `--workers`:
+
+```bash
+task test-e2e -- --workers=2
+task test-e2e -- --workers=50% tests/e2e/pi/
+task test-e2e -- --workers=1 tests/e2e/pi/
+```
+
+The launcher rejects `--fully-parallel` because specs within one shard share mutable fixtures. Interactive modes, custom configs, manual `--shard`, invocation-wide deadlines/failure limits, and snapshot/source updates automatically run serially.
+
+#### Reruns, Shard Balancing & Reports
+
+- **Artifacts & reports:** Runs save console logs, traces, attachments, and reports under `frontend/test-results/runs/<run-id>/` (or `<dir>/runs/<run-id>/` with `--output=<dir>`). Parallel runs merge Playwright blob reports, verify every selected case (preserving project and repeat counts), respect `--reporter`, and print the combined JSON report path (customizable via `PLAYWRIGHT_JSON_OUTPUT_FILE`, or `PLAYWRIGHT_JSON_OUTPUT_DIR` + `PLAYWRIGHT_JSON_OUTPUT_NAME`). Failed runs keep all artifacts after shutdown.
+- **`--last-failed`:** Reruns failed cases in parallel from `.last-run.json` (each shard reads a private copy via `--last-failed-file`; only the merged result updates the parent file). The launcher refuses an absent or malformed state file so a failed-only rerun never turns into a full run. Use `--last-failed-file` or `PLAYWRIGHT_LAST_RUN_OUTPUT_FILE` to override the state path, and pass the same `--output` if the prior run used one.
+- **`--failed-files`:** Reruns every complete file that had any non-passing test in `.last-run-report.json` (or `--failed-files-from=<report.json>`, resolved relative to `frontend/`). Use this for complete-file acceptance of feature-matrix cells. Only parallel runs write `.last-run-report.json`, and the launcher refuses a report older than `.last-run.json`. Do not combine `--failed-files` with `--last-failed`, `--test-list`, `--test-list-invert`, `--only-changed`, `--grep`, `--grep-invert`, `--shard`, or positional file filters.
+- **Duration balancing:** Each parallel run records file durations in `.file-durations.json` and assigns future shards longest-first. Pass `--balance=off` to fall back to Playwright's built-in `--shard=i/N` split.
+- **`--pass-with-no-tests`:** Accepts an empty rerun selection; without it, an empty selection fails before building. A parallel run that selects zero tests leaves `.last-run.json` unchanged.
+
+#### Writing E2E Specs
+
+- **Never start your own Hub.** `startSuiteServer` (`helpers/suiteServer.ts`) owns it, and the `leapmuxServer` fixture provides its URL, tokens, and worker ID. Create a fresh workspace per test. A spec that must spawn an extra process (restart, deregistration, second worker) must pass `hubSpawnEnv()` merged with `leapmuxServer.agentEnv` so agents still reach the mock; `helpers/server.test.ts` fails spawns that leak raw `process.env`.
+- **Keep ancestor instruction files out of agents.** The launcher puts the run root under `/tmp` (resolved real path) with sentinel `AGENTS.md` / `CLAUDE.md` files (`helpers/ancestorInstructions.ts`), and the mock rejects any request containing the sentinel. Providers that walk upward must receive `gitRepositoryWorkingDir` or a flag/setting disabling ancestor context files (such as Claude Code's `claudeMdExcludes` or `pi`'s `--no-context-files`).
+- **Undo page state in `resetSharedPage`, not in the spec.** `resetSharedPage` (`fixtures.ts`) resets listeners, routes, cookies, permissions, storage, viewport, device metrics, and every media-emulation key (`Required<...>` makes new Playwright media keys a compile error until handled; guarded by `203-shared-tab-isolation.spec.ts`). Spec-local cleanup does not run on failure and would poison later specs.
+- **Isolate context-level settings explicitly.** Register specs needing their own context in `ISOLATED_CONTEXT_SPECS`; `isMobile`, `hasTouch`, and non-default `deviceScaleFactor` isolate automatically.
+- **Script every model turn with `modelScript`:** Use `queue` (ordered turn), `rule` (unordered turn such as a subagent), `fallback` (provider-initiated turns), `prompt` (marks this test's prompt), `waitForSteps` (synchronizes), and `allowUnconsumed` (intentionally interrupted turn). Any unscripted content turn fails and records the request.
+- **Use `helpers/providerToolCalls.ts`** for provider tool shapes (`satisfies` enforces coverage for new providers). Never hand-roll wire shapes.
+- **Never seed rows directly into the database** (messages or control requests); always script the provider turn instead.
+- **Never `test.skip()` around model behavior.** Script the turn. `requireRegistryRow` fails instead of skipping and takes no `test` parameter.
+- **No per-call or per-test timeout overrides.** `playwright.config.ts` budgets every spec (120 s test, 30 s `expect`, 15 s action). The sole exception is `claude-code/shell-tool-execution.spec.ts`, which waits on the Claude CLI's fixed 30-second `setInterval` through a documented named constant.
+- **Scope chat and sidebar locators to `:visible`.** `ChatView` keeps a hidden premeasure copy of unmeasured rows with duplicate test IDs and text; use `helpers/ui.ts` (`assistantBubbles`, `userBubbles`, `messageBubbles`, `messageContents`, `visibleOnly`) on the outermost locator (`src/test-support/visibleChatLocators.test.ts` rejects unscoped test-id and `text=` locators). The shell also mounts desktop and mobile sidebars simultaneously; use `workspaceRow` / `treeRow` / `branchGroupRow` and `sidebarLeafLabels` / `sidebarLeafIds` (scoped to `:visible` + `.first()`), never raw `querySelector`. Scope agent info card rows to their popover.
+- **Wait for Worker lifecycle verdicts.** Hub `ListTabs` (`listAgentsViaAPI`) can reflect local tombstones before `CloseTab` finishes tearing down the process, and canonical publication can precede startup. Poll `inspectLastTabCloseViaAPI` for close verdicts and `waitForAgentStartupViaAPI` for startup completion (returns once status leaves `STARTING`, including failed startup). Because the Worker decides "last tab on branch" from its own rows, closing two tabs back-to-back without waiting races the first teardown.
+
+### Coding Agent Feature Matrix
+
+Provider feature coverage lives in two JSON files under `frontend/tests/e2e/feature-matrix/`:
+
+- [`features.json`](frontend/tests/e2e/feature-matrix/features.json) — stable kebab-case feature IDs (matching spec filenames, such as `text-attachments` → `frontend/tests/e2e/pi/text-attachments.spec.ts`), descriptions, display labels, ordered feature groups, and website publication flags.
+- [`checklist.json`](frontend/tests/e2e/feature-matrix/checklist.json) — every provider × feature cell with its distinct spec path, support state, source-verification status, browser result, user note (one short paragraph with no implementation detail or raw HTML, plus `https://` upstream issue links), and maintainer detail note. The website displays only the user note.
+
+Support states:
+
+- `supported` — LeapMux delivers the feature with this agent.
+- `agent-limit` — the tested agent version's native protocol cannot carry the feature.
+- `leapmux-limit` — the native protocol carries the feature, and LeapMux does not use it yet.
+
+Rules:
+
+- Every limited cell requires a detail note; a limited cell for a published feature also requires a user note. Hidden features have no user note.
+- `task validate-json` requires every cell to specify its own spec and mark that spec passed.
+- Mark a browser entry passed only after its complete spec passes; unsupported features still require native refusal or limitation assertions.
+- Run `task test-scripts` to verify matrix scripts and `task site` to regenerate the published feature matrix.
+
+---
+
+## CI, Caching & Maintainer Operations
+
+### CI Matrix & Native Service Tests
+
+- **Linux amd64** runs the complete validation pipeline: Go tests, full Vitest frontend suite, repository script tests, JSON Schema validation, Go lint/vet across all three OS targets, and native build.
+- **Linux arm64** runs `task test-native-linux` (native tests plus cross-OS Go lint/vet) and the full native build.
+- **macOS and Windows** run `task test-native` and the full native build.
+
+`task test-native` runs:
+
+- Go backend tests without Docker (`LEAPMUX_TEST_SKIP_DOCKER=1`)
+- Go desktop sidecar tests
+- Rust desktop tests and Clippy for the host platform
+- Frontend script and E2E helper tests (including native process and filesystem tests)
+- Cache snapshot tests against the host's real toolchains (`task test-cache-native`)
+
+**Native OS service tests (`task test-cli-services`):** Every PR update and push to `main` verifies `enable`, `status`, and repeated `disable` across Hub, Worker, Solo, and Dev using the built CLI, plus starting and stopping Solo through the OS service manager and verifying local control access restrictions. Boot cases run on every platform; login cases run on macOS (fails if the GUI domain is unavailable), Windows, and Linux with an active graphical session.
+
+Ordinary `go test` runs skip native service installation unless a disposable-account fixture is provided (no Go build tag is needed). `task test-cli-services` requires that fixture so CI cannot silently skip verification if fixture setup fails. CI creates and removes a private disposable account (refusing workstation or self-hosted execution; on Windows it resets only the disposable runner account password in the session credential store).
+
+**CI test-result archives:** Passing and failed runs upload a compressed `test-results-*.tar.gz` archive (retained 7 days under **Artifacts**) identified by job, OS, architecture, matrix index, and attempt. Commands record console logs, exit codes, and JUnit reports (Go, Vitest, Bun; console logs for Rust) under `.tmp/test-results/`, plus any Playwright reports, traces, attachments, and launcher logs.
+
+### Build Cache Snapshots
+
+CI caches restore through one policy registry in `scripts/cache-policy.mjs`. Every archive key embeds a snapshot generation so archives from an older retention policy never restore. Core invariants:
+
+- A writer that misses its exact key starts from empty owned roots and never inherits a fallback snapshot.
+- A reader may restore a fallback snapshot from the current generation, but cannot save the resulting directory.
+- An unusable exact hit rebuilds locally without overwriting the occupied archive key or pruning older archives.
+- Dependency archives populate an isolated empty directory from current declarations so obsolete dependencies cannot leak in.
+- Compiled archives trim before publication (for example, the Rust rule retains per-profile dependency outputs and required metadata while dropping app binaries, bundles, and incremental data).
+- Any build, test, trim, or export failure blocks saving; a capacity skip reports `skipped-capacity`, saves nothing, and prunes nothing remotely.
+- The remote pruner deletes older archives only after verifying the replacement archive under the exact key and branch.
+
+Local cache verification targets:
+
+```bash
+task test-cache-native  # Snapshot tests against this machine's real toolchains
+task test-cache-linux   # APT selection against real installed-package metadata on Linux
+task test-docker-cache  # Prove Docker cache export/restore avoids recompilation (needs Docker; writes logs to .tmp/docker-cache-check-reports/)
+```
+
+### Dependency Updates with Renovate
+
+The Renovate workflow runs every Friday at **03:17 Asia/Seoul** (GitHub may delay scheduled runs by a few hours; output is identical at any hour). `renovate.json` defines update groups, and each pin in `versions.env` gets its own branch.
+
+Update and security rules:
+
+- **Routine major updates** wait for approval in the Dependency Dashboard.
+- **Security fixes** (including majors) bypass dashboard approval once the patched version is at least two hours old. Within those two hours, artifact failures halt the run so immature fixes wait for the next run.
+- **Minimum release age (7 days):** Routine updates require every added dependency version to have a release timestamp at least seven days old. The `dependency-age` check rejects any PR adding a younger version in lockfiles (wait until the version ages out, then rerun). Renovate enforces this age while writing Bun and Cargo branches (Cargo uses a filtered local crates.io index); `dependency-age` also catches younger Go modules added by `go mod tidy` after PR creation.
+- **Security PR exceptions:** A security PR may add the advisory's patched version and exact pins it requires for a package reported by an open Dependabot alert in that lockfile (noted in PR comments). Workflow tag pins have no immutable publication timestamp, so inspect their release date manually before merging. A test ensures `versions.env` contains no pin matched by a Dependabot alert.
+- **Never auto-merges:** Renovate never approves or merges PRs; the `main` ruleset governs reviews and checks.
+
+**Dashboard, PR comments, and Dependabot alerts:**
+
+- Skipped updates and alerts appear under **Skipped Dependencies** in the Dependency Dashboard with reasons.
+- PR bodies hold the update table; warnings, advisories, and release notes go into bot-owned PR comments (`task publish-renovate-details -- --dry-run` previews comments from a publishing run; dry runs capture none).
+- Keep the GitHub dependency graph and Dependabot alerts enabled (read by `dependency-age` via `vulnerability-alerts: read`), and keep Dependabot's automatic security-update PRs disabled. See [Renovate's vulnerabilityAlerts docs](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts).
+
+**Pinned runtime:** `.github/renovate/` pins Renovate and its entire dependency tree. `task install-renovate` installs with `--frozen-lockfile --ignore-scripts` and compiles Renovate's RE2 native module on macOS and Linux (so `task lint`, `task test-scripts`, and `task test` require a C++ compiler and Python 3 for `node-gyp`). Run Renovate targets with the Node.js and Bun versions from `versions.env`. Runs fail after 50 minutes or on unrecoverable errors and upload logs and timings as the `renovate-diagnostics` artifact.
+
+#### Credentials
+
+A repository administrator manages the GitHub App under the `leapmux` organization (homepage = repository URL, webhooks disabled, "Only on this account", installed **only** on `leapmux/leapmux`):
+
+| Permission | Access |
+|---|---|
+| Contents | Read and write |
+| Pull requests | Read and write |
+| Issues | Read and write |
+| Workflows | Read and write |
+| Commit statuses | Read and write |
+| Checks | Read-only |
+| Administration | Read-only |
+| Metadata | Read-only |
+| Dependabot alerts | Read-only |
+
+Grant no organization permission and no merge-queue permission. Keeping Administration read-only prevents the App from modifying rulesets.
+
+- `RENOVATE_APP_PRIVATE_KEY` (Actions secret) stores the App's private key.
+- `RENOVATE_APP_CLIENT_ID` (repository variable) stores the App's Client ID.
+- Never send private keys or tokens in chat or commit them. Dry runs use a read-only installation token; publishing runs read alerts with that token and then request a separate write token.
+
+The release workflow pushes version commits and tags using `RELEASE_ADMIN_TOKEN` in the `release-admin` environment (fine-grained PAT: resource owner `leapmux`, repository `leapmux/leapmux` only, Contents read/write, 90-day expiration). The environment restricts execution to `main` and requires approval by `trustin`. Rotate the token before expiry, and never dispatch a release to test Renovate.
+
+#### Protection, Suspension & Recovery
+
+The optional `Renovate review and CI` ruleset for `refs/heads/main` requires one review, dismisses stale approvals, requires approval of the latest push by another person, and requires the Linux, macOS, Windows, Docker, `dependency-age`, and `NOTICE` checks from GitHub Actions (app ID `15368`; list exact names with `task check-renovate-protection -- --print-ruleset`). Only repository administrators may bypass it.
+
+Audit the active ruleset snapshot (required because GitHub hides bypass actors from App tokens):
+
+```bash
+mkdir -p .tmp
+task snapshot-renovate-protection > .tmp/renovate-protection-snapshot.json
+GH_TOKEN="$(gh auth token)" RENOVATE_PROTECTION_SNAPSHOT="$(cat .tmp/renovate-protection-snapshot.json)" task check-renovate-protection
+```
+
+Two repository variables control execution:
+
+- `RENOVATE_ENABLED=true` — enables the Friday schedule (set `false` to suspend).
+- `RENOVATE_PUBLISH_READY=true` — permits publishing (set `false` to block manual publishing during repairs).
+
+To resume after a suspension:
+
+1. Dispatch a dry run:
+
+   ```bash
+   gh workflow run renovate.yaml --ref main -f mode=dry-run
+   ```
+
+2. Inspect the `renovate-diagnostics` artifact. The queue (including measured rebases) must finish within 40 minutes. Rebase benchmarking runs only when a Go workspace update is proposed; if `.tmp/renovate-rebase-benchmark.json` reports `skipped`, repeat after a Go update appears.
+3. Set `RENOVATE_PUBLISH_READY=true` and dispatch one publishing run (`-f mode=publish`).
+4. Verify the dashboard, PRs, and CI, then set `RENOVATE_ENABLED=true`.
+
+When an update fails, inspect the PR's artifact error and `renovate-diagnostics`, fix the dependency or generator, and rerun a dry run. For frontend install patch failures, reuse `frontend/src/test-support/singletonInstalls.test.ts`.
+
+#### Local Validation of Renovate Changes
+
+```bash
+task test-scripts
+task test-backend -- ./cmd/leapmux-dependency-imports
+task lint-renovate
+task renovate-extract
+```
+
+`task renovate-extract` writes `.tmp/renovate-inventory.json` offline without credentials. Before merging Renovate script changes, run a local read-only dry run against the live repository:
+
+```bash
+GH_TOKEN="$(gh auth token)" task prepare-renovate
+RENOVATE_TOKEN="$(gh auth token)" task renovate-dry-run
+```
+
+Always confirm `task test-scripts` passes when upgrading Renovate, because scripts rely on internals of the pinned CLI.
+
+### GitHub Issues, Pull Requests & Labels
+
+Every issue and pull request should carry at least one **kind** label and one or more **`area:*`** labels (plus **`platform:*`** when OS- or form-factor-specific).
+
+- **Kind labels:**
+  - `bug` — broken behavior or regression
+  - `enhancement` — new feature or capability
+  - `performance` — latency, memory, throughput, or rendering performance
+  - `refactor` — internal cleanup or tech debt with no behavior change
+  - `documentation` — docs, site, or reference updates
+  - `testing` — test infrastructure, E2E suites, conformance harnesses, or flakes
+  - `ux` — visual design, interaction ergonomics, or UX polish
+  - `security` — security hardening, vulnerabilities, E2EE, or trust boundaries
+  - `breaking` — breaking CLI, config, storage, or protocol change (matches conventional `!:` titles)
+  - `research` — investigation, spike, or design evaluation before implementation
+  - `dependencies` / `github_actions` — dependency or workflow updates (applied automatically by Renovate)
+- **Area labels (`area:*`):**
+  - `area:providers` — agent provider adapters, native protocols, and ACP
+  - `area:chat` — chat transcript, composer, input queue, Markdown, and Outline
+  - `area:agents` — provider-agnostic agent lifecycle, sessions, subagents, goals, and automation
+  - `area:terminal` — terminal tabs, PTY lifecycle, xterm rendering, and Quake panel
+  - `area:browser` — built-in Browser tabs, Playwright/CDP automation, and video/recording
+  - `area:artifacts` — Artifact Library, previews, viewers, and exports
+  - `area:files-git` — file viewer/browser, diff rendering, Git operations, and worktrees
+  - `area:shell` — workspace shell, sidebar, tabs, tiles, shortcuts, and frontend persistence
+  - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, and Worker diagnostics
+  - `area:hub` — Hub server, CRDT sync, database stores, channels, relay, and E2EE
+  - `area:desktop` — Tauri desktop app, Solo mode, local Worker, and installers
+  - `area:cli` — Control CLI (`leapmux`), MCP server, shell completion, and headless workflows
+  - `area:devtools-skills` — built-in Agent Skills, Developer tools setup/repair UI, and onboarding
+  - `area:auth` — authentication, OAuth/OIDC, passkeys, sessions, RBAC, and TOFU key pinning
+  - `area:ci-build` — CI workflows, Taskfile build system, Docker/Homebrew packaging, and linting
+- **Platform labels (`platform:*`):** `platform:macos`, `platform:windows`, `platform:linux`, `platform:mobile`.
+
+**Automation:** `.github/workflows/labeler.yaml` (configured by `.github/labeler.yaml`) auto-applies path-based `area:*`, `documentation`, `github_actions`, and `testing` labels on PRs, and `renovate.json` auto-applies `dependencies`, `github_actions`, `area:ci-build`, and `security`. Apply kind labels (`bug`, `enhancement`, `performance`, `refactor`, `ux`, `breaking`, `security`, `research`) and `platform:*` labels explicitly when creating issues or PRs, because file paths cannot infer them.

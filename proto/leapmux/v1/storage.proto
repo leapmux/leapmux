@@ -28,8 +28,8 @@ enum ControlDeliveryState {
 // Go constants and SQL constraints use the same proto numbering.
 // A payload table can restrict a kind to the value that identifies its payload type.
 //
-// The rule that puts them here is in AGENTS.md, under "Enum columns store proto
-// enum ordinals". The short form: a closed set of values in a database column
+// The rule that puts them here is in CONTRIBUTING.md, under "Enum Columns Store
+// Proto Enum Ordinals". The short form: a closed set of values in a database column
 // is an enum, and an enum takes its numbering from proto -- whether or not it
 // also crosses a language boundary. Crossing one is what adds a CONTRACT entry
 // on top, which none of these needs.

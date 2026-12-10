@@ -165,7 +165,7 @@ The Hub does not terminate Transport Layer Security (TLS) itself. Place an HTTPS
 
 ## Building from source
 
-Clone the [LeapMux repository](https://github.com/leapmux/leapmux) and follow its `README.md` for toolchain prerequisites and platform packages. Run `task generate` followed by `task build` to compile the stack, or `task dev` (using `dekit`) to run the Hub and Worker locally during development.
+Clone the [LeapMux repository](https://github.com/leapmux/leapmux) and follow its `CONTRIBUTING.md` for toolchain prerequisites and platform packages. Run `task generate` followed by `task build` to compile the stack, or `task dev` (using `dekit`) to run the Hub and Worker locally during development.
 
 ## Next steps
 

@@ -10,21 +10,21 @@ import { describe, expect, it } from 'bun:test'
 
 import { applyClaim, CLAIMS, lineAt, major, parseVersions } from './sync-versions.mjs'
 
-// The claim that rewrites README.md's Go prerequisite, taken FROM the shipped
+// The claim that rewrites CONTRIBUTING.md's Go prerequisite, taken FROM the shipped
 // registry rather than copied. A hand-written twin passes forever against a
 // stale clone of a pattern someone has since loosened -- and loosening this one
 // is exactly how a prose mention starts getting rewritten as if it were the
 // prerequisite bullet.
-const GO_CLAIM = CLAIMS.find(c => c.file === 'README.md' && c.key === 'GOLANG_VERSION')
+const GO_CLAIM = CLAIMS.find(c => c.file === 'CONTRIBUTING.md' && c.key === 'GOLANG_VERSION')
 
 const ROOT = resolve(import.meta.dirname, '..')
 
 describe('CLAIMS derived rules', () => {
   it('preserves the file and rule order with independent regex instances', () => {
     expect(CLAIMS.slice(0, 7).map(({ file, key }) => [file, key])).toEqual([
-      ['README.md', 'GOLANG_VERSION'],
-      ['README.md', 'NODE_VERSION'],
-      ['README.md', 'BUN_VERSION'],
+      ['CONTRIBUTING.md', 'GOLANG_VERSION'],
+      ['CONTRIBUTING.md', 'NODE_VERSION'],
+      ['CONTRIBUTING.md', 'BUN_VERSION'],
       ['go.work', 'GOLANG_VERSION'],
       ['backend/go.mod', 'GOLANG_VERSION'],
       ['desktop/go/go.mod', 'GOLANG_VERSION'],
@@ -38,7 +38,7 @@ describe('CLAIMS derived rules', () => {
     expect(claims).toHaveLength(1)
     for (const claim of claims)
       expect(applyClaim(claim, '- **Go** 1.0.0 or later\n', '1.27.1').content).toBe('- **Go** 1.27.1 or later\n')
-    expect(() => applyClaim(claims[0], 'missing', '1.27.1')).toThrow('README.md')
+    expect(() => applyClaim(claims[0], 'missing', '1.27.1')).toThrow('CONTRIBUTING.md')
   })
 })
 
@@ -101,7 +101,7 @@ describe('applyClaim', () => {
     expect(rewritten).toBe('intro\n- **Go** 1.26.5 or later\noutro\n')
     expect(drifts).toHaveLength(1)
     expect(drifts[0]).toMatchObject({
-      file: 'README.md',
+      file: 'CONTRIBUTING.md',
       line: 2,
       key: 'GOLANG_VERSION',
       found: '1.26.1',
@@ -205,7 +205,7 @@ describe('applyClaim', () => {
     // The message has to be actionable without reading the source: which file,
     // which key, and what the value rendered as.
     expect(() => applyClaim(GO_CLAIM, '- **Go** 1.26.1 or later\n', ''))
-      .toThrow(/README\.md: GOLANG_VERSION=""/)
+      .toThrow(/CONTRIBUTING\.md: GOLANG_VERSION=""/)
   })
 })
 

@@ -21,7 +21,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 //    entry that the next page-load sweep deletes, so it survives exactly one
 //    session. It also writes where a second account on the browser can read it,
 //    which is the leak the scoping exists to close. The module header and
-//    AGENTS.md stated this rule, and nothing enforced it.
+//    CONTRIBUTING.md state this rule; before this test existed, nothing enforced it.
 //
 // 2. Every exported key constant is registered. `satisfies` checks the shape of
 //    the tables; it cannot notice a `KEY_*` that was declared, exported, used by

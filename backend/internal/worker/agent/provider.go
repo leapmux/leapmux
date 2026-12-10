@@ -324,7 +324,7 @@ type Provider interface {
 	// text reaches the transcript only as assembled rows.
 	//
 	// This is the one stated exception to frontend-owns-message-extraction
-	// (AGENTS.md): a CLI that waits for an agent's reply must not carry the
+	// (CONTRIBUTING.md): a CLI that waits for an agent's reply must not carry the
 	// browser's plugins. testdata/reply_text_conformance.json pins each
 	// implementation to the browser's extraction.
 	ReplyText(message MessageContent) (text string, ok bool)
@@ -497,7 +497,7 @@ func (ProviderDefaults) SupportsFork() bool { return false }
 // provider shipped today puts it there, but the decision stays behind the
 // interface. When a provider puts it elsewhere, that provider overrides the
 // method, and no package-level helper adds a switch on the provider (see
-// AGENTS.md).
+// CONTRIBUTING.md).
 func DefaultTurnEndToolUses(content []byte) (int32, bool) {
 	var env struct {
 		NumToolUses *int32 `json:"num_tool_uses"`

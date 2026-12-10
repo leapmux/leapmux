@@ -9,7 +9,7 @@
 // versions.env is already *sourced* by everything that can source a file:
 // Taskfile.yaml reads it via `dotenv:`, the workflows splat it into $GITHUB_ENV,
 // and docker/Dockerfile takes it as build ARGs. What none of those can reach is
-// prose in README.md and the docs site, the `go` directive in a go.mod, or the
+// prose in CONTRIBUTING.md and the docs site, the `go` directive in a go.mod, or the
 // `runs-on` label of a workflow job, which GitHub evaluates before any step can
 // read the file -- formats with nowhere to put a variable. Those copies were
 // hand-edited on every bump, which is why the docs site sat on a Go version two
@@ -75,7 +75,7 @@ const ARM64_SUFFIX = `\${{ matrix.arch == 'arm64' && '-arm' || '' }}`
  * second source of truth for the same number.
  */
 export const CLAIMS = [
-  ...['README.md'].flatMap(file => [
+  ...['CONTRIBUTING.md'].flatMap(file => [
     {
       file,
       key: 'GOLANG_VERSION',
@@ -281,7 +281,7 @@ function main(argv) {
     }
 
     // Compute every rewrite before performing any of them. A claim that cannot
-    // round-trip throws, and a tree with a rewritten README beside an untouched
+    // round-trip throws, and a tree with a rewritten CONTRIBUTING.md beside an untouched
     // go.mod is worse than one nothing touched.
     const pending = []
     for (const [file, claims] of byFile) {

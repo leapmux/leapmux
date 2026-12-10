@@ -15,7 +15,7 @@ import { lineOf } from '~/test-support/syntaxSite'
 
 // The analysis behind the E2E guard that keeps one import path for the plain `expect` of Playwright.
 //
-// AGENTS.md prefers a direct import to a re-export. A fixture module that re-exported the plain `expect` gave a second
+// CONTRIBUTING.md prefers a direct import to a re-export. A fixture module that re-exported the plain `expect` gave a second
 // import path for one value, and the tree then imported it both ways. A module that EXTENDS `expect`
 // (`export const expect = base.extend(...)`) owns a value of its own, so an import of that `expect` stays correct.
 //

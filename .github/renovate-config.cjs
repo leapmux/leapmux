@@ -99,7 +99,7 @@ module.exports = async () => {
         'versions.env',
         'scripts/cli-tools.sha256',
         'backend/internal/worker/browser/chrome-for-testing.sha256',
-        'README.md',
+        'CONTRIBUTING.md',
         'site/content/docs/getting-started/installation.md',
         'go.work',
         'backend/go.mod',

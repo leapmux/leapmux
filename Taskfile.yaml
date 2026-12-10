@@ -1741,7 +1741,7 @@ tasks:
       - versions.env
       - scripts/task-state.mjs
       - scripts/sync-versions.mjs
-      - README.md
+      - CONTRIBUTING.md
       - site/content/docs/getting-started/installation.md
       - go.work
       - tools/*/go.mod

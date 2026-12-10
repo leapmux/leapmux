@@ -25,7 +25,7 @@ import (
 const payloadOneofStart = 10
 
 // TestProtoNumberingHasNoHoleAndNoReservation checks every message and enum in
-// the leapmux packages against the numbering rule of AGENTS.md.
+// the leapmux packages against the numbering rule of CONTRIBUTING.md.
 //
 //   - No `reserved` range or name.
 //   - Enum values run contiguously from 0.
@@ -194,7 +194,7 @@ func TestMessageNumberingProblem(t *testing.T) {
 		{name: "fields from 1", plain: []int32{1, 2, 3}, ok: true},
 		{name: "one oneof from 1", oneofs: [][]int32{{1, 2}}, ok: true},
 		{name: "a header and a payload oneof from 10", plain: []int32{1, 2}, oneofs: [][]int32{{10, 11, 12}}, ok: true},
-		// AGENTS.md exempts a payload oneof from 10 only after a header from 1.
+		// CONTRIBUTING.md exempts a payload oneof from 10 only after a header from 1.
 		{name: "a payload oneof from 10 alone", oneofs: [][]int32{{10, 11}}},
 		{name: "plain fields past 9 from 1", plain: []int32{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, ok: true},
 		// A run from 1 has no hole, whichever fields a oneof holds.

@@ -366,7 +366,7 @@ describe('test-title casing', () => {
       + 'lowercases the first letter alone, so `--fix` returns the name misspelled '
       + '(DEFAULT_MONO_FONT_FAMILY -> dEFAULT_MONO_FONT_FAMILY). Do not keep the mangled spelling and '
       + 'do not suppress the lint rule. Lead with a lowercase phrase and write the name in full after '
-      + 'it, per the vitest rule in AGENTS.md: '
+      + 'it, per the Vitest rule in CONTRIBUTING.md: '
       + '`describe(\'default mono font stack (DEFAULT_MONO_FONT_FAMILY)\')`. If the first word is a '
       + `genuinely camelCase identifier, add it to CAMEL_CASE_IDENTIFIERS in ${posixRelative(frontendRoot, fileURLToPath(import.meta.url))} `
       + `with the evidence:\n  ${detail}`,
@@ -474,8 +474,8 @@ describe('test-title form', () => {
     const detail = offenders.map(o => `${o.path}:${o.line}  ${JSON.stringify(o.title)}`).join('\n  ')
     expect(
       offenders,
-      'An `it` or `test` title is a lowercase sentence that continues "it", per the Tests section of '
-      + 'AGENTS.md, so it opens with a verb. Put the symbol under test in the enclosing `describe`, or '
+      'An `it` or `test` title is a lowercase sentence that continues "it", per the Frontend Testing Conventions section of '
+      + 'CONTRIBUTING.md, so it opens with a verb. Put the symbol under test in the enclosing `describe`, or '
       + `later in the sentence:\n  ${detail}`,
     ).toEqual([])
   })

@@ -7,7 +7,7 @@
 // carries a small part of that, so this provider does not build on
 // providers/acp.
 //
-// The files follow the provider package roles of AGENTS.md:
+// The files follow the provider package roles of CONTRIBUTING.md:
 //
 //   - connection.go: the daemon process, its discovery record and its end.
 //   - rpc.go: the WebSocket, the commands and their replies, the event stream.

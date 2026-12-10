@@ -14,7 +14,7 @@ import (
 // so a loaded host slows it, and the ten seconds of testutil.DeadlineContext
 // and testutil.RequireEventually are too short for it: an Elvish start failed
 // at ten seconds under a load average of 45. The window is the generous
-// deadline that AGENTS.md asks of an unasserted wait. A wait on the mock clock
+// deadline that CONTRIBUTING.md asks of an unasserted wait. A wait on the mock clock
 // keeps testutil.DeadlineContext, which guards a wait that the test itself
 // ends.
 const realShellWindow = 30 * time.Second

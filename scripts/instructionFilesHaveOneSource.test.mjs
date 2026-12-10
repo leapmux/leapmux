@@ -42,4 +42,13 @@ describe('AGENTS.md', () => {
     expect(lstatSync(path).isFile()).toBe(true)
     expect(readFileSync(path, 'utf8').trim()).not.toBe('')
   })
+
+  it('directs agents to CONTRIBUTING.md, which exists as a regular file with content', () => {
+    const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8')
+    expect(agents).toContain('CONTRIBUTING.md')
+
+    const contributing = join(root, 'CONTRIBUTING.md')
+    expect(lstatSync(contributing).isFile()).toBe(true)
+    expect(readFileSync(contributing, 'utf8').trim()).not.toBe('')
+  })
 })
