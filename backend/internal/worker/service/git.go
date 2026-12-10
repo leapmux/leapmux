@@ -64,6 +64,16 @@ const branchMutationTimeout = 30 * time.Second
 // bounding the worst case.
 const gitReadTimeout = 30 * time.Second
 
+// inspectTabsCloseTimeout gives InspectTabsClose the push timeout when
+// checkout preparation runs a credential lookup and network dry-run push,
+// keeping gitReadTimeout for local read-only probes.
+func inspectTabsCloseTimeout(prepare bool) time.Duration {
+	if prepare {
+		return pushBranchTimeout
+	}
+	return gitReadTimeout
+}
+
 // gitBlobWaitDelay is the longest time that readGitBlobRange waits, after it kills
 // `git cat-file`, for a process that still holds its pipes, such as a child of
 // git that hangs. Wait then closes the pipes and returns. The read has its
@@ -632,9 +642,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 		}
-		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
-		defer cancel()
 		prepare := r.GetPrepareCheckoutActions() && caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE)
+		ctx, cancel := context.WithTimeout(ctx, inspectTabsCloseTimeout(prepare))
+		defer cancel()
 		response, err := svc.inspectCloseCheckouts(ctx, r.GetTabs(), caller.UserID, prepare)
 		if err != nil {
 			slog.Error("inspect tabs close failed", "tab_count", len(r.GetTabs()), "error", err)

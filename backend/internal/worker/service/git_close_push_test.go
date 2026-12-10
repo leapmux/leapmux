@@ -402,3 +402,10 @@ func TestReviewedPushRoutingReadsGitsCanonicalKeyNames(t *testing.T) {
 	require.NoError(t, gitutil.Run(ctx, repo, "config", "remote.origin.proxy", "http://proxy.invalid:3128"))
 	require.True(t, hasNonstandardPushRouting(routing()), "a proxy beside the TLS defaults")
 }
+
+func TestInspectTabsCloseTimeoutUsesPushBudgetWhenPreparingActions(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, gitReadTimeout, inspectTabsCloseTimeout(false))
+	require.Equal(t, pushBranchTimeout, inspectTabsCloseTimeout(true))
+	require.Greater(t, inspectTabsCloseTimeout(true), inspectTabsCloseTimeout(false))
+}
