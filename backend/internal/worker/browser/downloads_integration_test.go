@@ -78,7 +78,13 @@ func TestDownloadInProgressOnARealPageEndsWithItsContext(t *testing.T) {
 	assert.Equal(t, dir, filepath.Dir(started.GetPath()))
 	assert.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, filepath.Base(started.GetPath()), "Chromium names the file by the download's GUID")
 	partial := started.GetPath() + ".crdownload"
-	assert.FileExists(t, partial, "Chromium writes the GUID's partial file")
+	// Chromium reports downloadProgress before its file thread renames the
+	// temporary file to <guid>.crdownload, so wait for the partial file just
+	// as we wait for its removal below.
+	integrationEventually(t, "Chromium to write the GUID's partial file", func() bool {
+		info, err := os.Stat(partial)
+		return err == nil && !info.IsDir()
+	})
 	assert.Less(t, started.GetBytes(), int64(size))
 
 	h.manager.SuspendSession("tab-slow-download")
