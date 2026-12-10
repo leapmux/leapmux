@@ -309,7 +309,10 @@ describe('createTabSelectionRestorer', () => {
       expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
       expect(s.selection.state.activeByTile[t1]).toBeUndefined()
       expect(s.selection.state.activeByTile[t2]).toBeUndefined()
-      expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+      expect(Object.keys(s.selection.state.activeByTile)).toEqual([t3])
+      expect(Object.hasOwn(s.selection.state.activeByTile, 'prototype')).toBe(false)
+      expect(Object.hasOwn(s.selection.state.activeByTile, 'constructor')).toBe(false)
+      expect(Object.hasOwn(s.selection.state.activeByTile, '__proto__')).toBe(false)
       expect(Object.prototype.toString).toBeTypeOf('function')
       dispose()
     })
@@ -676,19 +679,47 @@ describe('createTabSelectionRestorer', () => {
         const [bootstrapped, setBootstrapped] = createSignal(false)
         const s = setup({ isBootstrapped: bootstrapped })
         s.add('a1')
+        s.add('a3')
+        const stateWithWs = clone(UserCrdtStateSchema, s.harness.pending.state.speculativeState)
         localStorageSet(activeTabKey(WS), key('a1'))
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [s.rootTileId]: key('a1'),
+          'tile-deferred': key('a2'),
+        }))
+        localStorageSet(focusedTileKey(WS), 'tile-deferred')
 
         s.restore(WS)
         expect(s.isSettled(WS)).toBe(false)
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
 
-        // Remove workspace from projection before bootstrap completes.
-        const emptyState = clone(UserCrdtStateSchema, s.harness.pending.state.speculativeState)
+        // Remove workspace from projection and clear selection before bootstrap completes.
+        const emptyState = clone(UserCrdtStateSchema, stateWithWs)
         delete emptyState.workspaces[WS]
         bootstrapState(s.harness.pending, emptyState)
+        s.selection.retainOnly(new Set(), new Set())
         setBootstrapped(true)
         s.restore(WS)
 
         expect(s.isSettled(WS)).toBe(false)
+        expect(s.selection.state.activeByWorkspace[WS]).toBeUndefined()
+        expect(s.selection.state.activeByTile[s.rootTileId]).toBeUndefined()
+        expect(s.selection.state.activeByTile['tile-deferred']).toBeUndefined()
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
+
+        // Confirm `pending` was dropped: if WS reappears with updated storage,
+        // restore reads fresh storage rather than replaying the stale Pass 1 snapshot.
+        localStorageSet(activeTabKey(WS), key('a3'))
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [s.rootTileId]: key('a3'),
+        }))
+        localStorageSet(focusedTileKey(WS), s.rootTileId)
+        bootstrapState(s.harness.pending, stateWithWs)
+        s.restore(WS)
+
+        expect(s.isSettled(WS)).toBe(true)
+        expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a3'))
+        expect(s.selection.state.activeByTile[s.rootTileId]).toBe(key('a3'))
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBe(s.rootTileId)
         dispose()
       })
     })
@@ -732,7 +763,13 @@ describe('createTabSelectionRestorer', () => {
 
     it('ignores an empty workspace id without settling or reading storage', () => {
       createRoot((dispose) => {
-        const s = setup()
+        // Clear the storage account so any storage read throws, and stub both
+        // readiness predicates to true so only the empty-id guard blocks settling.
+        resetBrowserStorageForTests()
+        const s = setup({
+          hasWorkspace: () => true,
+          hasProjectedTree: () => true,
+        })
         expect(() => s.restore('')).not.toThrow()
         expect(s.isSettled('')).toBe(false)
         dispose()

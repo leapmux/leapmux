@@ -234,6 +234,23 @@ describe('hydrateStorageAccount', () => {
     expect(localStorageGet(OTHER_SYNC_KEY)).toBe('committed-mid-hydration')
   })
 
+  it('replays a queued write absent from both fetched rows and syncHydration on commit', async () => {
+    resetBrowserStorageForTests()
+    const prepared = await prepareStorageAccount(ACCOUNT)
+    // Enqueue directly into the write queue after rows were fetched so neither
+    // fetched `rows` nor `syncHydration` holds this key; only `listKvPendingForMirror()` does.
+    enqueueKvPut({
+      k: accountStorageKey(ACCOUNT, KEY_WORKSPACE_MRU),
+      v: ['ws-queued'],
+      e: Date.now() + 60_000,
+    }, { publish: true })
+    prepared.commit()
+    setStorageAccount(ACCOUNT)
+
+    expect(localStorageGet(KEY_WORKSPACE_MRU)).toEqual(['ws-queued'])
+    await flushStorageWrites()
+  })
+
   it('does not resurrect a sync key removed mid-hydration before prepared.commit', async () => {
     localStorageSet(SYNC_KEY, 'on-disk')
     await flushStorageWrites()
@@ -819,6 +836,41 @@ describe('the write queue', () => {
     await Promise.resolve()
     localStorageSet(SYNC_KEY, 'second')
     await flushStorageWrites()
+
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toMatchObject({ v: 'second' })
+  })
+
+  it('does not dispatch a hot flush ahead of an earlier batch suspended in openKv when peek is already non-null', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const originalTx = IDBDatabase.prototype.transaction
+    let txCalls = 0
+    const txSpy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+      txCalls++
+      if (txCalls === 1)
+        throw new Error('simulated transient transaction open failure')
+      return originalTx.apply(this, args)
+    })
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+    try {
+      // Batch 1 enters the cold-open fallback (`awaitingOpen === 1`) even though
+      // `connection.peek()` is already non-null.
+      localStorageSet(SYNC_KEY, 'first')
+      await Promise.resolve()
+
+      localStorageSet(SYNC_KEY, 'second')
+      const flushing = flushStorageWrites()
+      // Because `awaitingOpen > 0`, Batch 2 must NOT open a native transaction
+      // synchronously ahead of Batch 1.
+      expect(putSpy).not.toHaveBeenCalled()
+      await flushing
+    }
+    finally {
+      putSpy.mockRestore()
+      txSpy.mockRestore()
+    }
 
     expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toMatchObject({ v: 'second' })
   })

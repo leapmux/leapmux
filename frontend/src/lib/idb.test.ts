@@ -198,12 +198,28 @@ describe('createIdbConnection', () => {
   it('does not leak a superseded handle into peek when reset runs mid-open', async () => {
     const conn = connect('peek-mid-open-reset')
     const inflight = conn.open()
+    // Observe before reset() attaches its own `.then(db => db.close(...))`,
+    // so Promise FIFO order verifies open()'s `dbPromise !== attempt` guard
+    // directly rather than reset()'s fallback close.
+    const observed = inflight.then(db => ({
+      peek: conn.peek(),
+      isOpen: db.isOpen(),
+    }))
     conn.reset()
 
-    const superseded = await inflight
+    expect(await observed).toEqual({ peek: null, isOpen: false })
     expect(conn.peek()).toBeNull()
-    expect(superseded.isOpen()).toBe(false)
     conn.reset()
+
+    const conn2 = connect('peek-mid-open-reset-reopen')
+    const firstInflight = conn2.open()
+    conn2.reset()
+    const second = await conn2.open()
+    const first = await firstInflight
+    expect(first.isOpen()).toBe(false)
+    expect(conn2.peek()).toBe(second)
+    expect(second.isOpen()).toBe(true)
+    conn2.reset()
   })
 })
 
