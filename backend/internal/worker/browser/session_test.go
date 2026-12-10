@@ -1499,6 +1499,38 @@ func TestSessionDisposesTheBrowserAfterAnUnansweredTargetCreate(t *testing.T) {
 	})
 }
 
+func TestSessionAllowsSlowTargetCreateWithinStartTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		connReads, fakeWrites := io.Pipe()
+		fakeReads, connWrites := io.Pipe()
+		defer func() { _ = fakeReads.Close() }()
+		defer func() { _ = fakeWrites.Close() }()
+		conn := cdpconn.NewConn(connReads, connWrites)
+		defer func() { _ = conn.Close() }()
+		fake := newFakeCDPServer()
+		done := make(chan struct{})
+		defer close(done)
+		fake.hook("Target.createTarget", func(json.RawMessage) (any, error) {
+			// Spawning Chromium's first renderer process on a loaded runner can
+			// exceed pageCallTimeout while remaining within defaultStartTimeout.
+			select {
+			case <-time.After(pageCallTimeout + time.Second):
+			case <-done:
+			}
+			return map[string]any{"targetId": "slow-target"}, nil
+		})
+		go fake.serve(fakeReads, fakeWrites)
+		proc := &browserProcess{conn: conn}
+		s := &Session{m: &Manager{ctx: t.Context()}}
+		opening := s.reservePageLocked(proc)
+		id, err := s.requestPageTarget(t.Context(), opening, &target.CreateTargetParams{URL: AboutBlank})
+		require.NoError(t, err)
+		assert.Equal(t, target.ID("slow-target"), id)
+		assert.False(t, ended(proc.conn.Done()), "a slow Target.createTarget within defaultStartTimeout must not close CDP")
+	})
+}
+
 func TestSessionReopensAFirstPageThatClosesDuringInputGuardSetup(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)

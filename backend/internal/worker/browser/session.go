@@ -900,7 +900,10 @@ func (s *Session) requestPageTarget(ctx context.Context, opening *pageOpening, p
 	result := make(chan creationResult)
 	callerLeft := make(chan struct{})
 	go func() {
-		createCtx, cancel := context.WithTimeout(s.m.ctx, pageCallTimeout)
+		// Target.createTarget can launch Chromium's first renderer process, so it
+		// needs the same startup budget as createBrowserContext rather than the
+		// shorter pageCallTimeout used for bookkeeping on an existing page.
+		createCtx, cancel := context.WithTimeout(s.m.ctx, defaultStartTimeout)
 		defer cancel()
 		var created target.CreateTargetResult
 		err := context.Cause(ctx)
