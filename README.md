@@ -103,37 +103,4 @@ See [LICENSE.md](LICENSE.md) for full details.
 
 ## Disclaimer
 
-All product names, logos, and trademarks belong to their respective owners.
-LeapMux has no affiliation, endorsement, or sponsorship from these companies or any other third party:
-
-- Alibaba Cloud
-- Amazon Web Services
-- Amp Frontier Corporation
-- Anomaly
-- Anthropic
-- Anysphere
-- Apple
-- Block
-- Cline Bot Inc.
-- Cognition
-- Don Ho
-- Earendil
-- Factory
-- GitHub
-- Google
-- JetBrains
-- Kilo Code
-- Letta, Inc.
-- Microsoft
-- Moonshot AI
-- OpenAI
-- Stencil Labs
-- Sublime HQ
-- xAI
-- Xiaomi
-- Z.ai
-- Zed Industries
-
-Coding agent icons indicate compatibility only.
-Editor and IDE icons serve the same purpose.
-LeapMux reproduces these icons for identification only.
+All product names, logos, and trademarks belong to their respective owners. LeapMux has no affiliation, endorsement, or sponsorship from Alibaba Cloud, Amazon Web Services, Amp Frontier Corporation, Anomaly, Anthropic, Anysphere, Apple, Block, Cline Bot Inc., Cognition, DeepSeek, Dirac Delta Labs, Don Ho, Earendil, Factory, GitHub, Google, JetBrains, Kilo Code, Langbase, Inc., Letta, Inc., Meta, Microsoft, Moonshot AI, OpenAI, Qoder AI, Stencil Labs, Sublime HQ, Tencent, xAI, Xiaomi, Z.ai, Zed Industries, or any other third party. Coding agent, editor, and IDE icons indicate compatibility only and are reproduced for identification only.
