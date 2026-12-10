@@ -1,58 +1,44 @@
+import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import { createEffect } from 'solid-js'
-import { sessionStorageHas, sessionStorageRemove, sessionStorageSet } from '~/lib/browserStorage'
+import {
+  localStorageHas,
+  localStorageRemove,
+  localStorageSetIfChanged,
+  STORAGE_DEDUP_REFRESH_INTERVAL_MS,
+} from '~/lib/browserStorage'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
 
 /**
- * Persists the per-workspace selection pointers to sessionStorage so a page
- * RELOAD lands on the tab and tile the user left. Within a session these live
- * in `tabSelection`, which survives a workspace switch on its own; only a
- * reload, which wipes memory, needs this.
+ * Persists the per-workspace selection pointers to IndexedDB (`LOCAL_KEY_SPECS`)
+ * so a page reload, new browser tab, or Desktop restart lands on the tab and
+ * tile the user left. Within a session these live in `tabSelection`, which
+ * survives a workspace switch on its own; only reloads and restarts, which wipe
+ * memory, need this.
  *
  * The CRDT will never carry them — focus and active-tab are per-client by
- * design — so sessionStorage is the only carrier.
+ * design — so IndexedDB is the only carrier.
  *
  * Keys, as `browserStorage` stores them — every one is scoped to the signed-in
- * account:
- *   - `leapmux:u:<userId>:activeTab:${wsId}`      → the workspace's active tab key
- *   - `leapmux:u:<userId>:tileActiveTabs:${wsId}` → per-tile active tab keys
- *   - `leapmux:u:<userId>:focusedTile:${wsId}`    → `layoutStore.focusedTileId()`
+ * storage account (Hub origin + user ID):
+ *   - `leapmux:u:<account>:activeTab:${wsId}`      → the workspace's active tab key
+ *   - `leapmux:u:<account>:tileActiveTabs:${wsId}` → per-tile active tab keys
+ *   - `leapmux:u:<account>:focusedTile:${wsId}`    → `layoutStore.focusedTileIdFor(wsId)`
  *
- * WHICH workspace is active is deliberately not here: it is written by
- * `createWorkspaceSwitcher` at the moment of the switch, to the DURABLE half
- * of `browserStorage` (`LOCAL_KEY_SPECS`), because unlike these three it has to
- * survive a tab close.
+ * WHICH workspace is active is deliberately not here: `createWorkspaceSwitcher`
+ * maintains the workspace MRU stack (`KEY_WORKSPACE_MRU`) at switch time.
  *
- * `hasWorkspace` gates every write until the CRDT bootstrap has delivered THIS
- * workspace. The gate matters because before it lands the projected tree is a
- * placeholder, so there is nothing worth recording.
- *
- * The watchdog can show the bootstrap failure while the workspace is still
- * absent from the projection. The writers still wait for `hasWorkspace` so
- * they cannot clear saved choices before the restore reads them.
- *
- * Writers and {@link restoreTabSelection} share no ordering guarantee — both
- * gate on `hasWorkspace`, but the restore carries its own extra conditions (a
- * live in-memory pointer beats disk, and it runs once per workspace), so there
- * are ticks where a writer fires before the restore has consumed its one-shot.
- * That used to require a defensive three-way distinction ("nothing chosen /
- * chosen-but-dead / chosen-and-live") so the writer would no-op in the reload
- * window: the only answer available then was `activeKeyForWorkspace`'s healed
- * `mruHead`, and because `mru` was never persisted every tab scored zero, so
- * that answer was always the FIRST tab — writing it clobbered the real stored
- * key before the restore read it back. The `mru` stamp is now persisted by
- * `tabMetadata` (seeded eagerly on construction), so the healed key the writer
- * computes in the reload window is the genuinely most-recent tab — the same key
- * `restore()` would apply. Writing it is therefore idempotent rather than
- * destructive, and the writer can simply persist the resolved answer.
- *
- * History: the prior `useTabPersistence` was deleted by the CRDT
- * workspace-sync refactor (commit e8870a1a). The hub-side `SaveLayout`
- * RPC it also drove is replaced by CRDT op replication; only the
- * sessionStorage mirror needs to live on for in-tab refresh
- * continuity.
+ * Every write requires `isBootstrapped() && hasWorkspace(wsId) &&
+ * hasProjectedTree(wsId) && isSettled(wsId)`:
+ *   - `isBootstrapped()` prevents a warm-start stale CRDT checkpoint from
+ *     overwriting IndexedDB before `/ws/userevents` finishes bootstrapping.
+ *   - `hasWorkspace(wsId)` and `hasProjectedTree(wsId)` prevent writing against
+ *     a placeholder `FALLBACK_LEAF` before the workspace's real tree arrives.
+ *   - `isSettled(wsId)` makes it structurally impossible for persistence to
+ *     overwrite IndexedDB before `restoreTabSelection` completes restoration,
+ *     regardless of SolidJS observer order.
  */
 export interface UseTabPersistenceOpts {
   selection: TabSelectionStore
@@ -65,83 +51,71 @@ export interface UseTabPersistenceOpts {
   floatingWindowStore: ReturnType<typeof createFloatingWindowStore>
   getActiveWorkspaceId: () => string | null | undefined
   /**
-   * True once the CRDT bootstrap has delivered `workspaceId` to the projection.
-   * Deliberately per-workspace and asked of the projection directly — see the
-   * module doc for why the paint gate cannot stand in for it.
+   * True once the CRDT projection contains `workspaceId`.
    */
   hasWorkspace: (workspaceId: string) => boolean
+  /**
+   * True once `workspaceId`'s real layout tree (not `FALLBACK_LEAF`) is projected.
+   */
+  hasProjectedTree: (workspaceId: string) => boolean
+  /**
+   * True once canonical CRDT bootstrap has landed for the current account.
+   */
+  isBootstrapped: () => boolean
+  /**
+   * True once `restoreTabSelection` has settled restoration for `workspaceId`.
+   */
+  isSettled: (workspaceId: string) => boolean
 }
 
 /**
- * How long a skipped write may leave a key un-refreshed.
- *
- * Shorter than the shortest TTL in `SESSION_KEY_SPECS` by a wide margin, so the
- * sweep can never reach an entry this writer still believes is stored.
- */
-const DEDUP_REFRESH_INTERVAL_MS = 60 * 60 * 1000
-
-/**
- * A sessionStorage writer that skips redundant work.
+ * An IndexedDB (`localStorage*`) writer that skips redundant work.
  *
  * The persistence effects re-fire whenever any tracked dependency changes, but
  * the underlying string is often unchanged (`activeKeyForTile` re-fires on any
- * leaf write). Caching the last value per key avoids re-serialising and
- * re-storing the same JSON payload on every store mutation.
+ * leaf write). Delegating to {@link localStorageSetIfChanged} compares directly
+ * against `browserStorage`'s cross-tab-authoritative mirror, so peer-tab
+ * `BroadcastChannel` updates, removals, and account switches stay consistent
+ * without a duplicate caller-local cache while still re-stamping the 30-day
+ * TTL once {@link STORAGE_DEDUP_REFRESH_INTERVAL_MS} elapses.
  *
- * The cache lives inside the closure rather than being threaded through every
- * call as a trailing argument, so no call site can be handed the wrong one.
- *
- * IT DEDUPES THE PAYLOAD, NOT THE TTL. `sessionStorageSet` re-stamps the
- * expiration on every write, so a key whose value never changes was never
- * re-stamped, while the hourly sweep still measured it against the same 30-day
- * TTL. A tab left open that long lost its stored tab, tile and focus state to
- * the sweep with the cache still reporting them as written, so the effect never
- * wrote them again and the next reload silently reopened on the default tab.
- * A skip therefore expires: past `DEDUP_REFRESH_INTERVAL_MS` the write goes
- * through for the stamp alone.
- *
- * Exported for its own test: the expiry is a property of this cache and of the
- * clock, and reaching it through `useTabPersistence` would need a mounted tree
- * held open across a simulated month.
+ * Exported for its own unit tests covering clock expiry, account switches, and
+ * cross-tab invalidation.
  */
-export function createDedupedSessionWriter() {
-  const lastWritten = new Map<string, { value: string, at: number }>()
+export function createDedupedStorageWriter() {
   return {
-    write(key: string, value: string) {
-      const previous = lastWritten.get(key)
-      if (previous?.value === value && Date.now() - previous.at < DEDUP_REFRESH_INTERVAL_MS)
-        return
-      sessionStorageSet(key, value)
-      lastWritten.set(key, {
-        value,
-        at: Date.now(),
-      })
+    write(key: SyncLocalKey, value: string) {
+      localStorageSetIfChanged(key, value, STORAGE_DEDUP_REFRESH_INTERVAL_MS)
     },
-    clear(key: string) {
-      if (!lastWritten.has(key) && !sessionStorageHas(key))
+    clear(key: SyncLocalKey) {
+      if (!localStorageHas(key))
         return
-      sessionStorageRemove(key)
-      lastWritten.delete(key)
+      localStorageRemove(key)
     },
   }
 }
 
 export function useTabPersistence(opts: UseTabPersistenceOpts) {
-  const { selection, layoutStore, floatingWindowStore, getActiveWorkspaceId, hasWorkspace } = opts
-  const session = createDedupedSessionWriter()
+  const {
+    selection,
+    layoutStore,
+    floatingWindowStore,
+    getActiveWorkspaceId,
+    hasWorkspace,
+    hasProjectedTree,
+    isBootstrapped,
+    isSettled,
+  } = opts
+  const storage = createDedupedStorageWriter()
 
   /**
-   * Run `write` for the active workspace, once the bootstrap has delivered it.
-   *
-   * All three writers share this gate and must keep sharing it -- see the module
-   * doc for why it is `hasWorkspace` and not the paint gate. Naming it once is
-   * what stops a fourth writer being added without it, and hands each writer a
-   * non-null workspace id rather than making each re-narrow one.
+   * Run `write` for the active workspace once bootstrap, projection, tree
+   * readiness, and restore settlement all hold.
    */
   function gatedEffect(write: (wsId: string) => void): void {
     createEffect(() => {
       const wsId = getActiveWorkspaceId()
-      if (!wsId || !hasWorkspace(wsId))
+      if (!wsId || !isBootstrapped() || !hasWorkspace(wsId) || !hasProjectedTree(wsId) || !isSettled(wsId))
         return
       write(wsId)
     })
@@ -149,16 +123,14 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
 
   gatedEffect((wsId) => {
     // Persist the resolved active-tab key. `activeKeyForWorkspace` heals a dead
-    // pointer (closed, moved, tombstoned) to the highest-MRU survivor, and
-    // because MRU is now persisted the healed answer is correct even in the
-    // reload window — see the module doc. Null means the workspace has no tabs
-    // at all: clear so a future restore does not spend its one attempt on a
-    // pointer to nothing.
+    // pointer (closed, moved, tombstoned) to the highest-MRU survivor. Null
+    // means the workspace has no tabs at all: clear so a future restore does
+    // not spend its restore attempt on a pointer to nothing.
     const key = selection.activeKeyForWorkspace(wsId)
     if (key)
-      session.write(activeTabKey(wsId), key)
+      storage.write(activeTabKey(wsId), key)
     else
-      session.clear(activeTabKey(wsId))
+      storage.clear(activeTabKey(wsId))
   })
 
   gatedEffect((wsId) => {
@@ -190,11 +162,11 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
         live.push([tileId, healed])
     }
     if (live.length > 0)
-      session.write(key, JSON.stringify(Object.fromEntries(live)))
+      storage.write(key, JSON.stringify(Object.fromEntries(live)))
     // Every tile this workspace owns has lost its tab, so the stored snapshot
     // names nothing that exists — clear rather than leave a stale map.
     else
-      session.clear(key)
+      storage.clear(key)
   })
 
   gatedEffect((wsId) => {
@@ -211,12 +183,10 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
     // "never chosen": the store answers null for a choice whose TAB is gone,
     // and a tab set can empty. A tile does not disappear when its tabs do, so
     // null here means only "not picked in this session" — never "the stored
-    // tile is dead" — and clearing on it would destroy the key in exactly the
-    // case where the restore has not run yet: a zero-tab workspace with stored
-    // state early-returns in `restoreTabSelection`. `useFocusInvariant` is what
-    // repairs a focused tile that really did disappear.
+    // tile is dead" — and clearing on it would destroy a persisted choice.
+    // `useFocusInvariant` is what repairs a focused tile that really did disappear.
     if (!focusedTileId)
       return
-    session.write(focusedTileKey(wsId), focusedTileId)
+    storage.write(focusedTileKey(wsId), focusedTileId)
   })
 }

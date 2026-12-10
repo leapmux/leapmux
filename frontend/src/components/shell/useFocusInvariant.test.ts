@@ -2,7 +2,7 @@ import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useFocusInvariant } from '~/components/shell/useFocusInvariant'
 import { setCRDTBridge } from '~/lib/crdt'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { createTestFloatingWindowStore, createTestLayoutStore } from '~/test-support/tabStores'
 
 afterEach(() => setCRDTBridge(null))
@@ -185,6 +185,64 @@ describe('useFocusInvariant', () => {
           reject(err)
         }
       })
+    })
+  })
+
+  it('does not replace remembered focus with FALLBACK_LEAF while the workspace tree is unprojected', async () => {
+    const flush = () => new Promise<void>(queueMicrotask)
+
+    // Case 1: tree arrives containing the remembered tile -> preserved.
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: 'ws-other', rootTileId: 'other-root' })
+        const layoutStore = createTestLayoutStore('ws-pending')
+        const floatingWindowStore = createTestFloatingWindowStore('ws-pending')
+        useFocusInvariant({ layoutStore, floatingWindowStore })
+
+        expect(layoutStore.hasProjectedTree()).toBe(false)
+        layoutStore.setFocusedTile('saved-tile', 'ws-pending')
+        await flush()
+        expect(layoutStore.focusedTileIdFor('ws-pending')).toBe('saved-tile')
+
+        seedWorkspace(harness, 'ws-pending', 'saved-tile')
+        const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
+        harness.pending.bootstrap({
+          ...confirmed,
+          currentEpoch: 1n,
+        })
+        await flush()
+        expect(layoutStore.hasProjectedTree()).toBe(true)
+        expect(layoutStore.focusedTileIdFor('ws-pending')).toBe('saved-tile')
+      }
+      finally {
+        dispose()
+      }
+    })
+
+    // Case 2: tree arrives WITHOUT the remembered tile -> snaps to real first leaf.
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: 'ws-other', rootTileId: 'other-root' })
+        const layoutStore = createTestLayoutStore('ws-pending-2')
+        const floatingWindowStore = createTestFloatingWindowStore('ws-pending-2')
+        useFocusInvariant({ layoutStore, floatingWindowStore })
+
+        layoutStore.setFocusedTile('missing-tile', 'ws-pending-2')
+        await flush()
+        expect(layoutStore.focusedTileIdFor('ws-pending-2')).toBe('missing-tile')
+
+        seedWorkspace(harness, 'ws-pending-2', 'real-first-leaf')
+        const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
+        harness.pending.bootstrap({
+          ...confirmed,
+          currentEpoch: 1n,
+        })
+        await flush()
+        expect(layoutStore.focusedTileIdFor('ws-pending-2')).toBe('real-first-leaf')
+      }
+      finally {
+        dispose()
+      }
     })
   })
 })

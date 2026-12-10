@@ -54,20 +54,22 @@
  * ONE THING IS WEAKER THAN IT WAS, AND IT IS NOT REPAIRABLE HERE. Writes go
  * through a write-behind queue, so a write issued in the last moments before a
  * reload can be lost where the synchronous `setItem` it replaces could not be.
- * `App` flushes on `pagehide`, which narrows that window to what an unload can
- * interrupt rather than closing it. A caller that must know whether its value
- * reached disk reads `StorageWrite.durable`; `persistedSeq` is the one that
- * does. The pin rows are the one family that never takes this path at all:
- * their gateway commits a transaction and awaits it (see the pin gateway
- * below).
+ * `App` registers `installStorageFlushListeners()` (`pagehide` and
+ * `visibilitychange` when `hidden`), and the hot flush path opens a native
+ * `IDBTransaction` synchronously when the connection is already open, which
+ * narrows that window to what a hard process kill can interrupt. A caller that
+ * must know whether its value reached disk reads `StorageWrite.durable`;
+ * `persistedSeq` is the one that does. The pin rows are the one family that
+ * never takes this path at all: their gateway commits a transaction and awaits
+ * it (see the pin gateway below).
  *
  * `sessionStorage` STAYS on the Web Storage API. IndexedDB is per-origin and
  * shared by every tab, while sessionStorage is per-tab and dies with the tab --
  * and that lifetime is load-bearing for every key registered there: the CRDT
  * client identity (`checkpointStore` keys its records by `[userId, clientId]`),
- * the tab / tile / focus / sidebar pointers, the MRU stamps. Reproducing it on
- * IndexedDB needs a tab id plus a collector for dead tabs, and the tab id itself
- * would have to live in sessionStorage.
+ * sidebar layout and tree expansion state, and transient auth drafts.
+ * Reproducing it on IndexedDB needs a tab id plus a collector for dead tabs,
+ * and the tab id itself would have to live in sessionStorage.
  */
 import type { BrowserPreferences } from './browserPreferences'
 import type { KeyInvalidationChange, KvRow, KvRowTransaction, StorageWrite } from './browserStorageDb'
@@ -79,13 +81,14 @@ import {
   enqueueKvTransform,
   flushKvWrites,
   kvWriteEpoch,
+  listKvPendingForMirror,
   onKvBroadcast,
   peekKvPending,
   publishKvInvalidations,
   publishKvRemovals,
+  readKvKeysAndPrefixes,
   readKvPrefix,
   readKvRow,
-  readKvRows,
   readKvRowStrict,
   REFUSED_WRITE,
   resetKvForTests,
@@ -130,11 +133,13 @@ export const KEY_KEY_PINS = 'key-pins'
 export const KEY_KEY_PINS_REMOVAL_REVISION = 'key-pins-removal-revision'
 export const KEY_DIRECTORY_SELECTOR_SHOW_HIDDEN = 'directory-selector-show-hidden'
 export const KEY_PREFERRED_EXTERNAL_APP = 'preferred-external-app'
-export const KEY_ACTIVE_WORKSPACE = 'active-workspace'
+export const KEY_WORKSPACE_MRU = 'workspace-mru'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
 export const KEY_CRDT_OUTBOX = 'crdt-outbox'
+/** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
+export const KEY_TAB_MRU = 'tab-mru'
 
 /** Dynamic key prefixes — single source of truth for all consumers. */
 export const PREFIX_EDITOR_DRAFT = 'editor-draft:'
@@ -147,12 +152,12 @@ export const PREFIX_FILES_SHOW_HIDDEN = 'files-show-hidden:'
 export const PREFIX_FILES_SORT_ORDER = 'files-sort-order:'
 export const PREFIX_WORKSPACE_GIT_MODE = 'workspace-git-mode:'
 export const PREFIX_CHAT_ROW_HEIGHTS = 'chat-row-heights:'
-
-/** sessionStorage dynamic key prefixes. */
-export const PREFIX_FILE_SCROLL = 'fileScroll:'
 export const PREFIX_ACTIVE_TAB = 'activeTab:'
 export const PREFIX_TILE_ACTIVE_TABS = 'tileActiveTabs:'
 export const PREFIX_FOCUSED_TILE = 'focusedTile:'
+
+/** sessionStorage dynamic key prefixes. */
+export const PREFIX_FILE_SCROLL = 'fileScroll:'
 export const PREFIX_SIDEBAR = 'sidebar:'
 export const PREFIX_TAB_TREE = 'tabTree:'
 export const PREFIX_DIRECTORY_TREE = 'directoryTree:'
@@ -179,8 +184,6 @@ export const KEY_EMAIL_CHANGE_DRAFT = 'email-change-draft'
 
 export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
 export const KEY_CLIENT_ID = 'client-id'
-/** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
-export const KEY_TAB_MRU = 'tab-mru'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const EDITOR_DRAFT_TTL_MS = 7 * DAY_MS
@@ -371,18 +374,22 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: YEAR_MS,
     access: 'sync',
   },
-  // The workspace this account was last on. A year rather than the days its
-  // templated table-mates get: this is a preference, not a cache -- it is the
-  // only record of where the app should reopen, since the URL no longer carries
-  // the workspace id.
-  //
-  // `sync` is the one judgement call in this table. Its reader is a tracked
-  // effect that COULD await, but only by hoisting five reactive reads above the
-  // first await and adding a re-entrancy guard, for one short string.
-  [KEY_ACTIVE_WORKSPACE]: {
+  // Most-recently-used workspaces for this account (most recent first, capped
+  // at 100). Head [0] is where the app reopens; [1..n] provide the fallback
+  // order when the active workspace is deleted. A year rather than the days
+  // per-workspace caches get: this is a preference, not a cache.
+  [KEY_WORKSPACE_MRU]: {
     match: 'exact',
     scope: 'account',
     ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  // Per-tab MRU stamp map. Stored in IndexedDB (sync tier) so tab recency
+  // survives closing/reopening browser tabs and Desktop app restarts.
+  [KEY_TAB_MRU]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
     access: 'sync',
   },
   // How the sidebar orders every workspace section. A preference the user set
@@ -493,6 +500,27 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 7 * DAY_MS,
     access: 'async',
   },
+  // Per-workspace tab/tile/focus selection state. Stored in IndexedDB (`sync`)
+  // so active tabs and focused tiles survive tab close/reopen, new tabs, and
+  // Desktop restarts while remaining synchronously readable during restore.
+  [PREFIX_ACTIVE_TAB]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  [PREFIX_TILE_ACTIVE_TABS]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  [PREFIX_FOCUSED_TILE]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
 } as const satisfies Record<string, LocalKeySpec>
 
 interface SessionKeySpec extends KeySpec {
@@ -506,12 +534,12 @@ interface SessionKeySpec extends KeySpec {
  * restart" can keep it alive across sessions — capping retention limits the key
  * set without depending on tab-close cleanup.
  *
- * Per-workspace UI state (active tab, tile active tabs, focused tile, sidebar
- * layout, tab-tree group collapse, directory-tree expansion) is restored by
- * `restoreTabSelection` on page refresh. Without registration the on-load sweep
- * wipes these and the restore path falls back to "activate the first tab" /
- * "the first workspace". 30 days lets a user return after a long break and
- * still land on their last tab.
+ * Per-workspace tab-tree and sidebar UI state (sidebar layout, tab-tree group
+ * collapse, directory-tree expansion) lives here. Tab selection and focus
+ * (`PREFIX_ACTIVE_TAB`, `PREFIX_TILE_ACTIVE_TABS`, `PREFIX_FOCUSED_TILE`) live
+ * in `LOCAL_KEY_SPECS` (IndexedDB) so they survive tab close and restarts.
+ * Without registration the on-load sweep wipes unregistered session keys. 30
+ * days lets a user return after a long break with sidebar state intact.
  *
  * Authenticated UI state is account-scoped. A tab outlives a sign-out, so a
  * second account must not inherit its tab pointers, layout or CRDT identity.
@@ -528,8 +556,7 @@ export const SESSION_KEY_SPECS = {
   // The set of expanded workspaces in the sidebar tree. Matches the 30-day
   // lifetime of the per-workspace UI snapshot. Its sibling "which workspace is
   // active" is deliberately NOT here: that one has to survive a tab close, so
-  // it lives in the durable half (`LOCAL_KEY_SPECS`) under
-  // `KEY_ACTIVE_WORKSPACE`.
+  // it lives in the durable half (`LOCAL_KEY_SPECS`) under `KEY_WORKSPACE_MRU`.
   [KEY_EXPANDED_WORKSPACES]: { match: 'exact', scope: 'account', ttlMs: 30 * DAY_MS },
   // Per-session CRDT client identity. Long-lived so a refresh keeps the same
   // id; the TTL limits retention if the tab survives for weeks without being
@@ -542,16 +569,8 @@ export const SESSION_KEY_SPECS = {
   // hour covers a provider that asks the user to sign in again; anything the
   // user still has not sent by then, they are no longer in the middle of.
   [KEY_EMAIL_CHANGE_DRAFT]: { match: 'exact', scope: 'account', ttlMs: 30 * MINUTE_MS },
-  // Per-tab MRU stamp map. A single JSON blob keyed by globally-unique tab id
-  // (no workspace dimension, so it is an exact singleton rather than a templated
-  // prefix family). 30 days matches the sibling tab-pointer keys so a user who
-  // returns after a long break still lands on the tab they touched last.
-  [KEY_TAB_MRU]: { match: 'exact', scope: 'account', ttlMs: 30 * DAY_MS },
 
   [PREFIX_FILE_SCROLL]: { match: 'prefix', scope: 'account', ttlMs: 1 * DAY_MS },
-  [PREFIX_ACTIVE_TAB]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
-  [PREFIX_TILE_ACTIVE_TABS]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
-  [PREFIX_FOCUSED_TILE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
   [PREFIX_SIDEBAR]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
   [PREFIX_TAB_TREE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
   [PREFIX_DIRECTORY_TREE]: { match: 'prefix', scope: 'account', ttlMs: 30 * DAY_MS },
@@ -705,6 +724,16 @@ const mirror = new Map<string, MirrorEntry>()
 let preferenceMirrorRevision = 0
 let preferenceReadToken: object | undefined
 let preferenceHydration: { key: string, changed: boolean } | undefined
+/**
+ * Non-preference synchronous mutations (both local writes and peer broadcasts)
+ * observed while `prepareStorageAccount` is open for `account`. Preserved
+ * across `installMirror` even if a local write already flushed out of the write
+ * queue or a peer broadcast arrived before `prepared.commit()` runs.
+ */
+let syncHydration: {
+  readonly account: StorageAccount
+  readonly mutations: Map<string, { entry: MirrorEntry | null, monotonic: boolean }>
+} | undefined
 
 /** Which account's rows the mirror holds, or null before the first hydration. */
 let mirroredAccount: StorageAccount | null = null
@@ -903,6 +932,8 @@ export function setStorageAccountForTests(hubUserId: string): void {
     throw new Error('Invalid storage account id: the user id must not be empty.')
   const account = storageAccountFor(TEST_HUB, hubUserId)
   hydrationToken++
+  preferenceHydration = undefined
+  syncHydration = undefined
   mirroredAccount = account
   setStorageAccount(account)
 }
@@ -1206,8 +1237,8 @@ function namesWhere(predicate: (spec: LocalKeySpec) => boolean): string[] {
  */
 const SYNC_EXACT_ACCOUNT_NAMES = namesWhere(spec => spec.match === 'exact' && spec.access === 'sync' && spec.scope === 'account')
 
-/** Every `sync` local prefix. Every prefix family is account-scoped. */
-const SYNC_PREFIX_NAMES = namesWhere(spec => spec.match === 'prefix' && spec.access === 'sync')
+/** Every account-scoped `sync` local prefix. */
+const SYNC_PREFIX_NAMES = namesWhere(spec => spec.match === 'prefix' && spec.access === 'sync' && spec.scope === 'account')
 
 /** The device-scoped names, which every account shares. */
 const DEVICE_NAMES = namesWhere(spec => spec.scope === 'device')
@@ -1233,6 +1264,12 @@ const DEVICE_NAMES = namesWhere(spec => spec.scope === 'device')
  */
 export interface PreparedStorageAccount {
   commit: () => boolean
+  /**
+   * Release mid-hydration tracking state when the caller abandons this
+   * preparation without calling `commit()`. Safe to call repeatedly or after
+   * a newer `prepareStorageAccount` has already superseded this token.
+   */
+  cancel: () => void
 }
 
 /**
@@ -1292,15 +1329,19 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
   // publishes its own evictions, so a re-read buys nothing.
   if (mirroredAccount === account) {
     preferenceHydration = undefined
+    syncHydration = undefined
     return {
       commit: () => token === hydrationToken,
+      cancel: () => {},
     }
   }
   const preferences = {
     key: accountStorageKey(account, KEY_BROWSER_PREFS),
     changed: false,
   }
+  const syncMutations = new Map<string, { entry: MirrorEntry | null, monotonic: boolean }>()
   preferenceHydration = preferences
+  syncHydration = { account, mutations: syncMutations }
   let rows: KvRow[] = []
   try {
     rows = await readSyncRowsWithTimeout(account, STORAGE_HYDRATION_TIMEOUT_MS)
@@ -1316,10 +1357,18 @@ export async function prepareStorageAccount(account: StorageAccount): Promise<Pr
       if (token !== hydrationToken)
         return false
       preferenceHydration = undefined
-      installMirror(account, rows)
+      syncHydration = undefined
+      installMirror(account, rows, syncMutations)
       if (preferences.changed)
         void reloadBrowserPreferenceMirror(preferences.key)
       return true
+    },
+    cancel: () => {
+      if (token !== hydrationToken)
+        return
+      hydrationToken++
+      preferenceHydration = undefined
+      syncHydration = undefined
     },
   }
 }
@@ -1347,14 +1396,77 @@ async function readSyncRows(account: StorageAccount): Promise<KvRow[]> {
     ...DEVICE_NAMES.map(name => deviceStorageKey(name)),
   ]
   const accountPrefix = accountStorageKeyPrefix(account)
-  const [exact, ...families] = await Promise.all([
-    readKvRows(exactKeys),
-    ...SYNC_PREFIX_NAMES.map(prefix => readKvPrefix(accountPrefix + prefix)),
-  ])
-  return [
-    ...exact,
-    ...families.flat(),
-  ]
+  const prefixes = SYNC_PREFIX_NAMES.map(prefix => accountPrefix + prefix)
+  return readKvKeysAndPrefixes(exactKeys, prefixes)
+}
+
+function recordSyncHydration(key: string, entry: MirrorEntry | null, monotonic: boolean): void {
+  if (syncHydration === undefined)
+    return
+  const mutations = syncHydration.mutations
+  if (entry === null) {
+    mutations.set(key, { entry: null, monotonic: false })
+    return
+  }
+  const prev = mutations.get(key)
+  // A put that follows a mid-hydration delete (or an earlier non-monotonic put)
+  // keeps replacement semantics so `installMirror` does not merge a corrupt
+  // disk value back over a reset.
+  const effectiveMonotonic = monotonic && (prev === undefined || prev.monotonic)
+  const nextEntry = effectiveMonotonic && prev?.entry != null
+    ? mergeMonotonicEntry(prev.entry, entry, Date.now())
+    : { v: entry.v, e: entry.e }
+  mutations.set(key, { entry: nextEntry, monotonic: effectiveMonotonic })
+}
+
+function setSyncMirror(key: string, entry: MirrorEntry, monotonic: boolean): void {
+  mirror.set(key, entry)
+  recordSyncHydration(key, { v: entry.v, e: entry.e }, monotonic)
+}
+
+function deleteSyncMirror(key: string): void {
+  mirror.delete(key)
+  recordSyncHydration(key, null, false)
+}
+
+function localSpecForStoredKey(stored: string): LocalKeySpec | null {
+  const parsed = parseStoredKey(stored)
+  if (parsed === null)
+    return null
+  const spec = specFor(parsed.name, LOCAL_INDEX)
+  if (spec === null || spec.scope !== parsed.scope)
+    return null
+  return spec
+}
+
+/**
+ * Whether an unexpired numeric `existing` entry blocks `incomingValue` under
+ * monotonic high-water-mark semantics. Rejects `NaN` so a corrupt `NaN` never
+ * overwrites a valid high-water mark.
+ */
+function isMonotonicBlocked(
+  existing: MirrorEntry | undefined,
+  incomingValue: unknown,
+  now: number,
+  strictGreater = false,
+): boolean {
+  if (existing === undefined || existing.e <= now)
+    return false
+  if (typeof existing.v !== 'number' || Number.isNaN(existing.v))
+    return false
+  if (typeof incomingValue !== 'number')
+    return false
+  if (Number.isNaN(incomingValue))
+    return true
+  return strictGreater
+    ? existing.v > incomingValue
+    : existing.v >= incomingValue
+}
+
+function mergeMonotonicEntry(existing: MirrorEntry | undefined, incoming: MirrorEntry, now: number): MirrorEntry {
+  if (isMonotonicBlocked(existing, incoming.v, now))
+    return { v: existing!.v, e: incoming.e }
+  return { v: incoming.v, e: incoming.e }
 }
 
 /**
@@ -1362,20 +1474,21 @@ async function readSyncRows(account: StorageAccount): Promise<KvRow[]> {
  *
  * A row that already expired is not installed and its deletion is queued: a
  * hydration is a read, and a read has always been where an expired value is
- * noticed and removed.
+ * noticed and removed. Mid-hydration writes (both still-queued and already
+ * committed via `syncMutations`) are merged on top with `spec.monotonic` max
+ * enforcement so neither newly created keys nor higher unexpired disk values
+ * can be lost.
  */
-function installMirror(account: StorageAccount, rows: readonly KvRow[]): void {
+function installMirror(
+  account: StorageAccount,
+  rows: readonly KvRow[],
+  syncMutations?: ReadonlyMap<string, { entry: MirrorEntry | null, monotonic: boolean }>,
+): void {
   const now = Date.now()
   mirror.clear()
   preferenceReadToken = undefined
   mirroredAccount = account
   for (const row of rows) {
-    // A WRITE THIS TAB ISSUED DURING THE READ WINS. The read started before it,
-    // so the row it returned is older by construction -- and the write already
-    // reached the queue, so installing the older row would leave the mirror
-    // disagreeing with what is about to be on disk. The device rows reach this
-    // path in production: `persistedSeq`'s allocator runs from a channel-wrapper
-    // constructor with no lifecycle hook to wait on.
     if (isBrowserPreferencesKey(row.k)) {
       if (row.e > now)
         mirror.set(row.k, { v: row.v, e: row.e })
@@ -1383,17 +1496,35 @@ function installMirror(account: StorageAccount, rows: readonly KvRow[]): void {
         expireBrowserPreferences(row.k, now)
       continue
     }
-    const queued = peekKvPending(row.k)
-    if (queued !== undefined) {
-      if (!('removed' in queued) && queued.row.e > now)
-        mirror.set(row.k, { v: queued.row.v, e: queued.row.e })
-      continue
-    }
-    if (row.e <= now) {
+    if (row.e > now)
+      mirror.set(row.k, { v: row.v, e: row.e })
+    else if (peekKvPending(row.k) === undefined && !syncMutations?.has(row.k))
       enqueueKvDelete(row.k, { publish: true })
-      continue
+  }
+
+  const applyOverlay = (key: string, entry: MirrorEntry | null, monotonic: boolean) => {
+    if (isBrowserPreferencesKey(key) || !isMirroredKey(key))
+      return
+    if (entry === null || entry.e <= now) {
+      mirror.delete(key)
+      return
     }
-    mirror.set(row.k, { v: row.v, e: row.e })
+    const spec = localSpecForStoredKey(key)
+    const merged = monotonic && spec?.monotonic === true
+      ? mergeMonotonicEntry(mirror.get(key), entry, now)
+      : { v: entry.v, e: entry.e }
+    mirror.set(key, merged)
+  }
+
+  if (syncMutations !== undefined) {
+    for (const [key, mutation] of syncMutations)
+      applyOverlay(key, mutation.entry, mutation.monotonic)
+  }
+  for (const { key, op } of listKvPendingForMirror()) {
+    if ('removed' in op)
+      applyOverlay(key, null, false)
+    else
+      applyOverlay(key, { v: op.row.v, e: op.row.e }, op.monotonic)
   }
 }
 
@@ -1414,17 +1545,18 @@ function readMirror(key: string, spec: LocalKeySpec): unknown | undefined {
     return undefined
   const now = Date.now()
   if (entry.e <= now) {
-    mirror.delete(key)
+    deleteSyncMirror(key)
     enqueueKvDelete(key, { publish: true })
     return undefined
   }
-  if (shouldRefreshExpiration(entry.e, spec.ttlMs)) {
-    entry.e = now + spec.ttlMs
+  if (shouldRefreshExpiration(entry.e, spec.ttlMs, now)) {
+    const refreshed: MirrorEntry = { v: entry.v, e: now + spec.ttlMs }
+    setSyncMirror(key, refreshed, spec.monotonic === true)
     // `monotonic` travels with the KEY, not with the call. This refresh writes
     // the same row `localStorageSet` writes, so it must carry the same merge
     // policy: without it a refresh of a high-water mark whose mirror sits below
     // disk would write the smaller value back and un-fence the relay.
-    enqueueKvPut({ k: key, v: entry.v, e: entry.e }, {
+    enqueueKvPut({ k: key, v: refreshed.v, e: refreshed.e }, {
       publish: false,
       ...(spec.monotonic === true
         ? { monotonic: true }
@@ -1646,6 +1778,22 @@ export function localStorageGet<T>(name: SyncLocalKey): T | undefined {
 }
 
 /**
+ * Cheap existence check for a mirrored synchronous key: true iff an unexpired
+ * entry exists in the mirror (including pending preference transforms).
+ * Does not clone or refresh TTL.
+ */
+export function localStorageHas(name: SyncLocalKey): boolean {
+  const { key, spec } = resolveLocalKey(name, 'sync')
+  const now = Date.now()
+  if (spec === LOCAL_KEY_SPECS[KEY_BROWSER_PREFS]) {
+    const current = applyKvPendingTransforms(key, preferenceMirrorRow(key))
+    return current !== undefined && current.e > now
+  }
+  const entry = mirror.get(key)
+  return entry !== undefined && entry.e > now
+}
+
+/**
  * Write a mirrored value.
  *
  * The mirror moves SYNCHRONOUSLY and the row is queued, so a read-after-write in
@@ -1658,25 +1806,62 @@ export function localStorageSet(name: SyncLocalKey, value: unknown): StorageWrit
   const snapshot = snapshotValue(name, value)
   if (!snapshot.ok)
     return REFUSED_WRITE
-  const entry: MirrorEntry = { v: snapshot.value, e: Date.now() + ttl }
+  const now = Date.now()
+  const entry: MirrorEntry = { v: snapshot.value, e: now + ttl }
   if (name === KEY_BROWSER_PREFS)
     return editBrowserPreferences(key, () => ({ k: key, ...entry }), true)
-  // THE MIRROR OBEYS THE SAME MERGE POLICY THE TRANSACTION DOES. `applyBatch`
+  // THE MIRROR OBEYS THE SAME MERGE POLICY THE TRANSACTION DOES. `applyBatchOnTransaction`
   // skips a monotonic put that would lower the row, and it neither publishes
   // that skip nor reports it, so a mirror updated unconditionally here keeps the
   // smaller value for the rest of the session -- and the next read serves it and
   // refreshes it back onto disk. The expiration still moves, because the row
   // stays in use whichever value won.
-  const existing = mirror.get(key)
-  if (spec.monotonic === true && typeof existing?.v === 'number' && typeof entry.v === 'number' && existing.v >= entry.v)
-    entry.v = existing.v
-  mirror.set(key, entry)
-  return enqueueKvPut({ k: key, v: entry.v, e: entry.e }, {
+  const merged = spec.monotonic === true
+    ? mergeMonotonicEntry(mirror.get(key), entry, now)
+    : entry
+  setSyncMirror(key, merged, spec.monotonic === true)
+  return enqueueKvPut({ k: key, v: merged.v, e: merged.e }, {
     publish: true,
     ...(spec.monotonic === true
       ? { monotonic: true }
       : {}),
   })
+}
+
+/**
+ * Default dedupe window for {@link localStorageSetIfChanged}. Shorter than the
+ * 30-day TTL of persisted UI keys so long-lived tabs periodically re-stamp the
+ * expiration without rewriting IndexedDB on every reactive tick.
+ */
+export const STORAGE_DEDUP_REFRESH_INTERVAL_MS = 60 * 60 * 1000
+
+/**
+ * Write `value` to a synchronous IndexedDB key only when the live mirror does
+ * not already hold an equal unexpired value stamped within `refreshIntervalMs`.
+ *
+ * Checking the mirror directly (rather than a caller-local cache) stays
+ * automatically consistent across cross-tab `BroadcastChannel` updates,
+ * removals, and account switches without extra cache-invalidation listeners.
+ */
+export function localStorageSetIfChanged(
+  name: SyncLocalKey,
+  value: unknown,
+  refreshIntervalMs = STORAGE_DEDUP_REFRESH_INTERVAL_MS,
+  isEqual: (existing: unknown, incoming: unknown) => boolean = Object.is,
+): boolean {
+  const { key, ttl } = resolveLocalKey(name, 'sync')
+  const existing = mirror.get(key)
+  const now = Date.now()
+  if (
+    existing !== undefined
+    && existing.e > now
+    && now + ttl - existing.e < refreshIntervalMs
+    && isEqual(existing.v, value)
+  ) {
+    return false
+  }
+  localStorageSet(name, value)
+  return true
 }
 
 /**
@@ -1691,7 +1876,7 @@ export function localStorageRemove(name: SyncLocalKey): StorageWrite {
   const { key } = resolveLocalKey(name, 'sync')
   if (name === KEY_BROWSER_PREFS)
     return editBrowserPreferences(key, () => undefined, true)
-  mirror.delete(key)
+  deleteSyncMirror(key)
   return enqueueKvDelete(key, { publish: true })
 }
 
@@ -2221,6 +2406,27 @@ export function flushStorageWrites(): Promise<void> {
 }
 
 /**
+ * Install `pagehide` and `visibilitychange` (`hidden`) listeners that flush
+ * queued browser-storage writes synchronously when the database is already open.
+ * Returns a cleanup function that removes both listeners.
+ */
+export function installStorageFlushListeners(): () => void {
+  const flush = () => {
+    void flushStorageWrites()
+  }
+  const onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden')
+      flush()
+  }
+  window.addEventListener('pagehide', flush)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  return () => {
+    window.removeEventListener('pagehide', flush)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+  }
+}
+
+/**
  * Clear the legacy localStorage entries. For tests only.
  *
  * The `leapmux:` family no longer lives in localStorage at all; this exists so
@@ -2259,6 +2465,7 @@ export function resetBrowserStorageForTests(): void {
   resetKvForTests()
   preferenceReadToken = undefined
   preferenceHydration = undefined
+  syncHydration = undefined
   mirror.clear()
   mirroredAccount = null
   hydrationToken++
@@ -2570,15 +2777,39 @@ onKvBroadcast((changes) => {
     // into the mirror; skip rather than install a value-less entry.
     if ('invalidate' in change)
       continue
-    // Only rows THIS tab mirrors. An unmirrored key, an unregistered key and
-    // another ACCOUNT's key all fall out here -- matched on the key as stored,
-    // which is the same rule a subscriber matches on.
-    if (!mirror.has(change.k) && !isMirroredKey(change.k))
+    const forCurrentMirror = mirror.has(change.k) || isMirroredKey(change.k)
+    const forHydratingAccount = syncHydration !== undefined && isMirroredKey(change.k, syncHydration.account)
+    // Only rows THIS tab mirrors (now or once the open hydration commits). An
+    // unmirrored key, an unregistered key and another ACCOUNT's key all fall
+    // out here -- matched on the key as stored, which is the same rule a
+    // subscriber matches on.
+    if (!forCurrentMirror && !forHydratingAccount)
       continue
-    if ('removed' in change)
+    // A pending local write owns the mirror until it commits; do not let an
+    // older peer broadcast clobber it.
+    if (peekKvPending(change.k) !== undefined)
+      continue
+    const spec = localSpecForStoredKey(change.k)
+    const enforceMonotonic = !('removed' in change) && change.replace !== true && spec?.monotonic === true
+    if (forHydratingAccount) {
+      recordSyncHydration(
+        change.k,
+        'removed' in change
+          ? null
+          : { v: change.v, e: change.e },
+        enforceMonotonic,
+      )
+    }
+    if (!forCurrentMirror)
+      continue
+    if ('removed' in change) {
       mirror.delete(change.k)
-    else
+    }
+    else {
+      if (enforceMonotonic && isMonotonicBlocked(mirror.get(change.k), change.v, Date.now(), true))
+        continue
       mirror.set(change.k, { v: change.v, e: change.e })
+    }
     touched.add(change.k)
   }
   deliverPinInvalidations(pinHints)
@@ -2602,17 +2833,14 @@ export function deliverStorageChangeForTests(storedKeys: ReadonlySet<string> | n
     listener(storedKeys)
 }
 
-/** Whether `stored` is a key this tab's mirror is responsible for holding. */
-function isMirroredKey(stored: string): boolean {
-  const parsed = parseStoredKey(stored)
-  if (parsed === null)
-    return false
-  const spec = specFor(parsed.name, LOCAL_INDEX)
-  if (spec === null || spec.scope !== parsed.scope || spec.access !== 'sync')
+/** Whether `stored` is a key the mirror for `account` is responsible for holding. */
+function isMirroredKey(stored: string, account: StorageAccount | null = mirroredAccount): boolean {
+  const spec = localSpecForStoredKey(stored)
+  if (spec === null || spec.access !== 'sync')
     return false
   if (spec.scope === 'device')
     return true
-  return mirroredAccount !== null && stored.startsWith(accountStorageKeyPrefix(mirroredAccount))
+  return account !== null && stored.startsWith(accountStorageKeyPrefix(account))
 }
 
 /**

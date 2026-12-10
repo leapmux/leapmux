@@ -25,9 +25,10 @@ import { tabKey } from './tab.helpers'
  *     `floatingWindow.store.ts`.
  *
  * Both survive a workspace switch in memory, which is new — they used to ride
- * along in the registry snapshot. Across a page RELOAD they are restored from
- * sessionStorage by `useTabPersistence`, which remains the only carrier for
- * state the CRDT will never hold.
+ * along in the registry snapshot. Across a page RELOAD or restart they are
+ * persisted to IndexedDB by `useTabPersistence` and restored by
+ * `restoreTabSelection`, which remain the only carrier for state the CRDT will
+ * never hold.
  *
  * Both maps store a tab KEY, and the tab it names can disappear underneath
  * them at any moment: closed here, closed on another device, or tombstoned by a
@@ -257,7 +258,7 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
     },
 
     /**
-     * Restore pointers read back from sessionStorage on a page reload.
+     * Restore pointers read back from IndexedDB on a page reload or restart.
      *
      * A workspace-level key also points its tab's OWN TILE at it, when the tab
      * still resolves. The two maps answer different questions -- the tab bar
@@ -274,9 +275,9 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
       const stored = activeKey
         ? view.get(activeKey)
         : undefined
-      // `view.get` is a GLOBAL lookup, so a stored key can name a tab that has
+      // `view.get` is a GLOBAL lookup, so a stored key can identify a tab that has
       // since moved to another workspace (a cross-workspace move here, or one
-      // from another device, outliving the reload in sessionStorage). Writing
+      // from another device, outliving the reload in IndexedDB). Writing
       // its tile pointer would make THAT workspace's tile jump to this tab. The
       // same `belongs` discipline `resolve` applies on read.
       const activeTab = stored?.workspaceId === workspaceId
@@ -285,7 +286,11 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
       setState(produce((s) => {
         if (activeKey)
           s.activeByWorkspace[workspaceId] = activeKey
-        if (activeTab?.tileId)
+        // Only backfill the tab's own tile when it has no live selection yet,
+        // so restoring a workspace pointer never clobbers an explicit tile-only
+        // choice (`setActiveInTile` / `claimTileIfUnclaimed`). Explicit
+        // `tileActives` entries below still apply on top.
+        if (activeTab?.tileId && !s.activeByTile[activeTab.tileId])
           s.activeByTile[activeTab.tileId] = activeKey
         for (const [tileId, key] of Object.entries(tileActives))
           s.activeByTile[tileId] = key
@@ -307,11 +312,12 @@ export type TabSelectionStore = ReturnType<typeof createTabSelectionStore>
  * forgets. The version this replaced was called from exactly one site, so a
  * workspace or tile closed on ANOTHER device leaked its entries permanently.
  *
- * Gated on the projection being non-null, which is what makes it safe to run
- * against `activeByWorkspace`: before the bootstrap lands there are no live
- * workspaces, and sweeping then would wipe pointers `restoreTabSelection` had
- * just restored from sessionStorage and cannot restore twice. `retainOnly`'s
- * own doc states the same precondition; this hook is where it is enforced.
+ * Requires `isBootstrapped()` and a non-null projection, which is what makes it
+ * safe to run against `activeByWorkspace` and `activeByTile`: before the
+ * canonical bootstrap lands, a cold-start empty manager or a stale warm
+ * checkpoint lacks unseen workspaces/tiles and sweeping then would wipe
+ * restored pointers. `retainOnly`'s own doc states the same precondition; this
+ * hook is where it is enforced.
  *
  * Must be called inside a SolidJS reactive root.
  */
@@ -324,8 +330,11 @@ export function useSelectionSweep(
     /** Floating tiles of `workspaceId`, memoized by `floatingWindow.store`. */
     getAllTileIdsFor: (workspaceId: string) => string[]
   },
+  isBootstrapped: () => boolean,
 ): void {
   const live = createMemo<{ workspaces: Set<string>, tiles: Set<string> } | null>(() => {
+    if (!isBootstrapped())
+      return null
     const proj = projection()
     if (!proj)
       return null

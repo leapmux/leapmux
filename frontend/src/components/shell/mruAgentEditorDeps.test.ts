@@ -2,17 +2,23 @@
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { KEY_TAB_MRU, sessionStorageSet } from '~/lib/browserStorage'
+import { KEY_TAB_MRU, localStorageSet, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { getCRDTBridge, setCRDTBridge } from '~/lib/crdt'
 import { emitSplitTile } from '~/stores/layoutOps'
 import { tabKey } from '~/stores/tab.helpers'
 import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge } from '~/test-support/crdtBridge'
+import { installTestBridge, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 
-beforeEach(() => sessionStorage.clear())
-afterEach(() => setCRDTBridge(null))
+beforeEach(() => {
+  resetBrowserStorageForTests()
+  setStorageAccountForTests(TEST_USER_ID)
+})
+afterEach(() => {
+  resetBrowserStorageForTests()
+  setCRDTBridge(null)
+})
 
 const WS = 'ws-test'
 
@@ -126,7 +132,7 @@ describe('mruAgentEditorDeps', () => {
   it('honours the persisted MRU ordering across a reload, not position order', () => {
     // Seed the prior session's stamps: 'a1' was touched last (higher stamp),
     // even though 'a2' was added second (position order).
-    sessionStorageSet(KEY_TAB_MRU, { a1: 2, a2: 1 })
+    localStorageSet(KEY_TAB_MRU, { a1: 2, a2: 1 })
     createRoot((dispose) => {
       const s = setup()
       emitAddTab({

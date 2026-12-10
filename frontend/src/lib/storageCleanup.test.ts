@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { activeTabKey, focusedTileKey, tileActiveTabsKey } from '~/components/shell/tabPersistenceKeys'
 import {
   accountStorageKey,
   flushStorageWrites,
@@ -11,6 +12,8 @@ import {
   KEY_CLIENT_ID,
   KEY_KEY_PINS,
   KEY_KEY_PINS_REMOVAL_REVISION,
+  KEY_TAB_MRU,
+  KEY_WORKSPACE_MRU,
   LOCAL_KEY_SPECS,
   localStorageGet,
   localStorageSet,
@@ -122,6 +125,10 @@ describe('storageCleanup', () => {
       expect(getTtlForKey('worker-info:abc')).toBe(7 * DAY_MS)
       expect(getTtlForKey('files-show-hidden:abc')).toBe(7 * DAY_MS)
       expect(getTtlForKey('files-sort-order:abc')).toBe(7 * DAY_MS)
+      expect(getTtlForKey('tab-mru')).toBe(30 * DAY_MS)
+      expect(getTtlForKey('activeTab:abc')).toBe(30 * DAY_MS)
+      expect(getTtlForKey('tileActiveTabs:abc')).toBe(30 * DAY_MS)
+      expect(getTtlForKey('focusedTile:abc')).toBe(30 * DAY_MS)
     })
 
     // Same reasoning as the prefixes above, for the singletons. Iterating the
@@ -143,12 +150,13 @@ describe('storageCleanup', () => {
       // it is a preference rather than a cache, and it is the only record of
       // which workspace to reopen now that the URL carries no workspace id. A
       // day-scale TTL here would silently drop a returning user on workspace #1.
-      expect(getTtlForKey('active-workspace')).toBe(YEAR_MS)
+      expect(getTtlForKey('workspace-mru')).toBe(YEAR_MS)
     })
 
     it('returns null for an unregistered name', async () => {
       expect(getTtlForKey('some-other-key')).toBeNull()
       expect(getTtlForKey('theme')).toBeNull()
+      expect(getTtlForKey('active-workspace')).toBeNull()
       // The stored form is not a logical name.
       expect(getTtlForKey('leapmux:browser-prefs')).toBeNull()
     })
@@ -228,7 +236,7 @@ describe('storageCleanup', () => {
     })
 
     it('resolves the session table separately from the local one', async () => {
-      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, 'tab-mru'))).not.toBeNull()
+      expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, 'client-id'))).not.toBeNull()
       // A localStorage name is not a sessionStorage name.
       expect(getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, 'browser-prefs'))).toBeNull()
     })
@@ -505,14 +513,47 @@ describe('storageCleanup', () => {
       const ttl = (name: string) => getSessionTtlForStoredKey(accountStorageKey(ACCOUNT, name))
       expect(ttl('expandedWorkspaces')).toBe(30 * DAY_MS)
       expect(ttl('client-id')).toBe(30 * DAY_MS)
-      expect(ttl('tab-mru')).toBe(30 * DAY_MS)
+      expect(ttl('tab-mru')).toBeNull()
       expect(ttl('fileScroll:abc')).toBe(1 * DAY_MS)
-      expect(ttl('activeTab:abc')).toBe(30 * DAY_MS)
-      expect(ttl('tileActiveTabs:abc')).toBe(30 * DAY_MS)
-      expect(ttl('focusedTile:abc')).toBe(30 * DAY_MS)
+      expect(ttl('activeTab:abc')).toBeNull()
+      expect(ttl('tileActiveTabs:abc')).toBeNull()
+      expect(ttl('focusedTile:abc')).toBeNull()
       expect(ttl('sidebar:abc')).toBe(30 * DAY_MS)
       expect(ttl('tabTree:abc')).toBe(30 * DAY_MS)
       expect(ttl('directoryTree:abc')).toBe(30 * DAY_MS)
+    })
+
+    it('removes retired active-workspace and sessionStorage selection keys while keeping new IndexedDB rows', async () => {
+      const legacyIdbKey = accountStorageKey(ACCOUNT, 'active-workspace')
+      await seedRow(legacyIdbKey, 'ws-1')
+
+      const legacySessionKeys = [
+        accountStorageKey(ACCOUNT, 'tab-mru'),
+        accountStorageKey(ACCOUNT, 'activeTab:ws-1'),
+        accountStorageKey(ACCOUNT, 'tileActiveTabs:ws-1'),
+        accountStorageKey(ACCOUNT, 'focusedTile:ws-1'),
+      ]
+      for (const key of legacySessionKeys)
+        writeFresh(sessionStorage, key, 30 * DAY_MS)
+
+      localStorageSet(KEY_WORKSPACE_MRU, ['ws-1'])
+      localStorageSet(KEY_TAB_MRU, { a1: 1 })
+      localStorageSet(activeTabKey('ws-1'), '1:a1')
+      localStorageSet(tileActiveTabsKey('ws-1'), JSON.stringify({ t1: '1:a1' }))
+      localStorageSet(focusedTileKey('ws-1'), 't1')
+      await flushStorageWrites()
+
+      await runCleanup({ checkRegistrations: true })
+
+      expect(await readKvRow(legacyIdbKey)).toBeUndefined()
+      for (const key of legacySessionKeys)
+        expect(sessionStorage.getItem(key), key).toBeNull()
+
+      expect(await readKvRow(storedKeyFor(KEY_WORKSPACE_MRU)!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(KEY_TAB_MRU)!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(activeTabKey('ws-1'))!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(tileActiveTabsKey('ws-1'))!)).toBeDefined()
+      expect(await readKvRow(storedKeyFor(focusedTileKey('ws-1'))!)).toBeDefined()
     })
   })
 

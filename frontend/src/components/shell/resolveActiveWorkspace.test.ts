@@ -27,8 +27,14 @@ function resolve(args: Partial<ResolveActiveWorkspaceArgs> & { workspaceState: R
   return resolveActiveWorkspace({
     activeWorkspaceId: args.activeWorkspaceId ?? null,
     userId: args.userId ?? 'u1',
-    savedWorkspaceId: args.savedWorkspaceId,
+    savedWorkspaceIds: args.savedWorkspaceIds ?? [],
     workspaceState: args.workspaceState,
+    ...(args.archivedWorkspaceIds !== undefined
+      ? { archivedWorkspaceIds: args.archivedWorkspaceIds }
+      : {}),
+    ...(args.sectionsReady !== undefined
+      ? { sectionsReady: args.sectionsReady }
+      : {}),
   })
 }
 
@@ -37,7 +43,7 @@ describe('resolveActiveWorkspace', () => {
     it('adopts the saved workspace when it is still in the list', () => {
       expect(resolve({
         activeWorkspaceId: null,
-        savedWorkspaceId: 'w2',
+        savedWorkspaceIds: ['w2'],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -47,9 +53,48 @@ describe('resolveActiveWorkspace', () => {
       })).toEqual({ kind: 'adopt', workspaceId: 'w2' })
     })
 
+    it('adopts the next live MRU workspace when the head workspace was deleted', () => {
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w3', 'w2', 'w1'],
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w1'),
+            ws('w2'),
+          ],
+        }),
+      })).toEqual({ kind: 'adopt', workspaceId: 'w2' })
+
+      expect(resolve({
+        activeWorkspaceId: 'w3',
+        savedWorkspaceIds: ['w3', 'w2', 'w1'],
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w1'),
+            ws('w2'),
+          ],
+        }),
+      })).toEqual({ kind: 'adopt', workspaceId: 'w2' })
+    })
+
+    it('skips multiple missing MRU entries to adopt the first live one', () => {
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['gone-1', 'gone-2', 'w3'],
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w1'),
+            ws('w2'),
+            ws('w3'),
+          ],
+        }),
+      })).toEqual({ kind: 'adopt', workspaceId: 'w3' })
+    })
+
     it('adopts the first workspace when there is no saved id', () => {
       expect(resolve({
         activeWorkspaceId: null,
+        savedWorkspaceIds: [],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -59,13 +104,13 @@ describe('resolveActiveWorkspace', () => {
       })).toEqual({ kind: 'adopt', workspaceId: 'w1' })
     })
 
-    // The saved id survives its workspace: another device can delete it while
+    // Saved ids survive their workspaces: another device can delete them while
     // this one is closed. Falling back to the first entry keeps the app usable
     // instead of reopening on nothing.
-    it('adopts the first workspace when the saved id is no longer in the list', () => {
+    it('adopts the first workspace when all saved ids are no longer in the list', () => {
       expect(resolve({
         activeWorkspaceId: null,
-        savedWorkspaceId: 'w-gone',
+        savedWorkspaceIds: ['gone-1', 'gone-2'],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -103,7 +148,7 @@ describe('resolveActiveWorkspace', () => {
     it('adopts a sibling when the active workspace was deleted elsewhere', () => {
       expect(resolve({
         activeWorkspaceId: 'w-deleted',
-        savedWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-deleted'],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -132,6 +177,7 @@ describe('resolveActiveWorkspace', () => {
     it('keeps while the list is still loading', () => {
       expect(resolve({
         activeWorkspaceId: 'w-missing',
+        savedWorkspaceIds: ['w1'],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -145,7 +191,7 @@ describe('resolveActiveWorkspace', () => {
       expect(resolveActiveWorkspace({
         activeWorkspaceId: 'w-missing',
         userId: undefined,
-        savedWorkspaceId: undefined,
+        savedWorkspaceIds: ['w1'],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
@@ -160,6 +206,7 @@ describe('resolveActiveWorkspace', () => {
     it('keeps before any load has completed, even though the list is empty', () => {
       expect(resolve({
         activeWorkspaceId: 'w1',
+        savedWorkspaceIds: ['w1'],
         workspaceState: stateOf({ workspaces: [], loaded: false }),
       })).toEqual({ kind: 'keep' })
     })
@@ -170,6 +217,7 @@ describe('resolveActiveWorkspace', () => {
     it('keeps when the load failed, even though the list is empty', () => {
       expect(resolve({
         activeWorkspaceId: 'w1',
+        savedWorkspaceIds: ['w1'],
         workspaceState: stateOf({ workspaces: [], error: 'hub unavailable' }),
       })).toEqual({ kind: 'keep' })
     })
@@ -180,11 +228,97 @@ describe('resolveActiveWorkspace', () => {
     it('keeps when the load failed even though the stale list lacks the active workspace', () => {
       expect(resolve({
         activeWorkspaceId: 'w-missing',
+        savedWorkspaceIds: ['w1'],
         workspaceState: stateOf({
           workspaces: [
             ws('w1'),
           ],
           error: 'hub unavailable',
+        }),
+      })).toEqual({ kind: 'keep' })
+    })
+  })
+
+  describe('archive-aware fallback and section gating', () => {
+    it('skips archived workspaces in MRU and list order during cold load and active-deletion fallback', () => {
+      const archivedWorkspaceIds = new Set(['w-arch'])
+      const workspaceState = stateOf({
+        workspaces: [
+          ws('w-arch'),
+          ws('w-1'),
+          ws('w-2'),
+        ],
+      })
+
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w-arch', 'w-2', 'w-1'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'adopt', workspaceId: 'w-2' })
+
+      expect(resolve({
+        activeWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-arch', 'w-2', 'w-1'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'adopt', workspaceId: 'w-2' })
+
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w-arch'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'adopt', workspaceId: 'w-1' })
+    })
+
+    it('clears on active deletion and keeps null on cold load when only archived workspaces remain', () => {
+      const archivedWorkspaceIds = new Set(['w-arch-1', 'w-arch-2'])
+      const workspaceState = stateOf({
+        workspaces: [
+          ws('w-arch-1'),
+          ws('w-arch-2'),
+        ],
+      })
+
+      expect(resolve({
+        activeWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-arch-1', 'w-arch-2'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'clear' })
+
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w-arch-1', 'w-arch-2'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'keep' })
+    })
+
+    it('keeps an already-active workspace even when it is archived', () => {
+      expect(resolve({
+        activeWorkspaceId: 'w-arch',
+        savedWorkspaceIds: ['w-arch', 'w-1'],
+        archivedWorkspaceIds: new Set(['w-arch']),
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w-arch'),
+            ws('w-1'),
+          ],
+        }),
+      })).toEqual({ kind: 'keep' })
+    })
+
+    it('keeps while sections are still loading', () => {
+      expect(resolve({
+        activeWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-1'],
+        sectionsReady: false,
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w-1'),
+          ],
         }),
       })).toEqual({ kind: 'keep' })
     })

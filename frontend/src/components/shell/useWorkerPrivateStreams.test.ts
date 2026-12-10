@@ -739,7 +739,9 @@ describe('useWorkerPrivateStreams retired tabs', () => {
         publisher.publish(TabType.AGENT, 'sibling', { workerId: 'w1' })
         publisher.publish(TabType.FILE, 'closed-file', { workerId: 'w1' })
         stores.metadata.patch('closed-file', { filePath: '/repo/a', hydrated: true })
-        useMetadataSweep(() => getCRDTBridge()?.speculativeState() ?? null, stores.metadata)
+        useMetadataSweep(() => getCRDTBridge()?.speculativeState() ?? null, stores.metadata, {
+          isBootstrapped: () => true,
+        })
         useWorkerPrivateStreams({
           acceptsEarlyMetadata: () => false,
           state: () => getCRDTBridge()?.speculativeState() ?? null,

@@ -176,6 +176,51 @@ describe('createIdbConnection', () => {
     expect(await countRows(reader)).toBe(1)
     reader.reset()
   })
+
+  it('returns null from peek before open, the live handle after open, and null after reset or close', async () => {
+    const conn = connect('peek-lifecycle')
+    expect(conn.peek()).toBeNull()
+
+    const db = await conn.open()
+    expect(conn.peek()).toBe(db)
+
+    conn.reset()
+    expect(conn.peek()).toBeNull()
+
+    const reopened = await conn.open()
+    expect(conn.peek()).toBe(reopened)
+
+    reopened.close({ disableAutoOpen: true })
+    expect(conn.peek()).toBeNull()
+    conn.reset()
+  })
+
+  it('does not leak a superseded handle into peek when reset runs mid-open', async () => {
+    const conn = connect('peek-mid-open-reset')
+    const inflight = conn.open()
+    // Observe before reset() attaches its own `.then(db => db.close(...))`,
+    // so Promise FIFO order verifies open()'s `dbPromise !== attempt` guard
+    // directly rather than reset()'s fallback close.
+    const observed = inflight.then(db => ({
+      peek: conn.peek(),
+      isOpen: db.isOpen(),
+    }))
+    conn.reset()
+
+    expect(await observed).toEqual({ peek: null, isOpen: false })
+    expect(conn.peek()).toBeNull()
+    conn.reset()
+
+    const conn2 = connect('peek-mid-open-reset-reopen')
+    const firstInflight = conn2.open()
+    conn2.reset()
+    const second = await conn2.open()
+    const first = await firstInflight
+    expect(first.isOpen()).toBe(false)
+    expect(conn2.peek()).toBe(second)
+    expect(second.isOpen()).toBe(true)
+    conn2.reset()
+  })
 })
 
 // The policy: any drift between the declaration and the stored database deletes

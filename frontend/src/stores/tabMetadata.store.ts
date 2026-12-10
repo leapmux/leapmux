@@ -12,7 +12,7 @@ import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
 import { AgentStartupPromptSchema, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { assertNever } from '~/lib/assertNever'
-import { KEY_TAB_MRU, onStorageAccountChange, sessionStorageGet, sessionStorageSet, storageAccountId, storageAccountUserId } from '~/lib/browserStorage'
+import { KEY_TAB_MRU, localStorageGet, localStorageHas, localStorageRemove, localStorageSetIfChanged, onStorageAccountChange, onStorageChanged, STORAGE_DEDUP_REFRESH_INTERVAL_MS, storageAccountId, storageAccountUserId, storedKeyFor } from '~/lib/browserStorage'
 import { hlcIsZero } from '~/lib/crdt/hlc'
 import { assignDefined } from '~/lib/jsonPick'
 import { sameKeys } from '~/lib/sameKeys'
@@ -80,7 +80,7 @@ export interface SharedMeta {
    * the CRDT (two devices should not fight over which tab was touched last) and
    * never reaches the projection; it orders the MRU views within one client.
    *
-   * Persisted to sessionStorage as `KEY_TAB_MRU` (`Record<tabId, number>`) so a
+   * Persisted to IndexedDB as `KEY_TAB_MRU` (`Record<tabId, number>`) so a
    * reload restores the prior ordering instead of leaving every tab at zero. A
    * zero score after reload used to make `mruHead` silently fall back to
    * `tabs[0]` (position order), which corrupted close-promotion, `mruOrder`, and
@@ -442,7 +442,7 @@ function sameStoredValue(prev: unknown, next: unknown): boolean {
  * Exact-match (a singleton), not a templated prefix family: see `KEY_TAB_MRU`.
  */
 function loadMru(): { stamps: Record<string, number>, max: number } {
-  const raw = sessionStorageGet<unknown>(KEY_TAB_MRU)
+  const raw = localStorageGet<unknown>(KEY_TAB_MRU)
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     return { stamps: {}, max: 0 }
   const stamps: Record<string, number> = {}
@@ -472,28 +472,61 @@ function mruSnapshot(byTabId: Record<string, TabMetadata>): Record<string, numbe
   return mru
 }
 
+function sameNumericRecord(existing: unknown, incoming: unknown): boolean {
+  if (typeof existing !== 'object' || existing === null || Array.isArray(existing))
+    return false
+  if (typeof incoming !== 'object' || incoming === null || Array.isArray(incoming))
+    return false
+  return shallowEqual(existing as Record<string, unknown>, incoming as Record<string, unknown>)
+}
+
 /**
- * Write the MRU stamp map back, deduped against the last value written.
+ * Write the MRU stamp map back to IndexedDB via {@link localStorageSetIfChanged}
+ * so long-lived sessions refresh the 30-day TTL periodically without churning
+ * storage on every click, while staying consistent with cross-tab broadcasts.
  *
- * Every mutation that changes an `mru` field (`touchMru`) or the live row set
- * (`remove`, `dropTabs`) calls this. The map is small (one entry per tab) and
- * `touchMru` is already a no-op at the head, so writes happen only on genuine
- * ordering changes. It additionally skips when nothing carries an `mru` stamp
- * yet — the very first activation writes, a metadata-only `patch` never does.
- *
- * `initialJson` primes the dedupe cache with the canonical serialisation of the
- * seed the store was constructed from, so the first mutation after a clean
- * reload rewrites only if it genuinely changes the map.
+ * When the map becomes empty, removes `KEY_TAB_MRU` if present rather than
+ * persisting an empty object.
  */
-function createMruPersister(initialJson: string) {
-  let lastWritten = initialJson
-  return (byTabId: Record<string, TabMetadata>) => {
+function createMruPersister() {
+  let lastSyncedAt = Date.now()
+  let mirrorDirty = false
+
+  function persist(byTabId: Record<string, TabMetadata>): void {
     const mru = mruSnapshot(byTabId)
-    const json = JSON.stringify(mru)
-    if (json === lastWritten)
+    const now = Date.now()
+    if (Object.keys(mru).length === 0) {
+      if (localStorageHas(KEY_TAB_MRU))
+        localStorageRemove(KEY_TAB_MRU)
+      lastSyncedAt = now
+      mirrorDirty = false
       return
-    lastWritten = json
-    sessionStorageSet(KEY_TAB_MRU, mru)
+    }
+    localStorageSetIfChanged(KEY_TAB_MRU, mru, STORAGE_DEDUP_REFRESH_INTERVAL_MS, sameNumericRecord)
+    lastSyncedAt = now
+    mirrorDirty = false
+  }
+
+  return {
+    persist,
+    /**
+     * O(1) guard for the `touchMru` head-hit fast path: avoids walking `byTabId`
+     * on every focus click while no peer tab touched `KEY_TAB_MRU` and the TTL
+     * refresh interval has not elapsed.
+     */
+    refreshHeadIfDue(byTabId: Record<string, TabMetadata>): void {
+      if (
+        !mirrorDirty
+        && Date.now() - lastSyncedAt < STORAGE_DEDUP_REFRESH_INTERVAL_MS
+        && localStorageHas(KEY_TAB_MRU)
+      ) {
+        return
+      }
+      persist(byTabId)
+    },
+    markDirty(): void {
+      mirrorDirty = true
+    },
   }
 }
 
@@ -513,7 +546,7 @@ export function createTabMetadataStore() {
   // sequence (auth → WebSocket → projection fills) means `mruHead` is consulted
   // during render before a CRDT-gated hook could rehydrate it, so a lazy/hook
   // read-back would race render and lose. An empty seed (first run, or the
-  // sessionStorage key expired) leaves the counter at zero, matching the old
+  // IndexedDB key expired) leaves the counter at zero, matching the old
   // behaviour. See the `mru` field doc for why this is persisted at all.
   const { stamps: seedStamps, max: seedMax } = loadMru()
   const seedByTabId: Record<string, TabMetadata> = Object.fromEntries(
@@ -522,7 +555,7 @@ export function createTabMetadataStore() {
       { mru },
     ] satisfies [string, TabMetadata]),
   )
-  let persistMru = createMruPersister(JSON.stringify(mruSnapshot(seedByTabId)))
+  let persistMru = createMruPersister()
 
   const [state, setState] = createStore<{ userId: StorageAccount | null, accountGeneration: number, byTabId: Record<string, TabMetadata> }>({
     userId: storageAccountId(),
@@ -550,7 +583,7 @@ export function createTabMetadataStore() {
     ]))
     titleEpochs.clear()
     mruCounter = max
-    persistMru = createMruPersister(JSON.stringify(mruSnapshot(byTabId)))
+    persistMru = createMruPersister()
     for (const epochs of Object.values(liveEpochs))
       epochs.clear()
     batch(() => setState(reconcile({
@@ -559,8 +592,21 @@ export function createTabMetadataStore() {
       byTabId,
     })))
   })
-  if (getOwner())
-    onCleanup(unsubscribe)
+  const unsubscribeChanges = onStorageChanged((keys) => {
+    if (keys === null) {
+      persistMru.markDirty()
+      return
+    }
+    const storedKey = storedKeyFor(KEY_TAB_MRU)
+    if (storedKey !== null && keys.has(storedKey))
+      persistMru.markDirty()
+  })
+  if (getOwner()) {
+    onCleanup(() => {
+      unsubscribe()
+      unsubscribeChanges()
+    })
+  }
 
   const recordTitleWrite = (tabId: string, fields: TabMetadata) => {
     if (fields.title !== undefined)
@@ -702,7 +748,7 @@ export function createTabMetadataStore() {
         delete s.byTabId[tabId]
       }))
       forgetLiveEpochs(tabId)
-      persistMru(state.byTabId)
+      persistMru.persist(state.byTabId)
     },
 
     /**
@@ -732,7 +778,7 @@ export function createTabMetadataStore() {
       }))
       for (const tabId of retired)
         forgetLiveEpochs(tabId)
-      persistMru(state.byTabId)
+      persistMru.persist(state.byTabId)
     },
 
     /**
@@ -754,11 +800,14 @@ export function createTabMetadataStore() {
      * every tab at zero — see the `mru` field doc.
      */
     touchMru(tabId: string): number {
-      if (state.byTabId[tabId]?.mru === mruCounter)
+      if (state.byTabId[tabId]?.mru === mruCounter) {
+        if (mruCounter > 0)
+          persistMru.refreshHeadIfDue(state.byTabId)
         return mruCounter
+      }
       mruCounter += 1
       this.patch(tabId, { mru: mruCounter })
-      persistMru(state.byTabId)
+      persistMru.persist(state.byTabId)
       return mruCounter
     },
   }
@@ -881,7 +930,10 @@ export function useClearChildCompletionNotifications(
 export function useMetadataSweep(
   crdtState: () => UserCrdtState | null,
   metadata: TabMetadataStore,
-  onRetire?: (tabIds: ReadonlySet<string>) => void,
+  opts: {
+    isBootstrapped: () => boolean
+    onRetire?: (tabIds: ReadonlySet<string>) => void
+  },
 ): void {
   // The CRDT state identifies its tenant in RAW Hub user ids; the store tracks the
   // composed STORAGE account its rows live under. The memo compares the two in
@@ -916,29 +968,27 @@ export function useMetadataSweep(
   let owner = metadata.state.userId
   let accountGeneration = metadata.state.accountGeneration
 
-  // Whether the CRDT has reported a non-empty tab set yet. A cold start
-  // publishes an EMPTY manager and fills it from the server a moment later, so
-  // the seeded ids must not be retired against that first empty state -- every
-  // restored MRU stamp would go, for tabs that are about to arrive.
-  let sawTabs = false
-
   createEffect(() => {
     const nextOwner = metadata.state.userId
     if (nextOwner !== owner || metadata.state.accountGeneration !== accountGeneration) {
       owner = nextOwner
       accountGeneration = metadata.state.accountGeneration
       seen = new Set(Object.keys(metadata.state.byTabId))
-      sawTabs = false
     }
     const snapshot = liveTabIdSet()
+    if (!opts.isBootstrapped()) {
+      // Record warm-checkpoint tabs in `seen` before canonical bootstrap lands
+      // so checkpoint-only tabs closed offline are retired once canonical state
+      // arrives without them.
+      if (snapshot) {
+        for (const tabId of snapshot.live)
+          seen.add(tabId)
+      }
+      return
+    }
     if (!snapshot)
       return
     const live = snapshot.live
-    if (!sawTabs) {
-      if (live.size === 0)
-        return
-      sawTabs = true
-    }
     const retired = new Set<string>()
     for (const tabId of seen) {
       if (!live.has(tabId))
@@ -949,7 +999,7 @@ export function useMetadataSweep(
     for (const tabId of live)
       seen.add(tabId)
     if (retired.size > 0)
-      onRetire?.(retired)
+      opts.onRetire?.(retired)
     metadata.dropTabs(retired)
   })
 }

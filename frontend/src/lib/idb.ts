@@ -117,6 +117,8 @@ export type IdbStores = Record<string, string>
 export interface IdbConnection<T extends Dexie = Dexie> {
   /** Open (or reuse) the connection. Rejects on open failure; the cache is cleared so a later call retries. */
   open: () => Promise<T>
+  /** Return the already-open, shape-verified connection synchronously, or null when not open. */
+  peek: () => T | null
   /** Visible for testing: forget the cached connection (e.g. after swapping the IDBFactory). */
   reset: () => void
 }
@@ -368,6 +370,7 @@ export function createIdbConnection<T extends Dexie = Dexie>(
   { onSchemaMismatch = 'recreate', openTimeoutMs }: { onSchemaMismatch?: 'recreate' | 'reject', openTimeoutMs?: number } = {},
 ): IdbConnection<T> {
   let dbPromise: Promise<Dexie> | null = null
+  let openDb: Dexie | null = null
 
   /**
    * Whether `db` is the database the declaration asks for.
@@ -530,8 +533,10 @@ export function createIdbConnection<T extends Dexie = Dexie>(
       // no reason while the discarded handle stayed open.
       let attempt: Promise<Dexie>
       const invalidate = (): void => {
-        if (dbPromise === attempt)
+        if (dbPromise === attempt) {
           dbPromise = null
+          openDb = null
+        }
       }
       attempt = openOnce()
         .catch(async (err: unknown) => {
@@ -558,11 +563,19 @@ export function createIdbConnection<T extends Dexie = Dexie>(
           // DatabaseClosedError -- and every call site here swallows, so both
           // stores would go quietly dead for the page's lifetime.
           db.on('close', invalidate)
+          // A `reset()` while the open was in flight already cleared `dbPromise`;
+          // do not leak the superseded handle into `openDb` and close it cleanly.
+          if (dbPromise !== attempt) {
+            db.close({ disableAutoOpen: true })
+            return db
+          }
           // Closes the window between the shape check and the line above: a
           // close that landed in it fired no handler and would leave a dead
           // handle cached.
           if (!db.isOpen())
             invalidate()
+          else
+            openDb = db
           return db
         })
       void attempt.catch(invalidate)
@@ -571,13 +584,20 @@ export function createIdbConnection<T extends Dexie = Dexie>(
     return dbPromise as Promise<T>
   }
 
+  function peek(): T | null {
+    return openDb !== null && openDb.isOpen()
+      ? (openDb as T)
+      : null
+  }
+
   function reset(): void {
     // Nulled FIRST, so the `close` handler's identity check sees a mismatch and
     // does not clear a promise a concurrent open() may already have installed.
     const current = dbPromise
     dbPromise = null
+    openDb = null
     void current?.then(db => db.close({ disableAutoOpen: true })).catch(() => {})
   }
 
-  return { open, reset }
+  return { open, peek, reset }
 }

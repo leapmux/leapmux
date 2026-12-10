@@ -209,7 +209,7 @@ function mountBookkeeping() {
         activeWorkspaceId: active(),
         userId: 'usertest',
         workspaceState: workspaceStore.state,
-        savedWorkspaceId: undefined,
+        savedWorkspaceIds: [],
       })
       if (decision.kind === 'adopt')
         switchWorkspace(decision.workspaceId)

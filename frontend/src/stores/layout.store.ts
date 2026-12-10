@@ -504,6 +504,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   const localTreeFor = (workspaceId: string): LayoutNodeLocal | undefined =>
     localTrees().get(workspaceId)
 
+  const hasProjectedTreeFor = (workspaceId: string): boolean =>
+    localTreeFor(workspaceId) !== undefined
+
+  const hasProjectedTreeMemo = createMemo(() => hasProjectedTreeFor(opts.getWorkspaceId() ?? ''))
+
   // FROZEN, not merely typed `readonly`. This array is handed to every caller
   // that asks about the same node -- `getAllTileIds`, `tileOrderFor`, and any
   // workspace sharing that subtree -- so an in-place `sort()`/`reverse()` by one
@@ -746,14 +751,15 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     /**
      * Has the active workspace's layout tree arrived in the projection?
      *
-     * The one question the center render gate and tab placement both ask,
-     * so they agree by construction: `localTrees` only holds trees the
-     * projection delivered, and `placementTileId()` answers `''` exactly
-     * when this answers false.
+     * Memoized so unrelated mutations in other workspaces do not wake observers
+     * (such as `useFocusInvariant`) when the boolean answer is unchanged.
      */
     hasProjectedTree(): boolean {
-      return localTreeFor(opts.getWorkspaceId() ?? '') !== undefined
+      return hasProjectedTreeMemo()
     },
+
+    /** Whether `workspaceId`'s main layout tree has arrived in the projection. */
+    hasProjectedTreeFor,
 
     splitTile,
 
@@ -832,8 +838,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
 export function useLayoutFocusSweep(
   projection: () => Projection | null,
   layoutStore: ReturnType<typeof createLayoutStore>,
+  isBootstrapped: () => boolean,
 ): void {
   const live = createMemo<ReadonlySet<string> | null>(() => {
+    if (!isBootstrapped())
+      return null
     const proj = projection()
     return proj
       ? new Set(proj.workspaces.keys())

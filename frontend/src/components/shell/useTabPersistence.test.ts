@@ -3,24 +3,48 @@ import type { TestBridgeHandle } from '~/test-support/crdtBridge'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from '~/components/shell/tabPersistenceKeys'
-import { createDedupedSessionWriter, useTabPersistence } from '~/components/shell/useTabPersistence'
+import { createDedupedStorageWriter, useTabPersistence } from '~/components/shell/useTabPersistence'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { KEY_TAB_MRU, sessionStorageGet, sessionStorageSet, storedKeyFor } from '~/lib/browserStorage'
+import {
+  deliverStorageChangeForTests,
+  hydrateStorageAccount,
+  KEY_TAB_MRU,
+  localStorageGet,
+  localStorageRemove,
+  localStorageSet,
+  mirrorEntryForTests,
+  resetBrowserStorageForTests,
+  setStorageAccount,
+  setStorageAccountForTests,
+  storageAccountFor,
+  storedKeyFor,
+  TEST_HUB,
+} from '~/lib/browserStorage'
 import { setCRDTBridge } from '~/lib/crdt'
 import { emitAddTab, emitMoveTabToWorkspace, emitRemoveTab } from '~/stores/tabOps'
-import { seedWorkspace, withTestBridge } from '~/test-support/crdtBridge'
+import { flush, inRoot } from '~/test-support/async'
+import { seedWorkspace, TEST_USER_ID, withTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 beforeEach(() => {
-  sessionStorage.clear()
+  resetBrowserStorageForTests()
+  setStorageAccountForTests(TEST_USER_ID)
 })
 
 afterEach(() => {
-  sessionStorage.clear()
+  resetBrowserStorageForTests()
   setCRDTBridge(null)
 })
 
 const WS = 'ws-persist'
+
+interface WithPersistenceOpts {
+  loading?: boolean
+  hasWorkspace?: () => boolean
+  hasProjectedTree?: () => boolean
+  isBootstrapped?: () => boolean
+  isSettled?: () => boolean
+}
 
 /**
  * Mount the persistence writers over a real bridge, run `body`, then flush a
@@ -31,21 +55,24 @@ async function withPersistence(
     rootTileId: string
     harness: TestBridgeHandle
   }) => void,
-  opts: { loading?: boolean } = {},
+  opts: WithPersistenceOpts = {},
 ): Promise<void> {
   await withTestBridge(async (harness) => {
     await new Promise<void>((resolve, reject) => {
       createRoot((dispose) => {
         const stores = createTestTabStores(WS)
         // `loading` here means "the bootstrap has not delivered this workspace
-        // yet", which is exactly what the writers now gate on.
-        const [bootstrapped] = createSignal(!(opts.loading ?? false))
+        // yet", which is exactly what the writers require.
+        const [ready] = createSignal(!(opts.loading ?? false))
         useTabPersistence({
           selection: stores.selection,
           layoutStore: stores.layoutStore,
           floatingWindowStore: stores.floatingWindowStore,
           getActiveWorkspaceId: () => WS,
-          hasWorkspace: () => bootstrapped(),
+          hasWorkspace: opts.hasWorkspace ?? (() => ready()),
+          hasProjectedTree: opts.hasProjectedTree ?? (() => ready()),
+          isBootstrapped: opts.isBootstrapped ?? (() => ready()),
+          isSettled: opts.isSettled ?? (() => ready()),
         })
         try {
           body({ ...stores, rootTileId: harness.rootTileId, harness })
@@ -55,7 +82,7 @@ async function withPersistence(
           reject(err)
           return
         }
-        // Let the persistence effects run before we read sessionStorage.
+        // Let the persistence effects run before we read IndexedDB mirror.
         queueMicrotask(() => {
           dispose()
           resolve()
@@ -66,13 +93,13 @@ async function withPersistence(
 }
 
 /**
- * These three pointers are per-client and never enter the CRDT, so
- * sessionStorage is the only thing carrying them across a page RELOAD. Within a
- * session `tabSelection` holds them and they now survive a workspace switch on
- * their own -- they used to ride along in the registry snapshot.
+ * These three pointers are per-client and never enter the CRDT, so IndexedDB
+ * is the only thing carrying them across a reload, new browser tab, or Desktop
+ * restart. Within a session `tabSelection` holds them and they survive a
+ * workspace switch on their own.
  *
- * Which workspace is active is NOT persisted here; that moved to
- * `createWorkspaceSwitcher`, which writes it to the durable registry.
+ * Which workspace is active is NOT persisted here; `createWorkspaceSwitcher`
+ * writes the workspace MRU stack (`KEY_WORKSPACE_MRU`).
  */
 describe('useTabPersistence', () => {
   it('persists the workspace active tab key', async () => {
@@ -92,7 +119,7 @@ describe('useTabPersistence', () => {
       selection.setActiveById(TabType.AGENT, 'second')
       expect(view.forWorkspace(WS)).toHaveLength(2)
     })
-    expect(sessionStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
+    expect(localStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
   })
 
   it('persists per-tile active tabs', async () => {
@@ -105,7 +132,7 @@ describe('useTabPersistence', () => {
       })
       selection.setActiveById(TabType.AGENT, 'a')
     })
-    const raw = sessionStorageGet<string>(tileActiveTabsKey(WS))
+    const raw = localStorageGet<string>(tileActiveTabsKey(WS))
     expect(raw, 'tileActiveTabs key present').not.toBeUndefined()
     expect(Object.values(JSON.parse(raw!))).toContain(`${TabType.AGENT}:a`)
   })
@@ -116,7 +143,7 @@ describe('useTabPersistence', () => {
       rootTileId = ctx.rootTileId
       ctx.layoutStore.setFocusedTile(ctx.rootTileId)
     })
-    expect(sessionStorageGet<string>(focusedTileKey(WS))).toBe(rootTileId)
+    expect(localStorageGet<string>(focusedTileKey(WS))).toBe(rootTileId)
   })
 
   /**
@@ -138,8 +165,8 @@ describe('useTabPersistence', () => {
       // Deliberately no setFocusedTile: `focusedTileId()` would still answer
       // with the first leaf, which is exactly what must not be persisted.
     })
-    expect(sessionStorageGet(activeTabKey(WS)), 'the active tab IS a real choice').not.toBeUndefined()
-    expect(sessionStorageGet(focusedTileKey(WS)), 'focus was never chosen').toBeUndefined()
+    expect(localStorageGet(activeTabKey(WS)), 'the active tab IS a real choice').not.toBeUndefined()
+    expect(localStorageGet(focusedTileKey(WS)), 'focus was never chosen').toBeUndefined()
   })
 
   // The restore path is mid-clear while a workspace loads; writing then would
@@ -155,9 +182,9 @@ describe('useTabPersistence', () => {
       selection.setActiveById(TabType.AGENT, 'a')
       layoutStore.setFocusedTile(rootTileId)
     }, { loading: true })
-    expect(sessionStorageGet(activeTabKey(WS))).toBeUndefined()
-    expect(sessionStorageGet(focusedTileKey(WS))).toBeUndefined()
-    expect(sessionStorageGet(tileActiveTabsKey(WS))).toBeUndefined()
+    expect(localStorageGet(activeTabKey(WS))).toBeUndefined()
+    expect(localStorageGet(focusedTileKey(WS))).toBeUndefined()
+    expect(localStorageGet(tileActiveTabsKey(WS))).toBeUndefined()
   })
 
   // Regression: the writers used to share `workspaceLoading` with the paint
@@ -166,26 +193,112 @@ describe('useTabPersistence', () => {
   // projection, and both derived effects fell through to their clear branch --
   // deleting last session's keys while `restoreTabSelection`, gated on the
   // projection, had not yet spent its one attempt to read them.
-  //
-  // The gate is NOT what makes this safe, though it was once described that
-  // way: it is not an ordering guarantee against the restore, which carries
-  // extra conditions of its own. What makes it safe is that nothing has been
-  // CHOSEN yet, so the writers touch nothing -- see the two tests below.
   it('does not delete a previous session\'s keys when the bootstrap has not landed', async () => {
-    sessionStorageSet(activeTabKey(WS), `${TabType.AGENT}:from-last-session`)
-    sessionStorageSet(tileActiveTabsKey(WS), JSON.stringify({ 'tile-1': `${TabType.AGENT}:from-last-session` }))
+    localStorageSet(activeTabKey(WS), `${TabType.AGENT}:from-last-session`)
+    localStorageSet(tileActiveTabsKey(WS), JSON.stringify({ 'tile-1': `${TabType.AGENT}:from-last-session` }))
     // No tabs and no projection for this workspace -- exactly the state the
     // watchdog used to open the writers against.
     await withPersistence(({ view }) => {
       expect(view.forWorkspace(WS), 'the projection really is empty').toHaveLength(0)
     }, { loading: true })
-    expect(sessionStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:from-last-session`)
-    expect(sessionStorageGet(tileActiveTabsKey(WS))).not.toBeUndefined()
+    expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:from-last-session`)
+    expect(localStorageGet(tileActiveTabsKey(WS))).not.toBeUndefined()
   })
 
-  // Closing the LAST tab must erase the pointer, not leave it naming a dead tab:
-  // the next load's `restoreTabSelection` reads `hasStoredState` off it and
-  // spends its one restore attempt applying a previous session's selection.
+  it.each([
+    {
+      label: 'isBootstrapped is false',
+      overrides: {
+        isBootstrapped: () => false,
+      },
+    },
+    {
+      label: 'hasProjectedTree is false',
+      overrides: {
+        hasProjectedTree: () => false,
+      },
+    },
+  ])('does not clobber IndexedDB while $label', async ({ overrides }) => {
+    const savedTileActives = JSON.stringify({
+      'main-tile': `${TabType.AGENT}:a1`,
+      'tile-2': `${TabType.AGENT}:a2`,
+    })
+    localStorageSet(activeTabKey(WS), `${TabType.AGENT}:a2`)
+    localStorageSet(tileActiveTabsKey(WS), savedTileActives)
+    localStorageSet(focusedTileKey(WS), 'tile-2')
+
+    await withPersistence(({ layoutStore, rootTileId }) => {
+      emitAddTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: rootTileId,
+        position: 'a',
+      })
+      layoutStore.setFocusedTile(rootTileId, WS)
+    }, {
+      isBootstrapped: () => true,
+      hasWorkspace: () => true,
+      hasProjectedTree: () => true,
+      isSettled: () => true,
+      ...overrides,
+    })
+
+    expect(localStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:a2`)
+    expect(localStorageGet<string>(tileActiveTabsKey(WS))).toBe(savedTileActives)
+    expect(localStorageGet<string>(focusedTileKey(WS))).toBe('tile-2')
+  })
+
+  it('blocks persistence while isSettled is false and writes once restore settles', async () => {
+    const savedTileActives = JSON.stringify({ 'main-tile': `${TabType.AGENT}:a2` })
+    localStorageSet(activeTabKey(WS), `${TabType.AGENT}:a2`)
+    localStorageSet(tileActiveTabsKey(WS), savedTileActives)
+    localStorageSet(focusedTileKey(WS), 'tile-2')
+
+    await withTestBridge(async (harness) => {
+      const [settled, setSettled] = createSignal(false)
+      await inRoot(async () => {
+        const stores = createTestTabStores(WS)
+        const rootTileId = harness.rootTileId
+        useTabPersistence({
+          selection: stores.selection,
+          layoutStore: stores.layoutStore,
+          floatingWindowStore: stores.floatingWindowStore,
+          getActiveWorkspaceId: () => WS,
+          hasWorkspace: () => true,
+          hasProjectedTree: () => true,
+          isBootstrapped: () => true,
+          isSettled: () => settled(),
+        })
+
+        emitAddTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: rootTileId,
+          position: 'a',
+        })
+        stores.layoutStore.setFocusedTile(rootTileId, WS)
+        await flush()
+
+        // Still unsettled: IndexedDB must stay untouched.
+        expect(localStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:a2`)
+        expect(localStorageGet<string>(tileActiveTabsKey(WS))).toBe(savedTileActives)
+        expect(localStorageGet<string>(focusedTileKey(WS))).toBe('tile-2')
+
+        // Once settled flips true, persistence writes current state.
+        setSettled(true)
+        await flush()
+
+        expect(localStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:a1`)
+        expect(JSON.parse(localStorageGet<string>(tileActiveTabsKey(WS))!))
+          .toEqual({ [rootTileId]: `${TabType.AGENT}:a1` })
+        expect(localStorageGet<string>(focusedTileKey(WS))).toBe(rootTileId)
+      })
+    }, { workspaceId: WS })
+  })
+
+  // Closing the LAST tab must erase the pointer, not leave it identifying a dead
+  // tab: the next load's `restoreTabSelection` reads the stored key and spends
+  // its restore pass applying a previous session's selection.
   //
   // The tab has to be genuinely chosen and then genuinely closed. Nothing in
   // the store rewrites `activeByWorkspace` on a close -- a tombstone is a CRDT
@@ -206,7 +319,7 @@ describe('useTabPersistence', () => {
       expect(selection.state.activeByWorkspace[WS], 'but the pointer outlived its tab')
         .toBe(`${TabType.AGENT}:only`)
     })
-    expect(sessionStorageGet(activeTabKey(WS))).toBeUndefined()
+    expect(localStorageGet(activeTabKey(WS))).toBeUndefined()
   })
 
   // The per-tile half of the same reclamation. `activeByTile` is swept only for
@@ -224,7 +337,7 @@ describe('useTabPersistence', () => {
       expect(selection.state.activeByTile[rootTileId], 'the tile pointer outlived its tab')
         .toBe(`${TabType.AGENT}:only`)
     })
-    expect(sessionStorageGet(tileActiveTabsKey(WS))).toBeUndefined()
+    expect(localStorageGet(tileActiveTabsKey(WS))).toBeUndefined()
   })
 
   // Closing the ACTIVE tab of a workspace that still has others. The pointer is
@@ -260,7 +373,7 @@ describe('useTabPersistence', () => {
     })
     // 'second' -- the most recently used survivor. NOT 'third' (dead), and not
     // 'first', which is what a zero-MRU fallback picks.
-    expect(sessionStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
+    expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
   })
 
   // A tab dragged to another workspace is still LIVE, so a liveness check alone
@@ -289,20 +402,18 @@ describe('useTabPersistence', () => {
       expect(selection.state.activeByWorkspace[WS], 'the pointer still names the departed tab')
         .toBe(`${TabType.AGENT}:moves`)
     })
-    expect(sessionStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:stays`)
+    expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:stays`)
   })
 
   // The reload window: the workspace is projected with its tabs, but nothing has
-  // been chosen yet because `restoreTabSelection` has not run. The MRU stamps
-  // ARE persisted (`KEY_TAB_MRU`, seeded eagerly by `createTabMetadataStore`), so
-  // `activeKeyForWorkspace`'s healed `mruHead` is the genuinely most-recent tab
-  // rather than a synthesised first-tab. Persisting that answer is idempotent —
-  // it is the same key `restore()` would apply — so the writer no longer needs
-  // to no-op in this window; it simply persists the healed head.
+  // been chosen yet because `restoreTabSelection` had nothing stored. The MRU
+  // stamps ARE persisted (`KEY_TAB_MRU`, seeded eagerly by
+  // `createTabMetadataStore`), so `activeKeyForWorkspace`'s healed `mruHead` is
+  // the genuinely most-recent tab rather than a synthesised first-tab.
   it('persists the healed MRU head when nothing has been chosen, seeded from the prior session', async () => {
     // Seed the prior session's MRU (keyed by raw tab id, like `byTabId`):
     // 'second' was touched last (higher stamp).
-    sessionStorageSet(KEY_TAB_MRU, { first: 1, second: 2 })
+    localStorageSet(KEY_TAB_MRU, { first: 1, second: 2 })
     await withPersistence(({ selection, view, rootTileId }) => {
       emitAddTab({
         type: TabType.AGENT,
@@ -321,15 +432,12 @@ describe('useTabPersistence', () => {
       // The healed head is the MRU tab, NOT position-order `first`.
       expect(selection.activeKeyForWorkspace(WS)).toBe(`${TabType.AGENT}:second`)
     })
-    expect(sessionStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
+    expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
   })
 
-  // Same window, per-tile half. The healed per-tile pointer is persisted too —
-  // there is no longer a "nothing chosen, so clear" branch that could destroy the
-  // snapshot the restore was about to read. The healed answer is the tile's MRU
-  // head, seeded from the prior session.
+  // Same window, per-tile half. The healed per-tile pointer is persisted too.
   it('persists the healed per-tile pointer when nothing has been chosen', async () => {
-    sessionStorageSet(KEY_TAB_MRU, { first: 1 })
+    localStorageSet(KEY_TAB_MRU, { first: 1 })
     await withPersistence(({ selection, rootTileId }) => {
       emitAddTab({
         type: TabType.AGENT,
@@ -339,7 +447,7 @@ describe('useTabPersistence', () => {
       })
       expect(selection.state.activeByTile[rootTileId], 'nothing chosen yet').toBeUndefined()
     })
-    const raw = sessionStorageGet<string>(tileActiveTabsKey(WS))
+    const raw = localStorageGet<string>(tileActiveTabsKey(WS))
     expect(raw, 'tileActiveTabs key present').not.toBeUndefined()
     expect(Object.values(JSON.parse(raw!))).toContain(`${TabType.AGENT}:first`)
   })
@@ -349,9 +457,9 @@ describe('useTabPersistence', () => {
   // delete what the previous session recorded. Pins the asymmetry above so a
   // later "make them all symmetric" pass cannot silently break it.
   it('does NOT clear the focused-tile key just because nothing is focused yet', async () => {
-    sessionStorageSet(focusedTileKey(WS), 'tile-from-last-session')
+    localStorageSet(focusedTileKey(WS), 'tile-from-last-session')
     await withPersistence(() => {})
-    expect(sessionStorageGet(focusedTileKey(WS))).toBe('tile-from-last-session')
+    expect(localStorageGet(focusedTileKey(WS))).toBe('tile-from-last-session')
   })
 
   // `activeByTile` is keyed by globally-unique tile id and therefore now spans
@@ -370,7 +478,7 @@ describe('useTabPersistence', () => {
       // A tile id from some other workspace's tree.
       selection.restore('other-ws', null, { 'tile-elsewhere': `${TabType.AGENT}:elsewhere` })
     })
-    const parsed = JSON.parse(sessionStorageGet<string>(tileActiveTabsKey(WS))!)
+    const parsed = JSON.parse(localStorageGet<string>(tileActiveTabsKey(WS))!)
     expect(parsed['tile-elsewhere']).toBeUndefined()
   })
 
@@ -398,20 +506,20 @@ describe('useTabPersistence', () => {
       selection.setActiveById(TabType.AGENT, 'main')
       selection.setActiveById(TabType.AGENT, 'floating')
     })
-    const parsed = JSON.parse(sessionStorageGet<string>(tileActiveTabsKey(WS))!)
+    const parsed = JSON.parse(localStorageGet<string>(tileActiveTabsKey(WS))!)
     expect(parsed[windowTileId]).toBe(`${TabType.AGENT}:floating`)
   })
 })
 
 // The cache is a second record of what is stored, so it can disagree with the
-// store. `sessionStorageSet` re-stamps the TTL on every write, and a skipped
+// store. `localStorageSet` re-stamps the TTL on every write, and a skipped
 // write skipped the stamp too: a tab open past the key's 30-day TTL had its
 // entry collected by the sweep while the cache still reported it as written, so
 // the effect never wrote it again and the next reload reopened on the default
 // tab with no error anywhere.
-describe('createDedupedSessionWriter', () => {
+describe('createDedupedStorageWriter', () => {
   const KEY = activeTabKey(WS)
-  const storedAt = () => JSON.parse(sessionStorage.getItem(storedKeyFor(KEY)!)!).e as number
+  const storedAt = () => mirrorEntryForTests(storedKeyFor(KEY)!)!.e
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -422,32 +530,97 @@ describe('createDedupedSessionWriter', () => {
   })
 
   it('skips the repeated write of an unchanged value', () => {
-    const session = createDedupedSessionWriter()
-    session.write(KEY, 'a')
-    const first = storedAt()
+    createRoot((dispose) => {
+      const storage = createDedupedStorageWriter()
+      storage.write(KEY, 'a')
+      const first = storedAt()
 
-    vi.advanceTimersByTime(1000)
-    session.write(KEY, 'a')
+      vi.advanceTimersByTime(1000)
+      storage.write(KEY, 'a')
 
-    expect(storedAt()).toBe(first)
+      expect(storedAt()).toBe(first)
+      dispose()
+    })
   })
 
   it('writes again once the skip has gone stale, to re-stamp the TTL', () => {
-    const session = createDedupedSessionWriter()
-    session.write(KEY, 'a')
-    const first = storedAt()
+    createRoot((dispose) => {
+      const storage = createDedupedStorageWriter()
+      storage.write(KEY, 'a')
+      const first = storedAt()
 
-    vi.advanceTimersByTime(60 * 60 * 1000 + 1)
-    session.write(KEY, 'a')
+      vi.advanceTimersByTime(60 * 60 * 1000 + 1)
+      storage.write(KEY, 'a')
 
-    expect(storedAt()).toBeGreaterThan(first)
-    expect(sessionStorageGet<string>(KEY)).toBe('a')
+      expect(storedAt()).toBeGreaterThan(first)
+      expect(localStorageGet<string>(KEY)).toBe('a')
+      dispose()
+    })
   })
 
   it('writes a changed value at once, whatever the clock says', () => {
-    const session = createDedupedSessionWriter()
-    session.write(KEY, 'a')
-    session.write(KEY, 'b')
-    expect(sessionStorageGet<string>(KEY)).toBe('b')
+    createRoot((dispose) => {
+      const storage = createDedupedStorageWriter()
+      storage.write(KEY, 'a')
+      storage.write(KEY, 'b')
+      expect(localStorageGet<string>(KEY)).toBe('b')
+      dispose()
+    })
+  })
+
+  it('resets its dedupe cache on storage account change so Account B writes the same value', async () => {
+    vi.useRealTimers()
+    const accountA = storageAccountFor(TEST_HUB, 'usera')
+    const accountB = storageAccountFor(TEST_HUB, 'userb')
+
+    await hydrateStorageAccount(accountA)
+    setStorageAccount(accountA)
+
+    await inRoot(async () => {
+      const writer = createDedupedStorageWriter()
+
+      writer.write(KEY, 'a')
+      expect(localStorageGet<string>(KEY)).toBe('a')
+
+      await hydrateStorageAccount(accountB)
+      setStorageAccount(accountB)
+      expect(localStorageGet<string>(KEY)).toBeUndefined()
+
+      writer.write(KEY, 'a')
+      expect(localStorageGet<string>(KEY)).toBe('a')
+    })
+  })
+
+  it('re-writes an unchanged value within an hour after another tab overwrites or removes the key', () => {
+    createRoot((dispose) => {
+      try {
+        const storage = createDedupedStorageWriter()
+        storage.write(KEY, 'a')
+        expect(localStorageGet<string>(KEY)).toBe('a')
+
+        // Peer tab overwrites the key in shared IndexedDB.
+        localStorageSet(KEY, 'b')
+        deliverStorageChangeForTests(new Set([
+          storedKeyFor(KEY)!,
+        ]))
+        vi.advanceTimersByTime(1000)
+
+        storage.write(KEY, 'a')
+        expect(localStorageGet<string>(KEY)).toBe('a')
+
+        // Peer tab removes the key in shared IndexedDB.
+        localStorageRemove(KEY)
+        deliverStorageChangeForTests(new Set([
+          storedKeyFor(KEY)!,
+        ]))
+        vi.advanceTimersByTime(1000)
+
+        storage.write(KEY, 'a')
+        expect(localStorageGet<string>(KEY)).toBe('a')
+      }
+      finally {
+        dispose()
+      }
+    })
   })
 })

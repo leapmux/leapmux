@@ -8,7 +8,7 @@ import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createMemo, createSignal, onCleanup, onMount, untrack, useContext } from 'solid-js'
+import { batch, createMemo, createSignal, onCleanup, onMount, untrack, useContext } from 'solid-js'
 import { authClient } from '~/api/clients'
 import { isRetiredDesktopSessionBinding, retireDesktopSessionBinding } from '~/api/desktopSessionBinding'
 import { DESKTOP_SESSION_HEADER, isTauriApp, platformBridge } from '~/api/platformBridge'
@@ -515,8 +515,10 @@ export const AuthProvider: ParentComponent = (props) => {
       // owns the mirror now, so publishing this one would point the namespace
       // at an account the mirror no longer holds -- which `setStorageAccount`
       // would refuse anyway, loudly, in the middle of a sign-in.
-      if (generation !== authGeneration || opts.isCurrent?.() === false || isRetiredDesktopSessionBinding(incomingBinding))
+      if (generation !== authGeneration || opts.isCurrent?.() === false || isRetiredDesktopSessionBinding(incomingBinding)) {
+        prepared.cancel()
         return false
+      }
       if (!prepared.commit())
         return false
     }
@@ -543,28 +545,30 @@ export const AuthProvider: ParentComponent = (props) => {
       if (outgoing.userId)
         channelManager.closeAll()
     }
-    if (next && account)
-      setStorageAccount(account, { newSession: advanceScope })
-    if (!next && outgoingAccount) {
-      for (const listener of [...accountEndListeners]) {
-        try {
-          listener(outgoingAccount)
-        }
-        catch (err) {
-          log.error('authenticated account cleanup failed', { err })
+    batch(() => {
+      if (next && account)
+        setStorageAccount(account, { newSession: advanceScope })
+      if (!next && outgoingAccount) {
+        for (const listener of [...accountEndListeners]) {
+          try {
+            listener(outgoingAccount)
+          }
+          catch (err) {
+            log.error('authenticated account cleanup failed', { err })
+          }
         }
       }
-    }
-    if (!next || opts.desktopBinding !== undefined) {
-      adoptDesktopBinding(next
-        ? opts.desktopBinding ?? ''
-        : '')
-    }
-    if (advanceScope)
-      installWorkerTrustScope(nextId, account)
-    setIdentity(next && account
-      ? { user: next, storageAccount: account }
-      : null)
+      if (!next || opts.desktopBinding !== undefined) {
+        adoptDesktopBinding(next
+          ? opts.desktopBinding ?? ''
+          : '')
+      }
+      if (advanceScope)
+        installWorkerTrustScope(nextId, account)
+      setIdentity(next && account
+        ? { user: next, storageAccount: account }
+        : null)
+    })
     return true
   }
 

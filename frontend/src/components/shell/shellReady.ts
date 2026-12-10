@@ -7,7 +7,7 @@ export interface ShellReadyArgs {
   workspacesLoaded: boolean
   /** Section list load has completed (success or failure). */
   sectionsLoaded: boolean
-  /** How many workspaces the last successful-shaped list carried. */
+  /** How many selectable (non-archived) workspaces the last successful-shaped list carried. */
   workspaceCount: number
   /** Non-null when the last workspace list attempt failed. */
   workspaceError: string | null

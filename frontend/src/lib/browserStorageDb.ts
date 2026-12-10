@@ -153,6 +153,35 @@ export async function readKvPrefix(prefix: string): Promise<KvRow[]> {
   return readOrEmpty(db => db[TABLE].where('k').startsWith(prefix).toArray(), [])
 }
 
+/**
+ * Read exact `keys` and every row matching any of `prefixes` in one readonly
+ * IndexedDB transaction. Used by startup sync hydration to avoid opening one
+ * transaction per prefix family.
+ */
+export async function readKvKeysAndPrefixes(
+  keys: readonly string[],
+  prefixes: readonly string[],
+): Promise<KvRow[]> {
+  if (keys.length === 0 && prefixes.length === 0)
+    return []
+  return readOrEmpty(db => db.transaction('r', db[TABLE], async () => {
+    const [exact, ...families] = await Promise.all([
+      keys.length > 0
+        ? db[TABLE].bulkGet([...keys])
+        : Promise.resolve([]),
+      ...prefixes.map(prefix => db[TABLE].where('k').startsWith(prefix).toArray()),
+    ])
+    const rows: KvRow[] = []
+    for (const row of exact) {
+      if (row !== undefined)
+        rows.push(row)
+    }
+    for (const family of families)
+      rows.push(...family)
+    return rows
+  }), [])
+}
+
 /** One row, or undefined. */
 export async function readKvRow(key: string): Promise<KvRow | undefined> {
   return readOrEmpty<KvRow | undefined>(db => db[TABLE].get(key), undefined)
@@ -328,7 +357,7 @@ type KvTransform = (row: KvRow | undefined) => KvRow | undefined
 interface TransformResult { row: KvRow | undefined }
 
 type PendingOp
-  = | (PendingCommon & { kind: 'put', row: KvRow, monotonic: boolean })
+  = | (PendingCommon & { kind: 'put', row: KvRow, monotonic: boolean, replacesDelete: boolean })
     | (PendingCommon & { kind: 'delete', key: string })
     | (PendingCommon & {
       kind: 'transform'
@@ -339,15 +368,28 @@ type PendingOp
 
 let pending = new Map<string, PendingOp>()
 let flushScheduled = false
-let flushInFlight: Promise<void> | null = null
 /**
- * The batch `runFlush` swapped out of `pending` and has not settled yet.
+ * Batches `runFlush` swapped out of `pending` and has not settled yet, in
+ * dispatch order (oldest first).
  *
  * Held here because the swap happens BEFORE the first await, so a reset that
- * lands mid-flush cannot find those ops in `pending` any more -- and every one
- * of their `durable` promises would stay pending forever.
+ * lands mid-flush can settle every `durable` promise, and readers can see
+ * queued or in-flight writes while their transactions are running.
  */
-let inFlightBatch: Map<string, PendingOp> | null = null
+const inFlightBatches: Array<Map<string, PendingOp>> = []
+const inFlightPromises = new Set<Promise<void>>()
+/**
+ * FIFO tail promise serializing post-transaction settlement across concurrent
+ * hot-path batches so a later batch that fails early cannot settle before an
+ * earlier batch commits and be overwritten by the earlier batch's mirror update.
+ */
+let settlementTail: Promise<void> = Promise.resolve()
+/**
+ * Count of in-flight batches still awaiting `openKv()` before creating their
+ * `IDBTransaction`. While non-zero, newer batches wait instead of opening a
+ * transaction ahead of an earlier cold-opening batch.
+ */
+let awaitingOpen = 0
 /** Bumped by `resetKvForTests`, so a flush it abandoned cannot settle or publish. */
 let resetGeneration = 0
 /**
@@ -391,20 +433,25 @@ function enqueue(
 }
 
 export function enqueueKvPut(row: KvRow, opts: KvWriteOptions): StorageWrite {
-  return enqueue(row.k, (settles, superseded) => ({
-    kind: 'put',
-    row,
-    publish: opts.publish,
-    // A put that supersedes a pending delete replaces the row. Later puts in
-    // the same batch retain that replacement policy until the batch commits.
-    //
-    // A corrupt high-water mark can exceed every replacement from a fresh
-    // sequence. A later put must not restore the comparison that would reject
-    // the reset. Once this batch commits, a new batch applies its own merge policy.
-    monotonic: opts.monotonic === true
-      && (superseded === undefined || (superseded.kind === 'put' && superseded.monotonic)),
-    settles,
-  }))
+  return enqueue(row.k, (settles, superseded) => {
+    const replacesDelete = superseded !== undefined
+      && (superseded.kind === 'delete' || (superseded.kind === 'put' && superseded.replacesDelete))
+    return {
+      kind: 'put',
+      row,
+      publish: opts.publish,
+      // A put that supersedes a pending delete replaces the row. Later puts in
+      // the same batch retain that replacement policy until the batch commits.
+      //
+      // A corrupt high-water mark can exceed every replacement from a fresh
+      // sequence. A later put must not restore the comparison that would reject
+      // the reset. Once this batch commits, a new batch applies its own merge policy.
+      monotonic: opts.monotonic === true
+        && (superseded === undefined || (superseded.kind === 'put' && superseded.monotonic)),
+      replacesDelete,
+      settles,
+    }
+  })
 }
 
 export function enqueueKvDelete(key: string, opts: KvWriteOptions): StorageWrite {
@@ -443,13 +490,15 @@ export function enqueueKvTransform(
   })
 }
 
+function applyTransforms(transforms: readonly KvTransform[], row: KvRow | undefined): KvRow | undefined {
+  return transforms.reduce((current, apply) => apply(current), row)
+}
+
 export function applyKvPendingTransforms(key: string, row: KvRow | undefined): KvRow | undefined {
-  for (const op of [
-    inFlightBatch?.get(key),
-    pending.get(key),
-  ]) {
+  for (const batch of [...inFlightBatches, pending]) {
+    const op = batch.get(key)
     if (op?.kind === 'transform')
-      row = op.transforms.reduce((current, apply) => apply(current), row)
+      row = applyTransforms(op.transforms, row)
   }
   return row
 }
@@ -463,16 +512,46 @@ export function applyKvPendingTransforms(key: string, row: KvRow | undefined): K
  * this they would read the value the pending write is about to replace.
  */
 export function peekKvPending(key: string): { row: KvRow } | { removed: true } | undefined {
-  // The IN-FLIGHT batch counts too. `runFlush` swaps it out of `pending` before
-  // its first await, so between that swap and the commit a write is in neither
-  // the queue nor the database -- and a reader that missed it would answer with
-  // the row it is about to replace.
-  const op = pending.get(key) ?? inFlightBatch?.get(key)
+  // The IN-FLIGHT batches count too. `runFlush` swaps them out of `pending`
+  // before its first await, so between that swap and the commit a write is in
+  // neither `pending` nor the database -- and a reader that missed it would
+  // answer with the row it is about to replace.
+  let op = pending.get(key)
+  if (op === undefined) {
+    for (let i = inFlightBatches.length - 1; i >= 0; i--) {
+      const candidate = inFlightBatches[i]!.get(key)
+      if (candidate !== undefined) {
+        op = candidate
+        break
+      }
+    }
+  }
   if (op === undefined || op.kind === 'transform')
     return undefined
   return op.kind === 'put'
     ? { row: op.row }
     : { removed: true }
+}
+
+/**
+ * Latest queued or in-flight non-transform operation per key, for merging into
+ * a freshly hydrated mirror.
+ */
+export function listKvPendingForMirror(): Array<{ key: string, op: { row: KvRow, monotonic: boolean } | { removed: true } }> {
+  const latest = new Map<string, { row: KvRow, monotonic: boolean } | { removed: true }>()
+  const record = (batch: Map<string, PendingOp>) => {
+    for (const [key, op] of batch) {
+      if (op.kind === 'transform')
+        continue
+      latest.set(key, op.kind === 'put'
+        ? { row: op.row, monotonic: op.monotonic }
+        : { removed: true })
+    }
+  }
+  for (const batch of inFlightBatches)
+    record(batch)
+  record(pending)
+  return Array.from(latest, ([key, op]) => ({ key, op }))
 }
 
 /**
@@ -493,7 +572,7 @@ export function kvWriteEpoch(): number {
  * interval.
  */
 function scheduleFlush(): void {
-  if (flushScheduled || flushInFlight !== null)
+  if (flushScheduled || inFlightPromises.size > 0)
     return
   flushScheduled = true
   queueMicrotask(() => {
@@ -502,30 +581,89 @@ function scheduleFlush(): void {
   })
 }
 
-async function runFlush(): Promise<void> {
-  if (flushInFlight !== null || pending.size === 0)
-    return
+interface BatchResult {
+  landed: Set<string>
+  transformed: Map<string, TransformResult>
+}
+
+/**
+ * Synchronously open a native read-write transaction when the database is
+ * already warm and no earlier cold open is in flight. Returns `null` if the
+ * caller must fall back to the async cold-open path.
+ */
+function tryOpenHotTransaction(): IDBTransaction | null {
+  if (awaitingOpen !== 0)
+    return null
+  const hotDb = connection.peek()
+  if (hotDb === null)
+    return null
+  try {
+    return hotDb.backendDB().transaction(TABLE, 'readwrite')
+  }
+  catch {
+    return null
+  }
+}
+
+function runFlush(preOpenedTx?: IDBTransaction): Promise<void> {
+  if ((preOpenedTx === undefined && inFlightPromises.size > 0) || pending.size === 0)
+    return Promise.resolve()
   // Swapped out before the first await, so writes issued while this batch is in
-  // flight accumulate into a fresh map and are flushed after it settles rather
-  // than being lost or half-applied.
+  // flight accumulate into a fresh map and are flushed in order rather than
+  // being lost or half-applied.
   const batch = pending
   pending = new Map()
-  // Published so a reset can settle this batch. It is no longer reachable
-  // through `pending`, and a write whose durability never settles hangs the
-  // caller that awaited it.
-  inFlightBatch = batch
+  // Published so a reset can settle this batch and readers see in-flight ops.
+  inFlightBatches.push(batch)
 
   const generation = resetGeneration
-  flushInFlight = (async () => {
-    let result: Awaited<ReturnType<typeof applyBatch>> | undefined
-    const db = await openKv()
-    // The queue was reset while this batch was opening. `resetKvForTests`
-    // settled its ops and its database is not this one's, so it must not report.
-    if (generation !== resetGeneration)
-      return
-    if (db !== null) {
+  const removeInFlightBatch = () => {
+    const idx = inFlightBatches.indexOf(batch)
+    if (idx !== -1)
+      inFlightBatches.splice(idx, 1)
+  }
+
+  // Hot path: synchronously open a native IDBTransaction with zero await hops
+  // when the database is already open and no earlier cold open is pending.
+  const hotTx = preOpenedTx ?? tryOpenHotTransaction()
+  const hotPromise = hotTx !== null
+    ? applyBatchOnTransaction(hotTx, batch)
+    : null
+
+  // Chain settlement strictly in dispatch order so a later concurrent hot batch
+  // that fails early waits for earlier batches to settle before running
+  // `settleRow` and publishing.
+  const previousSettlement = settlementTail
+  let resolveSettlement!: () => void
+  const thisSettlement = new Promise<void>((resolve) => {
+    resolveSettlement = resolve
+  })
+  settlementTail = thisSettlement
+
+  async function executeBatch(): Promise<void> {
+    let result: BatchResult | undefined
+    try {
+      let batchPromise = hotPromise
       try {
-        result = await applyBatch(db, batch)
+        if (batchPromise === null) {
+          awaitingOpen++
+          let db: KvDb | null
+          try {
+            db = await openKv()
+          }
+          finally {
+            if (generation === resetGeneration)
+              awaitingOpen--
+          }
+          // The queue was reset while this batch was opening. `resetKvForTests`
+          // settled its ops and its database is not this one's, so it must not report.
+          if (generation !== resetGeneration)
+            return
+          if (db !== null)
+            batchPromise = applyBatchOnTransaction(db.backendDB().transaction(TABLE, 'readwrite'), batch)
+        }
+        if (batchPromise !== null)
+          result = await batchPromise
       }
       catch (err) {
         if (generation === resetGeneration) {
@@ -534,80 +672,164 @@ async function runFlush(): Promise<void> {
           ], err)
         }
       }
+      await previousSettlement
+      if (generation !== resetGeneration)
+        return
+      // The committed transforms are now part of the mirror's base row.
+      // Remove only this batch so optimistic reads replay remaining batches.
+      removeInFlightBatch()
+      for (const op of batch.values()) {
+        if (op.kind === 'transform') {
+          try {
+            op.settleRow(result?.transformed.get(op.key), row => applyTransforms(op.transforms, row))
+          }
+          catch (err) {
+            log.warn(`browser storage settle callback failed for ${op.key}`, err)
+          }
+        }
+        settleOp(op, result !== undefined)
+      }
+      if (result !== undefined) {
+        try {
+          publishCommitted(batch, result.landed)
+        }
+        catch (err) {
+          log.warn('browser storage broadcast publish failed', err)
+        }
+      }
     }
-    if (generation !== resetGeneration)
-      return
-    // The committed transforms are now part of the mirror's base row.
-    // Optimistic reads replay only the writes from the next batch.
-    inFlightBatch = null
-    for (const op of batch.values()) {
-      if (op.kind === 'transform')
-        op.settleRow(result?.transformed.get(op.key), row => op.transforms.reduce((current, apply) => apply(current), row))
-      settleOp(op, result !== undefined)
+    finally {
+      resolveSettlement()
     }
-    if (result !== undefined)
-      publishCommitted(batch, result.landed)
-  })()
-
-  try {
-    await flushInFlight
   }
-  finally {
+
+  let resolveFlush!: () => void
+  const flushPromise = new Promise<void>((resolve) => {
+    resolveFlush = resolve
+  })
+  inFlightPromises.add(flushPromise)
+  void executeBatch().finally(() => {
     if (generation === resetGeneration) {
-      inFlightBatch = null
-      flushInFlight = null
-      if (pending.size > 0)
+      removeInFlightBatch()
+      inFlightPromises.delete(flushPromise)
+      if (pending.size > 0 && inFlightPromises.size === 0)
         scheduleFlush()
     }
-  }
+    resolveFlush()
+  })
+  return flushPromise
 }
 
-/** Apply one batch in a single transaction. Resolves the keys that actually changed. */
-async function applyBatch(db: KvDb, batch: Map<string, PendingOp>) {
+/**
+ * Execute one batch on a native read-write `IDBTransaction`.
+ *
+ * Shared by both the zero-await hot path and the post-`openKv()` cold path so
+ * all four op kinds share identical merge, rollback, and error semantics.
+ */
+function applyBatchOnTransaction(tx: IDBTransaction, batch: Map<string, PendingOp>): Promise<BatchResult> {
   const landed = new Set<string>()
   const transformed = new Map<string, TransformResult>()
-  await db.transaction('rw', db[TABLE], async () => {
-    const puts: KvRow[] = []
-    const deletes: string[] = []
-    for (const op of batch.values()) {
-      if (op.kind === 'delete') {
-        deletes.push(op.key)
-        landed.add(op.key)
-        continue
+  return new Promise<BatchResult>((resolve, reject) => {
+    let settled = false
+    const fail = (err: unknown) => {
+      if (settled)
+        return
+      settled = true
+      try {
+        tx.abort()
       }
-      if (op.kind === 'transform') {
-        const current = await db[TABLE].get(op.key)
-        const next = op.transforms.reduce((row, apply) => apply(row), current)
-        transformed.set(op.key, { row: next })
-        if (next !== current) {
-          landed.add(op.key)
-          if (next === undefined)
-            deletes.push(op.key)
-          else
-            puts.push(next)
-        }
-        continue
-      }
-      if (op.monotonic) {
-        const existing = await db[TABLE].get(op.row.k)
-        // Already at or past this mark: the stored state is what the caller
-        // wanted, so the write SUCCEEDS while writing nothing. It is not
-        // published either -- another tab holding the larger value must not be
-        // told to move back to this one.
-        if (typeof existing?.v === 'number' && typeof op.row.v === 'number' && existing.v >= op.row.v)
-          continue
-      }
-      puts.push(op.row)
-      landed.add(op.row.k)
+      catch {}
+      reject(err)
     }
-    // Deletes first: within one batch a key carries at most one op, so the two
-    // lists are disjoint and the order is a matter of doing the cheap one first.
-    if (deletes.length > 0)
-      await db[TABLE].bulkDelete(deletes)
-    if (puts.length > 0)
-      await db[TABLE].bulkPut(puts)
+
+    tx.oncomplete = () => {
+      if (settled)
+        return
+      settled = true
+      resolve({ landed, transformed })
+    }
+    tx.onerror = () => {
+      fail(tx.error ?? new Error('IndexedDB transaction failed'))
+    }
+    tx.onabort = () => {
+      fail(tx.error ?? new Error('IndexedDB transaction aborted'))
+    }
+
+    let hasAsyncRead = false
+    try {
+      const store = tx.objectStore(TABLE)
+      for (const op of batch.values()) {
+        if (op.kind === 'delete') {
+          const req = store.delete(op.key)
+          req.onerror = () => fail(req.error ?? new Error('IndexedDB delete failed'))
+          landed.add(op.key)
+          continue
+        }
+        if (op.kind === 'transform') {
+          hasAsyncRead = true
+          const req = store.get(op.key)
+          req.onerror = () => fail(req.error ?? new Error('IndexedDB get failed'))
+          req.onsuccess = () => {
+            try {
+              const current = req.result as KvRow | undefined
+              const next = applyTransforms(op.transforms, current)
+              transformed.set(op.key, { row: next })
+              if (next !== current) {
+                landed.add(op.key)
+                const writeReq = next === undefined
+                  ? store.delete(op.key)
+                  : store.put(next)
+                writeReq.onerror = () => fail(writeReq.error ?? new Error('IndexedDB write failed'))
+              }
+            }
+            catch (err) {
+              fail(err)
+            }
+          }
+          continue
+        }
+        if (op.monotonic) {
+          hasAsyncRead = true
+          const req = store.get(op.row.k)
+          req.onerror = () => fail(req.error ?? new Error('IndexedDB get failed'))
+          req.onsuccess = () => {
+            try {
+              const existing = req.result as KvRow | undefined
+              // Already at or past this mark: the stored state is what the caller
+              // wanted, so the write SUCCEEDS while writing nothing. It is not
+              // published either -- another tab holding the larger value must not be
+              // told to move back to this one.
+              if (
+                typeof existing?.v === 'number'
+                && !Number.isNaN(existing.v)
+                && typeof op.row.v === 'number'
+                && (Number.isNaN(op.row.v) || existing.v >= op.row.v)
+              ) {
+                return
+              }
+              landed.add(op.row.k)
+              const putReq = store.put(op.row)
+              putReq.onerror = () => fail(putReq.error ?? new Error('IndexedDB put failed'))
+            }
+            catch (err) {
+              fail(err)
+            }
+          }
+          continue
+        }
+        const req = store.put(op.row)
+        req.onerror = () => fail(req.error ?? new Error('IndexedDB put failed'))
+        landed.add(op.row.k)
+      }
+      // Calling commit() synchronously when monotonic or transform reads are
+      // still pending causes InvalidStateError inside req.onsuccess.
+      if (!hasAsyncRead && typeof tx.commit === 'function')
+        tx.commit()
+    }
+    catch (err) {
+      fail(err)
+    }
   })
-  return { landed, transformed }
 }
 
 /**
@@ -622,15 +844,29 @@ function reportWriteFailure(keys: readonly string[], err: unknown): void {
   log.warn(`browser storage write failed for ${keys.join(', ')}; the values are not persisted`, err)
 }
 
-/** Wait for every queued write to reach disk. For `pagehide` and for tests. */
+/** Wait for every queued write to reach disk. For `pagehide`, `visibilitychange`, and tests. */
 export async function flushKvWrites(): Promise<void> {
   // A loop rather than one await: settling a batch can schedule the next one,
-  // and a caller that asked for durability means all of it.
-  while (pending.size > 0 || flushInFlight !== null) {
-    if (flushInFlight !== null)
-      await flushInFlight
-    else
+  // and a caller that asked for durability means all of it. On a warm
+  // connection with no cold open in flight, pending writes dispatch
+  // synchronously before the first await even if an earlier batch's native
+  // transaction is already open. While a cold open is in flight
+  // (`awaitingOpen > 0`), wait for it before starting newer work so a newer
+  // batch cannot open its transaction ahead of the earlier batch.
+  while (pending.size > 0 || inFlightPromises.size > 0) {
+    if (inFlightPromises.size > 0) {
+      if (pending.size > 0) {
+        const hotTx = tryOpenHotTransaction()
+        if (hotTx !== null) {
+          void runFlush(hotTx)
+          continue
+        }
+      }
+      await Promise.all([...inFlightPromises])
+    }
+    else {
       await runFlush()
+    }
   }
 }
 
@@ -766,7 +1002,7 @@ export interface KeyInvalidationChange { readonly k: string, readonly invalidate
 
 /** One committed change, as another tab receives it. */
 export type StorageChange
-  = | { readonly k: string, readonly v: unknown, readonly e: number }
+  = | { readonly k: string, readonly v: unknown, readonly e: number, readonly replace?: true }
     | { readonly k: string, readonly removed: true }
     | KeyInvalidationChange
 
@@ -903,8 +1139,16 @@ function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<str
       continue
     }
     // A monotonic put the transaction skipped did not change the row.
-    if (landed.has(op.row.k))
-      changes.push({ k: op.row.k, v: op.row.v, e: op.row.e })
+    if (landed.has(op.row.k)) {
+      changes.push({
+        k: op.row.k,
+        v: op.row.v,
+        e: op.row.e,
+        ...(op.replacesDelete
+          ? { replace: true as const }
+          : {}),
+      })
+    }
   }
   if (changes.length > 0)
     channel.postMessage({ from: instanceId, changes } satisfies StorageBroadcast)
@@ -926,18 +1170,23 @@ function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<str
  */
 export function resetKvForTests(): void {
   resetGeneration++
-  // BOTH maps. `runFlush` swaps its batch out of `pending` before its first
-  // await, so an abandoned flush's ops are reachable only through
-  // `inFlightBatch` -- and a `durable` promise nobody settles never rejects and
-  // never resolves, so a caller awaiting it hangs in the NEXT test.
+  // BOTH pending and all in-flight batches. `runFlush` swaps each batch out of
+  // `pending` before its first await, so an abandoned flush's ops are reachable
+  // only through `inFlightBatches` -- and a `durable` promise nobody settles
+  // never rejects and never resolves, so a caller awaiting it hangs in the NEXT
+  // test.
   for (const op of pending.values())
     settleOp(op, false)
-  for (const op of inFlightBatch?.values() ?? [])
-    settleOp(op, false)
+  for (const batch of inFlightBatches) {
+    for (const op of batch.values())
+      settleOp(op, false)
+  }
   pending = new Map()
-  inFlightBatch = null
+  inFlightBatches.length = 0
+  inFlightPromises.clear()
+  settlementTail = Promise.resolve()
+  awaitingOpen = 0
   flushScheduled = false
-  flushInFlight = null
   loggedUnavailable = false
   connection.reset()
   trustConnection.reset()

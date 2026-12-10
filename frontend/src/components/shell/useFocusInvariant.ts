@@ -18,12 +18,11 @@ import { containsTileId, firstLeafId } from '~/stores/layout.store'
  * fall back to the main tree's first leaf (matching the previous
  * "tile closed by a peer" recovery behaviour).
  *
- * Reactivity scope: explicit `on([focusedTileId, root])` so the effect
- * only re-runs when either of those two signals changes — not on every
- * unrelated layoutStore mutation (ratio updates during a drag, focus
- * cycles within the same root, etc.). Without this narrowing, every
- * tile-resize tick triggered a tree walk that almost always exited at
- * the `containsTileId` check.
+ * Reactivity scope: explicit `on([focusedTileId, root, hasProjectedTree])` so
+ * the effect only re-runs when one of those three signals changes — not on every
+ * unrelated layoutStore mutation (ratio updates during a drag, focus cycles
+ * within the same root, etc.). Without this narrowing, every tile-resize tick
+ * triggered a tree walk that almost always exited at the `containsTileId` check.
  */
 export interface UseFocusInvariantArgs {
   layoutStore: ReturnType<typeof createLayoutStore>
@@ -37,8 +36,11 @@ export function useFocusInvariant(args: UseFocusInvariantArgs): void {
       [
         () => layoutStore.state.focusedTileId,
         () => layoutStore.state.root,
+        () => layoutStore.hasProjectedTree(),
       ],
-      ([f, root]) => {
+      ([f, root, hasProjectedTree]) => {
+        if (!hasProjectedTree)
+          return
         if (!f)
           return
         if (containsTileId(root, f))

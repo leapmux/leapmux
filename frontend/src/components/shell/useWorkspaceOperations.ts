@@ -10,10 +10,12 @@ import { showWarnToast } from '~/components/common/Toast'
 import { canReorderWithinSection, sectionFilterQuery, workspaceSortOrder } from '~/components/workspace/workspaceListState'
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, mid } from '~/lib/lexorank'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { isWorkspaceSection } from './sectionUtils'
+import { removeWorkspaceFromMru } from './workspaceSwitcher'
 
 export interface SectionGroup {
   section: Section
@@ -27,7 +29,7 @@ export interface UseWorkspaceOperationsProps {
   loadSections: () => Promise<void>
   onSelectWorkspace: (id: string) => void
   onRefreshWorkspaces: () => void | Promise<void>
-  onDeleteWorkspace: (deletedId: string, nextWorkspaceId: string | null) => void
+  onDeleteWorkspace: (deletedId: string) => void
   onConfirmDelete?: (workspaceId: string) => Promise<boolean>
   onConfirmArchive?: (workspaceId: string) => Promise<boolean>
   /**
@@ -398,34 +400,23 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     }
   }
 
-  const findFirstNonArchivedWorkspaceId = (): string | null => {
-    const allSections = store.state.sections
-    for (const section of allSections) {
-      if (section.sectionType === SectionType.WORKSPACES_ARCHIVED)
-        continue
-      if (!isWorkspaceSection(section.sectionType))
-        continue
-      const items = store.getItemsForSection(section.id)
-      if (items.length > 0) {
-        // items is non-empty here; the ?. is the type-level guard alone.
-        const ws = props.workspaces().find(w => w.id === items[0]?.workspaceId)
-        if (ws)
-          return ws.id
-      }
-    }
-    return null
-  }
-
-  /** Re-read the lists a delete invalidated, then hand the caller the next id. */
-  const finishDelete = async (workspaceId: string) => {
+  /**
+   * Evict deleted IDs from workspace MRU, notify the shell to clean up
+   * per-workspace UI state for each deleted ID, and refresh the workspace and
+   * section lists so `resolveActiveWorkspace` picks the next non-archived MRU
+   * workspace (or clears selection when none remain).
+   */
+  const finishDelete = async (deletedIds: readonly string[]) => {
+    if (deletedIds.length === 0)
+      return
+    if (hasStorageAccount())
+      removeWorkspaceFromMru(deletedIds)
+    for (const deletedId of deletedIds)
+      props.onDeleteWorkspace?.(deletedId)
     await Promise.all([
       props.onRefreshWorkspaces(),
       props.loadSections(),
     ])
-    if (props.onDeleteWorkspace) {
-      const nextId = findFirstNonArchivedWorkspaceId()
-      props.onDeleteWorkspace(workspaceId, nextId)
-    }
   }
 
   /**
@@ -435,7 +426,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * set instead of N times. It is not exported: every caller outside this hook
    * goes through `deleteWorkspace` and gets the confirm.
    */
-  const performDelete = async (workspaceId: string, refresh = true) => {
+  const performDelete = async (workspaceId: string, refresh = true): Promise<boolean> => {
     const done = startWorkspaceLoading(workspaceId)
     try {
       // 1. Hub soft-deletes the workspace and answers with each hosting worker
@@ -460,16 +451,16 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }
 
-      // A bulk caller passes `refresh: false` and runs this ONCE for the whole
-      // set. Both calls are full-collection RPCs, so a per-item refresh costs
-      // 2N round trips to fetch N-1 states nobody sees. The two steps move
-      // together because `findFirstNonArchivedWorkspaceId` reads the store the
-      // refresh just wrote.
+      // A bulk caller passes `refresh: false` and runs `finishDelete` ONCE for
+      // all succeeded deletes. Both refresh calls are full-collection RPCs, so
+      // a per-item refresh costs 2N round trips to fetch N-1 states nobody sees.
       if (refresh)
-        await finishDelete(workspaceId)
+        await finishDelete([workspaceId])
+      return true
     }
     catch (err) {
       showWarnToast('Failed to delete workspace', err)
+      return false
     }
     finally {
       done()
@@ -561,12 +552,13 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // never part of the count the user agreed to.
     const stillArchived = new Set(archivedWorkspaceIds())
     const doomed = workspaceIds.filter(id => stillArchived.has(id))
-    for (const workspaceId of doomed)
-      await performDelete(workspaceId, false)
-    if (doomed.length > 0) {
-      // The length check keeps the index in range; ?? '' is the type-level guard alone.
-      await finishDelete(doomed[doomed.length - 1] ?? '')
+    const deleted: string[] = []
+    for (const workspaceId of doomed) {
+      if (await performDelete(workspaceId, false))
+        deleted.push(workspaceId)
     }
+    if (deleted.length > 0)
+      await finishDelete(deleted)
   }
 
   const deleteWorkspace = async (workspaceId: string) => {
