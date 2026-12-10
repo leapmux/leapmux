@@ -274,7 +274,11 @@ describe('trusted Renovate configuration', () => {
     // Without the shims of run-renovate.mjs, as for the validator, the child PATH stays as it is.
     expect(config.customEnvVariables.PATH).toBeUndefined()
     expect(config.requireConfig).toBe('ignored')
-    expect(config.dependencyDashboard).toEqual({ enabled: true, footer: '{{{leapmuxSkippedDependencies}}}' })
+    expect(config.dependencyDashboard).toEqual({
+      enabled: true,
+      labels: ['dependencies'],
+      footer: '{{{leapmuxSkippedDependencies}}}',
+    })
   })
   it('includes the regenerated Chrome checksum in Renovate branch output', () => {
     const trusted = fixtureDirectory()
@@ -403,6 +407,7 @@ describe('trusted Renovate configuration', () => {
     ])
     expect(config.dependencyDashboard).toEqual({
       enabled: true,
+      labels: ['dependencies'],
       title: 'Dependency updates',
       footer: 'Repository footer\n\n{{{leapmuxSkippedDependencies}}}',
     })
