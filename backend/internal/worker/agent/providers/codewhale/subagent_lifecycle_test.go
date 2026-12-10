@@ -476,14 +476,21 @@ func TestCodewhalePausedChildParksAndWakesCleanly(t *testing.T) {
 		runtime.respondJSON(http.MethodGet, routeAgentRuns, 200, map[string]any{
 			"runs": []any{map[string]any{"spec": map[string]string{"worker_id": testChildID}, "status": "running"}},
 		})
+		poll := clock.Trap().NewTimer(childRunTimerTag)
+		t.Cleanup(poll.Close)
+		ctx := testutil.DeadlineContext(t)
 		startChildRun(a)
+		// Let the initial poll finish and park on the mock clock so its
+		// "running" response cannot overwrite StatusPaused before watchChild
+		// reads it.
+		testutil.WaitForTimer(t, ctx, poll)
 
 		// Deliver StatusPaused and block watchChild inside UpdateBackgroundTaskStatus
 		// (between observation and parkPausedChild).
 		a.settleChild(testChildID, bgtask.StatusPaused)
 		select {
 		case <-pauseEntered:
-		case <-testutil.DeadlineContext(t).Done():
+		case <-ctx.Done():
 			t.Fatal("watchChild did not publish StatusPaused")
 		}
 
