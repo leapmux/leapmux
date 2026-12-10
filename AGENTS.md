@@ -760,3 +760,50 @@ register.
 
 Never commit generated files. `generated/` output (sqlc, proto stubs, etc.) is
 gitignored; exclude it when staging.
+
+## GitHub issues and pull requests
+
+Apply labels whenever you file an issue or open a pull request so triage and
+filtering stay consistent across the repository. Every issue and pull request
+should carry at least one **kind** label and one or more **`area:*`** labels
+(plus **`platform:*`** when the issue or change is specific to one OS or form
+factor).
+
+- **Kind labels** (pick all that apply):
+  - `bug` — broken behavior or regression
+  - `enhancement` — new feature or capability
+  - `performance` — latency, memory, throughput, or rendering performance
+  - `refactor` — internal cleanup or tech debt with no behavior change
+  - `documentation` — docs, site, or reference updates
+  - `testing` — test infrastructure, E2E suites, conformance harnesses, or flakes
+  - `ux` — visual design, interaction ergonomics, or UX polish
+  - `security` — security hardening, vulnerabilities, E2EE, or trust boundaries
+  - `breaking` — breaking CLI, config, storage, or protocol change (matches conventional `!:` titles)
+  - `research` — investigation, spike, or design evaluation before implementation
+  - `dependencies` / `github_actions` — dependency or workflow updates (applied automatically by Renovate)
+- **Area labels** (`area:*`, pick every affected subsystem):
+  - `area:providers` — agent provider adapters, native protocols, and ACP
+  - `area:chat` — chat transcript, composer, input queue, Markdown, and Outline
+  - `area:agents` — provider-agnostic agent lifecycle, sessions, subagents, goals, and automation
+  - `area:terminal` — terminal tabs, PTY lifecycle, xterm rendering, and Quake panel
+  - `area:browser` — built-in Browser tabs, Playwright/CDP automation, and video/recording
+  - `area:artifacts` — Artifact Library, previews, viewers, and exports
+  - `area:files-git` — file viewer/browser, diff rendering, Git operations, and worktrees
+  - `area:shell` — workspace shell, sidebar, tabs, tiles, shortcuts, and frontend persistence
+  - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, and Worker diagnostics
+  - `area:hub` — Hub server, CRDT sync, database stores, channels, relay, and E2EE
+  - `area:desktop` — Tauri desktop app, Solo mode, local Worker, and installers
+  - `area:cli` — Control CLI (`leapmux`), MCP server, shell completion, and headless workflows
+  - `area:devtools-skills` — built-in Agent Skills, Developer tools setup/repair UI, and onboarding
+  - `area:auth` — authentication, OAuth/OIDC, passkeys, sessions, RBAC, and TOFU key pinning
+  - `area:ci-build` — CI workflows, Taskfile build system, Docker/Homebrew packaging, and linting
+- **Platform labels** (`platform:*`, only when OS- or device-specific):
+  `platform:macos`, `platform:windows`, `platform:linux`, `platform:mobile`.
+- **Automation:** `.github/workflows/labeler.yaml` (configured by
+  `.github/labeler.yaml`) auto-applies path-based `area:*`, `documentation`,
+  `github_actions`, and `testing` labels on PRs, and `renovate.json`
+  auto-applies `dependencies`, `github_actions`, `area:ci-build`, and
+  `security`. Still pass explicit `--label` flags when creating PRs or issues
+  for kind labels (`bug`, `enhancement`, `performance`, `refactor`, `ux`,
+  `breaking`, `security`, `research`) and `platform:*` labels that file paths
+  cannot infer.

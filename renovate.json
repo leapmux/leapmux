@@ -12,8 +12,14 @@
   ],
   "timezone": "Asia/Seoul",
   "dependencyDashboard": {
-    "enabled": true
+    "enabled": true,
+    "labels": [
+      "dependencies"
+    ]
   },
+  "labels": [
+    "dependencies"
+  ],
   "automerge": false,
   "autoApprove": false,
   "platformAutomerge": false,
@@ -227,7 +233,11 @@
       "matchManagers": [
         "github-actions"
       ],
-      "groupName": "GitHub Actions"
+      "groupName": "GitHub Actions",
+      "addLabels": [
+        "github_actions",
+        "area:ci-build"
+      ]
     },
     {
       "matchDepTypes": [

@@ -1,0 +1,173 @@
+# Automatic PR area and cross-cutting labels based on changed file paths.
+# Evaluated by .github/workflows/labeler.yaml using actions/labeler v7.
+changed-files-labels-limit: 6
+
+area:providers:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/worker/agent/providers/**
+          - frontend/src/components/chat/providers/**
+
+area:chat:
+  - changed-files:
+      - any-glob-to-any-file:
+          - frontend/src/components/chat/*
+          - frontend/src/components/chat/controls/**
+          - frontend/src/components/chat/markdownEditor/**
+          - frontend/src/components/chat/model/**
+          - frontend/src/components/chat/results/**
+          - frontend/src/components/chat/widgets/**
+          - backend/internal/worker/inputqueue/**
+          - backend/internal/worker/spantrack/**
+
+area:agents:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/worker/agent/*
+          - backend/internal/worker/agent/agenttest/**
+          - backend/internal/worker/bgtask/**
+          - backend/internal/worker/todoevents/**
+          - frontend/src/components/backgroundtasks/**
+          - frontend/src/components/goal/**
+          - frontend/src/components/todo/**
+
+area:terminal:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/worker/terminal/**
+          - backend/internal/terminput/**
+          - frontend/src/components/terminal/**
+
+area:browser:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/worker/browser/**
+          - frontend/src/components/browser/**
+
+area:artifacts:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/worker/artifact/**
+          - frontend/src/components/artifacts/**
+
+area:files-git:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/worker/gitutil/**
+          - frontend/src/components/fileviewer/**
+
+area:shell:
+  - changed-files:
+      - any-glob-to-any-file:
+          - frontend/src/components/shell/**
+          - frontend/src/components/workspace/**
+          - frontend/src/components/tree/**
+          - frontend/src/components/settings/**
+          - frontend/src/components/common/**
+          - frontend/src/styles/**
+
+area:worker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/worker/**
+          - backend/sshworker/**
+          - backend/tunnel/**
+          - backend/internal/tunnelflow/**
+          - backend/internal/worker/bootstrap/**
+          - backend/internal/worker/channel/**
+          - backend/internal/worker/config/**
+          - backend/internal/worker/controlenv/**
+          - backend/internal/worker/controlipc/**
+          - backend/internal/worker/crossworker/**
+          - backend/internal/worker/db/**
+          - backend/internal/worker/eventjournal/**
+          - backend/internal/worker/hub/**
+          - backend/internal/worker/service/**
+          - backend/internal/worker/wakelock/**
+          - frontend/src/components/workers/**
+
+area:hub:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/hub/**
+          - backend/hubtransport/**
+          - backend/channelwire/**
+          - backend/internal/hub/**
+          - backend/internal/hubrpc/**
+          - backend/internal/noise/**
+          - backend/internal/sendq/**
+          - backend/internal/workerkeys/**
+          - backend/internal/wskeepalive/**
+          - proto/**
+          - contracts/**
+
+area:desktop:
+  - changed-files:
+      - any-glob-to-any-file:
+          - desktop/**
+          - backend/solo/**
+          - frontend/src/components/desktop/**
+
+area:cli:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/cli/**
+          - backend/cmd/**
+
+area:devtools-skills:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/devtools/**
+          - backend/internal/skills/**
+          - backend/internal/setupfs/**
+
+area:auth:
+  - changed-files:
+      - any-glob-to-any-file:
+          - backend/internal/hub/auth/**
+          - backend/internal/hub/captcha/**
+          - backend/internal/hub/httpsec/**
+          - backend/internal/hub/keystore/**
+          - backend/internal/hub/oauth/**
+          - backend/internal/hub/oauthapp/**
+          - backend/internal/hub/password/**
+          - backend/internal/hub/ratelimit/**
+          - backend/internal/hub/requestsource/**
+          - backend/internal/hub/revocationwatcher/**
+          - backend/internal/hub/webauthn/**
+          - backend/internal/authscope/**
+          - backend/internal/audit/**
+          - backend/internal/oauthpage/**
+          - backend/internal/rpcaccess/**
+          - backend/loopbackauth/**
+          - backend/sessioncookie/**
+
+area:ci-build:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
+          - docker/**
+          - scripts/**
+          - Taskfile.yaml
+          - versions.env
+          - renovate.json
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - site/**
+          - docs/**
+          - '**/*.md'
+
+github_actions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/workflows/**
+          - .github/actions/**
+
+testing:
+  - changed-files:
+      - any-glob-to-any-file:
+          - frontend/tests/e2e/**
+          - frontend/src/test-support/**
+          - testdata/**

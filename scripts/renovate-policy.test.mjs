@@ -643,6 +643,24 @@ describe('renovate policy with the pinned engine', () => {
       expect(branch.prTitle.length).toBeLessThan(72)
     }
   })
+  it('labels routine updates as dependencies and GitHub Actions updates with github_actions and area:ci-build', async () => {
+    const goDep = await rule({
+      manager: 'gomod',
+      packageFile: 'backend/go.mod',
+      depName: 'github.com/cenkalti/backoff/v7',
+    })
+    expect(goDep.labels).toContain('dependencies')
+    expect(goDep.addLabels ?? []).not.toContain('github_actions')
+
+    const actionDep = await rule({
+      manager: 'github-actions',
+      packageFile: '.github/workflows/ci.yaml',
+      depName: 'actions/checkout',
+    })
+    expect(actionDep.labels).toContain('dependencies')
+    expect(actionDep.addLabels).toEqual(expect.arrayContaining(['github_actions', 'area:ci-build']))
+    expect(policy.dependencyDashboard.labels).toEqual(['dependencies'])
+  })
   it('omits the commit body and the PR footer', () => {
     expect(policy.commitBody).toBe('')
     expect(policy.commitTrailers).toEqual([])

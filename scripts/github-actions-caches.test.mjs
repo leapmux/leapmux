@@ -2842,4 +2842,26 @@ describe('cache workflow execution', () => {
     expect(exportStep.with['build-args']).toContain(image.with['build-args'])
     expect(exportStep.with['build-args']).toContain('GO_CACHE_EXPORT_TOKEN=')
   })
+
+  it('configures the PR labeler workflow safely without checking out untrusted code', () => {
+    const workflow = yaml('.github/workflows/labeler.yaml')
+    expect(workflow.on).toHaveProperty('pull_request_target')
+    expect(workflow.permissions).toEqual({ contents: 'read' })
+    const job = workflow.jobs.labeler
+    expect(job.permissions).toEqual({ 'contents': 'read', 'pull-requests': 'write' })
+    expect(job.steps.some(step => String(step.uses ?? '').startsWith('actions/checkout@'))).toBe(false)
+    const labelerStep = job.steps.find(step => String(step.uses ?? '').startsWith('actions/labeler@'))
+    expect(labelerStep).toBeDefined()
+    const configPath = labelerStep.with['configuration-path']
+    expect(configPath).toBe('.github/labeler.yaml')
+    const labelerConfig = yaml(configPath)
+    expect(labelerConfig['changed-files-labels-limit']).toBeGreaterThan(0)
+    const labelKeys = Object.keys(labelerConfig).filter(key => key !== 'changed-files-labels-limit' && key !== 'max-files-changed')
+    expect(labelKeys.length).toBeGreaterThan(0)
+    for (const label of labelKeys) {
+      const rules = labelerConfig[label]
+      expect(Array.isArray(rules), `${label} must declare an array of match rules`).toBe(true)
+      expect(rules.length, `${label} must declare at least one match rule`).toBeGreaterThan(0)
+    }
+  })
 })
