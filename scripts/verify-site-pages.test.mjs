@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { createSiteRouteIndex } from './built-site.mjs'
 import { checklist } from './test-support/site-fixtures.mjs'
-import { copyButtonNameErrors, docImageSizeErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
+import { copyButtonNameErrors, docImageSizeErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
 
 const require = createRequire(new URL('../frontend/package.json', import.meta.url))
 
@@ -1060,6 +1060,70 @@ describe('docs content regression guards', () => {
         '/docs/a/: broken internal anchor link "/docs/b/#bad-unquoted" (missing #bad-unquoted on /docs/b/)',
         '/docs/a/: broken internal anchor link "/docs/redir/#stub-id" (target page /docs/redir/ not found)',
       ])
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('verifies contiguous changelog commit ranges and compare links in HTML and Markdown', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leapmux-changelog-ranges-'))
+    try {
+      mkdirSync(join(dir, 'public/changelog'), { recursive: true })
+      const yamlPath = join(dir, 'changelog.yaml')
+      const repo = 'https://github.com/leapmux/leapmux'
+
+      writeFileSync(yamlPath, Bun.YAML.stringify({
+        entries: [
+          {
+            date: '2026-12-11',
+            start_commit: 'bbbbbbb',
+            end_commit: 'ccccccc',
+            title: 'Second',
+          },
+          {
+            date: '2026-11-30',
+            start_commit: 'aaaaaaa',
+            end_commit: 'bbbbbbb',
+            title: 'First',
+          },
+        ],
+      }))
+      writeFileSync(
+        join(dir, 'public/changelog/index.html'),
+        `<a class=lm-changelog-commits href=${repo}/compare/bbbbbbb...ccccccc>b</a><a href="${repo}/compare/aaaaaaa...bbbbbbb">a</a>`,
+      )
+      writeFileSync(
+        join(dir, 'public/changelog/index.md'),
+        `Commits: [\`bbbbbbb...ccccccc\`](${repo}/compare/bbbbbbb...ccccccc)\nCommits: [\`aaaaaaa...bbbbbbb\`](${repo}/compare/aaaaaaa...bbbbbbb)\n`,
+      )
+      expect(verifyChangelogCommitRanges(join(dir, 'public'), yamlPath, repo)).toEqual([])
+
+      // Reject gaps, invalid SHAs, identical start/end commits, and missing rendered links.
+      writeFileSync(yamlPath, Bun.YAML.stringify({
+        entries: [
+          {
+            date: '2026-12-11',
+            start_commit: 'ddddddd',
+            end_commit: 'ddddddd',
+            title: 'Gap and identical',
+          },
+          {
+            date: '2026-11-30',
+            start_commit: 'not-hex',
+            end_commit: 'bbbbbbb',
+            title: 'Bad SHA',
+          },
+        ],
+      }))
+      writeFileSync(join(dir, 'public/changelog/index.html'), '<ol></ol>')
+      writeFileSync(join(dir, 'public/changelog/index.md'), '# Changelog\n')
+      const errors = verifyChangelogCommitRanges(join(dir, 'public'), yamlPath, repo)
+      expect(errors).toContain('site/data/changelog.yaml: entry[0] (2026-12-11) has identical start_commit and end_commit (ddddddd)')
+      expect(errors).toContain('site/data/changelog.yaml: entry[0] (2026-12-11) start_commit (ddddddd) does not match older entry (2026-11-30) end_commit (bbbbbbb)')
+      expect(errors).toContain('site/data/changelog.yaml: entry[1] (2026-11-30) has invalid start_commit "not-hex"')
+      expect(errors).toContain(`changelog/index.html: missing compare link ${repo}/compare/ddddddd...ddddddd for entry[0] (2026-12-11)`)
+      expect(errors).toContain(`changelog/index.md: missing compare link ${repo}/compare/ddddddd...ddddddd for entry[0] (2026-12-11)`)
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

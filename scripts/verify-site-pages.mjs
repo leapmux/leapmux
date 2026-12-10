@@ -761,3 +761,71 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
 
   return errors
 }
+
+const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/
+
+/**
+ * Verify that every changelog milestone in site/data/changelog.yaml declares a
+ * valid contiguous commit range (start_commit..end_commit) and that both the
+ * rendered HTML (/changelog/) and Markdown (/changelog/index.md) pages publish
+ * each entry's GitHub compare link.
+ */
+export function verifyChangelogCommitRanges(publicDir, changelogPath, repositoryURL = 'https://github.com/leapmux/leapmux') {
+  const errors = []
+  if (!existsSync(changelogPath)) {
+    errors.push(`${changelogPath}: missing changelog data file`)
+    return errors
+  }
+  const parsed = Bun.YAML.parse(readFileSync(changelogPath, 'utf8'))
+  const entries = Array.isArray(parsed?.entries)
+    ? parsed.entries
+    : []
+  if (entries.length === 0) {
+    errors.push('site/data/changelog.yaml: entries list is empty')
+    return errors
+  }
+
+  const htmlPath = resolve(publicDir, 'changelog/index.html')
+  const mdPath = resolve(publicDir, 'changelog/index.md')
+  const htmlHrefs = existsSync(htmlPath)
+    ? withDocument(readFileSync(htmlPath, 'utf8'), document => new Set(
+        Array.from(document.querySelectorAll('a[href]'), anchor => anchor.getAttribute('href')),
+      ))
+    : null
+  const md = existsSync(mdPath)
+    ? readFileSync(mdPath, 'utf8')
+    : null
+  const repo = repositoryURL.replace(/\/+$/, '')
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]
+    const label = `entry[${i}] (${entry?.date ?? 'unknown'})`
+    const start = entry?.start_commit
+    const end = entry?.end_commit
+    if (typeof start !== 'string' || !COMMIT_SHA_RE.test(start)) {
+      errors.push(`site/data/changelog.yaml: ${label} has invalid start_commit ${JSON.stringify(start)}`)
+      continue
+    }
+    if (typeof end !== 'string' || !COMMIT_SHA_RE.test(end)) {
+      errors.push(`site/data/changelog.yaml: ${label} has invalid end_commit ${JSON.stringify(end)}`)
+      continue
+    }
+    if (start === end)
+      errors.push(`site/data/changelog.yaml: ${label} has identical start_commit and end_commit (${start})`)
+
+    if (i + 1 < entries.length) {
+      const older = entries[i + 1]
+      if (typeof older?.end_commit === 'string' && start !== older.end_commit) {
+        errors.push(`site/data/changelog.yaml: ${label} start_commit (${start}) does not match older entry (${older.date ?? 'unknown'}) end_commit (${older.end_commit})`)
+      }
+    }
+
+    const compareURL = `${repo}/compare/${start}...${end}`
+    if (htmlHrefs !== null && !htmlHrefs.has(compareURL))
+      errors.push(`changelog/index.html: missing compare link ${compareURL} for ${label}`)
+    if (md !== null && !md.includes(`](${compareURL})`))
+      errors.push(`changelog/index.md: missing compare link ${compareURL} for ${label}`)
+  }
+
+  return errors
+}

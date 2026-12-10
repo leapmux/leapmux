@@ -60,6 +60,10 @@
       {{- with .entries -}}
         {{- range . -}}
           {{- $clLines = $clLines | append (printf "## %s — %s" .date .title) "" -}}
+          {{- if and .start_commit .end_commit -}}
+            {{- $compareURL := printf "%s/compare/%s...%s" site.Params.links.repository .start_commit .end_commit -}}
+            {{- $clLines = $clLines | append (printf "Commits: [`%s...%s`](%s)" .start_commit .end_commit $compareURL) "" -}}
+          {{- end -}}
           {{- with .summary -}}
             {{- $clLines = $clLines | append . "" -}}
           {{- end -}}

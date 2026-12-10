@@ -10,7 +10,7 @@ import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 import { verifySiteMermaidDiagrams } from './verify-site-diagrams.mjs'
 import { faviconLinkErrors, verifySiteFavicons } from './verify-site-favicons.mjs'
 import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, verifyAgentPages, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage } from './verify-site-matrix.mjs'
-import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
+import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
 import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
 import { verifySecurityTxt } from './verify-site-security.mjs'
 import { providerIconThemeErrors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
@@ -45,6 +45,7 @@ if (import.meta.main) {
   errors.push(...verifyDarkGrayRamp(publicDir, theme))
   errors.push(...verifyCalloutClasses(publicDir))
   errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
+  errors.push(...verifyChangelogCommitRanges(publicDir, resolve(ROOT, 'site/data/changelog.yaml')))
   errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
   const siteIndex = createSiteRouteIndex(publicDir)
   errors.push(...verifyInternalAnchors(publicDir, { siteIndex }))

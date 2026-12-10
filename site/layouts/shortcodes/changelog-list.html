@@ -13,7 +13,13 @@
   {{- $anchor := index $anchors $index -}}
   <li class="lm-changelog-entry" id="{{ $anchor }}">
     <div class="lm-changelog-entry-header">
-      <time class="lm-changelog-date" datetime="{{ .date }}">{{ .label | default .date }}</time>
+      <div class="lm-changelog-entry-meta">
+        <time class="lm-changelog-date" datetime="{{ .date }}">{{ .label | default .date }}</time>
+        {{- if and .start_commit .end_commit -}}
+        {{- $compareURL := printf "%s/compare/%s...%s" site.Params.links.repository .start_commit .end_commit -}}
+        <a class="lm-changelog-commits" href="{{ $compareURL }}" target="_blank" rel="noopener noreferrer" aria-label="Compare commits {{ .start_commit }} to {{ .end_commit }} on GitHub">{{ .start_commit }}&hellip;{{ .end_commit }}</a>
+        {{- end -}}
+      </div>
       <h2 class="lm-changelog-title">{{ .title }}</h2>
     </div>
     {{- with .summary -}}

@@ -1,8 +1,35 @@
 # Curated LeapMux release and development milestones (most recent first).
 # Rendered by /changelog/ (changelog-list shortcode) and / (changelog-strip shortcode).
+#
+# Each entry specifies `start_commit` (exclusive base commit) and `end_commit`
+# (inclusive final commit) so `git log <start_commit>..<end_commit>` and
+# `https://github.com/leapmux/leapmux/compare/<start_commit>...<end_commit>`
+# cover every commit in that milestone without gaps or overlap. Each entry's
+# `start_commit` equals the next (older) entry's `end_commit`.
 entries:
+  - date: "2026-12-11"
+    label: "2026-12-11"
+    start_commit: "028eeda2f"
+    end_commit: "3b72676a7"
+    title: "Live Browser Tabs, Artifacts Library, Zero-Install SSH, and Child Tabs"
+    summary: "Drive live Chromium tabs alongside coding agents, save and preview rich Artifacts, connect to SSH hosts without pre-installing a Worker, and organize work with child tabs."
+    highlights:
+      - "Open live [Browser Tabs](/docs/using/browser/) hosted on a Worker so you and your coding agents can interact with the same web page. Drive them from the UI or `leapmux browser`, hand control between user and agent, pick elements with source-map context back into chat, capture screenshots, recordings, and downloads, or preview HTML, SVG, and PDF artifacts in offline browser tabs."
+      - "Save reports, interactive HTML previews, SVGs, multi-page PDFs, Mermaid diagrams, carousels, and raster comparisons as [Interactive Artifacts](/docs/using/interactive-artifacts/). Browse, filter, export, and promote workspace files or browser captures from the **Artifacts Library** and right sidebar, upload saved artifacts into browser forms, and scope OAuth or CLI tokens to `artifact:read` and `artifact:write`."
+      - "Connect to reachable Linux or macOS SSH hosts with no pre-installed Worker and no open inbound ports. LeapMux Desktop handles interactive SSH key passphrases, passwords, one-time codes, and security keys, and adds an opt-in local Worker for Remote-Hub sessions."
+      - "Nest spawned tabs under their parent as **child tabs**, navigate a flat-place sidebar tree without horizontal overflow, and triage pending requests across workspaces from the **Needs attention** section or `leapmux tab list --attention` / `leapmux tree --attention`. Mobile adds a dedicated app menu in the tab bar."
+      - "Set up CLI commands, shell completion, and bundled Agent Skills in one click from the Desktop banner, per-machine switches in **Preferences → Developer tools**, or `leapmux setup`. CLI commands automatically disable interactive prompts in agent and CI environments."
+      - "Syntax highlighting and diff views now run on Pierre (`@pierre/highlights` and `@pierre/diffs`) with inline word highlights and incremental gap expansion. Chat and `leapmux.dev` render interactive Mermaid diagrams, multi-slide carousels, and unified PanZoom dialogs."
+      - "Select code in chat or click gutter line numbers in the file viewer to copy or quote excerpts with file and line context. Markdown links support `#fragment` anchors and `:line` jumps, and `LEAPMUX_DIR` gives agents and terminals a repository-local scratch directory excluded from Git."
+      - "Steer any queued message immediately into a running turn or use **Send and steer** (`⌘Enter` / `Ctrl+Enter` to steer, `⌥⌘Enter` / `Ctrl+Alt+Enter` to queue). **Auto** effort is now an explicit choice, Antigravity supports `/swarm`, and agent-to-agent messages preserve slash commands verbatim."
+      - "Deleting a worktree now removes its merged branch, and worktree deletion and bulk tab close finish in the background without blocking dialogs. The scroll rail, `[ ↩ | ↑ | ↓ ]` episode header pill, and newest-first Outline align cleanly across desktop and phones, and terminal font size is configurable per account or device."
+      - "Worker channels now use signed hybrid P-521 + ML-KEM handshakes with automatic first-contact key pinning. Docker images run as non-root by default (including a `runtime-browser` variant), LeapMux follows the XDG Base Directory layout (`~/.local/share/leapmux` and `~/.config/leapmux`), and OAuth consent and loopback callback pages display the official LeapMux icon."
+      - "Removed the duplicate `--name` flag on `leapmux agent open`, `fork`, and `rename` in favor of `--title`, and added `leapmux auth login --with-token` for headless CI logins."
+
   - date: "2026-11-30"
     label: "2026-11-30"
+    start_commit: "632bd0b27"
+    end_commit: "028eeda2f"
     title: "Transcript Navigation, Interface Redesign, Tab Tunnels, and Homebrew"
     summary: "Search and jump through long agent transcripts, use a more consistent interface across LeapMux, open tunnels from tabs, and install LeapMux with Homebrew."
     highlights:
@@ -21,6 +48,8 @@ entries:
 
   - date: "2026-11-29"
     label: "2026-11-29"
+    start_commit: "c831cb39d"
+    end_commit: "632bd0b27"
     title: "CLI v2, Native Session Forking, Agent Skills & Docs Overhaul"
     summary: "Redesigned the CLI around top-level commands, added native session forking and bundled Agent Skills, revoked deregistered Workers immediately, and overhauled the documentation site."
     highlights:
@@ -32,6 +61,8 @@ entries:
 
   - date: "2026-11-24"
     label: "2026-11-24"
+    start_commit: "dfe2707d4"
+    end_commit: "c831cb39d"
     title: "Database Encryption at Rest, Post-Quantum Forward Secrecy & Unified Desktop Sessions"
     summary: "Encrypted Hub database columns uniformly at rest, added ephemeral post-quantum forward secrecy to E2EE channels, and unified Tauri desktop sessions for Remote-Hub mode."
     highlights:
@@ -42,6 +73,8 @@ entries:
 
   - date: "2026-11-13"
     label: "2026-11-13"
+    start_commit: "eaadffe53"
+    end_commit: "dfe2707d4"
     title: "Antigravity CLI Provider, Native Services & Off-Thread Performance"
     summary: "Added Antigravity CLI as the 31st coding-agent provider, introduced native OS service management, migrated Workers to outbound WebSockets, and moved heavy browser work off the main thread."
     highlights:
@@ -52,6 +85,8 @@ entries:
 
   - date: "2026-10-29"
     label: "2026-10-29"
+    start_commit: "be5489bd5"
+    end_commit: "eaadffe53"
     title: "30 Coding-Agent Providers, Feature Matrix & Scheduled Sends"
     summary: "Expanded support to 30 coding-agent providers with an E2E-verified feature matrix, scheduled input-queue sends, and audio attachments."
     highlights:
@@ -62,6 +97,8 @@ entries:
 
   - date: "2026-09-10"
     label: "2026-09-10"
+    start_commit: "1be24ce2d"
+    end_commit: "be5489bd5"
     title: "Durable Input Queue, Quake Terminal, Session Goals & Desktop Tray"
     summary: "Added a Worker-backed durable agent input queue, a directory-scoped Quake terminal, provider-neutral session goals, and desktop system-tray integration."
     highlights:
@@ -72,6 +109,8 @@ entries:
 
   - date: "2026-08-31"
     label: "2026-08-31"
+    start_commit: "f92df1e69"
+    end_commit: "1be24ce2d"
     title: "Subagents, Custom Themes, Mobile Touch UI, Passkeys & OAuth 2.1"
     summary: "Launched first-class subagent tabs, customizable themes, a rebuilt mobile touch UI, passkey sign-in, and a Hub OAuth 2.1 authorization server."
     highlights:
@@ -82,6 +121,8 @@ entries:
 
   - date: "2026-07-28"
     label: "2026-07-28"
+    start_commit: "4ad3ee0ee"
+    end_commit: "f92df1e69"
     title: "In-Band Forward-Secret E2EE Rekeying & Single-Tenant Hardening"
     summary: "Added seamless in-band forward-secret key rotation for long-lived E2EE channels, upgraded syntax highlighting, and simplified Hub tenancy."
     highlights:
@@ -91,6 +132,8 @@ entries:
 
   - date: "2026-06-27"
     label: "2026-06-27"
+    start_commit: "30897dd4b"
+    end_commit: "4ad3ee0ee"
     title: "Documentation Site, Virtualized Chat & Dynamic Model Discovery"
     summary: "Launched the public documentation site at `leapmux.dev`, virtualized long chat histories, and added dynamic Claude Code model discovery."
     highlights:
@@ -100,6 +143,8 @@ entries:
 
   - date: "2026-05-23"
     label: "2026-05-23"
+    start_commit: "622eb5716"
+    end_commit: "30897dd4b"
     title: "Control CLI, CRDT Workspace Sync, Grid Layouts & Cross-Provider To-dos"
     summary: "Introduced the programmable remote-control CLI with CRDT workspace synchronization, tiling grid layouts, persistent to-do lists, and remote file downloads."
     highlights:
@@ -110,6 +155,8 @@ entries:
 
   - date: "2026-04-29"
     label: "2026-04-29"
+    start_commit: "bc24da6d1"
+    end_commit: "622eb5716"
     title: "Native Windows Support, Pi Agent & External Editor Integration"
     summary: "Shipped native Windows support with ConPTY terminals, added the Pi coding agent, and introduced external editor launching and terminal session resume."
     highlights:
@@ -120,6 +167,8 @@ entries:
 
   - date: "2026-04-14"
     label: "2026-04-14"
+    start_commit: "6ca155145"
+    end_commit: "bc24da6d1"
     title: "Tauri Desktop App, OAuth/OIDC Auth, E2EE Tunnels & Custom Shortcuts"
     summary: "Migrated the desktop app to Tauri, overhauled Hub authentication with cookie sessions and OAuth/OIDC, added desktop E2EE tunnels, and introduced customizable shortcuts."
     highlights:
@@ -130,6 +179,8 @@ entries:
 
   - date: "2026-03-30"
     label: "2026-03-30"
+    start_commit: "507bb0d56"
+    end_commit: "6ca155145"
     title: "Multi-Provider Agents, Floating Windows & File Attachments"
     summary: "Expanded LeapMux from Claude Code to a multi-provider platform with Codex and ACP agents, detachable floating windows, and image and PDF chat attachments."
     highlights:
@@ -140,6 +191,8 @@ entries:
 
   - date: "2026-03-12"
     label: "2026-03-12"
+    start_commit: "e34cf77bc"
+    end_commit: "507bb0d56"
     title: "Hybrid Post-Quantum E2EE, Multi-Workspace UI & First Desktop App"
     summary: "Introduced hybrid post-quantum end-to-end encrypted client-to-Worker channels, multi-workspace navigation, a git diff viewer, and the initial desktop app."
     highlights:
@@ -150,6 +203,8 @@ entries:
 
   - date: "2026-02-22"
     label: "2026-02-22"
+    start_commit: "f3995a176"
+    end_commit: "e34cf77bc"
     title: "Initial Release: Multi-Agent Coding Multiplexer"
     summary: "Launched LeapMux as a web-based multiplexer for running parallel Claude Code sessions, git worktrees, remote terminals, and file browsing from one interface."
     highlights:
