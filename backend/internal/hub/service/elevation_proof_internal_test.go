@@ -17,6 +17,7 @@ import (
 )
 
 func TestSessionElevationRequiresAnExplicitFactor(t *testing.T) {
+	t.Parallel()
 	_, err := grantSessionElevation(t.Context(), nil, nil, "session", userid.MustNew("owner"), time.Now(), nil)
 	require.ErrorContains(t, err, "requires a verified factor")
 	current := &store.User{ID: "owner", FirstCredentialExempt: true, PasswordHash: "verified hash"}
@@ -33,6 +34,7 @@ func TestSessionElevationRequiresAnExplicitFactor(t *testing.T) {
 }
 
 func TestGrantSessionElevationRefusesAnAppWhosePolicyIsDisabled(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	st := hubtestutil.OpenTestStore(t)
 	userID := hubtestutil.CreateTestUser(t, st, "desktop-policy", "testpass")

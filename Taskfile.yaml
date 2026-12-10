@@ -41,18 +41,47 @@ vars:
     sh: |
       task_default_version={{.VERSION_DEFAULT | shellQuote}}
       printf '%s' "${VERSION:-$task_default_version}"
+  # Precompress public assets (.gz/.br) and use quality-9 Brotli for embedded
+  # source maps in CI/Docker/release builds. Local developer builds skip heavy
+  # asset precompression unless LEAPMUX_COMPRESS_ASSETS=true is set.
+  COMPRESS_ASSETS:
+    sh: |
+      if [ -n "${LEAPMUX_COMPRESS_ASSETS:-}" ]; then
+        printf '%s' "$LEAPMUX_COMPRESS_ASSETS"
+      elif [ "${CI:-}" = "true" ]; then
+        printf 'true'
+      else
+        printf 'false'
+      fi
   COMMIT_HASH:
-    sh: printf '%s' "${COMMIT_HASH:-$(git rev-parse --short HEAD 2>/dev/null)}"
+    sh: |
+      if [ -n "${COMMIT_HASH:-}" ]; then
+        printf '%s' "$COMMIT_HASH"
+      elif [ "${CI:-}" = "true" ] || [ "${LEAPMUX_EMBED_GIT_INFO:-}" = "true" ]; then
+        git rev-parse --short HEAD 2>/dev/null || true
+      fi
   COMMIT_TIME:
-    sh: printf '%s' "${COMMIT_TIME:-$(git log -1 --format=%cI 2>/dev/null)}"
+    sh: |
+      if [ -n "${COMMIT_TIME:-}" ]; then
+        printf '%s' "$COMMIT_TIME"
+      elif [ "${CI:-}" = "true" ] || [ "${LEAPMUX_EMBED_GIT_INFO:-}" = "true" ]; then
+        git log -1 --format=%cI 2>/dev/null || true
+      fi
   BUILD_TIME:
     sh: printf '%s' "${BUILD_TIME:-}"
   EFFECTIVE_BUILD_TIME: '{{.BUILD_TIME | default (dateInZone "2006-01-02T15:04:05Z" now "UTC")}}'
   # The version banner and AboutDialog show the embedded Git branch.
-  # Use the environment override first, then the current branch.
+  # Use the environment override first, then the current branch in CI or when
+  # LEAPMUX_EMBED_GIT_INFO=true. Local dev builds omit volatile Git metadata so
+  # unrelated commits and branch switches do not invalidate binary caches.
   # Detached checkouts, including tag builds, leave this empty. The version package hides an empty branch.
   BRANCH:
-    sh: printf '%s' "${BRANCH:-$(git symbolic-ref --short HEAD 2>/dev/null)}"
+    sh: |
+      if [ -n "${BRANCH:-}" ]; then
+        printf '%s' "$BRANCH"
+      elif [ "${CI:-}" = "true" ] || [ "${LEAPMUX_EMBED_GIT_INFO:-}" = "true" ]; then
+        git symbolic-ref --short HEAD 2>/dev/null || true
+      fi
   BUILD_CONTEXT: '{{dict "version" .VERSION "commit" .COMMIT_HASH "commitTime" .COMMIT_TIME "branch" .BRANCH "buildTime" .BUILD_TIME | toJson}}'
   VERSION_LDFLAGS: >-
     -X github.com/leapmux/leapmux/util/version.Value={{.VERSION}}
@@ -620,6 +649,20 @@ tasks:
       - cp NOTICE.html frontend/public/NOTICE.html
       - *record_artifacts
 
+  ensure-frontend-embed-stub:
+    internal: true
+    desc: Ensure a placeholder embedded frontend tree exists so Go code-only targets compile without building the frontend
+    status:
+      - >-
+        bun -e 'const fs = require("node:fs"); process.exit(fs.existsSync("backend/internal/hub/generated/frontend/embed.go") && fs.existsSync("backend/internal/hub/generated/frontend/public") && fs.readdirSync("backend/internal/hub/generated/frontend/public").length > 0 ? 0 : 1)'
+    cmds:
+      - >-
+        bun -e 'const fs = require("node:fs"); fs.mkdirSync("backend/internal/hub/generated/frontend/public", { recursive: true }); fs.copyFileSync("backend/internal/hub/frontend.embed", "backend/internal/hub/generated/frontend/embed.go"); fs.writeFileSync("backend/internal/hub/generated/frontend/public/.placeholder", "")'
+
+  prepare-backend-code:
+    desc: Prepare generated backend Go code without building or embedding the frontend bundle
+    deps: [generate-proto, generate-contracts, generate-sqlc, embed-skills, ensure-frontend-embed-stub]
+
   prepare-backend:
     desc: Prepare backend for builds
     deps: [generate-proto, generate-contracts, generate-sqlc, embed-frontend, embed-skills]
@@ -634,6 +677,7 @@ tasks:
       - frontend/.output/public/**/*
       - scripts/sync-generated.mjs
     vars:
+      CACHE_CONTEXT: '{{.COMPRESS_ASSETS}}'
       OUTPUTS: &outputs_embed_frontend
         - backend/internal/hub/generated/frontend/embed.go
         - backend/internal/hub/generated/frontend/public/**/*
@@ -644,12 +688,14 @@ tasks:
       # Preserve identical files so Go and development servers see only real changes.
       # Embed source maps (*.map) only as Brotli-compressed .map.br files (~9.3 MB
       # instead of 40 MB raw): spautil serves .br directly to Brotli clients and
-      # decompresses on the fly for non-Brotli clients.
+      # decompresses on the fly for non-Brotli clients. Local builds use quality 4
+      # (~9x faster); CI/Docker/release builds use quality 9.
       - >-
         bun scripts/sync-generated.mjs
         --copy backend/internal/hub/frontend.embed frontend/embed.go
         --copy frontend/.output/public frontend/public
         --brotli-only '**/*.map'
+        --brotli-quality {{if eq .COMPRESS_ASSETS "true"}}9{{else}}4{{end}}
         --out frontend backend/internal/hub/generated/frontend
       - *record_artifacts
 
@@ -766,13 +812,14 @@ tasks:
       - frontend/public/**/*
     env:
       LEAPMUX_DEV: '{{.LEAPMUX_DEV | default ""}}'
+      LEAPMUX_COMPRESS_ASSETS: '{{.COMPRESS_ASSETS}}'
     vars:
       JS_CONTEXT:
         sh: *js_context_command
       # Do not include BUILD_CONTEXT (COMMIT_HASH, COMMIT_TIME, BRANCH, BUILD_TIME):
       # version metadata is served by the Go Hub (GetSystemInfo) and desktop sidecar,
       # so backend-only commits must not rebuild and re-embed the frontend bundle.
-      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{.LEAPMUX_DEV | default ""}}/{{.NODE_ENV | default ""}}'
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{.LEAPMUX_DEV | default ""}}/{{.NODE_ENV | default ""}}/{{.COMPRESS_ASSETS}}'
       OUTPUTS: &outputs_build_frontend
         - frontend/.output/**/*
     generates: *outputs_build_frontend
@@ -788,6 +835,46 @@ tasks:
       vars: [SETUP_E2E_BINARY]
     cmds:
       - cd backend && go build -tags setup_e2e -ldflags {{.VERSION_LDFLAGS | shellQuote}} -o {{.SETUP_E2E_BINARY | shellQuote}} ./cmd/leapmux
+
+  build-cli-commands:
+    desc: Build the lightweight CLI binary without embedded frontend assets for CLI command coverage tests
+    deps: [prepare-backend-code]
+    sources:
+      - go.work.sum
+      - versions.env
+      - scripts/task-state.mjs
+      - desktop/go/go.mod
+      - desktop/go/go.sum
+      - go.work
+      - tools/*/go.mod
+      - tools/*/go.sum
+      - scripts/go-tools.mjs
+      - scripts/run-go-tool.mjs
+      - backend/internal/hub/store/*/db/migrations/*.sql
+      - backend/internal/worker/db/migrations/*.sql
+      - backend/internal/skills/generated/catalog/files/**/*
+      - proto/**/*
+      - buf.gen.yaml
+      - buf.yaml
+      - backend/go.mod
+      - backend/go.sum
+      - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
+      - &control_guide_source backend/internal/cli/control/cmd/guide/*.md
+      - &shell_completion_source backend/cmd/leapmux/*.{elv,nu}
+      - exclude: backend/**/*_test.go
+    vars:
+      GO_CONTEXT:
+        sh: *go_context_command
+      CACHE_CONTEXT: '{{.GO_CONTEXT}}/{{.GOOS | default ""}}/{{.GOARCH | default ""}}'
+      OUTPUTS: &outputs_build_cli_commands
+        - .tmp/leapmux-commands{{if eq OS "windows"}}.exe{{end}}
+    generates: *outputs_build_cli_commands
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      - mkdir -p .tmp
+      - cd backend && go build -tags no_embed_frontend -o ../.tmp/leapmux-commands{{if eq OS "windows"}}.exe{{end}} ./cmd/leapmux
+      - *record_artifacts
 
   build-backend:
     desc: Build backend
@@ -813,8 +900,8 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
-      - &control_guide_source backend/internal/cli/control/cmd/guide/*.md
-      - &shell_completion_source backend/cmd/leapmux/*.{elv,nu}
+      - *control_guide_source
+      - *shell_completion_source
       - exclude: backend/**/*_test.go
     vars:
       GO_CONTEXT:
@@ -922,9 +1009,11 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
+      - exclude: backend/**/*_test.go
       - desktop/go/go.mod
       - desktop/go/go.sum
       - desktop/go/**/*.go
+      - exclude: desktop/go/**/*_test.go
       - exclude: desktop/go/bin/**/*
       - desktop/rust/*.rs
       - desktop/rust/src/**/*
@@ -1058,9 +1147,11 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
+      - exclude: backend/**/*_test.go
       - desktop/go/go.mod
       - desktop/go/go.sum
       - desktop/go/**/*.go
+      - exclude: desktop/go/**/*_test.go
       - exclude: desktop/go/bin/**/*
       - desktop/rust/*.rs
       - desktop/rust/src/**/*
@@ -1171,9 +1262,11 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
+      - exclude: backend/**/*_test.go
       - desktop/go/go.mod
       - desktop/go/go.sum
       - desktop/go/**/*.go
+      - exclude: desktop/go/**/*_test.go
       - exclude: desktop/go/bin/**/*
       - desktop/rust/*.rs
       - desktop/rust/src/**/*
@@ -1252,6 +1345,29 @@ tasks:
       - cmd: ./desktop/rust/target/release/LeapMuxDesktop.exe {{.CLI_ARGS}}
         if: '[ "{{OS}}" = "windows" ]'
 
+  build-desktop-dev:
+    desc: Build an unbundled debug desktop binary for fast local iteration
+    preconditions:
+      - sh: '[ "{{OS}}" = "darwin" ] || [ "{{OS}}" = "linux" ] || [ "{{OS}}" = "windows" ]'
+        msg: "Unsupported OS: {{OS}}. Desktop builds require macOS, Linux, or Windows."
+    deps: [build-backend, prepare-desktop, build-desktop-sidecar]
+    cmds:
+      - cd desktop/rust && ../../frontend/node_modules/.bin/tauri build --debug --no-bundle --config '{"version":"{{.VERSION}}"}'
+
+  run-desktop-dev:
+    desc: Build and run the unbundled debug desktop binary for fast local iteration
+    preconditions:
+      - sh: '[ "{{OS}}" = "darwin" ] || [ "{{OS}}" = "linux" ] || [ "{{OS}}" = "windows" ]'
+        msg: "Unsupported OS: {{OS}}. Desktop runs require macOS, Linux, or Windows."
+    cmds:
+      - task: build-desktop-dev
+      - cmd: '"./desktop/rust/target/debug/LeapMux Desktop" {{.CLI_ARGS}}'
+        if: '[ "{{OS}}" = "darwin" ]'
+      - cmd: ./desktop/rust/target/debug/leapmux-desktop {{.CLI_ARGS}}
+        if: '[ "{{OS}}" = "linux" ]'
+      - cmd: ./desktop/rust/target/debug/LeapMuxDesktop.exe {{.CLI_ARGS}}
+        if: '[ "{{OS}}" = "windows" ]'
+
   # --- Testing ---
 
   test:
@@ -1290,33 +1406,41 @@ tasks:
       - node scripts/run-bun-tests.mjs scripts --parallel --timeout 30000 {{.CLI_ARGS | default "./scripts/ ./desktop/rust/scripts/ ./site/assets/"}}
 
   test-frontend:
-    desc: Run frontend tests
-    # The CLI command coverage test reads the command tree from this binary.
-    deps: [build-backend]
+    desc: Run frontend tests (skips full-repo lint when CLI_ARGS selects specific tests)
+    # The CLI command coverage test reads the command tree from the lightweight CLI binary.
+    deps: [prepare-frontend, build-cli-commands]
     cmds:
       - task: lint-frontend
+        if: '[ -z {{.CLI_ARGS | shellQuote}} ]'
       - task: test-frontend-run
         vars: { CLI_ARGS: '{{.CLI_ARGS}}' }
 
   test-frontend-run:
-    internal: true
-    deps: [build-backend]
+    desc: Run frontend tests without running lint-frontend
+    deps: [prepare-frontend, build-cli-commands]
     cmds:
       - cd frontend && bun run test {{.CLI_ARGS}}
 
   test-backend:
-    desc: Run backend tests
+    desc: Run backend tests (skips full-repo lint when CLI_ARGS selects specific packages or tests)
     cmds:
       - task: prepare-backend
       - task: lint-backend
+        if: '[ -z {{.CLI_ARGS | shellQuote}} ]'
       - task: test-backend-run
         vars: { CLI_ARGS: '{{.CLI_ARGS}}' }
 
   test-backend-run:
-    internal: true
+    desc: Run backend tests without running lint-backend
     deps: [prepare-backend]
     cmds:
       # lint-backend already runs go vet for the host operating system.
+      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
+
+  test-backend-fast:
+    desc: Run selective Go backend tests without building/embedding the frontend or running lint-backend
+    deps: [prepare-backend-code]
+    cmds:
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
 
   test-cli-services:
@@ -1383,7 +1507,6 @@ tasks:
 
   test-backend-no-docker-run:
     internal: true
-    deps: [prepare-backend]
     env:
       # storetest.SQLContainer skips each test that starts a container.
       LEAPMUX_TEST_SKIP_DOCKER: '1'
@@ -1391,14 +1514,16 @@ tasks:
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{with .NATIVE_TEST_TIMEOUT}}-timeout={{.}} {{end}}./...
 
   test-desktop:
-    desc: Run desktop tests
+    desc: Run desktop tests (skips full lint when CLI_ARGS selects specific tests)
     cmds:
       - task: prepare-desktop
       - task: lint-desktop
+        if: '[ -z {{.CLI_ARGS | shellQuote}} ]'
       - task: test-desktop-run
+        vars: { CLI_ARGS: '{{.CLI_ARGS}}' }
 
   test-desktop-run:
-    internal: true
+    desc: Run desktop tests without running lint-desktop
     # Tauri validates the sidecar resources even in a test build.
     deps: [prepare-desktop, build-desktop-sidecar]
     cmds:
@@ -1414,6 +1539,7 @@ tasks:
       - task: test-frontend-native
       - task: test-ci-monitor
       - task: test-ci-results
+      - task: prepare-backend
       - task: test-backend-no-docker-run
         # The Windows Worker and Developer tools suites can exceed Go's ten-minute package timeout.
         vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
@@ -1425,6 +1551,12 @@ tasks:
   test-native-backend-shard:
     desc: Run a sharded slice of backend no-Docker tests selected by LEAPMUX_BACKEND_TEST_SHARD
     cmds:
+      # The `service` shard tests only ./internal/worker/service, which does not
+      # embed the frontend; skip building and embedding the frontend on that shard.
+      - task: prepare-backend-code
+        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" = "service" ]'
+      - task: prepare-backend
+        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" != "service" ]'
       - task: test-backend-no-docker-run
         vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
 
@@ -1437,7 +1569,7 @@ tasks:
 
   test-frontend-native:
     desc: Test frontend scripts and helpers with native process and filesystem behavior
-    deps: [build-backend]
+    deps: [prepare-frontend, build-cli-commands]
     cmds:
       # Native process tests live in both Vitest projects. Select their source
       # directories so a test's environment cannot remove native coverage.
@@ -1483,10 +1615,11 @@ tasks:
       - cd backend && go build -o ../.tmp/sshtestd{{if eq OS "windows"}}.exe{{end}} ./sshworker/sshtest/cmd/sshtest
 
   test-e2e:
-    desc: Run E2E tests in isolated shards (--workers=1 for serial execution)
+    desc: Run E2E tests in isolated shards (--workers=1 for serial execution; skips full lint when CLI_ARGS selects specs)
     cmds:
       - task: prepare-frontend
       - task: lint-frontend
+        if: '[ -z {{.CLI_ARGS | shellQuote}} ]'
       - task: build-sshtestd
       - cd frontend && bun run test:e2e {{.CLI_ARGS}}
 
@@ -1498,20 +1631,37 @@ tasks:
 
   # --- Linting ---
 
+  lint-protobuf-generators:
+    internal: true
+    desc: Check protobuf generator pins against runtime manifests
+    cmds:
+      - bun scripts/sync-protobuf-generators.mjs --check
+
+  lint-parallel:
+    internal: true
+    desc: Run all independent linters concurrently after shared preparation completes
+    deps:
+      - lint-versions
+      - lint-protobuf-generators
+      - lint-renovate
+      - lint-scripts
+      - validate-json
+      - lint-proto
+      - lint-frontend
+      - lint-backend
+      - lint-backend-cross-os
+      - lint-desktop
+      - lint-desktop-cross-os
+
   lint:
     desc: Run all linters
     cmds:
-      - task: lint-versions
-      - bun scripts/sync-protobuf-generators.mjs --check
-      - task: lint-renovate
-      - task: lint-scripts
-      - task: validate-json
-      - task: lint-proto
-      - task: lint-frontend
-      - task: lint-backend
-      - task: lint-backend-cross-os
-      - task: lint-desktop
-      - task: lint-desktop-cross-os
+      # Finish shared generation and embedded asset synchronization once before
+      # fanning out all linters in parallel so no Go linter reads
+      # backend/internal/hub/generated/frontend/public while embed-frontend writes it.
+      - task: prepare-frontend
+      - task: prepare-desktop
+      - task: lint-parallel
 
   validate-json:
     desc: Validate every project-written JSON file against its schema
@@ -1667,7 +1817,7 @@ tasks:
 
   lint-backend:
     desc: Lint Go code
-    deps: [prepare-backend]
+    deps: [prepare-backend-code]
     sources:
       - go.work.sum
       - desktop/go/go.mod
@@ -1681,7 +1831,6 @@ tasks:
       - scripts/run-go-tool.mjs
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
-      - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
       - .golangci.yml
       - backend/go.mod
@@ -1707,7 +1856,7 @@ tasks:
 
   lint-backend-cross-os:
     desc: Run cross-platform go vet across Windows, Linux, and macOS for backend
-    deps: [prepare-backend]
+    deps: [prepare-backend-code]
     sources:
       - go.work.sum
       - desktop/go/go.mod
@@ -1719,9 +1868,9 @@ tasks:
       - tools/*/go.sum
       - scripts/go-tools.mjs
       - scripts/run-go-tool.mjs
+      - scripts/run-cross-os-vet.mjs
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
-      - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
       - backend/go.mod
       - backend/go.sum
@@ -1739,9 +1888,8 @@ tasks:
       # golangci-lint checks only the host build configuration.
       # An untagged caller can compile here but fail on Windows if its callee exists only in a Unix-tagged file.
       # Cross-platform go vet checks test files also. go build omits _test.go files and cannot detect that failure.
-      - cd backend && GOOS=windows go vet ./...
-      - cd backend && GOOS=linux go vet ./...
-      - cd backend && GOOS=darwin go vet ./...
+      # Run all three GOOS targets concurrently to cut cross-OS vet wall time in half.
+      - node scripts/run-cross-os-vet.mjs backend windows linux darwin
       - *record_artifacts
 
   lint-desktop:
@@ -1799,7 +1947,7 @@ tasks:
 
   lint-desktop-cross-os:
     desc: Run cross-platform go vet across Windows, Linux, and macOS for desktop sidecar
-    deps: [prepare-backend]
+    deps: [prepare-backend-code]
     sources:
       - go.work.sum
       - backend/go.mod
@@ -1815,9 +1963,9 @@ tasks:
       - tools/*/go.sum
       - scripts/go-tools.mjs
       - scripts/run-go-tool.mjs
+      - scripts/run-cross-os-vet.mjs
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
-      - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
       - desktop/**/*.go
       - exclude: desktop/go/bin/**/*
@@ -1830,9 +1978,7 @@ tasks:
     cmds:
       - *forget_artifacts
       # Check the desktop's platform-specific files, including tests, as lint-backend-cross-os does.
-      - cd desktop/go && GOOS=windows go vet ./...
-      - cd desktop/go && GOOS=linux go vet ./...
-      - cd desktop/go && GOOS=darwin go vet ./...
+      - node scripts/run-cross-os-vet.mjs desktop/go windows linux darwin
       - *record_artifacts
 
   lint-fix:
@@ -1851,7 +1997,7 @@ tasks:
   lint-fix-backend:
     desc: Auto-fix backend lint violations
     cmds:
-      - task: prepare-backend
+      - task: prepare-backend-code
       - cd backend && node ../scripts/run-go-tool.mjs golangci-lint run --fix --allow-serial-runners ./...
 
   lint-fix-desktop:
@@ -1870,22 +2016,21 @@ tasks:
   dev:
     desc: Start all services for development
     cmds:
-      - task: generate
-      - task: build-backend
+      - task: prepare-frontend
+      - task: prepare-backend-code
       - dekit mprocs
 
   dev-solo:
     desc: Start solo mode for development
     cmds:
-      - task: generate
-      - task: build-backend
+      - task: prepare-frontend
+      - task: prepare-backend-code
       - dekit mprocs --config mprocs-solo.yaml
 
   dev-desktop:
     desc: Start desktop app for development
     cmds:
-      - task: generate
-      - task: build-backend
+      - task: prepare-frontend
       - task: prepare-desktop
       - task: build-desktop-sidecar
       - dekit mprocs --config mprocs-desktop.yaml

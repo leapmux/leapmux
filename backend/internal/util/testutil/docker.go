@@ -25,12 +25,16 @@ const SkipDockerEnv = "LEAPMUX_TEST_SKIP_DOCKER"
 // file, so every test that starts a container skips under SkipDockerEnv.
 func RequireDocker(t *testing.T) {
 	t.Helper()
-	skip, err := dockerSkipped(os.Getenv(SkipDockerEnv))
+	raw := os.Getenv(SkipDockerEnv)
+	skip, err := dockerSkipped(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if skip {
 		t.Skipf("%s is set, so this run has no Docker daemon", SkipDockerEnv)
+	}
+	if testing.Short() && raw == "" {
+		t.Skip("skipping Docker container test in -short mode")
 	}
 	configureDockerHost(t)
 }

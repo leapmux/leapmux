@@ -34,6 +34,7 @@ func testConsoleFrame(stream byte, payload []byte) []byte {
 }
 
 func TestConsoleRelayRoundTripsBothStreamsAndLargeWrites(t *testing.T) {
+	t.Parallel()
 	connection, input := net.Pipe()
 	ctx := testutil.DeadlineContext(t)
 	deadline, ok := ctx.Deadline()
@@ -70,6 +71,7 @@ func TestConsoleRelayRoundTripsBothStreamsAndLargeWrites(t *testing.T) {
 }
 
 func TestConsoleFramesRejectMalformedInput(t *testing.T) {
+	t.Parallel()
 	oversized := testConsoleFrame(0, []byte("x"))
 	binary.LittleEndian.PutUint32(oversized[1:], consoleFrameBytes+1)
 	for _, test := range []struct {
@@ -103,6 +105,7 @@ func (w *fragmentedConsoleWriter) Write(data []byte) (int, error) {
 }
 
 func TestConsoleWritesPreservePartialProgress(t *testing.T) {
+	t.Parallel()
 	output := &fragmentedConsoleWriter{maximum: 2}
 	require.NoError(t, writeConsoleBytes(output, []byte("complete output")))
 	assert.Equal(t, "complete output", output.String())
@@ -111,6 +114,7 @@ func TestConsoleWritesPreservePartialProgress(t *testing.T) {
 }
 
 func TestConsoleFramesPreserveOutputBeforeARealWriteFailure(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "read-only-console")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
 	readOnly, err := os.Open(path)
@@ -126,6 +130,7 @@ func TestConsoleFramesPreserveOutputBeforeARealWriteFailure(t *testing.T) {
 }
 
 func TestConsoleFailureReports(t *testing.T) {
+	t.Parallel()
 	err := readConsoleFailure(strings.NewReader(fmt.Sprintf(`{"message":"access refused","code":%d}`, syscall.EACCES)))
 	require.ErrorIs(t, err, syscall.EACCES)
 	require.ErrorContains(t, err, "access refused")
@@ -155,6 +160,7 @@ func blockedConsoleRelay(t *testing.T, ctx context.Context, cancel context.Cance
 }
 
 func TestConsoleRelayEndsWhenItsParentLifetimePipeCloses(t *testing.T) {
+	t.Parallel()
 	waitCtx := testutil.WallClockContext(t)
 	ctx, cancel := context.WithCancel(waitCtx)
 	defer cancel()
@@ -172,6 +178,7 @@ func TestConsoleRelayEndsWhenItsParentLifetimePipeCloses(t *testing.T) {
 }
 
 func TestConsoleRelayDrainDeadlineEndsBlockedDelivery(t *testing.T) {
+	t.Parallel()
 	waitCtx := testutil.WallClockContext(t)
 	ctx, cancel := context.WithCancel(waitCtx)
 	defer cancel()
@@ -224,6 +231,7 @@ func TestOutputCaptureRejectsClosedConsolesBeforeDispatch(t *testing.T) {
 }
 
 func TestConsoleRelayCloseJoinsStartedCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -259,6 +267,7 @@ func TestConsoleRelayCloseJoinsStartedCancellation(t *testing.T) {
 }
 
 func TestConsoleRelayExitSignalJoinsWaiterCleanup(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		connection, transport := net.Pipe()
 		lifetime, err := os.CreateTemp(t.TempDir(), "lifetime")
@@ -284,6 +293,7 @@ func TestConsoleRelayExitSignalJoinsWaiterCleanup(t *testing.T) {
 }
 
 func TestConsoleRelayCrashDuringDrainRemainsFailure(t *testing.T) {
+	t.Parallel()
 	waitCtx, stopWaiting := context.WithCancel(testutil.WallClockContext(t))
 	defer stopWaiting()
 	ctx, cancel := context.WithCancel(waitCtx)

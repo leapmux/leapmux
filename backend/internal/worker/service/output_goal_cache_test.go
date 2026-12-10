@@ -48,6 +48,7 @@ func goalCacheProgressStages(t *testing.T, events []*leapmuxv1.AgentEvent) []str
 }
 
 func TestGoalCacheReplacementPublishesEqualCounters(t *testing.T) {
+	t.Parallel()
 	for _, tokens := range []int64{0, -1, 23, math.MaxInt64} {
 		t.Run(strconv.FormatInt(tokens, 10), func(t *testing.T) {
 			svc, dispatcher, writer, services, _ := goalPublicationFixture(t)
@@ -67,6 +68,7 @@ func TestGoalCacheReplacementPublishesEqualCounters(t *testing.T) {
 }
 
 func TestGoalCacheReplacementWithoutCountersDropsPreviousProgress(t *testing.T) {
+	t.Parallel()
 	for _, replacement := range []string{"objective", "native identity", "creation time"} {
 		t.Run(replacement, func(t *testing.T) {
 			svc, dispatcher, writer, services, _ := goalPublicationFixture(t)
@@ -102,6 +104,7 @@ func TestGoalCacheReplacementWithoutCountersDropsPreviousProgress(t *testing.T) 
 }
 
 func TestGoalCacheClearDropsProgressFromActualReplay(t *testing.T) {
+	t.Parallel()
 	for _, snapshot := range []bool{false, true} {
 		t.Run(strconv.FormatBool(snapshot), func(t *testing.T) {
 			svc, dispatcher, _, services, _ := goalPublicationFixture(t)
@@ -118,6 +121,7 @@ func TestGoalCacheClearDropsProgressFromActualReplay(t *testing.T) {
 }
 
 func TestGoalCacheSameGoalChangesPreserveProgress(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"detail", "status", "native identity enrichment"} {
 		t.Run(change, func(t *testing.T) {
 			svc, dispatcher, writer, services, _ := goalPublicationFixture(t)

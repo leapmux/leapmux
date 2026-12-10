@@ -25,6 +25,7 @@ import (
 // pinned key set, or the signature -- and requires a refusal with no
 // credentials, no token replacement, and no extra row.
 func TestRecoveryRejectsChangedInputs(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	ctx := context.Background()
 	admin := userid.MustNew(env.adminID(t))
@@ -157,6 +158,7 @@ func newRecoveryFixture(t *testing.T, env *regKeyEnv) recoveryFixture {
 }
 
 func TestRecoveryRotatesTheTokenOnEverySuccessfulProof(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	fixture := newRecoveryFixture(t, env)
 	first := recoverThroughChallenge(t, t.Context(), env, fixture.key, fixture.attempt)
@@ -208,6 +210,7 @@ func (s deregisterAfterRecoveryReadWorkers) GetByIDIncludeDeleted(ctx context.Co
 }
 
 func TestRecoveryRefusesADeregistrationAfterItsLivenessRead(t *testing.T) {
+	t.Parallel()
 	env := newRegKeyEnv(t, testConfig(), nil, regKeyEnvOptions{connectorStore: func(st store.Store) store.Store {
 		return deregisterAfterRecoveryRead{Store: st, once: &sync.Once{}}
 	}})

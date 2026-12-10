@@ -17,9 +17,6 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
-// newTicker builds the readiness poll's ticker.
-var newTicker = time.NewTicker
-
 // The configure-side lifecycle verbs: start, restart, enable, disable.
 // They share the directory's operation lock, the saved service
 // specification, the platform's native manager, and the interactive
@@ -99,9 +96,9 @@ func serviceSpecFromConfiguration(configuration *lifecycleConfiguration, options
 // It supports repairing credentials and native definitions of an existing
 // configuration; changing the startup mode, account, executable, or runtime
 // configuration requires a stopped instance.
-func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Reader, line lifecycleCommandLine, newController nativeControllerFactory) (res lifecycleActionResult, result error) {
+func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Reader, line lifecycleCommandLine, deps modeDependencies) (res lifecycleActionResult, result error) {
 	mode := line.mode()
-	configuration, options, err := openLifecycleCommand(printer, line)
+	configuration, options, err := openLifecycleCommand(printer, line, deps)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -113,12 +110,12 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 		return lifecycleActionResult{}, err
 	}
 	defer release()
-	controller, err := newController(mode, configuration.dataDirectory)
+	controller, err := deps.controller(mode, configuration.dataDirectory)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
 	errOut := lifecycleErrOut(printer)
-	selection, err := selectNativeStartup(ctx, errOut, in, controller, options.startup, options.yes)
+	selection, err := selectNativeStartup(ctx, errOut, in, controller, options.startup, options.yes, deps.interactive)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -151,7 +148,7 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	accepted, err := confirmChangePreview(ctx, printer, errOut, in, mode, change, options.yes, "Configuration unchanged.")
+	accepted, err := confirmChangePreview(ctx, printer, errOut, in, mode, change, options.yes, "Configuration unchanged.", deps.interactive)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -184,9 +181,9 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 // disableLifecycleService removes the native startup configuration. It
 // refuses while an instance runs or starts, and preserves the data, the
 // worker credentials, and the logs.
-func disableLifecycleService(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, newController nativeControllerFactory) (res lifecycleActionResult, result error) {
+func disableLifecycleService(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, deps modeDependencies) (res lifecycleActionResult, result error) {
 	mode := line.mode()
-	configuration, _, err := openLifecycleCommand(printer, line)
+	configuration, _, err := openLifecycleCommand(printer, line, deps)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -205,14 +202,14 @@ func disableLifecycleService(ctx context.Context, printer *cli.Printer, line lif
 	if held {
 		return lifecycleActionResult{}, fmt.Errorf("the instance is running or starting; stop it with `leapmux daemon %s stop` before disabling", mode)
 	}
-	controller, err := newController(mode, configuration.dataDirectory)
+	controller, err := deps.controller(mode, configuration.dataDirectory)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
 	spec, err := controller.ReadSpec()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			nextSel, nextVerbs := selectedNextCommands(mode, configuration.configurationFile, configuration.dataDirectory, newController, []string{"start", "enable"}, nil)
+			nextSel, nextVerbs := selectedNextCommands(mode, configuration.configurationFile, configuration.dataDirectory, deps.controller, []string{"start", "enable"}, nil)
 			return lifecycleActionResult{
 				Mode:          mode,
 				Verb:          "disable",
@@ -284,9 +281,9 @@ func acquireNativeStartup(ctx context.Context, configuration *lifecycleConfigura
 
 // executeNativeStart starts through the native manager. Restart shares the
 // operation lock and runtime wait budget across stop and start.
-func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader, line lifecycleCommandLine, newController nativeControllerFactory) (res lifecycleActionResult, result error) {
+func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader, line lifecycleCommandLine, deps modeDependencies) (res lifecycleActionResult, result error) {
 	mode, verb := line.mode(), line.verb()
-	configuration, options, err := openLifecycleCommand(printer, line)
+	configuration, options, err := openLifecycleCommand(printer, line, deps)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -304,12 +301,12 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 			result = errors.Join(result, directory.Close())
 		}
 	}()
-	controller, err := newController(mode, configuration.dataDirectory)
+	controller, err := deps.controller(mode, configuration.dataDirectory)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
 	errOut := lifecycleErrOut(printer)
-	selection, err := selectNativeStartup(ctx, errOut, in, controller, options.startup, options.yes)
+	selection, err := selectNativeStartup(ctx, errOut, in, controller, options.startup, options.yes, deps.interactive)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -337,7 +334,7 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		if previewErr != nil {
 			return lifecycleActionResult{}, previewErr
 		}
-		accepted, confirmErr := confirmChangePreview(ctx, printer, errOut, in, mode, change, options.yes, "Configuration unchanged; nothing started.")
+		accepted, confirmErr := confirmChangePreview(ctx, printer, errOut, in, mode, change, options.yes, "Configuration unchanged; nothing started.", deps.interactive)
 		if confirmErr != nil {
 			return lifecycleActionResult{}, confirmErr
 		}
@@ -362,7 +359,7 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if verb == "restart" {
 		stopStarted := time.Now()
 		stopCtx, cancel := context.WithTimeout(ctx, remaining)
-		stopped, stopErr := stopLifecycleInstanceWithController(stopCtx, errOut, configuration, newController)
+		stopped, stopErr := stopLifecycleInstanceWithController(stopCtx, errOut, configuration, deps.controller)
 		cancel()
 		if stopErr != nil {
 			return lifecycleActionResult{}, stopErr
@@ -436,7 +433,7 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		previousAttempt:   previous.AttemptID,
 		expectedExecution: lifecycle.ExecutionService,
 		observe: func(ctx context.Context) (lifecycle.Status, error) {
-			return observeNativeStartupWithController(ctx, configuration, newController)
+			return observeNativeStartupWithController(ctx, configuration, deps.controller)
 		},
 	})
 	if err != nil {
@@ -468,7 +465,7 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 
 // confirmChangePreview displays the proposed native service change on stderr
 // and asks for interactive confirmation unless yes is set.
-func confirmChangePreview(ctx context.Context, printer *cli.Printer, promptOut io.Writer, in io.Reader, mode string, change servicelaunch.ConfigurationChange, yes bool, declineMessage string) (bool, error) {
+func confirmChangePreview(ctx context.Context, printer *cli.Printer, promptOut io.Writer, in io.Reader, mode string, change servicelaunch.ConfigurationChange, yes bool, declineMessage string, isInteractive func() bool) (bool, error) {
 	if !yes || printer == nil || printer.Format == cli.FormatText {
 		if err := printChangePreview(promptOut, mode, change); err != nil {
 			return false, err
@@ -477,7 +474,7 @@ func confirmChangePreview(ctx context.Context, printer *cli.Printer, promptOut i
 	if yes {
 		return true, nil
 	}
-	if err := requireInteractiveInput("--yes"); err != nil {
+	if err := requireInteractiveInput(isInteractive, "--yes"); err != nil {
 		return false, err
 	}
 	if in == nil {
@@ -515,7 +512,7 @@ func waitForReadinessWithOutput(parent context.Context, opts readinessWaitOption
 	}
 	ctx, cancel := context.WithTimeout(parent, opts.timeout)
 	defer cancel()
-	tick := newTicker(100 * time.Millisecond)
+	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
 		status, err := opts.observe(ctx)
@@ -620,7 +617,7 @@ type nativeStartupSelection struct {
 	startup lifecycle.StartupKind
 }
 
-func selectNativeStartup(ctx context.Context, out io.Writer, in io.Reader, controller *servicelaunch.Controller, requested lifecycle.StartupKind, yes bool) (nativeStartupSelection, error) {
+func selectNativeStartup(ctx context.Context, out io.Writer, in io.Reader, controller *servicelaunch.Controller, requested lifecycle.StartupKind, yes bool, isInteractive func() bool) (nativeStartupSelection, error) {
 	existing, err := controller.ReadSpec()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nativeStartupSelection{}, err
@@ -639,7 +636,7 @@ func selectNativeStartup(ctx context.Context, out io.Writer, in io.Reader, contr
 		return nativeStartupSelection{}, cli.Usagef("--startup is required: no startup mode is configured for this instance yet").
 			WithHint("give --startup login or --startup boot")
 	}
-	if err := requireInteractiveInput("--startup=login or --startup=boot", "--yes"); err != nil {
+	if err := requireInteractiveInput(isInteractive, "--startup=login or --startup=boot", "--yes"); err != nil {
 		return nativeStartupSelection{}, err
 	}
 	if out == nil {

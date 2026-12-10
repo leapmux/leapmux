@@ -22,6 +22,7 @@ func storedGoalColumns(t *testing.T, svc *Service) GoalColumns {
 }
 
 func TestGoalAdmissionRejectsObsoleteRoot(t *testing.T) {
+	t.Parallel()
 	for _, adopted := range []bool{false, true} {
 		for _, operation := range []string{"set", "clear", "status", "capabilities"} {
 			t.Run(operation+func() string {
@@ -53,6 +54,7 @@ func TestGoalAdmissionRejectsObsoleteRoot(t *testing.T) {
 }
 
 func TestGoalAdmissionRejectsReplacementDuringCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, replacement := range []string{"root", "session", "A-B-A"} {
 		for _, operation := range []string{"set", "clear", "status", "capabilities"} {
 			t.Run(replacement+" "+operation, func(t *testing.T) {
@@ -101,6 +103,7 @@ func TestGoalAdmissionRejectsReplacementDuringCapabilities(t *testing.T) {
 }
 
 func TestGoalAdmissionKeepsSameSessionAcrossTurns(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	services.UpsertGoal(goalPublicationUpdate("Standing goal", 11))
 	sink := requireRootOutputSink(t, svc.Output, "goal-publication-owner")
@@ -119,6 +122,7 @@ func TestGoalAdmissionKeepsSameSessionAcrossTurns(t *testing.T) {
 }
 
 func TestGoalAdmissionRejectsExpiredQueuedEvents(t *testing.T) {
+	t.Parallel()
 	for _, queued := range []string{"goal", "capabilities", "progress"} {
 		t.Run(queued, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -175,6 +179,7 @@ func TestGoalAdmissionRejectsExpiredQueuedEvents(t *testing.T) {
 }
 
 func TestGoalAdmissionPreservesExpiredNotificationCapture(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	refuseGoalNotificationWrites(t, svc)
 	services.UpsertGoal(goalPublicationUpdate("Original retained goal", 23))
@@ -195,6 +200,7 @@ func TestGoalAdmissionPreservesExpiredNotificationCapture(t *testing.T) {
 }
 
 func TestGoalAdmissionRejectsChildrenBeforeCallbacks(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, process := goalPublicationFixture(t)
 	services.UpsertGoal(goalPublicationUpdate("Root goal", 11))
 	childID, err := services.EnsureChildAgent(agent.ChildAgentSpec{

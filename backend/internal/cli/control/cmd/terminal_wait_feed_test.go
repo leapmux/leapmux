@@ -173,6 +173,7 @@ func TestScreenFeed_IgnoresTheEventsOfAnotherTerminal(t *testing.T) {
 }
 
 func TestScreenFeed_ReportsATerminalThatTheWorkerNoLongerHolds(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeWatchTransport()
 	items := startTestScreenFeed(t, ctx, tr, testutil.NewQuartzMock(t), 0)
@@ -252,6 +253,7 @@ func TestScreenFeed_FailsWhenTheWorkerRefusesAReopenForGood(t *testing.T) {
 }
 
 func TestTerminalRejection_MapsEachReason(t *testing.T) {
+	t.Parallel()
 	reject := func(reason leapmuxv1.WatchRejectionReason) error {
 		return terminalRejection(&leapmuxv1.WatchRejection{EntityId: "t-1", Reason: reason})
 	}

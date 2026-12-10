@@ -52,6 +52,7 @@ func TestCombinedRunStatesItsOwnExecutableAsTheControlCLI(t *testing.T) {
 //
 // Not parallel: the worker sets the process-global log level.
 func TestWorkerRunLinksItsOwnExecutableAsTheControlCLI(t *testing.T) {
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	linkName := "leapmux"

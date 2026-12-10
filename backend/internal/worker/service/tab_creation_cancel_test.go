@@ -66,6 +66,7 @@ func TestCreationCancellation_ReplaysPendingRemoveResult(t *testing.T) {
 }
 
 func TestCreationCancellation_OwnsCleanupAfterRecoveryCallerCancels(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		directory := t.TempDir()

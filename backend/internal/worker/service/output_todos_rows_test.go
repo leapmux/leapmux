@@ -91,6 +91,7 @@ func TestOutputTodosUseTheSameStatusBeforeAndAfterColdSeeding(t *testing.T) {
 }
 
 func TestReduceTodoUpdateResolvesAnExplicitUnspecifiedStatus(t *testing.T) {
+	t.Parallel()
 	status := todoevents.StatusUnspecified
 	rows := []cachedTodo{{seq: 1, item: todoevents.Item{ID: "task", Status: todoevents.StatusInProgress}}}
 	mutation, changed := reduceTodoUpdate(rows, todoevents.Event{

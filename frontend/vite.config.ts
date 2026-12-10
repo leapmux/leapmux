@@ -64,9 +64,13 @@ export default defineConfig({
         // serve for any route.
         failOnError: true,
       },
-      // spautil serves the precompressed .br and .gz sibling of a file and
-      // never compresses a response itself.
-      compressPublicAssets: { gzip: true, brotli: true },
+      // spautil serves precompressed .br and .gz siblings when present and
+      // falls back to uncompressed files otherwise. Skip expensive Brotli/gzip
+      // precompression on local dev builds unless LEAPMUX_COMPRESS_ASSETS=true
+      // (CI and Docker builds always enable it).
+      compressPublicAssets: process.env.LEAPMUX_COMPRESS_ASSETS === 'true' || process.env.CI === 'true'
+        ? { gzip: true, brotli: true }
+        : false,
     }),
   ],
   envPrefix: ['VITE_', 'LEAPMUX_'],

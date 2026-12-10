@@ -121,6 +121,7 @@ func TestAFlagBeforeTheModeCommandStatesWhereItGoes(t *testing.T) {
 }
 
 func TestDisableRejectsUnsupportedRuntimeTimeout(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		for _, timeout := range [][]string{{"--timeout=1s"}, {"--timeout", "1s"}} {
 			_, _, err := loadLifecycleCommand(mode, "disable", append([]string{"--data-dir", t.TempDir()}, timeout...))

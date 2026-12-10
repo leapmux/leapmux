@@ -22,6 +22,7 @@ import (
 // reader picks by type rather than by remembering which fact a shared name
 // carried. See assertFirstCredentialAuthIsFresh.
 func TestUserToProtoPasswordSetReadsTheHashNotTheClaim(t *testing.T) {
+	t.Parallel()
 	hashed, err := password.Hash("correct-horse-battery-staple")
 	require.NoError(t, err)
 

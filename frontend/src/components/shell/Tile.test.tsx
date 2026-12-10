@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { TilePopAction } from './TileActionsMenu'
 import type { SplitOrientation, TileCloseMode } from '~/stores/layout.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'

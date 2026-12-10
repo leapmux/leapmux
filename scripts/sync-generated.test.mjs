@@ -163,4 +163,33 @@ describe('generated output publication', () => {
     expect(rejected.status).not.toBe(0)
     expect(rejected.stderr).toContain('Generator output is not a regular file')
   })
+
+  it('supports configurable --brotli-quality and rejects out-of-range values', () => {
+    const dir = fixture()
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(join(dir, 'source', `chunk-${i}.map`), JSON.stringify({
+        version: 3,
+        file: `chunk-${i}.js`,
+        mappings: 'AAAA;'.repeat(200),
+      }))
+    }
+    expect(run(dir, [
+      '--brotli-only',
+      '**/*.map',
+      '--brotli-quality',
+      '4',
+    ]).status).toBe(0)
+    for (let i = 0; i < 6; i++)
+      expect(JSON.parse(brotliDecompressSync(readFileSync(join(dir, 'output', `chunk-${i}.map.br`))).toString('utf8')).file).toBe(`chunk-${i}.js`)
+    for (const bad of [
+      ['--brotli-quality'],
+      ['--brotli-quality', '-1'],
+      ['--brotli-quality', '12'],
+      ['--brotli-quality', 'fast'],
+    ]) {
+      const res = run(dir, bad)
+      expect(res.status).toBe(2)
+      expect(res.stderr).toContain('--brotli-quality needs an integer between 0 and 11')
+    }
+  })
 })

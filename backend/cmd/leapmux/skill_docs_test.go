@@ -71,6 +71,7 @@ func validateMarkdownCommandDocs(t *testing.T, root *cobra.Command, source, body
 // command path AND every flag documented inside bundled SKILL.md and
 // references/*.md files resolves cleanly in the live root Cobra command tree.
 func TestBundledSkills_CommandsAndFlagsExistInTree(t *testing.T) {
+	t.Parallel()
 	root := newRootCommand(testCLIRunners(t))
 
 	for _, s := range skills.Catalog() {
@@ -94,6 +95,7 @@ func TestBundledSkills_CommandsAndFlagsExistInTree(t *testing.T) {
 // the website against the live Cobra tree. The agent page is a Hugo template,
 // and its Markdown is the text of the page.
 func TestAgentGuides_CommandsAndFlagsExistInTree(t *testing.T) {
+	t.Parallel()
 	root := newRootCommand(testCLIRunners(t))
 	repoRoot := filepath.Join("..", "..", "..")
 	for _, rel := range []string{
@@ -748,6 +750,7 @@ func splitShellWords(s string) ([]string, error) {
 }
 
 func TestSkillDocHelpers_ShellExtractionAndFlagValidation(t *testing.T) {
+	t.Parallel()
 	t.Run("extractShellCodeBlocks handles CRLF, outer non-shell fences, zsh, shader, and unclosed fence", func(t *testing.T) {
 		md := strings.Join([]string{
 			"````markdown",

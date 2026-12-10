@@ -244,6 +244,7 @@ describe('task build cache', () => {
   it.each([
     'LEAPMUX_DEV=1',
     'NODE_ENV=development',
+    'COMPRESS_ASSETS=true',
   ])('invalidates build-frontend on changed frontend build option: %s', (option) => {
     const dir = fixture()
     run(dir, 'build-frontend')

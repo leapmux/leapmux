@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Size2D, ZoomMode } from './panZoomMath'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'

@@ -489,6 +489,7 @@ func startScriptedIPCWithWhoami(t *testing.T, base *scriptedIPC, whoami *leapmux
 }
 
 func TestSectionIndex_LookupAndArchiveState(t *testing.T) {
+	t.Parallel()
 	var nilIdx *sectionIndex
 	assert.Nil(t, nilIdx.sectionOf("ws-1"))
 	assert.False(t, nilIdx.isArchived("ws-1"))

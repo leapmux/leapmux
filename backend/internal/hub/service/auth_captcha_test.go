@@ -57,6 +57,7 @@ func setupCaptchaAuthService(t *testing.T, solo bool) (authTestClient, store.Sto
 }
 
 func TestGetAltchaChallenge_IssuesSignedChallenge(t *testing.T) {
+	t.Parallel()
 	client, _, _ := setupCaptchaAuthService(t, false)
 
 	resp, err := client.GetAltchaChallenge(context.Background(), &leapmuxv1.GetAltchaChallengeRequest{})
@@ -87,6 +88,7 @@ func TestGetAltchaChallenge_IssuesSignedChallenge(t *testing.T) {
 }
 
 func TestGetAltchaChallenge_SoloReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	client, _, _ := setupCaptchaAuthService(t, true)
 
 	resp, err := client.GetAltchaChallenge(context.Background(), &leapmuxv1.GetAltchaChallengeRequest{})
@@ -95,6 +97,7 @@ func TestGetAltchaChallenge_SoloReturnsEmpty(t *testing.T) {
 }
 
 func TestGetAltchaChallenge_NilCaptchaReportsDisabled(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	set := servicetest.NewSettingsManager(t, st)
 	authSvc := newInitializedAuthService(t, servicetest.AuthServiceDeps(st, testConfig(), set, auth.NewCredentialLifecycleEffects(nil, nil, nil)))
@@ -117,6 +120,7 @@ func TestGetAltchaChallenge_NilCaptchaReportsDisabled(t *testing.T) {
 }
 
 func TestGetSystemInfo_ReportsCaptchaState(t *testing.T) {
+	t.Parallel()
 	client, _, _ := setupCaptchaAuthService(t, false)
 
 	// Fresh install: defaults apply, and reporting them must NOT provision
@@ -157,6 +161,7 @@ func (s failingCaptchaStub) AltchaChallengeJSON(context.Context) (string, error)
 // issuance fails honestly rather than standing down, while the stub's
 // config (enabled, provider) still reports through GetSystemInfo.
 func TestGetAltchaChallenge_FailsClosedWhenCaptchaUnreachable(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	authDeps := servicetest.AuthServiceDeps(st, testConfig(), servicetest.NewSettingsManager(t, st), auth.NewCredentialLifecycleEffects(nil, nil, nil))
 	authDeps.Captcha = failingCaptchaStub{Config: captcha.DisabledConfig(), err: errors.New("settings snapshot unavailable")}
@@ -176,6 +181,7 @@ func TestGetAltchaChallenge_FailsClosedWhenCaptchaUnreachable(t *testing.T) {
 }
 
 func TestGetSystemInfo_SoloReportsCaptchaDisabled(t *testing.T) {
+	t.Parallel()
 	client, _, _ := setupCaptchaAuthService(t, true)
 
 	resp, err := client.GetSystemInfo(context.Background(), &leapmuxv1.GetSystemInfoRequest{})
@@ -187,6 +193,7 @@ func TestGetSystemInfo_SoloReportsCaptchaDisabled(t *testing.T) {
 // surface external-provider frontends switch on: the selected provider's
 // name, its public site key, and the altcha algorithm going empty.
 func TestGetSystemInfo_ReportsExternalProvider(t *testing.T) {
+	t.Parallel()
 	client, _, set := setupCaptchaAuthService(t, false)
 
 	// The admin CLI's activation: the provider's row (site key plus the

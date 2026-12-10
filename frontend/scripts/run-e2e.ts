@@ -237,10 +237,10 @@ export async function runE2E(args: string[], projectRoot: string = root): Promis
   process.on('SIGINT', interrupt)
   process.on('SIGTERM', terminate)
   const operation = async (): Promise<number> => {
-    // The build cache includes this flag, which enables browser timing events.
+    // E2E fixtures enable browser timing events at runtime via `window.__LEAPMUX_DEV__`
+    // so `task test-e2e` shares the same built frontend/backend cache as regular builds.
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      LEAPMUX_DEV: '1',
       LEAPMUX_E2E_SETUP_SOURCE: undefined,
       LEAPMUX_E2E_SETUP_BINARY: undefined,
       E2E_STATE_PATH: undefined,

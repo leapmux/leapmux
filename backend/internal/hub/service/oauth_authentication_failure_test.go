@@ -246,6 +246,7 @@ func TestOAuthAppStepUpAuthenticationPreservesInfrastructureErrors(t *testing.T)
 }
 
 func TestOAuthAppStepUpKeepsCredentialRefusalsAndMethodCheck(t *testing.T) {
+	t.Parallel()
 	for _, credential := range []string{"absent", "malformed", "wrong secret", "missing row", "wrong method"} {
 		t.Run(credential, func(t *testing.T) {
 			env := setupAPIAuth(t)

@@ -48,6 +48,7 @@ func TestParseWorkspaceTemplate_RejectsUnknownFields(t *testing.T) {
 }
 
 func TestParseWorkspaceTemplate_RejectsTileRefOnNonLeaf(t *testing.T) {
+	t.Parallel()
 	t.Run("split node with tile_ref", func(t *testing.T) {
 		raw := `
 version: 1
@@ -256,6 +257,7 @@ func TestWorkspaceApply_RejectsEmptyTitleBeforeDialing(t *testing.T) {
 }
 
 func TestWorkspaceApplyPartialError_PreservesCauseMetadata(t *testing.T) {
+	t.Parallel()
 	receipt := &cli.RetryReceipt{
 		RequestID:   "req-123",
 		Disposition: "uncertain",
@@ -284,6 +286,7 @@ func TestWorkspaceApplyPartialError_PreservesCauseMetadata(t *testing.T) {
 }
 
 func TestPostOrderLiveSubtree_LeavesFirstAndSkipsTombstones(t *testing.T) {
+	t.Parallel()
 	b := newStateBuilder().
 		splitNode("fw-root", "", "a0").
 		leafNode("leaf-b", "fw-root", "a1").

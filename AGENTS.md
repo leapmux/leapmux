@@ -108,6 +108,7 @@ the wrong line. Use `--` and ASCII punctuation, never `—` or smart quotes.
 
 - `task generate` — proto + sqlc generation
 - `task build` — full build (backend + frontend)
+- `task build-desktop-dev` / `task run-desktop-dev` — unbundled debug desktop build for fast local iteration
 - [Selective local lint](#selective-local-lint)
 - [Selective local tests](#selective-local-tests)
 
@@ -147,13 +148,22 @@ and select the tests with the runner.
 
 - Select Go packages and test names with
   `task test-backend -- -run '^TestName$' ./path/to/package`.
-  Use `task test-backend-race` with the same selectors for race checks.
+  Use `task test-backend-fast` with the same selectors for packages that do not
+  need the embedded frontend bundle (skips building/embedding the frontend),
+  pass `-short` (`task test-backend-fast -- -short ./...`) to skip heavy
+  Docker, real-Chromium, multi-shell, and SSH E2E suites during local
+  iteration, and use `task test-backend-race` for race checks.
 - Select Vitest files with `task test-frontend -- src/path/to/file.test.ts`.
   Use `-t` for a specific test name when appropriate.
 - Select Playwright specs with `task test-e2e -- tests/e2e/path/to/file.spec.ts`.
   Use `--grep` for specific scenarios, and pass `--workers=1` for serial
   execution.
 - Select script tests with `task test-scripts -- <test-files>`.
+
+Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`,
+or `test-e2e` automatically skips the full-repo lint prerequisite; unfiltered
+runs still run the lint check first (use `test-*-run` to invoke the runner
+directly).
 
 Report the packages, files, or cases you ran and their results.
 
@@ -403,6 +413,50 @@ provider's reader to layer 1's extraction: the Worker's provider packages and
   **neither** runner.
 - Test provider-specific logic in that provider's test file (e.g. Claude's
   `previewText` in `providers/claude/plugin.test.ts`).
+- **Choose the right Vitest project and DOM engine** (`frontend/vitest.config.ts`,
+  `frontend/vitest.node.ts`):
+  - **No DOM needed → Node (`node` or `node-isolated`).** Add stateless pure-logic
+    tests to `NODE_SHARED_TEST_FILES` (`isolate: false`), or to
+    `NODE_ISOLATED_TEST_FILES` (`isolate: true`) when they use `vi.mock`,
+    `vi.resetModules`, or mutate globals/env/module singletons.
+  - **DOM / SolidJS component tests → `happy-dom` by default (`dom-shared` or
+    `dom`).** Both DOM projects run on `happy-dom`. Add stateless DOM tests
+    (no `vi.mock`, no `vi.resetModules`, no module-singleton mutation such as
+    `__resetProviderRegistryForTest`, no `HTMLElement.prototype` or
+    `document.head` mutation, and no leaked fake timers) to
+    `DOM_SHARED_TEST_FILES` (`isolate: false`); leave tests that mock modules or
+    mutate shared DOM/global state in the default `dom` project (`isolate: true`).
+    Verify any `DOM_SHARED_TEST_FILES` addition with
+    `task test-frontend-run -- --project dom-shared --sequence.shuffle.files`.
+  - **Opt in to `jsdom` only for browser-spec edges.** Add
+    `// @vitest-environment jsdom` at line 1 (and keep the file OUT of
+    `DOM_SHARED_TEST_FILES`, which forces `happy-dom`) ONLY when the test relies
+    on browser-spec details where `happy-dom` diverges: CSS selector escaping,
+    custom-property inheritance, or computed-color normalization;
+    `CompositionEvent` or `WheelEvent` dispatch; XML `<parsererror>` parsing;
+    HTML5 `<pre>` leading-newline stripping; Shadow DOM `Selection`;
+    `isContentEditable` invalid-value handling; `window` `error` event dispatch;
+    loopback `fetch` without CORS inside a DOM test; or `jsdom.reconfigure`.
+- **Choose the right Go test path and keep Go tests parallel:**
+  - **Call `t.Parallel()` by default** on every top-level test (and table-driven
+    subtest that builds its own harness or database) that does not mutate
+    process-wide state. Keep a test serial when it calls `t.Setenv`, `t.Chdir`,
+    replaces `os.Stdout`/`os.Stderr`, captures global logs
+    (`slog.SetDefault`, `testutil.CaptureDefaultLogger`), reads/writes global
+    Prometheus metrics counters, mutates package-level vars, or calls
+    `testutil.RequireDocker` (which sets `DOCKER_HOST`).
+  - **Avoid introducing new process-global state in Go tests.** Inject
+    dependencies via structs (e.g., `modeDependencies` in `cmd/leapmux`) and
+    pass subprocess overrides via `cmd.Env` instead of `t.Setenv` whenever
+    possible so new tests can run with `t.Parallel()`.
+  - **Gate slow external-process / daemon tests behind `testing.Short()`.**
+    Real Chromium (`browsertest.Executable` / `testBrowserExecutable`),
+    multi-shell matrices (`internal/util/shellwrap`), Docker containers
+    (`testutil.RequireDocker`), and real SSH bootstrap E2E (`cmd/leapmux`) skip
+    under `go test -short` unless explicitly forced by CI env vars
+    (`LEAPMUX_TEST_REQUIRE_BROWSER=1`, `LEAPMUX_REQUIRE_PROFILE_SHELLS`,
+    `LEAPMUX_TEST_SKIP_DOCKER=0`). Default `go test` and CI run everything;
+    local iteration can use `task test-backend-fast -- -short <pkgs>`.
 - **Inject what ends a transient state; never size a window with a sleep.**
   Four CI flakes had that shape: a 5ms sleep in a 10ms backoff overran on loaded
   macOS; an `interval/2` sleep passed the tick as Windows rounds up to ~15.6ms;

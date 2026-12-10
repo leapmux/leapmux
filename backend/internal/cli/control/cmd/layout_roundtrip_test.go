@@ -77,6 +77,7 @@ func TestFirstLiveLeaf_SkipsVacantCellsInRowMajorOrder(t *testing.T) {
 }
 
 func TestBuildLayoutSetOps_WritesGridCellCoordinates(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().workspace("workspace", "root").leafNode("root", "", "").st
 	target := &layoutNode{Kind: "grid", Rows: 2, Cols: 2, Children: []*layoutNode{
 		{Kind: "leaf"}, {Kind: "leaf"}, {Kind: "leaf"}, {Kind: "leaf"},
@@ -140,6 +141,7 @@ func TestProjectLayoutNode_ExportsAReshapedGridWithValidRatios(t *testing.T) {
 }
 
 func TestProjectLayoutNode_ExportsSplitsWithTooFewChildrenAsLeaves(t *testing.T) {
+	t.Parallel()
 	builder := newStateBuilder().splitNode("root", "", "")
 	for _, expected := range []string{"", "only-child"} {
 		tree := projectLayoutNode(builder.st, crdt.LiveChildrenByParent(builder.st), "root")
@@ -334,6 +336,7 @@ func TestBuildLayoutSetOps_PreservesFloatingWindowTabs(t *testing.T) {
 // REMOVALS-5: layoutTree.TabsByTile must always serialize in JSON even when
 // the workspace has zero live tabs.
 func TestLayoutTree_JSONIncludesEmptyTabsByTile(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().workspace("ws-1", "root").leafNode("root", "", "").st
 	tree := buildLayoutTreeForWorkspace(state, "ws-1")
 	raw, err := json.Marshal(tree)

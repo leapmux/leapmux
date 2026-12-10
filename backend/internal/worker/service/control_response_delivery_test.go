@@ -19,6 +19,7 @@ import (
 )
 
 func TestControlResponseDoesNotDeliverAnUnmatchedAnswer(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
@@ -31,6 +32,7 @@ func TestControlResponseDoesNotDeliverAnUnmatchedAnswer(t *testing.T) {
 }
 
 func TestControlResponseRefusesAReplacedProviderSession(t *testing.T) {
+	t.Parallel()
 	for _, staleSnapshot := range []bool{false, true} {
 		t.Run(fmt.Sprint(staleSnapshot), func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -58,6 +60,7 @@ func TestControlResponseRefusesAReplacedProviderSession(t *testing.T) {
 }
 
 func TestClearContextDoesNotSuppressOtherControlResponses(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"Bash", "EnterPlanMode", "UnknownTool"} {
 		t.Run(tool, func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -98,6 +101,7 @@ func (encoder *controlResponseEncoderForTest) ResolveControlResponse(ctx agent.C
 }
 
 func TestControlResponseRecoveryKeepsTheBytesThatWereDelivered(t *testing.T) {
+	t.Parallel()
 	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
 	encoder := &controlResponseEncoderForTest{
 		Provider: testRegistry.Plugin(provider),
@@ -134,6 +138,7 @@ func TestControlResponseRecoveryKeepsTheBytesThatWereDelivered(t *testing.T) {
 }
 
 func TestLeapMuxPlanApprovalKeepsTheRequestWhenRecordingFails(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
@@ -158,6 +163,7 @@ func TestLeapMuxPlanApprovalKeepsTheRequestWhenRecordingFails(t *testing.T) {
 }
 
 func TestLeapMuxPlanApprovalRejectsMissingDecisions(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
@@ -174,6 +180,7 @@ func TestLeapMuxPlanApprovalRejectsMissingDecisions(t *testing.T) {
 }
 
 func TestControlResponseRecoversRecordingWithoutRepeatingDelivery(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		replaceRequest bool
@@ -238,6 +245,7 @@ func TestControlResponseRecoversRecordingWithoutRepeatingDelivery(t *testing.T) 
 }
 
 func TestControlResponseKeepsTheRequestWhenTheAgentCannotReceiveIt(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
@@ -258,6 +266,7 @@ func TestControlResponseKeepsTheRequestWhenTheAgentCannotReceiveIt(t *testing.T)
 }
 
 func TestControlResponseRetriesOnlyAfterConfirmedDeliveryFailure(t *testing.T) {
+	t.Parallel()
 	for _, uncertain := range []bool{false, true} {
 		t.Run(map[bool]string{false: "not sent", true: "uncertain"}[uncertain], func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -299,6 +308,7 @@ func TestControlResponseRetriesOnlyAfterConfirmedDeliveryFailure(t *testing.T) {
 }
 
 func TestDeliveredControlResponseKeepsAReissuedRequest(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
@@ -351,6 +361,7 @@ func processControlAnswerForTest(svc *Service, row db.Agent, content []byte, cla
 }
 
 func TestExecuteControlResponseRoutesVirtualChildToRootProcess(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "root")
 	root, err := svc.Queries.GetAgentByID(t.Context(), "root")
@@ -395,6 +406,7 @@ func pendingControlResponsePlan(t *testing.T, svc *Service, row db.Agent) contro
 }
 
 func TestExecuteControlResponseWaitsForRootLifecycle(t *testing.T) {
+	t.Parallel()
 	for _, depth := range []int{1, 2} {
 		for _, mutation := range []string{"unchanged", "retired", "replaced", "provider-changed"} {
 			t.Run(fmt.Sprintf("depth=%d/%s", depth, mutation), func(t *testing.T) {

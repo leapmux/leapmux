@@ -14,6 +14,7 @@ import (
 // it from verified_at, which is false for a built-in the consent page
 // already treats as verified -- the same app read two ways on one hub.
 func TestAppToProtoVerifiedCarriesTheOneRule(t *testing.T) {
+	t.Parallel()
 	assert.True(t, appToProto(&store.OAuthClient{
 		RegistrationSource: store.OAuthClientSourceBuiltin,
 	}, 0, "").Verified, "a built-in is verified by construction")

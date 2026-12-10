@@ -89,6 +89,7 @@ func settingsWriteVerbs() map[string]settingsWrite {
 }
 
 func TestAdminSettingsService_WriteGate(t *testing.T) {
+	t.Parallel()
 	for name, write := range settingsWriteVerbs() {
 		t.Run(name+" refuses an un-elevated session", func(t *testing.T) {
 			env := setupAdminSettingsTestUnelevated(t, &config.Config{})
@@ -133,6 +134,7 @@ func TestAdminSettingsService_WriteGate(t *testing.T) {
 // Every Admin* procedure now takes the interceptor's elevation check, reads
 // included. A listing refuses an un-elevated session with the marker.
 func TestAdminSettingsService_ListNeedsElevation(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestUnelevated(t, &config.Config{})
 	ctx, info := connect.NewClientContext(context.Background())
 	_, err := env.client.ListSettings(authedReq(ctx,
@@ -147,6 +149,7 @@ func TestAdminSettingsService_ListNeedsElevation(t *testing.T) {
 // an operator running one restricted command a minute would otherwise return
 // to the browser every two hours, for a session the hub can see is continuous.
 func TestAdminSettingsService_WriteSlidesACredentialWindow(t *testing.T) {
+	t.Parallel()
 	// The ELEVATED fixture, because minting the credential itself requires
 	// the consenting session. What this measures is the CREDENTIAL's window,
 	// which the mint leaves unset.
@@ -184,6 +187,7 @@ func TestAdminSettingsService_WriteSlidesACredentialWindow(t *testing.T) {
 // window does not count as use, and the hub would prompt an operator who
 // edits settings for two hours again in the middle of the work.
 func TestAdminSettingsService_WriteSlidesTheElevationWindow(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestUnelevated(t, &config.Config{})
 	ctx := context.Background()
 
@@ -209,6 +213,7 @@ func TestAdminSettingsService_WriteSlidesTheElevationWindow(t *testing.T) {
 // A REFUSED write must not slide. The window is a record of proven presence,
 // and a request the hub rejected proves nothing.
 func TestAdminSettingsService_RefusedWriteDoesNotSlideTheWindow(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestUnelevated(t, &config.Config{})
 	ctx := context.Background()
 
@@ -235,6 +240,7 @@ func TestAdminSettingsService_RefusedWriteDoesNotSlideTheWindow(t *testing.T) {
 // un-elevated caller, so this test uses an elevated session to reach the
 // handler's argument validation.
 func TestAdminSettingsService_UnknownKeyIsReportedBeforeTheGate(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	_, err := env.client.UpdateSettings(authedReq(context.Background(), oneWrite("no_such_setting_key", `true`), env.token))
 	require.Error(t, err)
@@ -268,6 +274,7 @@ func elevateParams(t *testing.T, env *adminSettingsEnv, provenAt, until time.Tim
 // the rule and then slides a window the synthetic user has no row for, and
 // each of those two steps could refuse on its own.
 func TestAdminSettingsService_SoloModeWritesWithoutAFactor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminSettingsSoloEnv(t)
 

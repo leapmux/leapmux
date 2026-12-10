@@ -79,6 +79,7 @@ func storedPublicationRequest(workspaceID, tabID string) *leapmuxv1.TabPublicati
 }
 
 func TestWorkerTabPublication_ReceiptAndCRDTCommitAtomically(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "publication-owner")
 	worker := storetest.SeedWorker(t, st, owner.ID)
@@ -133,6 +134,7 @@ func TestWorkerTabPublication_ReceiptAndCRDTCommitAtomically(t *testing.T) {
 }
 
 func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "first-tab-owner")
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)

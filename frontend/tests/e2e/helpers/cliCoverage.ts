@@ -5,7 +5,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import process from 'node:process'
 import ts from 'typescript'
@@ -218,13 +218,19 @@ const WRAPPER_COMMANDS = new Map<string, readonly string[]>([
 
 /**
  * Load all runnable command paths from `leapmux commands --json`.
- * The frontend test targets build the binary before the audit runs.
+ * The frontend test targets build the lightweight `.tmp/leapmux-commands` binary
+ * (which skips embedding the frontend bundle) before the audit runs, falling back
+ * to the root `leapmux` binary if present.
  */
 export function loadRunnableCommands(repoRoot: string): string[] {
-  const binName = process.platform === 'win32'
-    ? 'leapmux.exe'
-    : 'leapmux'
-  const raw = execFileSync(join(repoRoot, binName), ['commands', '--json'], {
+  const ext = process.platform === 'win32'
+    ? '.exe'
+    : ''
+  const commandsBinary = join(repoRoot, '.tmp', `leapmux-commands${ext}`)
+  const binary = existsSync(commandsBinary)
+    ? commandsBinary
+    : join(repoRoot, `leapmux${ext}`)
+  const raw = execFileSync(binary, ['commands', '--json'], {
     encoding: 'utf8',
     maxBuffer: 10 * 1024 * 1024,
   })

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BrowserFrameDelivery } from './browserStream'
 import type { BrowserViewportGeometry, BrowserViewportProps } from './BrowserViewport'

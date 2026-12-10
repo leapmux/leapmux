@@ -100,6 +100,7 @@ const RESTRICTED_ASSERTION_SAMPLES: LintSample[] = [
   { label: 'qualified resolved content assertion', file: 'src/components/chat/providers/auditProbe.ts', source: 'value as Pipeline.ResolvedMessageContent' },
   { label: 'wrapped resolved content assertion', file: 'src/components/chat/providers/auditProbe.ts', source: 'value as Readonly<ResolvedMessageContent>' },
   { label: 'imported resolved content assertion', file: 'src/components/chat/providers/auditProbe.ts', source: 'value as import(\'../rowExtractionTypes\').ResolvedMessageContent' },
+  { label: 'tool call assertion outside components/chat', file: 'src/app.tsx', source: 'value as ToolCall' },
 ]
 
 /**

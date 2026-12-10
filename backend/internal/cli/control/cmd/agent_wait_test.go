@@ -23,6 +23,7 @@ import (
 )
 
 func TestParseWaitUntil(t *testing.T) {
+	t.Parallel()
 	for _, token := range []string{"settled", "idle", "working", "waiting_for_user"} {
 		got, err := parseWaitUntil(token)
 		require.NoError(t, err, token)
@@ -37,6 +38,7 @@ func TestParseWaitUntil(t *testing.T) {
 }
 
 func TestWaitUntilHolds(t *testing.T) {
+	t.Parallel()
 	unspecified := leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED
 	for _, tc := range []struct {
 		until waitUntil

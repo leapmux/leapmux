@@ -1109,6 +1109,7 @@ func withHeldArchiveAgent(manager *agent.Manager, id string, body func(release f
 }
 
 func TestArchiveAgentLeaseReleasesAfterAFatalAssertion(t *testing.T) {
+	t.Parallel()
 	manager := agent.NewManager(testRegistry, nil)
 	recorder := &fatalAssertionRecorder{}
 	var release func()
@@ -1128,6 +1129,7 @@ func TestArchiveAgentLeaseReleasesAfterAFatalAssertion(t *testing.T) {
 }
 
 func TestArchiveWatchUsesNotifyInterest(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, _ := setupTestService(t)
 	const id = "archive-notify-interest"
 	createAgentForPath(t, svc, id, t.TempDir())

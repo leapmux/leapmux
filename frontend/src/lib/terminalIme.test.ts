@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { TerminalImeHandle } from './terminalIme'
 import { Terminal } from '@xterm/xterm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'

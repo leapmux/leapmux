@@ -96,6 +96,7 @@ func TestReadFileOrStdin(t *testing.T) {
 }
 
 func TestIsTerminalIO_NonFileAndNil(t *testing.T) {
+	t.Parallel()
 	var nilFile *os.File
 	assert.False(t, isTerminalIO(nil))
 	assert.False(t, isTerminalIO(nilFile))

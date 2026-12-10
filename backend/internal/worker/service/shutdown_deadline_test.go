@@ -122,6 +122,7 @@ func TestShutdownStopsWaitingForACloseHandlerAtTheDeadline(t *testing.T) {
 // The background loops get the same deadline: Shutdown hands its own to the
 // stopper, which is the one bootstrap composes from the real loops.
 func TestShutdownHandsItsDeadlineToTheBackgroundLoopStopper(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	d.CloseAdmission()
 	var received *drain.Deadline
@@ -137,6 +138,7 @@ func TestShutdownHandsItsDeadlineToTheBackgroundLoopStopper(t *testing.T) {
 // that a test or a tool builds directly still has one. Nothing starts it, so
 // every limit stays as it is.
 func TestNewInstallsAnUnstartedShutdownDeadline(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	require.NotNil(t, svc.ShutdownDeadline)
 	assert.Equal(t, lifecycle.ShutdownDrainTimeout+1, svc.ShutdownDeadline.Cap(lifecycle.ShutdownDrainTimeout+1),

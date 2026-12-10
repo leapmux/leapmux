@@ -436,6 +436,7 @@ func TestSshHostService_ConfinesIdentityFileAgainstSymlinkEscape(t *testing.T) {
 // fake ssh script in TestSshHostService_HubBridgeDialTakesStrictPrecedenceOverHubEndpoint
 // to open a mux stream to an allowlisted Worker route through BridgeProxy.
 func TestHelperSshBridgeDialPrecedence(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("LEAPMUX_SSH_SERVICE_BRIDGE_HELPER") != "1" {
 		return
 	}
@@ -1013,6 +1014,7 @@ func TestSshHostService_ShutdownCapsSupervisorViaShutdownDeadline(t *testing.T) 
 // scripts in TestSshHostService_UpdateConnectionFieldsClearsStaleWorkerID and
 // TestSshHostService_ConnectForceReconnect.
 func TestHelperSshUpdateBridge(t *testing.T) {
+	t.Parallel()
 	mode := os.Getenv("LEAPMUX_SSH_UPDATE_BRIDGE_MODE")
 	if mode == "" {
 		return

@@ -51,6 +51,7 @@ func seedRevocableUser(t *testing.T, env *adminUserEnv, username string) string 
 // the SESSION path, carrying the id the caller gave, and neither of the
 // other two.
 func TestAdminUserService_RevokeSessionClosesThatSessionsChannels(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -92,6 +93,7 @@ func TestAdminUserService_RevokeSessionClosesThatSessionsChannels(t *testing.T) 
 // empty id and for a row the store did not delete, so a refused revoke must
 // tear nothing down.
 func TestAdminUserService_RevokeSessionRefusalRunsNoEffect(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -115,6 +117,7 @@ func TestAdminUserService_RevokeSessionRefusalRunsNoEffect(t *testing.T) {
 // passed BearerKindDelegation would evict a row in the other table and
 // leave the revoked one live in this hub's cache.
 func TestAdminUserService_RevokeAPITokenClosesThatBearer(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	env.elevateAdminSession(t)
 	ctx := context.Background()
@@ -148,6 +151,7 @@ func TestAdminUserService_RevokeAPITokenClosesThatBearer(t *testing.T) {
 // delegation path, and that it carries its OWN kind rather than the API kind
 // its sibling verb passes.
 func TestAdminUserService_RevokeDelegationTokenClosesThatBearer(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -191,6 +195,7 @@ func TestAdminUserService_RevokeDelegationTokenClosesThatBearer(t *testing.T) {
 // concurrent revocation, which would evict at an epoch this commit never
 // produced. ResetPassword is the only verb that pinned this before.
 func TestAdminUserService_RevokeUserSessionsReportsTheCommittedGeneration(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 

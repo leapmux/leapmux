@@ -19,6 +19,7 @@ import (
 )
 
 func TestEnsureRequestID_UsesIDGenerateWhenOmitted(t *testing.T) {
+	t.Parallel()
 	// Ensure auto-generated request IDs use LeapMux's uniform 48-char id.Generate()
 	// alphabet rather than hyphenated UUIDs.
 	inv := &cli.Invocation{Command: NewCommand()}
@@ -30,6 +31,7 @@ func TestEnsureRequestID_UsesIDGenerateWhenOmitted(t *testing.T) {
 }
 
 func TestOutputSchema_CompileExtractAndValidate(t *testing.T) {
+	t.Parallel()
 	schemaJSON := `{
 		"type": "object",
 		"properties": {
@@ -207,6 +209,7 @@ func TestTerminalWait_ChangeWithAfterOffsetImmediateReturn(t *testing.T) {
 }
 
 func TestOutputSchema_AugmentAndCorrectionPrompt(t *testing.T) {
+	t.Parallel()
 	spec, err := compileOutputSchema([]byte(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`), 2)
 	require.NoError(t, err)
 	aug := augmentPromptWithSchema("Check build", spec)

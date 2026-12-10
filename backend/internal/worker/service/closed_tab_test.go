@@ -980,6 +980,7 @@ func TestShutdown_BroadcastsDisconnectNoticeBeforeDraining(t *testing.T) {
 }
 
 func TestShutdown_NotifiesAndStopsInputBeforeSetupDrain(t *testing.T) {
+	t.Parallel()
 	svc, d, w := setupTestService(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -1973,6 +1974,7 @@ func TestCleanupRegistry_RetireAllWithNoEntries(t *testing.T) {
 // A cleanup that parks must not hold the shutdown: the retire deadline
 // abandons it, and the socket frees when the process exits.
 func TestShutdown_DoesNotWaitPastTheRetireDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		var releaseOnce sync.Once
@@ -2081,6 +2083,7 @@ func TestResizeTerminalRejectsInvalidDimensionsWithoutReplacingPendingResize(t *
 }
 
 func TestResizeTerminalAcceptsMaximumRepresentableDimensions(t *testing.T) {
+	t.Parallel()
 	svc, d, w := setupTestService(t)
 	const id = "maximum-dimensions"
 	require.NoError(t, svc.Queries.UpsertTerminal(t.Context(), db.UpsertTerminalParams{
@@ -2101,6 +2104,7 @@ func TestResizeTerminalAcceptsMaximumRepresentableDimensions(t *testing.T) {
 }
 
 func TestRestartTerminalRefusesUntilPriorExitHandlerFinishes(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, d, _ := setupTestService(t)
 		const id = "restart-exit-owner"
@@ -2159,6 +2163,7 @@ func TestRestartTerminalRefusesUntilPriorExitHandlerFinishes(t *testing.T) {
 }
 
 func TestSuccessfulTerminalExitHelperJoinsItsCallback(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, dispatcher, _ := setupTestService(t)
 		const id = "helper-exit-callback"

@@ -21,12 +21,14 @@ import (
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 func TestStartupFailureKeepsReasonWhenLogCannotBeRead(t *testing.T) {
+	t.Parallel()
 	reason := "worker database initialization failed"
 	status := lifecycle.Status{
 		Process: lifecycle.ProcessStatus{State: lifecycle.ProcessFailed},
@@ -37,6 +39,7 @@ func TestStartupFailureKeepsReasonWhenLogCannotBeRead(t *testing.T) {
 }
 
 func TestForegroundResultPreservesIndependentFailures(t *testing.T) {
+	t.Parallel()
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
 	deadline, cancelDeadline := context.WithDeadline(context.Background(), time.Time{})
@@ -93,6 +96,7 @@ func TestForegroundWorkerCancellationBeforeReadiness(t *testing.T) {
 }
 
 func TestWorkerForegroundRefusesDifferentConfigurationDirectory(t *testing.T) {
+	t.Parallel()
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleWorker, DataDir: t.TempDir(), Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = runtime.Finish(nil) })
@@ -111,6 +115,7 @@ func TestWorkerForegroundRefusesDifferentConfigurationDirectory(t *testing.T) {
 // The credentials do not parse, so a check that ran after their read would
 // fail with "load state" instead.
 func TestWorkerForegroundRefusesAnInvalidBrowserWindow(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleWorker, DataDir: dataDir, Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
@@ -203,6 +208,7 @@ func TestManagedRunSelectionPrecedesConfigurationIO(t *testing.T) {
 // The parse precedes the managed-run selection: an unknown flag or a
 // positional argument fails a managed run as it fails a plain one.
 func TestManagedRunSelectionFollowsArgumentValidation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		for _, args := range [][]string{{"--unknown-flag"}, {"--", "--data-dir", "ignored"}} {
 			t.Run(mode+" "+strings.Join(args, " "), func(t *testing.T) {
@@ -217,6 +223,7 @@ func TestManagedRunSelectionFollowsArgumentValidation(t *testing.T) {
 // The last --config of a command line selects the configuration file, as the
 // last value of every other flag wins.
 func TestTheLastConfigFlagWins(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		t.Run(mode, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "last.yaml")
@@ -255,6 +262,7 @@ func TestRunInvocationReportsReadinessAndJoinsParentCancellation(t *testing.T) {
 }
 
 func TestDesiredSpecResolvesDefaultConfiguration(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		t.Run(mode, func(t *testing.T) {
 			spec, err := desiredSpec(mode, lifecycle.StartupLogin, t.TempDir(), nil)
@@ -266,6 +274,7 @@ func TestDesiredSpecResolvesDefaultConfiguration(t *testing.T) {
 }
 
 func TestDesiredSpecPreservesRuntimeOverrides(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	configFile := filepath.Join(dataDir, "hub.yaml")
 	spec, err := desiredSpec("hub", lifecycle.StartupLogin, dataDir,
@@ -428,6 +437,7 @@ func TestWaitTimeoutDoesNotChangeRuntimeOutcome(t *testing.T) {
 }
 
 func TestReadinessWaitAcceptsTinyPositiveTimeout(t *testing.T) {
+	t.Parallel()
 	assert.NotPanics(t, func() {
 		err := waitForReadiness(t.Context(), "worker", mustCanonicalDir(t, t.TempDir()), time.Nanosecond)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -435,6 +445,7 @@ func TestReadinessWaitAcceptsTinyPositiveTimeout(t *testing.T) {
 }
 
 func TestReadinessAndShutdownContinueAfterWaitTimeout(t *testing.T) {
+	t.Parallel()
 	root := mustCanonicalDir(t, t.TempDir())
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleHub, DataDir: root, Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
@@ -470,6 +481,7 @@ func mustCanonicalDir(t *testing.T, dir string) string {
 }
 
 func TestLifecycleStartupOptions(t *testing.T) {
+	t.Parallel()
 	for _, verb := range []string{"enable", "start", "restart"} {
 		for _, args := range [][]string{{"--startup=boot"}, {"--startup", "boot"}, {"--startup", "login"}, {}} {
 			configuration, options, err := loadLifecycleCommand("hub", verb, append([]string{"--data-dir", t.TempDir(), "--log-level", "debug", "--yes"}, args...))
@@ -497,6 +509,7 @@ func TestLifecycleStartupOptions(t *testing.T) {
 // register` and states the command that they belong to, before it reads any
 // configuration or saves any argument.
 func TestWorkerLifecycleCommandsRefuseRegistrationFlags(t *testing.T) {
+	t.Parallel()
 	for _, verb := range []string{"start", "restart", "stop", "status", "enable", "disable"} {
 		for _, args := range [][]string{{"--hub", "https://hub.example"}, {"--hub=https://hub.example"}, {"--registration-key", "key"}, {"--registration-key=key"}} {
 			t.Run(verb+" "+args[0], func(t *testing.T) {
@@ -515,6 +528,7 @@ func TestWorkerLifecycleCommandsRefuseRegistrationFlags(t *testing.T) {
 // it omits every hidden flag: the service definition's --service-spec, and the
 // worker's registration flags.
 func TestLifecycleCommandHelpIdentifiesTheCommand(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode, verb string
 		absent     []string
@@ -542,6 +556,7 @@ func TestLifecycleCommandHelpIdentifiesTheCommand(t *testing.T) {
 // accept and show only the flags that select the instance. A runtime flag
 // would be accepted and ignored.
 func TestSelectionCommandsAcceptOnlyTheSelectionFlags(t *testing.T) {
+	t.Parallel()
 	runtimeFlags := map[string][]string{
 		"hub":    {"--listen", ":4400"},
 		"worker": {"--name", "box"},
@@ -589,6 +604,7 @@ func TestSelectionCommandsAcceptOnlyTheSelectionFlags(t *testing.T) {
 // exactly the commands that run, in the order of the help, each with its one
 // summary.
 func TestModeCommandListsEachCommandOnce(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"solo", "hub", "worker", "dev"} {
 		group := newModeCommand(mode, defaultModeDependencies())
 		names := make([]string, 0, len(group.Commands()))
@@ -611,6 +627,7 @@ func TestModeCommandListsEachCommandOnce(t *testing.T) {
 }
 
 func TestLifecycleTimeoutDefaults(t *testing.T) {
+	t.Parallel()
 	for verb, expected := range map[string]time.Duration{
 		"start": time.Minute,
 		// A restart spends one budget on the stop and the start together.
@@ -630,6 +647,7 @@ func TestLifecycleTimeoutDefaults(t *testing.T) {
 }
 
 func TestLifecycleTimeoutOptions(t *testing.T) {
+	t.Parallel()
 	for _, verb := range []string{"start", "restart", "stop", "status"} {
 		for _, args := range [][]string{{"--timeout=2"}, {"--timeout", "2"}, {"--timeout=2s"}, {"--timeout", "2s"}} {
 			_, options, err := loadLifecycleCommand("hub", verb, append([]string{"--data-dir", t.TempDir()}, args...))
@@ -704,4 +722,27 @@ func TestForegroundRunPrintsTheBannerToTheAttemptLog(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestModeDependenciesFallbacks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stray traffic window falls back on zero and negative durations", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, browser.StrayTrafficWindow, (modeDependencies{}).checkStrayTrafficWindow())
+		assert.Equal(t, browser.StrayTrafficWindow, (modeDependencies{strayTrafficWindow: -time.Second}).checkStrayTrafficWindow())
+		assert.Equal(t, 250*time.Millisecond, (modeDependencies{strayTrafficWindow: 250 * time.Millisecond}).checkStrayTrafficWindow())
+	})
+
+	t.Run("banner and interactive hooks invoke injected callbacks", func(t *testing.T) {
+		t.Parallel()
+		var gotMode string
+		deps := modeDependencies{
+			printBanner:   func(mode string) { gotMode = mode },
+			isInteractive: func() bool { return true },
+		}
+		deps.banner("worker")
+		assert.Equal(t, "worker", gotMode)
+		assert.True(t, deps.interactive())
+	})
 }

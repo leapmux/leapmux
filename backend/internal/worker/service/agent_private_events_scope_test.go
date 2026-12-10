@@ -45,6 +45,7 @@ func TestPrivateEventFixturesStateAKindOnEveryHost(t *testing.T) {
 // events and hear nothing about agents or terminals it holds no scope to read
 // -- the same partition WatchEvents applies to its sections.
 func TestPrivateEventVisibleRestrictsRenamesByTabKind(t *testing.T) {
+	t.Parallel()
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
 	agentAndFile := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read agent:read")}
 
@@ -76,6 +77,7 @@ func TestPrivateEventVisibleRestrictsRenamesByTabKind(t *testing.T) {
 // per-kind gate every IMAGE row of the bootstrap replay told a file:read-only
 // caller which agents exist and which messages the user opened.
 func TestPrivateEventVisibleRestrictsImagePayloadsByAgentScope(t *testing.T) {
+	t.Parallel()
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
 	agentAndFile := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read agent:read")}
 
@@ -103,6 +105,7 @@ func TestPrivateEventVisibleRestrictsImagePayloadsByAgentScope(t *testing.T) {
 // agent id on this wire any more, and a directory is already terminal data that
 // every TerminalInfo a terminal:read caller receives carries.
 func TestPrivateEventVisibleRequiresTerminalReadForQuakeCommands(t *testing.T) {
+	t.Parallel()
 	workerOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("worker:read")}
 	terminalOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("worker:read terminal:read")}
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
@@ -132,6 +135,7 @@ func TestPrivateEventVisibleRequiresTerminalReadForQuakeCommands(t *testing.T) {
 // either. Failing closed is the only answer that cannot leak: the alternative
 // hands an unknown future payload to whichever caller happens to be listening.
 func TestPrivateEventVisibleRefusesAnUndecodablePayload(t *testing.T) {
+	t.Parallel()
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
 	everything := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read agent:read terminal:read")}
 
@@ -148,6 +152,7 @@ func TestPrivateEventVisibleRefusesAnUndecodablePayload(t *testing.T) {
 // about an agent and needs no per-kind gate. It must keep flowing, or a peer
 // that closed an image tab would leave a phantom on every other client.
 func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
+	t.Parallel()
 	workerOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("worker:read")}
 	fileOnly := channel.Caller{UserID: userid.MustNew("u1"), Scopes: mustScopes("file:read")}
 	artifactOnly := channel.NewCaller(userid.MustNew("u1"), mustScopes("artifact:read").Close())

@@ -52,6 +52,7 @@ git config branch.feature.merge refs/heads/review
 // Delete mode pauses before native update-ref. Restore-error mode pauses after
 // a successful native checkout and then reports a controlled failure.
 func TestHelperGitPushSnapshot(t *testing.T) {
+	t.Parallel()
 	address := os.Getenv("LEAPMUX_TEST_PUSH_SNAPSHOT_ADDRESS")
 	if address == "" {
 		return

@@ -47,7 +47,7 @@ type workerCredentialOptions struct {
 }
 
 // newWorkerRegisterCommand builds `leapmux daemon worker register`.
-func newWorkerRegisterCommand(filesFor func(*config.Config) workerRegistrationFiles) *cobra.Command {
+func newWorkerRegisterCommand(deps modeDependencies) *cobra.Command {
 	var flags *workerRegisterFlags
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "register",
@@ -69,7 +69,7 @@ again: it finishes that registration instead of using a second key.`,
 			if err != nil {
 				return nil, err
 			}
-			res, err := registerWorker(inv.Context, inv.Printer, cfg, options, filesFor(cfg))
+			res, err := registerWorker(inv.Context, inv.Printer, cfg, options, deps.registrationFiles(cfg), deps.banner)
 			if err != nil {
 				return nil, err
 			}
@@ -82,7 +82,7 @@ again: it finishes that registration instead of using a second key.`,
 }
 
 // newWorkerDeregisterCommand builds `leapmux daemon worker deregister`.
-func newWorkerDeregisterCommand(filesFor func(*config.Config) workerRegistrationFiles) *cobra.Command {
+func newWorkerDeregisterCommand(deps modeDependencies) *cobra.Command {
 	var flags *workerCredentialFlags
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "deregister",
@@ -105,7 +105,7 @@ registration usable.`,
 			if err != nil {
 				return nil, err
 			}
-			res, err := deregisterWorker(inv.Context, inv.Printer, cfg, options, filesFor(cfg))
+			res, err := deregisterWorker(inv.Context, inv.Printer, cfg, options, deps.registrationFiles(cfg), deps.banner)
 			if err != nil {
 				return nil, err
 			}

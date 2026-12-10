@@ -30,6 +30,19 @@ describe('task build cache backend', () => {
     expect(run(dir, 'build-backend')).toEqual(['generate-sqlc-hub', 'build-backend'])
   })
 
+  it('keeps lint-backend, lint-backend-cross-os, and build-cli-commands independent of frontend builds', () => {
+    const dir = fixture()
+    for (const target of ['lint-backend', 'lint-backend-cross-os', 'build-cli-commands']) {
+      const first = run(dir, target)
+      expect(first).toContain(target)
+      expect(first).not.toContain('build-frontend')
+      expect(first).not.toContain('embed-frontend')
+    }
+    write(dir, 'frontend/src/app.ts', 'frontend edit')
+    for (const target of ['lint-backend', 'lint-backend-cross-os', 'build-cli-commands'])
+      expect(run(dir, target)).toEqual([])
+  })
+
   it('rechecks the host binary after a Docker build', () => {
     const dir = fixture()
     run(dir, 'build-backend')

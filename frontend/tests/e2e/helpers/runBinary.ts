@@ -2,10 +2,8 @@
  * The LeapMux executable that one end-to-end run starts every process from.
  *
  * `task build-backend` writes the binary at the repository root, and each
- * other `task` pipeline that builds the backend replaces that file. A pipeline
- * that does not set `LEAPMUX_DEV=1` embeds a frontend that emits none of the
- * timing events that the timing specs wait for. Each pipeline also compiles the
- * source that the tree holds at that moment.
+ * other `task` pipeline that builds the backend replaces that file. Each
+ * pipeline compiles whatever source the tree holds at that moment.
  *
  * A process that started before such a rebuild keeps the old build, so the
  * shared hub does not change. Each process that starts from the root path after

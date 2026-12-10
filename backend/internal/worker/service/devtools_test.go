@@ -204,6 +204,7 @@ func TestWorkerSetupChannelLogsMetadataAndDiagnosticErrors(t *testing.T) {
 }
 
 func TestStartSetupRefresh_ClosesStartupDoneAndRespectsShutdown(t *testing.T) {
+	t.Parallel()
 	t.Run("unarmed service reports setupStartupReady true immediately", func(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		assert.True(t, svc.setupStartupReady())

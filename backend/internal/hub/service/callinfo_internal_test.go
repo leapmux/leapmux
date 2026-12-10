@@ -13,6 +13,7 @@ import (
 // case: CallInfoForServerContext reports false. The accessor must not panic
 // there, because response metadata is written before anyone checks.
 func TestServerCallInfo_AbsentCallReadsAsEmptyAndSurvivesWrites(t *testing.T) {
+	t.Parallel()
 	info := serverCallInfo(context.Background())
 	require.NotNil(t, info, "a call with no transport must still get a usable handle")
 
@@ -31,6 +32,7 @@ func TestServerCallInfo_AbsentCallReadsAsEmptyAndSurvivesWrites(t *testing.T) {
 // wire, which is how a marker or a cookie goes missing with nothing to point
 // at the cause.
 func TestServerCallInfo_ReturnsTheCallsOwnInfo(t *testing.T) {
+	t.Parallel()
 	var seen *connect.CallInfo
 	got, err := callUnderServerInfo(func(ctx context.Context) error {
 		seen = serverCallInfo(ctx)

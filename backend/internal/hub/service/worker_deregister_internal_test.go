@@ -92,6 +92,7 @@ func newTestAdminUserService(deps AdminUserServiceDeps) *AdminUserService {
 }
 
 func TestAdminDeregisterNotifiesTheWorkersOwner(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "worker-owner")
@@ -114,6 +115,7 @@ func TestAdminDeregisterNotifiesTheWorkersOwner(t *testing.T) {
 // delete a connected worker on its acknowledgement, so running it for a worker
 // that is still active would act on state the hub never reached.
 func TestAdminDeregisterRunsNoEffectWhenTheStoreRefuses(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "worker-owner")
@@ -197,6 +199,7 @@ func newTestNotifier(t *testing.T, reg *flagRecordingRegistry) *notifier.Notifie
 // is the regression the name promises to catch. The recording registry sees
 // one MarkDeregistering call per worker, so "every worker" is what fails.
 func TestDeleteUserTellsEveryWorkerToStop(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "doomed-owner")
@@ -248,6 +251,7 @@ func TestDeleteUserTellsEveryWorkerToStop(t *testing.T) {
 }
 
 func TestDeleteUserIncludesAWorkerRegisteredBeforeTheOwnerLock(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "delete-admission-owner")
@@ -271,6 +275,7 @@ func TestDeleteUserIncludesAWorkerRegisteredBeforeTheOwnerLock(t *testing.T) {
 }
 
 func TestDeleteUserNotifiesAllConnectedWorkers(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "connected-delete-owner")
@@ -327,6 +332,7 @@ func (s *recordingDeregisterSender) workerIDs() []string {
 }
 
 func TestDeleteUserReplacesTheWorkerSnapshotAfterTransactionRollback(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "delete-retry-owner")
@@ -457,6 +463,7 @@ func otherWorkerID(ids []string, self string) string {
 // every worker past the page ceiling running with its stream and its leases
 // intact -- and say nothing.
 func TestDeleteUserTellsEveryWorkerPastTheFirstPage(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "doomed-owner")
@@ -512,6 +519,7 @@ func connectRequestForTest[T any](msg *T) *T {
 // it leaves every OTHER effect assertable and this one not, because each
 // branch of Apply is nil-tolerant by design.
 func TestAdminDeregisterEvictsTheWorkersMemoizedScope(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "worker-owner")
@@ -550,6 +558,7 @@ func TestAdminDeregisterEvictsTheWorkersMemoizedScope(t *testing.T) {
 // would turn one containment action into a burst of re-resolves for
 // every delegation bearer the hub serves.
 func TestAdminDeregisterEvictsOnlyTheDeregisteredWorker(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "worker-owner")
@@ -595,6 +604,7 @@ func TestAdminDeregisterEvictsOnlyTheDeregisteredWorker(t *testing.T) {
 // case that only builds one combination proves the guards that combination
 // happens to reach, not each branch.
 func TestWorkerDeregisterEffectsToleratesAnAbsentCollaborator(t *testing.T) {
+	t.Parallel()
 	st := newDeregisterTestStore(t)
 	ctx := context.Background()
 	owner := storetest.SeedUser(t, st, "worker-owner")
@@ -621,6 +631,7 @@ func TestWorkerDeregisterEffectsToleratesAnAbsentCollaborator(t *testing.T) {
 // and administrator deregistration soft-delete the worker immediately, revoking
 // its bearer token across all Hub endpoints with no grace window.
 func TestDeregisterImmediatelyDeletesAndRevokesBearerToken(t *testing.T) {
+	t.Parallel()
 	surfaces := map[string]func(t *testing.T, st store.Store, effects *WorkerDeregisterEffects, ownerID, workerID string) error{
 		"owner": func(t *testing.T, st store.Store, effects *WorkerDeregisterEffects, ownerID, workerID string) error {
 			set := settingsregistry.NewManager(st)

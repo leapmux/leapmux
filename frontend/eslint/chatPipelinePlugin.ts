@@ -336,8 +336,8 @@ const noForbiddenAssertion = createRule<[], 'forbiddenAssertion'>({
     const filename = context.filename.replaceAll('\\', '/')
     if (filename.endsWith('/components/chat/model/createToolCall.ts') || filename.endsWith('/components/chat/providers/registry.ts'))
       return {}
-    const services = ESLintUtils.getParserServices(context)
-    const checker = services.program.getTypeChecker()
+    const services = ESLintUtils.getParserServices(context, true)
+    const checker = services.program?.getTypeChecker()
     const check = (node: TSESTree.TSAsExpression | TSESTree.TSTypeAssertion) => {
       // A const assertion preserves literal types and cannot assert a correlated model type.
       // Its inferred object text can contain a native property called ToolResult.
@@ -347,10 +347,16 @@ const noForbiddenAssertion = createRule<[], 'forbiddenAssertion'>({
         && annotation.typeName.name === 'const') {
         return
       }
-      const tsTypeNode = services.esTreeNodeToTSNodeMap.get(node.typeAnnotation)
-      const type = checker.getTypeFromTypeNode(tsTypeNode as ts.TypeNode)
-      if (FORBIDDEN_ASSERTION.test(context.sourceCode.getText(node.typeAnnotation)) || typeContainsName(checker, type, FORBIDDEN_ASSERTION))
+      if (FORBIDDEN_ASSERTION.test(context.sourceCode.getText(node.typeAnnotation))) {
         context.report({ node, messageId: 'forbiddenAssertion' })
+        return
+      }
+      if (checker) {
+        const tsTypeNode = services.esTreeNodeToTSNodeMap.get(node.typeAnnotation)
+        const type = checker.getTypeFromTypeNode(tsTypeNode as ts.TypeNode)
+        if (typeContainsName(checker, type, FORBIDDEN_ASSERTION))
+          context.report({ node, messageId: 'forbiddenAssertion' })
+      }
     }
     return { TSAsExpression: check, TSTypeAssertion: check }
   },

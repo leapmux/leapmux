@@ -838,7 +838,6 @@ func TestRelayWriter_RefusesToBuildWithoutABudget(t *testing.T) {
 // site are how that happened, so this asserts the values themselves rather than
 // trusting the constants to be used.
 func TestRelayGiveUpsUseThePoolLabelVocabulary(t *testing.T) {
-	t.Parallel()
 
 	// Drive a real give-up so the series exists. Frames with no channel id are
 	// on the connection lane, which is never shed, so the writer gives up.

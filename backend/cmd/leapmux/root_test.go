@@ -720,6 +720,7 @@ func TestControlGroups_RefuseAnUnknownCommand(t *testing.T) {
 // the binary: a summary, examples that parse against the grammar, flag help
 // written one way, and no optional target on a command that changes state.
 func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
+	t.Parallel()
 	var targets []string
 	for kind := resolve.KindTab; kind <= resolve.KindWorker; kind++ {
 		targets = append(targets, kind.String())
@@ -736,6 +737,7 @@ func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
 // tree parses cleanly via cli.Describe without duplicate paths, empty summaries,
 // or missing usage lines, and covers all expected top-level command groups.
 func TestRootCommandTree_Snapshot(t *testing.T) {
+	t.Parallel()
 	tree := cli.Describe(newRootCommand(testCLIRunners(t)))
 	require.NotEmpty(t, tree.Commands)
 	seen := map[string]bool{}
@@ -976,6 +978,7 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 // reference pages equal to the command tree. The pages are also the reviewed
 // record of the grammar: a change to a command shows in their diff.
 func TestControlReference_IsCurrent(t *testing.T) {
+	t.Parallel()
 	exclude := map[string]bool{
 		"daemon":   true,
 		"up":       true,

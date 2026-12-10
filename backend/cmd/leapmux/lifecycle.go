@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -17,7 +18,9 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/errwrap"
@@ -35,12 +38,18 @@ var lifecycleVerbs = []string{"start", "stop", "restart", "status", "logs", "ena
 
 // modeDependencies holds what the commands of a mode reach outside the
 // process: the native service manager, the context and callbacks of a
-// foreground run, and the files of a Worker's registration. A test replaces
-// them.
+// foreground run, the files of a Worker's registration, terminal/banner hooks,
+// and browser install/check overrides. A test replaces them without mutating
+// package globals.
 type modeDependencies struct {
-	controller        nativeControllerFactory
-	foreground        runInvocation
-	registrationFiles func(*workerconfig.Config) workerRegistrationFiles
+	controller         nativeControllerFactory
+	foreground         runInvocation
+	registrationFiles  func(*workerconfig.Config) workerRegistrationFiles
+	printBanner        func(string)
+	isInteractive      func() bool
+	browserInstallPin  *browser.Pin
+	browserHTTPClient  *http.Client
+	strayTrafficWindow time.Duration
 }
 
 func defaultModeDependencies() modeDependencies {
@@ -48,7 +57,31 @@ func defaultModeDependencies() modeDependencies {
 		controller:        nativeController,
 		foreground:        runInvocation{Context: context.Background()},
 		registrationFiles: configuredWorkerRegistrationFiles,
+		printBanner:       logging.PrintBanner,
+		isInteractive:     func() bool { return cli.IsTerminalFD(os.Stdin.Fd()) },
 	}
+}
+
+func (d modeDependencies) banner(mode string) {
+	if d.printBanner != nil {
+		d.printBanner(mode)
+		return
+	}
+	logging.PrintBanner(mode)
+}
+
+func (d modeDependencies) interactive() bool {
+	if d.isInteractive != nil {
+		return d.isInteractive()
+	}
+	return cli.IsTerminalFD(os.Stdin.Fd())
+}
+
+func (d modeDependencies) checkStrayTrafficWindow() time.Duration {
+	if d.strayTrafficWindow > 0 {
+		return d.strayTrafficWindow
+	}
+	return browser.StrayTrafficWindow
 }
 
 // lifecycleCommandLine is the parsed command line of one lifecycle command,
@@ -118,10 +151,10 @@ func newModeCommand(mode string, deps modeDependencies) *cobra.Command {
 	}
 	if mode == "worker" {
 		group.AddCommand(
-			newWorkerRegisterCommand(deps.registrationFiles),
-			newWorkerDeregisterCommand(deps.registrationFiles),
+			newWorkerRegisterCommand(deps),
+			newWorkerDeregisterCommand(deps),
 			newCrossWorkerPinsCommand(),
-			newWorkerBrowserCommand(),
+			newWorkerBrowserCommand(deps),
 		)
 	}
 	return group
@@ -246,19 +279,19 @@ func runLifecycleVerb(ctx context.Context, printer *cli.Printer, in io.Reader, l
 	}
 	switch line.verb() {
 	case "start", "restart":
-		return executeNativeStart(ctx, printer, in, line, deps.controller)
+		return executeNativeStart(ctx, printer, in, line, deps)
 	case "stop":
-		return stopLifecycleInstance(ctx, printer, line, deps.controller)
+		return stopLifecycleInstance(ctx, printer, line, deps)
 	case "status":
-		return nil, executeModeStatus(ctx, printer, line, deps.controller)
+		return nil, executeModeStatus(ctx, printer, line, deps)
 	case "logs":
 		return nil, runLifecycleLogs(ctx, printer, line)
 	case "enable":
-		return enableLifecycleService(ctx, printer, in, line, deps.controller)
+		return enableLifecycleService(ctx, printer, in, line, deps)
 	case "disable":
-		return disableLifecycleService(ctx, printer, line, deps.controller)
+		return disableLifecycleService(ctx, printer, line, deps)
 	case "run":
-		return nil, runLifecycleForeground(line, deps.foreground)
+		return nil, runLifecycleForeground(line, deps)
 	default:
 		return nil, fmt.Errorf("leapmux daemon %s has no command %q", line.mode(), line.verb())
 	}
@@ -348,7 +381,8 @@ type runInvocation struct {
 // runtime: the directory leases, the runtime lock, the attempt identity, the
 // private control interface, and the diagnostics log all belong to it. It
 // never configures a service and never requests elevation.
-func runLifecycleForeground(line lifecycleCommandLine, invocation runInvocation) (result error) {
+func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (result error) {
+	invocation := deps.foreground
 	mode := line.mode()
 	configuration, _, err := line.load()
 	var managed *lifecycle.ServiceSpec
@@ -422,7 +456,7 @@ func runLifecycleForeground(line lifecycleCommandLine, invocation runInvocation)
 	execute := func(ctx context.Context, runtime *lifecycle.Runtime) error {
 		// The capture is active here, so the banner reaches both the
 		// console and the attempt log, which a service launch reads.
-		printModeBanner(mode)
+		deps.banner(mode)
 		watchCtx, cancelWatchers := context.WithCancel(ctx)
 		var watchers sync.WaitGroup
 		// Observers start after capture and join before it closes. Their
@@ -490,9 +524,9 @@ const (
 // stopLifecycleInstance stops the running instance and waits for the FULL
 // shutdown, including the database close. An already stopped instance
 // succeeds.
-func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, newController nativeControllerFactory) (lifecycleActionResult, error) {
+func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, deps modeDependencies) (lifecycleActionResult, error) {
 	mode := line.mode()
-	configuration, options, err := openLifecycleCommand(printer, line)
+	configuration, options, err := openLifecycleCommand(printer, line, deps)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -503,7 +537,7 @@ func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifec
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, options.timeout)
 	defer cancel()
-	stopped, err := stopLifecycleInstanceWithController(ctx, lifecycleErrOut(printer), configuration, newController)
+	stopped, err := stopLifecycleInstanceWithController(ctx, lifecycleErrOut(printer), configuration, deps.controller)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -511,7 +545,7 @@ func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifec
 	if stopped {
 		status = "stopped"
 	}
-	nextSel, nextVerbs := selectedNextCommands(mode, configuration.configurationFile, configuration.dataDirectory, newController, []string{"start"}, []string{"disable"})
+	nextSel, nextVerbs := selectedNextCommands(mode, configuration.configurationFile, configuration.dataDirectory, deps.controller, []string{"start"}, []string{"disable"})
 	return lifecycleActionResult{
 		Mode:          mode,
 		Verb:          "stop",

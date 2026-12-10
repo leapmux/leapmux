@@ -27,6 +27,7 @@ func (p refusingProvider) ResolveControlResponse(ctx agent.ControlResponseContex
 // shows after "The response was not sent: ". A provider that gives no reason
 // states the generic text, which only the agent package spells.
 func TestDeliverControlAnswerStatesTheReasonOfARefusal(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		reason string
@@ -67,6 +68,7 @@ func TestDeliverControlAnswerStatesTheReasonOfARefusal(t *testing.T) {
 // The reason travels from the provider that refuses. Factory Droid refuses an
 // option that its request did not offer, and the response states that option.
 func TestDeliverControlAnswerStatesTheReasonOfAProviderRefusal(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID: "agent-1", WorkingDir: t.TempDir(),

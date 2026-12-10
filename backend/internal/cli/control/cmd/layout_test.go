@@ -14,6 +14,7 @@ import (
 // is dropped a script relying on the short form silently falls
 // through to the invalid_request path.
 func TestParseSplitDirection_AcceptsCanonicalAndShortForm(t *testing.T) {
+	t.Parallel()
 	cases := map[string]leapmuxv1.SplitDirection{
 		"horizontal": leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
 		"h":          leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
@@ -32,6 +33,7 @@ func TestParseSplitDirection_AcceptsCanonicalAndShortForm(t *testing.T) {
 // defaulting to UNSPECIFIED, otherwise the CRDT op writes a
 // zero-valued direction that makes the SPLIT node ambiguous.
 func TestParseSplitDirection_UnknownReturnsFalse(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"", "diagonal", "VERTICAL", "Horizontal"} {
 		_, ok := parseSplitDirection(in)
 		assert.False(t, ok, "parseSplitDirection(%q) must fail closed", in)

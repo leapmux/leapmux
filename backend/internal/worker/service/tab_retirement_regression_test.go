@@ -224,6 +224,7 @@ func (h *heldAgentSpawning) AgentSpawning(AgentSpawnInfo) ([]string, func(), err
 }
 
 func TestTabRetirementWaitsForInitialIPCCleanupAndSharesAdmission(t *testing.T) {
+	t.Parallel()
 	// The shared encoder allocates its channel on the first call.
 	msgcodec.Compress([]byte("warm the encoder outside synctest"))
 	synctest.Test(t, func(t *testing.T) {
@@ -355,6 +356,7 @@ func TestTabRetirementDropsTheLinkAfterLegacyRemovalLookupFails(t *testing.T) {
 }
 
 func TestTabRetirementRetriesCleanupAfterDefinitiveParentRejection(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, dispatcher, _ := setupTestService(t)
 		const id = "rejected-cleanup"
@@ -446,6 +448,7 @@ func TestTabRetirementRetriesUnlinkWithoutRepeatingRemoval(t *testing.T) {
 }
 
 func TestTabRetirementWaitsForTheAgentExitCallbackAfterStartup(t *testing.T) {
+	t.Parallel()
 	// The shared encoder allocates its channel on the first call.
 	msgcodec.Compress([]byte("warm the encoder outside synctest"))
 	synctest.Test(t, func(t *testing.T) {

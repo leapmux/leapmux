@@ -75,6 +75,7 @@ func TestContextUse_RejectsEmptyFlagsAndClearRemovesFields(t *testing.T) {
 }
 
 func TestHubHost_SanitizesIPv6Colons(t *testing.T) {
+	t.Parallel()
 	host, err := control.HubHost("https://[::1]:8080")
 	require.NoError(t, err)
 	assert.NotContains(t, host, ":", "credential filename key must be valid on Windows")
@@ -105,6 +106,7 @@ func TestExtractRateLimitRows_SupportsMapValues(t *testing.T) {
 }
 
 func TestLookupByIDPrefix_RequiresMin3CharsForPrefixMatch(t *testing.T) {
+	t.Parallel()
 	items := []string{"abc123", "xyz789", "k"}
 	idOf := func(s string) string { return s }
 
@@ -126,6 +128,7 @@ func TestLookupByIDPrefix_RequiresMin3CharsForPrefixMatch(t *testing.T) {
 }
 
 func TestAgentMessageList_QuietLinesAlwaysPrintsMessageSeqs(t *testing.T) {
+	t.Parallel()
 	list := agentMessageList{
 		Messages: []agentMessage{{Seq: 10}, {Seq: 11}},
 		Todos:    []agentTodoRow{{ID: "todo-1", Content: "ship"}},

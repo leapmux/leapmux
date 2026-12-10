@@ -179,6 +179,7 @@ func TestRunWindowCommands_RejectMissingExplicitWorkspace(t *testing.T) {
 // TRAPS-9 + DESIGN-7: resolveFloatingWindow normalizes id handles and returns
 // deterministically sorted ambiguous candidates.
 func TestResolveFloatingWindow_DeterministicOrderAndHandleNormalization(t *testing.T) {
+	t.Parallel()
 	state := &leapmuxv1.UserMaterialized{
 		FloatingWindows: map[string]*leapmuxv1.FloatingWindowRecord{
 			"wxyz-c": {WindowId: "wxyz-c"},
@@ -386,6 +387,7 @@ func TestRunWindowList_CountsSubtreeTabsAndFiltersWorkspace(t *testing.T) {
 // DUPLICATION-15: appendCreateFloatingWindowOps emits only the 7 floating
 // window register ops so callers control rootNodeID's shape ops.
 func TestAppendCreateFloatingWindowOps(t *testing.T) {
+	t.Parallel()
 	bs := testBootstrap(&leapmuxv1.UserMaterialized{})
 	ops := appendCreateFloatingWindowOps(nil, bs, "win-1", "ws-1", "root-1", 10, 20, 640, 480, 0.9)
 	require.Len(t, ops, 7)

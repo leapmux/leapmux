@@ -98,6 +98,27 @@ func startLocalHubChannelHarness(t *testing.T, hub *recordingHub, disp controlip
 	return startHubChannelHarnessWithMode(t, hub, disp, true)
 }
 
+var (
+	sharedHarnessKeyOnce sync.Once
+	sharedHarnessKey     *noiseutil.CompositeKeypair
+	sharedHarnessKeys    *leapmuxv1.WorkerPublicKeys
+	sharedHarnessKeyErr  error
+)
+
+// sharedHarnessCompositeKeypair returns a process-wide read-only composite
+// keypair so harness-based tests do not repeat PQ key generation on every case.
+func sharedHarnessCompositeKeypair(t *testing.T) (*noiseutil.CompositeKeypair, *leapmuxv1.WorkerPublicKeys) {
+	t.Helper()
+	sharedHarnessKeyOnce.Do(func() {
+		sharedHarnessKey, sharedHarnessKeyErr = noiseutil.GenerateCompositeKeypair()
+		if sharedHarnessKeyErr == nil {
+			sharedHarnessKeys, sharedHarnessKeyErr = workerkeys.Of(sharedHarnessKey)
+		}
+	})
+	require.NoError(t, sharedHarnessKeyErr)
+	return sharedHarnessKey, sharedHarnessKeys
+}
+
 func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, localSocket bool) *hubChannelHarness {
 	t.Helper()
 	clearRemoteEnv(t)
@@ -105,10 +126,7 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", "")
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
 
-	key, err := noiseutil.GenerateCompositeKeypair()
-	require.NoError(t, err)
-	keys, err := workerkeys.Of(key)
-	require.NoError(t, err)
+	key, keys := sharedHarnessCompositeKeypair(t)
 
 	h := &hubChannelHarness{
 		hub: hub, key: key, keys: keys, dispatcher: harnessDispatcher(disp), ctx: t.Context(),

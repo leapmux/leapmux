@@ -13,6 +13,7 @@ import (
 )
 
 func TestMemoryOAuthStateStore_LifecycleAndValidation(t *testing.T) {
+	t.Parallel()
 	cutoff := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 
 	t.Run("create get delete and validation", func(t *testing.T) {
@@ -226,6 +227,7 @@ func TestMemoryOAuthStateStore_LifecycleAndValidation(t *testing.T) {
 }
 
 func TestPendingOAuthSignupStore_LifecycleAndValidation(t *testing.T) {
+	t.Parallel()
 	cutoff := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 
 	t.Run("create get normalize email delete and boundaries", func(t *testing.T) {

@@ -105,6 +105,7 @@ func TestRunSoloRejectsUnknownFlag(t *testing.T) {
 // the form that the root prints every failure, with the exit status of its
 // code.
 func TestReportEntryFailure(t *testing.T) {
+	t.Parallel()
 	var stderr bytes.Buffer
 	code := reportEntryFailure(&stderr, errors.New("invalid Windows service entry"))
 	assert.Equal(t, cli.ExitFailure, code)

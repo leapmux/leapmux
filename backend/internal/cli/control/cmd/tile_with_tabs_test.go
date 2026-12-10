@@ -194,6 +194,7 @@ func TestBuildCloseSubtreeOps_Migrate(t *testing.T) {
 // the policy decision in tile close --recursive: zero tabs in the
 // subtree → --with-tabs is not required; >0 → required.
 func TestLiveTabsInSubtree(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "T").
 		splitNode("T", "", "").
@@ -841,6 +842,7 @@ func TestTileCloseAndRemoveGrid_DirtyWorktreeGuard(t *testing.T) {
 }
 
 func TestDirtyCloseReasonsFromReview_FormatsCheckoutAndTabFailures(t *testing.T) {
+	t.Parallel()
 	items := []*leapmuxv1.TabCloseInspection{
 		nil,
 		{

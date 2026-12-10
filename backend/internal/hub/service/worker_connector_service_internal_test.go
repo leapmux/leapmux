@@ -175,6 +175,7 @@ func seedInventoryTab(t *testing.T, reg *recordingRegistry, owner, tabID string)
 }
 
 func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
+	t.Parallel()
 	journal := newTabSyncJournal()
 	reg := newRecordingRegistry(t, journal)
 	seedInventoryTab(t, reg, "alice", "present")
@@ -201,6 +202,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 }
 
 func TestWorkerInventorySegments_RejectsMalformedReports(t *testing.T) {
+	t.Parallel()
 	for _, report := range []*leapmuxv1.WorkerTabInventory{
 		{}, {Tabs: []*leapmuxv1.TabIdent{nil}, Complete: true},
 		{Tabs: []*leapmuxv1.TabIdent{{TabId: "tab"}}, Complete: true},
@@ -233,6 +235,7 @@ func lastDeclaredTabType() leapmuxv1.TabType {
 // added to common.proto that the check does not admit would make every Worker
 // hosting such a tab fail its inventory and lose its connection.
 func TestWorkerInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
+	t.Parallel()
 	require.GreaterOrEqual(t, lastDeclaredTabType(), leapmuxv1.TabType_TAB_TYPE_BROWSER,
 		"precondition: the browser tab is declared")
 	for tabType := leapmuxv1.TabType_TAB_TYPE_AGENT; tabType <= lastDeclaredTabType(); tabType++ {
@@ -257,6 +260,7 @@ func TestWorkerInventorySegments_AcceptsEveryDeclaredTabType(t *testing.T) {
 }
 
 func TestWorkerInventoryAdmission_RefusesMissingOwnerOrManager(t *testing.T) {
+	t.Parallel()
 	journal := newTabSyncJournal()
 	reg := newRecordingRegistry(t, journal)
 	reg.failFor = "alice"
@@ -271,6 +275,7 @@ func TestWorkerInventoryAdmission_RefusesMissingOwnerOrManager(t *testing.T) {
 }
 
 func TestWorkerInventorySegments_ForeignIdentityCollisionIsInvisible(t *testing.T) {
+	t.Parallel()
 	journal := newTabSyncJournal()
 	reg := newRecordingRegistry(t, journal)
 	seedInventoryTab(t, reg, "alice", "same")
@@ -291,6 +296,7 @@ func TestWorkerInventorySegments_ForeignIdentityCollisionIsInvisible(t *testing.
 // only ever exercised the second one on the way out. These pin the single path:
 // the channels go, whatever else is happening to the process.
 func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
+	t.Parallel()
 	cMgr := channelmgr.New(0)
 	svc := NewWorkerConnectorService(WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 		Store:             nil,
@@ -320,6 +326,7 @@ func TestCloseWorkerChannels_ClosesTheWorkersChannels(t *testing.T) {
 // close a frontend-side close sends. A handler that only forgot the lane would
 // leave the Worker holding a channel that the Hub no longer relays.
 func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "shed-owner")
 	worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
@@ -393,6 +400,7 @@ func TestWorkerConnector_AShedChannelIsClosedOnTheHubAndTheWorker(t *testing.T) 
 // the Worker connection, so the channel goes whatever frontend connection it is
 // bound to. A channel of another Worker is not this connection's to close.
 func TestWorkerConnector_CloseShedChannelClosesOnlyAChannelOfItsWorker(t *testing.T) {
+	t.Parallel()
 	cm := channelmgr.New(0)
 	cm.RegisterWithAuthInfo("ch-mine", "w1", "u1", channelmgr.AuthInfo{}, nil)
 	cm.RegisterWithAuthInfo("ch-other", "w2", "u1", channelmgr.AuthInfo{}, nil)
@@ -432,6 +440,7 @@ func TestWorkerConnector_CloseShedChannelClosesOnlyAChannelOfItsWorker(t *testin
 // A service built without a channel manager holds no channel, so a shed has
 // nothing to close, and must neither panic nor tell the Worker anything.
 func TestWorkerConnector_CloseShedChannelWithoutAChannelManagerDoesNothing(t *testing.T) {
+	t.Parallel()
 	toWorker := &toWorkerRecorder{}
 	conn := workermgrtest.NewConnWithWrite(t, "w1", toWorker.write)
 	svc := &WorkerConnectorService{hasher: hubtestutil.TestSecretHasher()}
@@ -468,6 +477,7 @@ func TestCloseWorkerChannels_IsSilentWhenThereIsNothingToClose(t *testing.T) {
 // TestStreamEndReason verifies that nil, EOF, and accepted WebSocket close
 // statuses produce the healthy close text. Other errors keep their text.
 func TestStreamEndReason(t *testing.T) {
+	t.Parallel()
 	abnormalClose := websocket.CloseError{Code: websocket.StatusInternalError, Reason: "x"}
 	for _, tc := range []struct {
 		name string
@@ -642,6 +652,7 @@ func inventoryMessage(requestID string) *leapmuxv1.ConnectRequest {
 // The hello wait and the main loop read one channel, so the pump delivers every
 // outcome in stream order, and a receive error ends it.
 func TestStartWorkerReceivePump_DeliversInOrderAndStopsAfterAnError(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		stream := newScriptedWorkerStream()
 		received := startWorkerReceivePump(t.Context(), stream)
@@ -661,6 +672,7 @@ func TestStartWorkerReceivePump_DeliversInOrderAndStopsAfterAnError(t *testing.T
 // A handler that stopped reading leaves the pump parked on a full channel, and
 // the connection's context is what ends it.
 func TestStartWorkerReceivePump_StopsWhenTheContextEndsWithAFullChannel(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		stream := newScriptedWorkerStream()
@@ -682,6 +694,7 @@ func TestStartWorkerReceivePump_StopsWhenTheContextEndsWithAFullChannel(t *testi
 // A handler that returns ends the stream, which unblocks Receive with an error,
 // and cancels the context. The pump stops whichever way that error goes.
 func TestStartWorkerReceivePump_StopsWhenTheStreamEndsAfterTheContext(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		stream := newScriptedWorkerStream()
@@ -795,6 +808,7 @@ func TestOwnerUsername_LogsWhyTheReadEnded(t *testing.T) {
 }
 
 func TestNewWorkerConnectorServiceRequiresDeregisterEffects(t *testing.T) {
+	t.Parallel()
 	assert.PanicsWithValue(t, "service: NewWorkerConnectorService requires deregistration effects", func() {
 		NewWorkerConnectorService(WorkerConnectorServiceDeps{Hasher: hubtestutil.TestSecretHasher(),
 			Store:             nil,
@@ -862,6 +876,7 @@ func TestWorkerClosedStream(t *testing.T) {
 }
 
 func TestWorkerInventory_FailedCommitIsNotAcknowledged(t *testing.T) {
+	t.Parallel()
 	journal := newTabSyncJournal()
 	reg := newRecordingRegistry(t, journal)
 	seedInventoryTab(t, reg, "alice", "stale")

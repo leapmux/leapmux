@@ -29,6 +29,7 @@ func creationIntent(tabID string) *leapmuxv1.TabCreation {
 	return &leapmuxv1.TabCreation{TabId: tabID, Placement: &leapmuxv1.TabPlacement{WorkspaceId: "workspace", Destination: &leapmuxv1.TabPlacement_TileId{TileId: "tile"}, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST}}
 }
 func TestTabCreation_PreservesEveryResourceWhilePublicationWaits(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE} {
 		t.Run(kind.String(), func(t *testing.T) {
 			svc, dispatcher, _ := setupTestService(t)
@@ -122,6 +123,7 @@ func TestTabCreation_PreservesEveryResourceWhilePublicationWaits(t *testing.T) {
 }
 
 func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *testing.T) {
+	t.Parallel()
 	generated := id.Generate()
 	require.Regexp(t, `^[A-Za-z0-9]{48}$`, generated)
 	svc, dispatcher, _ := setupTestService(t)
@@ -177,6 +179,7 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 }
 
 func TestTabCreation_PreservesTerminalResizeAcrossPublication(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, dispatcher, _ := setupTestService(t)
 		defer drainAllInFlight(svc)
@@ -231,6 +234,7 @@ func testProcessCreation(kind leapmuxv1.TabType, id, workingDir string) (string,
 }
 
 func TestTabCreation_RetainsRecoveryUntilStartupFailureIsDurable(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -287,6 +291,7 @@ func TestTabCreation_RetainsRecoveryUntilStartupFailureIsDurable(t *testing.T) {
 }
 
 func TestTabCreation_DoesNotApplyStaleActiveArchiveObservation(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -357,6 +362,7 @@ func TestTabCreation_DoesNotApplyStaleActiveArchiveObservation(t *testing.T) {
 }
 
 func TestTabCreation_FinishesRecoveryForClosedPublishedResource(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -397,6 +403,7 @@ func TestTabCreation_FinishesRecoveryForClosedPublishedResource(t *testing.T) {
 }
 
 func TestTabCreation_WaitsForDurableCheckpointBeforeReplacement(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -447,6 +454,7 @@ func TestTabCreation_WaitsForDurableCheckpointBeforeReplacement(t *testing.T) {
 }
 
 func TestTabCreation_ReportsStartingWhileLifecycleResolutionWaits(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -498,6 +506,7 @@ func TestTabCreation_ReportsStartingWhileLifecycleResolutionWaits(t *testing.T) 
 }
 
 func TestTabCreation_AnnouncesGitSetupPhaseBeforeExecution(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
 		t.Run(kind.String(), func(t *testing.T) {
 			svc, _, _ := setupTestService(t)

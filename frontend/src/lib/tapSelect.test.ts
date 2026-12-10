@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { TapSelectGranularity } from './tapSelect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'

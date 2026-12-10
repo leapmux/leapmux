@@ -17,6 +17,7 @@ import (
 // loader validates no scheme; the transport does, later, so the value must
 // arrive verbatim.
 func TestLoadWorkerRegisterCommandPreservesEveryHubScheme(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		url  string
@@ -61,6 +62,7 @@ func TestLoadWorkerRegisterCommandReadsTheEndpointAndKeyFromFlagsOnly(t *testing
 // own flags. A runtime flag would be accepted and ignored, because neither
 // command starts the Worker.
 func TestWorkerCredentialCommandsRefuseOtherFlags(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		command string
 		args    []string
@@ -86,6 +88,7 @@ func TestWorkerCredentialCommandsRefuseOtherFlags(t *testing.T) {
 }
 
 func TestWorkerCredentialCommandTimeouts(t *testing.T) {
+	t.Parallel()
 	t.Run("register waits five minutes by default", func(t *testing.T) {
 		_, options, err := loadWorkerRegisterCommand([]string{"--hub", "https://hub.example", "--registration-key", "key", "--data-dir", t.TempDir()})
 		require.NoError(t, err)
@@ -113,6 +116,7 @@ func TestWorkerCredentialCommandTimeouts(t *testing.T) {
 // Each credential command prints its own help: its own usage line, its own
 // summary, and only the flags it accepts.
 func TestWorkerCredentialCommandHelp(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		command string
 		summary string

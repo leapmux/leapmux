@@ -40,13 +40,13 @@ type workerRegisterResult struct {
 	StatePath string `json:"state_path"`
 }
 
-func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerRegisterOptions, files workerRegistrationFiles) (*workerRegisterResult, error) {
+func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerRegisterOptions, files workerRegistrationFiles, printBanner func(string)) (*workerRegisterResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	out := lifecycleProseOut(printer)
 	if printer == nil || printer.Format == cli.FormatText {
-		printModeBanner("worker")
+		printBanner("worker")
 	}
 	logging.Setup()
 

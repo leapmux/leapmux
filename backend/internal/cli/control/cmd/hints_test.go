@@ -316,6 +316,7 @@ func TestWithHubHint_DirectHubAndWorkerIPCPeersSubstituteCorrectHint(t *testing.
 }
 
 func TestStripHubHintError_UnwrapsDirectAndWrappedHubHints(t *testing.T) {
+	t.Parallel()
 	cause := connect.NewError(connect.CodeUnauthenticated, "rejected")
 	hinted := &hubHintError{cause: cause, hints: []string{"generic login hint"}}
 

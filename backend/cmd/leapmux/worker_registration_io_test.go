@@ -64,6 +64,7 @@ type pendingRemovalRefusal struct {
 func (f pendingRemovalRefusal) RemovePendingRegistration() error { return f.failure }
 
 func TestDeregisterRetainsCredentialsUntilPendingCleanupCompletes(t *testing.T) {
+	t.Parallel()
 	env, cfg := registerThroughEnv(t)
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
@@ -99,6 +100,7 @@ func (f interruptedCredentialRemoval) ClearState() error {
 }
 
 func TestRegisterPendingPublicationFailurePreventsNetwork(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 	failure := errors.New("pending publication failed")
@@ -143,6 +145,7 @@ func TestRegistrationFlagValueDoesNotOverridePendingHub(t *testing.T) {
 }
 
 func TestRegisterReconfirmsStateBeforeRemovingPending(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 	args := []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}
@@ -177,6 +180,7 @@ func TestRegisterReconfirmsStateBeforeRemovingPending(t *testing.T) {
 }
 
 func TestDeregisterRetryCleansCopiesAfterDestinationRemoval(t *testing.T) {
+	t.Parallel()
 	env, cfg := registerThroughEnv(t)
 	state, err := os.ReadFile(cfg.StatePath())
 	require.NoError(t, err)
@@ -206,6 +210,7 @@ func TestDeregisterRetryCleansCopiesAfterDestinationRemoval(t *testing.T) {
 }
 
 func TestDeregisterCancellationAndRunningPreserveState(t *testing.T) {
+	t.Parallel()
 	t.Run("cancel a pending remote result", func(t *testing.T) {
 		env, cfg := registerThroughEnv(t)
 		before, err := os.ReadFile(cfg.StatePath())
@@ -255,6 +260,7 @@ func TestDeregisterCancellationAndRunningPreserveState(t *testing.T) {
 }
 
 func TestHubDeletionClearsAllRegistrationMaterial(t *testing.T) {
+	t.Parallel()
 	for _, refusePending := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pending removal refused=%v", refusePending), func(t *testing.T) {
 			env, cfg := registerThroughEnv(t)
@@ -296,6 +302,7 @@ func TestHubDeletionClearsAllRegistrationMaterial(t *testing.T) {
 }
 
 func TestRegisterPendingRemovalFailureInstructsCleanupRerun(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 	args := []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}
@@ -322,6 +329,7 @@ func TestRegisterPendingRemovalFailureInstructsCleanupRerun(t *testing.T) {
 }
 
 func TestRegisterRecoversPendingWithCanonicalHubURL(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 	cfg := workerConfigOf(t, dataDir)

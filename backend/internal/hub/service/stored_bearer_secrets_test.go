@@ -34,6 +34,7 @@ func assertStoredText(t *testing.T, st store.Store, table, text string, want boo
 }
 
 func TestStoredBearerSecrets_UserSessions(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
 	assertStoredText(t, env.store, "user_sessions", env.adminID(t), true)
@@ -42,6 +43,7 @@ func TestStoredBearerSecrets_UserSessions(t *testing.T) {
 }
 
 func TestStoredBearerSecrets_Workers(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
 	key, err := env.mgmtClient.CreateRegistrationKey(authedReq(context.Background(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
@@ -53,6 +55,7 @@ func TestStoredBearerSecrets_Workers(t *testing.T) {
 }
 
 func TestStoredBearerSecrets_RegistrationKeys(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
 	key, err := env.mgmtClient.CreateRegistrationKey(authedReq(t.Context(), &leapmuxv1.CreateRegistrationKeyRequest{}, token))
@@ -62,6 +65,7 @@ func TestStoredBearerSecrets_RegistrationKeys(t *testing.T) {
 }
 
 func TestStoredBearerSecrets_DeviceAuthorizations(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	deviceCode, userCode := startDeviceAuthorization(t, env, url.Values{})
 	row, ok := env.deviceAuths.GetByUserCode(strings.ReplaceAll(userCode, "-", ""))
@@ -74,6 +78,7 @@ func TestStoredBearerSecrets_DeviceAuthorizations(t *testing.T) {
 }
 
 func TestStoredBearerSecrets_OAuthAuthorizationCodes(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	code, _ := issueLocalRedirectCode(t, env)
 	assertStoredText(t, env.store, "oauth_authorization_codes", oauthapp.ControlCLIClientID, true)

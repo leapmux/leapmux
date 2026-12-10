@@ -55,6 +55,7 @@ func hasTunnelCancelMarker(manager *tunnelManager, connID string) bool {
 }
 
 func TestOpenTunnelConn_HappyPath(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -69,6 +70,7 @@ func TestOpenTunnelConn_HappyPath(t *testing.T) {
 }
 
 func TestOpenTunnelConn_OwnershipEnforcement(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	w2 := newTestWriter()
 	// Dispatch as user-2 (not the owner "user-1").
@@ -86,6 +88,7 @@ func TestOpenTunnelConn_OwnershipEnforcement(t *testing.T) {
 }
 
 func TestTunnelMutationOwnershipEnforcement(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	for _, test := range []struct {
 		name    string
@@ -120,6 +123,7 @@ func TestTunnelMutationOwnershipEnforcement(t *testing.T) {
 }
 
 func TestOpenTunnelConn_DialFailure(t *testing.T) {
+	t.Parallel()
 	_, d, w := tunnelTestSetup(t)
 	// Use localhost with a port that nothing is listening on.
 	// Port 1 requires root on most systems, so dial should fail immediately.
@@ -135,6 +139,7 @@ func TestOpenTunnelConn_DialFailure(t *testing.T) {
 }
 
 func TestOpenTunnelConn_InvalidTargetAddr(t *testing.T) {
+	t.Parallel()
 	_, d, w := tunnelTestSetup(t)
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
 		ConnId:     "invalid-address",
@@ -146,6 +151,7 @@ func TestOpenTunnelConn_InvalidTargetAddr(t *testing.T) {
 }
 
 func TestOpenTunnelConn_InvalidTargetPort(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	for _, port := range []uint32{0, 65536} {
 		w := newTestWriter()
@@ -164,6 +170,7 @@ func TestOpenTunnelConn_InvalidTargetPort(t *testing.T) {
 // registers it in the declared shape, so the dispatcher prepares the stream
 // before the handler runs.
 func TestOpenTunnelConnDeniesWithAStreamFrame(t *testing.T) {
+	t.Parallel()
 	_, d, w := tunnelTestSetup(t)
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
 		TargetAddr: "127.0.0.1",
@@ -182,6 +189,7 @@ func TestOpenTunnelConnDeniesWithAStreamFrame(t *testing.T) {
 // the client holds the correlation id as a stream from the moment it sends the
 // open.
 func TestOpenTunnelConn_RefusesAConnIDThatIsCanceledOrInUse(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 	_, d, _ := tunnelTestSetup(t)
@@ -214,6 +222,7 @@ func TestOpenTunnelConn_RefusesAConnIDThatIsCanceledOrInUse(t *testing.T) {
 // take the reply shape the method declares: a stream frame for the
 // server-streaming OpenTunnelConn, and a unary error for the other three.
 func TestTunnelConnHandlersRefuseABadRequestInTheDeclaredShape(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	payloads := []struct {
 		name    string
@@ -255,6 +264,7 @@ func TestTunnelConnHandlersRefuseABadRequestInTheDeclaredShape(t *testing.T) {
 }
 
 func TestTunnelManagerCancelBeforeOpenPreventsLateStore(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	const connID = "canceled-before-open"
 	require.Nil(t, manager.cancel(connID))
@@ -272,6 +282,7 @@ func TestTunnelManagerCancelBeforeOpenPreventsLateStore(t *testing.T) {
 }
 
 func TestTunnelManagerCancelAbortsInFlightDial(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	const connID = "in-flight-dial"
 	abortCalled := make(chan struct{})
@@ -297,6 +308,7 @@ func TestTunnelManagerCancelAbortsInFlightDial(t *testing.T) {
 }
 
 func TestTunnelManagerOldReadLoopCannotRemoveReusedConnID(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	const connID = "reused-id"
 	oldClient, oldPeer := net.Pipe()
@@ -324,6 +336,7 @@ func TestTunnelManagerOldReadLoopCannotRemoveReusedConnID(t *testing.T) {
 // a watcher-closed conn leaked in m.conns for the process lifetime -- nothing
 // else evicts it because tunnelReadLoop never starts on this path.
 func TestTunnelManagerCloseAndRemoveEvictsWatcherClosedConn(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	const connID = "open-response-failed"
 	client, peer := net.Pipe()
@@ -343,6 +356,7 @@ func TestTunnelManagerCloseAndRemoveEvictsWatcherClosedConn(t *testing.T) {
 }
 
 func TestTunnelConnWriteStopsWhenContextIsCanceled(t *testing.T) {
+	t.Parallel()
 	client, peer := net.Pipe()
 	t.Cleanup(func() { _ = client.Close() })
 	t.Cleanup(func() { _ = peer.Close() })
@@ -364,6 +378,7 @@ func TestTunnelConnWriteStopsWhenContextIsCanceled(t *testing.T) {
 }
 
 func TestTunnelReadLoopClosesIdleTargetWithChannelContext(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	ctx, cancel := context.WithCancel(context.Background())
 	client, peer := net.Pipe()
@@ -386,6 +401,7 @@ func TestTunnelReadLoopClosesIdleTargetWithChannelContext(t *testing.T) {
 // worker-lifetime m.conns map (registerTunnelHandlers builds one manager per
 // worker, shared across every channel session).
 func TestTunnelReadLoopHalfCloseEvictsOnLifetimeCancel(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	// The half-close EOF branch arms the idle reaper (markHalfClosed -> the
 	// sweeper goroutine), so stop it at cleanup -- otherwise a ticker + goroutine
@@ -483,6 +499,7 @@ func halfCloseTarget(t *testing.T, manager *tunnelManager, connID, ctxKey string
 // lingered in the worker-lifetime m.conns map for the channel's lifetime (hours
 // for a pooled SSH/port-forward session); the idle reaper bounds that leak.
 func TestTunnelHalfCloseReaper_ReclaimsOnIdle(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	withShortHalfCloseReaper(t, manager)
 	const connID = "half-closed-idle"
@@ -519,6 +536,7 @@ func TestTunnelHalfCloseReaper_ReclaimsOnIdle(t *testing.T) {
 // full parallel suite while passing in isolation. Nothing here now depends on how
 // fast the machine is.
 func TestTunnelHalfCloseReaper_WriteActivityResetsClock(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	// A controlled clock, read by BOTH the activity stamp and the sweep deadline.
 	clock := time.Now()
@@ -615,6 +633,7 @@ func TestTunnelHalfCloseReaper_WriteActivityResetsClock(t *testing.T) {
 // that window cannot elapse during the test. Eviction is then attributable to
 // the lifetime watcher by construction, with no timing assertion to tune.
 func TestTunnelHalfCloseReaper_ChannelTeardownStillReapsImmediately(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	// Put the idle reaper OUT OF REACH for the duration of the test rather than
 	// racing it. At 30s it cannot possibly have run, so "the conn is gone" is
@@ -648,6 +667,7 @@ func TestTunnelHalfCloseReaper_ChannelTeardownStillReapsImmediately(t *testing.T
 // with nanoid-generated ids), so the case under test is sequential reaps, not
 // conn_id reuse.
 func TestTunnelHalfCloseReaper_ReapsSequentialHalfCloses(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	withShortHalfCloseReaper(t, manager)
 
@@ -668,6 +688,7 @@ func TestTunnelHalfCloseReaper_ReapsSequentialHalfCloses(t *testing.T) {
 // already-closed conn. close() is idempotent, but the prompt drop keeps the
 // halfClosed map from pinning a closed conn's *tunnelConn until the next tick.
 func TestTunnelHalfCloseReaper_ReconcilesOutOfBandClose(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	withShortHalfCloseReaper(t, manager)
 	const connID = "half-closed-reconcile"
@@ -704,6 +725,7 @@ func TestTunnelHalfCloseReaper_ReconcilesOutOfBandClose(t *testing.T) {
 // actually joins the sweeper goroutine. Together they pin that an orderly
 // Shutdown reaps the sweeper rather than orphaning it.
 func TestRegisterAll_SetsTunnelManagerAndStopStopsSweeper(t *testing.T) {
+	t.Parallel()
 	sqlDB := newServiceTestDB(t)
 	svc := newMinimalService(t, sqlDB)
 	d := channel.NewDispatcher()
@@ -748,6 +770,7 @@ func TestRegisterAll_SetsTunnelManagerAndStopStopsSweeper(t *testing.T) {
 // prevent. RegisterAll on a manager whose sweeper never started (the common case
 // for test re-registration) is a no-op Stop, so this stays behavior-preserving.
 func TestRegisterAllReassignmentStopsPriorManager(t *testing.T) {
+	t.Parallel()
 	sqlDB := newServiceTestDB(t)
 	svc := newMinimalService(t, sqlDB)
 	d := channel.NewDispatcher()
@@ -797,6 +820,7 @@ func TestRegisterAllReassignmentStopsPriorManager(t *testing.T) {
 // armed, fast-ticking sweeper; a regression that rejoins under m.mu hangs the
 // test. Found by deep-review and confirmed under -race.
 func TestTunnelStopDoesNotDeadlockVsSweep(t *testing.T) {
+	t.Parallel()
 	orig := halfCloseSweepInterval
 	halfCloseSweepInterval = time.Millisecond
 	t.Cleanup(func() { halfCloseSweepInterval = orig })
@@ -834,6 +858,7 @@ func TestTunnelStopDoesNotDeadlockVsSweep(t *testing.T) {
 // callback) and asserts both finish; a regression that routes the sweep's reap
 // through clearAndRemove (re-entering m.mu) hangs here.
 func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
+	t.Parallel()
 	origInterval, origIdle := halfCloseSweepInterval, halfCloseIdleTimeout
 	halfCloseSweepInterval = 5 * time.Millisecond
 	halfCloseIdleTimeout = 5 * time.Millisecond
@@ -887,6 +912,7 @@ func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 // sweeper's next tick. Now closeConn clears the tracker, so the entry is gone
 // immediately -- without waiting for a sweep.
 func TestTunnelClientCloseDropsHalfClosedTracker(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	// DO NOT shorten the idle window: the fix is that the entry is gone BEFORE any
 	// sweep tick could fire. A long idle window makes a lingering entry
@@ -927,6 +953,7 @@ func TestTunnelClientCloseDropsHalfClosedTracker(t *testing.T) {
 // so this is the close hot path; a regression that drops the fast path takes m.mu
 // on every full close.
 func TestTunnelClearHalfClosedIsNoOpForNeverMarkedConn(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	t.Cleanup(manager.Stop)
 	const connID = "never-marked"
@@ -953,6 +980,7 @@ func TestTunnelClearHalfClosedIsNoOpForNeverMarkedConn(t *testing.T) {
 // that clears one without the other orphans either a dangling map entry (pinning
 // tc) or a stale tracker pointer (so writeData keeps bumping a dead entry).
 func TestTunnelSweepDetachesTrackerAndMapTogether(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	// Pin the stamp side of the reap decision to a FIXED instant, and take the
 	// sweep's deadline from that same instant below, so whether the conn is reaped
@@ -993,6 +1021,7 @@ func TestTunnelSweepDetachesTrackerAndMapTogether(t *testing.T) {
 // conn_id), marking a NEW conn clears the old conn's tracker pointer so its
 // writeData stops bumping a dead entry.
 func TestTunnelMarkHalfClosedClearsStaleEntry(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	t.Cleanup(manager.Stop)
 	const connID = "reuse-id"
@@ -1022,6 +1051,7 @@ func TestTunnelMarkHalfClosedClearsStaleEntry(t *testing.T) {
 // still parks and resolves when the gate advances, so a correct client is never
 // rejected.
 func TestWaitWriteTurnRejectsIllegitimateSeq(t *testing.T) {
+	t.Parallel()
 	tc := newTunnelConn(nil, "", nil, nil, nil)
 
 	// Far ahead of the send window: NAKed (rejected, not a conn-closed race), not parked.
@@ -1057,6 +1087,7 @@ func TestWaitWriteTurnRejectsIllegitimateSeq(t *testing.T) {
 // are unique, so no later beginOpen/store clears it; the sweep bound added to
 // cancel must reclaim it.
 func TestTunnelManagerCancelSweepsStaleMarker(t *testing.T) {
+	t.Parallel()
 	manager, clock := newTunnelManagerWithMockClock(t)
 	ctx := testutil.DeadlineContext(t)
 
@@ -1103,6 +1134,7 @@ func openTestTunnelConn(t *testing.T, d testRPCDispatcher, connID string) {
 // "a compromised owner must not park the worker" reason; the byte bound belongs
 // beside it.
 func TestSendTunnelData_RejectsOversizeFrame(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	const connID = "oversize-frame"
 	openTestTunnelConn(t, d, connID)
@@ -1128,6 +1160,7 @@ func TestSendTunnelData_RejectsOversizeFrame(t *testing.T) {
 // level -- an operator-log amplification vector a misbehaving peer can drive. Only a
 // genuine conn-teardown race stays INTERNAL.
 func TestSendTunnelData_RejectsIllegitimateSeqAsClientNAK(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	const connID = "seq-nak"
 	openTestTunnelConn(t, d, connID)
@@ -1234,6 +1267,7 @@ func (h *levelCountingHandler) WithGroup(_ string) slog.Handler      { return h 
 // Against the old code the seq-1 dispatch below hangs and this test fails on the
 // timeout.
 func TestSendTunnelData_OversizeFrameDoesNotWedgeConn(t *testing.T) {
+	t.Parallel()
 	_, d, _ := tunnelTestSetup(t)
 	const connID = "wedge-check"
 	openTestTunnelConn(t, d, connID)
@@ -1274,6 +1308,7 @@ func TestSendTunnelData_OversizeFrameDoesNotWedgeConn(t *testing.T) {
 // so the contract is testable on the method directly -- no dispatcher required. An
 // empty conn_id must never reach the manager's maps.
 func TestGrantTunnelReadCredit_RequiresConnID(t *testing.T) {
+	t.Parallel()
 	_, d, w := tunnelTestSetup(t)
 
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceGrantTunnelReadCreditProcedure, &leapmuxv1.GrantTunnelReadCreditRequest{
@@ -1290,6 +1325,7 @@ func TestGrantTunnelReadCredit_RequiresConnID(t *testing.T) {
 // buys: a grant for a conn the manager never knew is a benign race (the read loop
 // ended and evicted it), so it acks rather than erroring.
 func TestTunnelManagerGrantReadCredit_UnknownConnAcks(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	w := newTestWriter()
 
@@ -1305,6 +1341,7 @@ func TestTunnelManagerGrantReadCredit_UnknownConnAcks(t *testing.T) {
 // A maximum-size frame must reach the target. A missing connection would
 // return before validation and could conceal an off-by-one size rejection.
 func TestSendTunnelData_AcceptsFrameAtChunkBound(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 	_, dispatcher, stream := tunnelTestSetup(t)
@@ -1332,6 +1369,7 @@ func TestSendTunnelData_AcceptsFrameAtChunkBound(t *testing.T) {
 // up to a full TTL early -- un-fencing the close so a later beginOpen for that id
 // would open a target conn the client had already given up on.
 func TestTunnelManagerSweepKeepsReMarkedCancelMarker(t *testing.T) {
+	t.Parallel()
 	manager, clock := newTunnelManagerWithMockClock(t)
 	ctx := testutil.DeadlineContext(t)
 
@@ -1365,6 +1403,7 @@ func TestTunnelManagerSweepKeepsReMarkedCancelMarker(t *testing.T) {
 // cleared deterministically by store/abortOpen, so it must not depend on the
 // TTL (which would briefly leave the conn unfenced near the end of the window).
 func TestTunnelManagerCancelInFlightOpenMarkerClearsOnStore(t *testing.T) {
+	t.Parallel()
 	manager := newTunnelManager()
 	require.True(t, manager.beginOpen("in-flight", func() {}))
 	require.Nil(t, manager.cancel("in-flight"))
@@ -1379,6 +1418,7 @@ func TestTunnelManagerCancelInFlightOpenMarkerClearsOnStore(t *testing.T) {
 }
 
 func TestSendTunnelData_HappyPath(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1403,6 +1443,7 @@ func TestSendTunnelData_HappyPath(t *testing.T) {
 }
 
 func TestSendTunnelData_UnknownConnID(t *testing.T) {
+	t.Parallel()
 	_, d, w := tunnelTestSetup(t)
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceSendTunnelDataProcedure, &leapmuxv1.SendTunnelDataRequest{
 		ConnId: "nonexistent",
@@ -1414,6 +1455,7 @@ func TestSendTunnelData_UnknownConnID(t *testing.T) {
 }
 
 func TestCloseTunnelConn_HappyPath(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1446,6 +1488,7 @@ func TestCloseTunnelConn_HappyPath(t *testing.T) {
 }
 
 func TestCloseTunnelConn_UnknownConnIDIsIdempotent(t *testing.T) {
+	t.Parallel()
 	_, d, w := tunnelTestSetup(t)
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceCloseTunnelConnProcedure, &leapmuxv1.CloseTunnelConnRequest{
 		ConnId: "nonexistent",
@@ -1456,6 +1499,7 @@ func TestCloseTunnelConn_UnknownConnIDIsIdempotent(t *testing.T) {
 }
 
 func TestTunnelTargetEOF(t *testing.T) {
+	t.Parallel()
 	// Server writes "hello" then closes.
 	serverAddr := testutil.StartWriteThenCloseServer(t, []byte("hello"))
 	host, port := testutil.ParseAddr(serverAddr)
@@ -1528,6 +1572,7 @@ func recordingEgressDialer(dialed *[]string, mu *sync.Mutex) *browser.EgressDial
 // A browser_egress open of the cloud metadata address is refused with the
 // browser egress policy's message, before any dial.
 func TestOpenTunnelConn_BrowserEgressRefusesTheMetadataAddress(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var dialed []string
 	_, d, w := setupTestService(t, withBrowserEgress(recordingEgressDialer(&dialed, &mu)))
@@ -1548,6 +1593,7 @@ func TestOpenTunnelConn_BrowserEgressRefusesTheMetadataAddress(t *testing.T) {
 // A browser_egress open of a loopback target connects through the Worker's
 // browser egress dialer, and the `opened` event states LOCAL.
 func TestOpenTunnelConn_BrowserEgressStatesTheClassOfTheAddress(t *testing.T) {
+	t.Parallel()
 	target := listenForTunnelTarget(t)
 	_, d, w := setupTestService(t, withBrowserEgress(browser.NewEgressDialer(nil)))
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
@@ -1564,6 +1610,7 @@ func TestOpenTunnelConn_BrowserEgressStatesTheClassOfTheAddress(t *testing.T) {
 // A plain open keeps its behavior: the policy does not apply, so the dial of
 // the metadata address is attempted, and the `opened` event states no class.
 func TestOpenTunnelConn_APlainOpenAppliesNoBrowserEgressPolicy(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var egressDialed []string
 	svc, d, w := setupTestService(t, withBrowserEgress(recordingEgressDialer(&egressDialed, &mu)))
@@ -1595,6 +1642,7 @@ func TestOpenTunnelConn_APlainOpenAppliesNoBrowserEgressPolicy(t *testing.T) {
 // A Service built without a browser egress dialer refuses every browser_egress
 // open, and dials nothing.
 func TestOpenTunnelConn_BrowserEgressWithoutADialerIsRefused(t *testing.T) {
+	t.Parallel()
 	target := listenForTunnelTarget(t)
 	_, d, w := setupTestService(t)
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
@@ -1610,6 +1658,7 @@ func TestOpenTunnelConn_BrowserEgressWithoutADialerIsRefused(t *testing.T) {
 
 // A browser_egress open checks its target as a plain open does.
 func TestOpenTunnelConn_BrowserEgressRefusesAnInvalidTarget(t *testing.T) {
+	t.Parallel()
 	_, d, w := setupTestService(t, withBrowserEgress(browser.NewEgressDialer(nil)))
 	dispatch(d, leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, &leapmuxv1.OpenTunnelConnRequest{
 		ConnId:        "egress-invalid",
@@ -1624,6 +1673,7 @@ func TestOpenTunnelConn_BrowserEgressRefusesAnInvalidTarget(t *testing.T) {
 // A browser_egress dial that fails for a reason other than the policy is
 // answered as a plain dial's failure is.
 func TestOpenTunnelConn_BrowserEgressReportsAFailedDial(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var dialed []string
 	_, d, w := setupTestService(t, withBrowserEgress(recordingEgressDialer(&dialed, &mu)))
@@ -1687,6 +1737,7 @@ func collectTunnelEvents(streams []*leapmuxv1.InnerStreamMessage) (data []byte, 
 }
 
 func TestTunnelConcurrentConnections(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1732,6 +1783,7 @@ func TestTunnelConcurrentConnections(t *testing.T) {
 }
 
 func TestTunnelEchoIntegration(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1771,6 +1823,7 @@ func TestTunnelEchoIntegration(t *testing.T) {
 }
 
 func TestSendTunnelData_AfterClose(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1800,6 +1853,7 @@ func TestSendTunnelData_AfterClose(t *testing.T) {
 }
 
 func TestTunnelLargeDataTransfer(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1845,6 +1899,7 @@ func TestTunnelLargeDataTransfer(t *testing.T) {
 }
 
 func TestTunnelMultipleSequentialConnections(t *testing.T) {
+	t.Parallel()
 	echoAddr := testutil.StartEchoServer(t)
 	host, port := testutil.ParseAddr(echoAddr)
 
@@ -1876,6 +1931,7 @@ func TestTunnelMultipleSequentialConnections(t *testing.T) {
 }
 
 func TestTunnelHalfClose_TargetClosesFirst(t *testing.T) {
+	t.Parallel()
 	// Start a server that reads one message, echoes it, then closes.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -1937,6 +1993,7 @@ func TestTunnelHalfClose_TargetClosesFirst(t *testing.T) {
 // upload is truncated. This is the target->client mirror of the half-close the
 // port-forward/SOCKS5 copy propagates.
 func TestTunnelReadLoop_TargetHalfCloseKeepsClientUploadOpen(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -2004,6 +2061,7 @@ func TestTunnelReadLoop_TargetHalfCloseKeepsClientUploadOpen(t *testing.T) {
 // accumulate an unbounded window that starves the shared channel. A correct client
 // never grants past the window, so the clamp cannot under-credit a well-behaved stream.
 func TestTunnelConnAddReadCredit_ClampsToWindow(t *testing.T) {
+	t.Parallel()
 	tc := newTunnelConn(nil, "", nil, nil, nil)
 	require.Equal(t, tunnelflow.InitialReadWindow, tc.credit.Available())
 
@@ -2039,6 +2097,7 @@ func TestTunnelConnAddReadCredit_ClampsToWindow(t *testing.T) {
 // forwards; without it the target never sees the client's write-close and a
 // request/response protocol that delimits its request with a FIN hangs.
 func TestSendTunnelData_HalfCloseForwardsClientEOF(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -2088,6 +2147,7 @@ func TestSendTunnelData_HalfCloseForwardsClientEOF(t *testing.T) {
 // goroutine). Here seq 1 is submitted and blocks in the gate until seq 0 is
 // applied, so the target sees "zero" before "one" -- not the submission order.
 func TestTunnelConnWriteDataAppliesInSeqOrder(t *testing.T) {
+	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -2137,6 +2197,7 @@ func TestTunnelConnWriteDataAppliesInSeqOrder(t *testing.T) {
 // is bounded by its context so the close handler goroutine cannot wedge until
 // the whole channel tears down.
 func TestWaitWriteSeqReachedIsBoundedByContext(t *testing.T) {
+	t.Parallel()
 	tc := newTunnelConn(nil, "", &recordingWriteConn{}, nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
@@ -2164,6 +2225,7 @@ func TestWaitWriteSeqReachedIsBoundedByContext(t *testing.T) {
 // control) and resume as soon as the client grants more, so the worker never
 // sends more inbound frames than the client can buffer.
 func TestTunnelConnReadCreditBlocksAndReleases(t *testing.T) {
+	t.Parallel()
 	tc := newTunnelConn(nil, "", &recordingWriteConn{}, nil, nil)
 	for range tunnelflow.InitialReadWindow {
 		require.NoError(t, tc.credit.Acquire(context.Background()), "the initial window is available")
@@ -2189,6 +2251,7 @@ func TestTunnelConnReadCreditBlocksAndReleases(t *testing.T) {
 // close() must wake a read loop parked on an exhausted read window so teardown
 // never strands it waiting on a credit that will never be granted.
 func TestTunnelConnReadCreditUnblocksOnClose(t *testing.T) {
+	t.Parallel()
 	tc := newTunnelConn(nil, "", &recordingWriteConn{}, nil, nil)
 	for range tunnelflow.InitialReadWindow {
 		require.NoError(t, tc.credit.Acquire(context.Background()))
@@ -2246,6 +2309,7 @@ func (c *framingConn) SetWriteDeadline(time.Time) error { return nil }
 // stops one stalled tunnel consumer from starving the shared channel. Granting
 // credit then releases exactly the withheld frames.
 func TestTunnelReadLoopCapsSendsAtReadWindow(t *testing.T) {
+	t.Parallel()
 	const extra = 5
 	frames := make([][]byte, int(tunnelflow.InitialReadWindow)+extra)
 	for i := range frames {
@@ -2283,6 +2347,7 @@ func TestTunnelReadLoopCapsSendsAtReadWindow(t *testing.T) {
 // frames' data. Varying lengths (a short frame after a long one) also catch a
 // stale-tail leak past n.
 func TestTunnelReadLoopPreservesFrameContent(t *testing.T) {
+	t.Parallel()
 	frames := [][]byte{
 		[]byte("frame-zero-AAAAAAAAAAAA"),
 		[]byte("frame-one-BBBBBBBBBBBBBBBBBBBBBBBB"),
@@ -2316,6 +2381,7 @@ func TestTunnelReadLoopPreservesFrameContent(t *testing.T) {
 // expiry slice; a later sweep must pop it harmlessly while still reclaiming a
 // genuinely-expired marker.
 func TestTunnelManagerSweepSkipsEarlyClearedMarker(t *testing.T) {
+	t.Parallel()
 	manager, clock := newTunnelManagerWithMockClock(t)
 	ctx := testutil.DeadlineContext(t)
 
@@ -2378,6 +2444,7 @@ func (c failingReadConn) Read([]byte) (int, error) { return 0, c.err }
 // has one failure path after `opened`. The read loop then closes the conn and
 // evicts it.
 func TestTunnelReadLoop_TargetReadErrorEndsTheStreamWithUnavailable(t *testing.T) {
+	t.Parallel()
 	client, peer := net.Pipe()
 	t.Cleanup(func() { _ = peer.Close() })
 	const connID = "read-error"
@@ -2406,6 +2473,7 @@ func TestTunnelReadLoop_TargetReadErrorEndsTheStreamWithUnavailable(t *testing.T
 // a SetWriteDeadline syscall -- neither to arm one nor to reset it -- on any
 // ~32 KiB chunk.
 func TestWriteDataDoesNotTouchWriteDeadline(t *testing.T) {
+	t.Parallel()
 	rc := &recordingWriteConn{}
 	tc := newTunnelConn(nil, "", rc, nil, nil)
 	require.NoError(t, tc.writeData(context.Background(), 0, []byte("hello"), false))
@@ -2417,6 +2485,7 @@ func TestWriteDataDoesNotTouchWriteDeadline(t *testing.T) {
 }
 
 func TestTunnelContextWatcherPublishesItsStopBeforeClosing(t *testing.T) {
+	t.Parallel()
 	for _, managed := range []bool{false, true} {
 		t.Run(fmt.Sprint(managed), func(t *testing.T) {
 			for range 32 {
@@ -2442,6 +2511,7 @@ func TestTunnelContextWatcherPublishesItsStopBeforeClosing(t *testing.T) {
 }
 
 func TestValidateTunnelTarget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		addr    string
@@ -2555,6 +2625,7 @@ func tunnelOwner() channel.Caller {
 }
 
 func TestDialLocalTunnel_OwnerReachesTheTarget(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 	target := listenForTunnelTarget(t)
 
@@ -2584,6 +2655,7 @@ func TestDialLocalTunnel_OwnerReachesTheTarget(t *testing.T) {
 }
 
 func TestDialLocalTunnel_RefusesANonOwner(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 	target := listenForTunnelTarget(t)
 
@@ -2595,6 +2667,7 @@ func TestDialLocalTunnel_RefusesANonOwner(t *testing.T) {
 }
 
 func TestDialLocalTunnel_RefusesAGrantWithoutTheScope(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 	target := listenForTunnelTarget(t)
 
@@ -2610,6 +2683,7 @@ func TestDialLocalTunnel_RefusesAGrantWithoutTheScope(t *testing.T) {
 // app is refused for its own grant, and does not learn whether the caller is
 // the worker's owner.
 func TestDialLocalTunnel_ChecksTheScopeBeforeTheOwner(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 
 	caller := channel.NewCaller(userid.MustNew("user-2"), authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ))
@@ -2618,6 +2692,7 @@ func TestDialLocalTunnel_ChecksTheScopeBeforeTheOwner(t *testing.T) {
 }
 
 func TestDialLocalTunnel_RefusesAnInvalidTarget(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 	target := listenForTunnelTarget(t)
 
@@ -2632,6 +2707,7 @@ func TestDialLocalTunnel_RefusesAnInvalidTarget(t *testing.T) {
 }
 
 func TestDialLocalTunnel_ReportsAFailedDial(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 	// A port that listened a moment ago and is closed now refuses a connection.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -2647,6 +2723,7 @@ func TestDialLocalTunnel_ReportsAFailedDial(t *testing.T) {
 }
 
 func TestDialLocalTunnel_EndsWithItsContext(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := tunnelTestSetup(t)
 	target := listenForTunnelTarget(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -2698,6 +2775,7 @@ func TestDialTunnelTarget_AFailedDialLogsAnError(t *testing.T) {
 // The scope of DialLocalTunnel comes from the declaration of OpenTunnelConn.
 // A change of that declaration must change both paths together.
 func TestTunnelOpenScopeIsTheDeclaredScope(t *testing.T) {
+	t.Parallel()
 	declared, ok := rpcaccess.Lookup(leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure)
 	require.True(t, ok)
 	assert.Equal(t, declared.Access.GetScope(), tunnelOpenScope())
@@ -2707,6 +2785,7 @@ func TestTunnelOpenScopeIsTheDeclaredScope(t *testing.T) {
 // gate that the registration of OpenTunnelConn records. A change of that
 // registration must change both paths together.
 func TestDialLocalTunnelGateIsTheRegisteredGate(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	assert.Equal(t, guardOwnerOnly, gates[leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure])

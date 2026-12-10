@@ -26,6 +26,7 @@ func goalCreationTimePrecisionCases() []struct {
 }
 
 func TestGoalCreationTimePrecisionPublishesFirstProgress(t *testing.T) {
+	t.Parallel()
 	for _, test := range goalCreationTimePrecisionCases() {
 		t.Run(test.name, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -44,6 +45,7 @@ func TestGoalCreationTimePrecisionPublishesFirstProgress(t *testing.T) {
 }
 
 func TestGoalCreationTimePrecisionDeduplicatesRepeatedReports(t *testing.T) {
+	t.Parallel()
 	for _, test := range goalCreationTimePrecisionCases() {
 		t.Run(test.name, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -64,6 +66,7 @@ func TestGoalCreationTimePrecisionDeduplicatesRepeatedReports(t *testing.T) {
 }
 
 func TestGoalCreationTimePrecisionKeepsNativeIdentityPrecedence(t *testing.T) {
+	t.Parallel()
 	for _, test := range goalCreationTimePrecisionCases() {
 		t.Run(test.name, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -87,6 +90,7 @@ func TestGoalCreationTimePrecisionKeepsNativeIdentityPrecedence(t *testing.T) {
 }
 
 func TestGoalCreationTimePrecisionKeepsAbsentCreationTime(t *testing.T) {
+	t.Parallel()
 	for _, test := range goalCreationTimePrecisionCases() {
 		t.Run(test.name, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)

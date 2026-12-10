@@ -126,6 +126,9 @@ func reserveFreeLocalPort(t *testing.T) int {
 }
 
 func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping SSH bootstrap E2E test in -short mode")
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("OpenSSH POSIX shell bootstrap E2E runs on Unix hosts")
 	}

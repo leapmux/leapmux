@@ -69,6 +69,7 @@ func (w failingJSONLineWriter) Write([]byte) (int, error) {
 }
 
 func TestLineEmitter_EmitReturnsAndLatchesWriteError(t *testing.T) {
+	t.Parallel()
 	errWrite := errors.New("disk full")
 	em := &lineEmitter{printer: &cli.Printer{Out: failingJSONLineWriter{err: errWrite}, Format: cli.FormatJSON}}
 
@@ -400,6 +401,7 @@ func TestAgentMessage_TextLine_ContentErrorAndNilContent(t *testing.T) {
 }
 
 func TestContentSummaryOpts_PreservesSpacesInJSONAndTruncatesRunes(t *testing.T) {
+	t.Parallel()
 	spaced := map[string]any{"text": "a   b    c"}
 	assert.Equal(t, `{"text":"a   b    c"}`, contentSummaryOpts(spaced, true), "must preserve consecutive spaces inside JSON string literals")
 	assert.Equal(t, `{"text":"a   b    c"}`, contentSummaryOpts(spaced, false))
@@ -612,6 +614,7 @@ func TestAgentMessagesOverIPC_PreflightsWorker(t *testing.T) {
 }
 
 func TestNewWorkerWatchTransport_WrapsChannelOpenFailure(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))

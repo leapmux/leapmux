@@ -19,6 +19,7 @@ import (
 // errors.Is and errors.As keep answering the way v1's
 // `connect.NewError(code, err)` did.
 func TestWrappedConnectError_SendsTheCauseTextAndKeepsTheCause(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("boom")
 	cause := fmt.Errorf("count workers: %w", sentinel)
 
@@ -35,6 +36,7 @@ func TestWrappedConnectError_SendsTheCauseTextAndKeepsTheCause(t *testing.T) {
 // An error that wraps nothing is the common case, and it must survive the
 // same way.
 func TestWrappedConnectError_KeepsAnUnwrappedCauseReachable(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("boom")
 
 	cerr := wrappedConnectError(connect.CodeUnauthenticated, cause)
@@ -51,6 +53,7 @@ type testLimitError struct{ limit int64 }
 func (e *testLimitError) Error() string { return fmt.Sprintf("worker cap %d", e.limit) }
 
 func TestWrappedConnectError_KeepsATypedCauseReachable(t *testing.T) {
+	t.Parallel()
 	cause := &testLimitError{limit: 3}
 
 	cerr := wrappedConnectError(connect.CodeResourceExhausted, cause)
@@ -93,6 +96,7 @@ func (s causeProbeRevocations) SessionWasRevoked(context.Context, string) (bool,
 }
 
 func TestServiceReadFailures_PreserveTheTypedCause(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		text string
@@ -122,6 +126,7 @@ func TestServiceReadFailures_PreserveTheTypedCause(t *testing.T) {
 }
 
 func TestIssueAPIToken_PreservesTheScopeParserCause(t *testing.T) {
+	t.Parallel()
 	st := newStepUpTestStore(t)
 	user := stepUpUser(t, st, false)
 	_, err := st.OAuthClients().Create(t.Context(), store.CreateOAuthClientParams{

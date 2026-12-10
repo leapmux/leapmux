@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { PanzoomEventDetail } from '@panzoom/panzoom'
 import type { PanZoomControllerOptions } from './panZoomController'
 import type { Size2D, ZoomMode } from './panZoomMath'

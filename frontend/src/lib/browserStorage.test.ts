@@ -540,14 +540,19 @@ describe('browserStorage', () => {
     // a synchronous throw out of `setItem`.
     it('is logged rather than thrown, for sessionStorage', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      const setItem = vi.spyOn(window.sessionStorage, 'setItem').mockImplementation(() => {
         throw new DOMException('quota', 'QuotaExceededError')
       })
+      try {
+        expect(() => sessionStorageSet('tab-mru', {})).not.toThrow()
 
-      expect(() => sessionStorageSet('tab-mru', {})).not.toThrow()
-
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "tab-mru"/)
+        expect(warn).toHaveBeenCalledTimes(1)
+        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "tab-mru"/)
+      }
+      finally {
+        setItem.mockRestore()
+        warn.mockRestore()
+      }
     })
 
     // The localStorage family writes BEHIND, so a refusal cannot be a throw out

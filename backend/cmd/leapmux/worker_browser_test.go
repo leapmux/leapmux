@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -202,9 +203,20 @@ func fakeBrowserPipes(args []string) (io.Reader, io.Writer, error) {
 // the test.
 func runBrowserCLI(t *testing.T, dataDir string, args ...string) cliOutcome {
 	t.Helper()
+	return runBrowserCLIWithRunners(t, testCLIRunners(t), dataDir, args...)
+}
+
+func runBrowserCLIWithRunners(t *testing.T, runners cliRunners, dataDir string, args ...string) cliOutcome {
+	t.Helper()
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+	t.Setenv("LEAPMUX_CONTROL_SOCK", "")
+	t.Setenv("LEAPMUX_CONTROL_TOKEN", "")
+	t.Setenv("LEAPMUX_HUB", "")
 	command := append([]string{"daemon", "worker", "browser"}, args...)
 	command = append(command, "--data-dir", dataDir, "--config", filepath.Join(dataDir, "absent-worker.yaml"))
-	return runTestCLI(t, command...)
+	var stdout, stderr bytes.Buffer
+	code := runCLI(t.Context(), command, strings.NewReader(""), &stdout, &stderr, runners)
+	return cliOutcome{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
 // clearBrowserEnv removes the Worker's browser variables for the test.
@@ -257,9 +269,9 @@ func fixtureArchive(t *testing.T) []byte {
 }
 
 // serveBrowserArchive serves the fixture archive over HTTPS as the pinned
-// browser of version, makes `install` download it, and returns the count of
-// the downloads.
-func serveBrowserArchive(t *testing.T, version string, mutate func(*browser.Pin)) *atomic.Int32 {
+// browser of version, returns runners wired to that archive, and returns the
+// count of the downloads.
+func serveBrowserArchive(t *testing.T, version string, mutate func(*browser.Pin)) (cliRunners, *atomic.Int32) {
 	t.Helper()
 	archive := fixtureArchive(t)
 	sum := sha256.Sum256(archive)
@@ -279,10 +291,10 @@ func serveBrowserArchive(t *testing.T, version string, mutate func(*browser.Pin)
 	if mutate != nil {
 		mutate(&pin)
 	}
-	previousPin, previousClient := browserInstallPin, browserInstallHTTPClient
-	browserInstallPin, browserInstallHTTPClient = &pin, srv.Client()
-	t.Cleanup(func() { browserInstallPin, browserInstallHTTPClient = previousPin, previousClient })
-	return &requests
+	runners := testCLIRunners(t)
+	runners.modes.browserInstallPin = &pin
+	runners.modes.browserHTTPClient = srv.Client()
+	return runners, &requests
 }
 
 // plantVersion makes dir hold an installed version, as an earlier install
@@ -307,11 +319,11 @@ func installResult(t *testing.T, o cliOutcome) browserInstallResult {
 }
 
 func TestWorkerBrowserInstallIntoADirectoryKeepsItsOtherVersions(t *testing.T) {
-	requests := serveBrowserArchive(t, "9.0.0.1", nil)
+	runners, requests := serveBrowserArchive(t, "9.0.0.1", nil)
 	dir := t.TempDir()
 	older := plantVersion(t, dir, "8.0.0.1")
 
-	got := installResult(t, runBrowserCLI(t, t.TempDir(), "install", "--dir", dir, "--json"))
+	got := installResult(t, runBrowserCLIWithRunners(t, runners, t.TempDir(), "install", "--dir", dir, "--json"))
 	assert.Equal(t, fixtureExecutable(dir, "9.0.0.1"), got.Executable)
 	assert.Equal(t, "9.0.0.1", got.Version)
 	assert.Empty(t, got.Link)
@@ -319,7 +331,7 @@ func TestWorkerBrowserInstallIntoADirectoryKeepsItsOtherVersions(t *testing.T) {
 	assert.DirExists(t, older, "a directory that the user chose keeps its other versions")
 	assert.Equal(t, int32(1), requests.Load())
 
-	o := runBrowserCLI(t, t.TempDir(), "install", "--dir", dir, "-q")
+	o := runBrowserCLIWithRunners(t, runners, t.TempDir(), "install", "--dir", dir, "-q")
 	require.Equal(t, cli.ExitOK, o.code, o.stderr)
 	assert.Equal(t, got.Executable+"\n", o.stdout, "-q prints the executable alone")
 	assert.Equal(t, int32(1), requests.Load(), "an installed version downloads nothing")
@@ -327,12 +339,12 @@ func TestWorkerBrowserInstallIntoADirectoryKeepsItsOtherVersions(t *testing.T) {
 
 func TestWorkerBrowserInstallIntoTheCacheDirectoryPrunesOlderVersions(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	requests := serveBrowserArchive(t, "9.0.0.1", nil)
+	runners, requests := serveBrowserArchive(t, "9.0.0.1", nil)
 	dataDir := t.TempDir()
 	chromeDir := browser.DefaultChromeDir()
 	older := plantVersion(t, chromeDir, "8.0.0.1")
 
-	got := installResult(t, runBrowserCLI(t, dataDir, "install", "--json"))
+	got := installResult(t, runBrowserCLIWithRunners(t, runners, dataDir, "install", "--json"))
 	assert.Equal(t, fixtureExecutable(chromeDir, "9.0.0.1"), got.Executable, "the default is the LeapMux cache directory")
 	assert.FileExists(t, got.Executable)
 	assert.NoDirExists(t, older, "the cache directory drops a version that no process runs")
@@ -340,10 +352,10 @@ func TestWorkerBrowserInstallIntoTheCacheDirectoryPrunesOlderVersions(t *testing
 }
 
 func TestWorkerBrowserInstallRefusesAnArchiveThatDiffers(t *testing.T) {
-	serveBrowserArchive(t, "9.0.0.1", func(pin *browser.Pin) { pin.SHA256 = strings.Repeat("0", 64) })
+	runners, _ := serveBrowserArchive(t, "9.0.0.1", func(pin *browser.Pin) { pin.SHA256 = strings.Repeat("0", 64) })
 	dir := t.TempDir()
 
-	o := runBrowserCLI(t, t.TempDir(), "install", "--dir", dir)
+	o := runBrowserCLIWithRunners(t, runners, t.TempDir(), "install", "--dir", dir)
 	assert.NotEqual(t, cli.ExitOK, o.code)
 	assert.Contains(t, o.stderr, "download Chrome for Testing 9.0.0.1 for linux64")
 	assert.NoFileExists(t, fixtureExecutable(dir, "9.0.0.1"))
@@ -372,15 +384,15 @@ func TestWorkerBrowserInstallLinksTheExecutable(t *testing.T) {
 	dir := t.TempDir()
 	link := filepath.Join(t.TempDir(), "bin", "leapmux-browser")
 
-	serveBrowserArchive(t, "9.0.0.1", nil)
-	first := installResult(t, runBrowserCLI(t, t.TempDir(), "install", "--dir", dir, "--link", link, "--json"))
+	runnersFirst, _ := serveBrowserArchive(t, "9.0.0.1", nil)
+	first := installResult(t, runBrowserCLIWithRunners(t, runnersFirst, t.TempDir(), "install", "--dir", dir, "--link", link, "--json"))
 	assert.Equal(t, link, first.Link)
 	target, err := os.Readlink(link)
 	require.NoError(t, err)
 	assert.Equal(t, first.Executable, target, "the link points at the absolute executable")
 
-	serveBrowserArchive(t, "9.0.0.2", nil)
-	second := installResult(t, runBrowserCLI(t, t.TempDir(), "install", "--dir", dir, "--link", link, "--json"))
+	runnersSecond, _ := serveBrowserArchive(t, "9.0.0.2", nil)
+	second := installResult(t, runBrowserCLIWithRunners(t, runnersSecond, t.TempDir(), "install", "--dir", dir, "--link", link, "--json"))
 	target, err = os.Readlink(link)
 	require.NoError(t, err)
 	assert.Equal(t, second.Executable, target, "a later install moves the link to its version")
@@ -390,11 +402,11 @@ func TestWorkerBrowserInstallLinksTheExecutable(t *testing.T) {
 }
 
 func TestWorkerBrowserInstallRefusesToReplaceAFileWithALink(t *testing.T) {
-	serveBrowserArchive(t, "9.0.0.1", nil)
+	runners, _ := serveBrowserArchive(t, "9.0.0.1", nil)
 	link := filepath.Join(t.TempDir(), "leapmux-browser")
 	require.NoError(t, os.WriteFile(link, []byte("the user's own file"), 0o644))
 
-	o := runBrowserCLI(t, t.TempDir(), "install", "--dir", t.TempDir(), "--link", link)
+	o := runBrowserCLIWithRunners(t, runners, t.TempDir(), "install", "--dir", t.TempDir(), "--link", link)
 	assert.Equal(t, cli.ExitCode(cli.CodeConflict), o.code)
 	assert.Contains(t, o.stderr, link+" exists and is not a symbolic link")
 	content, err := os.ReadFile(link)
@@ -601,15 +613,14 @@ func TestWorkerBrowserCheckFailsWhenTheBrowserMakesAnExtraConnection(t *testing.
 	t.Cleanup(extra.Close)
 	t.Setenv(fakeBrowserExtraURL, extra.URL)
 	dir := t.TempDir()
-	code, stdout, stderr := runMain(t, []string{
-		"daemon", "worker", "browser", "check", "--exe", exe, "--stray-traffic",
-		"--data-dir", dir, "--config", filepath.Join(dir, "absent-worker.yaml"),
-	})
+	runners := testCLIRunners(t)
+	runners.modes.strayTrafficWindow = 100 * time.Millisecond
+	o := runBrowserCLIWithRunners(t, runners, dir, "check", "--exe", exe, "--stray-traffic")
 
 	assert.Equal(t, int32(1), requests.Load())
-	assert.Equal(t, cli.ExitFailure, code, stderr)
-	assert.Empty(t, stdout)
-	assert.Contains(t, stderr, "the browser connected by itself to "+extra.Listener.Addr().String())
+	assert.Equal(t, cli.ExitFailure, o.code, o.stderr)
+	assert.Empty(t, o.stdout)
+	assert.Contains(t, o.stderr, "the browser connected by itself to "+extra.Listener.Addr().String())
 }
 
 // The real browser passes the stray-traffic check, which the -browser images
@@ -631,6 +642,7 @@ func TestWorkerBrowserCheckFindsNoStrayTrafficFromTheRealBrowser(t *testing.T) {
 // A link that points at a removed version still is a link, so a later install
 // replaces it.
 func TestLinkExecutableReplacesADanglingLink(t *testing.T) {
+	t.Parallel()
 	requireSymlinks(t)
 	dir := t.TempDir()
 	link := filepath.Join(dir, "leapmux-browser")
@@ -646,6 +658,7 @@ func TestLinkExecutableReplacesADanglingLink(t *testing.T) {
 // A directory is no symbolic link: the link refuses it, and the directory
 // keeps what it holds.
 func TestLinkExecutableRefusesADirectory(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "leapmux-browser")
 	require.NoError(t, os.MkdirAll(filepath.Join(path, "kept"), 0o755))
 
@@ -660,6 +673,7 @@ func TestLinkExecutableRefusesADirectory(t *testing.T) {
 // A path under a regular file cannot hold a link. The link fails, and leaves
 // the file as it was.
 func TestLinkExecutableFailsUnderARegularFile(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "not-a-directory")
 	require.NoError(t, os.WriteFile(file, []byte("kept"), 0o644))
 
@@ -703,6 +717,7 @@ func TestAbsolutePathExpandsTheHomeAndResolvesARelativePath(t *testing.T) {
 // A browser that cannot run reports the message of a browser tab, as an
 // unavailable failure that keeps its cause. Any other error passes through.
 func TestBrowserUnavailableStatesTheReasonOfABrowserTab(t *testing.T) {
+	t.Parallel()
 	unavailable := &browser.UnavailableError{Reason: "Chrome for Testing has no build for this platform."}
 	err := browserUnavailable(fmt.Errorf("install: %w", unavailable))
 	var cliErr *cli.Error

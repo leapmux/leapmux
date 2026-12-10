@@ -9,27 +9,21 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/lifecycle"
 )
-
-// printModeBanner prints the LeapMux banner of a mode to stderr. Every
-// `leapmux daemon <mode>` command prints it once, after its flags parse. A test
-// replaces it to observe which commands print it.
-var printModeBanner = logging.PrintBanner
 
 // openLifecycleCommand loads a lifecycle command and prints the banner.
 //
 // A load failure and --help print no banner. Neither does structured output
 // (--json, --format json/ndjson/tsv), because a script reads its output.
-func openLifecycleCommand(printer *cli.Printer, line lifecycleCommandLine) (configuration *lifecycleConfiguration, options lifecycleOptions, err error) {
+func openLifecycleCommand(printer *cli.Printer, line lifecycleCommandLine, deps modeDependencies) (configuration *lifecycleConfiguration, options lifecycleOptions, err error) {
 	configuration, options, err = line.load()
 	if err != nil {
 		return nil, options, err
 	}
 	if printer == nil || printer.Format == cli.FormatText {
-		printModeBanner(line.mode())
+		deps.banner(line.mode())
 	}
 	return configuration, options, nil
 }

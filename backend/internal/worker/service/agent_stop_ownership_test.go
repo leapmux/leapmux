@@ -382,6 +382,7 @@ func newHeldStopAgent(ctx context.Context, capacity int) *heldStopAgent {
 }
 
 func TestHeldStopCancellationReleasesBlockedCalls(t *testing.T) {
+	t.Parallel()
 	for _, phase := range []string{"publish", "reply"} {
 		t.Run(phase, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

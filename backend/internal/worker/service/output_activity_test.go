@@ -1011,6 +1011,7 @@ func TestActivity_AReadmittedRowStopsBeingCountedTwice(t *testing.T) {
 }
 
 func TestActivity_AStaleDerivationDoesNotLatchOverAFresherOne(t *testing.T) {
+	t.Parallel()
 	// Two refreshes for one agent derive from registry reads taken at different
 	// moments, and neither holds a lock across the derivation. Without the
 	// ticket the slower reader publishes LAST and its older answer wins.
@@ -1053,6 +1054,7 @@ func TestActivity_AStaleDerivationDoesNotLatchOverAFresherOne(t *testing.T) {
 }
 
 func TestActivity_ShutdownJoinsTheDeferredTreeRefresh(t *testing.T) {
+	t.Parallel()
 	// resetAgentActivity publishes on its own goroutine, so a relaunch is not
 	// stalled behind a slow watcher. Nothing joined that goroutine, so the
 	// refresh could still be reading the registry and broadcasting after

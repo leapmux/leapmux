@@ -1069,6 +1069,7 @@ func TestBrowserPicks_PublishCropLocalAndCrossWorker(t *testing.T) {
 }
 
 func TestParseBrowserViewportsFlag(t *testing.T) {
+	t.Parallel()
 	got, err := parseBrowserViewportsFlag("1440x900, 390x844")
 	require.NoError(t, err)
 	require.Len(t, got, 2)

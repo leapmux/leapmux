@@ -57,7 +57,6 @@ func TestDropLabelVocabularyIsStable(t *testing.T) {
 // and a panic or an early return holding it would deadlock every later Send,
 // Next and Close on this queue.
 func TestSendOnAnUnknownPhaseFailsWithoutStrandingTheMutex(t *testing.T) {
-	t.Parallel()
 
 	pool := sendq.NewMaxBytesPoolForTest()
 	q := newSubscriberQueue(pool, func(error) bool { t.Error("no reclaim expected"); return false })
@@ -614,6 +613,7 @@ func TestSubscriberQueueNextReportsFalseWhenTheConnectionEnds(t *testing.T) {
 // the two arms are three lines each to assert, and the difference between them
 // -- whether the connection is torn down -- is directly observable.
 func TestNewUserEventsSubscriber_OverflowPolicyDiffersByPhase(t *testing.T) {
+	t.Parallel()
 	user := &auth.UserInfo{ID: userid.MustNew(id.Generate())}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

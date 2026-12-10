@@ -32,9 +32,10 @@ func TestHelperProcessRequireDocker(t *testing.T) {
 // runRequireDocker calls RequireDocker in a child process, with skipDocker as
 // the value of SkipDockerEnv. DOCKER_HOST is set, so the child never runs the
 // docker CLI to detect the socket.
-func runRequireDocker(t *testing.T, skipDocker string) (string, error) {
+func runRequireDocker(t *testing.T, skipDocker string, extraArgs ...string) (string, error) {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessRequireDocker$", "-test.v")
+	args := append([]string{"-test.run=^TestHelperProcessRequireDocker$", "-test.v"}, extraArgs...)
+	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(),
 		requireDockerChildEnv+"=1",
 		testutil.SkipDockerEnv+"="+skipDocker,
@@ -42,6 +43,30 @@ func runRequireDocker(t *testing.T, skipDocker string) (string, error) {
 	)
 	output, err := cmd.CombinedOutput()
 	return string(output), err
+}
+
+func TestRequireDockerSkipsInShortModeUnlessExplicitlyRequired(t *testing.T) {
+	t.Run("unset env skips in -short mode", func(t *testing.T) {
+		output, err := runRequireDocker(t, "", "-test.short")
+		require.NoError(t, err, output)
+		assert.Contains(t, output, "--- SKIP: TestHelperProcessRequireDocker")
+		assert.Contains(t, output, "skipping Docker container test in -short mode")
+		assert.NotContains(t, output, requireDockerReturned)
+	})
+	t.Run("explicit false still requires Docker in -short mode", func(t *testing.T) {
+		output, err := runRequireDocker(t, "0", "-test.short")
+		require.NoError(t, err, output)
+		assert.Contains(t, output, "--- PASS: TestHelperProcessRequireDocker")
+		assert.Contains(t, output, requireDockerReturned)
+	})
+	t.Run("invalid boolean still fails validation in -short mode", func(t *testing.T) {
+		output, err := runRequireDocker(t, "yes", "-test.short")
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr, output)
+		assert.Contains(t, output, "--- FAIL: TestHelperProcessRequireDocker")
+		assert.Contains(t, output, `LEAPMUX_TEST_SKIP_DOCKER must be a boolean such as 1 or 0, not "yes"`)
+		assert.NotContains(t, output, requireDockerReturned)
+	})
 }
 
 func TestRequireDockerSkipsTheTestInARunWithoutDocker(t *testing.T) {

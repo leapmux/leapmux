@@ -149,6 +149,7 @@ func TestMintAuthorityClampTreatsSoloAsProven(t *testing.T) {
 // actor class to its side of the clamp so a new class cannot land on the
 // wrong one silently.
 func TestAuthorityKindClassifiesEveryActor(t *testing.T) {
+	t.Parallel()
 	require.Equal(t, consentGrantAuthority, mintedByConsentGrant([]byte("g1")).kind())
 	require.Equal(t, missingAuthority, mintAuthority{}.kind())
 	require.Equal(t, sessionActorAuthority, mintedByActor(&auth.UserInfo{

@@ -119,6 +119,7 @@ func TestGoal_FirstReportStoresAndAnnounces(t *testing.T) {
 }
 
 func TestGoalUnknownStatusPublishesTheNeutralUpdatedTransition(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, sink, _ := goalPublicationFixture(t)
 	update := goalPublicationUpdate("Native objective", 11)
 	sink.UpsertGoal(update)
@@ -146,6 +147,7 @@ func TestGoalUnknownStatusPublishesTheNeutralUpdatedTransition(t *testing.T) {
 }
 
 func TestGoalUnknownSnapshotAndStatusUpdatePreserveStoredIdentity(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"snapshot", "status"} {
 		t.Run(operation, func(t *testing.T) {
 			svc, _, _, sink, _ := goalPublicationFixture(t)
@@ -176,6 +178,7 @@ func TestGoalUnknownSnapshotAndStatusUpdatePreserveStoredIdentity(t *testing.T) 
 }
 
 func TestGoalUnknownProcessExitAndReplayDeriveDormantWithoutAWrite(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, writer, sink, _ := goalPublicationFixture(t)
 	update := goalPublicationUpdate("Native objective", 11)
 	update.Status, update.StatusDetail = agent.GoalStatusUnknown, "futureState"

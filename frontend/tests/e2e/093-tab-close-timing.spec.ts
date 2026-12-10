@@ -161,8 +161,8 @@ async function captureCloseTimeline(
   extra: PhaseMark[] = [],
 ): Promise<RawMarks> {
   // Poll the marks themselves, so a timeout prints what the browser reported.
-  // An empty list means that the served frontend emits no RPC marks at all: it
-  // was built without LEAPMUX_DEV=1.
+  // An empty list means that the served frontend emitted no RPC marks at all:
+  // neither `window.__LEAPMUX_DEV__` nor `LEAPMUX_DEV=1` was enabled.
   await expect.poll(async () => (await snapshotMarks(page)).rpcMarks)
     .toContainEqual(expect.objectContaining({
       type: 'rpc-recv',

@@ -50,6 +50,9 @@ const requiredProfileShellsEnv = "LEAPMUX_REQUIRE_PROFILE_SHELLS"
 
 func requireProfileShell(t *testing.T, row, name string) string {
 	t.Helper()
+	if testing.Short() && os.Getenv(requiredProfileShellsEnv) == "" {
+		t.Skipf("skipping %s real-shell integration test in -short mode", row)
+	}
 	shell, err := exec.LookPath(name)
 	if err == nil {
 		return shell
@@ -829,6 +832,9 @@ func TestMain(m *testing.M) {
 
 func TestWrapObservesTheExternalProviderEnvironment(t *testing.T) {
 	t.Parallel()
+	if testing.Short() && os.Getenv(requiredProfileShellsEnv) == "" {
+		t.Skip("skipping multi-shell observation integration test in -short mode")
+	}
 	for _, shell := range []string{"sh", "bash", "zsh", "fish", "nu", "pwsh", "powershell", "csh", "tcsh", "xonsh"} {
 		t.Run(shell, func(t *testing.T) {
 			t.Parallel()

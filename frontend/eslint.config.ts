@@ -128,12 +128,29 @@ export default antfu({
     ],
   },
 }, {
+  // AST-only assertion guard across all non-chat `src/` files without paying
+  // TypeScript 6 `projectService` construction cost on >1,100 non-chat modules.
   files: ['src/**/*.ts', 'src/**/*.tsx'],
   ignores: [
+    'src/components/chat/**',
     'src/**/*.test.ts',
     'src/**/*.test.tsx',
     'src/test-support/**',
     'src/generated/**',
+  ],
+  plugins: {
+    'chat-pipeline': chatPipelinePlugin,
+  },
+  rules: {
+    'chat-pipeline/no-forbidden-assertion': 'error',
+  },
+}, {
+  // Type-aware chat pipeline architecture rules scoped exclusively to
+  // `src/components/chat/**`, where `projectService` is actually consulted.
+  files: ['src/components/chat/**/*.ts', 'src/components/chat/**/*.tsx'],
+  ignores: [
+    'src/components/chat/**/*.test.ts',
+    'src/components/chat/**/*.test.tsx',
   ],
   plugins: {
     'chat-pipeline': chatPipelinePlugin,

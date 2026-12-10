@@ -14,6 +14,7 @@ import (
 )
 
 func TestPlanExecutionRetryKeepsItsPreparedSession(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "ExitPlanMode")
 	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
@@ -79,6 +80,7 @@ func TestPlanExecutionRetryKeepsItsPreparedSession(t *testing.T) {
 // now. The session in the row that the dispatch read first is the replaced
 // one, and validateSession refuses the plan in it.
 func TestPlanExecutionResumesThePreparedSessionAfterTheProcessExits(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "ExitPlanMode")
 	// An agent opened from a selected native session resumes its stored session

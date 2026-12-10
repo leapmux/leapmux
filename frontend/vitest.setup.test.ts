@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getPierreWorkerPool } from '~/lib/pierreWorkerPool'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
@@ -50,6 +51,34 @@ describe('popover test stubs', () => {
     expect(onToggle).toHaveBeenCalledExactlyOnceWith(expect.any(Event))
     input.focus()
     expect(document.activeElement).toBe(input)
+  })
+
+  it('hides closed popovers via display none and reveals them when opened', () => {
+    const { popover } = appendPopoverInput()
+
+    expect(getComputedStyle(popover).display).toBe('none')
+
+    popover.showPopover()
+    expect(getComputedStyle(popover).display).not.toBe('none')
+
+    popover.hidePopover()
+    expect(getComputedStyle(popover).display).toBe('none')
+  })
+})
+
+describe('clipboard test stub', () => {
+  it('allows tests to assign a mock clipboard onto navigator', () => {
+    const original = navigator.clipboard
+    const writeText = vi.fn(async () => {})
+    try {
+      Object.assign(navigator, {
+        clipboard: { writeText },
+      })
+      expect(navigator.clipboard.writeText).toBe(writeText)
+    }
+    finally {
+      Object.assign(navigator, { clipboard: original })
+    }
   })
 })
 

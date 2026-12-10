@@ -600,8 +600,7 @@ func credentialRows(t *testing.T, out []byte) []map[string]any {
 // and persists the issued tokens. Pinned at the smallest interval
 // the hub server allows so the test isn't slow.
 func TestRunAuthLogin_DeviceCodeFlowFinishesOnAuthorizedPoll(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", dir)
+	isolateCLIEnv(t)
 
 	tokenHits := 0
 	srv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -656,8 +655,7 @@ func TestRunAuthLogin_DeviceCodeFlowFinishesOnAuthorizedPoll(t *testing.T) {
 // non-zero with a parseable error envelope rather than retrying
 // indefinitely.
 func TestRunAuthLogin_DeviceCodeFlowSurfacesAccessDenied(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", dir)
+	isolateCLIEnv(t)
 
 	srv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -698,8 +696,7 @@ func TestRunAuthLogin_DeviceCodeFlowSurfacesAccessDenied(t *testing.T) {
 // http://localhost origin the local transport uses, and that the
 // credential file is still keyed by the unix: URL.
 func TestRunAuthLogin_DeviceCodeFlowDialsSocketHub(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", dir)
+	isolateCLIEnv(t)
 
 	sockURL := locallistentest.UniqueListenURL(t, "cli-auth")
 	ln, err := locallisten.Listen(sockURL)

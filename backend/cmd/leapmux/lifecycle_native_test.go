@@ -144,6 +144,7 @@ func TestNativeStartupRequiresServiceExecutionForReadiness(t *testing.T) {
 }
 
 func TestReadinessRejectsMissingOrInvalidExecution(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		execution *lifecycle.ExecutionKind
@@ -169,6 +170,7 @@ func TestReadinessRejectsMissingOrInvalidExecution(t *testing.T) {
 }
 
 func TestSavedRuntimeOverridesReplaceOnlyExplicitFlags(t *testing.T) {
+	t.Parallel()
 	spec := managedTestSpec(t)
 	spec.RuntimeArguments = []string{"--listen", "127.0.0.1:4100", "--listen", "127.0.0.1:4200", "--log-level", "debug"}
 	file := filepath.Join(t.TempDir(), "environment.yaml")
@@ -248,6 +250,7 @@ func TestConcurrentLifecycleCommandsSerializeNativeMutation(t *testing.T) {
 }
 
 func TestReadinessWaitReportsCleanExitBeforeReady(t *testing.T) {
+	t.Parallel()
 	root := mustCanonicalDir(t, t.TempDir())
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleHub, DataDir: root, Execution: lifecycle.ExecutionForeground})
 	require.NoError(t, err)
@@ -287,6 +290,7 @@ func TestRestartWaitsForNativeExitAfterApplicationJoin(t *testing.T) {
 }
 
 func TestStatusReconcilesNativeDefinitionWithoutMutation(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name       string
 		native     servicelaunch.NativeStatus
@@ -465,6 +469,7 @@ func TestNativeConfigurationRetainsPreflightLeases(t *testing.T) {
 }
 
 func TestNativeReadinessObservationUsesLiveApplicationEvidence(t *testing.T) {
+	t.Parallel()
 	spec := managedTestSpec(t)
 	spec.Mode = lifecycle.RoleWorker
 	spec.InstanceID = lifecycle.NewInstanceID(spec.AccountID, spec.Mode, spec.DataDirectory).String()
@@ -496,6 +501,7 @@ func TestNativeReadinessObservationUsesLiveApplicationEvidence(t *testing.T) {
 }
 
 func TestNativeStartupSelectionPreservesPrecedenceAndReadErrors(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		requested, saved lifecycle.StartupKind
 		readErr          error
@@ -513,7 +519,7 @@ func TestNativeStartupSelectionPreservesPrecedenceAndReadErrors(t *testing.T) {
 			calls++
 			return lifecycle.ServiceSpec{Startup: test.saved}, test.readErr
 		}}
-		selection, err := selectNativeStartup(t.Context(), &bytes.Buffer{}, strings.NewReader(""), controller, test.requested, true)
+		selection, err := selectNativeStartup(t.Context(), &bytes.Buffer{}, strings.NewReader(""), controller, test.requested, true, nil)
 		assert.Equal(t, 1, calls)
 		if test.failure {
 			require.Error(t, err)
@@ -532,6 +538,7 @@ func TestNativeStartupSelectionPreservesPrecedenceAndReadErrors(t *testing.T) {
 }
 
 func TestNativeStartupObservationPreservesPrepublicationEvidence(t *testing.T) {
+	t.Parallel()
 	for _, failed := range []bool{false, true} {
 		spec := managedTestSpec(t)
 		saveManagedTestSpec(t, spec)
@@ -558,6 +565,7 @@ func TestNativeStartupObservationPreservesPrepublicationEvidence(t *testing.T) {
 }
 
 func TestReadinessWaitRejectsPreviousReadyAndFailedAttempts(t *testing.T) {
+	t.Parallel()
 	for _, oldState := range []string{lifecycle.ProcessRunning, lifecycle.ProcessFailed} {
 		calls := 0
 		err := waitForReadinessObserved(t.Context(), "hub", t.TempDir(), 30*time.Second, "previous", lifecycle.ExecutionService, func(context.Context) (lifecycle.Status, error) {
@@ -838,6 +846,7 @@ func waitForReadinessObserved(parent context.Context, mode, _ string, timeout ti
 }
 
 func TestPersistentRootFlagsDoNotLeakIntoRuntimeArguments(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		args []string
@@ -927,11 +936,7 @@ func TestPersistentRootFlagsDoNotLeakIntoRuntimeArguments(t *testing.T) {
 }
 
 func TestFormatTSVSuppressesModeBanner(t *testing.T) {
-	original := printModeBanner
-	var banners []string
-	printModeBanner = func(mode string) { banners = append(banners, mode) }
-	t.Cleanup(func() { printModeBanner = original })
-
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		args        []string
@@ -970,11 +975,13 @@ func TestFormatTSVSuppressesModeBanner(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			banners = nil
+			t.Parallel()
+			var banners []string
 			root := mustCanonicalDir(t, t.TempDir())
 			manager := &nativeStartRecorder{t: t}
 			runners := testCLIRunners(t)
 			runners.modes.controller = nativeRecorderController(manager)
+			runners.modes.printBanner = func(mode string) { banners = append(banners, mode) }
 			var stdout, stderr bytes.Buffer
 			code := runCLI(t.Context(), append(append([]string(nil), tc.args...), "--data-dir", root), strings.NewReader(""), &stdout, &stderr, runners)
 			assert.Equal(t, tc.wantCode, code, stderr.String())
@@ -1034,9 +1041,7 @@ func TestWaitForReadinessRoutesTimeoutAndFailureToProvidedWriter(t *testing.T) {
 
 func TestDecliningPromptApplyReportsUnchangedInJSON(t *testing.T) {
 	cli.ClearNonInteractiveEnv(t)
-	originalInteractive := isInteractiveInput
-	isInteractiveInput = func() bool { return true }
-	t.Cleanup(func() { isInteractiveInput = originalInteractive })
+	interactive := func() bool { return true }
 
 	for _, verb := range []string{"enable", "start"} {
 		t.Run(verb, func(t *testing.T) {
@@ -1044,6 +1049,7 @@ func TestDecliningPromptApplyReportsUnchangedInJSON(t *testing.T) {
 			manager := &nativeStartRecorder{t: t}
 			runners := testCLIRunners(t)
 			runners.modes.controller = nativeRecorderController(manager)
+			runners.modes.isInteractive = interactive
 			var stdout, stderr bytes.Buffer
 			code := runCLI(
 				t.Context(),
@@ -1072,6 +1078,7 @@ func TestDecliningPromptApplyReportsUnchangedInJSON(t *testing.T) {
 			manager := &nativeStartRecorder{t: t}
 			runners := testCLIRunners(t)
 			runners.modes.controller = nativeRecorderController(manager)
+			runners.modes.isInteractive = interactive
 			var stdout, stderr bytes.Buffer
 			code := runCLI(
 				t.Context(),
@@ -1252,6 +1259,7 @@ func TestUpAndDownExecutionTextJSONAndQuietRejection(t *testing.T) {
 }
 
 func TestLifecycleVerbsReturnTypedJSONAndKeepStdoutClean(t *testing.T) {
+	t.Parallel()
 	t.Run("enable start restart stop disable JSON envelopes", func(t *testing.T) {
 		root := mustCanonicalDir(t, t.TempDir())
 		manager := &nativeStartRecorder{t: t, accessURL: "http://127.0.0.1:4327"}
@@ -1439,6 +1447,7 @@ func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
 }
 
 func TestNativeConfigurationPreflightValidatesEverySelectedSetting(t *testing.T) {
+	t.Parallel()
 	for _, role := range []lifecycle.Role{lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
 		t.Run(role.String(), func(t *testing.T) {
 			spec := managedModeTestSpec(t, role)
@@ -1457,9 +1466,7 @@ func TestNativeEnableRevalidatesAfterInteractiveConsent(t *testing.T) {
 	manager := &nativeStartRecorder{t: t}
 	runners := testCLIRunners(t)
 	runners.modes.controller = nativeRecorderController(manager)
-	previousInteractive := isInteractiveInput
-	isInteractiveInput = func() bool { return true }
-	t.Cleanup(func() { isInteractiveInput = previousInteractive })
+	runners.modes.isInteractive = func() bool { return true }
 	input := &callbackReader{
 		read: strings.NewReader("y\n"),
 		before: func() {

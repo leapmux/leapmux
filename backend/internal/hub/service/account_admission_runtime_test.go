@@ -45,6 +45,7 @@ func (s *failAccountTransactionOnce) RunInTransaction(ctx context.Context, fn fu
 }
 
 func TestFailedSetupReleasesClaimWithoutPublishingPresence(t *testing.T) {
+	t.Parallel()
 	for _, afterWrite := range []bool{false, true} {
 		for _, factor := range []string{"password", "passkey"} {
 			stage := "before writes"
@@ -90,6 +91,7 @@ func TestFailedSetupReleasesClaimWithoutPublishingPresence(t *testing.T) {
 }
 
 func TestOrdinaryAccountAdmissionAllowsConcurrentTransactions(t *testing.T) {
+	t.Parallel()
 	base := hubtestutil.OpenTestStore(t)
 	createRetainedAdministrator(t, base)
 	observed := &observedAdmissionStore{Store: base}
@@ -169,6 +171,7 @@ func (s observedAdmissionUsers) HasAny(ctx context.Context) (bool, error) {
 }
 
 func TestRuntimeAccountAdmissionDoesNotReadPresenceForOrdinarySignup(t *testing.T) {
+	t.Parallel()
 	base, err := sqlite.Open(":memory:", sqlitedb.Config{}, hubtestutil.TestKeystore(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = base.Close() })
@@ -198,6 +201,7 @@ func TestRuntimeAccountAdmissionDoesNotReadPresenceForOrdinarySignup(t *testing.
 }
 
 func TestRuntimeAccountAdmissionDoesNotReadPresenceForPasskeySignup(t *testing.T) {
+	t.Parallel()
 	base := hubtestutil.OpenTestStore(t)
 	createRetainedAdministrator(t, base)
 	observed := &observedAdmissionStore{Store: base}
@@ -218,6 +222,7 @@ func TestRuntimeAccountAdmissionDoesNotReadPresenceForPasskeySignup(t *testing.T
 }
 
 func TestEmptyRuntimeAccountPresenceIsInitializedOnce(t *testing.T) {
+	t.Parallel()
 	base := hubtestutil.OpenTestStore(t)
 	observed := &observedAdmissionStore{Store: base}
 	env := setupEmptyPasskeyAuthTestServerWithStore(t, observed, nil, nil)
@@ -265,6 +270,7 @@ func (s *uncertainSetupStore) RunInTransaction(ctx context.Context, fn func(stor
 }
 
 func TestUncertainSetupCommitCannotAdmitAnotherAdministrator(t *testing.T) {
+	t.Parallel()
 	base := hubtestutil.OpenTestStore(t)
 	uncertain := &uncertainSetupStore{Store: base, username: "uncertain-first"}
 	env := setupEmptyPasskeyAuthTestServerWithStore(t, uncertain, nil, nil)

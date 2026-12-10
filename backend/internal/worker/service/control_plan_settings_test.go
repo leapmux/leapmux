@@ -16,6 +16,7 @@ import (
 )
 
 func TestPlanApprovalSettingsPersistOutsideTheNativeResponse(t *testing.T) {
+	t.Parallel()
 	for _, settings := range []*leapmuxv1.PlanApprovalSettings{
 		{}, {PermissionMode: "default"},
 	} {
@@ -63,6 +64,7 @@ func TestPlanApprovalSettingsPersistOutsideTheNativeResponse(t *testing.T) {
 }
 
 func TestPlanSettingsRequireAMatchingApprovalBeforeReservation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		tool, behavior, mode, expectedError string
 	}{
@@ -99,6 +101,7 @@ func TestPlanSettingsRequireAMatchingApprovalBeforeReservation(t *testing.T) {
 }
 
 func TestSavedPlanSettingsStaySeparateDuringRecording(t *testing.T) {
+	t.Parallel()
 	response := []byte(` {"type":"control_response","response":{"subtype":"success","request_id":"plan","response":{"behavior":"allow"}},"large":9007199254740993} `)
 	request := []byte(` {"request":{"tool_name":"ExitPlanMode","input":{"plan":"# Plan"}},"extra":false} `)
 	for _, settings := range []string{`{"permissionMode":"","clearContext":false}`, `{"permissionMode":"default","clearContext":true}`} {
@@ -120,6 +123,7 @@ func TestSavedPlanSettingsStaySeparateDuringRecording(t *testing.T) {
 }
 
 func TestClaudePlanApprovalIncludesTheNativePermissionUpdate(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "ExitPlanMode")
 	var delivered []byte
@@ -147,6 +151,7 @@ func TestClaudePlanApprovalIncludesTheNativePermissionUpdate(t *testing.T) {
 // stored form cannot be reshaped by a later change to the marshal options --
 // which is what a settings blob written without EmitDefaultValues would meet.
 func TestSavedPlanSettingsReachTheTranscriptAsStored(t *testing.T) {
+	t.Parallel()
 	response := []byte(`{"response":{"subtype":"success","request_id":"plan","response":{"behavior":"allow"}}}`)
 	stored := []byte(`{"permissionMode":"default"}`)
 	plan, err := controlResponsePlanFromAnswer(testRegistry, db.ControlResponseAnswer{

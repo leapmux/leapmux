@@ -36,6 +36,9 @@ var (
 
 func testBrowserExecutable(t testing.TB) string {
 	t.Helper()
+	if testing.Short() && os.Getenv(testBrowserRequireEnv) != "1" {
+		t.Skip("skipping real-browser integration test in -short mode")
+	}
 	if path := os.Getenv(testBrowserExecutableEnv); path != "" {
 		return path
 	}

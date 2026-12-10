@@ -11,6 +11,7 @@ import (
 )
 
 func TestSetupAdmissionRefusesAStaleInitialRequestAfterClaimRelease(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	hubtestutil.CreateTestAdmin(t, st)
 	svc := NewAuthService(AuthServiceDeps{

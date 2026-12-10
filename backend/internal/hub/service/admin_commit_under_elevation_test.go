@@ -178,6 +178,7 @@ func seedCommitSubject(t *testing.T, env *adminUserEnv) (id, username string) {
 // interceptor refuses the request itself -- Revoke deletes the row -- and the
 // case would pass with the re-read deleted.
 func TestAdminUserService_CommitRefusesAWithdrawnActingSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	for name, verb := range adminCommitVerbs() {
@@ -210,6 +211,7 @@ func TestAdminUserService_CommitRefusesAWithdrawnActingSession(t *testing.T) {
 }
 
 func TestAdminUserService_CommitRefusesADroppedElevationWindow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	for name, verb := range adminCommitVerbs() {
@@ -237,6 +239,7 @@ func TestAdminUserService_CommitRefusesADroppedElevationWindow(t *testing.T) {
 }
 
 func TestAdminUserService_CommitRefusesMovedBearerAuthority(t *testing.T) {
+	t.Parallel()
 	for _, movement := range []string{"token revoked", "app elevation disabled"} {
 		t.Run(movement, func(t *testing.T) {
 			env := setupAdminUserTest(t)
@@ -289,6 +292,7 @@ func TestAdminUserService_CommitRefusesMovedBearerAuthority(t *testing.T) {
 // the prompt once rather than in the middle of the work. A verb that did not
 // slide would be a verb the window does not count as use.
 func TestAdminUserService_CommitSlidesTheElevationWindow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	for name, verb := range adminCommitVerbs() {

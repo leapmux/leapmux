@@ -51,6 +51,7 @@ func TestStoreConnectError(t *testing.T) {
 }
 
 func TestStoreConnectError_PreservesTheInvalidCursorCause(t *testing.T) {
+	t.Parallel()
 	cause := fmt.Errorf("cursor payload: %w", store.ErrInvalidCursor)
 	err := storeConnectError(cause, "list users")
 	require.ErrorIs(t, err, store.ErrInvalidCursor)

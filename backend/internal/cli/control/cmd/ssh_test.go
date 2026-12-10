@@ -36,7 +36,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
-	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -371,10 +370,7 @@ func startSshGatewayHarness(t *testing.T, gateways []*fakeGatewayWorker, extraWo
 	t.Helper()
 	isolateCLIEnv(t)
 
-	key, err := noiseutil.GenerateCompositeKeypair()
-	require.NoError(t, err)
-	keys, err := workerkeys.Of(key)
-	require.NoError(t, err)
+	key, keys := sharedHarnessCompositeKeypair(t)
 
 	h := &sshGatewayHarness{
 		ctx:            t.Context(),

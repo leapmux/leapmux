@@ -1,10 +1,19 @@
+// @vitest-environment jsdom
 import { request as httpRequest } from 'node:http'
 import { Worker } from 'node:worker_threads'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installNetworkGuard } from './networkGuard'
 
-/** The JSDOM instance that vitest's jsdom environment exposes. */
-declare const jsdom: { reconfigure: (settings: { url?: string }) => void }
+/** The DOM environment handles that Vitest exposes for moving the document URL. */
+declare const jsdom: { reconfigure: (settings: { url?: string }) => void } | undefined
+declare const happyDOM: { setURL: (url: string) => void } | undefined
+
+function setDocumentUrl(url: string): void {
+  if (typeof happyDOM !== 'undefined')
+    happyDOM.setURL(url)
+  else
+    jsdom!.reconfigure({ url })
+}
 
 /**
  * A local server that answers every request with HTTP 401, as a development
@@ -119,9 +128,9 @@ function postDirectly(server: UnauthorizedServer): Promise<number> {
   })
 }
 
-/** Moves the jsdom document onto `server`, as if the suite's origin were there. */
+/** Moves the test document onto `server`, as if the suite's origin were there. */
 function moveDocumentTo(server: UnauthorizedServer): void {
-  jsdom.reconfigure({ url: `${server.origin}/` })
+  setDocumentUrl(`${server.origin}/`)
 }
 
 function thrownBy(action: () => unknown): unknown {
@@ -139,7 +148,7 @@ const originalUrl = window.location.href
 afterEach(async () => {
   vi.unstubAllGlobals()
   vi.resetModules()
-  jsdom.reconfigure({ url: originalUrl })
+  setDocumentUrl(originalUrl)
   await Promise.all(openServers.splice(0).map(server => server.close()))
 })
 

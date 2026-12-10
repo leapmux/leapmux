@@ -214,6 +214,7 @@ func TestSkillCLI_LocalTextRenderingAndColumnHiding(t *testing.T) {
 }
 
 func TestSkillStateClassifier_MapsSkillStates(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, cli.StateToneGreen, leapmuxStateClassifier("up_to_date"))
 	assert.Equal(t, cli.StateToneYellow, leapmuxStateClassifier("outdated"))
 	assert.Equal(t, cli.StateToneYellow, leapmuxStateClassifier("modified"))
@@ -964,6 +965,7 @@ func TestSkillCLI_WorkerRemoteErrorMapping(t *testing.T) {
 }
 
 func TestSkillCLI_FlagHelpAndWorkerEnvDefault(t *testing.T) {
+	t.Parallel()
 	root := NewCommand()
 	for _, tc := range []struct {
 		path     []string

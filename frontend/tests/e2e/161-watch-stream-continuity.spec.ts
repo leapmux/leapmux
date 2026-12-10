@@ -16,7 +16,7 @@ import {
 } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
-/** Count of WatchEvents channel opens observed via the LEAPMUX_DEV hook. */
+/** Count of WatchEvents channel opens observed via the dev instrumentation hook. */
 async function watchOpenCount(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __watchOpens?: number }).__watchOpens ?? 0)
 }

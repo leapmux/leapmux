@@ -377,7 +377,6 @@ func TestUpdateAgentSettings_RunningModelSwitchKeepsAuto(t *testing.T) {
 // no effort, and the provider drops its held tier without a relaunch. The provider reports no
 // effort, so the row, the response, and the provider agree that the axis is gone.
 func TestUpdateAgentSettings_RunningModelSwitchToAModelWithoutEffortDropsTheEffort(t *testing.T) {
-	t.Parallel()
 
 	for _, provider := range effortManagingProviders(t) {
 		t.Run(provider.String(), func(t *testing.T) {

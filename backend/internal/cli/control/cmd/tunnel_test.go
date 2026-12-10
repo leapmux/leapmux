@@ -60,6 +60,7 @@ type pipeStream struct{ net.Conn }
 func (pipeStream) CloseWrite() error { return nil }
 
 func TestServeTunnelForward_AcceptErrorCancelsActiveConnections(t *testing.T) {
+	t.Parallel()
 	localClient, localServer := net.Pipe()
 	remoteClient, remoteServer := net.Pipe()
 	t.Cleanup(func() {
@@ -564,6 +565,7 @@ func TestTunnelForward_InsideATabRefusesANonLoopbackBindToItsOwnWorker(t *testin
 }
 
 func TestRequireTabBindAddr(t *testing.T) {
+	t.Parallel()
 	insideTab := &control.WorkerIPCClient{}
 	for _, loopback := range []string{"127.0.0.1", "127.0.0.2", "::1"} {
 		assert.NoError(t, requireTabBindAddr(insideTab, loopback), loopback)
@@ -580,6 +582,7 @@ func TestRequireTabBindAddr(t *testing.T) {
 }
 
 func TestTunnelForward_InsideATabDefaultBindPasses(t *testing.T) {
+	t.Parallel()
 	insideTab := &control.WorkerIPCClient{}
 	for _, raw := range []string{"0:127.0.0.1:5432", "[::1]:0:127.0.0.1:5432"} {
 		spec, err := parseTunnelForwardSpec(raw)

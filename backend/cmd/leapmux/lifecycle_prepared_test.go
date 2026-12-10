@@ -18,6 +18,7 @@ import (
 )
 
 func TestForegroundConsumesPreparedConfigurationSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
@@ -77,6 +78,7 @@ func runWorkerCommandForTest(t *testing.T, args []string) error {
 }
 
 func TestPreparedConfigurationPinsCanonicalDirectoryAfterAliasRetarget(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"hub", "worker"} {
 		t.Run(mode, func(t *testing.T) {
 			first, second := t.TempDir(), t.TempDir()

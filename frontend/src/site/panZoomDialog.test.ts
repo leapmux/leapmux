@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { PanZoomDialogCopyControl, PanZoomDialogOpenInput, SharedDialogHandles } from './panZoomDialog'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PANZOOM_EXCLUDE_CLASS } from '~/components/common/panZoomController'

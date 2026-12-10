@@ -30,6 +30,7 @@ func (f *combinedWaitFixture) WaitDone() <-chan struct{} { return f.done }
 func (f *combinedWaitFixture) Stop() error               { f.stops++; return f.failure }
 
 func TestCombinedForegroundStopsAndReportsFailureOnce(t *testing.T) {
+	t.Parallel()
 	for _, canceled := range []bool{false, true} {
 		for _, failed := range []bool{false, true} {
 			runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: lifecycle.RoleSolo, DataDir: t.TempDir(), Execution: lifecycle.ExecutionForeground})

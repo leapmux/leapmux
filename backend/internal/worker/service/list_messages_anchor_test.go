@@ -863,6 +863,7 @@ func TestListAgentMessages_OmitsTheBackgroundTaskSnapshotWhenItsReadFails(t *tes
 // orders it against a live goal_changed event, and the actions the running
 // provider supports. A page that is not the latest carries none of it.
 func TestListAgentMessages_LatestPageCarriesTheGoalAndItsActions(t *testing.T) {
+	t.Parallel()
 	svc, d, _, services, _ := goalPublicationFixture(t)
 	const agentID = "goal-publication-owner"
 	services.UpsertGoal(goalPublicationUpdate("Ship the page", 5))

@@ -15,6 +15,7 @@ import (
 )
 
 func TestControlResponseRecordsDeliveryBeforeItsRecoveryRead(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
@@ -50,6 +51,7 @@ func TestControlResponseRecordsDeliveryBeforeItsRecoveryRead(t *testing.T) {
 }
 
 func TestControlDeliveryReservationRollsBackTheClaim(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []error{nil, errors.New("payload write failed")} {
 		t.Run(map[bool]string{true: "failed write", false: "refused admission"}[failure != nil], func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -66,6 +68,7 @@ func TestControlDeliveryReservationRollsBackTheClaim(t *testing.T) {
 }
 
 func TestControlDeliveryRecoveryNeverRepeatsDelivery(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.ControlDeliveryKind{
 		leapmuxv1.ControlDeliveryKind_CONTROL_DELIVERY_KIND_CONTROL_RESPONSE,
 		leapmuxv1.ControlDeliveryKind_CONTROL_DELIVERY_KIND_AUTO_REVIEW_APPROVAL,
@@ -98,6 +101,7 @@ func TestControlDeliveryRecoveryNeverRepeatsDelivery(t *testing.T) {
 }
 
 func TestControlDeliveryRecoveryRefusesUnconfirmedAndInvalidStates(t *testing.T) {
+	t.Parallel()
 	for _, state := range []leapmuxv1.ControlDeliveryState{storedStatePending, storedStateUncertain, 0, -1, 1000000} {
 		err := resumeControlDelivery(state, func() error { t.Fatal("unconfirmed delivery reached finalization"); return nil })
 		require.Error(t, err)
@@ -108,12 +112,14 @@ func TestControlDeliveryRecoveryRefusesUnconfirmedAndInvalidStates(t *testing.T)
 }
 
 func TestControlDeliveryRejectsAnAbsentIdentityBeforeSending(t *testing.T) {
+	t.Parallel()
 	svc := &Service{}
 	err := svc.deliverControlOperation("", func() error { t.Fatal("an absent identity permitted delivery"); return nil })
 	require.ErrorContains(t, err, "identity is missing")
 }
 
 func TestControlDeliveryCompletionRequiresConfirmedDelivery(t *testing.T) {
+	t.Parallel()
 	for _, state := range []leapmuxv1.ControlDeliveryState{storedStatePending, storedStateUncertain, storedStateDelivered, storedStateCompleted} {
 		t.Run(state.String(), func(t *testing.T) {
 			svc, _, _ := setupTestService(t)

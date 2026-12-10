@@ -21,6 +21,7 @@ import (
 // that kind simply arrives kindless, and a client renders nothing for it.
 // This walks the declared kinds instead of trusting the switch.
 func TestSettingFieldKindToProtoIsTotal(t *testing.T) {
+	t.Parallel()
 	// Every kind the schema declares, in declaration order. A new kind
 	// added to the iota block without an entry here fails the count check
 	// below.
@@ -52,6 +53,7 @@ func TestSettingFieldKindToProtoIsTotal(t *testing.T) {
 // accept: the bounds, the enum values, the secret flag, and the visibility
 // condition.
 func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
+	t.Parallel()
 	key := settings.NewKey[struct {
 		Mode  string  `json:"mode"`
 		Limit int64   `json:"limit"`
@@ -131,6 +133,7 @@ func TestSettingDescriptorToProtoCarriesEveryDeclaredField(t *testing.T) {
 // so a hot key marked restart-class nags on every edit and a restart-class
 // key left hot silently does not take effect.
 func TestSettingDescriptorToProtoDerivesRestart(t *testing.T) {
+	t.Parallel()
 	ui := settings.UIMeta{
 		Category: "advanced", Title: "T",
 		Fields: []settings.Field{{Name: "", Kind: settings.FieldInt}},
@@ -147,6 +150,7 @@ func TestSettingDescriptorToProtoDerivesRestart(t *testing.T) {
 // dropping a NON-empty one silently re-points the condition at a sibling
 // that does not exist, and the field then never renders.
 func TestSettingFieldConditionCarriesTheKey(t *testing.T) {
+	t.Parallel()
 	key := settings.NewKey[int64]("test.cond").WithUI(settings.UIMeta{
 		Category: "advanced", Title: "T",
 		Fields: []settings.Field{{
@@ -167,6 +171,7 @@ func TestSettingFieldConditionCarriesTheKey(t *testing.T) {
 // kind the mapper does not know fails here rather than rendering blank in
 // a client.
 func TestEveryRegisteredDescriptorMapsWithAKind(t *testing.T) {
+	t.Parallel()
 	m := settingsregistry.NewManager(nil)
 	descriptors := append(m.Registered(), usersettings.Default.Descriptors()...)
 	require.NotEmpty(t, descriptors)
@@ -189,6 +194,7 @@ func TestEveryRegisteredDescriptorMapsWithAKind(t *testing.T) {
 // string is the wire's "absent", and the frontend's parse reads it as
 // undefined — so a marshal failure must not be reported as "no value".
 func TestMarshalSettingJSONNeverReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, `"dark"`, marshalSettingJSON("dark"))
 	assert.Equal(t, `0`, marshalSettingJSON(0))
 	assert.Equal(t, `null`, marshalSettingJSON(nil))
@@ -204,6 +210,7 @@ func TestMarshalSettingJSONNeverReturnsEmpty(t *testing.T) {
 // "boolean" where the Go schema, and the golden account schema that pins
 // it, say "bool".
 func TestSettingFieldKindRoundTripsBothWays(t *testing.T) {
+	t.Parallel()
 	kinds := []settings.FieldKind{
 		settings.FieldBool, settings.FieldInt, settings.FieldFloat,
 		settings.FieldString, settings.FieldEnum, settings.FieldStringList,
@@ -235,6 +242,7 @@ func TestSettingFieldKindRoundTripsBothWays(t *testing.T) {
 // added to the schema without a pair here would reach the client as
 // UNSPECIFIED, which renders no control at all.
 func TestEveryDeclaredFieldKindHasAWireValue(t *testing.T) {
+	t.Parallel()
 	m := settingsregistry.NewManager(nil)
 	descriptors := append(m.Registered(), usersettings.Default.Descriptors()...)
 	for _, d := range descriptors {

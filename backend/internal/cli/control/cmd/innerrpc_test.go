@@ -27,6 +27,7 @@ import (
 
 // The error preserves its code and cause for callers that combine operation results.
 func TestCodedRPCError_PreservesCodeAndCause(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("network unreachable")
 	e := &codedRPCError{Code: stageChannelOpenFailed, Cause: cause}
 
@@ -37,6 +38,7 @@ func TestCodedRPCError_PreservesCodeAndCause(t *testing.T) {
 
 // errors.As finds the coded error through an additional wrapper.
 func TestCodedRPCError_ErrorsAsUnwrapsThroughChain(t *testing.T) {
+	t.Parallel()
 	inner := &codedRPCError{Code: stageRPCFailed, Cause: errors.New("boom")}
 	wrapped := fmt.Errorf("context: %w", inner)
 
@@ -47,6 +49,7 @@ func TestCodedRPCError_ErrorsAsUnwrapsThroughChain(t *testing.T) {
 
 // errors.Is finds the original cause through the coded error.
 func TestCodedRPCError_ErrorsIsThroughChain(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("not found")
 	e := &codedRPCError{Code: stageRPCError, Cause: cause}
 
@@ -150,6 +153,7 @@ func (e *staticHintErr) Unwrap() error      { return e.cause }
 func (e *staticHintErr) CLIHints() []string { return e.hints }
 
 func TestCodedRPCError_CLIError_NonConnectCausesAndNoDuplicateHints(t *testing.T) {
+	t.Parallel()
 	t.Run("context.Canceled is not misclassified as worker_offline", func(t *testing.T) {
 		got := cli.FromError(&codedRPCError{Code: stageChannelOpenFailed, Cause: context.Canceled})
 		assert.Equal(t, cli.CodeInternal, got.Code)
@@ -242,6 +246,7 @@ func TestInBandError_KeepsTheWorkersCode(t *testing.T) {
 // An error that holds no in-band error is the call failing, not the worker
 // answering, so inBandError leaves it as it is.
 func TestInBandError_ReturnsAnyOtherErrorUnchanged(t *testing.T) {
+	t.Parallel()
 	plain := errors.New("channel closed")
 	assert.Same(t, plain, inBandError(plain))
 	refused := connect.NewError(connect.CodeUnavailable, "hub unavailable")
@@ -263,6 +268,7 @@ func TestChannelRPCError_KeepsTheWorkersRefusal(t *testing.T) {
 // same type as a worker's refusal, so it reads as rpc_error too, and the
 // operator tells the two apart by the code in the message.
 func TestChannelRPCError_ReportsAResponseThatTheChannelRejected(t *testing.T) {
+	t.Parallel()
 	err := channelRPCError(&channelwire.RPCError{Code: int32(codes.ResourceExhausted), Message: "message too large"})
 	assert.Equal(t, stageRPCError, err.Code)
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
@@ -293,6 +299,7 @@ func TestInBandError_ZeroCodeIsUnknown(t *testing.T) {
 // the local-IPC transport too. Flattening the in-band error to its message
 // made that code unreachable there.
 func TestInBandError_KeepsTheHubsCodeInTheEnvelope(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[codes.Code]cli.Code{
 		codes.NotFound:         cli.CodeNotFound,
 		codes.PermissionDenied: cli.CodePermissionDenied,
@@ -408,6 +415,7 @@ func TestWithWorkerChannel_ChannelLivesUntilTheBodyReturns(t *testing.T) {
 
 // The default deadline prevents an unresponsive hub from blocking the CLI indefinitely.
 func TestRpcDeadline_HasFiniteDeadline(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := rpcDeadline(context.Background())
 	defer cancel()
 	deadline, ok := ctx.Deadline()
@@ -417,6 +425,7 @@ func TestRpcDeadline_HasFiniteDeadline(t *testing.T) {
 
 // Parent cancellation must stop the child context before the default deadline.
 func TestRpcDeadline_HonoursParentCancellation(t *testing.T) {
+	t.Parallel()
 	parent, cancelParent := context.WithCancel(context.Background())
 	ctx, cancel := rpcDeadline(parent)
 	defer cancel()

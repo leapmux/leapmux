@@ -54,6 +54,7 @@ func TestAdminUserUpdateNoFields(t *testing.T) {
 // TestParseSettingValue pins the scalar coercion the old offline verb
 // accepted: JSON documents pass through, and the CLI quotes bare scalars.
 func TestParseSettingValue(t *testing.T) {
+	t.Parallel()
 	const adminReset = "leapmux admin settings reset <key>"
 	v, err := parseSettingValue("3600", adminReset)
 	require.NoError(t, err)
@@ -139,6 +140,7 @@ func TestAdminRateLimitSet_RefusesUnknownOperation(t *testing.T) {
 // normalized to the JSON literal. Passing the token through made the hub
 // answer with a decode error that specifies a line the operator never typed.
 func TestParseSettingValue_NormalizesEveryBooleanSpelling(t *testing.T) {
+	t.Parallel()
 	const resetCmd = "leapmux admin settings reset <key>"
 	for _, raw := range []string{"true", "TRUE", "True", "t", "T"} {
 		v, err := parseSettingValue(raw, resetCmd)
@@ -272,6 +274,7 @@ func TestAdminSessionRowOf_CarriesEveryKeyAScriptReads(t *testing.T) {
 }
 
 func TestValidateListLimit_RefusesNonPositiveAndOversized(t *testing.T) {
+	t.Parallel()
 	// A non-positive limit reads as "return no rows" in the store, which an
 	// operator cannot tell apart from a genuinely empty result.
 	for _, limit := range []int64{0, -1, -50, contracts.MaxPageLimit + 1} {
@@ -521,6 +524,7 @@ func TestUserFilterRefusesInvalidUserBeforeTheDial(t *testing.T) {
 // TestUserFilterFlagsBind pins --user that bind declares. Every admin listing
 // that filters by user shares this single flag and help text.
 func TestUserFilterFlagsBind(t *testing.T) {
+	t.Parallel()
 	var f userFilterFlags
 	fs := pflag.NewFlagSet("list", pflag.ContinueOnError)
 	f.bind(fs)
@@ -534,6 +538,7 @@ func TestUserFilterFlagsBind(t *testing.T) {
 // TestUserFilterFlagsSelector pins the target that parse builds for --user:
 // unset when omitted, or the parsed UserSelector otherwise.
 func TestUserFilterFlagsSelector(t *testing.T) {
+	t.Parallel()
 	newInv := func(args ...string) (*userFilterFlags, *cli.Invocation) {
 		f := &userFilterFlags{}
 		cmd := cli.NewLeaf(cli.Leaf{
@@ -581,6 +586,7 @@ func TestUserFilterFlagsSelector(t *testing.T) {
 // addressing ONE user sends: exactly one handle, and the selector carries
 // that handle alone.
 func TestUserTarget_ReadsAUsernameOrAnID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		arg  string
 		want *leapmuxv1.UserSelector
@@ -1157,6 +1163,7 @@ func TestAdminAppUpdate_RefusesNoFlagsBeforeDial(t *testing.T) {
 }
 
 func TestAdminJSONSlicesMarshalAsEmptyArrayNotNull(t *testing.T) {
+	t.Parallel()
 	appJSON, err := json.Marshal(appRegistrationRowOf(&leapmuxv1.App{ClientId: "c1"}))
 	require.NoError(t, err)
 	assert.Contains(t, string(appJSON), `"redirect_uris":[]`)
@@ -1337,6 +1344,7 @@ func TestResolveAdminTarget_IDQualifierMatchesExactOrPrefixNeverTitle(t *testing
 }
 
 func TestCaptchaTuningSpecs_SortedByFlagName(t *testing.T) {
+	t.Parallel()
 	require.NotEmpty(t, captchaTuningSpecs)
 	for i := 1; i < len(captchaTuningSpecs); i++ {
 		assert.Less(t, captchaTuningSpecs[i-1].flagName, captchaTuningSpecs[i].flagName,

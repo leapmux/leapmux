@@ -41,6 +41,9 @@ var (
 // for 7 days is removed.
 func Executable(t testing.TB) string {
 	t.Helper()
+	if testing.Short() && os.Getenv(RequireVariable) != "1" {
+		t.Skip("skipping real-browser integration test in -short mode")
+	}
 	if path := os.Getenv(ExecutableVariable); path != "" {
 		return path
 	}

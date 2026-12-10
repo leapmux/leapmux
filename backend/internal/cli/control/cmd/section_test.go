@@ -93,6 +93,7 @@ func TestResolveSection_QualifiersAndPrefixes(t *testing.T) {
 }
 
 func TestParseSidebarFlag(t *testing.T) {
+	t.Parallel()
 	got, err := parseSidebarFlag(" left ")
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, got)

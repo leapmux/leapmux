@@ -34,6 +34,7 @@ func TestSplitKV_FirstEqualsWins(t *testing.T) {
 // NO-OP, not a clear (see sanitizeIncomingOptions's "not a clear" guard), so a permissive parse
 // would report "applied" with the assignment silently vanished; clearing is not supported here.
 func TestSplitKV_EmptyValueRejected(t *testing.T) {
+	t.Parallel()
 	_, _, err := splitKV("key=")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "empty option value")
@@ -43,6 +44,7 @@ func TestSplitKV_EmptyValueRejected(t *testing.T) {
 // empty key, which would persist no axis (the worker drops an unknown id). Reject it at parse
 // time so the malformed flag is an error instead of a silent drop.
 func TestSplitKV_EmptyKeyRejected(t *testing.T) {
+	t.Parallel()
 	_, _, err := splitKV("=value")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "empty option key")
@@ -52,6 +54,7 @@ func TestSplitKV_EmptyKeyRejected(t *testing.T) {
 // `--option key` without a value should produce a clear hint
 // rather than silently mapping to "key" → "" or vice versa.
 func TestSplitKV_NoEqualsRejected(t *testing.T) {
+	t.Parallel()
 	_, _, err := splitKV("flag-only")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "key=value")
@@ -60,11 +63,13 @@ func TestSplitKV_NoEqualsRejected(t *testing.T) {
 // TestSplitKV_EmptyStringRejected pins the trivial bad case so we
 // don't accept an entirely empty `--option` value silently.
 func TestSplitKV_EmptyStringRejected(t *testing.T) {
+	t.Parallel()
 	_, _, err := splitKV("")
 	require.Error(t, err)
 }
 
 func TestAppliedFromSettlements_ClassifiesRequestedKeys(t *testing.T) {
+	t.Parallel()
 	model := "sonnet"
 	requested := map[string]string{
 		optionids.Model:  "sonnet",
@@ -164,6 +169,7 @@ func TestBuildAgentSetOptions_RejectsDuplicateKey(t *testing.T) {
 }
 
 func TestSplitKV_TrimsAndRejectsWhitespaceOnly(t *testing.T) {
+	t.Parallel()
 	k, v, err := splitKV("  foo = bar  ")
 	require.NoError(t, err)
 	assert.Equal(t, "foo", k)
@@ -179,6 +185,7 @@ func TestSplitKV_TrimsAndRejectsWhitespaceOnly(t *testing.T) {
 }
 
 func TestBuildAgentSetOptions_RejectsWhitespaceDedicatedFlagsAndTrimmedDuplicates(t *testing.T) {
+	t.Parallel()
 	_, err := buildAgentSetOptions("   ", "high", "", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--model is empty")

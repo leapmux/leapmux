@@ -45,6 +45,7 @@ func openAgentAndCapture(t *testing.T, req *leapmuxv1.OpenAgentRequest) (*Servic
 }
 
 func TestOpenAgentAppliesSafePermissionDefaultsToNewSessions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		provider leapmuxv1.AgentProvider
@@ -92,6 +93,7 @@ func TestOpenAgentAppliesSafePermissionDefaultsToNewSessions(t *testing.T) {
 // options_test.go. What reaches the provider here is the launch funnel's re-derivation
 // from the resulting values, which is all a later restart can read.
 func TestOpenAgentDoesNotApplySafePermissionDefaultsToResumedSessions(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		provider    leapmuxv1.AgentProvider

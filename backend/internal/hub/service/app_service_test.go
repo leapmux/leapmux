@@ -1380,6 +1380,7 @@ func TestAppService_NoOpElevationToggleKeepsTheCachedWindow(t *testing.T) {
 }
 
 func TestSecretFieldPaths(t *testing.T) {
+	t.Parallel()
 	const secret = "credential-material"
 	for _, tc := range []struct {
 		name  string

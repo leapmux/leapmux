@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { CONTENT_EDITABLE_SELECTOR, disableTextSubstitutions, INPUT_OR_EDITABLE_SELECTOR, isContentEditableElement, isTextEntryElement, isTypingContext, isTypingElement } from '~/lib/textInputBehavior'
 

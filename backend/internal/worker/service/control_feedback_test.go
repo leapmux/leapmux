@@ -57,6 +57,7 @@ func TestControlFeedbackInputRetainsDatabaseErrors(t *testing.T) {
 }
 
 func TestApprovalLinkedInputKeepsItsProviderSession(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []leapmuxv1.AgentInputKind{
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,

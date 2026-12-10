@@ -52,6 +52,7 @@ func TestWorkspaceCreatePrintsAlignedKeyValueLines(t *testing.T) {
 }
 
 func TestFormatTimeAndWallTime(t *testing.T) {
+	t.Parallel()
 	assert.Empty(t, formatTime(nil))
 	assert.Empty(t, formatWallTime(time.Time{}))
 

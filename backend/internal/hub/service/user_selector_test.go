@@ -92,6 +92,7 @@ func newSelectorFixture(t *testing.T) selectorFixture {
 // and the offline `leapmux recover` verbs, and returns each violation as a
 // sentinel so each surface can word it for its own audience.
 func TestResolveUserSelector(t *testing.T) {
+	t.Parallel()
 	f := newSelectorFixture(t)
 
 	for _, tc := range []struct {
@@ -132,6 +133,7 @@ func TestResolveUserSelector(t *testing.T) {
 // owner filter. Only an absent selector means "every user": a present one that
 // selects nothing is refused, so a malformed filter never widens a listing.
 func TestResolveUserSelectorFilter(t *testing.T) {
+	t.Parallel()
 	f := newSelectorFixture(t)
 
 	for _, tc := range []struct {
@@ -173,6 +175,7 @@ func TestResolveUserSelectorFilter(t *testing.T) {
 // never a selector that prefers one of them. Neither value is no selector: the
 // caller decides whether that is a missing argument or "every user".
 func TestSelectUserFromPair(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		id           string

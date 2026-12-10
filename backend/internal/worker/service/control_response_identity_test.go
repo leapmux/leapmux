@@ -11,6 +11,7 @@ import (
 )
 
 func TestControlResponsePreservesNativeIDsThroughStorageAndClaims(t *testing.T) {
+	t.Parallel()
 	for _, wireID := range []string{`0`, `9007199254740993`, `"001"`, `"42"`} {
 		t.Run(wireID, func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -40,6 +41,7 @@ func TestControlResponsePreservesNativeIDsThroughStorageAndClaims(t *testing.T) 
 }
 
 func TestControlResponseKeepsConcurrentNumericAndStringRequestsSeparate(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)

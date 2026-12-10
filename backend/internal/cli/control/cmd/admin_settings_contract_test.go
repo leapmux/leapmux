@@ -88,6 +88,7 @@ func TestAdminSettingsListDistinguishesAbsentAndExplicitValues(t *testing.T) {
 }
 
 func TestAdminRowsUseEffectiveVerificationAndEnumTokens(t *testing.T) {
+	t.Parallel()
 	app := appRegistrationRowOf(&leapmuxv1.App{
 		ClientId:   "built-in",
 		Verified:   true,

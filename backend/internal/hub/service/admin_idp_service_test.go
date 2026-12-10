@@ -97,6 +97,7 @@ func setupAdminOAuthTestUnelevated(t *testing.T) *adminOAuthEnv {
 }
 
 func TestAdminIdPService_AddListRemoveGithub(t *testing.T) {
+	t.Parallel()
 	env := setupAdminOAuthTest(t)
 	ctx := context.Background()
 
@@ -193,6 +194,7 @@ func TestAdminIdPService_AddListRemoveGithub(t *testing.T) {
 // plain getter and the hub creates a provider with an unintended trust
 // setting, and nothing fails.
 func TestAdminIdPService_OIDCRefusals(t *testing.T) {
+	t.Parallel()
 	env := setupAdminOAuthTest(t)
 	ctx := context.Background()
 
@@ -255,6 +257,7 @@ func TestAdminIdPService_OIDCRefusals(t *testing.T) {
 // TestAdminIdPService_SetEnabledAndRemove covers the two verbs that had
 // no test at all. Both change who can log in, for every user.
 func TestAdminIdPService_SetEnabledAndRemove(t *testing.T) {
+	t.Parallel()
 	env := setupAdminOAuthTest(t)
 	ctx := context.Background()
 
@@ -367,6 +370,7 @@ func addProvider(t *testing.T, env *adminOAuthEnv, name string) string {
 // the analogous loss behind force (DeleteUser), so this verb takes the
 // same shape.
 func TestAdminIdPService_RemoveRefusesToLockAccountsOut(t *testing.T) {
+	t.Parallel()
 	env := setupAdminOAuthTest(t)
 	ctx := context.Background()
 
@@ -408,6 +412,7 @@ func TestAdminIdPService_RemoveRefusesToLockAccountsOut(t *testing.T) {
 // side: the guard must not block an ordinary removal, and
 // the count travels in the reply either way.
 func TestAdminIdPService_RemoveAllowedWhenNobodyIsOrphaned(t *testing.T) {
+	t.Parallel()
 	env := setupAdminOAuthTest(t)
 	ctx := context.Background()
 
@@ -481,6 +486,7 @@ func (c *recordingProviderCache) takenEvicted() []string {
 // the entry, and it holds the client secret the keystore decrypted. Secret
 // rotation must evict cached providers without dropping in-flight login states.
 func TestAdminIdPService_EvictsTheProviderCache(t *testing.T) {
+	t.Parallel()
 	env := setupAdminOAuthTest(t)
 	ctx := context.Background()
 
@@ -539,6 +545,7 @@ func (e *adminOAuthEnv) unelevatedSession(t *testing.T) string {
 // deliberately malformed request: a refusal these tests could not tell from an
 // argument error would pass whether the gate existed or not.
 func TestAdminIdPService_WritesNeedAProvenFactor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// The id an elevated fixture already holds, so Remove and SetEnabled

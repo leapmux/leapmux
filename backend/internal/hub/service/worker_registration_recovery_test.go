@@ -18,6 +18,7 @@ import (
 // of a consumed challenge, the replacement of an attempt's outstanding
 // challenge, and the capacity bound.
 func TestChallengeExpiryReplayAndCapacity(t *testing.T) {
+	t.Parallel()
 	clock := quartz.NewMock(t)
 	store := newRegistrationChallengeStore(clock)
 
@@ -109,6 +110,7 @@ func hexOf(b []byte) []byte {
 // The attempt identity validation admits exactly the 32 lowercase
 // hexadecimal characters the worker mints.
 func TestValidateAttemptIdentity(t *testing.T) {
+	t.Parallel()
 	assert.True(t, validateAttemptIdentity("a9a0425886d148f68a8f94716ed47a78"))
 	assert.False(t, validateAttemptIdentity(""), "empty is not an identity")
 	assert.False(t, validateAttemptIdentity("A9A0425886D148F68A8F94716ED47A78"), "uppercase is refused")
@@ -120,6 +122,7 @@ func TestValidateAttemptIdentity(t *testing.T) {
 // The recovery message holds the documented byte sequence and nothing
 // else: prefix, both decoded identities, the nonce, and the digest.
 func TestRecoverySignedMessageShape(t *testing.T) {
+	t.Parallel()
 	attempt := "a9a0425886d148f68a8f94716ed47a78"
 	challenge := "b9a0425886d148f68a8f94716ed47a78"
 	nonce := make([]byte, 32)
@@ -167,6 +170,7 @@ func BenchmarkRegistrationChallengeOperations(b *testing.B) {
 }
 
 func TestChallengeConsumptionAtExpiryAndConcurrentUse(t *testing.T) {
+	t.Parallel()
 	for _, advance := range []time.Duration{registrationChallengeTTL - time.Nanosecond, registrationChallengeTTL} {
 		clock := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
 		store := newRegistrationChallengeStore(clock)
@@ -195,6 +199,7 @@ func TestChallengeConsumptionAtExpiryAndConcurrentUse(t *testing.T) {
 }
 
 func TestChallengeAdmissionReclaimsExpiredCapacity(t *testing.T) {
+	t.Parallel()
 	clock := quartz.NewMock(t).WithLogger(quartz.NoOpLogger)
 	store := newRegistrationChallengeStore(clock)
 	for index := 0; index < maxOutstandingRegistrationChallenges; index++ {
@@ -212,6 +217,7 @@ func TestChallengeAdmissionReclaimsExpiredCapacity(t *testing.T) {
 }
 
 func TestChallengeCopiesItsTokenDigest(t *testing.T) {
+	t.Parallel()
 	clock := quartz.NewMock(t)
 	challenges := newRegistrationChallengeStore(clock)
 	digest := []byte("0123456789abcdef0123456789abcdef")

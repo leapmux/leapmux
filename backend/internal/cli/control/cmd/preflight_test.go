@@ -263,6 +263,7 @@ func TestPreflightTab_UnspecifiedTypeSkipsTypeCheck(t *testing.T) {
 }
 
 func TestNodeWorkspaceFromState_WalksParentChain(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		node("root-1", "").
@@ -275,6 +276,7 @@ func TestNodeWorkspaceFromState_WalksParentChain(t *testing.T) {
 }
 
 func TestNodeWorkspaceFromState_EmptyForOrphan(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		node("root-1", "").
@@ -284,6 +286,7 @@ func TestNodeWorkspaceFromState_EmptyForOrphan(t *testing.T) {
 }
 
 func TestNodeWorkspaceFromState_BreaksCycleSafely(t *testing.T) {
+	t.Parallel()
 	// A malformed state where two nodes parent each other must not
 	// loop forever; the visited-set bails out and returns "".
 	state := newStateBuilder().

@@ -103,6 +103,7 @@ func TestBrowserDownloadViewLine(t *testing.T) {
 }
 
 func TestBrowserRecordingViewLine_ClampsNegativeDuration(t *testing.T) {
+	t.Parallel()
 	line := browserRecordingView{
 		RecordingID: "rec-1",
 		StartUnixMS: 2000,

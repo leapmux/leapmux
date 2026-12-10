@@ -248,6 +248,7 @@ func TestGitInspectionPreservesCommitCountPresence(t *testing.T) {
 }
 
 func TestCloseGitFactsSeparateMissingUpstreamAndCommitCount(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		count *int32
 		text  string

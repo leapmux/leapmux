@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as fileDownload from '~/lib/fileDownload'
 import { resolveSvgForExport, SVG_MIME_TYPE } from '~/lib/mermaidSvgExport'

@@ -105,6 +105,7 @@ func setupAdminWorkerTestWith(t *testing.T, presence *fakeWorkerPresence) *admin
 }
 
 func TestAdminWorkerService_DeregisterAndGet(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -180,6 +181,7 @@ const expiredRegistrationKeys = 1001
 // backlog nothing reports. The shared helper ends on a pass that deletes
 // NOTHING, which needs no copy of that number.
 func TestAdminWorkerService_PurgeExpiredRegistrationKeysDrainsEveryBatch(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -226,6 +228,7 @@ func TestAdminWorkerService_PurgeExpiredRegistrationKeysDrainsEveryBatch(t *test
 // the rest, the final page states that no rows remain, and a malformed cursor
 // is the caller's to fix.
 func TestAdminWorkerService_ListRegistrationKeysPagesThroughEveryKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -266,6 +269,7 @@ func TestAdminWorkerService_ListRegistrationKeysPagesThroughEveryKey(t *testing.
 }
 
 func TestAdminWorkerService_ListRegistrationKeysCarriesNoKey(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
 	// The AdminWorkerService listing below now needs the elevation window.
@@ -292,6 +296,7 @@ func TestAdminWorkerService_ListRegistrationKeysCarriesNoKey(t *testing.T) {
 // shows the row, so the operator's revoke says that the key exists but is dead,
 // and leaves its expiry, so the purge still deletes it on schedule.
 func TestAdminWorkerService_RevokeRegistrationKeyRefusesAnExpiredKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -317,6 +322,7 @@ func TestAdminWorkerService_RevokeRegistrationKeyRefusesAnExpiredKey(t *testing.
 // A live key revokes once. The second revoke finds the row dead, so a script can
 // tell it from a mistyped id.
 func TestAdminWorkerService_RevokeRegistrationKeyRefusesARevokedKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -338,6 +344,7 @@ func TestAdminWorkerService_RevokeRegistrationKeyRefusesARevokedKey(t *testing.T
 
 // A consumed key is one of the three dead states that the refusal states.
 func TestAdminWorkerService_RevokeRegistrationKeyRefusesAConsumedKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -359,6 +366,7 @@ func TestAdminWorkerService_RevokeRegistrationKeyRefusesAConsumedKey(t *testing.
 // An id that the Hub does not know answers NotFound, so a script can tell a typo
 // from a dead key.
 func TestAdminWorkerService_RevokeRegistrationKeyAnswersNotFoundForAnUnknownKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 
 	_, err := env.client.RevokeRegistrationKey(authedReq(context.Background(),
@@ -388,6 +396,7 @@ func (regKeyReadFailKeys) GetByID(context.Context, string) (*store.WorkerRegistr
 // The read after a revoke that changed nothing can fail. That failure says
 // nothing about the key, so it answers Internal, not NotFound.
 func TestAdminWorkerService_RevokeRegistrationKeyReportsAFailedRead(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	svc := service.NewAdminWorkerService(regKeyReadFailStore{Store: env.st}, env.presence, nil)
 
@@ -410,6 +419,7 @@ func TestAdminWorkerService_RevokeRegistrationKeyReportsAFailedRead(t *testing.T
 // This test asserts both surfaces TOGETHER, because the value of one query
 // is that the single-row read and the listing cannot disagree.
 func TestAdminWorkerService_GetWorkerReportsADeletedOwner(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 
@@ -451,6 +461,7 @@ func TestAdminWorkerService_GetWorkerReportsADeletedOwner(t *testing.T) {
 // surface -- every worker of every user -- so a caller-chosen page size
 // with no cap is the one that costs the most.
 func TestAdminWorkerService_ListWorkersCapsAnOversizedPageLimit(t *testing.T) {
+	t.Parallel()
 	env := setupAdminWorkerTest(t)
 	ctx := context.Background()
 

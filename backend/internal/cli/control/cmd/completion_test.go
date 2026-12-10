@@ -281,6 +281,7 @@ func TestCompletion_NilCommandContextDoesNotPanic(t *testing.T) {
 }
 
 func TestFormatCompletionCandidate_SanitizesValueAndDescription(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "value", formatCompletionCandidate("value", ""))
 	assert.Equal(t, "value\tdesc", formatCompletionCandidate("value", "desc"))
 
@@ -1151,6 +1152,7 @@ func TestAdminCompletionHelpers(t *testing.T) {
 }
 
 func TestMergeFlagCompletions(t *testing.T) {
+	t.Parallel()
 	fnA := func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		return []string{"a"}, cobra.ShellCompDirectiveNoFileComp
 	}

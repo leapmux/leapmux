@@ -19,6 +19,7 @@ import (
 )
 
 func TestControlResponseReportsDeliveryState(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name           string
 		deliveryError  error
@@ -78,6 +79,7 @@ func TestControlResponseReportsDeliveryState(t *testing.T) {
 // and the provider answered reaches no agent, and it claims neither request.
 // Both requests exist, so only the refusal keeps the answer from the agent.
 func TestDeliverControlAnswerRefusesAnAnswerToAnotherRequest(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, requestID, content, want string
 	}{
@@ -119,6 +121,7 @@ func TestDeliverControlAnswerRefusesAnAnswerToAnotherRequest(t *testing.T) {
 // A recording addresses one request instance, so a request with no ID fails,
 // and the RPC answers InvalidArgument.
 func TestRecordControlResponseRefusesAMissingRequestID(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, writer := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
@@ -146,6 +149,7 @@ func TestRecordControlResponseRefusesAMissingRequestID(t *testing.T) {
 // is gone or another instance replaced it. It sends nothing to the agent, and
 // it claims, deletes and writes nothing.
 func TestRecordControlResponseOnlyReportsTheStateOfAnUnansweredRequest(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		stored     bool
@@ -205,6 +209,7 @@ func TestRecordControlResponseOnlyReportsTheStateOfAnUnansweredRequest(t *testin
 }
 
 func TestControlRequestReplayRetainsResponseState(t *testing.T) {
+	t.Parallel()
 	for _, state := range []struct {
 		stored leapmuxv1.ControlDeliveryState
 		wire   leapmuxv1.ControlResponseState
@@ -240,6 +245,7 @@ func TestControlRequestReplayRetainsResponseState(t *testing.T) {
 }
 
 func TestControlResponseBroadcastsDeliveryProgress(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)
@@ -268,6 +274,7 @@ func TestControlResponseBroadcastsDeliveryProgress(t *testing.T) {
 }
 
 func TestControlResponseReplayRecoversADeletedRequest(t *testing.T) {
+	t.Parallel()
 	for _, replaced := range []bool{false, true} {
 		t.Run(fmt.Sprint(replaced), func(t *testing.T) {
 			svc, _, _ := setupTestService(t)
@@ -428,6 +435,7 @@ func TestBroadcastControlResponseStateCarriesNonBlocking(t *testing.T) {
 }
 
 func TestControlCancellationRetainsConfirmedDelivery(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX)

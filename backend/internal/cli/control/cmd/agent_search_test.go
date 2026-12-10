@@ -19,6 +19,7 @@ import (
 )
 
 func TestParseSinceFlag(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 
 	got, err := parseSinceFlag("", now)
@@ -47,6 +48,7 @@ func TestParseSinceFlag(t *testing.T) {
 }
 
 func TestSortAgentSearchHits_ParsesInstantsAndBreaksTiesDeterministically(t *testing.T) {
+	t.Parallel()
 	// 11:30:00-05:00 equals 16:30:00Z, which is AFTER 15:00:00Z even though
 	// raw string comparison puts "15:00:00Z" ahead of "11:30:00-05:00".
 	hits := []agentSearchHit{
@@ -87,6 +89,7 @@ func TestSortAgentSearchHits_ParsesInstantsAndBreaksTiesDeterministically(t *tes
 }
 
 func TestSelectSearchFailure_IsDeterministicAcrossInputOrders(t *testing.T) {
+	t.Parallel()
 	offlineErr := cli.Newf(cli.CodeWorkerOffline, "worker-a unreachable")
 	unavailableErr := cli.Newf(cli.CodeUnavailable, "worker-a unavailable")
 	invalidErr := cli.Newf(cli.CodeInvalidArgument, "invalid regex on worker-b")

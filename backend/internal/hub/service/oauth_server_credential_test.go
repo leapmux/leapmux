@@ -64,6 +64,7 @@ func decodeDescription(t *testing.T, resp *http.Response) map[string]any {
 }
 
 func TestDescribeCredential_ReportsTheCallingAPIToken(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	expiresAt := env.now().Add(time.Hour)
 	tokenID, bearer := apiTokenWithScopes(t, env, authscope.NonAdminGrant().String(), &expiresAt)
@@ -81,6 +82,7 @@ func TestDescribeCredential_ReportsTheCallingAPIToken(t *testing.T) {
 // A grant without account:read learns the ID of its account and not its name,
 // because the name belongs to the profile that account:read guards.
 func TestDescribeCredential_OmitsTheUsernameWithoutAccountRead(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	expiresAt := env.now().Add(time.Hour)
 	tokenID, bearer := apiTokenWithScopes(t, env, "file:read worker:read", &expiresAt)
@@ -97,6 +99,7 @@ func TestDescribeCredential_OmitsTheUsernameWithoutAccountRead(t *testing.T) {
 // A token without its own expiry still ends at the absolute lifetime of every
 // API token, and the answer reports that end.
 func TestDescribeCredential_ReportsTheAbsoluteLifetimeOfATokenWithoutItsOwnExpiry(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	_, bearer := apiTokenWithScopes(t, env, authscope.NonAdminGrant().String(), nil)
 
@@ -106,6 +109,7 @@ func TestDescribeCredential_ReportsTheAbsoluteLifetimeOfATokenWithoutItsOwnExpir
 }
 
 func TestDescribeCredential_RefusesACallerWithoutALiveAPIToken(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	expired := env.now().Add(-time.Minute)
 	_, expiredBearer := apiTokenWithScopes(t, env, authscope.NonAdminGrant().String(), &expired)
@@ -135,6 +139,7 @@ func TestDescribeCredential_RefusesACallerWithoutALiveAPIToken(t *testing.T) {
 // A delegation bearer belongs to a Worker's agent, and the CLI cannot save it
 // as its own credential.
 func TestDescribeCredential_RefusesADelegationToken(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	workerID, _ := seedDelegationFixtures(t, env)
 	delegationID := id.Generate()
@@ -158,6 +163,7 @@ func TestDescribeCredential_RefusesADelegationToken(t *testing.T) {
 }
 
 func TestDescribeCredential_AcceptsOnlyGET(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	_, bearer := apiTokenWithScopes(t, env, authscope.NonAdminGrant().String(), nil)
 	assert.Equal(t, http.StatusMethodNotAllowed, describeCredential(t, env, http.MethodPost, bearer).StatusCode)

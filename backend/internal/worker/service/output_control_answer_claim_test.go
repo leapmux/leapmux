@@ -15,6 +15,7 @@ import (
 )
 
 func TestControlResponseReservationRequiresTheCurrentRequestInstance(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	createClaimTestAgent(t, svc, "agent-1")
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{

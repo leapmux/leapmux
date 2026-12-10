@@ -269,10 +269,15 @@ function targetIsDisabled(el: Element): boolean {
   return host !== null && host.matches(':disabled')
 }
 
+/** True when a computed overflow value clips or scrolls rather than remaining visible/unset. */
+function isClippingOverflow(value: string): boolean {
+  return value !== '' && value !== 'visible'
+}
+
 /** True if the element's computed overflow on either axis clips its content. */
 function clipsOverflow(el: Element): boolean {
   const cs = getComputedStyle(el)
-  return cs.overflowX !== 'visible' || cs.overflowY !== 'visible'
+  return isClippingOverflow(cs.overflowX) || isClippingOverflow(cs.overflowY)
 }
 
 /**
@@ -300,8 +305,8 @@ function clipsOwnContent(el: Element): boolean {
   const cs = intrinsicallyClips
     ? null
     : getComputedStyle(el)
-  const clipsX = intrinsicallyClips || cs!.overflowX !== 'visible'
-  const clipsY = intrinsicallyClips || cs!.overflowY !== 'visible'
+  const clipsX = intrinsicallyClips || isClippingOverflow(cs!.overflowX)
+  const clipsY = intrinsicallyClips || isClippingOverflow(cs!.overflowY)
   if (clipsX && el.scrollWidth - el.clientWidth > CLIP_TOLERANCE_PX)
     return true
   if (clipsY && el.scrollHeight - el.clientHeight > CLIP_TOLERANCE_PX)

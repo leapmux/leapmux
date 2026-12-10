@@ -33,6 +33,7 @@ func (f *eagerFlushStream) SendHeaders() error {
 // the stamp missing leaves the client's mirror stale for a whole
 // elevation window.
 func TestElevationMetadataStream_StampsTheDeadlineBeforeAnEagerFlush(t *testing.T) {
+	t.Parallel()
 	info := &connect.CallInfo{}
 	slide := &elevationSlide{}
 	until := time.Now().Add(2 * time.Hour).UTC()

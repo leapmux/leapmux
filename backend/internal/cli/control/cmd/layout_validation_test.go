@@ -215,6 +215,7 @@ func TestValidateTree_GridHappyPath(t *testing.T) {
 // regardless of depth and report path-anchored errors when something
 // breaks (covered separately below).
 func TestValidateTree_NestedHappyPath(t *testing.T) {
+	t.Parallel()
 	tr := &layoutNode{
 		Kind:      "split",
 		Direction: "vertical",
@@ -236,6 +237,7 @@ func TestValidateTree_NestedHappyPath(t *testing.T) {
 // TestValidateTree_RejectsUnknownKind catches the basic typo path
 // (e.g. "splt" or empty string at the root).
 func TestValidateTree_RejectsUnknownKind(t *testing.T) {
+	t.Parallel()
 	tr := &layoutNode{Kind: "splt"}
 	err := validateAndNormalizeTree(tr, "root")
 	require.Error(t, err)
@@ -246,6 +248,7 @@ func TestValidateTree_RejectsUnknownKind(t *testing.T) {
 // emits `"children": [null, {...}]` from a buggy generator. We catch
 // the nil so downstream walkers don't dereference it.
 func TestValidateTree_RejectsNullChild(t *testing.T) {
+	t.Parallel()
 	tr := &layoutNode{
 		Kind:      "split",
 		Direction: "vertical",
@@ -265,6 +268,7 @@ func TestValidateTree_RejectsNullChild(t *testing.T) {
 // accept children on it the projection would either drop them (silent
 // data loss) or trip the projection's "leaf has children" guard.
 func TestValidateTree_RejectsLeafWithChildren(t *testing.T) {
+	t.Parallel()
 	tr := &layoutNode{
 		Kind:     "leaf",
 		Children: []*layoutNode{{Kind: "leaf"}},
@@ -775,6 +779,7 @@ func TestBuildLayoutSetOps_SkipsTombstonedTabs(t *testing.T) {
 // — the partial-update path is the dominant set-grid-ratios call,
 // since users typically tweak one axis at a time.
 func TestValidateGridRatiosShape_NilSlicesSkipChecks(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().workspace("ws-1", "G").st
 	state.GetNodes()["G"] = &leapmuxv1.NodeRecord{
 		NodeId: "G",
@@ -790,6 +795,7 @@ func TestValidateGridRatiosShape_NilSlicesSkipChecks(t *testing.T) {
 // TRAPS-4: normalizeRatios rejects float64 sum overflow and normalizes -0.0 to
 // +0.0 so emitted ratios remain finite and free of negative zero.
 func TestNormalizeRatios_RejectsSumOverflowAndNormalizesNegativeZero(t *testing.T) {
+	t.Parallel()
 	_, err := normalizeRatios([]float64{1e308, 1e308})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "finite")
@@ -877,6 +883,7 @@ func TestComputeResizedRatios_HandlesSubnormalAndOverflowWeights(t *testing.T) {
 // per synthesized node, records leaf TileRef mappings in tileMap, and omits
 // TileRef from layout JSON.
 func TestSynthesizeSubtree_SingleKindOpAndTileRefMap(t *testing.T) {
+	t.Parallel()
 	target := &layoutNode{
 		Kind:      "split",
 		Direction: "vertical",

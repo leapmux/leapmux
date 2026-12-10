@@ -40,6 +40,7 @@ func openAccountRemovalTestStore(t *testing.T) (store.Store, func()) {
 }
 
 func TestOrdinaryAccountDeletionDoesNotAccessTheLifecycleTable(t *testing.T) {
+	t.Parallel()
 	st, assertNoLifecycleTable := openAccountRemovalTestStore(t)
 	env := setupAdminUserTestUnelevatedWithStore(t, st)
 	env.elevateAdminSession(t)
@@ -66,6 +67,7 @@ func TestOrdinaryAccountDeletionDoesNotAccessTheLifecycleTable(t *testing.T) {
 }
 
 func TestOrdinarySignupRollbackDoesNotAccessTheLifecycleTable(t *testing.T) {
+	t.Parallel()
 	for _, factor := range []string{"password", "passkey"} {
 		t.Run(factor, func(t *testing.T) {
 			st, assertNoLifecycleTable := openAccountRemovalTestStore(t)
@@ -155,6 +157,7 @@ func (s *promoteBeforeRemovalStore) promote(ctx context.Context) error {
 }
 
 func TestAccountDeletionRechecksAdministratorConfirmationAfterPromotion(t *testing.T) {
+	t.Parallel()
 	st, _ := openAccountRemovalTestStore(t)
 	promoted := &promoteBeforeRemovalStore{Store: st}
 	env := setupAdminUserTestUnelevatedWithStore(t, promoted)

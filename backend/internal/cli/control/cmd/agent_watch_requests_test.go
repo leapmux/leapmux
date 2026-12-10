@@ -499,6 +499,7 @@ func TestRequestWatcherRefreshesOnlyNewlyAcknowledgedChildren(t *testing.T) {
 }
 
 func TestRequestWatcherLockBelongsToCurrentCredential(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	coordinator := resolve.SelfInfo{TabID: "coordinator", WorkerID: "worker"}
 	first, err := lockRequestWatcher(root, coordinator, "old-credential")

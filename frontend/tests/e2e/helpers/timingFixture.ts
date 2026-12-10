@@ -129,10 +129,12 @@ export async function withTimingWorker(
 export async function installRpcListeners(page: Page): Promise<void> {
   await page.evaluate(() => {
     interface RpcWindow {
+      __LEAPMUX_DEV__?: boolean
       __rpcMarks?: Array<{ type: 'rpc-send' | 'rpc-recv', method: string, at: number, ok?: boolean }>
       __rpcListenersInstalled?: boolean
     }
     const w: Window & RpcWindow = window
+    w.__LEAPMUX_DEV__ = true
     w.__rpcMarks = []
     if (w.__rpcListenersInstalled)
       return

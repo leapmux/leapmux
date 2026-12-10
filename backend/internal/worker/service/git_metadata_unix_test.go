@@ -90,6 +90,7 @@ func TestReviewedPrimaryDeletionKeepsTheSnapshotErrorBeforeTheBranchList(t *test
 }
 
 func TestBlobLookupKeepsWhitespaceRootAndSymlink(t *testing.T) {
+	t.Parallel()
 	original := initRepo(t)
 	repo := filepath.Join(t.TempDir(), "repository ")
 	require.NoError(t, os.Rename(original, repo))

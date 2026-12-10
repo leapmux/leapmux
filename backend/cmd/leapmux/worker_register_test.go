@@ -267,6 +267,7 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 }
 
 func TestWorkerRegisterFinishesInterruptedCleanup(t *testing.T) {
+	t.Parallel()
 	for _, pendingPresent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "temporary copies only", true: "pending destination and copies"}[pendingPresent], func(t *testing.T) {
 			env, cfg := registerThroughEnv(t)
@@ -296,6 +297,7 @@ func TestWorkerRegisterFinishesInterruptedCleanup(t *testing.T) {
 }
 
 func TestWorkerRegisterReportsMalformedPendingData(t *testing.T) {
+	t.Parallel()
 	env, cfg := registerThroughEnv(t)
 	data := []byte("{invalid pending JSON")
 	require.NoError(t, atomicfile.WriteFileDurable(cfg.PendingPath(), data, 0o600))
@@ -311,6 +313,7 @@ func TestWorkerRegisterReportsMalformedPendingData(t *testing.T) {
 // --version belongs to the root alone: a credential command refuses it as a
 // usage error, before it writes anything.
 func TestWorkerRegistrationVersionQueriesHaveNoSideEffects(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{
 		{"register", "--version"},
 		{"register", "--hub", "http://127.0.0.1:1", "--registration-key", "probe", "--version"},
@@ -330,6 +333,7 @@ func TestWorkerRegistrationVersionQueriesHaveNoSideEffects(t *testing.T) {
 }
 
 func TestWorkerRegisterTimeoutValidation(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"0", "-1s", "999999999999999999999h"} {
 		t.Run(value, func(t *testing.T) {
 			env := startRegisterEnv(t)
@@ -392,6 +396,7 @@ func workerConfigOf(t *testing.T, dataDir string) *config.Config {
 // it registered with, cleans the pending record, and refuses a second
 // registration of an already-registered machine.
 func TestWorkerRegisterSavesCredentials(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	dataDir := t.TempDir()
 
@@ -430,6 +435,7 @@ func TestWorkerRegisterRejectsUnsupportedEncryptionModeBeforeWriting(t *testing.
 // written. A pending record for the bad URL would block the corrected
 // command as a conflicting attempt.
 func TestWorkerRegisterRefusesAnUnusableHubURLBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, hubURL := range []string{"hub.example.com", "ftp://hub.example.com", "http://", "unix:"} {
 		t.Run(hubURL, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), "must-not-exist")
@@ -456,6 +462,7 @@ func TestWorkerRegisterRefusesAnUnusableHubURLBeforeWriting(t *testing.T) {
 // A missing key or a missing endpoint is a refusal before anything is
 // written.
 func TestWorkerRegisterRequiresItsInputs(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	hubURL, key := env.url, env.key
 	for _, tc := range []struct {
@@ -486,6 +493,7 @@ func TestWorkerRegisterRequiresItsInputs(t *testing.T) {
 // attempt, and the same Worker receives a replacement token with exactly one
 // row.
 func TestWorkerRegisterRecoversAfterAnInterruptedRun(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	hubURL, key := env.url, env.key
 	dataDir := t.TempDir()
@@ -520,6 +528,7 @@ func TestWorkerRegisterRecoversAfterAnInterruptedRun(t *testing.T) {
 // A pending record from a DIFFERENT hub or key is never silently
 // replaced.
 func TestWorkerRegisterRefusesAConflictingPendingRecord(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	hubURL, key := env.url, env.key
 	dataDir := t.TempDir()
@@ -561,6 +570,7 @@ func TestWorkerRegisterPrintsTheNextCommands(t *testing.T) {
 // key. The `auth login` hint of `leapmux control` does not apply, because
 // the key is the credential of this call.
 func TestWorkerRegisterRefusedKeyHintsANewKey(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	err := runWorkerRegister([]string{"--hub", env.url, "--registration-key", "not-a-key", "--data-dir", t.TempDir()})
 	require.Error(t, err)

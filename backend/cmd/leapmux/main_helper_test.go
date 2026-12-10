@@ -90,6 +90,7 @@ func TestMainRunsTheCLIWhenItHasAnArgument(t *testing.T) {
 }
 
 func TestInternalConsoleHelperDoesNotExposeHelp(t *testing.T) {
+	t.Parallel()
 	for _, help := range []string{"--help", "-help", "-h"} {
 		code, stdout, stderr := runMain(t, []string{consoleHelperFlag, help})
 		assert.Equal(t, 2, code)
@@ -99,6 +100,7 @@ func TestInternalConsoleHelperDoesNotExposeHelp(t *testing.T) {
 }
 
 func TestTopLevelHelpOmitsTheConsoleHelper(t *testing.T) {
+	t.Parallel()
 	code, stdout, stderr := runMain(t, []string{"--help"})
 	assert.Zero(t, code)
 	assert.Empty(t, stderr)

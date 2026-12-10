@@ -145,6 +145,7 @@ func TestAuthService_LoginInvalidPassword(t *testing.T) {
 }
 
 func TestAuthService_SetInitialSoloPasswordCreatesElevatedSession(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	require.NoError(t, bootstrap.Run(context.Background(), st, true))
 	client, _, _ := setupAuthTestServerBase(t, &config.Config{SoloMode: true}, st, nil)
@@ -197,6 +198,7 @@ func TestAuthService_SetInitialSoloPasswordRefusesOtherModes(t *testing.T) {
 }
 
 func TestAuthService_SetInitialSoloPasswordRejectsAnEmptyPasswordWithoutClaimingTheAccount(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	require.NoError(t, bootstrap.Run(context.Background(), st, true))
 	client, _, _ := setupAuthTestServerBase(t, &config.Config{SoloMode: true}, st, nil)
@@ -212,6 +214,7 @@ func TestAuthService_SetInitialSoloPasswordRejectsAnEmptyPasswordWithoutClaiming
 }
 
 func TestAuthService_ConcurrentInitialSoloPasswordHasOneWinner(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	require.NoError(t, bootstrap.Run(context.Background(), st, true))
 	client, _, _ := setupAuthTestServerBase(t, &config.Config{SoloMode: true}, st, nil)
@@ -2501,6 +2504,7 @@ func TestEmailVerificationRule_MistypedAddressRecoversThroughElevation(t *testin
 }
 
 func TestAuthService_LogoutRequiresTheVictimsSessionSecret(t *testing.T) {
+	t.Parallel()
 	client, st, _ := setupAuthTestServer(t, testConfig(), nil)
 	ctx, info := connect.NewClientContext(t.Context())
 	_, err := client.Login(ctx, &leapmuxv1.LoginRequest{Username: "admin", Password: "admin123"})
@@ -2744,10 +2748,12 @@ type setupStateFaultStore struct {
 func (s setupStateFaultStore) Users() store.UserStore { return s.users }
 
 func TestSetupState_ReadFailureBeforeInitializationFailsClosed(t *testing.T) {
+	t.Parallel()
 	testSetupStatePresenceReadFault(t, false)
 }
 
 func TestSetupState_PopulatedRuntimeDoesNotReadPresenceAgain(t *testing.T) {
+	t.Parallel()
 	testSetupStatePresenceReadFault(t, true)
 }
 

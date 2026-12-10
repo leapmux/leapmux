@@ -602,6 +602,7 @@ func TestDrainBacklog_DrainsOnlyPastCursor(t *testing.T) {
 // the live subscription (and the next reconnect's drain) can retry the rest. No
 // message is double-emitted because the cursor never advances past an un-emitted one.
 func TestDrainBacklog_StopsOnFetchError(t *testing.T) {
+	t.Parallel()
 	cursor := streamevents.NewAgentCursor()
 	cursor.Track("a-1", 0)
 	calls := 0
@@ -725,6 +726,7 @@ func TestDrainBacklog_StopsWhenCursorDoesNotAdvance(t *testing.T) {
 }
 
 func TestDrainBacklog_PagesPastAnAlreadyRetractedRow(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	tr := newFakeWatchTransport()
 	cursor := streamevents.NewAgentCursor()

@@ -69,6 +69,7 @@ func (w recoveryRetryWorkers) GetByIDIncludeDeleted(ctx context.Context, id stri
 }
 
 func TestRegistrationRetryKeepsItsReturnedTokenAfterAnOlderRecoveryEnds(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
 	defer cancel()
 	barrier := &recoveryRetryBarrier{entered: make(chan struct{}), release: make(chan struct{}), completed: make(chan struct{})}
@@ -195,6 +196,7 @@ func (w recoveryPairWorkers) GetByIDIncludeDeleted(ctx context.Context, id strin
 }
 
 func TestRecoveryChallengesFromOneDigestHaveOnlyOneWinner(t *testing.T) {
+	t.Parallel()
 	for _, winner := range []int{0, 1} {
 		t.Run([]string{"first proof wins", "second proof wins"}[winner], func(t *testing.T) {
 			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))

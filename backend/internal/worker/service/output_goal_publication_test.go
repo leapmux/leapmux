@@ -154,6 +154,7 @@ func goalPublicationStages(t *testing.T, events []*leapmuxv1.AgentEvent) []strin
 }
 
 func TestGoalPublicationCallbacksCanReenterOperations(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"set", "clear", "status", "capabilities"} {
 		t.Run(operation, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -188,6 +189,7 @@ func TestGoalPublicationCallbacksCanReenterOperations(t *testing.T) {
 }
 
 func TestGoalCapabilitiesCanReenterOperations(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"set", "clear", "status", "capabilities"} {
 		t.Run(operation, func(t *testing.T) {
 			svc, _, writer, services, process := goalPublicationFixture(t)
@@ -227,6 +229,7 @@ func mustGoalRow(t *testing.T, svc *Service) db.Agent {
 }
 
 func TestGoalPublicationKeepsCommittedRecordOrder(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"reentrant", "concurrent"} {
 		t.Run(mode, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -272,6 +275,7 @@ func TestGoalPublicationKeepsCommittedRecordOrder(t *testing.T) {
 }
 
 func TestGoalPublicationRetainsImmutableInputs(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, process := goalPublicationFixture(t)
 	update := goalPublicationUpdate("Immutable goal", 23)
 	budget, seconds, iterations := int64(24), int64(25), int32(26)
@@ -313,6 +317,7 @@ func TestGoalPublicationRetainsImmutableInputs(t *testing.T) {
 }
 
 func TestGoalPublicationProgressUsesStoredCreationTimePrecision(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	update := goalPublicationUpdate("Precise goal", 23)
 	update.NativeID = ""
@@ -352,6 +357,7 @@ func allowGoalNotificationWrites(t *testing.T, svc *Service) {
 }
 
 func TestGoalPublicationRetainsFailedNotificationForRetry(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	refuseGoalNotificationWrites(t, svc)
 	before := len(decodeAgentEvents(writer.testResponseWriter))
@@ -378,6 +384,7 @@ func TestGoalPublicationRetainsFailedNotificationForRetry(t *testing.T) {
 }
 
 func TestGoalPublicationRetriedNotificationDoesNotAttachProgressToReplayedReplacement(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, writer, services, _ := goalPublicationFixture(t)
 	refuseGoalNotificationWrites(t, svc)
 	services.UpsertGoal(goalPublicationUpdate("Goal A", 23))
@@ -469,6 +476,7 @@ func TestGoalPublicationProgressReadFailureKeepsDedupUnchanged(t *testing.T) {
 }
 
 func TestGoalPublicationRejectsExpiredLiveEffects(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"root", "session", "turn"} {
 		t.Run(change, func(t *testing.T) {
 			svc, _, writer, services, _ := goalPublicationFixture(t)
@@ -510,6 +518,7 @@ func TestGoalPublicationRejectsExpiredLiveEffects(t *testing.T) {
 }
 
 func TestGoalPublicationQueueReleasesExactEmptyIdentity(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	var originalQueue *goalPublicationQueue
 	writer.onEvent = func(event *leapmuxv1.AgentEvent) {
@@ -560,6 +569,7 @@ func TestGoalPublicationQueueReleasesExactEmptyIdentity(t *testing.T) {
 }
 
 func TestGoalPublicationReleasesClaimAfterPanic(t *testing.T) {
+	t.Parallel()
 	svc, _, writer, services, _ := goalPublicationFixture(t)
 	var panicked bool
 	writer.onEvent = func(event *leapmuxv1.AgentEvent) {

@@ -37,6 +37,7 @@ func registerThroughEnv(t *testing.T) (*registerEnv, *config.Config) {
 // transport failure, and a cancellation. The credentials and the worker
 // database stay in every case.
 func TestDeregisterPreservesCredentialsOnUncertainResult(t *testing.T) {
+	t.Parallel()
 	t.Run("an authentication refusal keeps the credentials", func(t *testing.T) {
 		env, cfg := registerThroughEnv(t)
 		state, err := cfg.LoadState()
@@ -69,6 +70,7 @@ func TestDeregisterPreservesCredentialsOnUncertainResult(t *testing.T) {
 // deletion, fails the LOCAL cleanup halfway, and requires the retry to
 // finish it without another active registration on the hub.
 func TestDeregisterRetriesAfterLocalCleanupFailure(t *testing.T) {
+	t.Parallel()
 	env, cfg := registerThroughEnv(t)
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
@@ -114,6 +116,7 @@ func rowIDofDeleted(t *testing.T, env *registerEnv, state *config.State) string 
 
 // Deregistering a machine with no registration or pending attempt succeeds.
 func TestDeregisterOfAnUnregisteredWorkerSucceeds(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	cfg := workerConfigOf(t, dataDir)
 	require.NoError(t, runWorkerDeregister([]string{"--data-dir", dataDir}))
@@ -122,6 +125,7 @@ func TestDeregisterOfAnUnregisteredWorkerSucceeds(t *testing.T) {
 }
 
 func TestDeregisterPreservesIncompleteNonemptyCredentials(t *testing.T) {
+	t.Parallel()
 	cfg := workerConfigOf(t, t.TempDir())
 	require.NoError(t, cfg.SaveState(&config.State{HubURL: "https://hub.example", WorkerID: "worker-without-token"}))
 	before, err := os.ReadFile(cfg.StatePath())
@@ -134,6 +138,7 @@ func TestDeregisterPreservesIncompleteNonemptyCredentials(t *testing.T) {
 }
 
 func TestDeregisterPreservesUnresolvedCommittedAttempt(t *testing.T) {
+	t.Parallel()
 	env, cfg := registerThroughEnv(t)
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
@@ -184,6 +189,7 @@ func TestWorkerDeregisterPrintsTheNextSteps(t *testing.T) {
 // A saved token that the Hub refuses fails with the steps that remove the
 // Worker without it, and the credentials stay.
 func TestWorkerDeregisterRefusedTokenHintsTheManualRemoval(t *testing.T) {
+	t.Parallel()
 	env := startRegisterEnv(t)
 	cfg := writeRegisteredStateAgainst(t, env.url)
 	err := runWorkerDeregister([]string{"--data-dir", cfg.DataDir})
@@ -244,10 +250,9 @@ func TestWorkerRegisterAndDeregisterJSONAndQuietFlags(t *testing.T) {
 	})
 
 	t.Run("deregister --json on unregistered worker reports not_registered and suppresses banner", func(t *testing.T) {
-		original := printModeBanner
 		var banners []string
-		printModeBanner = func(mode string) { banners = append(banners, mode) }
-		t.Cleanup(func() { printModeBanner = original })
+		runners := defaultCLIRunners()
+		runners.modes.printBanner = func(mode string) { banners = append(banners, mode) }
 
 		dataDir := t.TempDir()
 		var stdout, stderr bytes.Buffer
@@ -257,7 +262,7 @@ func TestWorkerRegisterAndDeregisterJSONAndQuietFlags(t *testing.T) {
 			strings.NewReader(""),
 			&stdout,
 			&stderr,
-			defaultCLIRunners(),
+			runners,
 		)
 		require.Equal(t, cli.ExitOK, code, stderr.String())
 		assert.Empty(t, banners, "--json must suppress the mode banner")

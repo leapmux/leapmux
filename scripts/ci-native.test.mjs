@@ -68,12 +68,16 @@ describe('native CI validation', () => {
     ])
   })
 
-  it.each(['test-frontend', 'test-frontend-native'])('builds the CLI before %s runs its command coverage test', (name) => {
-    const run = commands(readYaml('Taskfile.yaml').tasks, name)
-    const build = run.findIndex(cmd => cmd.startsWith('cd backend && go build ') && cmd.endsWith(' ./cmd/leapmux'))
+  it.each(['test-frontend', 'test-frontend-native'])('builds the lightweight CLI without building the frontend before %s runs its command coverage test', (name) => {
+    const tasks = readYaml('Taskfile.yaml').tasks
+    const reached = new Set()
+    const run = commands(tasks, name, reached)
+    const build = run.findIndex(cmd => cmd.startsWith('cd backend && go build ') && cmd.includes('-tags no_embed_frontend') && cmd.endsWith(' ./cmd/leapmux'))
     const tests = run.findIndex(cmd => cmd.startsWith('cd frontend && bun run test '))
     expect(build).toBeGreaterThanOrEqual(0)
     expect(tests).toBeGreaterThan(build)
+    expect(reached.has('build-frontend')).toBe(false)
+    expect(reached.has('embed-frontend')).toBe(false)
   })
 
   it('enables -trimpath in Taskfile GOFLAGS and Dockerfile so builds share GOCACHE across worktrees', () => {
@@ -107,11 +111,10 @@ describe('native CI validation', () => {
         : 'lint-desktop-cross-os')
       expect(hostLint).toContain(`cd ${module} && go vet ./...`)
       expect(hostLint.join('\n')).not.toContain('GOOS=')
-      for (const os of ['windows', 'linux', 'darwin']) {
-        expect(crossLint).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
-        expect(fullLint).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
-        expect(armTests).toContain(`cd ${module} && GOOS=${os} go vet ./...`)
-      }
+      const crossCommand = `node scripts/run-cross-os-vet.mjs ${module} windows linux darwin`
+      expect(crossLint).toContain(crossCommand)
+      expect(fullLint).toContain(crossCommand)
+      expect(armTests).toContain(crossCommand)
     }
   })
 
@@ -177,6 +180,9 @@ describe('native CI validation', () => {
     // Retain the production orchestration. Replace compilation with a recorder
     // so the fixture can fail each test command without native toolchains.
     // Keep the build and cache task calls and give each a recorded stage.
+    selected['prepare-backend'] = {
+      cmds: [],
+    }
     selected['build-test-tar-reader'] = {
       cmds: ['bun record.mjs tar-reader-build'],
     }
@@ -286,6 +292,25 @@ describe('native CI validation', () => {
         expect(JSON.stringify(definition), task).not.toContain(name)
     }
     expect(readFileSync(resolve(root, '.github/workflows/ci.yaml'), 'utf8')).not.toContain(name)
+  })
+
+  it('skips building and embedding the frontend on the service backend test shard', () => {
+    const tasks = readYaml('Taskfile.yaml').tasks
+    const shardCmds = tasks['test-native-backend-shard'].cmds
+    expect(shardCmds).toEqual([
+      {
+        task: 'prepare-backend-code',
+        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" = "service" ]',
+      },
+      {
+        task: 'prepare-backend',
+        if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" != "service" ]',
+      },
+      {
+        task: 'test-backend-no-docker-run',
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' },
+      },
+    ])
   })
 
   it('runs complete validation on Linux and native validation plus packaging on macOS and Windows', () => {

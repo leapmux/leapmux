@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Page } from '@playwright/test'
 import type { MockModelServer } from '../helpers/mockModelServer'
 import type { ModelScript } from '../helpers/modelScriptFixture'

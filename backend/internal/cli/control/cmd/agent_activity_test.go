@@ -338,6 +338,7 @@ func TestActivityFeed_ReportsAClosedAgentThatTheWorkerRejected(t *testing.T) {
 }
 
 func TestActivityRejection(t *testing.T) {
+	t.Parallel()
 	_, retried := activityRejection(&leapmuxv1.WatchRejection{EntityId: "a-1", Reason: leapmuxv1.WatchRejectionReason_WATCH_REJECTION_REASON_LOOKUP_FAILED})
 	assert.False(t, retried, "the subscription retries a failed lookup by itself")
 

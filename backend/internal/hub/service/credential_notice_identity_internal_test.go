@@ -19,6 +19,7 @@ import (
 // matters is the blank id: an actor the hub cannot identify reads as a third
 // party, so an unidentified issuer never silences the alarm.
 func TestIssuedByAnotherPerson_BlankIdKeepsTheAlarm(t *testing.T) {
+	t.Parallel()
 	owner := &store.User{ID: "user-1"}
 
 	t.Run("another administrator sends the alarm", func(t *testing.T) {

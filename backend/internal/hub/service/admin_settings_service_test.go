@@ -201,6 +201,7 @@ func setupAdminSettingsEnvRaw(t *testing.T, cfg *config.Config, opts ...settings
 }
 
 func TestAdminSettingsService_ListDescriptorsComplete(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	resp, err := env.client.ListSettings(authedReq(context.Background(), &leapmuxv1.ListSettingsRequest{}, env.token))
 	require.NoError(t, err)
@@ -235,6 +236,7 @@ func TestAdminSettingsService_ListDescriptorsComplete(t *testing.T) {
 }
 
 func TestAdminSettingsService_ValuesDefaultAndCustomized(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -284,6 +286,7 @@ func TestAdminSettingsService_ValuesDefaultAndCustomized(t *testing.T) {
 }
 
 func TestAdminSettingsService_RejectsOverlappingTrustedProxySelectors(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	_, err := env.client.UpdateSettings(authedReq(context.Background(), oneWrite(requestsource.KeyTrustedProxyRanges.Name(), `["192.0.2.0/24","192.0.2.7"]`), env.token))
 	require.Error(t, err)
@@ -304,6 +307,7 @@ func TestAdminSettingsService_RejectsOverlappingTrustedProxySelectors(t *testing
 // the clear until desc.Redacted scrubs it. Deleting either Redacted call
 // sends the secret to every admin client.
 func TestAdminSettingsService_SecretsNeverLeave(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -350,6 +354,7 @@ func TestAdminSettingsService_SecretsNeverLeave(t *testing.T) {
 // canonical one -- so the handler holds no per-key knowledge and the test
 // registers the rule exactly as the hub's wiring site does.
 func TestAdminSettingsService_EffectiveDiffersUnderDevMode(t *testing.T) {
+	t.Parallel()
 	// Dev mode runs with open signup as the read-time default, but the
 	// stored row (customized) stays false — the exact case effective_json
 	// exists for.
@@ -374,6 +379,7 @@ func TestAdminSettingsService_EffectiveDiffersUnderDevMode(t *testing.T) {
 }
 
 func TestAdminSettingsService_EmptyAndUnknownKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -429,6 +435,7 @@ func flattenKeys(byCategory map[string][]string) map[string]bool {
 // surface, and hiding a key that solo still reads makes it
 // unadministrable in the dialog AND in `leapmux control admin settings`.
 func TestAdminSettingsService_SoloOmitsHiddenInSolo(t *testing.T) {
+	t.Parallel()
 	hub := flattenKeys(listedKeysByCategory(t, &config.Config{}))
 	solo := flattenKeys(listedKeysByCategory(t, &config.Config{SoloMode: true}))
 
@@ -497,6 +504,7 @@ func TestAdminSettingsService_SoloOmitsHiddenInSolo(t *testing.T) {
 // Hiding the whole section would remove them from both the preferences
 // dialog and `leapmux control admin settings`.
 func TestAdminSettingsService_SoloSectionsGeneralSurvivesWithPublicURL(t *testing.T) {
+	t.Parallel()
 	solo := listedKeysByCategory(t, &config.Config{SoloMode: true})
 
 	assert.Equal(t, []string{
@@ -524,6 +532,7 @@ func TestAdminSettingsService_SoloSectionsGeneralSurvivesWithPublicURL(t *testin
 // limit", and the hub then runs on a real byte count. Reporting the
 // stored 0 as the effective value told an admin the pool was zero-sized.
 func TestAdminSettingsService_QueueBudgetEffectiveReportsResolvedBytes(t *testing.T) {
+	t.Parallel()
 	resolved := settings.QueueBudgetValue{
 		RelayBytes:      64 << 20,
 		WorkerBytes:     32 << 20,
@@ -561,6 +570,7 @@ func TestAdminSettingsService_QueueBudgetEffectiveReportsResolvedBytes(t *testin
 // Without a resolver (a hub that never started its pools, and every test
 // that does not exercise this) the stored document is the honest answer.
 func TestAdminSettingsService_QueueBudgetEffectiveFallsBackToStored(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	resp, err := env.client.ListSettings(authedReq(context.Background(), &leapmuxv1.ListSettingsRequest{}, env.token))
 	require.NoError(t, err)
@@ -578,6 +588,7 @@ func TestAdminSettingsService_QueueBudgetEffectiveFallsBackToStored(t *testing.T
 // next unauthenticated login does not have to write settings from its own
 // request handler.
 func TestAdminSettingsService_ResetAltchaReprovisions(t *testing.T) {
+	t.Parallel()
 	var calls int
 	env := setupAdminSettingsTestWithProvisioner(t, &config.Config{},
 		func(context.Context) error { calls++; return nil })
@@ -597,6 +608,7 @@ func TestAdminSettingsService_ResetAltchaReprovisions(t *testing.T) {
 // A provisioning failure must surface, not leave the caller believing the
 // row was restored.
 func TestAdminSettingsService_ResetAltchaReportsProvisionFailure(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestWithProvisioner(t, &config.Config{},
 		func(context.Context) error { return errors.New("keystore unavailable") })
 
@@ -617,6 +629,7 @@ func TestAdminSettingsService_ResetAltchaReportsProvisionFailure(t *testing.T) {
 // the dialog offered a destructive "reset all of timeouts" on ten rows
 // nobody touched.
 func TestAdminSettingsService_ValueJsonIsTheStoredHalfOnly(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -670,6 +683,7 @@ func settingValueByKey(t *testing.T, env *adminSettingsEnv, key string) *leapmux
 // admin CLI's `settings get` answered "unknown setting key" while
 // `settings set` succeeded.
 func TestAdminSettingsService_SoloRefusesWritingAHiddenKey(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{SoloMode: true})
 	ctx := context.Background()
 	hidden := settings.KeySignupEnabled.Name()
@@ -704,6 +718,7 @@ func TestAdminSettingsService_SoloRefusesWritingAHiddenKey(t *testing.T) {
 // secure cookie -- not from the dialog, and not from the admin CLI either,
 // because one predicate filters the listing and the write alike.
 func TestAdminSettingsService_SoloAdministersWhatItsSignInReads(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{SoloMode: true})
 	ctx := context.Background()
 
@@ -728,6 +743,7 @@ func TestAdminSettingsService_SoloAdministersWhatItsSignInReads(t *testing.T) {
 // learn that. The list holds exactly the restart-class keys the request
 // wrote, so a mixed write lists one and not the other.
 func TestAdminSettingsService_UpdateReportsRestartKeys(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 	hotKey, restartKey := settings.KeyTimeouts.Name(), settings.KeyQueueBudget.Name()
@@ -758,6 +774,7 @@ func TestAdminSettingsService_UpdateReportsRestartKeys(t *testing.T) {
 // previous value until it restarts, so ResetSettings reports restart_keys by
 // the same rule as UpdateSettings.
 func TestAdminSettingsService_ResetReportsRestartKeys(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 	hotKey, restartKey := settings.KeyTimeouts.Name(), settings.KeyQueueBudget.Name()
@@ -784,6 +801,7 @@ func TestAdminSettingsService_ResetReportsRestartKeys(t *testing.T) {
 // document must specify at least one secret field, and without the check a
 // secret half rewrote public fields.
 func TestAdminSettingsService_SecretHalfRequiresASecretField(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -806,6 +824,7 @@ func TestAdminSettingsService_SecretHalfRequiresASecretField(t *testing.T) {
 // destroyed the earlier keys, so the hub told the operator that the reset
 // failed while the selection and two provider rows were gone.
 func TestAdminSettingsService_ResetSettingsIsOneTransaction(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -844,6 +863,7 @@ func TestAdminSettingsService_ResetSettingsIsOneTransaction(t *testing.T) {
 // TestAdminSettingsService_ResetSettingsArgumentChecks pins the argument
 // refusals, which must match the single-key verb's.
 func TestAdminSettingsService_ResetSettingsArgumentChecks(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -872,6 +892,7 @@ func TestAdminSettingsService_ResetSettingsArgumentChecks(t *testing.T) {
 // overlaid it as if it were the public half. The refusal lives in the
 // Manager, so this handler and every other caller of the verb answer alike.
 func TestAdminSettingsService_UpdateSettingsArgumentChecks(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	ctx := context.Background()
 
@@ -920,6 +941,7 @@ func TestAdminSettingsService_UpdateSettingsArgumentChecks(t *testing.T) {
 // to every admin client. The captcha selection has exactly this shape -- it
 // returns another provider's value, secret half included.
 func TestAdminSettingsService_EffectiveRedactsTheRulesOwnValue(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsEnv(t, &config.Config{},
 		settings.WithEffective(settings.KeySMTP.Name(), func(*settings.Snapshot) (any, bool) {
 			return settings.SMTPValue{
@@ -962,6 +984,7 @@ func TestAdminSettingsService_EffectiveRedactsTheRulesOwnValue(t *testing.T) {
 // the rule returned. The document becomes "<undecodable>" instead, and the
 // listing still answers -- one broken rule must not fail the whole surface.
 func TestAdminSettingsService_EffectiveOfAWrongTypedRuleValue(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsEnv(t, &config.Config{},
 		settings.WithEffective(settings.KeySMTP.Name(), func(*settings.Snapshot) (any, bool) {
 			return 42, true
@@ -989,6 +1012,7 @@ func TestAdminSettingsService_EffectiveOfAWrongTypedRuleValue(t *testing.T) {
 // single-key verb, so deleting the batch verb's runAfterReset call passed
 // the suite.
 func TestAdminSettingsService_ResetSettingsRunsEachKeysAfterResetStep(t *testing.T) {
+	t.Parallel()
 	var calls int
 	env := setupAdminSettingsTestWithProvisioner(t, &config.Config{},
 		func(context.Context) error { calls++; return nil })
@@ -1013,6 +1037,7 @@ func TestAdminSettingsService_ResetSettingsRunsEachKeysAfterResetStep(t *testing
 // does on the single-key verb: the caller must not believe the row was
 // restored.
 func TestAdminSettingsService_ResetSettingsReportsAStepFailure(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestWithProvisioner(t, &config.Config{},
 		func(context.Context) error { return errors.New("keystore unavailable") })
 

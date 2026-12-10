@@ -148,6 +148,7 @@ func TestTerminalWaitSpec_RefusesACommandLineWithoutOneCondition(t *testing.T) {
 }
 
 func TestTextMatcher_MatchesASubstringOfOneLine(t *testing.T) {
+	t.Parallel()
 	match := containing(t, "PASS")
 	assert.True(t, match("--- PASS: TestX"))
 	assert.False(t, match("--- pass: TestX"), "the match is case sensitive")
@@ -155,18 +156,21 @@ func TestTextMatcher_MatchesASubstringOfOneLine(t *testing.T) {
 }
 
 func TestRegexMatcher_AnchorsAtTheEndsOfTheLine(t *testing.T) {
+	t.Parallel()
 	match := matching(t, "^DONE$")
 	assert.True(t, match("DONE"))
 	assert.False(t, match("$ make; echo DONE"), "the echoed command line does not match")
 }
 
 func TestNewScreenWatch_RefusesAScreenWithoutASize(t *testing.T) {
+	t.Parallel()
 	_, err := newScreenWatch(screenInfo(0, 24, ""), containing(t, "x"), false)
 	assert.Equal(t, cli.CodeInternal, cli.FromError(err).Code)
 	assert.Contains(t, err.Error(), "no size")
 }
 
 func TestNewScreenWatch_RefusesNilMatcher(t *testing.T) {
+	t.Parallel()
 	_, err := newScreenWatch(screenInfo(80, 24, ""), nil, false)
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeInternal, cli.FromError(err).Code)
@@ -225,6 +229,7 @@ func TestTerminalWaiterRecord(t *testing.T) {
 // The result keeps a copy of the exit code, so a later change of the record
 // does not change what the command prints.
 func TestTerminalWaiterRecord_CopiesTheExitCode(t *testing.T) {
+	t.Parallel()
 	record := &leapmuxv1.TerminalInfo{Status: terminalExited, ExitCode: int32Ptr(3)}
 	w := newTerminalWaiter("t-1", exitSpec)
 	w.record(record)
@@ -233,11 +238,13 @@ func TestTerminalWaiterRecord_CopiesTheExitCode(t *testing.T) {
 }
 
 func TestScreenWatch_MatchesTheScreenAtTheStart(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 80, 24, "ok  \r\nbuild ok\r\n$ ", containing(t, "build"))
 	assert.Equal(t, "build ok", requireCheck(t, w))
 }
 
 func TestScreenWatch_MatchesATextThatArrivesInTwoChunks(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 80, 24, "$ ", containing(t, "PASS"))
 	requireWrite(t, w, "PA")
 	assert.Empty(t, requireCheck(t, w))
@@ -255,6 +262,7 @@ func TestScreenWatch_DropsTheTrailingBlanksOfALine(t *testing.T) {
 }
 
 func TestScreenWatch_JoinsALineThatTheTerminalWrapped(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 10, 5, "", matching(t, `^0123456789abcdefghij$`))
 	requireWrite(t, w, "0123456789abcdefghij\r\n")
 	assert.Equal(t, "0123456789abcdefghij", requireCheck(t, w))
@@ -298,12 +306,14 @@ func TestScreenWatch_ReadsALineAboveTheScreenOnce(t *testing.T) {
 }
 
 func TestScreenWatch_ReadsTheAlternateScreen(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 20, 5, "PROMPT\r\n", containing(t, "MENU"))
 	requireWrite(t, w, "\x1b[?1049h\x1b[HMENU")
 	assert.Equal(t, "MENU", requireCheck(t, w))
 }
 
 func TestScreenWatch_ReadsTheNormalScreenAfterTheAlternateOne(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 20, 5, "", containing(t, "back"))
 	requireWrite(t, w, "\x1b[?1049h\x1b[Hfull screen")
 	assert.Empty(t, requireCheck(t, w))
@@ -330,12 +340,14 @@ func TestScreenWatch_FollowsAClearOfTheScrollback(t *testing.T) {
 }
 
 func TestScreenWatch_ResetReplacesTheWholeState(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 20, 5, "", containing(t, "SNAP"))
 	require.NoError(t, w.reset([]byte("SNAP\r\n$ ")))
 	assert.Equal(t, "SNAP", requireCheck(t, w))
 }
 
 func TestScreenWatch_ReturnsTheLowestLineThatMatches(t *testing.T) {
+	t.Parallel()
 	w := newTestScreen(t, 20, 5, "ok 1\r\nok 2\r\n", containing(t, "ok"))
 	assert.Equal(t, "ok 2", requireCheck(t, w))
 }
@@ -422,6 +434,7 @@ func TestAwaitScreenTextUsesTheGeometryBeforeNewOutput(t *testing.T) {
 }
 
 func TestScreenResizePreservesTheEligibleCellsOfAWrappedLine(t *testing.T) {
+	t.Parallel()
 	screen := newTestScreen(t, 4, 2, "0123456789AB\r\nP", matching(t, `^89AB$`))
 	assert.Equal(t, "89AB", requireCheck(t, screen))
 	screen.position.epoch, screen.position.revision = "screen", 1
@@ -456,6 +469,7 @@ func TestScreenTimelineReplaysSeveralResizesAtOneOffset(t *testing.T) {
 }
 
 func TestScreenWatchReportsGeometryThatCannotReconstructRetainedBytes(t *testing.T) {
+	t.Parallel()
 	info := screenInfo(12, 2, "READY")
 	info.ScreenTimeline = &leapmuxv1.TerminalScreenTimeline{
 		Base:        &leapmuxv1.TerminalScreenGeometry{Epoch: "screen", Offset: 5, Revision: 2, Cols: 12, Rows: 2},
@@ -552,6 +566,7 @@ func TestAwaitScreenText_MatchesTheLastOutputBeforeTheExit(t *testing.T) {
 }
 
 func TestAwaitScreenText_EndsWhenTheShellFailsToStart(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	spec := textSpec(t, "PASS")
 	screen := newTestScreen(t, 80, 24, "", spec.match)
@@ -593,6 +608,7 @@ func TestAwaitScreenText_ReturnsTheFailureOfTheFeed(t *testing.T) {
 }
 
 func TestAwaitScreenText_EndsWhenTheTimeoutPasses(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	clock := testutil.NewQuartzMock(t)
 	newTimer := clock.Trap().NewTimer(terminalWaitTimerTag)
@@ -1086,6 +1102,7 @@ func TestScreenEmulator_DiffVisibleScreen(t *testing.T) {
 }
 
 func TestWaitForScreen_PreOpenBaselineMatchesExistingOutputImmediately(t *testing.T) {
+	t.Parallel()
 	info := &leapmuxv1.TerminalInfo{
 		TerminalId:      "t-1",
 		Cols:            80,

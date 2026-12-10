@@ -16,6 +16,7 @@ import (
 )
 
 func TestWorkerRegisterPreservesIncompleteSavedCredentials(t *testing.T) {
+	t.Parallel()
 	complete := config.State{HubURL: "https://original-hub.example", WorkerID: "original-worker", AuthToken: "original-token"}
 	_, err := complete.GenerateKeypair()
 	require.NoError(t, err)

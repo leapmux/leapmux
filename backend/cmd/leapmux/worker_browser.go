@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,16 +25,6 @@ import (
 // store commands do: no Worker process needs to run. The Worker, CI, and the
 // -browser images share their install path, browser.Install.
 
-var (
-	// browserInstallPin replaces the embedded pin of this platform; nil
-	// selects it. The test of `install` replaces it with a fixture pin.
-	browserInstallPin *browser.Pin
-	// browserInstallHTTPClient downloads the archive; nil selects the client
-	// of browser.Install. The test replaces it with the client of a local
-	// HTTPS server.
-	browserInstallHTTPClient *http.Client
-)
-
 const (
 	// browserCheckTimeout limits `check`: the start of the browser, and with
 	// --stray-traffic the load of the page and the idle window.
@@ -45,7 +34,7 @@ const (
 )
 
 // newWorkerBrowserCommand builds `leapmux daemon worker browser`.
-func newWorkerBrowserCommand() *cobra.Command {
+func newWorkerBrowserCommand(deps modeDependencies) *cobra.Command {
 	group := cli.Group("browser", "Install and check the browser that this Worker runs for browser tabs")
 	group.Long = `Install and check the browser that this Worker runs for browser tabs.
 
@@ -55,9 +44,9 @@ first browser tab. These commands install that browser ahead of time, list the
 system packages that it needs on Debian and Ubuntu, and start it as the Worker
 does, to check that it runs.`
 	group.AddCommand(
-		newWorkerBrowserInstallCommand(),
+		newWorkerBrowserInstallCommand(deps),
 		newWorkerBrowserDepsCommand(),
-		newWorkerBrowserCheckCommand(),
+		newWorkerBrowserCheckCommand(deps),
 	)
 	return group
 }
@@ -96,7 +85,7 @@ func absolutePath(raw string) (string, error) {
 	return path, nil
 }
 
-func newWorkerBrowserInstallCommand() *cobra.Command {
+func newWorkerBrowserInstallCommand(deps modeDependencies) *cobra.Command {
 	var dir, link string
 	return newWorkerBrowserLeaf(cli.Leaf{
 		Use:   "install",
@@ -127,8 +116,8 @@ package there instead.`,
 	}, func(inv *cli.Invocation, cfg *config.Config) (any, error) {
 		opts := browser.InstallOptions{
 			Dir:        browser.DefaultChromeDir(),
-			Pin:        browserInstallPin,
-			HTTPClient: browserInstallHTTPClient,
+			Pin:        deps.browserInstallPin,
+			HTTPClient: deps.browserHTTPClient,
 			Prune:      browser.PruneUnused,
 		}
 		if dir != "" {
@@ -290,7 +279,7 @@ type browserDepsResult struct {
 
 func (r browserDepsResult) QuietLines() []string { return r.Packages }
 
-func newWorkerBrowserCheckCommand() *cobra.Command {
+func newWorkerBrowserCheckCommand(deps modeDependencies) *cobra.Command {
 	var exe string
 	var strayTraffic bool
 	return newWorkerBrowserLeaf(cli.Leaf{
@@ -339,7 +328,7 @@ anywhere else by itself.`,
 		defer cancel()
 		spinner := cli.StartSpinner(inv.Printer, "Starting the browser")
 		defer spinner.Stop()
-		return checkBrowser(ctx, availability.Executable, cfg.BrowserNoSandbox, strayTraffic, spinner)
+		return checkBrowser(ctx, availability.Executable, cfg.BrowserNoSandbox, strayTraffic, deps.checkStrayTrafficWindow(), spinner)
 	})
 }
 
@@ -364,7 +353,7 @@ func (r browserCheckResult) QuietLines() []string { return []string{r.Version} }
 
 // checkBrowser starts exe as the Worker does, and runs the stray-traffic
 // check when strayTraffic is set.
-func checkBrowser(ctx context.Context, exe string, noSandbox, strayTraffic bool, spinner *cli.Spinner) (any, error) {
+func checkBrowser(ctx context.Context, exe string, noSandbox, strayTraffic bool, strayTrafficWindow time.Duration, spinner *cli.Spinner) (any, error) {
 	// The browser's run directory goes into a directory of its own, never
 	// into the Worker's data directory: a manager removes every run directory
 	// of its data directory when it starts, which would remove the profile of
@@ -387,8 +376,8 @@ func checkBrowser(ctx context.Context, exe string, noSandbox, strayTraffic bool,
 	if !strayTraffic {
 		return result, nil
 	}
-	spinner.Update(fmt.Sprintf("Watching the browser's connections for %s", browser.StrayTrafficWindow))
-	report, err := m.CheckStrayTraffic(ctx, browser.StrayTrafficWindow)
+	spinner.Update(fmt.Sprintf("Watching the browser's connections for %s", strayTrafficWindow))
+	report, err := m.CheckStrayTraffic(ctx, strayTrafficWindow)
 	if err != nil {
 		return nil, browserUnavailable(err)
 	}

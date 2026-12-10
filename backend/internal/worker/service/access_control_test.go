@@ -220,6 +220,7 @@ func TestAccessControl_AgentHandlers_NotFound(t *testing.T) {
 
 	for _, tc := range agentHandlerCases {
 		t.Run(tc.method, func(t *testing.T) {
+			t.Parallel()
 			svc, d, w := setupTestService(t)
 
 			if tc.method == leapmuxv1connect.WorkerTabServiceCloseTabProcedure {
@@ -244,6 +245,7 @@ func TestAccessControl_AgentHandlers_EmptyID(t *testing.T) {
 
 	for _, tc := range agentHandlerCases {
 		t.Run(tc.method, func(t *testing.T) {
+			t.Parallel()
 			_, d, w := setupTestService(t)
 
 			dispatch(d, tc.method, tc.req(""), w)
@@ -259,6 +261,7 @@ func TestAccessControl_TerminalHandlers_NotFound(t *testing.T) {
 
 	for _, tc := range terminalHandlerCases {
 		t.Run(tc.method, func(t *testing.T) {
+			t.Parallel()
 			svc, d, w := setupTestService(t)
 
 			if tc.method == leapmuxv1connect.WorkerTabServiceCloseTabProcedure {
@@ -281,6 +284,7 @@ func TestAccessControl_TerminalHandlers_EmptyID(t *testing.T) {
 
 	for _, tc := range terminalHandlerCases {
 		t.Run(tc.method, func(t *testing.T) {
+			t.Parallel()
 			_, d, w := setupTestService(t)
 
 			dispatch(d, tc.method, tc.req(""), w)
@@ -763,6 +767,7 @@ func TestAccessControl_OwnerGuardedMethods_DenyOtherUser(t *testing.T) {
 
 	for _, tc := range ownerGuardedProbes {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			svc, d, w := setupTestService(t)
 			seedAgent(t, svc, "agent-1")
 			seedTerminal(t, svc, "term-1")

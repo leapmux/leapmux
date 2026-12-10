@@ -13,7 +13,6 @@ import (
 
 	"golang.org/x/net/html"
 
-	genfrontend "github.com/leapmux/leapmux/internal/hub/generated/frontend"
 	"github.com/leapmux/leapmux/internal/hub/httpsec"
 )
 
@@ -222,7 +221,7 @@ func UnknownAssetsPolicy() httpsec.Policy {
 func Policy() httpsec.Policy { return embeddedPolicy() }
 
 var embeddedPolicy = sync.OnceValue(func() httpsec.Policy {
-	publicFS, err := fs.Sub(genfrontend.PublicFS, "public")
+	publicFS, err := embeddedPublicFS()
 	if err != nil {
 		return failedPolicy(fmt.Errorf("open the embedded frontend: %w", err))
 	}

@@ -67,6 +67,7 @@ func newNetworkService(t *testing.T, cfg *config.Config, listen service.ListenRe
 }
 
 func TestAdminNetworkService_ReportsTheLiveListeners(t *testing.T) {
+	t.Parallel()
 	listen := fakeListenReporter{
 		baseTCP: []string{"127.0.0.1:4327"},
 		local:   []string{"unix:/tmp/hub.sock"},
@@ -107,6 +108,7 @@ func TestAdminNetworkService_ReportsTheLiveListeners(t *testing.T) {
 // the startup endpoints. Neither folds into the other, and a caller cannot
 // rewrite the reporter's record by mutating what it was handed.
 func TestAdminNetworkService_ReportsIndependentTCPAndLocalLists(t *testing.T) {
+	t.Parallel()
 	listen := fakeListenReporter{
 		baseTCP: []string{"127.0.0.1:4327", "127.0.0.1:9000"},
 		local:   []string{"unix:/tmp/hub.sock", "npipe:leapmux-hub"},
@@ -130,6 +132,7 @@ func TestAdminNetworkService_ReportsIndependentTCPAndLocalLists(t *testing.T) {
 // A hub that binds no TCP address reports an empty TCP list and keeps its
 // local endpoints: the desktop's ordinary state, not a failure.
 func TestAdminNetworkService_ALocalOnlyHubReportsNoTCPBases(t *testing.T) {
+	t.Parallel()
 	listen := fakeListenReporter{local: []string{"npipe:leapmux-hub"}}
 	svc, _, _ := newNetworkService(t, &config.Config{SoloMode: true, Listen: []string{"npipe:leapmux-hub"}}, listen)
 
@@ -143,6 +146,7 @@ func TestAdminNetworkService_ALocalOnlyHubReportsNoTCPBases(t *testing.T) {
 // The stored list is echoed CANONICALLY, so the picker matches an entry
 // against the address it offers whichever spelling the row holds.
 func TestAdminNetworkService_CanonicalisesTheConfiguredAddresses(t *testing.T) {
+	t.Parallel()
 	svc, _, set := newNetworkService(t, &config.Config{SoloMode: true}, fakeListenReporter{})
 	require.NoError(t, set.Update(context.Background(), settings.KeyExtraListenAddresses,
 		json.RawMessage(`{"addresses":[":4327","[::0]:9000"]}`)))
@@ -155,6 +159,7 @@ func TestAdminNetworkService_CanonicalisesTheConfiguredAddresses(t *testing.T) {
 // The picker needs the machine's addresses, and it needs them stable: a list
 // that reorders between two openings moves the entry under the pointer.
 func TestAdminNetworkService_ListsTheMachineInterfaces(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := newNetworkService(t, &config.Config{SoloMode: true}, fakeListenReporter{})
 
 	resp, err := svc.GetListenStatus(context.Background(), &leapmuxv1.GetListenStatusRequest{})
@@ -198,6 +203,7 @@ func stripZone(ip string) string {
 // than panic: the dialog can be opened at any moment. The base list then comes
 // from the configured bind set, with no local endpoints to report.
 func TestAdminNetworkService_ToleratesNoListenerSet(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := newNetworkService(t, &config.Config{SoloMode: true, Listen: []string{"127.0.0.1:4327"}}, nil)
 
 	resp, err := svc.GetListenStatus(context.Background(), &leapmuxv1.GetListenStatusRequest{})
@@ -261,6 +267,7 @@ func TestAdminNetworkService_TheFallbackSplitsTheConfiguredBindSet(t *testing.T)
 // empty machine: reporting no interfaces would make the picker offer only the
 // wildcard and look like a machine with no network.
 func TestAdminNetworkService_ReportsAnInterfaceReadFailure(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	require.NoError(t, bootstrap.Run(context.Background(), st, true))
 	svc := service.NewAdminNetworkService(service.AdminNetworkServiceDeps{
@@ -303,6 +310,7 @@ func systemInfoForSolo(t *testing.T, listen service.ListenReporter, ctx context.
 
 // SoloAccess gives each connection one exclusive access state.
 func TestGetSystemInfo_SoloAccessFollowsTheTransportAndThePassword(t *testing.T) {
+	t.Parallel()
 	loopbackOnly := fakeListenReporter{primary: "127.0.0.1:4327"}
 
 	assert.Equal(t, leapmuxv1.SoloAccess_SOLO_ACCESS_PASSWORD_SETUP,
@@ -320,6 +328,7 @@ func TestGetSystemInfo_SoloAccessFollowsTheTransportAndThePassword(t *testing.T)
 // TCP setup is restricted even on loopback. The listener set does not change
 // the authentication rule.
 func TestGetSystemInfo_PasswordSetupDoesNotDependOnListenerExposure(t *testing.T) {
+	t.Parallel()
 	loopbackOnly := fakeListenReporter{primary: "127.0.0.1:4327"}
 	exposed := fakeListenReporter{primary: ":4327", bound: []listenset.Bound{
 		{Addr: listenset.MustParse("*:4327"), Source: listenset.SourceListen},
@@ -337,6 +346,7 @@ func TestGetSystemInfo_PasswordSetupDoesNotDependOnListenerExposure(t *testing.T
 }
 
 func TestGetSystemInfo_SoloPasswordSet(t *testing.T) {
+	t.Parallel()
 	listen := fakeListenReporter{primary: "127.0.0.1:4327"}
 	ctx := tcpCtx("127.0.0.1")
 
@@ -347,11 +357,13 @@ func TestGetSystemInfo_SoloPasswordSet(t *testing.T) {
 // Every passkey ceremony is refused in solo, so offering one would give the
 // sign-in form a button that can only fail.
 func TestGetSystemInfo_PasskeysAreNeverRunnableInSolo(t *testing.T) {
+	t.Parallel()
 	info := systemInfoForSolo(t, fakeListenReporter{primary: "127.0.0.1:4327"}, tcpCtx("127.0.0.1"), true)
 	assert.False(t, info.GetPasskeyEnabled())
 }
 
 func TestGetSystemInfo_SoloHttpURLReflectsActiveTCPListener(t *testing.T) {
+	t.Parallel()
 	ipcCtx := ipcCtxForTest()
 
 	noTCP := systemInfoForSolo(t, fakeListenReporter{local: []string{"unix:/tmp/hub.sock"}}, ipcCtx, false)
@@ -367,6 +379,7 @@ func TestGetSystemInfo_SoloHttpURLReflectsActiveTCPListener(t *testing.T) {
 // The three fields are solo-only facts: a multi-user hub authenticates every
 // caller, and each account answers for its own password.
 func TestGetSystemInfo_TheSoloFieldsAreFalseOnAMultiUserHub(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	hubtestutil.CreateTestAdmin(t, st)
 	deps := servicetest.AuthServiceDeps(st, &config.Config{Listen: []string{":4327"}},
@@ -393,6 +406,7 @@ func TestGetSystemInfo_TheSoloFieldsAreFalseOnAMultiUserHub(t *testing.T) {
 // and could never latch: one indexed miss on every page load, for ever, on a
 // deployment with no solo rule to decide.
 func TestGetSystemInfo_DoesNotReadTheSoloAccountOnAMultiUserHub(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	hubtestutil.CreateTestAdmin(t, st)
 	counted := &countingUserStore{Store: st}

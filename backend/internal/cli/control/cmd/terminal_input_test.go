@@ -248,6 +248,7 @@ func TestTerminalSendLong(t *testing.T) {
 }
 
 func TestWrapWords(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "", wrapWords("", 10))
 	assert.Equal(t, "", wrapWords("   ", 10))
 	assert.Equal(t, "one two", wrapWords("one  two", 10))

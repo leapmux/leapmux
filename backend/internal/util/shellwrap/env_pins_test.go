@@ -52,6 +52,9 @@ func TestReusableEnvironmentDropsOnlyTheCurrentLaunchPins(t *testing.T) {
 
 func TestPinnedEnvironmentSurvivesAProfileWithoutLeakingTransportVariables(t *testing.T) {
 	t.Parallel()
+	if testing.Short() && os.Getenv(requiredProfileShellsEnv) == "" {
+		t.Skip("skipping real-shell profile integration test in -short mode")
+	}
 	shell, err := exec.LookPath("zsh")
 	if err != nil {
 		t.Skip("zsh is not installed")
@@ -123,6 +126,9 @@ func testPinVariableNames() []string {
 
 func TestPinnedEnvironmentRunsInEveryInstalledShell(t *testing.T) {
 	t.Parallel()
+	if testing.Short() && os.Getenv(requiredProfileShellsEnv) == "" {
+		t.Skip("skipping multi-shell integration test in -short mode")
+	}
 	binary, err := os.Executable()
 	require.NoError(t, err)
 	for _, name := range []string{"sh", "bash", "zsh", "fish", "nu", "pwsh", "csh", "tcsh", "xonsh"} {
@@ -176,6 +182,9 @@ func TestCshPinNamesStayWithinTheVariableLimitAfterCollisions(t *testing.T) {
 
 func TestFishPinnedEnvironmentAndConditionalArguments(t *testing.T) {
 	t.Parallel()
+	if testing.Short() && os.Getenv(requiredProfileShellsEnv) == "" {
+		t.Skip("skipping real-shell integration test in -short mode")
+	}
 	shell, err := exec.LookPath("fish")
 	if err != nil {
 		t.Skip("fish is not installed")

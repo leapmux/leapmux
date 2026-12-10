@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { TerminalInstance } from '~/lib/terminal'
 import type { TerminalTab } from '~/stores/tab.types'
 import { render, waitFor } from '@solidjs/testing-library'

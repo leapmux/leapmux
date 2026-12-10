@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Terminal } from '@xterm/xterm'
 import type { Mock } from 'vitest'
 import type { CopyTextOptions } from './clipboard'

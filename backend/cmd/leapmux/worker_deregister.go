@@ -28,13 +28,13 @@ type workerDeregisterResult struct {
 	StatePath string `json:"state_path"`
 }
 
-func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerCredentialOptions, files workerRegistrationFiles) (*workerDeregisterResult, error) {
+func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Config, commandOptions workerCredentialOptions, files workerRegistrationFiles, printBanner func(string)) (*workerDeregisterResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	out := lifecycleProseOut(printer)
 	if printer == nil || printer.Format == cli.FormatText {
-		printModeBanner("worker")
+		printBanner("worker")
 	}
 	logging.Setup()
 	ctx, cancel := context.WithTimeout(ctx, commandOptions.timeout)

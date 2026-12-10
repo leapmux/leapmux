@@ -277,6 +277,7 @@ func TestNewAdminUserServiceRequiresCredentialNotices(t *testing.T) {
 }
 
 func TestAdminUserService_GetUser_Selector(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -309,6 +310,7 @@ func TestAdminUserService_GetUser_Selector(t *testing.T) {
 }
 
 func TestAdminUserService_CreateUser_RefusalsAndHappyPath(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -355,6 +357,7 @@ func TestAdminUserService_CreateUser_RefusalsAndHappyPath(t *testing.T) {
 }
 
 func TestAdminUserService_DeleteUser_ForceAndCredentialRevocation(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -420,6 +423,7 @@ func TestAdminUserService_DeleteUser_ForceAndCredentialRevocation(t *testing.T) 
 }
 
 func TestAdminUserService_IssueAndRevokeAPIToken(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -484,6 +488,7 @@ func TestAdminUserService_IssueAndRevokeAPIToken(t *testing.T) {
 // mint writes: the administrator ceremony, distinct from the two OAuth
 // exchanges, so a swapped constant fails here.
 func TestAdminUserService_IssueAPITokenRecordsItsCeremony(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -507,6 +512,7 @@ func TestAdminUserService_IssueAPITokenRecordsItsCeremony(t *testing.T) {
 // collision, because "already in use" against the wrong field sends the
 // operator to change the wrong thing.
 func TestAdminUserService_UpdateUser_EmailRules(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -603,6 +609,7 @@ func setupAdminUserTestWithSettingsUnelevated(t *testing.T) *adminUserEnv {
 }
 
 func TestAdminUserService_CreateUserRequiresEmailWhenVerificationRequired(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTestWithSettings(t)
 	client, session := env.client, env.token
 
@@ -638,6 +645,7 @@ func TestAdminUserService_CreateUserRequiresEmailWhenVerificationRequired(t *tes
 // verb, in the bare form and in the paired {email, email_verified:false}
 // form alike, so the account's live credentials are torn down with it.
 func TestAdminUserService_LoweringEmailVerifiedIsAllowedForAdmins(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -674,6 +682,7 @@ func TestAdminUserService_LoweringEmailVerifiedIsAllowedForAdmins(t *testing.T) 
 // The paired form an earlier bug shipped -- {email, email_verified:false}
 // taking the UNFENCED branch -- must still take the fenced one.
 func TestAdminUserService_LoweringWithAnAddressChangeStaysFenced(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -711,6 +720,7 @@ func TestAdminUserService_LoweringWithAnAddressChangeStaysFenced(t *testing.T) {
 // the write through a different store call and the RPC still reports
 // success while the demoted admin's sessions keep admin-era access.
 func TestAdminUserService_SetUserAdmin_FencesADemotedUser(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -753,6 +763,7 @@ func TestAdminUserService_SetUserAdmin_FencesADemotedUser(t *testing.T) {
 // no reason for the flag and so could not tell a confirmation from an
 // invariant. Removing the force removes the repair and the gap together.
 func TestAdminUserService_SetUserAdmin_LeavesEmailVerificationAlone(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -784,6 +795,7 @@ func TestAdminUserService_SetUserAdmin_LeavesEmailVerificationAlone(t *testing.T
 // The other half of the rule: a demotion must NOT un-verify an address the
 // user really did confirm, because the row records no pre-promotion value.
 func TestAdminUserService_SetUserAdmin_DemotionKeepsAConfirmedAddress(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -815,6 +827,7 @@ func ptrBool(b bool) *bool { return &b }
 // deleted CLI tests pinned: the user filter, the revoked filter, the
 // soft-deleted-owner scope, and the cursor refusal.
 func TestAdminUserService_TokenListings(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -884,6 +897,7 @@ func TestAdminUserService_TokenListings(t *testing.T) {
 // TestAdminUserService_ListSessions_OmittedLimitReturnsRows pins the same
 // page-size guarantee on the session listing.
 func TestAdminUserService_ListSessions_OmittedLimitReturnsRows(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -933,6 +947,7 @@ func walkUserPages(t *testing.T, env *adminUserEnv, query string) []string {
 // most the limit, each cursor reaches the next page, and the walk reads every
 // matching account once.
 func TestAdminUserService_ListUsers_PagesThroughEveryAccount(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	carol := storetest.SeedUser(t, env.st, "pagercarol")
 	dave := storetest.SeedUser(t, env.st, "pagerdave")
@@ -969,6 +984,7 @@ func uniqueStrings(in []string) map[string]struct{} {
 // request fields this listing takes: the selector addresses one account, and
 // the page walks that account's sessions.
 func TestAdminUserService_ListUserSessions_SelectsOneUserAndPages(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -1019,6 +1035,7 @@ func TestAdminUserService_ListUserSessions_SelectsOneUserAndPages(t *testing.T) 
 }
 
 func TestAdminUserService_SessionListsCarryNoSessionSecret(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	session, _ := hubtestutil.LoginWithoutWindow(t, env.st, hubtestutil.TestSecretHasher(), "admin", "adminpass123", auth.DefaultSessionDuration)
 	second := session.Token
@@ -1050,6 +1067,7 @@ func TestAdminUserService_SessionListsCarryNoSessionSecret(t *testing.T) {
 // token of a now-unverified account live, while `{email_verified:false}`
 // alone fenced them.
 func TestAdminUserService_LoweringEmailVerifiedAlwaysFences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	generationAfter := func(t *testing.T, req *leapmuxv1.UpdateUserRequest) (int64, int64) {
@@ -1090,6 +1108,7 @@ func TestAdminUserService_LoweringEmailVerifiedAlwaysFences(t *testing.T) {
 // then denies every Admin* procedure to the account. Another live administrator
 // must remain, even when the request confirms self-demotion with force.
 func TestAdminUserService_SetUserAdminRefusesSelfDemotion(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 	createRetainedAdministrator(t, env.st)
@@ -1119,6 +1138,7 @@ func TestAdminUserService_SetUserAdminRefusesSelfDemotion(t *testing.T) {
 // guard's scope: it is about the CALLER's own access, so demoting another
 // administrator needs no force.
 func TestAdminUserService_SetUserAdminAllowsDemotingSomeoneElse(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -1139,6 +1159,7 @@ func TestAdminUserService_SetUserAdminAllowsDemotingSomeoneElse(t *testing.T) {
 // to roughly 18 days, passes the `ttl <= 0` guard, and mints a bearer that
 // expires 634 years before the operator asked.
 func TestAdminUserService_IssueAPITokenTTLCeiling(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -1167,6 +1188,7 @@ func TestAdminUserService_IssueAPITokenTTLCeiling(t *testing.T) {
 // sibling verb takes, so an operator does not have to remember a third
 // spelling for this one verb.
 func TestAdminUserService_IssueAPITokenTakesTheSharedSelector(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -1198,6 +1220,7 @@ func TestAdminUserService_IssueAPITokenTakesTheSharedSelector(t *testing.T) {
 // The refusal carries the elevation marker, so a browser opens the prompt
 // rather than reading it as a dead session.
 func TestAdminUserService_IssueAPITokenNeedsAnElevatedSession(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTestUnelevated(t)
 	ctx := context.Background()
 
@@ -1239,6 +1262,7 @@ func TestAdminUserService_IssueAPITokenNeedsAnElevatedSession(t *testing.T) {
 // the year was unrecoverable. Nothing in the response or the admin listing
 // reported the change.
 func TestAdminUserService_IssueAPITokenTTLPicksTheCredentialKind(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("no ttl mints the renewing kind", func(t *testing.T) {
@@ -1285,6 +1309,7 @@ func TestAdminUserService_IssueAPITokenTTLPicksTheCredentialKind(t *testing.T) {
 // the owner opening Preferences was missing from the one path that most
 // needed it.
 func TestAdminUserService_IssueAPITokenNotifiesTheOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -1316,6 +1341,7 @@ var adminConsentGrant = "admin:read admin:users " + authscope.NonAdminGrant().St
 // file the whole of the check for the most consequential verb on this
 // surface: a stolen file minted itself fresh admin-scoped credentials.
 func TestAdminUserService_IssueAPITokenAdmitsAnElevatedBearer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -1380,6 +1406,7 @@ func TestAdminUserService_IssueAPITokenAdmitsAnElevatedBearer(t *testing.T) {
 // gate above it answers from a CACHED UserInfo, and what the mint writes
 // outlives the session by months.
 func TestAdminUserService_IssueAPITokenRefusesWithdrawnAuthority(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// An administrator REVOKED the acting session. Absence alone cannot
@@ -1482,6 +1509,7 @@ func registerThirdPartyElevatedAdminApp(t *testing.T, env *adminUserEnv) string 
 // an elevated API credential with admin:users scope (and prompt an un-elevated
 // credential to complete step-up).
 func TestAdminUserService_DurableAuthorityVerbsNeedAnElevatedSession(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	for name, call := range map[string]func(context.Context, *adminUserEnv, string) error{
@@ -1617,6 +1645,7 @@ func TestAdminUserService_DurableAuthorityVerbsNeedAnElevatedSession(t *testing.
 // restricted. The classification record in admin_procedures_internal_test.go
 // states the decision; this observes the handler.
 func TestAdminUserService_CredentialGuardedVerbsNeedAProvenFactor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	// The verbs that take requireElevatedActor: an elevated bearer passes.
@@ -1757,6 +1786,7 @@ func TestAdminUserService_CredentialGuardedVerbsNeedAProvenFactor(t *testing.T) 
 // last, so a chain of self-issued credentials terminates at the browser
 // consent that started it instead of running for ever.
 func TestAdminUserService_IssueAPITokenClampsABearerMintedCredential(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -1796,6 +1826,7 @@ func TestAdminUserService_IssueAPITokenClampsABearerMintedCredential(t *testing.
 // Blaming both unconditionally produced `username "bob" or email "" is
 // already taken` for a create with no email at all.
 func TestAdminUserService_CreateUserConflictIdentifiesOnlyTheSuppliedField(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -1818,6 +1849,7 @@ func TestAdminUserService_CreateUserConflictIdentifiesOnlyTheSuppliedField(t *te
 // unconditionally produced `username "bob" or email "" is already taken`
 // for a create with no email at all.
 func TestUserConflictErrorIdentifiesOnlyTheSuppliedFields(t *testing.T) {
+	t.Parallel()
 	conflict := store.ErrConflict
 
 	both := service.UserConflictErrorForTest(conflict, "bob", "bob@example.com")
@@ -1914,6 +1946,7 @@ func setupResetPasswordTest(t *testing.T) *resetPasswordEnv {
 // Each refusal must also leave the password ALONE: a verb that refuses the
 // request after it wrote the hash would be worse than one that never ran.
 func TestAdminUserService_ResetPassword_Selector(t *testing.T) {
+	t.Parallel()
 	env := setupResetPasswordTest(t)
 	ctx := context.Background()
 
@@ -1945,6 +1978,7 @@ func TestAdminUserService_ResetPassword_Selector(t *testing.T) {
 // halves of the selector reach the same write: the old password stops
 // working and the new one starts.
 func TestAdminUserService_ResetPassword_ByIDAndByUsername(t *testing.T) {
+	t.Parallel()
 	env := setupResetPasswordTest(t)
 	ctx := context.Background()
 
@@ -1978,6 +2012,7 @@ func TestAdminUserService_ResetPassword_ByIDAndByUsername(t *testing.T) {
 // that the RPC runs the SAME validator the browser mirrors, so a password
 // the form would refuse cannot arrive through the CLI instead.
 func TestAdminUserService_ResetPassword_RefusesAPasswordThePolicyRefuses(t *testing.T) {
+	t.Parallel()
 	env := setupResetPasswordTest(t)
 	ctx := context.Background()
 
@@ -2013,6 +2048,7 @@ func TestAdminUserService_ResetPassword_RefusesAPasswordThePolicyRefuses(t *test
 // caches and channels before the revocation watcher's next sweep — up to two
 // seconds later, during which the old credential would still be served.
 func TestAdminUserService_ResetPassword_TearsDownEveryCredential(t *testing.T) {
+	t.Parallel()
 	env := setupResetPasswordTest(t)
 	ctx := context.Background()
 
@@ -2067,6 +2103,7 @@ func TestAdminUserService_ResetPassword_TearsDownEveryCredential(t *testing.T) {
 // the account with no password at all: `password_set` must flip, or the
 // user still cannot log in with what the administrator just handed them.
 func TestAdminUserService_ResetPassword_SetsAPasswordForAnOAuthOnlyUser(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -2104,6 +2141,7 @@ func TestAdminUserService_ResetPassword_SetsAPasswordForAnOAuthOnlyUser(t *testi
 // The case warms that cache first, which leaves the effect as the only
 // thing that can end the credential.
 func TestAdminUserService_ResetPassword_SelfResetEndsTheActingSession(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -2155,6 +2193,7 @@ func TestAdminUserService_ResetPassword_SelfResetEndsTheActingSession(t *testing
 // account, whether called from an elevated CLI bearer (revoking the acting
 // bearer itself) or from an elevated browser session.
 func TestAdminUserService_ResetPassword_KillsTheAccountsAPITokens(t *testing.T) {
+	t.Parallel()
 	t.Run("from an elevated CLI bearer revokes the acting bearer", func(t *testing.T) {
 		env := setupAdminUserTest(t)
 		ctx := context.Background()
@@ -2237,6 +2276,7 @@ func TestAdminUserService_ResetPassword_KillsTheAccountsAPITokens(t *testing.T) 
 // Promoting somebody does not confirm their address, so it does not raise
 // the flag either. The privilege and the fact are separate.
 func TestAdminUserService_SetUserAdmin_DoesNotMarkEmailVerified(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -2265,6 +2305,7 @@ func TestAdminUserService_SetUserAdmin_DoesNotMarkEmailVerified(t *testing.T) {
 // Creating an administrator does not confirm their address either: the
 // operator's own EmailVerified is what lands.
 func TestAdminUserService_CreateUser_AdminDoesNotForceEmailVerified(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 
@@ -2286,6 +2327,7 @@ func TestAdminUserService_CreateUser_AdminDoesNotForceEmailVerified(t *testing.T
 }
 
 func TestAdminUserService_ResetPassword_DeletesPasskeys(t *testing.T) {
+	t.Parallel()
 	env := setupResetPasswordTest(t)
 	ctx := context.Background()
 
@@ -2315,6 +2357,7 @@ func TestAdminUserService_ResetPassword_DeletesPasskeys(t *testing.T) {
 // recovery route to whatever address the request carried. The change must
 // also FENCE, because lowering email_verified reduces the user's auth gate.
 func TestAdminUserService_AddressChangeLowersEmailVerified(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2347,6 +2390,7 @@ func TestAdminUserService_AddressChangeLowersEmailVerified(t *testing.T) {
 // same request raise the flag, so an admin who genuinely confirmed the new
 // address out of band is not forced through a second call.
 func TestAdminUserService_AddressChangeKeepsAnExplicitVerification(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2383,6 +2427,7 @@ func TestAdminUserService_AddressChangeKeepsAnExplicitVerification(t *testing.T)
 // exemption (auth.EmailVerificationFacts.Satisfied), which is the same derivation
 // at the right altitude.
 func TestAdminUserService_AdminAddressChangeIsUnverified(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2420,6 +2465,7 @@ func TestAdminUserService_AdminAddressChangeIsUnverified(t *testing.T) {
 // that can ever arrive. There is no new address for anybody to confirm, so
 // there is nothing to distrust.
 func TestAdminUserService_ClearingEmailKeepsVerified(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2447,6 +2493,7 @@ func TestAdminUserService_ClearingEmailKeepsVerified(t *testing.T) {
 // confirmed address, and NormalizeEmail is the folding the write path uses,
 // so the confirmation still holds.
 func TestAdminUserService_RewritingTheSameAddressKeepsVerified(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2479,6 +2526,7 @@ func TestAdminUserService_RewritingTheSameAddressKeepsVerified(t *testing.T) {
 // exactly like one that replaces another, so it must not land verified --
 // and a verified address is a valid self-service account-recovery target.
 func TestAdminUserService_SettingAFirstEmailIsUnverified(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2519,6 +2567,7 @@ func TestAdminUserService_SettingAFirstEmailIsUnverified(t *testing.T) {
 // with no address a code can ever reach. That is the exact state the guard's
 // own comment says must not be minted.
 func TestAdminUserService_ClearingEmailAndLoweringVerifiedTogetherIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTestWithSettings(t)
 
@@ -2569,6 +2618,7 @@ func TestAdminUserService_ClearingEmailAndLoweringVerifiedTogetherIsRefused(t *t
 // the same column and cleaned nothing -- and it caps nothing either, while
 // MySQL declares the column VARCHAR(255) where SQLite and Postgres use TEXT.
 func TestAdminUserService_IssueAPITokenCleansTheInstallationName(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
@@ -2669,6 +2719,7 @@ func TestListAPITokens_ReportsWhatEachCredentialReaches(t *testing.T) {
 // narrows to the registration's ceiling and refuses rather than narrowing
 // silently, exactly as the consent and refresh legs do.
 func TestAdminUserService_IssueAPITokenResolvesTheRegistration(t *testing.T) {
+	t.Parallel()
 	env := setupAdminUserTest(t)
 	ctx := context.Background()
 

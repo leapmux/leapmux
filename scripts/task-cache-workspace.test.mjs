@@ -11,6 +11,7 @@ describe('task build cache workspace manifests', () => {
   it.each([
     'generate-sqlc-hub',
     'generate-sqlc-worker',
+    'build-cli-commands',
     'build-backend',
     'build-backend-docker',
     'build-desktop-sidecar',

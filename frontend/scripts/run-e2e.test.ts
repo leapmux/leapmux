@@ -1162,12 +1162,12 @@ describe('end-to-end launcher', () => {
     expect(calls).toEqual([])
   })
 
-  it('uses the cached backend build and keeps serial discovery and execution in development mode', async () => {
+  it('uses the cached backend build without flipping LEAPMUX_DEV and keeps serial discovery and execution', async () => {
     processes()
     expect(await runE2E(['--workers=1', '--grep', 'a pattern with spaces'], projectRoot)).toBe(0)
     expect(calls[0]?.args).toEqual(['build-backend'])
     expect(calls).toHaveLength(3)
-    expect(calls.every(call => call.env.LEAPMUX_DEV === '1')).toBe(true)
+    expect(calls.every(call => call.env.LEAPMUX_DEV === '')).toBe(true)
     expect(calls[1]?.args).toContain('--list')
     for (const child of calls.slice(1))
       expect(child.args.slice(-2)).toEqual(['--grep', 'a pattern with spaces'])

@@ -463,6 +463,7 @@ func TestRunAgentStartupRespond_ReusesOneChannelOverHub(t *testing.T) {
 }
 
 func TestNewAgentOpsCommandMetadata(t *testing.T) {
+	t.Parallel()
 	startup := newAgentStartupCommand()
 	for _, subName := range []string{"approve", "cancel"} {
 		sub, _, err := startup.Find([]string{subName})

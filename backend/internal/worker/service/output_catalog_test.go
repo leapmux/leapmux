@@ -114,6 +114,7 @@ func TestCatalogRetryKeepsAnotherPreparedConfirmation(t *testing.T) {
 }
 
 func TestCatalogProviderSampleCanPublishTheSameSink(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"catalog confirmation", "active status"} {
 		t.Run(operation, func(t *testing.T) {
 			var process *catalogObservationAgent
@@ -164,6 +165,7 @@ func TestCatalogProviderSampleCanPublishTheSameSink(t *testing.T) {
 }
 
 func TestCatalogQueuedInputDispatchCanPublishTheSameSink(t *testing.T) {
+	t.Parallel()
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	svc.Output.WaitActivityRefreshes()
@@ -196,6 +198,7 @@ func TestCatalogQueuedInputDispatchCanPublishTheSameSink(t *testing.T) {
 }
 
 func TestCatalogCloseReaderCanPublishTheSameSink(t *testing.T) {
+	t.Parallel()
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	finish := holdCloseBeforeTeardown(t, svc, "agent-1")
@@ -229,6 +232,7 @@ func TestCatalogCloseReaderCanPublishTheSameSink(t *testing.T) {
 }
 
 func TestSettingsStartupReaderCanReplaceTheRoot(t *testing.T) {
+	t.Parallel()
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA)
 	sink := requireRootOutputSink(t, svc.Output, "agent-1")
 	svc.Output.WaitActivityRefreshes()
@@ -256,6 +260,7 @@ func TestSettingsStartupReaderCanReplaceTheRoot(t *testing.T) {
 }
 
 func TestCatalogNestedNoOpPreservesTheLatestSample(t *testing.T) {
+	t.Parallel()
 	var process *catalogObservationAgent
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA, func(underlying agent.Agent) agent.Agent {
 		process = &catalogObservationAgent{Agent: underlying}
@@ -288,6 +293,7 @@ func TestCatalogNestedNoOpPreservesTheLatestSample(t *testing.T) {
 }
 
 func TestCatalogConcurrentSamplesPreserveAdmissionOrder(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	var process *catalogObservationAgent
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA, func(underlying agent.Agent) agent.Agent {
@@ -575,6 +581,7 @@ func TestSettingsCASExhaustionLogsAfterAdmission(t *testing.T) {
 }
 
 func TestCatalogSourceReplacementDuringProviderSample(t *testing.T) {
+	t.Parallel()
 	var process *catalogObservationAgent
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA, func(underlying agent.Agent) agent.Agent {
 		process = &catalogObservationAgent{Agent: underlying}
@@ -604,6 +611,7 @@ func TestCatalogSourceReplacementDuringProviderSample(t *testing.T) {
 }
 
 func TestCatalogPreparationUsesTheChangedRow(t *testing.T) {
+	t.Parallel()
 	var process *catalogObservationAgent
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA, func(underlying agent.Agent) agent.Agent {
 		process = &catalogObservationAgent{Agent: underlying}

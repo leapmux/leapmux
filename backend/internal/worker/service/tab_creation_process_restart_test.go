@@ -27,6 +27,7 @@ const creationCrashChild = "LEAPMUX_TEST_CREATION_CRASH_CHILD"
 
 // TestCreationRestart_FileProcessHelper runs only in the subprocess below.
 func TestCreationRestart_FileProcessHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(creationCrashChild) != "1" {
 		return
 	}

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { TouchTap } from './browserInputEvents'
 import type { BrowserInputBatch } from './browserInputQueue'
 import type { BrowserInputEvent } from '~/generated/proto/leapmux/v1/browser_pb'

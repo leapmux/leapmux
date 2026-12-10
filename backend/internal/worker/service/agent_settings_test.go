@@ -2008,6 +2008,7 @@ func TestSettingsResponseSettlements_ReportsConfirmedRemovalAndUnresolvedValue(t
 // from the one LeapMux stamped for a new session, and every fallback that turns on that
 // difference then reads the wrong answer.
 func TestApplySettingsViaRestartCarriesSafeDefaultProvenance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
 	agentID := "copilot-restart-provenance"

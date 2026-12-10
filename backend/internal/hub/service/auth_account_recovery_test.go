@@ -586,6 +586,7 @@ func tokenHashForTest(token string) string {
 // token (which would invalidate the link the first email still carries and
 // flood the inbox), and the first token must still complete.
 func TestRequestAccountRecovery_CooldownKeepsPreviousLink(t *testing.T) {
+	t.Parallel()
 	sender := &mailSenderDouble{}
 	client, st := setupAccountRecoveryAuthServiceConfigured(t, sender, seedSMTP)
 
@@ -625,6 +626,7 @@ func TestRequestAccountRecovery_CooldownKeepsPreviousLink(t *testing.T) {
 // the issued-at column, so burning the budget the holder already owns
 // cannot hurry the next email.
 func TestRequestAccountRecovery_BurnedBudgetKeepsCooldown(t *testing.T) {
+	t.Parallel()
 	sender := &mailSenderDouble{}
 	client, st := setupAccountRecoveryAuthServiceConfigured(t, sender, seedSMTP)
 	ctx := context.Background()
@@ -669,6 +671,7 @@ func TestRequestAccountRecovery_BurnedBudgetKeepsCooldown(t *testing.T) {
 // transport chain specifies the relay host and port, and that detail stays in
 // the server log, never in the client response.
 func TestSignUp_MailFailureDoesNotLeakTransportDetails(t *testing.T) {
+	t.Parallel()
 	sender := &mailSenderDouble{err: errors.New("dial tcp smtp.secret-relay.example:587: connection refused")}
 	client, _ := setupAccountRecoveryAuthServiceConfigured(t, sender, seedSMTP)
 
@@ -810,6 +813,7 @@ func TestRequestAccountRecovery_UsesTheServiceClock(t *testing.T) {
 // silently demanding a password that no longer exists, which locks the owner
 // out of every TCP address at once.
 func TestSoloRefusesEveryPathThatCanClearAPassword(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	require.NoError(t, bootstrap.Run(context.Background(), st, true))
 	// A LIVE password, because that is what the premise protects. The

@@ -9,6 +9,7 @@
 //     [--base DIR] [--cwd-staging] \
 //     [--copy SRC DEST]... \
 //     [--brotli-only GLOB]... \
+//     [--brotli-quality N] \
 //     --out SRC DEST [--out SRC DEST]... \
 //     [-- GENERATOR ARG...]
 //
@@ -27,6 +28,7 @@
 //                       to each --out root) only as Brotli-compressed `<file>.br`
 //                       files, omitting the uncompressed file and pruning any stale
 //                       uncompressed copy at the destination. Repeatable.
+//   --brotli-quality N  Brotli compression quality (0..11, default 9) for --brotli-only.
 //   --out SRC DEST  Publish STAGING/SRC into DEST (repeatable). SRC is relative
 //                   to the staging dir; DEST is the committed location.
 //   -- GENERATOR    Everything after `--` is the generator command and its args,
@@ -36,9 +38,13 @@
 
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import process from 'node:process'
-import { brotliCompressSync, constants as zlibConstants } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliCompress, constants as zlibConstants } from 'node:zlib'
+
+const brotliCompressAsync = promisify(brotliCompress)
 
 // ---------------------------------------------------------------------------
 // Argument parsing
@@ -49,21 +55,15 @@ function usage(message) {
   process.exit(2)
 }
 
-/** @type {{base: string, cwdStaging: boolean, copies: Array<{src: string, dest: string}>, brotliOnly: Array<InstanceType<typeof Bun.Glob>>, outs: Array<{src: string, dest: string}>, generator: string[]}} */
+/** @type {{base: string, cwdStaging: boolean, copies: Array<{src: string, dest: string}>, brotliOnly: Array<InstanceType<typeof Bun.Glob>>, brotliQuality: number, outs: Array<{src: string, dest: string}>, generator: string[]}} */
 const opts = {
   base: resolve(import.meta.dirname, '..', '.tmp'),
   cwdStaging: false,
   copies: [],
   brotliOnly: [],
+  brotliQuality: 9,
   outs: [],
   generator: [],
-}
-
-const BROTLI_TEXT_OPTIONS = {
-  params: {
-    [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
-    [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
-  },
 }
 
 const argv = process.argv.slice(2)
@@ -89,6 +89,16 @@ for (let i = 0; i < argv.length; i++) {
       if (pattern == null)
         usage('--brotli-only needs GLOB')
       opts.brotliOnly.push(new Bun.Glob(pattern))
+      break
+    }
+    case '--brotli-quality': {
+      const raw = argv[++i]
+      if (raw == null || !/^\d+$/.test(raw))
+        usage('--brotli-quality needs an integer between 0 and 11')
+      const parsed = Number.parseInt(raw, 10)
+      if (parsed < 0 || parsed > 11)
+        usage('--brotli-quality needs an integer between 0 and 11')
+      opts.brotliQuality = parsed
       break
     }
     case '--out': {
@@ -165,7 +175,7 @@ function isBrotliOnly(relPath) {
  * Copy changed files and remove destination entries that the source no longer contains.
  * Identical files retain their modification times.
  */
-function syncTree(srcDir, destDir, relPrefix = '') {
+function syncTree(srcDir, destDir, brotliJobs, relPrefix = '') {
   const existing = lstatSync(destDir, { throwIfNoEntry: false })
   if (existing && !existing.isDirectory())
     rmSync(destDir, { recursive: true, force: true })
@@ -194,18 +204,40 @@ function syncTree(srcDir, destDir, relPrefix = '') {
       const existing = lstatSync(dest, { throwIfNoEntry: false })
       if (existing && !existing.isDirectory())
         rmSync(dest, { force: true })
-      syncTree(src, dest, rel)
+      syncTree(src, dest, brotliJobs, rel)
     }
     else if (entry.isFile()) {
       if (isBrotliOnly(rel)) {
-        const compressed = brotliCompressSync(readFileSync(src), BROTLI_TEXT_OPTIONS)
-        writeBytesIfChanged(compressed, join(destDir, `${entry.name}.br`))
+        brotliJobs.push({
+          src,
+          dest: join(destDir, `${entry.name}.br`),
+        })
       }
       else {
         copyIfChanged(src, join(destDir, entry.name))
       }
     }
   }
+}
+
+async function runBrotliJobs(jobs) {
+  if (jobs.length === 0)
+    return
+  const brotliOptions = {
+    params: {
+      [zlibConstants.BROTLI_PARAM_QUALITY]: opts.brotliQuality,
+      [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+    },
+  }
+  const concurrency = Math.max(1, Math.min(availableParallelism(), jobs.length))
+  let nextIndex = 0
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (nextIndex < jobs.length) {
+      const { src, dest } = jobs[nextIndex++]
+      const compressed = await brotliCompressAsync(readFileSync(src), brotliOptions)
+      writeBytesIfChanged(compressed, dest)
+    }
+  }))
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +303,7 @@ function validateTree(path) {
   }
 }
 
-function main() {
+async function main() {
   mkdirSync(opts.base, { recursive: true })
   const staging = mkdtempSync(join(opts.base, '.gen-stage-'))
 
@@ -291,8 +323,11 @@ function main() {
         throw new Error(`Generator did not produce ${source}`)
       validateTree(source)
     }
+    /** @type {Array<{src: string, dest: string}>} */
+    const brotliJobs = []
     for (const { src, dest } of opts.outs)
-      syncTree(join(staging, src), dest)
+      syncTree(join(staging, src), dest, brotliJobs)
+    await runBrotliJobs(brotliJobs)
   }
   finally {
     rmSync(staging, { recursive: true, force: true })
@@ -300,7 +335,7 @@ function main() {
 }
 
 try {
-  main()
+  await main()
 }
 catch (error) {
   process.stderr.write(`sync-generated: ${error.message}\n`)

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -37,22 +38,50 @@ type lostStderrProcess struct {
 	reaped chan struct{}
 }
 
-// uniqueListenEnv points LEAPMUX_HUB_LISTEN at a per-test local socket, so
-// child processes of concurrent tests cannot collide on the platform default.
-func uniqueListenEnv(t *testing.T) {
+// isolatedChildEnv returns a copy of os.Environ() with a per-test sandboxed
+// HOME, XDG directories, and unique LEAPMUX_HUB_LISTEN so parallel subprocess
+// tests never mutate process-wide environment variables or collide on sockets.
+func isolatedChildEnv(t *testing.T) []string {
 	t.Helper()
-	t.Setenv("LEAPMUX_HUB_LISTEN", locallistentest.UniqueListenURL(t, "leapmux-cmd-test"))
+	home := filepath.Clean(testutil.ShortTempDir(t, "lm"))
+	skip := map[string]bool{
+		"HOME":               true,
+		"XDG_CONFIG_HOME":    true,
+		"XDG_DATA_HOME":      true,
+		"XDG_STATE_HOME":     true,
+		"XDG_CACHE_HOME":     true,
+		"XDG_RUNTIME_DIR":    true,
+		"LEAPMUX_HUB_LISTEN": true,
+	}
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, entry := range os.Environ() {
+		name, _, ok := strings.Cut(entry, "=")
+		if ok && skip[name] {
+			continue
+		}
+		env = append(env, entry)
+	}
+	return append(env,
+		runMainEnv+"=1",
+		"HOME="+home,
+		"XDG_RUNTIME_DIR="+filepath.Join(home, "r"),
+		"LEAPMUX_HUB_LISTEN="+locallistentest.UniqueListenURL(t, "leapmux-cmd-test"),
+	)
 }
 
 // startWithStderrPipe starts this test binary on args through runMainEnv, with
 // stderr on a pipe the test holds the read end of.
-func startWithStderrPipe(t *testing.T, args ...string) *lostStderrProcess {
+func startWithStderrPipe(t *testing.T, extraEnv []string, args ...string) *lostStderrProcess {
 	t.Helper()
 	stderrR, stderrW, err := os.Pipe()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = stderrR.Close(); _ = stderrW.Close() })
 	cmd := exec.Command(os.Args[0], args...)
-	cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	if extraEnv != nil {
+		cmd.Env = extraEnv
+	} else {
+		cmd.Env = append(os.Environ(), runMainEnv+"=1")
+	}
 	cmd.Stdout = &bytes.Buffer{}
 	cmd.Stderr = stderrW
 	require.NoError(t, cmd.Start())
@@ -129,30 +158,30 @@ func (p *lostStderrProcess) signalThenRequireCleanExit(t *testing.T, sig os.Sign
 // readiness after its Worker starts; "hub listening" appears during bring-up.
 // Cancellation before bring-up completes can still fail the startup.
 func TestCommandsSurviveALostStderrDuringShutdown(t *testing.T) {
+	t.Parallel()
 	t.Run("solo", func(t *testing.T) {
-		locallistentest.SandboxHome(t)
-		uniqueListenEnv(t)
-		p := startWithStderrPipe(t, "daemon", "solo", "run")
+		t.Parallel()
+		p := startWithStderrPipe(t, isolatedChildEnv(t), "daemon", "solo", "run")
 		p.waitReadiness(t, "leapmux solo listening")
 		p.loseStderr(t)
 		p.signalThenRequireCleanExit(t, syscall.SIGTERM)
 	})
 
 	t.Run("hub", func(t *testing.T) {
-		locallistentest.SandboxHome(t)
-		uniqueListenEnv(t)
-		p := startWithStderrPipe(t, "daemon", "hub", "run")
+		t.Parallel()
+		p := startWithStderrPipe(t, isolatedChildEnv(t), "daemon", "hub", "run")
 		p.waitReadiness(t, "hub listening")
 		p.loseStderr(t)
 		p.signalThenRequireCleanExit(t, syscall.SIGTERM)
 	})
 
 	t.Run("worker", func(t *testing.T) {
+		t.Parallel()
 		// The fake Hub's first received frame proves that the registered
 		// Worker reached its connection loop.
 		hubURL, connected := startReceivingHub(t)
 		cfg := writeRegisteredStateAgainst(t, hubURL)
-		p := startWithStderrPipe(t, "daemon", "worker", "run", "--data-dir", cfg.DataDir, "--log-level", "info")
+		p := startWithStderrPipe(t, nil, "daemon", "worker", "run", "--data-dir", cfg.DataDir, "--log-level", "info")
 		select {
 		case <-connected:
 		case err := <-p.exited:

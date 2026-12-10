@@ -182,6 +182,7 @@ export function createTaskCacheFixtures() {
       COMMIT_TIME: 'commit-time',
       BUILD_TIME: '',
       BRANCH: 'main',
+      COMPRESS_ASSETS: 'false',
       LEAPMUX_DEV: '',
       NODE_ENV: '',
       FRONTEND_INSTALL_IGNORE_SCRIPTS: '',
@@ -225,9 +226,18 @@ export function createTaskCacheFixtures() {
         'backend/internal/hub/generated/frontend/public/index.html',
         'backend/internal/hub/generated/frontend/public/app.js',
       ],
+      'ensure-frontend-embed-stub': [
+        'backend/internal/hub/generated/frontend/embed.go',
+        'backend/internal/hub/generated/frontend/public/.placeholder',
+      ],
       'embed-skills': [
         'backend/internal/skills/generated/catalog/embed.go',
         'backend/internal/skills/generated/catalog/files/leapmux/SKILL.md',
+      ],
+      'build-cli-commands': [
+        platform.os === 'windows'
+          ? '.tmp/leapmux-commands.exe'
+          : '.tmp/leapmux-commands',
       ],
       'build-backend': [
         platform.os === 'windows'

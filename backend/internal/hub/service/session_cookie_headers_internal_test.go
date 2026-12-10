@@ -12,6 +12,7 @@ import (
 )
 
 func TestSessionCookieHeaderValuesPreservesOtherCookies(t *testing.T) {
+	t.Parallel()
 	for _, secure := range []bool{false, true} {
 		existing := []string{"oauth-state=bound; Path=/", auth.ClearSessionCookie(false).String(), auth.ClearSessionCookie(true).String(), "this is not a cookie"}
 		active := auth.BuildSessionCookie("new-session", time.Now().Add(time.Hour), secure)

@@ -13,6 +13,7 @@ import (
 )
 
 func TestCatalogFinalAdmissionUsesTheRowAfterAConcurrentWriter(t *testing.T) {
+	t.Parallel()
 	var process *catalogObservationAgent
 	svc, writer, services := liveCatalogCallbackFixture(t, fixtureModelA, func(underlying agent.Agent) agent.Agent {
 		process = &catalogObservationAgent{Agent: underlying}

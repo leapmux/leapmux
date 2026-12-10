@@ -194,6 +194,7 @@ func TestResolveLaunchOptions_FillsTheOperatorEffortDefault(t *testing.T) {
 // carries provider groups the static registry reconstruction omits -- here Fast
 // Mode) rather than the narrower static fallback.
 func TestOptionGroupsView_ServesPersistedCatalogWhileNotRunning(t *testing.T) {
+	t.Parallel()
 	m := agent.NewManager(testRegistry, nil)
 
 	persisted := []*leapmuxv1.AvailableOptionGroup{

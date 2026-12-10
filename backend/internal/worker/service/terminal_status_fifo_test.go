@@ -887,6 +887,7 @@ func TestPublishDerivedTerminalStatusKeepsReadyAheadOfARacingExit(t *testing.T) 
 func (w *stallingWriter) releaseSend() { w.releaseOnce.Do(func() { close(w.release) }) }
 
 func TestStalledPublicationIsJoinedWhenItsSubtestEnds(t *testing.T) {
+	t.Parallel()
 	var svc *Service
 	var stalled *stallingWriter
 	var finished <-chan struct{}

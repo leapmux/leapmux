@@ -26,6 +26,7 @@ type failedSetupOutput struct {
 func (w failedSetupOutput) Write(p []byte) (int, error) { return min(len(p), w.limit), w.cause }
 
 func TestSetupPromptsRejectFailedOutputBeforeReadingConsent(t *testing.T) {
+	t.Parallel()
 	for name, output := range map[string]failedSetupOutput{
 		"write failure":         {cause: assert.AnError},
 		"partial write failure": {cause: assert.AnError, limit: 1},
@@ -82,6 +83,7 @@ type interruptedPromptAnswer struct {
 func (r interruptedPromptAnswer) Read(p []byte) (int, error) { return copy(p, r.text), r.cause }
 
 func TestIncompletePromptAnswersNeverAuthorize(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []error{io.EOF, context.Canceled, io.ErrUnexpectedEOF} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			accepted, err := promptApply(t.Context(), &bytes.Buffer{}, interruptedPromptAnswer{"yes", cause})
@@ -109,6 +111,7 @@ func (r *signalingBlockingReader) Read([]byte) (int, error) {
 // prompt returns the cause, so the command stops instead of reporting a
 // declined configuration.
 func TestPromptsEndOnAnInterrupt(t *testing.T) {
+	t.Parallel()
 	for name, prompt := range map[string]func(context.Context, io.Reader) error{
 		"apply": func(ctx context.Context, in io.Reader) error {
 			accepted, err := promptApply(ctx, &bytes.Buffer{}, in)
@@ -266,27 +269,25 @@ func TestConsentAndNoninteractiveSetup(t *testing.T) {
 }
 
 func TestNoPromptEnvRefusesInteractiveSetup(t *testing.T) {
-	originalInteractive := isInteractiveInput
-	isInteractiveInput = func() bool { return true }
-	t.Cleanup(func() { isInteractiveInput = originalInteractive })
+	interactive := func() bool { return true }
 
 	t.Run("empty env allows interactive input", func(t *testing.T) {
 		cli.ClearNonInteractiveEnv(t)
-		require.NoError(t, requireInteractiveInput("--startup=login or --startup=boot", "--yes"))
+		require.NoError(t, requireInteractiveInput(interactive, "--startup=login or --startup=boot", "--yes"))
 	})
 
 	t.Run("human terminal tab and CI=false allow interactive input", func(t *testing.T) {
 		cli.ClearNonInteractiveEnv(t)
 		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "terminal")
 		t.Setenv("CI", "false")
-		require.NoError(t, requireInteractiveInput("--startup=login or --startup=boot", "--yes"))
+		require.NoError(t, requireInteractiveInput(interactive, "--startup=login or --startup=boot", "--yes"))
 	})
 
 	for _, val := range []string{"1", "true", "0"} {
 		t.Run("non-empty env value "+val+" refuses interactive prompting", func(t *testing.T) {
 			cli.ClearNonInteractiveEnv(t)
 			t.Setenv(lifecycleNoPromptEnv, val)
-			err := requireInteractiveInput("--startup=login or --startup=boot", "--yes")
+			err := requireInteractiveInput(interactive, "--startup=login or --startup=boot", "--yes")
 			require.Error(t, err)
 			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 			assert.Contains(t, err.Error(), lifecycleNoPromptEnv)
@@ -308,7 +309,7 @@ func TestNoPromptEnvRefusesInteractiveSetup(t *testing.T) {
 		t.Run(tc.name+" refuses interactive prompting", func(t *testing.T) {
 			cli.ClearNonInteractiveEnv(t)
 			t.Setenv(tc.key, tc.value)
-			err := requireInteractiveInput("--startup=login or --startup=boot", "--yes")
+			err := requireInteractiveInput(interactive, "--startup=login or --startup=boot", "--yes")
 			require.Error(t, err)
 			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 			assert.Contains(t, err.Error(), tc.want)
@@ -325,6 +326,7 @@ func TestNoPromptEnvRefusesInteractiveSetup(t *testing.T) {
 			manager := &nativeStartRecorder{t: t}
 			runners := testCLIRunners(t)
 			runners.modes.controller = nativeRecorderController(manager)
+			runners.modes.isInteractive = interactive
 			var stdout, stderr bytes.Buffer
 			code := runCLI(
 				t.Context(),

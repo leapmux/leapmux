@@ -848,6 +848,7 @@ func TestShutdown_StopsTheInputQueue(t *testing.T) {
 }
 
 func TestConcurrentShutdownCallersJoinOneCleanup(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, dispatcher, _ := setupTestService(t)
 		dispatcher.CloseAdmission()

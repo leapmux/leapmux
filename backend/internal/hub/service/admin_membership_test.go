@@ -42,6 +42,7 @@ func removeAdministrator(t *testing.T, env *adminUserEnv, userID, operation stri
 }
 
 func TestLastAdministratorCannotBeRemoved(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"delete", "demote"} {
 		t.Run(operation, func(t *testing.T) {
 			env := setupAdminUserTest(t)
@@ -75,6 +76,7 @@ func TestLastAdministratorCannotBeRemoved(t *testing.T) {
 }
 
 func TestAdministratorRemovalPreservesAnotherAdministrator(t *testing.T) {
+	t.Parallel()
 	for _, operation := range []string{"delete", "demote"} {
 		t.Run(operation, func(t *testing.T) {
 			env := setupAdminUserTest(t)

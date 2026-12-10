@@ -330,7 +330,6 @@ func TestListAgentSessions_ExcludesSubagentRows(t *testing.T) {
 }
 
 func TestListAgentSessions_RefusesAnUnacceptableWorkingDir(t *testing.T) {
-	t.Parallel()
 	_, d, w := setupTestService(t)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentSessionsProcedure, &leapmuxv1.ListAgentSessionsRequest{

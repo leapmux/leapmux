@@ -138,6 +138,7 @@ func approveStepUp(t *testing.T, env *apiAuthEnv, userCode string, cookie *http.
 }
 
 func TestCLIStepUp_BrowserApprovalStampsTheWindow(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	ctx := context.Background()
 	tokenID, bearer := cliCredential(t, env, "operator-laptop")
@@ -181,6 +182,7 @@ func TestCLIStepUp_BrowserApprovalStampsTheWindow(t *testing.T) {
 // its own request. Only a browser session that proved a factor can, which is
 // deliberately somewhere this process cannot reach.
 func TestCLIStepUp_TheCredentialCannotApproveItself(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	ctx := context.Background()
 	tokenID, bearer := cliCredential(t, env, "operator-laptop")
@@ -208,6 +210,7 @@ func TestCLIStepUp_TheCredentialCannotApproveItself(t *testing.T) {
 // leg, so it demands a proven factor before it runs at all -- otherwise a
 // stolen cookie would verify a stolen credential file.
 func TestCLIStepUp_AnUnelevatedSessionCannotApprove(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	ctx := context.Background()
 	tokenID, bearer := cliCredential(t, env, "operator-laptop")
@@ -226,6 +229,7 @@ func TestCLIStepUp_AnUnelevatedSessionCannotApprove(t *testing.T) {
 // ceremony
 // it could start would end in a refusal it could not act on.
 func TestCLIStepUp_RefusesACredentialThatCannotCarryOne(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 
 	// No credential at all.
@@ -250,6 +254,7 @@ func TestCLIStepUp_RefusesACredentialThatCannotCarryOne(t *testing.T) {
 // earlier ceremony cannot re-elevate a credential whose window lapsed or
 // dropped since then.
 func TestCLIStepUp_AGrantIsSingleUse(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	_, bearer := cliCredential(t, env, "operator-laptop")
 	grant := decodeStepUpGrant(t, startStepUp(t, env, bearer, "operator-laptop"))
@@ -343,6 +348,7 @@ func (s elevateFailTokens) Elevate(context.Context, store.ElevateAPITokenParams,
 // "verified", the CLI retried the restricted command, and the hub refused it
 // again with nothing the user could act on.
 func TestCLIStepUp_AFailedElevationRollsBackTheApproval(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	ctx := context.Background()
 	tokenID, bearer := cliCredential(t, env, "operator-laptop")
@@ -380,6 +386,7 @@ func TestCLIStepUp_AFailedElevationRollsBackTheApproval(t *testing.T) {
 // leaves behind, and a restore or a manual repair can write it too. Answering
 // "elevated" for it sends the CLI into a retry the hub refuses again.
 func TestCLIStepUp_ThePollReadsTheCredentialNotTheApprovalFlag(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	ctx := context.Background()
 	tokenID, bearer := cliCredential(t, env, "operator-laptop")
@@ -416,6 +423,7 @@ func TestCLIStepUp_ThePollReadsTheCredentialNotTheApprovalFlag(t *testing.T) {
 // the page rendered that name, the attacker would label their step-up with the
 // owner's own laptop and phish the owner into re-arming it.
 func TestCLIStepUp_TheActivationPageIdentifiesTheStoredCredential(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	const storedName = "build-server-01"
 	const chosenName = "MacBook-Pro-of-the-owner"
@@ -440,6 +448,7 @@ func TestCLIStepUp_TheActivationPageIdentifiesTheStoredCredential(t *testing.T) 
 // for something that grants nothing -- the same reason a revoked credential is
 // identified as revoked.
 func TestCLIStepUp_TheActivationPageSaysAnExpiredCredentialGrantsNothing(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	soon := env.now().Add(time.Minute)
 	_, bearer := cliCredentialExpiring(t, env, "operator-laptop", &soon)
@@ -465,6 +474,7 @@ func TestCLIStepUp_TheActivationPageSaysAnExpiredCredentialGrantsNothing(t *test
 // the owner's connected-apps list -- so this pins both halves: absent from the
 // page, present and cleaned in the row.
 func TestCLIStepUp_TheIssuancePageNamesTheAppAndNotTheRequestersLabel(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 
 	// A label chosen to impersonate the owner's own machine, which is what
@@ -496,6 +506,7 @@ func TestCLIStepUp_TheIssuancePageNamesTheAppAndNotTheRequestersLabel(t *testing
 // with one code path, so the two responses must carry the same fields and the
 // same verification URLs.
 func TestCLIStepUp_BothGrantLegsAnswerTheSameShape(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	_, bearer := cliCredential(t, env, "operator-laptop")
 
@@ -539,6 +550,7 @@ func TestCLIStepUp_BothGrantLegsAnswerTheSameShape(t *testing.T) {
 }
 
 func TestCLIStepUp_AnElevatedBearerCannotApproveBrowserConsent(t *testing.T) {
+	t.Parallel()
 	env := setupAPIAuth(t)
 	tokenID, bearer := cliCredential(t, env, "already-elevated-app")
 	now := env.now()

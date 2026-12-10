@@ -234,6 +234,7 @@ func TestTabStatusOverIPC_ReportsTheWorkersRefusal(t *testing.T) {
 
 // Every tone token that a result prints, --tone accepts back.
 func TestTabStatusTone_TokensRoundTrip(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, []string{"neutral", "success", "warning", "error"}, tabStatusToneTokens())
 	for _, token := range tabStatusToneTokens() {
 		tone, err := parseTabStatusTone(token)

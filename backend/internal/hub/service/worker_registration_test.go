@@ -1858,7 +1858,6 @@ func TestConnect_FencedRegistryRefusesWithServiceRestart(t *testing.T) {
 // registration and deregistration therefore added a member every time
 // without exceeding the registration cap.
 func TestConnect_RefusesWhenTheAccountIsAtItsLiveWorkerCap(t *testing.T) {
-	t.Parallel()
 
 	env := setupRegKeyEnvWithCfg(t, testConfig(), maxWorkersPerUser(1))
 	token := env.login(t, "admin", "admin123")

@@ -39,6 +39,7 @@ func createPlanSessionTestAgent(t *testing.T, svc *Service, provider leapmuxv1.A
 }
 
 func TestPlanApprovalRefusesAReplacedSessionBeforeEffects(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		provider leapmuxv1.AgentProvider
 		tool     string
@@ -67,6 +68,7 @@ func TestPlanApprovalRefusesAReplacedSessionBeforeEffects(t *testing.T) {
 }
 
 func TestRestrictivePlanModeDoesNotEnableBypassOptions(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "CodexPlanModePrompt")
 	require.NoError(t, svc.processControlAnswer(row, workerAnswer{
@@ -85,6 +87,7 @@ func TestRestrictivePlanModeDoesNotEnableBypassOptions(t *testing.T) {
 // Smart: it carries only the permission mode, and the worker expands that mode into
 // the complete preset, so the profile moves to the workspace with it.
 func TestSmartPlanApprovalSelectsTheSmartPreset(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "CodexPlanModePrompt")
 	require.NoError(t, svc.processControlAnswer(row, workerAnswer{
@@ -100,6 +103,7 @@ func TestSmartPlanApprovalSelectsTheSmartPreset(t *testing.T) {
 }
 
 func TestPlanApprovalRequiresConfirmedLiveSettings(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "CodexPlanModePrompt")
 	// This process accepts input but cannot confirm Codex settings.
@@ -119,6 +123,7 @@ func TestPlanApprovalRequiresConfirmedLiveSettings(t *testing.T) {
 }
 
 func TestPlanApprovalReportsSettingsPersistenceFailure(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "CodexPlanModePrompt")
 	_, err := svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_plan_settings BEFORE UPDATE OF options ON agents
@@ -134,6 +139,7 @@ WHEN NEW.id='agent-1' BEGIN SELECT RAISE(ABORT, 'plan settings storage failed');
 }
 
 func TestNativePlanRecordingDoesNotChangeAReplacementSession(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	old := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "ExitPlanMode")
 	pending := requireLookupControlRequest(t, t.Context(), svc.Output, old.ID, "plan")
@@ -162,6 +168,7 @@ func TestNativePlanRecordingDoesNotChangeAReplacementSession(t *testing.T) {
 }
 
 func TestPlanContextClearPreservesAnUnchangedPermissionChoice(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	row := createPlanSessionTestAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, "CodexPlanModePrompt")
 	values := parseOptions(row.Options)

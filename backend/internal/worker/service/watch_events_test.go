@@ -1714,6 +1714,7 @@ func (w *parkingStreamWriter) SendStream(msg *leapmuxv1.InnerStreamMessage) erro
 // The dispatcher joins the complete handler, so it must not return
 // while the session goroutine is still writing.
 func TestDispatcherWaitHandlersJoinsARunningWatchSession(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx := context.Background()
 		svc, d, _ := setupTestService(t)
@@ -1766,6 +1767,7 @@ func TestDispatcherWaitHandlersJoinsARunningWatchSession(t *testing.T) {
 }
 
 func TestWatchEventsRequestCancellationJoinsItsHandler(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, writer := setupTestService(t)
 	createClaimTestAgent(t, svc, "request-canceled-watch")
 	payload, err := proto.Marshal(&leapmuxv1.WatchEventsRequest{Agents: []*leapmuxv1.WatchAgentEntry{{AgentId: "request-canceled-watch", Mode: leapmuxv1.WatchMode_WATCH_MODE_NOTIFY}}})

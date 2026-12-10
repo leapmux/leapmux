@@ -172,6 +172,7 @@ func TestIsAgentEnvironment_DetectsOpenCodeMarkers(t *testing.T) {
 }
 
 func TestAgentApprove_SolePendingDefaultAndAmbiguity(t *testing.T) {
+	t.Parallel()
 	req1 := &leapmuxv1.AgentControlRequest{
 		RequestId:     "req-1",
 		ClaimToken:    "tok-aaaa1111",
@@ -319,6 +320,7 @@ func TestEventsStream_SnapshotAndTimeout(t *testing.T) {
 }
 
 func TestWorktreeGet_AcceptsUnifiedSelectors(t *testing.T) {
+	t.Parallel()
 	s1, err := parseWorktreeSelector("/repo/wt-a")
 	require.NoError(t, err)
 	assert.Equal(t, "/repo/wt-a", s1.GetPath())
@@ -461,6 +463,7 @@ func TestAgentList_FiltersByStateProviderAndParent(t *testing.T) {
 }
 
 func TestResolve_BareTitleAndNameFallback(t *testing.T) {
+	t.Parallel()
 	l := resolve.Listing{
 		Tabs: func(context.Context) ([]*leapmuxv1.WorkspaceTab, error) {
 			return []*leapmuxv1.WorkspaceTab{

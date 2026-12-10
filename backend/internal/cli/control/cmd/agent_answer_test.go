@@ -422,6 +422,7 @@ func TestAnswerDecision_Elicitation(t *testing.T) {
 }
 
 func TestIsJSONNumberSyntax(t *testing.T) {
+	t.Parallel()
 	for _, valid := range []string{"0", "-0", "0.0", "-0.5", "42", "-42", "1e+10", "1e-10", "1.5E+2", "9007199254740993"} {
 		assert.True(t, isJSONNumberSyntax(valid), "expected valid JSON number: %q", valid)
 	}

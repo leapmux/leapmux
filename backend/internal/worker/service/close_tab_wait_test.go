@@ -125,6 +125,7 @@ func awaitSignal(t *testing.T, signal <-chan struct{}, what string) {
 }
 
 func TestCloseTabRepliesBeforeTheStop(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	const agentID = "agent-replies-first"
 	seedAgent(t, svc, agentID)
@@ -140,6 +141,7 @@ func TestCloseTabRepliesBeforeTheStop(t *testing.T) {
 }
 
 func TestCloseTabSurvivesACallerCancellation(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	const agentID = "agent-caller-leaves"
 	seedAgent(t, svc, agentID)
@@ -162,6 +164,7 @@ func TestCloseTabSurvivesACallerCancellation(t *testing.T) {
 }
 
 func TestCloseTabConfirmsAJoinLongerThanTheAttempt(t *testing.T) {
+	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	svc, d, _ := setupTestService(t, withClock(clock))
 	const terminalID = "terminal-slow-join"
@@ -188,6 +191,7 @@ func TestCloseTabConfirmsAJoinLongerThanTheAttempt(t *testing.T) {
 }
 
 func TestCloseTabReportsPendingPastTheBudget(t *testing.T) {
+	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	svc, d, _ := setupTestService(t, withClock(clock))
 	const terminalID = "terminal-past-budget"
@@ -218,6 +222,7 @@ func TestCloseTabReportsPendingPastTheBudget(t *testing.T) {
 }
 
 func TestCloseTabSecondRequestMeetsTheRunningTeardown(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	const agentID = "agent-closed-twice"
 	seedAgent(t, svc, agentID)
@@ -248,6 +253,7 @@ func TestCloseTabSecondRequestMeetsTheRunningTeardown(t *testing.T) {
 }
 
 func TestCloseTabAtShutdownRecordsAPendingOutcome(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	const agentID = "agent-at-shutdown"
 	seedAgent(t, svc, agentID)
@@ -260,6 +266,7 @@ func TestCloseTabAtShutdownRecordsAPendingOutcome(t *testing.T) {
 }
 
 func TestRunTabClosePanicReportsAnOutcome(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	const agentID = "agent-close-panics"
 	seedAgent(t, svc, agentID)
@@ -274,6 +281,7 @@ func TestRunTabClosePanicReportsAnOutcome(t *testing.T) {
 }
 
 func TestCloseTabValidatesTheCloseID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		closeID  string
@@ -318,6 +326,7 @@ func TestCloseTabValidatesTheCloseID(t *testing.T) {
 }
 
 func TestCloseTabBehindAReconcilerProbeStillRemoves(t *testing.T) {
+	t.Parallel()
 	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "probe-then-remove")
 	tab := agentTabIdent(fx.tabID)
 	probing := make(chan struct{})

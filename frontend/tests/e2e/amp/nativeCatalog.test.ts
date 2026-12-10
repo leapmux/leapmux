@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Locator, Page } from '@playwright/test'
 import type { MockModelScenarioStatus } from '../helpers/mockModelScript'
 import type { ModelScript } from '../helpers/modelScriptFixture'

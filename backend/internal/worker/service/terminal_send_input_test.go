@@ -53,6 +53,7 @@ func screenContains(t *testing.T, svc *Service, terminalID, needle string) bool 
 // The handler writes the text and then the keys that the request lists, so a
 // command with the Enter key runs without a newline in its text.
 func TestSendInput_PressesTheKeysAfterTheText(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	startTestTerminal(t, svc, t.Context(), "term-keys")
 
@@ -67,6 +68,7 @@ func TestSendInput_PressesTheKeysAfterTheText(t *testing.T) {
 // An unknown key name refuses the whole request before the handler writes
 // anything: the text of the refused request never reaches the shell.
 func TestSendInput_AnUnknownKeyWritesNothing(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	startTestTerminal(t, svc, t.Context(), "term-refuse")
 
@@ -104,6 +106,7 @@ func TestSendInput_AnUnknownKeyWritesNothing(t *testing.T) {
 // script that turns bracketed paste on, reads the raw bytes that reach the
 // PTY, and prints them in hex.
 func TestSendInput_EncodesAPasteForTheModesOfTheProgram(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the recording shell is a POSIX script that puts the terminal in raw mode with stty")
 	}
@@ -142,6 +145,7 @@ func TestSendInput_EncodesAPasteForTheModesOfTheProgram(t *testing.T) {
 
 // The refusal identifies the key, so the caller knows which one to correct.
 func TestSendInput_TheRefusalIdentifiesTheKey(t *testing.T) {
+	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	startTestTerminal(t, svc, t.Context(), "term-name")
 

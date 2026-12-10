@@ -305,6 +305,7 @@ func TestClearDeletedWorkerState(t *testing.T) {
 }
 
 func TestWorkerCommandReportsDeregistrationCleanupFailure(t *testing.T) {
+	t.Parallel()
 	arrived, release := make(chan struct{}), make(chan struct{})
 	var released sync.Once
 	hubURL := startFakeHub(t, func(ctx context.Context, stream *fakehubtest.Stream) error {

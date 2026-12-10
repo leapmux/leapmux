@@ -85,6 +85,7 @@ func aheadOfTheStamp() time.Time {
 // verb slides the window, and its response carries the deadline the store now
 // holds.
 func TestElevationSlideReportsTheStoredDeadline(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	base := aheadOfTheStamp()
 	env.svc.Now = func() time.Time { return base }
@@ -107,6 +108,7 @@ func TestElevationSlideReportsTheStoredDeadline(t *testing.T) {
 // TestElevationSlideReportIsRFC3339InUTC pins the WIRE FORMAT, which the
 // frontend parses with the browser's own Date and no format of its own.
 func TestElevationSlideReportIsRFC3339InUTC(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	base := aheadOfTheStamp()
 	env.svc.Now = func() time.Time { return base }
@@ -132,6 +134,7 @@ func TestElevationSlideReportIsRFC3339InUTC(t *testing.T) {
 // this header exists to correct, pointing the other way, and the direction
 // that fails open.
 func TestElevationSlideReportIsClampedToTheCap(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestUnelevated(t, &config.Config{})
 	base := time.Now().UTC().Truncate(time.Second)
 	owner, ok := userid.New(env.adminID)
@@ -162,6 +165,7 @@ func TestElevationSlideReportIsClampedToTheCap(t *testing.T) {
 // elevatable row. A command-line credential carries a window of its own and
 // slides it exactly as a session does, so it must be reported the same way.
 func TestElevationSlideReportsACommandLineCredentialsOwnRow(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 	bearer, tokenID := env.adminBearer(t)
 	hubtestutil.ElevateAPIToken(t, env.st, tokenID, env.adminID)
@@ -179,6 +183,7 @@ func TestElevationSlideReportsACommandLineCredentialsOwnRow(t *testing.T) {
 // A read slides nothing, so it must report nothing: a client that adopted a
 // header from a listing would be adopting a value no write produced.
 func TestElevationSlideReportsNothingOnAReadVerb(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTest(t, &config.Config{})
 
 	ctx, info := connect.NewClientContext(context.Background())
@@ -194,6 +199,7 @@ func TestElevationSlideReportsNothingOnAReadVerb(t *testing.T) {
 // answer that must not carry it. An un-elevated session slid nothing, and a
 // client that adopted a deadline here would render a window it does not hold.
 func TestElevationSlideReportsNothingOnARefusal(t *testing.T) {
+	t.Parallel()
 	env := setupAdminSettingsTestUnelevated(t, &config.Config{})
 
 	ctx, info := connect.NewClientContext(context.Background())

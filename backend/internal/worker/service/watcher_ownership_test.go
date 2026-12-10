@@ -10,6 +10,7 @@ import (
 )
 
 func TestWatcherOwnershipRejectsAnUninitializedSession(t *testing.T) {
+	t.Parallel()
 	manager := NewWatcherManager()
 	require.False(t, manager.isOwner("channel", 0))
 	sender := newTestWatcher("channel")
@@ -21,6 +22,7 @@ func TestWatcherOwnershipRejectsAnUninitializedSession(t *testing.T) {
 
 // Concurrent stream replacement must leave both subscriptions on the latest session.
 func TestWatcherOwnershipSurvivesConcurrentReplacement(t *testing.T) {
+	t.Parallel()
 	for round := range 40 {
 		manager := NewWatcherManager()
 		var completed sync.WaitGroup

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,6 +79,7 @@ func TestEnablePrintedCommandsSelectTheConfiguredInstance(t *testing.T) {
 }
 
 func TestPrintInstanceCommandsForPowerShell(t *testing.T) {
+	t.Parallel()
 	spec := lifecycle.ServiceSpec{
 		Mode:          lifecycle.RoleWorker,
 		Executable:    `C:\Program Files\LeapMux\leapmux.exe`,
@@ -96,6 +98,7 @@ func TestPrintInstanceCommandsForPowerShell(t *testing.T) {
 // executable as the service. Otherwise it is the executable's own path, so the
 // command never runs another copy of LeapMux.
 func TestInstanceCommandProgram(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	executable := filepath.Join(dir, "leapmux-service")
 	require.NoError(t, os.WriteFile(executable, []byte("binary"), 0o600))
@@ -144,6 +147,7 @@ func readCommandBackThroughShell(t *testing.T, command string) []string {
 // The labels align on the longest verb, and a call without verbs prints no
 // block at all.
 func TestPrintInstanceCommandsAlignsTheLabels(t *testing.T) {
+	t.Parallel()
 	selection := instanceSelection{
 		mode: "solo", executable: "/opt/leapmux/bin/leapmux",
 		configFile: "/home/alice/solo.yaml", dataDirectory: "/home/alice/solo",
@@ -302,10 +306,7 @@ func TestStatusPrintsTheURLAndTheNextCommands(t *testing.T) {
 // Every lifecycle command prints the banner of its mode once, after its flags
 // parse. --version, --help, a parse failure, and `status --json` print none.
 func TestLifecycleCommandsPrintTheBanner(t *testing.T) {
-	var printed []string
-	original := printModeBanner
-	printModeBanner = func(mode string) { printed = append(printed, mode) }
-	t.Cleanup(func() { printModeBanner = original })
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		args []string
@@ -320,10 +321,19 @@ func TestLifecycleCommandsPrintTheBanner(t *testing.T) {
 		{"a parse failure", []string{"status", "--no-such-flag"}, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			printed = nil
-			_, _ = captureStdout(t, func() error {
-				return runModeCommand("solo", append(test.args, "--data-dir", t.TempDir()))
-			})
+			t.Parallel()
+			var printed []string
+			runners := defaultCLIRunners()
+			runners.modes.printBanner = func(mode string) { printed = append(printed, mode) }
+			var stdout, stderr bytes.Buffer
+			_ = runCLI(
+				t.Context(),
+				append(append([]string{"daemon", "solo"}, test.args...), "--data-dir", t.TempDir()),
+				strings.NewReader(""),
+				&stdout,
+				&stderr,
+				runners,
+			)
 			assert.Equal(t, test.want, printed)
 		})
 	}

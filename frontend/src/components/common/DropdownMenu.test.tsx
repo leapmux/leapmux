@@ -27,7 +27,7 @@ describe('DropdownMenu', () => {
       </button>
     ))
 
-    expect(screen.getByRole('menuitem', { name: /New agent\.\.\.Ctrl\+Shift\+N/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /New agent\.\.\.\s*Ctrl\+Shift\+N/ })).toBeInTheDocument()
     expect(screen.getByText('Ctrl+Shift+N')).toBeInTheDocument()
   })
 

@@ -262,6 +262,9 @@ export const test = base.extend<
             ? DEFAULT_PERMISSIONS
             : [],
         })
+        await context.addInitScript(() => {
+          ;(window as Window & { __LEAPMUX_DEV__?: boolean }).__LEAPMUX_DEV__ = true
+        })
         try {
           return { context, page: await newSharedPage(context) }
         }
@@ -300,6 +303,9 @@ export const test = base.extend<
         permissions: browser.browserType().name() === 'chromium'
           ? DEFAULT_PERMISSIONS
           : [],
+      })
+      await context.addInitScript(() => {
+        ;(window as Window & { __LEAPMUX_DEV__?: boolean }).__LEAPMUX_DEV__ = true
       })
       try {
         await use({ context, page: await newSharedPage(context) })

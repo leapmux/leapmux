@@ -7,6 +7,7 @@ import "testing"
 // comparing Path would equate "/call%62ack" with "/callback" and hand the
 // code to a spelling the registrant never wrote.
 func TestLoopbackMatchRefusesEncodedPathSpellings(t *testing.T) {
+	t.Parallel()
 	registered := "http://127.0.0.1/callback"
 
 	for _, presented := range []string{

@@ -123,15 +123,15 @@ var (
 // executeModeStatus reports process state and relevant diagnostics. Exit
 // code 8 (cli.ExitStopped) reports a stopped instance. A registered,
 // disconnected worker remains running and returns exit code 0.
-func executeModeStatus(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, newController nativeControllerFactory) error {
+func executeModeStatus(ctx context.Context, printer *cli.Printer, line lifecycleCommandLine, deps modeDependencies) error {
 	mode := line.mode()
-	configuration, options, err := openLifecycleCommand(printer, line)
+	configuration, options, err := openLifecycleCommand(printer, line, deps)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, options.timeout)
 	defer cancel()
-	status, observeErr := observeLifecycleModeWithController(ctx, configuration, newController)
+	status, observeErr := observeLifecycleModeWithController(ctx, configuration, deps.controller)
 	if printer != nil && printer.Format != cli.FormatText {
 		// The report is the result of the command, so it takes the envelope
 		// of every other --json result: {"data": <status>} (or ndjson/tsv).
@@ -142,7 +142,7 @@ func executeModeStatus(ctx context.Context, printer *cli.Printer, line lifecycle
 		out := lifecycleProseOut(printer)
 		printStatusReport(out, mode, status, "")
 		verbs, serviceVerbs := statusNextCommands(status)
-		printSelectedNextCommandsTo(out, mode, configuration.configurationFile, configuration.dataDirectory, newController, verbs, serviceVerbs)
+		printSelectedNextCommandsTo(out, mode, configuration.configurationFile, configuration.dataDirectory, deps.controller, verbs, serviceVerbs)
 	}
 	if observeErr != nil || status.Process.State == lifecycle.ProcessFailed {
 		return errUnresponsiveExit

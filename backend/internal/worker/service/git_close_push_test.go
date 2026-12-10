@@ -352,7 +352,6 @@ func TestParseReviewedCredentialOutputStripsCRLF(t *testing.T) {
 // A reviewed push refuses every routing key except the two TLS keys that Git
 // for Windows writes into its system configuration by default.
 func TestHasNonstandardPushRouting(t *testing.T) {
-	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		routing map[string]string

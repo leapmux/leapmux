@@ -28,6 +28,7 @@ import (
 )
 
 func TestSessionCookieFamilyPolicyTransition(t *testing.T) {
+	t.Parallel()
 	for _, transition := range []struct {
 		name                                         string
 		initial, configured, expectedSecure, trusted bool

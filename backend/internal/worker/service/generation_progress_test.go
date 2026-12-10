@@ -361,6 +361,7 @@ func requirePublisherTailCount(t require.TestingT, publisher *generationProgress
 }
 
 func TestPublisherTailAssertionReleasesItsLockOnFailure(t *testing.T) {
+	t.Parallel()
 	publisher := newTestProgressPublisher(t, func(map[string]interface{}) {}, func() string { return "session" })
 	recorder := &fatalAssertionRecorder{}
 	done := make(chan struct{})

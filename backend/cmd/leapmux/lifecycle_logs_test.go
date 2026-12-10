@@ -62,6 +62,7 @@ func TestDaemonLogsNotFoundWhenNoAttemptExists(t *testing.T) {
 }
 
 func TestDaemonLogsFollowStreamsNewLinesUntilCanceled(t *testing.T) {
+	t.Parallel()
 	root := mustCanonicalDir(t, t.TempDir())
 	rt, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{
 		Mode:      lifecycle.RoleHub,
@@ -484,6 +485,7 @@ func TestDaemonLogsFormatTSVAndVerbatimTextTabs(t *testing.T) {
 }
 
 func TestLogFollowerDeterministicWithQuartzClock(t *testing.T) {
+	t.Parallel()
 	type emittedLine struct {
 		path string
 		text string

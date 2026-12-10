@@ -256,6 +256,7 @@ func (w *fixtureBindWriter) BindStream(controller channel.StreamController) (fun
 }
 
 func TestFixtureStreamOwnerDelegatesAndReleasesExactlyOnce(t *testing.T) {
+	t.Parallel()
 	for _, accepted := range []bool{false, true} {
 		t.Run(fmt.Sprint(accepted), func(t *testing.T) {
 			var owner testStreamOwner
@@ -287,6 +288,7 @@ func TestFixtureStreamOwnerDelegatesAndReleasesExactlyOnce(t *testing.T) {
 }
 
 func TestFixtureStreamOwnerClosesABindingThatRacesShutdown(t *testing.T) {
+	t.Parallel()
 	var owner testStreamOwner
 	entered, proceed := make(chan struct{}), make(chan struct{})
 	finish := sync.OnceFunc(func() { close(proceed) })
@@ -312,6 +314,7 @@ func TestFixtureStreamOwnerClosesABindingThatRacesShutdown(t *testing.T) {
 }
 
 func TestFixtureJoinsEmptyAndSupersededWatchStreams(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, _ := setupTestService(t)
 	writers := []*testResponseWriter{newTestWriter(), newTestWriter(), newTestWriter()}
 	for _, writer := range writers {
@@ -345,6 +348,7 @@ func TestFixtureJoinsEmptyAndSupersededWatchStreams(t *testing.T) {
 }
 
 func TestFixtureCountsRetiredProgressPublishers(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, dispatcher, _ := setupTestService(t)
 		const ownerID = "retired-progress-owner"
@@ -408,6 +412,7 @@ func TestFixtureCountsRetiredProgressPublishers(t *testing.T) {
 }
 
 func TestGenerationProgressCloseDoesNotJoinItsOwnCallback(t *testing.T) {
+	t.Parallel()
 	var lifetimes drain.Counter
 	returned := make(chan struct{})
 	publisher := newGenerationProgressPublisher(&lifetimes, func(map[string]interface{}) {}, func() string { return "session" })
@@ -421,6 +426,7 @@ func TestGenerationProgressCloseDoesNotJoinItsOwnCallback(t *testing.T) {
 }
 
 func TestFixtureClosesTunnelReadersAndContextCallbacks(t *testing.T) {
+	t.Parallel()
 	svc, dispatcher, _ := setupTestService(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -511,6 +517,7 @@ func TestFixtureClosesTunnelReadersAndContextCallbacks(t *testing.T) {
 }
 
 func TestFixtureStopsAParkedOutputRetryWithoutAdvancingTime(t *testing.T) {
+	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	svc, dispatcher, _ := setupTestService(t, withClock(clock))
 	var attempts atomic.Int32
@@ -563,6 +570,7 @@ func TestFixtureStopsAParkedOutputRetryWithoutAdvancingTime(t *testing.T) {
 }
 
 func TestFixtureCleanupReleasesCallbacksBeforeClosingTheDatabase(t *testing.T) {
+	t.Parallel()
 	var svc *Service
 	var publisher *generationProgressPublisher
 	completed := make(chan struct{})

@@ -12,6 +12,7 @@ import (
 )
 
 func TestRecoveryRefusesAnOldTokenHelloAfterTheRecoveredStreamPublishes(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	fixture := newRecoveryFixture(t, env)
 	ctx := testutil.DeadlineContext(t)
@@ -38,6 +39,7 @@ func TestRecoveryRefusesAnOldTokenHelloAfterTheRecoveredStreamPublishes(t *testi
 }
 
 func TestRecoveryEndsAnAlreadyPublishedStream(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	fixture := newRecoveryFixture(t, env)
 	ctx := testutil.DeadlineContext(t)

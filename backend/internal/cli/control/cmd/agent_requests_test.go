@@ -418,6 +418,7 @@ func TestQuestionViewsOf_ContextAndDefaults(t *testing.T) {
 }
 
 func TestFieldRuleViewsOf(t *testing.T) {
+	t.Parallel()
 	condition := func(comparison leapmuxv1.ElicitationFieldComparison, value string) *leapmuxv1.ElicitationFieldCondition {
 		return &leapmuxv1.ElicitationFieldCondition{Field: "env", Comparison: comparison, ValueJson: value}
 	}
@@ -448,6 +449,7 @@ func TestFieldRuleViewsOf(t *testing.T) {
 }
 
 func TestParseConditionScalar(t *testing.T) {
+	t.Parallel()
 	v, ok := parseConditionScalar([]byte(`"prod"`))
 	assert.True(t, ok)
 	assert.Equal(t, "prod", v)

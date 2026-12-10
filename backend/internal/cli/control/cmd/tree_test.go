@@ -239,6 +239,7 @@ func TestTreeCommand_WorkspaceFilterListsWorkspacesOnce(t *testing.T) {
 }
 
 func TestCollectFloatingTiles_WalksNestedSubtreeOnce(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "main-root").
 		leafNode("main-root", "", "n").

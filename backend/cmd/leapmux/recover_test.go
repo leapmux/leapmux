@@ -158,6 +158,7 @@ func createTestSession(t *testing.T, st store.Store, userID string, expiresAt ti
 }
 
 func TestMintResolvedUserID(t *testing.T) {
+	t.Parallel()
 	t.Run("mints a populated row", func(t *testing.T) {
 		uid, err := mintResolvedUserID(&store.User{ID: "u-1", Username: "alice"})
 		require.NoError(t, err)
@@ -174,6 +175,7 @@ func TestMintResolvedUserID(t *testing.T) {
 }
 
 func TestCLI_RotateEncryptionKey(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	keyPath := filepath.Join(dir, "encryption.key")
 
@@ -187,6 +189,7 @@ func TestCLI_RotateEncryptionKey(t *testing.T) {
 }
 
 func TestCLI_RotateEncryptionKey_TwiceIncrementsVersion(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	_ = runRecover(t, "encryption-key", "rotate", "--data-dir", dir)
@@ -199,6 +202,7 @@ func TestCLI_RotateEncryptionKey_TwiceIncrementsVersion(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_ActiveVersionFails(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	err := runRecover(t, "encryption-key", "remove", "1", "--data-dir", dir)
@@ -207,6 +211,7 @@ func TestCLI_RemoveEncryptionKey_ActiveVersionFails(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_OldVersion(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	_ = runRecover(t, "encryption-key", "rotate", "--data-dir", dir)
 
@@ -220,6 +225,7 @@ func TestCLI_RemoveEncryptionKey_OldVersion(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_RefusesInvalidVersion(t *testing.T) {
+	t.Parallel()
 	for _, version := range []string{"0", "-1", "4294967296", "4294967297", "18446744073709551615"} {
 		t.Run(version, func(t *testing.T) {
 			dir := setupTestDataDir(t)
@@ -244,6 +250,7 @@ func TestCLI_RemoveEncryptionKey_RefusesInvalidVersion(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_ReportsAbsentMaximumVersion(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	keyPath := filepath.Join(dir, "encryption.key")
 	before, err := os.ReadFile(keyPath)
@@ -258,6 +265,7 @@ func TestCLI_RemoveEncryptionKey_ReportsAbsentMaximumVersion(t *testing.T) {
 }
 
 func TestCLI_ReencryptSecrets(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 
@@ -288,6 +296,7 @@ func TestCLI_ReencryptSecrets(t *testing.T) {
 }
 
 func TestCLI_ReencryptSecrets_Idempotent(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 
@@ -319,6 +328,7 @@ func TestCLI_ReencryptSecrets_Idempotent(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_RefusesWhenReferenced(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	// Add a provider — its client secret is encrypted under key version 1.
@@ -343,6 +353,7 @@ func TestCLI_RemoveEncryptionKey_RefusesWhenReferenced(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_RefusesWhenCaptchaSecretReferenced(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 
@@ -377,6 +388,7 @@ func TestCLI_RemoveEncryptionKey_RefusesWhenCaptchaSecretReferenced(t *testing.T
 }
 
 func TestCLI_RotatePepper_RequiresYes(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	err := runRecover(t, "encryption-key", "rotate-pepper", "--data-dir", dir)
@@ -393,6 +405,7 @@ func TestCLI_RotatePepper_RequiresYes(t *testing.T) {
 }
 
 func TestCLI_RotatePepper_ChangesPepperLeavesKeysIntact(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	keyPath := filepath.Join(dir, "encryption.key")
 
@@ -409,6 +422,7 @@ func TestCLI_RotatePepper_ChangesPepperLeavesKeysIntact(t *testing.T) {
 }
 
 func TestCLI_PasswordReset(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	user := createTestUser(t, dir, "alice")
 
@@ -434,6 +448,7 @@ func TestCLI_PasswordReset(t *testing.T) {
 }
 
 func TestCLI_PasswordReset_PreservesOtherUserSessions(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	alice := createTestUser(t, dir, "alice")
 	bob := createTestUser(t, dir, "bob")
@@ -468,6 +483,7 @@ func TestCLI_PasswordReset_MissingPassword(t *testing.T) {
 // The refusal is not_found, and it echoes the <user> that the operator typed,
 // in either form.
 func TestCLI_PasswordReset_NotFound(t *testing.T) {
+	t.Parallel()
 	for _, user := range []string{"id:nonexistent-id", "nobody"} {
 		t.Run(user, func(t *testing.T) {
 			dir := setupTestDataDir(t)
@@ -481,6 +497,7 @@ func TestCLI_PasswordReset_NotFound(t *testing.T) {
 }
 
 func TestCLI_PasswordReset_ByUsername(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	user := createTestUser(t, dir, "alice")
 
@@ -496,6 +513,7 @@ func TestCLI_PasswordReset_ByUsername(t *testing.T) {
 // A second <user> is refused before any lookup, even when the two name two
 // different users, and neither user's password changes.
 func TestCLI_PasswordReset_RefusesASecondUser(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	alice := createTestUser(t, dir, "alice")
 	createTestUser(t, dir, "bob")
@@ -516,6 +534,7 @@ func TestCLI_PasswordReset_RefusesASecondUser(t *testing.T) {
 // A missing or empty <user> is a usage error, and the command opens no
 // database: a usage error changes nothing on disk.
 func TestCLI_PasswordReset_RequiresAUser(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		args    []string
@@ -538,6 +557,7 @@ func TestCLI_PasswordReset_RequiresAUser(t *testing.T) {
 }
 
 func TestCLI_PasswordReset_RevokesAPIAndDelegationTokens(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 	user := createTestUser(t, dir, "alice")
@@ -574,6 +594,7 @@ func TestCLI_PasswordReset_RevokesAPIAndDelegationTokens(t *testing.T) {
 }
 
 func TestCLI_DBPath(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	out, err := runRecoverOutput(t, "db", "path", "--data-dir", dir)
@@ -583,6 +604,7 @@ func TestCLI_DBPath(t *testing.T) {
 
 // db path reads the configuration only: it creates no data directory.
 func TestCLI_DBPath_CreatesNothing(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "hub")
 
 	out, err := runRecoverOutput(t, "db", "path", "--data-dir", dir)
@@ -594,6 +616,7 @@ func TestCLI_DBPath_CreatesNothing(t *testing.T) {
 // --config selects the database through the storage settings of the file,
 // and --data-dir still replaces the data directory of the file.
 func TestCLI_DBPath_ReadsTheConfigurationFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	configFile := filepath.Join(root, "hub.yaml")
 	require.NoError(t, os.WriteFile(configFile, []byte("storage:\n  sqlite:\n    path: /srv/leapmux/hub.db\n"), 0o600))
@@ -617,6 +640,7 @@ func TestCLI_DBPath_ReadsTheConfigurationFile(t *testing.T) {
 // absent file without a word, and the command would then open the SQLite
 // database of the data directory instead of the configured backend.
 func TestCLI_RefusesAnAbsentConfigurationFile(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "hub")
 	err := runRecover(t, "db", "version", "--config", filepath.Join(t.TempDir(), "typo.yaml"), "--data-dir", dir)
 	require.Error(t, err)
@@ -648,6 +672,7 @@ func TestCLI_ReadsNoConfigurationWithoutTheFlag(t *testing.T) {
 }
 
 func TestCLI_DBVersion(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	out, err := runRecoverOutput(t, "db", "version", "--data-dir", dir)
@@ -657,6 +682,7 @@ func TestCLI_DBVersion(t *testing.T) {
 }
 
 func TestCLI_DBMigrate_AlreadyLatest(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	out, err := runRecoverOutput(t, "db", "migrate", "--data-dir", dir)
@@ -667,6 +693,7 @@ func TestCLI_DBMigrate_AlreadyLatest(t *testing.T) {
 // --to migrates to the version it gives. The latest version is a valid
 // target, and the command reports it.
 func TestCLI_DBMigrate_ToTheLatestVersion(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	st := openTestStore(t, dir)
 	latest := st.Migrator().LatestVersion()
@@ -679,6 +706,7 @@ func TestCLI_DBMigrate_ToTheLatestVersion(t *testing.T) {
 
 // A negative --to is a usage error, and the command opens no database.
 func TestCLI_DBMigrate_RefusesANegativeVersion(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "hub")
 
 	err := runRecover(t, "db", "migrate", "--to", "-3", "--data-dir", dir)
@@ -691,6 +719,7 @@ func TestCLI_DBMigrate_RefusesANegativeVersion(t *testing.T) {
 // ---- recover bootstrap ----
 
 func TestCLI_BootstrapCreateAdmin(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 
 	err := runRecover(t, "create-admin", "firstadmin", "--password", "AdminPassword1!", "--data-dir", dir)
@@ -721,6 +750,7 @@ func TestCLI_BootstrapCreateAdmin(t *testing.T) {
 // data directory opens with `leapmux solo`. The interceptor returns that
 // identity before the email and admin checks.
 func TestCLI_BootstrapCreateAdmin_RefusesAReservedUsername(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"solo", "SOLO", " Solo "} {
 		dir := setupTestDataDir(t)
 		err := runRecover(t, "create-admin", name, "--password", "AdminPassword1!", "--data-dir", dir)
@@ -737,6 +767,7 @@ func TestCLI_BootstrapCreateAdmin_RefusesAReservedUsername(t *testing.T) {
 // A missing or blank <username> is a usage error, and the command opens no
 // database: a usage error changes nothing on disk.
 func TestCLI_BootstrapCreateAdmin_MissingUsername(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		args    []string
@@ -758,6 +789,7 @@ func TestCLI_BootstrapCreateAdmin_MissingUsername(t *testing.T) {
 }
 
 func TestCLI_BootstrapCreateAdmin_SucceedsWhenOnlyNonAdminsExist(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	createTestUser(t, dir, "bob")
 
@@ -771,6 +803,7 @@ func TestCLI_BootstrapCreateAdmin_SucceedsWhenOnlyNonAdminsExist(t *testing.T) {
 }
 
 func TestCLI_BootstrapCreateAdmin_DuplicateUsername(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	createTestUser(t, dir, "alice")
 
@@ -802,6 +835,7 @@ func TestCLI_BootstrapCreateAdmin_DuplicateUsername(t *testing.T) {
 // startup and keyring verification pass) while forcing sections.InitDefaults to
 // fail mid-transaction after the admin gate reports an empty hub.
 func TestCLI_BootstrapCreateAdmin_PassesAStoreFaultThrough(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	sqlDB, _ := openTestDB(t, dir)
 	_, err := sqlDB.Exec(`CREATE TRIGGER fail_workspace_sections_insert
@@ -829,6 +863,7 @@ func TestCLI_BootstrapCreateAdmin_PassesAStoreFaultThrough(t *testing.T) {
 // empty-username arm was covered. Each of these is a refusal an operator
 // can hit on their very first command against a new hub.
 func TestCLI_BootstrapCreateAdmin_RefusesAMalformedUsername(t *testing.T) {
+	t.Parallel()
 	// SanitizeSlug lowercases and trims first, so "UPPER" is a VALID
 	// username that becomes "upper". These are the shapes it refuses.
 	for _, username := range []string{"has space", "under_score", "-leading", "trailing-", "double--hyphen", strings.Repeat("a", 33)} {
@@ -842,6 +877,7 @@ func TestCLI_BootstrapCreateAdmin_RefusesAMalformedUsername(t *testing.T) {
 }
 
 func TestCLI_BootstrapCreateAdmin_NormalizesTheUsername(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	require.NoError(t, runRecover(t, "create-admin", "  FirstAdmin  ", "--password", "AdminPassword1!", "--data-dir", dir))
 	_, q := openTestDB(t, dir)
@@ -851,6 +887,7 @@ func TestCLI_BootstrapCreateAdmin_NormalizesTheUsername(t *testing.T) {
 }
 
 func TestCLI_BootstrapCreateAdmin_RefusesAWeakPassword(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	err := runRecover(t, "create-admin", "firstadmin", "--password", "short", "--data-dir", dir)
 	require.Error(t, err)
@@ -910,6 +947,7 @@ func TestRecover_RefusesAnUnknownCommand(t *testing.T) {
 }
 
 func TestCLI_PasswordReset_DeletesPasskeys(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	user := createTestUser(t, dir, "pkuser")
 	ctx := context.Background()
@@ -931,6 +969,7 @@ func TestCLI_PasswordReset_DeletesPasskeys(t *testing.T) {
 }
 
 func TestCLI_Reencrypt_MigratesPasskeyPublicKey(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 	keyPath := filepath.Join(dir, "encryption.key")
@@ -964,6 +1003,7 @@ func TestCLI_Reencrypt_MigratesPasskeyPublicKey(t *testing.T) {
 }
 
 func TestCLI_RemoveEncryptionKey_RefusesWhenPasskeyReferenced(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 
@@ -996,6 +1036,7 @@ func readBuiltInClientCiphertext(t *testing.T, dir string) []byte {
 }
 
 func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	ctx := context.Background()
 
@@ -1084,6 +1125,7 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 }
 
 func TestRecoverExistingCommands_FailLoudlyWhenKeyFileMissing(t *testing.T) {
+	t.Parallel()
 	dir := setupTestDataDir(t)
 	user := createTestUser(t, dir, "missingkeyuser")
 	beforeClientCT := readBuiltInClientCiphertext(t, dir)
@@ -1321,6 +1363,7 @@ func TestRecoverCommandsTypedJSONResults(t *testing.T) {
 }
 
 func TestRecoverCommandsRenderTextFormatting(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Seed keystore and an unmigrated SQLite DB to test the non-latest migration path.

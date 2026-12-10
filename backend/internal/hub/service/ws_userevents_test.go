@@ -44,6 +44,7 @@ import (
 )
 
 func TestUserEvents_SubscriberClientIDCarriesNoSessionSecret(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	token := env.login(t, hubtestutil.TestAdminUsername, hubtestutil.TestAdminPassword)
 	interceptor, contexts := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: env.store})
@@ -605,6 +606,7 @@ func (e *parkWindowEnv) commit(t *testing.T, batchID, position string) bool {
 // stalling every client that reconnects into a commit -- passes it, and passed
 // every other test in this file too.
 func TestUserEventsHandler_ParkedFramesFlushAfterTheBootstrapWrite(t *testing.T) {
+	t.Parallel()
 	env := newParkWindowEnv(t)
 
 	// One batch, far below the 256-slot cap: it parks, and nothing is dropped.
@@ -643,6 +645,7 @@ func TestUserEventsHandler_ParkedFramesFlushAfterTheBootstrapWrite(t *testing.T)
 // above the bootstrap's max_hlc, so the client reconnects with that cursor and
 // delta-resumes exactly what was lost.
 func TestUserEventsHandler_ParkOverflowDuringTheBootstrapWriteDropsTheConnection(t *testing.T) {
+	t.Parallel()
 	env := newParkWindowEnv(t)
 
 	// Overflow the 256-slot park buffer from inside that window.
@@ -704,6 +707,7 @@ func TestUserEventsHandler_ParkOverflowDuringTheBootstrapWriteDropsTheConnection
 // unbuffered: a send that succeeds proves a probe loop is parked on the
 // receive, and one that cannot proves none is. Nothing here waits on a clock.
 func TestUserEventsHandler_DoesNotProbeBeforeAnythingReadsTheSocket(t *testing.T) {
+	t.Parallel()
 	env := newParkWindowEnv(t)
 
 	// The handler is stalled inside the bootstrap write, which is the last and
@@ -964,6 +968,7 @@ func TestUserEventsHandler_RefusesACursorUnderANarrowedFilter(t *testing.T) {
 // for. Before this change the same moment charged nothing at all: 320 slots
 // were a frame count over payloads nothing at that layer sized.
 func TestUserEventsHandler_ParkedFramesAreChargedAndReturned(t *testing.T) {
+	t.Parallel()
 	env := newParkWindowEnv(t)
 	require.Equal(t, int64(1), env.pool.Members(), "the live subscriber must be in the pool")
 
@@ -1023,7 +1028,6 @@ func TestUserEventsHandler_ParkedFramesAreChargedAndReturned(t *testing.T) {
 // every few seconds while the user watches an app that never loads. A pool that
 // is merely full will drain.
 func TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap(t *testing.T) {
-	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")
@@ -1141,7 +1145,6 @@ func TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap(
 // this one means "close a tab", and a client that cannot tell them apart gives
 // the opposite advice.
 func TestUserEventsHandler_RefusesBeyondThePerUserConnectionCap(t *testing.T) {
-	t.Parallel()
 
 	st := hubtestutil.OpenTestStore(t)
 	user := storetest.SeedUser(t, st, "alice")

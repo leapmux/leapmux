@@ -49,6 +49,7 @@ describe('useIsMobileLayout', () => {
   // The boundary itself: `md` is a MIN-width threshold, so the last mobile
   // pixel is `md - 1` and `md` already belongs to the desktop layout.
   it('reports the band as below md, and md itself as outside it', () => {
+    vi.stubGlobal('matchMedia', undefined)
     vi.stubGlobal('innerWidth', breakpoints.md - 1)
     expect(mount()()).toBe(true)
     cleanup()

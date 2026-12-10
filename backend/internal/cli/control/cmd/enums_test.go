@@ -60,6 +60,7 @@ func TestAgentProviderName_UsesDisplayName(t *testing.T) {
 // name without the enum's prefix, lowercase. The zero value prints "", so
 // omitempty drops an unset field.
 func TestEnumToken(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   protoreflect.Enum
 		want string
@@ -85,6 +86,7 @@ func TestEnumToken(t *testing.T) {
 // shares, and enumToken. They must agree, or one tab would print two
 // spellings in two commands.
 func TestEnumTokenMatchesTheTabTypeContract(t *testing.T) {
+	t.Parallel()
 	for value := range leapmuxv1.TabType_name {
 		tt := leapmuxv1.TabType(value)
 		assert.Equal(t, resolve.TabTypeWireName(tt), enumToken(tt), "%v", tt)
@@ -159,6 +161,7 @@ func TestAgentRowOf_RendersEnumsAsTokens(t *testing.T) {
 // context window and the recursive sub-groups of a model choice -- the shape
 // that `agent get --json` consumers parse.
 func TestAgentRowOf_ProjectsTheOptionCatalog(t *testing.T) {
+	t.Parallel()
 	in := &leapmuxv1.AgentInfo{
 		Id: "ag-1",
 		OptionGroups: []*leapmuxv1.AvailableOptionGroup{{

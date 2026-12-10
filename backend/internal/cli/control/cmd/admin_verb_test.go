@@ -253,6 +253,7 @@ func TestAnyLocalFlagChanged_IgnoresGlobalFlags(t *testing.T) {
 }
 
 func TestCaptchaSettingKeys_CoverEveryCaptchaKey(t *testing.T) {
+	t.Parallel()
 	keys := captchaSettingKeys()
 	assert.Equal(t, []string{
 		"captcha.enabled",

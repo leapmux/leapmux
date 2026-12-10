@@ -20,6 +20,7 @@ import (
 )
 
 func TestDockerStartupScriptSoloMode(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, home, suffix string }{
 		{"a home directory", "home", ""},
 		{"a home directory with a trailing slash", "home", "/"},
@@ -50,6 +51,7 @@ func TestDockerStartupScriptSoloMode(t *testing.T) {
 // The data root follows XDG_DATA_HOME as the daemon does: an absolute path
 // moves it, and a relative path does not.
 func TestDockerStartupScriptFollowsXDGDataHome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, xdg, want string }{
 		{"an absolute path", "xdg", filepath.Join("xdg", "leapmux")},
 		{"an absolute path with a trailing slash", "xdg/", filepath.Join("xdg", "leapmux")},
@@ -81,6 +83,7 @@ func TestDockerStartupScriptFollowsXDGDataHome(t *testing.T) {
 }
 
 func TestDockerStartupScriptRejectsInvalidModeBeforeCreatingFiles(t *testing.T) {
+	t.Parallel()
 	home := filepath.Join(t.TempDir(), "home")
 
 	output, err := runDockerScript(t, "leapmux-start", nil,
@@ -95,6 +98,7 @@ func TestDockerStartupScriptRejectsInvalidModeBeforeCreatingFiles(t *testing.T) 
 // Root can write a directory whatever its mode, so this test needs a non-root
 // account.
 func TestDockerStartupScriptExplainsAnUnwritableDataRoot(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	uid := strconv.Itoa(os.Getuid())
 	for _, tc := range []struct {
@@ -142,6 +146,7 @@ func TestDockerStartupScriptExplainsAnUnwritableDataRoot(t *testing.T) {
 // account cannot create the data root. The error states that cause, not an
 // owner.
 func TestDockerStartupScriptExplainsTheHomeDirectoryOfAUIDWithoutAnAccount(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	uid := strconv.Itoa(os.Getuid())
 	command := newCapturedCommand(t)
@@ -160,6 +165,7 @@ func TestDockerStartupScriptExplainsTheHomeDirectoryOfAUIDWithoutAnAccount(t *te
 }
 
 func TestDockerSwitchScriptRunsTheCommandUnchangedWithoutIDs(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	command := newCapturedCommand(t)
 
@@ -174,6 +180,7 @@ func TestDockerSwitchScriptRunsTheCommandUnchangedWithoutIDs(t *testing.T) {
 }
 
 func TestDockerSwitchScriptRejectsAMissingCommand(t *testing.T) {
+	t.Parallel()
 	output, err := runDockerScript(t, "leapmux-switch", nil)
 	require.Error(t, err)
 	assert.Contains(t, output, "error: no command to run")
@@ -182,6 +189,7 @@ func TestDockerSwitchScriptRejectsAMissingCommand(t *testing.T) {
 // The script validates both IDs before it acts on them, so this test runs
 // safely as root too.
 func TestDockerSwitchScriptRejectsInvalidAccountIDs(t *testing.T) {
+	t.Parallel()
 	const uidRange = "LEAPMUX_UID must be a decimal number from 1 to 4294967294"
 	const gidRange = "LEAPMUX_GID must be a decimal number from 0 to 4294967294"
 	for _, tc := range []struct {
@@ -213,6 +221,7 @@ func TestDockerSwitchScriptRejectsInvalidAccountIDs(t *testing.T) {
 }
 
 func TestDockerSwitchScriptRefusesAccountChangeWithoutRoot(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	uid, gid := os.Getuid(), os.Getgid()
 	cases := []struct{ name, variable, value string }{
@@ -239,6 +248,7 @@ func TestDockerSwitchScriptRefusesAccountChangeWithoutRoot(t *testing.T) {
 }
 
 func TestDockerSwitchScriptAcceptsTheCurrentAccountIDs(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
 	command := newCapturedCommand(t)
 

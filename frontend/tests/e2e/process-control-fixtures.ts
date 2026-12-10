@@ -278,6 +278,9 @@ export const processTest = base.extend<
   // Record toasts for every test.
   toastRecorder: [
     async ({ page, separateHubWorker }, use, testInfo) => {
+      await page.context().addInitScript(() => {
+        ;(window as Window & { __LEAPMUX_DEV__?: boolean }).__LEAPMUX_DEV__ = true
+      })
       await installToastRecorder(page)
       const serverMark = separateHubWorker.output.mark()
       await use()

@@ -105,6 +105,7 @@ func assertProofRefusedWithoutEndingSession(t *testing.T, st store.Store, token,
 	assert.Nil(t, row.ElevationExpiresAt)
 }
 func TestPasswordElevationRefusesAChangedProofForASurvivingSession(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []string{"password and generation", "generation only", "unchanged"} {
 		t.Run(mutation, func(t *testing.T) {
 			env := setupProofTestUser(t)
@@ -154,6 +155,7 @@ func prepareProofPasskey(t *testing.T, st store.Store, userID string) (*passkeyC
 	return ceremony, credential, wa
 }
 func TestPasskeyElevationRefusesAReplacedVerifiedCredential(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []string{"unchanged", "verified credential removed while another remains", "verified credential registered again with the same authenticator id"} {
 		t.Run(mutation, func(t *testing.T) {
 			changed := mutation != "unchanged"
@@ -205,6 +207,7 @@ func TestPasskeyElevationRefusesAReplacedVerifiedCredential(t *testing.T) {
 	}
 }
 func TestOAuthElevationRechecksTheProvedFactorUnderItsGrantLock(t *testing.T) {
+	t.Parallel()
 	for _, mutation := range []string{"first passkey added", "proved link removed", "unchanged"} {
 		t.Run(mutation, func(t *testing.T) {
 			var wrapped *proofMutationStore

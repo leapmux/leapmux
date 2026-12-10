@@ -56,12 +56,12 @@ type PopoverProto = HTMLElement & {
 function ensurePopoverStyle(): void {
   if (typeof document === 'undefined' || document.head.querySelector('style[data-leapmux-popover-stub]'))
     return
-  // jsdom hides closed popovers through its default stylesheet and refuses focus
-  // in hidden elements. Its selector engine cannot read the stub's open state.
-  // Its closed-popover rule overrides normal author styles, so this needs !important.
+  // jsdom hides closed popovers through its default stylesheet; happy-dom does
+  // not ship a UA `[popover]` rule, so hide closed popovers explicitly and
+  // show open ones via the stub's data-attribute.
   const popoverStyle = document.createElement('style')
   popoverStyle.dataset.leapmuxPopoverStub = ''
-  popoverStyle.textContent = '[popover][data-popover-open] { display: block !important; }'
+  popoverStyle.textContent = '[popover]:not([data-popover-open]) { display: none !important; } [popover][data-popover-open] { display: block !important; }'
   document.head.append(popoverStyle)
 }
 
@@ -71,6 +71,20 @@ function installJsdomPatches(): void {
   if (typeof window === 'undefined' || typeof HTMLElement === 'undefined' || patchedPrototypes.has(HTMLElement.prototype))
     return
   patchedPrototypes.add(HTMLElement.prototype)
+
+  // happy-dom exposes `navigator.clipboard` as a getter-only property on
+  // Navigator.prototype, whereas jsdom leaves it absent so tests can assign
+  // `Object.assign(navigator, { clipboard: ... })`. Define a writable own
+  // property forwarding the initial value so test clipboard stubs work cleanly
+  // in both engines.
+  if (typeof navigator !== 'undefined') {
+    const initialClipboard = navigator.clipboard
+    Object.defineProperty(navigator, 'clipboard', {
+      value: initialClipboard,
+      writable: true,
+      configurable: true,
+    })
+  }
 
   // jsdom answers window.scrollTo with a "Not implemented" stub that logs an
   // error on every call. The scroll code under test needs the call recorded,

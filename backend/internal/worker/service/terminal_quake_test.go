@@ -1071,6 +1071,7 @@ func TestCloseQuakeTerminalLeavesEntryAfterShutdownBeginsAndRestartStartsClean(t
 }
 
 func TestQuakeCleanupAdmissionAndShutdownJoin(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		const terminalID = "held-quake-cleanup"
@@ -1312,6 +1313,7 @@ func TestReviewedWorktreeRemovalWaitsForLateQuakeShellAndItsExitCallback(t *test
 }
 
 func TestQuakeRetirementJoinsStartupPastTheAPITimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		svc, _, _ := setupTestService(t)
 		svc.APITimeout = time.Second

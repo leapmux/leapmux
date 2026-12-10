@@ -17,6 +17,7 @@ import (
 )
 
 func TestOAuthRequireSessionKeepsTheBearerRungOff(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "browser-consent-owner")
 	validator, err := auth.NewTokenValidator(st, []byte("0123456789abcdef0123456789abcdef"))

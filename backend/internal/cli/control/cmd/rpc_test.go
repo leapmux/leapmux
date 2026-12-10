@@ -17,6 +17,7 @@ import (
 )
 
 func TestProcedurePath_ReadsEachFormOfAProcedure(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{
 		"leapmux.v1.WorkspaceService/ListTabs":  "/leapmux.v1.WorkspaceService/ListTabs",
 		"/leapmux.v1.WorkspaceService/ListTabs": "/leapmux.v1.WorkspaceService/ListTabs",
@@ -48,6 +49,7 @@ func TestLookupProcedure_ResolvesAHubAndAWorkerProcedure(t *testing.T) {
 }
 
 func TestLookupProcedure_RefusesWhatItCannotCall(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		input string
 		wants string
@@ -101,6 +103,7 @@ func TestCloseProcedures_ListsAtMostFiveNames(t *testing.T) {
 }
 
 func TestEditDistance(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		a, b string
 		want int
@@ -137,6 +140,7 @@ func TestCompleteProcedures_CompletesTheProcedureAlone(t *testing.T) {
 }
 
 func TestRPCLong_ListsEveryProcedureThatTheSocketRelays(t *testing.T) {
+	t.Parallel()
 	help := rpcLong()
 	for path := range hubrpc.Registry {
 		assert.Contains(t, help, "  - "+strings.TrimPrefix(path, "/")+"\n")

@@ -66,6 +66,7 @@ func soloUserService(t *testing.T) (*service.UserService, store.Store, *auth.Sol
 // The feature itself: a solo hub must be able to set its account's password,
 // or it can never be published on a network address.
 func TestChangePassword_SucceedsInSoloMode(t *testing.T) {
+	t.Parallel()
 	svc, st, _, soloUser := soloUserService(t)
 	ctx := auth.WithUser(context.Background(), soloUser)
 
@@ -86,6 +87,7 @@ func TestChangePassword_SucceedsInSoloMode(t *testing.T) {
 // password, although its users.password_set column claims one -- the bootstrap
 // writes that claim with an empty hash.
 func TestGetCurrentUser_ReportsTheSoloAccountsPasswordFromTheHash(t *testing.T) {
+	t.Parallel()
 	svc, st, gate, soloUser := soloUserService(t)
 	ctx := auth.WithUser(context.Background(), soloUser)
 
@@ -112,6 +114,7 @@ func TestGetCurrentUser_ReportsTheSoloAccountsPasswordFromTheHash(t *testing.T) 
 // keeps its synthetic identity, so this procedure must not mint another
 // session when it sets the first password.
 func TestChangePassword_DoesNotCreateASoloSession(t *testing.T) {
+	t.Parallel()
 	svc, _, _, soloUser := soloUserService(t)
 
 	// The response header rides the server CallInfo, so the call runs
@@ -131,6 +134,7 @@ func TestChangePassword_DoesNotCreateASoloSession(t *testing.T) {
 // header. It already holds a credential, and a second session would leave the
 // old cookie pointing at one the change revoked.
 func TestChangePassword_DoesNotHandASessionToAnOrdinaryCaller(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	hubtestutil.CreateTestAdmin(t, st)
 	admin, err := st.Users().GetByUsername(context.Background(), hubtestutil.TestAdminUsername)
@@ -181,6 +185,7 @@ func TestChangePassword_DoesNotHandASessionToAnOrdinaryCaller(t *testing.T) {
 // the WebAuthn engine and was answered "no passkeys registered", which reads as
 // a missing credential rather than a feature the hub does not have.
 func TestPasskeyElevation_RefusedInSoloForARealSession(t *testing.T) {
+	t.Parallel()
 	svc, st, _, _ := soloUserService(t)
 
 	// A caller with an ordinary session, which is what a solo hub hands its

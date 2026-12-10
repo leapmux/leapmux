@@ -1,7 +1,7 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { createTaskCacheFixtures, platformOutputs, platforms, run, useGoCommandRecipes } from './task-cache-test-support.mjs'
+import { createTaskCacheFixtures, platformOutputs, platforms, run, useGoCommandRecipes, write } from './task-cache-test-support.mjs'
 
 const { fixture, cleanup } = createTaskCacheFixtures()
 afterEach(cleanup)
@@ -49,5 +49,15 @@ describe('task build cache platforms', () => {
       expect(existsSync(join(dir, path))).toBe(true)
       expect(run(dir, 'build'), path).toEqual([])
     }
+  })
+
+  it.each(platforms)('keeps build-desktop-$os cached when only Go test files change', (platform) => {
+    const dir = fixture(platform)
+    useGoCommandRecipes(dir, platform)
+    expect(run(dir, 'build')).toContain(`build-desktop-${platform.os}`)
+    expect(run(dir, 'build')).toEqual([])
+    write(dir, 'backend/main_test.go', 'backend test edit')
+    write(dir, 'desktop/go/main_test.go', 'desktop test edit')
+    expect(run(dir, 'build')).toEqual([])
   })
 })

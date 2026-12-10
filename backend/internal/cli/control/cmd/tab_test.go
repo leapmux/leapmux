@@ -1390,6 +1390,7 @@ func TestRunTabGet_PrintsTheLocatedTab(t *testing.T) {
 // SCAN-17: findWorkerForWorkspaceInState picks a deterministic worker across
 // map iteration orders by sorting tab IDs lexicographically.
 func TestFindWorkerForWorkspaceInState_DeterministicOrder(t *testing.T) {
+	t.Parallel()
 	state := newStateBuilder().
 		workspace("ws-1", "root-1").
 		leafNode("root-1", "", "m").
@@ -1503,6 +1504,7 @@ func TestTabListAttentionRejectsStateConflict(t *testing.T) {
 }
 
 func TestTabAttentionReasonAndTierOrdering(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "request", tabAttentionReason(tabDetail{State: "working"}, []string{"req-1"}))
 	assert.Equal(t, "request", tabAttentionReason(tabDetail{
 		State: "waiting_for_user",

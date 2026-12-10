@@ -539,6 +539,7 @@ func TestBroadcastTerminalSignalKeepsTheLineBreakInABody(t *testing.T) {
 // testing whether the clean emptied them -- a "did the clean empty it?" test
 // would refuse the invisible-character form and admit the empty one.
 func TestBroadcastTerminalSignalDropsATextFreeNotification(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		signal terminal.Signal
@@ -567,6 +568,7 @@ func TestBroadcastTerminalSignalDropsATextFreeNotification(t *testing.T) {
 // browser supplies "Terminal" for the missing title, and the body is the part
 // the reader acts on.
 func TestBroadcastTerminalSignalKeepsABodyWithoutATitle(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	const terminalID = "term-osc-body-only"
 	w := registerTerminalNotifyWatch(t, svc, terminalID)

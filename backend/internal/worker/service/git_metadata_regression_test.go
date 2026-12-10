@@ -25,6 +25,7 @@ func newBareCheckout(t *testing.T, spelling string) (string, string) {
 }
 
 func TestGitReproducerBareLinkedIdentity(t *testing.T) {
+	t.Parallel()
 	for _, spelling := range []string{"project.git", "bare-storage"} {
 		t.Run(spelling, func(t *testing.T) {
 			bare, checkout := newBareCheckout(t, spelling)
@@ -38,6 +39,7 @@ func TestGitReproducerBareLinkedIdentity(t *testing.T) {
 }
 
 func TestGitReproducerOperationalFailureIsNotAbsence(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "config"), []byte("[core\n"), 0o600))
 	_, err := queryGitPathInfo(t.Context(), repo)
@@ -47,6 +49,7 @@ func TestGitReproducerOperationalFailureIsNotAbsence(t *testing.T) {
 }
 
 func TestGitReproducerPushConfigCancellation(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	run(t, repo, "git", "config", "remote.origin.url", "https://example.invalid/repository.git")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -56,6 +59,7 @@ func TestGitReproducerPushConfigCancellation(t *testing.T) {
 }
 
 func TestGitReproducerToplevelWhitespace(t *testing.T) {
+	t.Parallel()
 	if os.PathSeparator != '/' {
 		t.Skip("the fixture requires a Unix filename ending in whitespace")
 	}
@@ -69,6 +73,7 @@ func TestGitReproducerToplevelWhitespace(t *testing.T) {
 }
 
 func TestGitReproducerNewlineAdminPaths(t *testing.T) {
+	t.Parallel()
 	if os.PathSeparator != '/' {
 		t.Skip("the fixture requires Unix newline filenames")
 	}
@@ -86,6 +91,7 @@ func TestGitReproducerNewlineAdminPaths(t *testing.T) {
 }
 
 func TestGitReproducerMutationNeedsResolvedIdentity(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	called := false
 	err := svc.withRepoIndexLockForDir(t.Context(), t.TempDir(), func(_ *gitPathInfo) error { called = true; return nil })

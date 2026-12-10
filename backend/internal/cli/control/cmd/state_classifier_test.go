@@ -14,6 +14,7 @@ import (
 )
 
 func TestLeapmuxStateClassifier_MapsAllKnownTokens(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		token string
 		want  cli.StateTone

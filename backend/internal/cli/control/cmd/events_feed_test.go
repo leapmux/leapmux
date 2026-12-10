@@ -29,7 +29,6 @@ import (
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
-	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -350,6 +349,7 @@ func TestWatchInterest(t *testing.T) {
 }
 
 func TestRefusedForGood(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		err  error
 		good bool
@@ -458,10 +458,7 @@ func startTestEventsChannelHub(t *testing.T, register func(*channel.Dispatcher))
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", "")
 	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
 
-	key, err := noiseutil.GenerateCompositeKeypair()
-	require.NoError(t, err)
-	keys, err := workerkeys.Of(key)
-	require.NoError(t, err)
+	key, keys := sharedHarnessCompositeKeypair(t)
 
 	h := &testEventsChannelHub{
 		ctx:      t.Context(),

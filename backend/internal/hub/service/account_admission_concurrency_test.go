@@ -43,6 +43,7 @@ func (s *accountCreationBarrier) RunInTransaction(ctx context.Context, fn func(s
 }
 
 func TestSetupCreationSerializesPasswordAndPasskeyAdmission(t *testing.T) {
+	t.Parallel()
 	for _, factors := range [][2]string{{"password", "password"}, {"passkey", "passkey"}, {"password", "passkey"}} {
 		t.Run(factors[0]+" and "+factors[1], func(t *testing.T) {
 			base := hubtestutil.OpenTestStore(t)
@@ -130,6 +131,7 @@ func TestSetupCreationSerializesPasswordAndPasskeyAdmission(t *testing.T) {
 }
 
 func TestLastAdministratorDeletionCannotInterruptOrdinarySignup(t *testing.T) {
+	t.Parallel()
 	admin := setupAdminUserTest(t)
 	barrier := &accountCreationBarrier{Store: admin.st, holdCount: 1, arrived: make(chan struct{}, 2), release: make(chan struct{})}
 	env := setupEmptyPasskeyAuthTestServerWithStore(t, barrier, enableSignup, nil)
@@ -190,6 +192,7 @@ func (s *firstSignupDeliveryFailure) Send(ctx context.Context, _ mail.Message) e
 }
 
 func TestVerificationRollbackOrdersOrdinaryCreationInBothDirections(t *testing.T) {
+	t.Parallel()
 	for _, creationWins := range []bool{false, true} {
 		t.Run(map[bool]string{false: "rollback commits first", true: "creation commits first"}[creationWins], func(t *testing.T) {
 			admin := setupAdminUserTest(t)
@@ -273,6 +276,7 @@ func TestVerificationRollbackOrdersOrdinaryCreationInBothDirections(t *testing.T
 }
 
 func TestVerificationRollbackPreservesAPromotedLastAdministratorAndPasskey(t *testing.T) {
+	t.Parallel()
 	admin := setupAdminUserTest(t)
 	sender := &firstSignupDeliveryFailure{entered: make(chan struct{}), release: make(chan struct{})}
 	env := setupEmptyPasskeyAuthTestServerWithStore(t, admin.st, func(t *testing.T, set *settings.Manager) {

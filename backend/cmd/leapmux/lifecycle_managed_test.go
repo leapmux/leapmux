@@ -48,6 +48,7 @@ func saveManagedTestSpec(t *testing.T, spec lifecycle.ServiceSpec) string {
 }
 
 func TestManagedRunRejectsInvalidIdentityBeforeRuntime(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"account", "instance", "mode", "path"} {
 		t.Run(field, func(t *testing.T) {
 			spec := managedTestSpec(t)
@@ -173,6 +174,7 @@ func TestManagedRunRejectsMalformedSavedConfigurationBeforeRuntime(t *testing.T)
 }
 
 func TestManagedEnvironmentDiscoversProviderFromFilePath(t *testing.T) {
+	t.Parallel()
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "environment.yaml")

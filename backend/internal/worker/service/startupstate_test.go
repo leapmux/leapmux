@@ -1157,6 +1157,7 @@ func TestStartupCore_ClaimsOfOneIDThatReturnOutOfOrderLeaveNothingBehind(t *test
 // leave the registry without an in-flight claim, so the WaitForInFlight that
 // Shutdown runs directly after it has nothing new to wait for.
 func TestClaimRefusedAfterCloseClaims(t *testing.T) {
+	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	core := newStartupCore(clock)
 	core.closeClaims()
@@ -1184,6 +1185,7 @@ func TestClaimRefusedAfterCloseClaims(t *testing.T) {
 }
 
 func TestTerminalResizeCompletionPreservesReplacementPending(t *testing.T) {
+	t.Parallel()
 	core := newTestStartupCore(t)
 	old := core.begin("resize-owner", func() {})
 	require.NotNil(t, old)
@@ -1202,6 +1204,7 @@ func TestTerminalResizeCompletionPreservesReplacementPending(t *testing.T) {
 }
 
 func TestTerminalResizeSerializesPendingApply(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		core := newTestStartupCore(t)
 		h := core.begin("resize", func() {})
@@ -1254,6 +1257,7 @@ func TestTerminalResizeSerializesPendingApply(t *testing.T) {
 }
 
 func TestTerminalResizeRejectsCanceledAndRetiredOwners(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"canceled", "retired", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
 			core := newTestStartupCore(t)
@@ -1279,6 +1283,7 @@ func TestTerminalResizeRejectsCanceledAndRetiredOwners(t *testing.T) {
 }
 
 func TestTerminalResizeQueuedStartupJoinsBeforeActiveRPC(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"cancel", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1329,6 +1334,7 @@ func TestTerminalResizeQueuedStartupJoinsBeforeActiveRPC(t *testing.T) {
 }
 
 func TestTerminalResizeMissingOwnerCannotMutateALaterStartup(t *testing.T) {
+	t.Parallel()
 	core := newTestStartupCore(t)
 	var replacement *startupEntry
 	err := core.withTerminalResize(context.Background(), "resize", func(owner *startupEntry) error {
@@ -1378,6 +1384,7 @@ func (c *resizeStateContext) Done() <-chan struct{} {
 }
 
 func TestTerminalResizeCancellationWhileCheckingStateSkipsIO(t *testing.T) {
+	t.Parallel()
 	for _, withOwner := range []bool{true, false} {
 		t.Run(fmt.Sprint(withOwner), func(t *testing.T) {
 			core := newTestStartupCore(t)
@@ -1423,6 +1430,7 @@ func TestTerminalResizeCancellationWhileCheckingStateSkipsIO(t *testing.T) {
 }
 
 func TestTerminalResizeCallerCancellationReleasesQueuedPermit(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		core := newTestStartupCore(t)
 		h := core.begin("resize", func() {})
@@ -1444,6 +1452,7 @@ func TestTerminalResizeCallerCancellationReleasesQueuedPermit(t *testing.T) {
 }
 
 func TestTerminalResizeRejectsFailedAndNilEntries(t *testing.T) {
+	t.Parallel()
 	core := newTestStartupCore(t)
 	h := core.begin("resize", func() {})
 	defer core.finishEntry(h)
@@ -1462,6 +1471,7 @@ func TestTerminalResizeRejectsFailedAndNilEntries(t *testing.T) {
 }
 
 func TestTerminalResizeActiveCompletionCannotMutateReplacement(t *testing.T) {
+	t.Parallel()
 	for _, clear := range []bool{true, false} {
 		t.Run(fmt.Sprint(clear), func(t *testing.T) {
 			core := newTestStartupCore(t)
@@ -1505,6 +1515,7 @@ func TestTerminalResizeActiveCompletionCannotMutateReplacement(t *testing.T) {
 }
 
 func TestTerminalResizeSerializesPendingUpdates(t *testing.T) {
+	t.Parallel()
 	for _, clear := range []bool{true, false} {
 		t.Run(fmt.Sprint(clear), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1565,6 +1576,7 @@ func TestTerminalResizeSerializesPendingUpdates(t *testing.T) {
 // then cancels it: a startup that finishes before the deadline must not be
 // cancelled for the shutdown.
 func TestStartupCoreDrainForShutdownCancelsOnlyAtTheDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const budget = time.Minute
 		core := newTestStartupCore(t)
@@ -1616,6 +1628,7 @@ func TestStartupCoreDrainForShutdownCancelsOnlyAtTheDeadline(t *testing.T) {
 // A startup that finished before the deadline is joined, not cancelled, and
 // the drain reports nothing.
 func TestStartupCoreDrainForShutdownJoinsAFinishedStartup(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		core := newTestStartupCore(t)
 		entry := core.begin("agent-1", func() { t.Error("a finished startup must not be cancelled") })

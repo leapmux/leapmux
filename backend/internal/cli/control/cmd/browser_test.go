@@ -820,6 +820,7 @@ func TestBrowserLeaves_TabFlagRefusesATabOfAnotherKind(t *testing.T) {
 }
 
 func TestParseBrowserLocator(t *testing.T) {
+	t.Parallel()
 	valid := map[string]*leapmuxv1.BrowserLocator{
 		"e5":              locRef("e5"),
 		"@e5":             locRef("e5"),
@@ -868,6 +869,7 @@ func TestBrowserLeaves_RefuseALocatorThatDoesNotParse(t *testing.T) {
 }
 
 func TestParseBrowserModifiers(t *testing.T) {
+	t.Parallel()
 	// A separator with nothing after it adds no key, so "shift+" is shift.
 	for raw, want := range map[string]int32{"": 0, "alt": 1, "ctrl": 2, "Control": 2, "meta": 4, "shift": 8, "shift+": 8, "ctrl,shift": 10, "Control+Alt": 3, "alt, meta": 5, "ctrl,ctrl": 2} {
 		got, err := parseBrowserModifiers(raw)

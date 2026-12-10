@@ -1197,6 +1197,7 @@ func TestOpenChannel_ClosesWhenCredentialExpires(t *testing.T) {
 }
 
 func TestOpenChannel_UnboundDeadlineUsesWorkerTeardownAndRespectsFirstBind(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		bindBefore bool

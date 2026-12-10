@@ -919,6 +919,7 @@ func TestDeliverControlAnswer_UsesNestedRequestIDWhenTopLevelIDAlsoExists(t *tes
 }
 
 func TestDeliverControlAnswerRejectsUnknownRequests(t *testing.T) {
+	t.Parallel()
 	for _, provider := range []leapmuxv1.AgentProvider{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,

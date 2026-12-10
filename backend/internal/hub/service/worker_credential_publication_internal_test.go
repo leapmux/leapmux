@@ -61,6 +61,7 @@ func (u credentialLockUsers) GetByID(ctx context.Context, id string) (*store.Use
 }
 
 func TestWorkerCredentialReadPublicationAndRotationHoldTheSameLock(t *testing.T) {
+	t.Parallel()
 	st := hubtestutil.OpenTestStore(t)
 	owner := storetest.SeedUser(t, st, "publication-lock-owner")
 	worker, _ := hubtestutil.CreateTestWorker(t, st, owner.ID)
@@ -109,6 +110,7 @@ func (waitingCredentialWorkers) GetByIDIncludeDeleted(ctx context.Context, _ str
 }
 
 func TestWorkerCredentialReadReleasesItsLockWhenTheDeadlineExpires(t *testing.T) {
+	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
 	newTimer := clock.Trap().AfterFunc(workerCredentialReadTimerTag)
 	stopTimer := clock.Trap().TimerStop(workerCredentialReadTimerTag)
@@ -135,6 +137,7 @@ func TestWorkerCredentialReadReleasesItsLockWhenTheDeadlineExpires(t *testing.T)
 }
 
 func TestWorkerCredentialFailedRotationKeepsTheEstablishedStream(t *testing.T) {
+	t.Parallel()
 	for _, storageFailure := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stale digest", true: "store failure"}[storageFailure], func(t *testing.T) {
 			st := hubtestutil.OpenTestStore(t)

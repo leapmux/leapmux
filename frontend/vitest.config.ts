@@ -173,7 +173,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'dom-shared',
-          environment: 'jsdom',
+          environment: 'happy-dom',
           isolate: false,
           include: DOM_SHARED_TEST_FILES,
           // Install IDBKeyRange before Dexie and the file's broadcast bus before storage.
@@ -190,12 +190,12 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'dom',
-          // happy-dom builds a DOM about 2.7 times faster: the full suite takes 33.6s instead of 60.6s.
-          // It returns '' from getComputedStyle(el).overflowX, although browsers and jsdom return 'visible'.
-          // Tooltip.tsx reads that value to detect clipping.
-          // The incorrect value makes every element appear clipped and prevents tests from reaching the unclipped branch.
-          // Correct that difference before proposing a switch from jsdom.
-          environment: 'jsdom',
+          // happy-dom builds a DOM ~2.7x faster than jsdom. Tooltip.tsx treats
+          // empty computed overflow values as non-clipping so happy-dom's empty
+          // default matches browser/jsdom 'visible'. Tests that genuinely require
+          // jsdom-specific APIs (e.g. jsdom.reconfigure) opt in with
+          // `// @vitest-environment jsdom`.
+          environment: 'happy-dom',
           exclude: [
             ...NODE_TEST_FILES,
             ...TIMEZONE_TEST_FILES,

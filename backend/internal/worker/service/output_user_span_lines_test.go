@@ -122,7 +122,6 @@ func TestSnapshotPassthroughSpanLines_NestedSpans(t *testing.T) {
 }
 
 func TestSnapshotPassthroughSpanLines_PerAgentIsolation(t *testing.T) {
-	t.Parallel()
 
 	h := NewOutputHandler(nil, nil, NewWatcherManager(), agent.NewManager(testRegistry, nil), nil, nil)
 	h.rootTracker("agent-1").OpenSpan("span-A", "")

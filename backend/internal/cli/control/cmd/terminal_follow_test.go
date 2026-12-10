@@ -124,6 +124,7 @@ func TestTerminalChunkSanitizer_StreamingCases(t *testing.T) {
 }
 
 func TestParseDetachByte_DelegatesToTerminput(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]byte{
 		"ctrl-a":     0x01,
 		"CTRL-B":     0x02,

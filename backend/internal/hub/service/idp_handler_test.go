@@ -642,6 +642,7 @@ func TestCompleteOAuthSignup_Success(t *testing.T) {
 }
 
 func TestCompleteOAuthSignup_RechecksAdmission(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{"signup", "provider"} {
 		t.Run(policy, func(t *testing.T) {
 			env := setupOAuthTestEnvWithAuthService(t)
@@ -2163,6 +2164,7 @@ func TestOAuthReauth_SeparatesCredentialRefusalFromStoreFailure(t *testing.T) {
 }
 
 func TestCompleteOAuthSignupRequiresALiveExistingUser(t *testing.T) {
+	t.Parallel()
 	for _, populated := range []bool{false, true} {
 		t.Run(fmt.Sprintf("populated=%t", populated), func(t *testing.T) {
 			base := hubtestutil.OpenTestStore(t)
@@ -2227,6 +2229,7 @@ func TestCompleteOAuthSignupRequiresALiveExistingUser(t *testing.T) {
 }
 
 func TestIdPHandler_Callback_FormPostAndAppleUserName(t *testing.T) {
+	t.Parallel()
 	base := hubtestutil.OpenTestStore(t)
 	createRetainedAdministrator(t, base)
 	env := setupOAuthSignupEnv(t, base)

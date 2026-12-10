@@ -48,6 +48,7 @@ func registerSelfDeregisterableWorker(t *testing.T, env *regKeyEnv, ctx context.
 }
 
 func TestSelfDeregisterRepairsEffectsAfterCommittedDeletion(t *testing.T) {
+	t.Parallel()
 	notifications := make(chan string, 2)
 	env := newRegKeyEnv(t, testConfig(), seedSMTP, regKeyEnvOptions{deregisterEffects: func(*notifier.Notifier, *crdt.Registry) *service.WorkerDeregisterEffects {
 		return service.NewWorkerDeregisterEffects(nil, nil, func(userID string) { notifications <- userID })
@@ -76,6 +77,7 @@ func TestSelfDeregisterRepairsEffectsAfterCommittedDeletion(t *testing.T) {
 }
 
 func TestSelfDeregisterFencesDelayedAdmission(t *testing.T) {
+	t.Parallel()
 	ctx, cancelTest := context.WithCancel(testutil.DeadlineContext(t))
 	defer cancelTest()
 	read := make(chan struct{})
@@ -141,6 +143,7 @@ func TestSelfDeregisterFencesDelayedAdmission(t *testing.T) {
 // an online and an offline auto-registered row: those belong to the
 // solo launcher's lifecycle, not to the worker process.
 func TestSelfDeregisterRejectsBundledWorkers(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	ctx := context.Background()
 	admin := userid.MustNew(env.adminID(t))
@@ -194,6 +197,7 @@ func workerKeysForBundled(t *testing.T) store.WorkerPublicKeys {
 // deletes only its own worker, and a repeated call for the same retained
 // deleted row succeeds.
 func TestSelfDeregisterIsIdentityScopedAndRepeatable(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	ctx := context.Background()
 
@@ -234,6 +238,7 @@ func TestSelfDeregisterIsIdentityScopedAndRepeatable(t *testing.T) {
 }
 
 func TestSelfDeregisterUsesTheTokenDigestAndRefusesUnknownTokens(t *testing.T) {
+	t.Parallel()
 	env := setupRegKeyEnv(t)
 	_, token := registerSelfDeregisterableWorker(t, env, t.Context())
 	worker, err := auth.AuthenticateWorkerBearer(t.Context(), env.store, hubtestutil.TestSecretHasher(), "Bearer "+token)

@@ -477,6 +477,7 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsStaleOriginUrl(t *testing.T) {
 // t.Parallel here makes the swap window exclusive. Restoring it requires
 // moving the probe off the package global first.
 func TestGetGitFileStatus_BackfillsIdentityWhenGetGitStatusNil(t *testing.T) {
+	t.Parallel()
 	swapGitStatusForFileStatusHook(t, func(context.Context, string) *leapmuxv1.GitRepoStatus {
 		return nil
 	})
@@ -7956,6 +7957,7 @@ func TestCreatedBranchRollbackPreservesAnotherActorsCommittedProgress(t *testing
 }
 
 func TestTrackedWorktreeRequiresACommonAdministrativeDirectory(t *testing.T) {
+	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	_, err := svc.Queries.CreateWorktree(t.Context(), db.CreateWorktreeParams{
 		ID: "missing-common-context", WorktreePath: filepath.Join(t.TempDir(), "checkout"), RepoRoot: t.TempDir(), BranchName: "main",

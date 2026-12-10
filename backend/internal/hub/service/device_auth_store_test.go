@@ -20,6 +20,7 @@ func testDeviceHash(label string) []byte {
 }
 
 func TestMemoryDeviceAuthorizationStore_LifecycleAndValidation(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	bob := userid.MustNew("user-bob")
@@ -161,6 +162,7 @@ func TestMemoryDeviceAuthorizationStore_LifecycleAndValidation(t *testing.T) {
 }
 
 func TestMemoryDeviceAuthorizationStore_TwoPhaseConsumeAndRollback(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	s := NewMemoryDeviceAuthorizationStore()
@@ -199,6 +201,7 @@ func TestMemoryDeviceAuthorizationStore_TwoPhaseConsumeAndRollback(t *testing.T)
 }
 
 func TestMemoryDeviceAuthorizationStore_TwoPhaseStepUpApproval(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	s := NewMemoryDeviceAuthorizationStore()
@@ -236,6 +239,7 @@ func TestMemoryDeviceAuthorizationStore_TwoPhaseStepUpApproval(t *testing.T) {
 }
 
 func TestMemoryDeviceAuthorizationStore_StepUpApproveInvalidatedMidFlight(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 
@@ -290,6 +294,7 @@ func TestMemoryDeviceAuthorizationStore_StepUpApproveInvalidatedMidFlight(t *tes
 }
 
 func TestMemoryDeviceAuthorizationStore_TwoPhaseInvalidateAndDelete(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	bob := userid.MustNew("user-bob")
@@ -381,6 +386,7 @@ func TestMemoryDeviceAuthorizationStore_TwoPhaseInvalidateAndDelete(t *testing.T
 }
 
 func TestMemoryDeviceAuthorizationStore_ConsumeApprovedForUserBeforeGeneration(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	s := NewMemoryDeviceAuthorizationStore()
@@ -435,6 +441,7 @@ func TestMemoryDeviceAuthorizationStore_ConsumeApprovedForUserBeforeGeneration(t
 }
 
 func TestMemoryDeviceAuthorizationStore_ActiveInvalidationGuardsApproval(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	bob := userid.MustNew("user-bob")
@@ -553,6 +560,7 @@ func TestMemoryDeviceAuthorizationStore_ActiveInvalidationGuardsApproval(t *test
 }
 
 func TestMemoryDeviceAuthorizationStore_ReleaseApproveOnInvalidatedReservation(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 
@@ -609,6 +617,7 @@ func TestMemoryDeviceAuthorizationStore_ReleaseApproveOnInvalidatedReservation(t
 }
 
 func TestMemoryDeviceAuthorizationStore_StepUpSelectivityAndClientDeletionWhileReserved(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	bob := userid.MustNew("user-bob")
@@ -709,6 +718,7 @@ func TestMemoryDeviceAuthorizationStore_StepUpSelectivityAndClientDeletionWhileR
 }
 
 func TestMemoryDeviceAuthorizationStore_EvictionTrackingWithReservationsAndOutOfOrderExpiry(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 
@@ -842,6 +852,7 @@ func TestMemoryDeviceAuthorizationStore_EvictionTrackingWithReservationsAndOutOf
 }
 
 func TestDeviceTwoPhaseHelpers(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2030, 5, 1, 12, 0, 0, 0, time.UTC)
 	alice := userid.MustNew("user-alice")
 	clock := func() time.Time { return now }

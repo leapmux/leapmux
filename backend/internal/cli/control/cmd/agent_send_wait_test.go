@@ -959,6 +959,7 @@ func TestAwaitReply_InvokesOnActivityCallback(t *testing.T) {
 }
 
 func TestFormatSanitizedReplies(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "", formatSanitizedReplies(nil))
 	assert.Equal(t, "Hello", formatSanitizedReplies([]string{"Hello"}))
 	assert.Equal(t, "First\n\nSecond", formatSanitizedReplies([]string{"First", "Second"}))
@@ -1119,6 +1120,7 @@ func TestPersistentWorkerChannel_CallOnceDoesNotRetryOnDrop(t *testing.T) {
 }
 
 func TestAwaitReply_RejectsUnexpectedReplyStep(t *testing.T) {
+	t.Parallel()
 	ctx := testutil.DeadlineContext(t)
 	e := &replyEvaluator{
 		spec: replyWaitSpec{agentID: "a-1", inputID: "in-1"},

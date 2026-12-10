@@ -51,6 +51,7 @@ func TestEventKinds_TheVocabularyIsWellFormed(t *testing.T) {
 // Every kind that the code prints is in the table, so the help, the
 // completion and --kind know it.
 func TestEventKinds_TheTableHoldsEveryKindThatTheStreamPrints(t *testing.T) {
+	t.Parallel()
 	printed := []string{
 		kindWorkspaceCreated, kindWorkspaceRenamed, kindWorkspaceDeleted,
 		kindTabOpened, kindTabClosed, kindTabMoved, kindTabRenamed, kindTabStatus,
@@ -124,6 +125,7 @@ func TestLostKinds(t *testing.T) {
 }
 
 func TestKindFlagValues_ListsTheFamiliesThenTheKinds(t *testing.T) {
+	t.Parallel()
 	values := kindFlagValues()
 	assert.Equal(t, eventFamilies(), values[:len(eventFamilies())])
 	assert.Equal(t, eventKindNames(), values[len(eventFamilies()):])
