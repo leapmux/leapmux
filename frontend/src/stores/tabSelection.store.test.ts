@@ -1,5 +1,5 @@
 /// <reference types="vitest/globals" />
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setCRDTBridge } from '~/lib/crdt'
@@ -306,7 +306,7 @@ describe('tabSelection', () => {
         useSelectionSweep(stores.projection, stores.selection, {
           tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
           getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
-        })
+        }, () => true)
 
         emitAddTab({
           type: TabType.AGENT,
@@ -353,7 +353,7 @@ describe('tabSelection', () => {
         useSelectionSweep(stores.projection, stores.selection, {
           tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
           getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
-        })
+        }, () => true)
 
         const created = stores.floatingWindowStore.addWindow({
           x: 0.1,
@@ -394,7 +394,7 @@ describe('tabSelection', () => {
         useSelectionSweep(stores.projection, stores.selection, {
           tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
           getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
-        })
+        }, () => true)
         // A restore ran from sessionStorage before any projection existed.
         stores.selection.restore(WS, key('a'), {
           'some-tile': key('a'),
@@ -405,6 +405,47 @@ describe('tabSelection', () => {
         // would destroy a restore that cannot run twice.
         expect(stores.selection.state.activeByWorkspace[WS], 'restored pointer survives').toBeDefined()
         expect(stores.selection.state.activeByTile['some-tile']).toBeDefined()
+        dispose()
+      })
+    })
+
+    it('preserves unseen tile pointers during a stale pre-bootstrap projection and sweeps dead tiles after bootstrap', async () => {
+      await createRoot(async (dispose) => {
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        useSelectionSweep(stores.projection, stores.selection, {
+          tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
+          getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
+        }, bootstrapped)
+
+        const futureTileId = 'tile-future'
+        stores.selection.restore(WS, key('a'), {
+          [harness.rootTileId]: key('a'),
+          [futureTileId]: key('b'),
+          'tile-dead': key('c'),
+        })
+        await flush()
+
+        // While unbootstrapped, even non-null projection must NOT sweep.
+        expect(stores.selection.state.activeByWorkspace[WS]).toBe(key('a'))
+        expect(stores.selection.state.activeByTile[harness.rootTileId]).toBe(key('a'))
+        expect(stores.selection.state.activeByTile[futureTileId]).toBe(key('b'))
+        expect(stores.selection.state.activeByTile['tile-dead']).toBe(key('c'))
+
+        // Now deliver a new workspace containing futureTileId and flip bootstrapped.
+        seedWorkspace(harness, 'ws-2', futureTileId)
+        const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
+        harness.pending.bootstrap({
+          ...confirmed,
+          currentEpoch: 1n,
+        })
+        setBootstrapped(true)
+        await flush()
+
+        expect(stores.selection.state.activeByTile[harness.rootTileId]).toBe(key('a'))
+        expect(stores.selection.state.activeByTile[futureTileId]).toBe(key('b'))
+        expect(stores.selection.state.activeByTile['tile-dead']).toBeUndefined()
         dispose()
       })
     })

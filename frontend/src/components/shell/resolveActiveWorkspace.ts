@@ -7,10 +7,10 @@ export interface ResolveActiveWorkspaceArgs {
   userId: string | undefined
   workspaceState: ReturnType<typeof createWorkspaceStore>['state']
   /**
-   * The workspace this user was last on, read from browser storage. Undefined
-   * on a first visit, or after the key expired.
+   * The user's most-recently-used workspaces (most recent first), read from
+   * browser storage. Empty on a first visit or after the key expired.
    */
-  savedWorkspaceId: string | undefined
+  savedWorkspaceIds: readonly string[]
 }
 
 /**
@@ -73,9 +73,10 @@ export function resolveActiveWorkspace(args: ResolveActiveWorkspaceArgs): Active
       : { kind: 'keep' }
   }
 
-  const saved = args.savedWorkspaceId
-  if (saved && has(saved))
-    return { kind: 'adopt', workspaceId: saved }
+  for (const saved of args.savedWorkspaceIds) {
+    if (saved && has(saved))
+      return { kind: 'adopt', workspaceId: saved }
+  }
   // The empty case returned above, so index 0 exists; the default is the
   // type-level guard alone.
   const first = workspaces[0]?.id ?? ''

@@ -1,15 +1,19 @@
 import type { StorageBroadcast, StorageChange } from '~/lib/browserStorageDb'
-import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { IDBDatabase, IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { activeTabKey, focusedTileKey, tileActiveTabsKey } from '~/components/shell/tabPersistenceKeys'
 import {
   accountStorageKey,
   discardCorruptKeyPinMap,
   flushStorageWrites,
   hydrateStorageAccount,
+  installStorageFlushListeners,
   KEY_BROWSER_PREFS,
   KEY_CHANNEL_RELAY_SEQ,
   KEY_KEY_PINS,
   KEY_KEY_PINS_REMOVAL_REVISION,
+  KEY_TAB_MRU,
+  KEY_WORKSPACE_MRU,
   KeyPinMissingReviewError,
   LOCAL_KEY_SPECS,
   localStorageGet,
@@ -36,7 +40,7 @@ import {
   TEST_HUB,
   updateKeyPinState,
 } from '~/lib/browserStorage'
-import { enqueueKvPut, KV_OPEN_TIMEOUT_MS, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
+import { enqueueKvPut, enqueueKvTransform, KV_OPEN_TIMEOUT_MS, kvInstanceIdForTests, peekKvPending, readKvRow, readTrustRowForTests, updateKvTransaction, writeTrustRowForTests } from '~/lib/browserStorageDb'
 import { IDB_NATIVE_SCHEMA_VERSION, IDB_TRUST_DATABASE_NAME } from '~/lib/idb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
@@ -63,6 +67,8 @@ const WORKER = 'w-browserstoragedb'
 
 /** A `sync`-tier key, so the mirror answers for it. */
 const SYNC_KEY = `${PREFIX_FILES_SHOW_HIDDEN}${WORKER}:/repo` as const
+/** A second `sync`-tier key for multi-key and concurrent-batch queue tests. */
+const OTHER_SYNC_KEY = `${PREFIX_FILES_SHOW_HIDDEN}${WORKER}:/other` as const
 /** An `async`-tier key, so nothing is mirrored and every read reaches the store. */
 const ASYNC_KEY = `${PREFIX_EDITOR_DRAFT}${WORKER}-agent-1` as const
 /**
@@ -204,6 +210,83 @@ describe('hydrateStorageAccount', () => {
     expect(localStorageGet(SYNC_KEY)).toBe('written during hydration')
     await flushStorageWrites()
     expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toMatchObject({ v: 'written during hydration' })
+  })
+
+  it('preserves a brand-new sync key written mid-hydration whether still queued or already committed', async () => {
+    // Still queued when prepared.commit() runs:
+    resetBrowserStorageForTests()
+    const pendingQueued = prepareStorageAccount(ACCOUNT)
+    localStorageSet(SYNC_KEY, 'queued')
+    const preparedQueued = await pendingQueued
+    preparedQueued.commit()
+    setStorageAccount(ACCOUNT)
+    expect(localStorageGet(SYNC_KEY)).toBe('queued')
+    await flushStorageWrites()
+
+    // Already flushed and committed after rows were fetched, before prepared.commit():
+    resetBrowserStorageForTests()
+    const pendingCommitted = prepareStorageAccount(ACCOUNT)
+    const preparedCommitted = await pendingCommitted
+    localStorageSet(OTHER_SYNC_KEY, 'committed-mid-hydration')
+    await flushStorageWrites()
+    preparedCommitted.commit()
+    setStorageAccount(ACCOUNT)
+    expect(localStorageGet(OTHER_SYNC_KEY)).toBe('committed-mid-hydration')
+  })
+
+  it('does not resurrect a sync key removed mid-hydration before prepared.commit', async () => {
+    localStorageSet(SYNC_KEY, 'on-disk')
+    await flushStorageWrites()
+
+    resetBrowserStorageForTests()
+    const pending = prepareStorageAccount(ACCOUNT)
+    const prepared = await pending
+    // Remove after rows were fetched and flush so the delete leaves the write queue
+    // before prepared.commit() runs — only syncHydration remembers the removal.
+    localStorageRemove(SYNC_KEY)
+    await flushStorageWrites()
+    prepared.commit()
+    setStorageAccount(ACCOUNT)
+
+    expect(localStorageGet(SYNC_KEY)).toBeUndefined()
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toBeUndefined()
+  })
+
+  it('does not let a lower mid-hydration monotonic write overwrite a higher unexpired disk value', async () => {
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 50)
+    await flushStorageWrites()
+
+    resetBrowserStorageForTests()
+    const pending = prepareStorageAccount(ACCOUNT)
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 10)
+    const prepared = await pending
+    prepared.commit()
+    setStorageAccount(ACCOUNT)
+
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(50)
+  })
+
+  it('round-trips workspace MRU, tab MRU, and per-tile selection keys across a simulated restart with empty sessionStorage', async () => {
+    const wsId = 'ws-restart'
+    const tileActives = JSON.stringify({ 'tile-1': '1:a1', 'tile-2': '1:a2' })
+    localStorageSet(KEY_WORKSPACE_MRU, [wsId, 'ws-prev'])
+    localStorageSet(KEY_TAB_MRU, { a1: 1, a2: 2 })
+    localStorageSet(activeTabKey(wsId), '1:a2')
+    localStorageSet(tileActiveTabsKey(wsId), tileActives)
+    localStorageSet(focusedTileKey(wsId), 'tile-2')
+    await flushStorageWrites()
+
+    sessionStorage.clear()
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    expect(sessionStorage.length).toBe(0)
+    expect(localStorageGet(KEY_WORKSPACE_MRU)).toEqual([wsId, 'ws-prev'])
+    expect(localStorageGet(KEY_TAB_MRU)).toEqual({ a1: 1, a2: 2 })
+    expect(localStorageGet(activeTabKey(wsId))).toBe('1:a2')
+    expect(localStorageGet(tileActiveTabsKey(wsId))).toBe(tileActives)
+    expect(localStorageGet(focusedTileKey(wsId))).toBe('tile-2')
   })
 
   // Signing in must never fail on storage. A profile with no IndexedDB, or one
@@ -680,6 +763,180 @@ describe('the write queue', () => {
       },
     })
   })
+
+  it('starts a native transaction synchronously on flushStorageWrites when the database is already open', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+    try {
+      localStorageSet(SYNC_KEY, 'fast-reload')
+      const flushing = flushStorageWrites()
+      expect(putSpy.mock.calls.length).toBeGreaterThanOrEqual(1)
+      await flushing
+    }
+    finally {
+      putSpy.mockRestore()
+    }
+
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+    expect(localStorageGet(SYNC_KEY)).toBe('fast-reload')
+  })
+
+  it('dispatches a second batch synchronously during flushStorageWrites while an earlier native batch is in flight', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    localStorageSet(SYNC_KEY, 'first')
+    // Let scheduleFlush's microtask open Batch 1's native IDBTransaction while
+    // fake-indexeddb's setImmediate completion is still pending.
+    await Promise.resolve()
+
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+    try {
+      localStorageSet(OTHER_SYNC_KEY, 'second')
+      const flushing = flushStorageWrites()
+      expect(putSpy.mock.calls.length).toBeGreaterThanOrEqual(1)
+      await flushing
+    }
+    finally {
+      putSpy.mockRestore()
+    }
+
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toMatchObject({ v: 'first' })
+    expect(await readKvRow(storedKeyFor(OTHER_SYNC_KEY)!)).toMatchObject({ v: 'second' })
+  })
+
+  it('preserves FIFO order when a flush arrives while an earlier batch is awaiting cold open', async () => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests(TEST_USER_ID)
+
+    localStorageSet(SYNC_KEY, 'first')
+    await Promise.resolve()
+    localStorageSet(SYNC_KEY, 'second')
+    await flushStorageWrites()
+
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toMatchObject({ v: 'second' })
+  })
+
+  it('aborts the native transaction atomically on a synchronous put throw and falls back if opening the transaction throws', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const originalPut = IDBObjectStore.prototype.put
+    let putCalls = 0
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+      putCalls++
+      if (putCalls === 2)
+        throw new Error('boom')
+      return originalPut.apply(this, args)
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const w1 = localStorageSet(SYNC_KEY, 'should-rollback')
+      const w2 = localStorageSet(OTHER_SYNC_KEY, 'throws')
+      await flushStorageWrites()
+      await expect(Promise.all([w1.durable, w2.durable])).resolves.toEqual([false, false])
+      expect(warn).toHaveBeenCalled()
+    }
+    finally {
+      putSpy.mockRestore()
+      warn.mockRestore()
+    }
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toBeUndefined()
+    expect(await readKvRow(storedKeyFor(OTHER_SYNC_KEY)!)).toBeUndefined()
+
+    // Fallback when db.backendDB().transaction() throws synchronously on the hot path.
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const originalTx = IDBDatabase.prototype.transaction
+    let threwOnce = false
+    const txSpy = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+      if (!threwOnce) {
+        threwOnce = true
+        throw new Error('transient transaction open error')
+      }
+      return originalTx.apply(this, args)
+    })
+    try {
+      const write = localStorageSet(SYNC_KEY, 'fallback-ok')
+      await flushStorageWrites()
+      await expect(write.durable).resolves.toBe(true)
+    }
+    finally {
+      txSpy.mockRestore()
+    }
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toMatchObject({ v: 'fallback-ok' })
+  })
+
+  it('aborts the whole transaction when a transform reducer throws inside req.onsuccess', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const siblingWrite = localStorageSet(SYNC_KEY, 'should-roll-back')
+      const badTransform = enqueueKvTransform(
+        storedKeyFor(OTHER_SYNC_KEY)!,
+        () => {
+          throw new Error('reducer boom')
+        },
+        { publish: true },
+        () => {},
+      )
+      await flushStorageWrites()
+      await expect(siblingWrite.durable).resolves.toBe(false)
+      await expect(badTransform.durable).resolves.toBe(false)
+      expect(warn).toHaveBeenCalled()
+    }
+    finally {
+      warn.mockRestore()
+    }
+    expect(await readKvRow(storedKeyFor(SYNC_KEY)!)).toBeUndefined()
+    expect(await readKvRow(storedKeyFor(OTHER_SYNC_KEY)!)).toBeUndefined()
+  })
+
+  it('flushes synchronously on visibilitychange hidden via installStorageFlushListeners and stops after cleanup', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const stop = installStorageFlushListeners()
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put')
+    let visibility: DocumentVisibilityState = 'visible'
+    const visSpy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
+    try {
+      localStorageSet(SYNC_KEY, 'v-visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(putSpy.mock.calls.length).toBe(0)
+
+      visibility = 'hidden'
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(putSpy.mock.calls.length).toBeGreaterThanOrEqual(1)
+      await flushStorageWrites()
+
+      putSpy.mockClear()
+      stop()
+
+      localStorageSet(SYNC_KEY, 'v-after-stop')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(putSpy.mock.calls.length).toBe(0)
+      await flushStorageWrites()
+    }
+    finally {
+      stop()
+      visSpy.mockRestore()
+      putSpy.mockRestore()
+    }
+  })
 })
 
 describe('cross-tab changes', () => {
@@ -790,7 +1047,7 @@ describe('cross-tab changes', () => {
         },
       ],
     })
-    await until('the peer tab\'s announcement', () => localStorageGet(SENTINEL_KEY) === value)
+    await until('the peer tab\'s announcement', () => mirrorEntryForTests(storedKeyFor(SENTINEL_KEY)!)?.v === value)
     channel.close()
   }
 
@@ -847,6 +1104,7 @@ describe('cross-tab changes', () => {
 
   it('applies another tab\'s removal', async () => {
     localStorageSet(SYNC_KEY, true)
+    await flushStorageWrites()
     const stored = storedKeyFor(SYNC_KEY)!
 
     await announce([
@@ -971,6 +1229,58 @@ describe('cross-tab changes', () => {
     stop()
 
     expect(heard).toEqual([])
+  })
+
+  it('does not let a peer broadcast clobber a pending local write or lower a monotonic key', async () => {
+    // Pending local write wins while IndexedDB open is stalled:
+    resetBrowserStorageForTests()
+    const hangingFactory = {
+      open: () => Object.assign(new EventTarget(), {
+        onblocked: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        readyState: 'pending',
+        source: null,
+        transaction: null,
+        error: null,
+      }),
+      deleteDatabase: () => Object.assign(new EventTarget(), {
+        onblocked: null,
+        onsuccess: null,
+        onerror: null,
+        readyState: 'pending',
+      }),
+    } as unknown as IDBFactory
+    vi.stubGlobal('indexedDB', hangingFactory)
+    setStorageAccountForTests(TEST_USER_ID)
+    localStorageSet(SYNC_KEY, 'local')
+    expect(peekKvPending(storedKeyFor(SYNC_KEY)!)).toBeDefined()
+
+    await announce([
+      {
+        k: storedKeyFor(SYNC_KEY)!,
+        v: 'peer-older',
+        e: Date.now() + 60_000,
+      },
+    ])
+    expect(localStorageGet(SYNC_KEY)).toBe('local')
+
+    // Lower monotonic broadcast must not lower an existing higher numeric mirror value:
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    resetBrowserStorageForTests()
+    setStorageAccountForTests(TEST_USER_ID)
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 20)
+    await flushStorageWrites()
+
+    await announce([
+      {
+        k: storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!,
+        v: 5,
+        e: Date.now() + 60_000,
+      },
+    ])
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(20)
   })
 
   // Some embedded webviews expose the constructor and then refuse to construct

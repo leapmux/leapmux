@@ -64,6 +64,39 @@ test.describe('Workspace persistence across reloads', () => {
     await waitForWorkspaceReady(page)
   })
 
+  test('falls back to the next most-recently-used workspace after an out-of-band delete', async ({ page, leapmuxServer }) => {
+    const { hubUrl, adminToken } = leapmuxServer
+    const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist MRU Alpha')
+    const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist MRU Beta')
+    const { workspaceId: ws3 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist MRU Gamma')
+
+    // Detect whichever workspace cold-start opens as `fallback` so the test
+    // cannot pass vacuously by matching `workspaces[0]`.
+    await openAppAs(page, adminToken)
+    await expect(workspaceRow(page, ws1)).toBeVisible()
+    await expect(workspaceRow(page, ws2)).toBeVisible()
+    await expect(workspaceRow(page, ws3)).toBeVisible()
+    const fallback = await activeWorkspaceId(page)
+    const others = [ws1, ws2, ws3].filter(id => id !== fallback)
+    expect(others).toHaveLength(2)
+    const [second, third] = others as [string, string]
+
+    // Visit fallback -> second -> third so MRU becomes [third, second, fallback].
+    await openWorkspace(page, second)
+    await openWorkspace(page, third)
+
+    // Delete `third` out-of-band and reload: MRU must reopen `second`, not `fallback`.
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, third)
+
+    await page.goto('/')
+    await expect(workspaceRow(page, second))
+      .toHaveAttribute('data-active', 'true')
+    await expect(workspaceRow(page, fallback))
+      .toHaveAttribute('data-active', 'false')
+    await expect(workspaceRow(page, third)).toHaveCount(0)
+    await waitForWorkspaceReady(page)
+  })
+
   test('switching workspaces leaves the URL at the app home', async ({ page, leapmuxServer }) => {
     const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist URL Alpha')
     const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Persist URL Beta')

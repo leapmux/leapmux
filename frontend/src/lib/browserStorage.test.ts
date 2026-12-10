@@ -2,7 +2,7 @@ import type { AsyncLocalKey, StorageAccount, SyncLocalKey } from '~/lib/browserS
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_EXPANDED_WORKSPACES, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -184,6 +184,47 @@ describe('browserStorage', () => {
     })
   })
 
+  describe('localStorageHas', () => {
+    it('returns false when absent, true when present without refreshing TTL, and false after expiry', () => {
+      expect(localStorageHas('files-show-hidden:w1:/repo')).toBe(false)
+
+      localStorageSet('files-show-hidden:w1:/repo', true)
+      const originalExpiry = expiryOf('files-show-hidden:w1:/repo')!
+
+      vi.advanceTimersByTime(4 * HOUR_MS)
+      expect(localStorageHas('files-show-hidden:w1:/repo')).toBe(true)
+      expect(expiryOf('files-show-hidden:w1:/repo')).toBe(originalExpiry)
+
+      vi.advanceTimersByTime(7 * DAY_MS)
+      expect(localStorageHas('files-show-hidden:w1:/repo')).toBe(false)
+    })
+
+    it('reflects pending browser preference patches and deletions', () => {
+      expect(localStorageHas(KEY_BROWSER_PREFS)).toBe(false)
+
+      patchBrowserPreferences({
+        theme: { mode: 'dark' },
+      })
+      expect(localStorageHas(KEY_BROWSER_PREFS)).toBe(true)
+
+      localStorageRemove(KEY_BROWSER_PREFS)
+      expect(localStorageHas(KEY_BROWSER_PREFS)).toBe(false)
+    })
+
+    it('throws for unregistered keys, async keys, and when no account is set', () => {
+      expect(() => localStorageHas('unknown-key' as SyncLocalKey)).toThrow(/Unknown localStorage key/)
+      expect(() => localStorageHas('editor-draft:abc' as unknown as SyncLocalKey)).toThrow(/localStorageLoad/)
+
+      resetStorageAccountForTests()
+      try {
+        expect(() => localStorageHas(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
+      }
+      finally {
+        setStorageAccountForTests(TEST_USER_ID)
+      }
+    })
+  })
+
   describe('localStorageRemove', () => {
     it('removes the key', () => {
       localStorageSet('preferred-external-app', 'vscode')
@@ -234,12 +275,13 @@ describe('browserStorage', () => {
       // correct owner, so there is no safe fallback to take.
       it('throws from every account-scoped accessor', () => {
         expect(() => localStorageGet(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
+        expect(() => localStorageHas(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
         expect(() => localStorageSet(KEY_BROWSER_PREFS, {})).toThrow(/No storage account is set/)
         expect(() => localStorageRemove(KEY_BROWSER_PREFS)).toThrow(/No storage account is set/)
-        expect(() => sessionStorageGet('tab-mru')).toThrow(/No storage account is set/)
-        expect(() => sessionStorageSet('tab-mru', {})).toThrow(/No storage account is set/)
-        expect(() => sessionStorageHas('tab-mru')).toThrow(/No storage account is set/)
-        expect(() => sessionStorageRemove('tab-mru')).toThrow(/No storage account is set/)
+        expect(() => sessionStorageGet(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageSet(KEY_EXPANDED_WORKSPACES, {})).toThrow(/No storage account is set/)
+        expect(() => sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
+        expect(() => sessionStorageRemove(KEY_EXPANDED_WORKSPACES)).toThrow(/No storage account is set/)
       })
 
       // The relay marks fence a process-wide sidecar, and the desktop allocates
@@ -544,10 +586,10 @@ describe('browserStorage', () => {
         throw new DOMException('quota', 'QuotaExceededError')
       })
       try {
-        expect(() => sessionStorageSet('tab-mru', {})).not.toThrow()
+        expect(() => sessionStorageSet(KEY_EXPANDED_WORKSPACES, {})).not.toThrow()
 
         expect(warn).toHaveBeenCalledTimes(1)
-        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "tab-mru"/)
+        expect(String(warn.mock.calls[0])).toMatch(/sessionStorage write failed for "expandedWorkspaces"/)
       }
       finally {
         setItem.mockRestore()
@@ -587,10 +629,10 @@ describe('browserStorage', () => {
   // this module for the half it does not offer.
   describe('the test-only clears', () => {
     it('clears sessionStorage through the module', () => {
-      sessionStorageSet('tab-mru', { a: 1 })
-      expect(sessionStorageHas('tab-mru')).toBe(true)
+      sessionStorageSet(KEY_EXPANDED_WORKSPACES, { a: 1 })
+      expect(sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toBe(true)
       sessionStorageClearForTests()
-      expect(sessionStorageHas('tab-mru')).toBe(false)
+      expect(sessionStorageHas(KEY_EXPANDED_WORKSPACES)).toBe(false)
     })
   })
 })

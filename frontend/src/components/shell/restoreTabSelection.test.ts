@@ -1,24 +1,46 @@
 /// <reference types="vitest/globals" />
-import { createRoot } from 'solid-js'
+import { clone } from '@bufbuild/protobuf'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { sessionStorageSet } from '~/lib/browserStorage'
+import { UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import {
+  hydrateStorageAccount,
+  localStorageSet,
+  resetBrowserStorageForTests,
+  setStorageAccount,
+  setStorageAccountForTests,
+  storageAccountFor,
+  TEST_HUB,
+} from '~/lib/browserStorage'
 import { getCRDTBridge, setCRDTBridge } from '~/lib/crdt'
+import { emitAddFloatingWindow } from '~/stores/floatingWindowOps'
 import { emitSplitTile } from '~/stores/layoutOps'
 import { emitAddTab } from '~/stores/tabOps'
-import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
+import { useSelectionSweep } from '~/stores/tabSelection.store'
+import { installTestBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { createTabSelectionRestorer } from './restoreTabSelection'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
+import { focusTile } from './tileLifecycle'
 
 const WS = 'ws-test'
 const key = (id: string) => `${TabType.AGENT}:${id}`
 
-beforeEach(() => sessionStorage.clear())
+beforeEach(() => {
+  resetBrowserStorageForTests()
+  setStorageAccountForTests(TEST_USER_ID)
+})
 afterEach(() => {
-  sessionStorage.clear()
+  resetBrowserStorageForTests()
   setCRDTBridge(null)
 })
+
+interface SetupOpts {
+  hasWorkspace?: (wsId: string) => boolean
+  hasProjectedTree?: (wsId: string) => boolean
+  isBootstrapped?: () => boolean
+}
 
 /**
  * The read half of the reload-continuity pair.
@@ -27,12 +49,23 @@ afterEach(() => {
  * for a while, which made the writer pure overhead and sent every refresh to
  * whichever tab the MRU fallback picked. These tests pin the round trip.
  */
-function setup() {
+function setup(opts: SetupOpts = {}) {
   const harness = installTestBridge({ workspaceId: WS })
   const stores = createTestTabStores(WS)
   let seq = 0
+  const restorer = createTabSelectionRestorer({
+    selection: stores.selection,
+    layoutStore: stores.layoutStore,
+    floatingWindowStore: stores.floatingWindowStore,
+    view: stores.view,
+    // Same expressions AppShell passes, off the same projection memo.
+    hasWorkspace: opts.hasWorkspace ?? (wsId => Boolean(stores.projection()?.workspaces.has(wsId))),
+    hasProjectedTree: opts.hasProjectedTree ?? (wsId => stores.layoutStore.hasProjectedTreeFor(wsId)),
+    isBootstrapped: opts.isBootstrapped ?? (() => true),
+  })
   return {
     ...stores,
+    ...restorer,
     harness,
     rootTileId: harness.rootTileId,
     add(id: string, tileId = harness.rootTileId) {
@@ -45,14 +78,63 @@ function setup() {
         workerId: 'w',
       })
     },
-    restore: createTabSelectionRestorer({
-      selection: stores.selection,
-      layoutStore: stores.layoutStore,
-      view: stores.view,
-      // Same expression AppShell passes, off the same projection memo.
-      hasWorkspace: wsId => Boolean(stores.projection()?.workspaces.has(wsId)),
-    }),
   }
+}
+
+/**
+ * Build a 3-tile split layout (`T1`, `T2`, `T3`) and a matching stale-checkpoint
+ * `UserState` that contains only `T1` (and only the tabs on `T1`), preserving
+ * the exact same tile ID `T1` across both snapshots.
+ */
+function buildThreeTileStaleAndFullStates(
+  s: ReturnType<typeof setup>,
+  tabs: { t1: string[], t2: string[], t3: string[] },
+) {
+  const bridge = getCRDTBridge()!
+  const firstSplit = emitSplitTile(bridge, s.rootTileId, 'horizontal')!
+  const secondSplit = emitSplitTile(bridge, firstSplit.childB, 'vertical')!
+  const t1 = firstSplit.childA
+  const t2 = secondSplit.childA
+  const t3 = secondSplit.childB
+  for (const id of tabs.t1)
+    s.add(id, t1)
+  for (const id of tabs.t2)
+    s.add(id, t2)
+  for (const id of tabs.t3)
+    s.add(id, t3)
+
+  const fullState = clone(UserCrdtStateSchema, s.harness.pending.state.speculativeState)
+  const staleState = clone(UserCrdtStateSchema, fullState)
+  staleState.workspaces[WS]!.rootNodeId = t1
+  delete staleState.nodes[s.rootTileId]
+  delete staleState.nodes[firstSplit.childB]
+  delete staleState.nodes[t2]
+  delete staleState.nodes[t3]
+  staleState.nodes[t1]!.parentId = ''
+  const t1Ids = new Set(tabs.t1)
+  for (const [tabKey, record] of Object.entries(staleState.tabs)) {
+    if (!t1Ids.has(record.tabId))
+      delete staleState.tabs[tabKey]
+  }
+
+  return { t1, t2, t3, staleState, fullState }
+}
+
+function bootstrapState(
+  pending: ReturnType<typeof setup>['harness']['pending'],
+  state: ReturnType<typeof clone<typeof UserCrdtStateSchema>>,
+) {
+  pending.bootstrap({
+    userId: state.userId,
+    nodes: state.nodes,
+    tabs: state.tabs,
+    floatingWindows: state.floatingWindows,
+    workspaces: state.workspaces,
+    currentEpoch: state.currentEpoch,
+    ...(state.maxHlc !== undefined
+      ? { maxHlc: state.maxHlc }
+      : {}),
+  })
 }
 
 describe('createTabSelectionRestorer', () => {
@@ -61,11 +143,12 @@ describe('createTabSelectionRestorer', () => {
       const s = setup()
       s.add('a1')
       s.add('a2')
-      sessionStorageSet(activeTabKey(WS), key('a2'))
+      localStorageSet(activeTabKey(WS), key('a2'))
 
       s.restore(WS)
 
       expect(s.selection.activeKeyForWorkspace(WS)).toBe(key('a2'))
+      expect(s.isSettled(WS)).toBe(true)
       dispose()
     })
   })
@@ -79,7 +162,7 @@ describe('createTabSelectionRestorer', () => {
       const s = setup()
       s.add('a1')
       s.add('a2')
-      sessionStorageSet(activeTabKey(WS), key('a2'))
+      localStorageSet(activeTabKey(WS), key('a2'))
 
       s.restore(WS)
 
@@ -93,7 +176,7 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(activeTabKey(WS), key('closed-elsewhere'))
+      localStorageSet(activeTabKey(WS), key('closed-elsewhere'))
 
       expect(() => s.restore(WS)).not.toThrow()
       // Falls through to the healing fallback rather than pinning a dead key.
@@ -106,7 +189,7 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+      localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
         [s.rootTileId]: key('a1'),
       }))
 
@@ -121,7 +204,7 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(focusedTileKey(WS), s.rootTileId)
+      localStorageSet(focusedTileKey(WS), s.rootTileId)
 
       s.restore(WS)
 
@@ -137,7 +220,7 @@ describe('createTabSelectionRestorer', () => {
       const s = setup()
       s.add('a1')
       s.add('a2')
-      sessionStorageSet(activeTabKey(WS), key('a1'))
+      localStorageSet(activeTabKey(WS), key('a1'))
 
       s.restore(WS)
       s.selection.setActiveById(TabType.AGENT, 'a2')
@@ -150,14 +233,13 @@ describe('createTabSelectionRestorer', () => {
 
   // The sidebar's click-into-another-workspace path selects the tab and THEN
   // switches, so the restore effect fires with a choice already made. Restoring
-  // over it would send the user to whichever tab was active there last time --
-  // the exact bug the sessionStorage handoff used to paper over.
+  // over it would send the user to whichever tab was active there last time.
   it('does not override a selection made before the workspace became active', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
       s.add('a2')
-      sessionStorageSet(activeTabKey(WS), key('a1'))
+      localStorageSet(activeTabKey(WS), key('a1'))
 
       s.selection.setActiveById(TabType.AGENT, 'a2')
       s.restore(WS)
@@ -177,6 +259,7 @@ describe('createTabSelectionRestorer', () => {
       // The healing fallback answers instead — not the stored value, because
       // there isn't one.
       expect(s.selection.state.activeByWorkspace[WS]).toBeUndefined()
+      expect(s.isSettled(WS)).toBe(true)
       dispose()
     })
   })
@@ -187,8 +270,8 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(tileActiveTabsKey(WS), '{not json')
-      sessionStorageSet(activeTabKey(WS), key('a1'))
+      localStorageSet(tileActiveTabsKey(WS), '{not json')
+      localStorageSet(activeTabKey(WS), key('a1'))
 
       expect(() => s.restore(WS)).not.toThrow()
       expect(s.selection.activeKeyForWorkspace(WS)).toBe(key('a1'))
@@ -200,9 +283,34 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(tileActiveTabsKey(WS), JSON.stringify(['nope']))
+      localStorageSet(tileActiveTabsKey(WS), JSON.stringify(['nope']))
 
       expect(() => s.restore(WS)).not.toThrow()
+      dispose()
+    })
+  })
+
+  it('ignores malformed tileActiveTabs entries and prototype keys', () => {
+    createRoot((dispose) => {
+      const s = setup()
+      const firstSplit = emitSplitTile(getCRDTBridge()!, s.rootTileId, 'horizontal')!
+      const secondSplit = emitSplitTile(getCRDTBridge()!, firstSplit.childB, 'vertical')!
+      const t1 = firstSplit.childA
+      const t2 = secondSplit.childA
+      const t3 = secondSplit.childB
+      s.add('a3', t3)
+      localStorageSet(
+        tileActiveTabsKey(WS),
+        `{"__proto__":"bad","constructor":"bad","prototype":"bad","${t1}":123,"${t2}":"","${t3}":"${key('a3')}"}`,
+      )
+
+      s.restore(WS)
+
+      expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
+      expect(s.selection.state.activeByTile[t1]).toBeUndefined()
+      expect(s.selection.state.activeByTile[t2]).toBeUndefined()
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+      expect(Object.prototype.toString).toBeTypeOf('function')
       dispose()
     })
   })
@@ -211,8 +319,8 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(activeTabKey(WS), key('a1'))
-      sessionStorageSet(activeTabKey('other-ws'), key('elsewhere'))
+      localStorageSet(activeTabKey(WS), key('a1'))
+      localStorageSet(activeTabKey('other-ws'), key('elsewhere'))
 
       s.restore(WS)
 
@@ -228,9 +336,90 @@ describe('createTabSelectionRestorer', () => {
     createRoot((dispose) => {
       const s = setup()
       s.add('a1')
-      sessionStorageSet(focusedTileKey(WS), 'tile-that-is-gone')
+      localStorageSet(focusedTileKey(WS), 'tile-that-is-gone')
 
       expect(() => s.restore(WS)).not.toThrow()
+      dispose()
+    })
+  })
+
+  it('updates floatingWindowStore focus when restoring a non-first split floating tile', () => {
+    createRoot((dispose) => {
+      const s = setup()
+      const bridge = getCRDTBridge()!
+      const fw = emitAddFloatingWindow(bridge, {
+        x: 10,
+        y: 10,
+        width: 400,
+        height: 300,
+      })!
+      const split = emitSplitTile(bridge, fw.rootTileId, 'vertical')!
+      localStorageSet(focusedTileKey(WS), split.childB)
+
+      s.restore(WS)
+
+      expect(s.layoutStore.focusedTileIdFor(WS)).toBe(split.childB)
+      expect(s.floatingWindowStore.getWindow(fw.windowId)?.focusedTileId).toBe(split.childB)
+      dispose()
+    })
+  })
+
+  it('merges untouched sibling tiles and unset focusedTile after a cross-workspace selection', () => {
+    createRoot((dispose) => {
+      const s = setup()
+      const split = emitSplitTile(getCRDTBridge()!, s.rootTileId, 'horizontal')!
+      const t1 = split.childA
+      const t2 = split.childB
+      s.add('b1', t1)
+      s.add('b2', t1)
+      s.add('b3', t2)
+
+      localStorageSet(activeTabKey(WS), key('b1'))
+      localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+        [t1]: key('b1'),
+        [t2]: key('b3'),
+      }))
+      localStorageSet(focusedTileKey(WS), t2)
+
+      // Cross-workspace tab click selects b2 in T1 and focuses T1 before restore runs.
+      s.selection.setActive(s.view.get(key('b2'))!)
+      focusTile(s.layoutStore, s.floatingWindowStore, t1, WS)
+
+      s.restore(WS)
+
+      expect(s.selection.state.activeByWorkspace[WS]).toBe(key('b2'))
+      expect(s.selection.state.activeByTile[t1]).toBe(key('b2'))
+      expect(s.layoutStore.focusedTileIdFor(WS)).toBe(t1)
+      expect(s.selection.state.activeByTile[t2]).toBe(key('b3'))
+      expect(s.isSettled(WS)).toBe(true)
+      dispose()
+    })
+
+    // Second case: activeByWorkspace and T1 set, but focusedTileIdFor(W) is still null (e.g. moveTabInSidebar).
+    createRoot((dispose) => {
+      const s = setup()
+      const split = emitSplitTile(getCRDTBridge()!, s.rootTileId, 'horizontal')!
+      const t1 = split.childA
+      const t2 = split.childB
+      s.add('b1', t1)
+      s.add('b2', t1)
+      s.add('b3', t2)
+
+      localStorageSet(activeTabKey(WS), key('b1'))
+      localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+        [t1]: key('b1'),
+        [t2]: key('b3'),
+      }))
+      localStorageSet(focusedTileKey(WS), t2)
+
+      s.selection.setActive(s.view.get(key('b2'))!)
+
+      s.restore(WS)
+
+      expect(s.selection.state.activeByWorkspace[WS]).toBe(key('b2'))
+      expect(s.selection.state.activeByTile[t1]).toBe(key('b2'))
+      expect(s.selection.state.activeByTile[t2]).toBe(key('b3'))
+      expect(s.layoutStore.focusedTileIdFor(WS)).toBe(t2)
       dispose()
     })
   })
@@ -247,12 +436,13 @@ describe('createTabSelectionRestorer', () => {
       createRoot((dispose) => {
         const s = setup()
         const LATE = 'ws-late'
-        sessionStorageSet(activeTabKey(LATE), key('a1'))
+        localStorageSet(activeTabKey(LATE), key('a1'))
 
         // `activeWorkspaceId` comes from the `listWorkspaces` HTTP response,
         // which can name a workspace the CRDT bootstrap has not delivered yet.
         s.restore(LATE)
         expect(s.selection.state.activeByWorkspace[LATE]).toBeUndefined()
+        expect(s.isSettled(LATE)).toBe(false)
 
         // The bootstrap lands; the next pass must still restore.
         seedWorkspace(s.harness, LATE, 'late-tile')
@@ -265,6 +455,38 @@ describe('createTabSelectionRestorer', () => {
         })
         s.restore(LATE)
         expect(s.selection.state.activeByWorkspace[LATE]).toBe(key('a1'))
+        expect(s.isSettled(LATE)).toBe(true)
+        dispose()
+      })
+    })
+
+    it('waits until hasProjectedTree is true even when hasWorkspace is already true', () => {
+      createRoot((dispose) => {
+        const [treeReady, setTreeReady] = createSignal(false)
+        const s = setup({
+          hasWorkspace: () => true,
+          hasProjectedTree: () => treeReady(),
+        })
+        s.add('a1')
+        s.add('a2')
+        localStorageSet(activeTabKey(WS), key('a2'))
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [s.rootTileId]: key('a2'),
+        }))
+        localStorageSet(focusedTileKey(WS), s.rootTileId)
+
+        s.restore(WS)
+        expect(s.isSettled(WS)).toBe(false)
+        expect(s.selection.state.activeByWorkspace[WS]).toBeUndefined()
+        expect(s.selection.state.activeByTile[s.rootTileId]).toBeUndefined()
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
+
+        setTreeReady(true)
+        s.restore(WS)
+        expect(s.isSettled(WS)).toBe(true)
+        expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+        expect(s.selection.state.activeByTile[s.rootTileId]).toBe(key('a2'))
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBe(s.rootTileId)
         dispose()
       })
     })
@@ -281,7 +503,7 @@ describe('createTabSelectionRestorer', () => {
       createRoot((dispose) => {
         const s = setup()
         const split = emitSplitTile(getCRDTBridge()!, s.rootTileId, 'vertical')!
-        sessionStorageSet(focusedTileKey(WS), split.childB)
+        localStorageSet(focusedTileKey(WS), split.childB)
 
         s.restore(WS)
 
@@ -299,13 +521,291 @@ describe('createTabSelectionRestorer', () => {
         // A later call is a no-op even once tabs exist, because the workspace
         // was already marked restored.
         s.add('a1')
-        sessionStorageSet(activeTabKey(WS), key('a1'))
+        localStorageSet(activeTabKey(WS), key('a1'))
         s.restore(WS)
         expect(s.selection.state.activeByWorkspace[WS]).toBeUndefined()
         dispose()
       })
     })
   })
+
+  describe('two-phase bootstrap reconciliation', () => {
+    it('reconciles tiles and deferred focusedTile after bootstrap without resurrecting dead tiles', async () => {
+      let dispose!: () => void
+      await new Promise<void>((resolve, reject) => {
+        createRoot((d) => {
+          dispose = d
+          ;(async () => {
+            const [bootstrapped, setBootstrapped] = createSignal(false)
+            const s = setup({ isBootstrapped: bootstrapped })
+            useSelectionSweep(
+              s.projection,
+              s.selection,
+              {
+                tileOrderFor: wsId => s.layoutStore.tileOrderFor(wsId),
+                getAllTileIdsFor: wsId => s.floatingWindowStore.getAllTileIdsFor(wsId),
+              },
+              bootstrapped,
+            )
+
+            const { t1, t2, t3, staleState, fullState } = buildThreeTileStaleAndFullStates(s, {
+              t1: ['a1'],
+              t2: ['a2'],
+              t3: ['a3'],
+            })
+
+            localStorageSet(activeTabKey(WS), key('a2'))
+            localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+              [t1]: key('a1'),
+              [t2]: key('a2'),
+              [t3]: key('a3'),
+              T_dead: key('a_dead'),
+            }))
+            localStorageSet(focusedTileKey(WS), t2)
+
+            // Pass 1: stale checkpoint has only T1:[a1] while not yet bootstrapped.
+            bootstrapState(s.harness.pending, staleState)
+            s.restore(WS)
+            await new Promise<void>(queueMicrotask)
+
+            expect(s.isSettled(WS)).toBe(false)
+            expect(s.selection.state.activeByTile[t1]).toBe(key('a1'))
+            expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
+
+            // Pass 2: ResumeDelta delivers T2 and T3 (not T_dead) and flips bootstrapped.
+            bootstrapState(s.harness.pending, fullState)
+            setBootstrapped(true)
+            s.restore(WS)
+            await new Promise<void>(queueMicrotask)
+
+            expect(s.isSettled(WS)).toBe(true)
+            expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+            expect(s.selection.state.activeByTile[t2]).toBe(key('a2'))
+            expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
+            expect(s.selection.state.activeByTile.T_dead).toBeUndefined()
+            expect(s.layoutStore.focusedTileId()).toBe(t2)
+          })().then(resolve, reject)
+        })
+      })
+      dispose()
+    })
+
+    it('preserves pre-bootstrap user interactions over Pass 2 while still restoring untouched tiles', () => {
+      // Case 1: user clicks a4 in T1, focuses T1, and overrides T2 via setActiveInTile.
+      createRoot((dispose) => {
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        const s = setup({ isBootstrapped: bootstrapped })
+        const { t1, t2, t3, staleState, fullState } = buildThreeTileStaleAndFullStates(s, {
+          t1: ['a1', 'a4'],
+          t2: ['a2', 'a_override'],
+          t3: ['a3'],
+        })
+
+        localStorageSet(activeTabKey(WS), key('a2'))
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [t1]: key('a1'),
+          [t2]: key('a2'),
+          [t3]: key('a3'),
+        }))
+        localStorageSet(focusedTileKey(WS), t2)
+
+        const overrideTab = s.view.get(key('a_override'))!
+        bootstrapState(s.harness.pending, staleState)
+        s.restore(WS)
+
+        // User interacts before bootstrap arrives.
+        s.selection.setActiveById(TabType.AGENT, 'a4')
+        s.layoutStore.setFocusedTile(t1, WS)
+        s.selection.setActiveInTile(overrideTab, t2)
+
+        bootstrapState(s.harness.pending, fullState)
+        setBootstrapped(true)
+        s.restore(WS)
+
+        expect(s.selection.state.activeByTile[t1]).toBe(key('a4'))
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBe(t1)
+        expect(s.selection.state.activeByTile[t2]).toBe(key('a_override'))
+        expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
+        expect(s.isSettled(WS)).toBe(true)
+        dispose()
+      })
+
+      // Case 2: activeByWorkspace stays at stored a2 (survivingActiveKey === a2),
+      // while user overrides T2 via setActiveInTile — Pass 2 must NOT clobber T2 back to a2.
+      createRoot((dispose) => {
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        const s = setup({ isBootstrapped: bootstrapped })
+        const { t1, t2, t3, staleState, fullState } = buildThreeTileStaleAndFullStates(s, {
+          t1: ['a1', 'a4'],
+          t2: ['a2', 'a_override'],
+          t3: ['a3'],
+        })
+
+        localStorageSet(activeTabKey(WS), key('a2'))
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [t1]: key('a1'),
+          [t2]: key('a2'),
+          [t3]: key('a3'),
+        }))
+        localStorageSet(focusedTileKey(WS), t2)
+
+        const a4Tab = s.view.get(key('a4'))!
+        const overrideTab = s.view.get(key('a_override'))!
+        bootstrapState(s.harness.pending, staleState)
+        s.restore(WS)
+
+        s.selection.setActiveInTile(a4Tab, t1)
+        s.layoutStore.setFocusedTile(t1, WS)
+        s.selection.setActiveInTile(overrideTab, t2)
+
+        bootstrapState(s.harness.pending, fullState)
+        setBootstrapped(true)
+        s.restore(WS)
+
+        expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+        expect(s.selection.state.activeByTile[t1]).toBe(key('a4'))
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBe(t1)
+        expect(s.selection.state.activeByTile[t2]).toBe(key('a_override'))
+        expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
+        dispose()
+      })
+    })
+
+    it('drops pending without settling when workspace disappears before Pass 2', () => {
+      createRoot((dispose) => {
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        const s = setup({ isBootstrapped: bootstrapped })
+        s.add('a1')
+        localStorageSet(activeTabKey(WS), key('a1'))
+
+        s.restore(WS)
+        expect(s.isSettled(WS)).toBe(false)
+
+        // Remove workspace from projection before bootstrap completes.
+        const emptyState = clone(UserCrdtStateSchema, s.harness.pending.state.speculativeState)
+        delete emptyState.workspaces[WS]
+        bootstrapState(s.harness.pending, emptyState)
+        setBootstrapped(true)
+        s.restore(WS)
+
+        expect(s.isSettled(WS)).toBe(false)
+        dispose()
+      })
+    })
+
+    it('applies an already-live focusedTile in Pass 1 and does not re-apply it in Pass 2 after user changes focus', () => {
+      createRoot((dispose) => {
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        const s = setup({ isBootstrapped: bootstrapped })
+        const { t1, t2, staleState, fullState } = buildThreeTileStaleAndFullStates(s, {
+          t1: ['a1'],
+          t2: ['a2'],
+          t3: ['a3'],
+        })
+
+        // Focused tile T1 IS already live in the stale checkpoint.
+        localStorageSet(focusedTileKey(WS), t1)
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [t1]: key('a1'),
+          [t2]: key('a2'),
+        }))
+
+        bootstrapState(s.harness.pending, staleState)
+        s.restore(WS)
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBe(t1)
+        expect(s.isSettled(WS)).toBe(false)
+
+        // Deliver full state; user explicitly clears focus before Pass 2 runs.
+        bootstrapState(s.harness.pending, fullState)
+        s.layoutStore.setFocusedTile(null, WS)
+        setBootstrapped(true)
+        s.restore(WS)
+
+        // Because Pass 1 already applied focusedTile (`appliedFocused !== null`),
+        // Pass 2 must not re-apply it over the user's cleared focus.
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
+        expect(s.selection.state.activeByTile[t2]).toBe(key('a2'))
+        expect(s.isSettled(WS)).toBe(true)
+        dispose()
+      })
+    })
+
+    it('ignores an empty workspace id without settling or reading storage', () => {
+      createRoot((dispose) => {
+        const s = setup()
+        expect(() => s.restore('')).not.toThrow()
+        expect(s.isSettled('')).toBe(false)
+        dispose()
+      })
+    })
+  })
+
+  describe('storage account resets', () => {
+    it('resets settled state on account switch and re-triggers restore on same-account newSession', async () => {
+      const accountA = storageAccountFor(TEST_HUB, 'usera')
+      const accountB = storageAccountFor(TEST_HUB, 'userb')
+
+      // (a) Switching from Account A to Account B clears settled and restores Account B's keys.
+      await hydrateStorageAccount(accountA)
+      setStorageAccount(accountA)
+      let disposeA!: () => void
+      const sA = createRoot((dispose) => {
+        disposeA = dispose
+        const s = setup()
+        s.add('a1')
+        s.add('a2')
+        localStorageSet(activeTabKey(WS), key('a1'))
+
+        s.restore(WS)
+        expect(s.isSettled(WS)).toBe(true)
+        expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a1'))
+        return s
+      })
+
+      await hydrateStorageAccount(accountB)
+      setStorageAccount(accountB)
+      expect(sA.isSettled(WS)).toBe(false)
+      localStorageSet(activeTabKey(WS), key('a2'))
+      // Clear selection to simulate the fresh workspace/selection state under Account B.
+      sA.selection.retainOnly(new Set(), new Set())
+      sA.restore(WS)
+      expect(sA.isSettled(WS)).toBe(true)
+      expect(sA.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+      disposeA()
+
+      // (b) Same-account `newSession: true` re-triggers a `createEffect(() => restore(W))` via resetGeneration.
+      await hydrateStorageAccount(accountA)
+      setStorageAccount(accountA)
+      let dispose!: () => void
+      await new Promise<void>((resolve, reject) => {
+        createRoot((d) => {
+          dispose = d
+          ;(async () => {
+            const s = setup()
+            s.add('a1')
+            localStorageSet(activeTabKey(WS), key('a1'))
+
+            let runs = 0
+            createEffect(() => {
+              runs += 1
+              s.restore(WS)
+            })
+            await new Promise<void>(queueMicrotask)
+            expect(s.isSettled(WS)).toBe(true)
+            const runsBefore = runs
+
+            setStorageAccount(accountA, { newSession: true })
+            await new Promise<void>(queueMicrotask)
+
+            expect(runs).toBeGreaterThan(runsBefore)
+            expect(s.isSettled(WS)).toBe(true)
+          })().then(resolve, reject)
+        })
+      })
+      dispose()
+    })
+  })
+
   /**
    * The stored tab can be projected in a LATER frame than its workspace's first
    * tab. The emptiness gate is satisfied by whichever tab lands first, so the
@@ -319,7 +819,7 @@ describe('createTabSelectionRestorer', () => {
       const split = emitSplitTile(getCRDTBridge()!, s.rootTileId, 'horizontal')!
       s.add('a1')
       s.add('a3', split.childB)
-      sessionStorageSet(activeTabKey(WS), key('a2'))
+      localStorageSet(activeTabKey(WS), key('a2'))
 
       // a2 is not projected yet; a1/a3 are, so the emptiness gate passes.
       s.restore(WS)
@@ -340,7 +840,7 @@ describe('createTabSelectionRestorer', () => {
       const split = emitSplitTile(getCRDTBridge()!, s.rootTileId, 'horizontal')!
       s.add('a1')
       s.add('a3', split.childB)
-      sessionStorageSet(activeTabKey(WS), key('a2'))
+      localStorageSet(activeTabKey(WS), key('a2'))
       s.restore(WS)
 
       // The user clicks a3 while the stored tab is still absent.
@@ -350,6 +850,24 @@ describe('createTabSelectionRestorer', () => {
 
       expect(s.selection.activeKeyForWorkspace(WS), 'the live choice wins').toBe(key('a3'))
       expect(s.selection.activeKeyForTile(split.childB)).toBe(key('a3'))
+      dispose()
+    })
+  })
+
+  it('preserves an explicit tile-only selection during late own-tile back-fill', () => {
+    createRoot((dispose) => {
+      const s = setup()
+      s.add('a1')
+      localStorageSet(activeTabKey(WS), key('a2'))
+
+      s.restore(WS)
+      // User explicitly picks a1 in the tile without changing activeByWorkspace[WS].
+      s.selection.setActiveInTile(s.view.get(key('a1'))!, s.rootTileId)
+
+      s.add('a2', s.rootTileId)
+      s.restore(WS)
+
+      expect(s.selection.state.activeByTile[s.rootTileId]).toBe(key('a1'))
       dispose()
     })
   })

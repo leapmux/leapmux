@@ -8,14 +8,14 @@ import { createMemoryHistory, MemoryRouter, Route } from '@solidjs/router'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { IDBFactory } from 'fake-indexeddb'
-import { createEffect, createRoot, Show } from 'solid-js'
+import { createComputed, createEffect, createRoot, createSignal, Show, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isRetiredDesktopSessionBinding, resetDesktopSessionBindingsForTests } from '~/api/desktopSessionBinding'
 import { elevationDeadlineInterceptor, sessionErrorInterceptor } from '~/api/transport'
 import { UserMenuItems } from '~/components/shell/UserMenuItems'
 import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
-import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
+import { accountStorageKey, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storedKeyFor } from '~/lib/browserStorage'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
 import { deferred, settle, untilTrue } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
@@ -2811,6 +2811,72 @@ describe('AuthContext storage namespace', () => {
     expect(auth().bootstrapError()).toBeNull()
     expect(error).toHaveBeenCalled()
     error.mockRestore()
+  })
+
+  it('batches setStorageAccount and setIdentity atomically during an in-place account switch', async () => {
+    const accountA = storageAccountFor(window.location.origin, 'alice')
+    const accountB = storageAccountFor(window.location.origin, 'bob')
+    mockGetCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: { id: 'alice', username: 'alice', isAdmin: false },
+      },
+    })
+    const { auth } = renderWithAuthCapture()
+    await untilTrue(() => !auth().loading())
+    expect(auth().storageAccount()).toBe(accountA)
+
+    const observations: Array<readonly [StorageAccount | null, StorageAccount | null, string | null]> = []
+    let setWorkspaceSignal!: (id: string | null) => void
+    let stopAccountListener: (() => void) | undefined
+
+    const dispose = createRoot((d) => {
+      const [accountChangeTick, setAccountChangeTick] = createSignal(0)
+      const [workspaceSignal, setWs] = createSignal<string | null>('wsA1')
+      setWorkspaceSignal = setWs
+
+      stopAccountListener = onStorageAccountChange(() => {
+        setAccountChangeTick(n => n + 1)
+      })
+
+      createComputed(() => {
+        auth().storageAccount()
+        untrack(() => setWs(null))
+      })
+
+      createEffect(() => {
+        accountChangeTick()
+        const authAccount = auth().storageAccount()
+        auth().hubUserId()
+        observations.push([
+          storageAccountId(),
+          authAccount,
+          workspaceSignal(),
+        ])
+      })
+
+      return d
+    })
+
+    try {
+      // Simulate user selecting wsA1 under Account A after initial mount.
+      setWorkspaceSignal('wsA1')
+      await settle()
+      observations.length = 0
+
+      await auth().setAuth(reportFor({ id: 'bob', username: 'bob', isAdmin: false }))
+      await settle()
+
+      // No effect flush may ever observe Account B in browserStorage while
+      // AuthContext still reports Account A (or Account A's active workspace).
+      expect(observations.length).toBeGreaterThanOrEqual(1)
+      for (const [storageAcc, authAcc] of observations)
+        expect(storageAcc).toBe(authAcc)
+      expect(observations[0]).toEqual([accountB, accountB, null])
+    }
+    finally {
+      stopAccountListener?.()
+      dispose()
+    }
   })
 })
 

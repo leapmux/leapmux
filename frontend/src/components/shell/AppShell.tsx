@@ -23,7 +23,7 @@ import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
-import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
@@ -67,7 +67,7 @@ import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
 import { isTabOnScreen } from '~/hooks/watchPlan'
 import { assertNever } from '~/lib/assertNever'
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
-import { KEY_ACTIVE_WORKSPACE, localStorageGet, onStorageAccountChange } from '~/lib/browserStorage'
+import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { getCRDTBridge } from '~/lib/crdt'
 import { canNotifyOnTabCompletion, tabParentEligibility } from '~/lib/crdt/tabHierarchy'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
@@ -153,7 +153,7 @@ import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
-import { createWorkspaceSwitcher } from './workspaceSwitcher'
+import { createWorkspaceSwitcher, pruneWorkspaceMru, readWorkspaceMru } from './workspaceSwitcher'
 
 const log = createLogger('shell')
 
@@ -190,6 +190,19 @@ export const AppShell: Component = () => {
     workspaceStore,
     sectionStore,
   })
+
+  // Reset the active workspace synchronously right after `useWorkspaceLoader`
+  // resets `workspaceStore` on an in-place account switch, without calling
+  // `switchWorkspace(null)` (which would delete the incoming account's MRU).
+  createComputed(() => {
+    auth.storageAccount()
+    untrack(() => workspace.setActiveWorkspaceId(null))
+  })
+
+  const storageAligned = () => {
+    const account = auth.storageAccount()
+    return account !== null && storageAccountId() === account
+  }
 
   // A successful profile refresh gives failed lists another chance to load.
   // The account ID still controls when the stores and connection reset.
@@ -643,6 +656,8 @@ export const AppShell: Component = () => {
     // before the agent tab exists and select a fallback tab.
     if (newWorkspaceDialog.value())
       return
+    if (!storageAligned())
+      return
     const uid = hubUserId()
     const decision = resolveActiveWorkspace({
       activeWorkspaceId: workspace.activeWorkspaceId(),
@@ -651,22 +666,24 @@ export const AppShell: Component = () => {
       // The `uid` guard stays even though the key no longer carries it:
       // `resolveActiveWorkspace` refuses to act on an empty user id, and a read
       // that ran anyway would throw before the identity resolved.
-      savedWorkspaceId: uid
-        ? localStorageGet<string>(KEY_ACTIVE_WORKSPACE)
-        : undefined,
+      savedWorkspaceIds: uid
+        ? readWorkspaceMru()
+        : [],
     })
     switch (decision.kind) {
       case 'keep':
-        return
+        break
       case 'adopt':
         switchWorkspace(decision.workspaceId)
-        return
+        break
       case 'clear':
         switchWorkspace(null)
-        return
+        break
       default:
         assertNever(decision)
     }
+    if (uid && workspaceStore.state.loaded && !workspaceStore.state.loading && !workspaceStore.state.error)
+      pruneWorkspaceMru(new Set(workspaceStore.state.workspaces.map(w => w.id)))
   })
 
   // Dynamic page title
@@ -1067,23 +1084,31 @@ export const AppShell: Component = () => {
   // waits for is exactly what the writer waits for, and no third signal can let
   // one run without the other. See `useTabPersistence`'s module doc.
   const hasWorkspace = (wsId: string) => Boolean(projection()?.workspaces.has(wsId))
+  const hasProjectedTree = (wsId: string) => layoutStore.hasProjectedTreeFor(wsId)
+  const isBootstrapped = () =>
+    storageAligned()
+    && userEvents.bootstrapped()
+    && crdtState()?.userId === hubUserId()
 
   // Read back the per-client pointers a reload wiped, so the user lands on the
   // tab they left rather than watching the MRU fallback pick one and then jump.
-  const restoreTabSelection = createTabSelectionRestorer({
+  const tabSelectionRestorer = createTabSelectionRestorer({
     selection,
     layoutStore,
+    floatingWindowStore,
     view: tabView,
     hasWorkspace,
+    hasProjectedTree,
+    isBootstrapped,
   })
 
   createEffect(() => {
     const wsId = workspace.activeWorkspaceId()
-    if (!wsId || !hubUserId())
+    if (!wsId || !hubUserId() || !storageAligned())
       return
     // The workspace list can select a workspace before CRDT delivers it.
     // The restore reads the projection so this effect can retry after delivery.
-    restoreTabSelection(wsId)
+    tabSelectionRestorer.restore(wsId)
   })
 
   /**
@@ -1232,43 +1257,53 @@ export const AppShell: Component = () => {
     onCleanup(() => clearTimeout(timer))
   })
 
-  useMetadataSweep(() => crdtState(), tabMetadata, (retired) => {
-    for (const tabId of retired)
-      agentInputQueueStore.clearAgent(tabId)
-    // A status belongs to its tab. The Worker clears it on the close too, and
-    // this drops it even when the stream missed that event.
-    tabStatuses.dropTabs(retired)
-    // A Browser tab's live state belongs to its tab too; a closed tab's page
-    // title and frame metadata must not outlive it.
-    browserStore.dropTabs(retired)
-    // The same "was live, now is not" edge answers "a tab closed", and the
-    // store re-asks its own question from it: has the LAST tab of some
-    // directory gone, which is one of the two things that ends a quake
-    // terminal. The worker already closed the shell on its own side
-    // (closeQuakeTerminalIfUnused), so this only releases what the browser
-    // holds.
-    quakeStore.retireStaleKeys()
+  useMetadataSweep(() => crdtState(), tabMetadata, {
+    isBootstrapped,
+    onRetire: (retired) => {
+      for (const tabId of retired)
+        agentInputQueueStore.clearAgent(tabId)
+      // A status belongs to its tab. The Worker clears it on the close too, and
+      // this drops it even when the stream missed that event.
+      tabStatuses.dropTabs(retired)
+      // A Browser tab's live state belongs to its tab too; a closed tab's page
+      // title and frame metadata must not outlive it.
+      browserStore.dropTabs(retired)
+      // The same "was live, now is not" edge answers "a tab closed", and the
+      // store re-asks its own question from it: has the LAST tab of some
+      // directory gone, which is one of the two things that ends a quake
+      // terminal. The worker already closed the shell on its own side
+      // (closeQuakeTerminalIfUnused), so this only releases what the browser
+      // holds.
+      quakeStore.retireStaleKeys()
+    },
   })
   // The tile owners, not a third walk of their trees: both stores memoize
   // "which tiles does this workspace have" per tick, and the sweep asks the
   // same question. Wrapped rather than passed unbound so the call site does not
   // depend on the stores being `this`-free.
-  useSelectionSweep(() => projection(), selection, {
-    tileOrderFor: wsId => layoutStore.tileOrderFor(wsId),
-    getAllTileIdsFor: wsId => floatingWindowStore.getAllTileIdsFor(wsId),
-  })
-  useLayoutFocusSweep(() => projection(), layoutStore)
+  useSelectionSweep(
+    () => projection(),
+    selection,
+    {
+      tileOrderFor: wsId => layoutStore.tileOrderFor(wsId),
+      getAllTileIdsFor: wsId => floatingWindowStore.getAllTileIdsFor(wsId),
+    },
+    isBootstrapped,
+  )
+  useLayoutFocusSweep(() => projection(), layoutStore, isBootstrapped)
 
-  // Save tab and tile selection to sessionStorage for the next page load.
-  // Persistence and restore both require the workspace in the projection.
-  // A bootstrap timeout can reveal the shell while those saved keys still
-  // need protection from writes against an empty projection.
+  // Save tab and tile selection to IndexedDB for the next page load or restart.
+  // Persistence requires canonical bootstrap, a projected layout tree, and
+  // settled restoration so saved keys cannot be overwritten prematurely.
   useTabPersistence({
     selection,
     layoutStore,
     floatingWindowStore,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     hasWorkspace,
+    hasProjectedTree,
+    isBootstrapped,
+    isSettled: tabSelectionRestorer.isSettled,
   })
 
   // Tile drag-and-drop

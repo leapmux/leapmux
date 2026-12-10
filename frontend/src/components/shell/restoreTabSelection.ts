@@ -1,67 +1,111 @@
+import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-import { sessionStorageGet } from '~/lib/browserStorage'
+import { createSignal, getOwner, onCleanup } from 'solid-js'
+import { localStorageGet, onStorageAccountChange } from '~/lib/browserStorage'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
+import { focusTile } from './tileLifecycle'
 
 /**
- * Read back what {@link useTabPersistence} wrote.
+ * Read back what {@link useTabPersistence} wrote to IndexedDB.
  *
  * `tabSelection` and `layoutStore.focusedTileId` are per-client and never enter
  * the CRDT — two devices viewing one workspace must not fight over which tab is
  * in front. Within a session they live in memory and survive a workspace switch
- * on their own. A page RELOAD wipes memory, and sessionStorage is the only
- * carrier, so this is the other half of that pair: without it the writer is
- * writing keys nothing ever reads, and every refresh lands on whichever tab the
- * MRU fallback happens to pick.
+ * on their own. Across reloads, new browser tabs, and Desktop restarts,
+ * IndexedDB is the carrier.
  *
- * Applies the stored snapshot at most once per workspace, and never over a live
- * choice: if the workspace already has an in-memory pointer, the user (or a
- * sidebar click that selected the tab before switching to it) has already
- * decided, and the stored value is a stale snapshot of the previous session.
- * Without both guards, clicking a specific tab in another workspace's sidebar
- * tree would switch there and then land on whatever tab was active last time.
+ * Supports two-phase restoration when a warm-start CRDT checkpoint paints the
+ * shell before `/ws/userevents` finishes bootstrapping:
+ *   - Pass 1 (`!isBootstrapped()`): merges unset workspace/tile pointers and
+ *     applies `focusedTile` only if that tile already exists in the projected
+ *     tree or floating windows, keeping the workspace unsettled so sweeps and
+ *     `useTabPersistence` stay paused while preserving user clicks made before
+ *     bootstrap lands.
+ *   - Pass 2 (`isBootstrapped()`): reconciles untouched dimensions against live
+ *     tiles, applies any deferred `focusedTile`, and marks the workspace
+ *     settled (`isSettled(wsId) === true`) so `useTabPersistence` may write.
  *
- * ONE piece is retried past that: pointing the restored tab's own tile at it,
- * which needs the tab to have been projected. See `pendingTileBackfill`.
+ * Never short-circuits the whole workspace just because `activeByWorkspace` is
+ * already populated (e.g., cross-workspace sidebar tab click or `revealTab`):
+ * each dimension (workspace active, each individual tile, focused tile) merges
+ * independently so untouched sibling tiles still restore.
  */
 export interface RestoreTabSelectionOpts {
   selection: TabSelectionStore
   layoutStore: ReturnType<typeof createLayoutStore>
+  floatingWindowStore: FloatingWindowStoreType
   view: TabView
-  /**
-   * Whether the CRDT bootstrap has delivered this workspace.
-   *
-   * This is the fact the restore actually waits on, so it is asked directly
-   * rather than inferred from "does the workspace have any tabs yet". Reactive:
-   * the caller's effect re-runs as the projection fills.
-   */
+  /** Whether the CRDT projection contains `workspaceId`. */
   hasWorkspace: (workspaceId: string) => boolean
+  /** Whether `workspaceId`'s real layout tree (not `FALLBACK_LEAF`) is projected. */
+  hasProjectedTree: (workspaceId: string) => boolean
+  /** Whether canonical CRDT bootstrap has landed for the current account. */
+  isBootstrapped: () => boolean
 }
 
-export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts) {
-  const restored = new Set<string>()
+export interface TabSelectionRestorer {
+  restore: (workspaceId: string) => void
+  isSettled: (workspaceId: string) => boolean
+}
 
-  /**
-   * Workspaces whose stored active-tab key named a tab the projection had not
-   * delivered yet.
-   *
-   * The workspace pointer is fine on its own — `resolve` heals it on read — but
-   * "point that tab's OWN TILE at it" needs the tab object, and the gate below
-   * is satisfied by the FIRST tab that lands, not necessarily the stored one. So
-   * the bulk restore consumes its attempt while the tile back-fill silently
-   * no-ops, and nothing ever runs it again: the `restored.has` early return
-   * exits before the reactive `forWorkspace` read, so the effect loses even that
-   * dependency.
-   *
-   * Deliberately NOT a re-run of the whole restore. `tileActives` and the
-   * focused tile are a snapshot of the previous session, and the caller's effect
-   * re-runs on every CRDT tick — re-applying them would overwrite a tile the
-   * user clicked while waiting. The stop condition is the one the one-shot
-   * already uses: the moment the workspace pointer holds anything other than the
-   * key we wrote, someone has chosen and the snapshot has lost.
-   */
+interface PendingRestore {
+  activeKey: string | null
+  appliedActiveKey: string | null
+  tileActives: Record<string, string>
+  appliedTiles: Map<string, string>
+  focused: string | null
+  appliedFocused: string | null
+}
+
+const FORBIDDEN_TILE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function parseTileActives(rawTiles: string | undefined): Record<string, string> {
+  const sanitized = Object.create(null) as Record<string, string>
+  if (!rawTiles)
+    return sanitized
+  try {
+    const parsed: unknown = JSON.parse(rawTiles)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return sanitized
+    for (const [tileId, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (FORBIDDEN_TILE_KEYS.has(tileId))
+        continue
+      if (typeof value === 'string' && value.length > 0)
+        sanitized[tileId] = value
+    }
+  }
+  catch {
+    return Object.create(null) as Record<string, string>
+  }
+  return sanitized
+}
+
+export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts): TabSelectionRestorer {
+  const settled = new Set<string>()
+  const [settledVersion, setSettledVersion] = createSignal(0)
+  // Bumped ONLY on account change / newSession reset (never in `markSettled`)
+  // so `AppShell`'s restore effect re-runs and re-settles the active workspace
+  // without looping on normal settlements.
+  const [resetGeneration, setResetGeneration] = createSignal(0)
+  const pending = new Map<string, PendingRestore>()
   const pendingTileBackfill = new Map<string, string>()
+
+  function markSettled(workspaceId: string): void {
+    settled.add(workspaceId)
+    setSettledVersion(v => v + 1)
+  }
+
+  const unsubscribe = onStorageAccountChange(() => {
+    settled.clear()
+    pending.clear()
+    pendingTileBackfill.clear()
+    setSettledVersion(v => v + 1)
+    setResetGeneration(g => g + 1)
+  })
+  if (getOwner())
+    onCleanup(unsubscribe)
 
   function backfillOwnTile(workspaceId: string): void {
     const activeKey = pendingTileBackfill.get(workspaceId)
@@ -71,22 +115,6 @@ export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts) {
       pendingTileBackfill.delete(workspaceId)
       return
     }
-    // The workspace itself is gone (deleted here or on another device). The tab
-    // is never arriving, and without this the entry — plus a `view.get` on every
-    // tick this workspace is active — outlives the thing it was waiting for.
-    // The other two exits below cover "the tab arrived" and "someone chose"; a
-    // workspace that disappears matched neither.
-    //
-    // There is deliberately NO fourth exit for a tab that was tombstoned or
-    // removed before it could be delivered. Every signal that could detect one
-    // — absence from the projection, an elapsed-tick budget — is
-    // indistinguishable from the late arrival this retry exists for, and only a
-    // tombstoned record is monotonic enough to be safe to act on. The cost of
-    // the gap is bounded and small (this function's three lookups re-run while
-    // the entry is stranded, until the user selects anything), and
-    // `useTabPersistence` only ever persists a key that was live when written,
-    // so reaching the state at all needs the tab to die between that write and
-    // the next load.
     if (!opts.hasWorkspace(workspaceId)) {
       pendingTileBackfill.delete(workspaceId)
       return
@@ -96,94 +124,144 @@ export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts) {
     if (!tab)
       return
     pendingTileBackfill.delete(workspaceId)
-    if (tab.workspaceId === workspaceId)
-      opts.selection.restore(workspaceId, activeKey, {})
+    // Pass `null` for `activeKey` and guard `!activeByTile[tab.tileId]` so late
+    // backfill never overwrites an explicit tile-only `setActiveInTile` choice.
+    if (tab.workspaceId === workspaceId && tab.tileId && !opts.selection.state.activeByTile[tab.tileId])
+      opts.selection.restore(workspaceId, null, { [tab.tileId]: activeKey })
   }
 
-  return function restoreTabSelection(workspaceId: string): void {
+  function restore(workspaceId: string): void {
+    // Subscribe to account resets before any early return so even a
+    // same-account `newSession: true` transition re-triggers the caller's
+    // restore effect and re-settles the active workspace.
+    resetGeneration()
     if (!workspaceId)
       return
-    if (restored.has(workspaceId)) {
+    if (settled.has(workspaceId)) {
       backfillOwnTile(workspaceId)
       return
     }
-    // A pointer already in memory beats anything on disk.
-    if (opts.selection.state.activeByWorkspace[workspaceId]) {
-      restored.add(workspaceId)
+
+    const entry = pending.get(workspaceId)
+    if (entry !== undefined) {
+      const bootstrapped = opts.isBootstrapped()
+      const hasWs = opts.hasWorkspace(workspaceId)
+      const hasTree = opts.hasProjectedTree(workspaceId)
+      if (!bootstrapped)
+        return
+      if (!hasWs || !hasTree) {
+        pending.delete(workspaceId)
+        return
+      }
+      const liveTiles = new Set([
+        ...opts.layoutStore.tileOrderFor(workspaceId),
+        ...opts.floatingWindowStore.getAllTileIdsFor(workspaceId),
+      ])
+      const survivingActiveKey = entry.activeKey !== null
+        && opts.selection.state.activeByWorkspace[workspaceId] === entry.appliedActiveKey
+        ? entry.activeKey
+        : null
+      const survivingTileActives = Object.create(null) as Record<string, string>
+      for (const [tileId, key] of Object.entries(entry.tileActives)) {
+        if (!liveTiles.has(tileId))
+          continue
+        const current = opts.selection.state.activeByTile[tileId]
+        if (current === undefined || current === entry.appliedTiles.get(tileId))
+          survivingTileActives[tileId] = key
+      }
+      if (survivingActiveKey) {
+        const activeTab = opts.view.get(survivingActiveKey)
+        if (
+          activeTab?.workspaceId === workspaceId
+          && activeTab.tileId
+          && liveTiles.has(activeTab.tileId)
+          && !(activeTab.tileId in survivingTileActives)
+        ) {
+          const current = opts.selection.state.activeByTile[activeTab.tileId]
+          if (current === undefined || current === entry.appliedTiles.get(activeTab.tileId))
+            survivingTileActives[activeTab.tileId] = survivingActiveKey
+        }
+      }
+      if (Object.keys(survivingTileActives).length > 0)
+        opts.selection.restore(workspaceId, null, survivingTileActives)
+      if (survivingActiveKey && !opts.view.get(survivingActiveKey))
+        pendingTileBackfill.set(workspaceId, survivingActiveKey)
+      if (
+        entry.focused !== null
+        && entry.appliedFocused === null
+        && opts.layoutStore.focusedTileIdFor(workspaceId) === null
+      ) {
+        focusTile(opts.layoutStore, opts.floatingWindowStore, entry.focused, workspaceId)
+      }
+      pending.delete(workspaceId)
+      markSettled(workspaceId)
       return
     }
 
-    const activeKey = sessionStorageGet<string>(activeTabKey(workspaceId)) ?? null
-
-    // Stored as JSON rather than a wrapped object so the payload stays one
-    // key per workspace. A malformed value means a hand-edited or
-    // half-written entry; drop it rather than throwing during startup.
-    let tileActives: Record<string, string | null> = {}
-    const rawTiles = sessionStorageGet<string>(tileActiveTabsKey(workspaceId))
-    if (rawTiles) {
-      try {
-        const parsed: unknown = JSON.parse(rawTiles)
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-          tileActives = parsed as Record<string, string | null>
-      }
-      catch {
-        tileActives = {}
-      }
-    }
-
-    const focused = sessionStorageGet<string>(focusedTileKey(workspaceId))
-    const hasStoredState = Boolean(activeKey) || Object.keys(tileActives).length > 0 || Boolean(focused)
-
-    // Wait for the projection before consuming the one restore attempt.
-    //
-    // This runs off `activeWorkspaceId`, which is set from the `listWorkspaces`
-    // HTTP response; the CRDT bootstrap arrives independently over the
-    // userevents socket (connect + Noise handshake) and normally lands LATER.
-    // Restoring against an empty projection writes pointers to tabs that do not
-    // exist yet and a focused tile absent from the (still placeholder) tree,
-    // which `useFocusInvariant` immediately replaces with the first leaf --
-    // and marking the workspace restored would burn the only attempt.
-    //
-    // `hasWorkspace` is a reactive read, so the caller's effect re-runs as the
-    // projection fills and this succeeds on a later pass.
-    //
-    // Gate on the workspace's PRESENCE, not on its tab count. "Has at least one
-    // tab" was a proxy for "the bootstrap has landed", and it is wrong in both
-    // directions: it passes on the FIRST tab to arrive rather than the stored
-    // one (which is why the tile back-fill below needs its own retry), and for
-    // a workspace whose tabs were all closed last session it is permanently
-    // false — so the early return fired on every tick forever, the one-shot
-    // never ran, and the focused tile the user deliberately picked was never
-    // restored.
-    if (hasStoredState && !opts.hasWorkspace(workspaceId))
+    const hasWs = opts.hasWorkspace(workspaceId)
+    const hasTree = opts.hasProjectedTree(workspaceId)
+    if (!hasWs || !hasTree)
       return
 
-    restored.add(workspaceId)
+    const storedActiveKey = localStorageGet<string>(activeTabKey(workspaceId)) ?? null
+    const storedTileActives = parseTileActives(localStorageGet<string>(tileActiveTabsKey(workspaceId)))
+    const storedFocused = localStorageGet<string>(focusedTileKey(workspaceId)) ?? null
 
-    if (activeKey || Object.keys(tileActives).length > 0)
-      opts.selection.restore(workspaceId, activeKey, tileActives)
+    const eligibleActiveKey = opts.selection.state.activeByWorkspace[workspaceId]
+      ? null
+      : storedActiveKey
+    const eligibleTileActives = Object.create(null) as Record<string, string>
+    for (const [tileId, key] of Object.entries(storedTileActives)) {
+      if (!opts.selection.state.activeByTile[tileId])
+        eligibleTileActives[tileId] = key
+    }
+    const eligibleFocused = opts.layoutStore.focusedTileIdFor(workspaceId)
+      ? null
+      : storedFocused
 
-    // The stored tab can land in a LATER frame than the rest of its workspace —
-    // and, without any race at all, whenever it MOVED tile since it was last
-    // activated (nothing rewrites `activeByTile` on a move, and
-    // `chosenTileActivesFor` drops the entry of a tile the tab has left, so the
-    // workspace key names a tab whose tile has no stored entry).
-    // `selection.restore` filed the workspace pointer regardless; its tile
-    // back-fill is what needs the retry.
-    if (activeKey && !opts.view.get(activeKey))
-      pendingTileBackfill.set(workspaceId, activeKey)
+    const hasTileActives = Object.keys(eligibleTileActives).length > 0
+    if (!eligibleActiveKey && !hasTileActives && !eligibleFocused) {
+      markSettled(workspaceId)
+      return
+    }
 
-    // Focus is only meaningful for the workspace on screen. `setFocusedTile`
-    // does NOT validate the id -- `useFocusInvariant` is what snaps focus to
-    // the first main leaf when the tile is in neither the main tree nor any
-    // floating window, e.g. a tile closed on another device while this client
-    // was away.
-    // Pass `workspaceId` explicitly. `setFocusedTile` otherwise files the write
-    // under whatever `getWorkspaceId()` returns at that instant, which makes
-    // this function's per-workspace contract accidental rather than total —
-    // the same defect the destination-tile write in `useCrossWorkspaceMove`
-    // already had once.
-    if (focused)
-      opts.layoutStore.setFocusedTile(focused, workspaceId)
+    const liveTiles = new Set([
+      ...opts.layoutStore.tileOrderFor(workspaceId),
+      ...opts.floatingWindowStore.getAllTileIdsFor(workspaceId),
+    ])
+
+    if (!opts.isBootstrapped()) {
+      if (eligibleActiveKey || hasTileActives)
+        opts.selection.restore(workspaceId, eligibleActiveKey, eligibleTileActives)
+      let appliedFocused: string | null = null
+      if (eligibleFocused && liveTiles.has(eligibleFocused)) {
+        focusTile(opts.layoutStore, opts.floatingWindowStore, eligibleFocused, workspaceId)
+        appliedFocused = eligibleFocused
+      }
+      pending.set(workspaceId, {
+        activeKey: eligibleActiveKey,
+        appliedActiveKey: eligibleActiveKey,
+        tileActives: eligibleTileActives,
+        appliedTiles: new Map(Object.entries(eligibleTileActives)),
+        focused: eligibleFocused,
+        appliedFocused,
+      })
+      return
+    }
+
+    if (eligibleActiveKey || hasTileActives)
+      opts.selection.restore(workspaceId, eligibleActiveKey, eligibleTileActives)
+    if (eligibleActiveKey && !opts.view.get(eligibleActiveKey))
+      pendingTileBackfill.set(workspaceId, eligibleActiveKey)
+    if (eligibleFocused)
+      focusTile(opts.layoutStore, opts.floatingWindowStore, eligibleFocused, workspaceId)
+    markSettled(workspaceId)
   }
+
+  function isSettled(workspaceId: string): boolean {
+    settledVersion()
+    return settled.has(workspaceId)
+  }
+
+  return { restore, isSettled }
 }

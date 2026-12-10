@@ -572,9 +572,14 @@ function dispatchEvent(
       // naming another tenant must not reach the adoption tail: downstream
       // reads `bootstrapped` as "the CRDT is live", so a refused bootstrap
       // would look identical to a successful one while the shell held no state
-      // at all.
-      if (pending && applyMaterialized(opts, pending, e.value))
-        adoptBootstrapFrame(opts, pending, e.value.subscriberClientId, setBootstrapped, setClock)
+      // at all. Batch with `adoptBootstrapFrame` so projection and
+      // `bootstrapped(true)` publish atomically in a single Solid flush.
+      if (pending) {
+        batch(() => {
+          if (applyMaterialized(opts, pending, e.value))
+            adoptBootstrapFrame(opts, pending, e.value.subscriberClientId, setBootstrapped, setClock)
+        })
+      }
       break
     case 'delta': {
       // A successful resume: the hub shipped the ordered frame stream (the
@@ -594,13 +599,15 @@ function dispatchEvent(
       // "is this frame mine?".
       if (!isOwnTenant(opts.userId(), e.value.userId, 'resume delta'))
         break
-      if (pending.applyDelta(e.value).droppedPending)
-        opts.onPendingDropped?.()
-      // Same adoption tail as the `initial` arm, and deliberately the same
-      // CALL: a resume is the normal cold start now, so anything `initial`
-      // establishes has to be established here too. The two arms hand-copied
-      // this sequence and had already drifted apart twice.
-      adoptBootstrapFrame(opts, pending, e.value.subscriberClientId, setBootstrapped, setClock)
+      batch(() => {
+        if (pending.applyDelta(e.value).droppedPending)
+          opts.onPendingDropped?.()
+        // Same adoption tail as the `initial` arm, and deliberately the same
+        // CALL: a resume is the normal cold start now, so anything `initial`
+        // establishes has to be established here too. The two arms hand-copied
+        // this sequence and had already drifted apart twice.
+        adoptBootstrapFrame(opts, pending, e.value.subscriberClientId, setBootstrapped, setClock)
+      })
       break
     }
     case 'batch':

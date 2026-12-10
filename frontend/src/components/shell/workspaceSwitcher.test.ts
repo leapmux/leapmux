@@ -2,11 +2,12 @@
 import { createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { KEY_ACTIVE_WORKSPACE, localStorageGet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_WORKSPACE_MRU, localStorageGet, localStorageHas, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { emitAddTab } from '~/stores/tabOps'
 import { TEST_USER_ID, withTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { createWorkspaceSwitcher } from './workspaceSwitcher'
+import { createWorkspaceSwitcher, MAX_WORKSPACE_MRU, pruneWorkspaceMru, readWorkspaceMru, removeWorkspaceFromMru, touchWorkspaceMru } from './workspaceSwitcher'
 
 /**
  * What switching workspaces still does.
@@ -17,7 +18,7 @@ import { createWorkspaceSwitcher } from './workspaceSwitcher'
  * workspace's tabs stay derived from the projection, and switching only changes
  * which slice the shell renders.
  *
- * One thing survives: persisting which workspace is active. Terminal scrollback
+ * One thing survives: persisting workspace MRU order. Terminal scrollback
  * used to be flushed here too; it now rides `disposeTerminalInstance`, so its
  * coverage lives in `TerminalView.test.tsx` alongside the other teardown paths.
  */
@@ -32,21 +33,28 @@ function setup() {
 }
 
 describe('createWorkspaceSwitcher', () => {
-  it('persists the new workspace', () => {
+  it('persists workspaces in deduplicated MRU order and skips redundant writes on duplicate head switch', () => {
     withTestBridge(() => {
       createRoot((dispose) => {
         const { switchWorkspace } = setup()
         switchWorkspace('w1')
-        expect(localStorageGet<string>(KEY_ACTIVE_WORKSPACE)).toBe('w1')
+        switchWorkspace('w2')
+        switchWorkspace('w3')
+        switchWorkspace('w2')
+        expect(readWorkspaceMru()).toEqual(['w2', 'w3', 'w1'])
+        expect(localStorageGet<string[]>(KEY_WORKSPACE_MRU)).toEqual(['w2', 'w3', 'w1'])
+
+        const epoch = kvWriteEpoch()
+        switchWorkspace('w2')
+        expect(kvWriteEpoch()).toBe(epoch)
         dispose()
       })
     })
   })
 
   // The switcher no longer takes a user id: browserStorage scopes every key to
-  // the signed-in account, so two accounts keep their own last workspace
-  // without any caller threading an id through. This is the same guarantee the
-  // old per-user key template gave, moved under the whole namespace.
+  // the signed-in account, so two accounts keep their own MRU list without any
+  // caller threading an id through.
   it('keeps each account on its own key', () => {
     withTestBridge(() => {
       createRoot((dispose) => {
@@ -55,10 +63,10 @@ describe('createWorkspaceSwitcher', () => {
 
         setStorageAccountForTests('bob')
         switchWorkspace('w2')
-        expect(localStorageGet<string>(KEY_ACTIVE_WORKSPACE)).toBe('w2')
+        expect(readWorkspaceMru()).toEqual(['w2'])
 
         setStorageAccountForTests(TEST_USER_ID)
-        expect(localStorageGet<string>(KEY_ACTIVE_WORKSPACE)).toBe('w1')
+        expect(readWorkspaceMru()).toEqual(['w1'])
         dispose()
       })
     })
@@ -70,7 +78,8 @@ describe('createWorkspaceSwitcher', () => {
         const { switchWorkspace } = setup()
         switchWorkspace('w1')
         switchWorkspace(null)
-        expect(localStorageGet<string>(KEY_ACTIVE_WORKSPACE)).toBeUndefined()
+        expect(localStorageHas(KEY_WORKSPACE_MRU)).toBe(false)
+        expect(readWorkspaceMru()).toEqual([])
         dispose()
       })
     })
@@ -115,5 +124,85 @@ describe('createWorkspaceSwitcher', () => {
         dispose()
       })
     })
+  })
+})
+
+describe('readWorkspaceMru', () => {
+  it('sanitizes corrupt, non-array, empty, non-string, and duplicate entries', () => {
+    localStorageSet(KEY_WORKSPACE_MRU, 'bad')
+    expect(readWorkspaceMru()).toEqual([])
+
+    localStorageSet(KEY_WORKSPACE_MRU, ['', 'w1', 42, 'w1', 'w2', null])
+    expect(readWorkspaceMru()).toEqual(['w1', 'w2'])
+  })
+})
+
+describe('touchWorkspaceMru', () => {
+  it('ignores an empty workspace id without writing', () => {
+    localStorageSet(KEY_WORKSPACE_MRU, ['w1'])
+    const epoch = kvWriteEpoch()
+    touchWorkspaceMru('')
+    expect(kvWriteEpoch()).toBe(epoch)
+    expect(readWorkspaceMru()).toEqual(['w1'])
+  })
+
+  it('caps the list at MAX_WORKSPACE_MRU most recent entries', () => {
+    for (let i = 1; i <= MAX_WORKSPACE_MRU + 5; i++)
+      touchWorkspaceMru(`w-${i}`)
+    const mru = readWorkspaceMru()
+    expect(mru).toHaveLength(MAX_WORKSPACE_MRU)
+    expect(mru[0]).toBe(`w-${MAX_WORKSPACE_MRU + 5}`)
+    expect(mru[mru.length - 1]).toBe('w-6')
+  })
+})
+
+describe('removeWorkspaceFromMru', () => {
+  it('skips writes for absent ids, removes matching ids, and deletes the key when empty', () => {
+    localStorageSet(KEY_WORKSPACE_MRU, ['w2', 'w1'])
+
+    const epochBefore = kvWriteEpoch()
+    removeWorkspaceFromMru(['w9'])
+    expect(kvWriteEpoch()).toBe(epochBefore)
+    expect(readWorkspaceMru()).toEqual(['w2', 'w1'])
+
+    removeWorkspaceFromMru(['w2'])
+    expect(readWorkspaceMru()).toEqual(['w1'])
+
+    removeWorkspaceFromMru(['w1'])
+    expect(localStorageHas(KEY_WORKSPACE_MRU)).toBe(false)
+  })
+
+  it('is a no-op without writing when given an empty list or when the key is absent', () => {
+    const epochAbsent = kvWriteEpoch()
+    removeWorkspaceFromMru([])
+    removeWorkspaceFromMru(['w1'])
+    expect(kvWriteEpoch()).toBe(epochAbsent)
+    expect(localStorageHas(KEY_WORKSPACE_MRU)).toBe(false)
+
+    localStorageSet(KEY_WORKSPACE_MRU, ['w1'])
+    const epochPopulated = kvWriteEpoch()
+    removeWorkspaceFromMru([])
+    expect(kvWriteEpoch()).toBe(epochPopulated)
+    expect(readWorkspaceMru()).toEqual(['w1'])
+  })
+})
+
+describe('pruneWorkspaceMru', () => {
+  it('retains only live ids, skips writes when unchanged, and deletes the key when empty', () => {
+    const epochAbsent = kvWriteEpoch()
+    pruneWorkspaceMru(new Set(['w1']))
+    expect(kvWriteEpoch()).toBe(epochAbsent)
+
+    localStorageSet(KEY_WORKSPACE_MRU, ['w3', 'w2', 'w1'])
+
+    const epochBefore = kvWriteEpoch()
+    pruneWorkspaceMru(new Set(['w1', 'w2', 'w3', 'w4']))
+    expect(kvWriteEpoch()).toBe(epochBefore)
+
+    pruneWorkspaceMru(new Set(['w1', 'w3']))
+    expect(readWorkspaceMru()).toEqual(['w3', 'w1'])
+
+    pruneWorkspaceMru(new Set())
+    expect(localStorageHas(KEY_WORKSPACE_MRU)).toBe(false)
   })
 })

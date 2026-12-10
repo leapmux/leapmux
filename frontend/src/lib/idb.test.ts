@@ -176,6 +176,35 @@ describe('createIdbConnection', () => {
     expect(await countRows(reader)).toBe(1)
     reader.reset()
   })
+
+  it('returns null from peek before open, the live handle after open, and null after reset or close', async () => {
+    const conn = connect('peek-lifecycle')
+    expect(conn.peek()).toBeNull()
+
+    const db = await conn.open()
+    expect(conn.peek()).toBe(db)
+
+    conn.reset()
+    expect(conn.peek()).toBeNull()
+
+    const reopened = await conn.open()
+    expect(conn.peek()).toBe(reopened)
+
+    reopened.close({ disableAutoOpen: true })
+    expect(conn.peek()).toBeNull()
+    conn.reset()
+  })
+
+  it('does not leak a superseded handle into peek when reset runs mid-open', async () => {
+    const conn = connect('peek-mid-open-reset')
+    const inflight = conn.open()
+    conn.reset()
+
+    const superseded = await inflight
+    expect(conn.peek()).toBeNull()
+    expect(superseded.isOpen()).toBe(false)
+    conn.reset()
+  })
 })
 
 // The policy: any drift between the declaration and the stored database deletes

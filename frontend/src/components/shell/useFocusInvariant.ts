@@ -37,8 +37,11 @@ export function useFocusInvariant(args: UseFocusInvariantArgs): void {
       [
         () => layoutStore.state.focusedTileId,
         () => layoutStore.state.root,
+        () => layoutStore.hasProjectedTree(),
       ],
-      ([f, root]) => {
+      ([f, root, hasProjectedTree]) => {
+        if (!hasProjectedTree)
+          return
         if (!f)
           return
         if (containsTileId(root, f))

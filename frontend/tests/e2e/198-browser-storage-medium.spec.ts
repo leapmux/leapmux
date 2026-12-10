@@ -61,9 +61,10 @@ test.describe('browser storage medium', () => {
       'no leapmux key may survive in localStorage',
     ).toEqual([])
 
-    // sessionStorage KEEPS its family: it is per tab and dies with the tab, and
-    // that lifetime is load-bearing for the CRDT client identity and every tab /
-    // tile pointer. IndexedDB is per origin and cannot express it.
+    // sessionStorage KEEPS its per-tab family: it dies with the tab, and that
+    // lifetime is load-bearing for the CRDT client identity and per-tab UI state
+    // (such as sidebar widths and tree expansion). IndexedDB is per origin and
+    // cannot express per-tab lifetime.
     const sessionKeys = await webStorageKeys(page, 'session')
     expect(
       sessionKeys,

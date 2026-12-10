@@ -22,7 +22,7 @@ import { useCoreShortcuts } from '~/hooks/useCoreShortcuts'
 import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
-import { flushStorageWrites, initStorageCleanup } from '~/lib/browserStorage'
+import { initStorageCleanup, installStorageFlushListeners } from '~/lib/browserStorage'
 import { resolveUiFontStack, setDiagramFonts } from '~/lib/diagramFontStore'
 import { createLogger } from '~/lib/logger'
 import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
@@ -168,21 +168,11 @@ export default function App() {
   onCleanup(disposeStorageCleanup)
 
   // Browser storage writes behind, so a write issued in the last moments before
-  // a reload has not reached disk yet. `pagehide` drains the queue.
-  //
-  // IT DOES NOT START THE TRANSACTION SYNCHRONOUSLY, and no arrangement here
-  // could: the flush awaits the connection before it opens a transaction, so the
-  // write lands at least a microtask after the handler returns. This narrows the
-  // window rather than closing it, and the synchronous `setItem` it replaces
-  // could not lose a write at all. The one place that mattered in practice --
-  // the editor draft before a reload -- is covered anyway, because the draft is
-  // written on a debounce that ends well before an unload.
+  // a reload or tab hide may still sit in the queue. Both `pagehide` and
+  // `visibilitychange` (`hidden`) trigger a flush that opens a native
+  // `IDBTransaction` synchronously whenever the database is already open.
   onMount(() => {
-    const flush = () => {
-      void flushStorageWrites()
-    }
-    window.addEventListener('pagehide', flush)
-    onCleanup(() => window.removeEventListener('pagehide', flush))
+    onCleanup(installStorageFlushListeners())
   })
 
   useCoreShortcuts()

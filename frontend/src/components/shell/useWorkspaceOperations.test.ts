@@ -16,8 +16,10 @@ import { TabType, WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/com
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { CleanupWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { DeleteWorkspaceResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { localStorageClearForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { KEY_WORKSPACE_MRU, localStorageClearForTests, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createSectionStore } from '~/stores/section.store'
+import { TEST_USER_ID } from '~/test-support/crdtBridge'
+import { readWorkspaceMru } from './workspaceSwitcher'
 
 interface TabRefLike { tabType: TabType, tabId: string }
 interface WorkerTabsLike { workerId: string, tabs: TabRefLike[] }
@@ -288,6 +290,149 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     }
     finally {
       h.dispose()
+    }
+  })
+
+  it('picks the next surviving non-archived MRU workspace before refreshing and evicts the deleted id', async () => {
+    setStorageAccountForTests(TEST_USER_ID)
+    localStorageSet(KEY_WORKSPACE_MRU, ['ws-3', 'ws-archived', 'ws-2', 'ws-1'])
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
+
+    const order: string[] = []
+    let currentWorkspaces = [
+      ws('ws-1'),
+      ws('ws-2'),
+      ws('ws-3'),
+      ws('ws-archived'),
+    ]
+    const onDeleteWorkspace = vi.fn(() => {
+      order.push('onDeleteWorkspace')
+    })
+    const onRefreshWorkspaces = vi.fn(async () => {
+      order.push('onRefreshWorkspaces')
+      currentWorkspaces = currentWorkspaces.filter(w => w.id !== 'ws-3')
+    })
+
+    const h = createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([
+        section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
+        section('s-archived', SectionType.WORKSPACES_ARCHIVED),
+      ])
+      sectionStore.setItems([
+        item('ws-1', 's-progress', 'a'),
+        item('ws-2', 's-progress', 'b'),
+        item('ws-3', 's-progress', 'c'),
+        item('ws-archived', 's-archived', 'a'),
+      ])
+      return {
+        dispose,
+        ops: useWorkspaceOperations({
+          workspaces: () => currentWorkspaces,
+          activeWorkspaceId: () => 'ws-3',
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces,
+          onDeleteWorkspace,
+        }),
+      }
+    })
+    try {
+      await h.ops.deleteWorkspace('ws-3')
+      expect(order).toEqual(['onDeleteWorkspace', 'onRefreshWorkspaces'])
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-3', 'ws-2')
+      expect(readWorkspaceMru()).toEqual(['ws-archived', 'ws-2', 'ws-1'])
+    }
+    finally {
+      h.dispose()
+    }
+  })
+
+  it('refreshes before calling onDeleteWorkspace with null when deleting the last surviving non-archived workspace', async () => {
+    setStorageAccountForTests(TEST_USER_ID)
+    localStorageSet(KEY_WORKSPACE_MRU, ['ws-1'])
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
+
+    const order: string[] = []
+    const onDeleteWorkspace = vi.fn(() => {
+      order.push('onDeleteWorkspace')
+    })
+    const onRefreshWorkspaces = vi.fn(async () => {
+      order.push('onRefreshWorkspaces')
+    })
+
+    const h = createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([
+        section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
+      ])
+      sectionStore.setItems([
+        item('ws-1', 's-progress', 'a'),
+      ])
+      return {
+        dispose,
+        ops: useWorkspaceOperations({
+          workspaces: () => [
+            ws('ws-1'),
+          ],
+          activeWorkspaceId: () => 'ws-1',
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces,
+          onDeleteWorkspace,
+        }),
+      }
+    })
+    try {
+      await h.ops.deleteWorkspace('ws-1')
+      expect(order).toEqual(['onRefreshWorkspaces', 'onDeleteWorkspace'])
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(readWorkspaceMru()).toEqual([])
+    }
+    finally {
+      h.dispose()
+    }
+  })
+
+  it('falls back to the next item in the same section without throwing when no storage account is set', async () => {
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
+    const onDeleteWorkspace = vi.fn()
+    resetStorageAccountForTests()
+
+    const h = createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([
+        section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
+      ])
+      sectionStore.setItems([
+        item('ws-1', 's-progress', 'a'),
+        item('ws-2', 's-progress', 'b'),
+      ])
+      return {
+        dispose,
+        ops: useWorkspaceOperations({
+          workspaces: () => [
+            ws('ws-1'),
+            ws('ws-2'),
+          ],
+          activeWorkspaceId: () => 'ws-1',
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces: () => {},
+          onDeleteWorkspace,
+        }),
+      }
+    })
+    try {
+      await h.ops.deleteWorkspace('ws-1')
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', 'ws-2')
+    }
+    finally {
+      h.dispose()
+      setStorageAccountForTests(TEST_USER_ID)
     }
   })
 })
@@ -1160,6 +1305,99 @@ describe('useWorkspaceOperations emptyArchive', () => {
     expect(mockShowWarnToast).toHaveBeenCalledTimes(1)
     expect(mockShowWarnToast.mock.calls[0]?.[0]).toBe('Failed to delete workspace')
     h.dispose()
+  })
+
+  it('evicts only succeeded deletes from MRU, targets the active deleted id, and skips finishDelete if all fail', async () => {
+    setStorageAccountForTests(TEST_USER_ID)
+    localStorageSet(KEY_WORKSPACE_MRU, ['arch-1', 'arch-2', 'arch-3', 'ws-1'])
+    mockDeleteWorkspace.mockImplementation(async (req) => {
+      if (req.workspaceId === 'arch-2')
+        throw new Error('delete failed')
+      return { workerTabs: [] }
+    })
+    const onDeleteWorkspace = vi.fn()
+    const onRefreshWorkspaces = vi.fn()
+
+    const h = createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([
+        section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
+        section('s-archived', SectionType.WORKSPACES_ARCHIVED),
+      ])
+      sectionStore.setItems([
+        item('ws-1', 's-progress', 'a'),
+        item('arch-1', 's-archived', 'a'),
+        item('arch-2', 's-archived', 'b'),
+        item('arch-3', 's-archived', 'c'),
+      ])
+      return {
+        dispose,
+        ops: useWorkspaceOperations({
+          workspaces: () => [
+            ws('ws-1'),
+            ws('arch-1'),
+            ws('arch-2'),
+            ws('arch-3'),
+          ],
+          activeWorkspaceId: () => 'arch-1',
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces,
+          onDeleteWorkspace,
+        }),
+      }
+    })
+    try {
+      await h.ops.emptyArchive()
+      expect(readWorkspaceMru()).toEqual(['arch-2', 'ws-1'])
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('arch-1', 'ws-1')
+    }
+    finally {
+      h.dispose()
+    }
+
+    // All deletes failing skips finishDelete entirely.
+    mockDeleteWorkspace.mockReset()
+    mockDeleteWorkspace.mockRejectedValue(new Error('all failed'))
+    localStorageSet(KEY_WORKSPACE_MRU, ['arch-2', 'ws-1'])
+    const onDeleteAllFail = vi.fn()
+    const onRefreshAllFail = vi.fn()
+    const h2 = createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([
+        section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
+        section('s-archived', SectionType.WORKSPACES_ARCHIVED),
+      ])
+      sectionStore.setItems([
+        item('ws-1', 's-progress', 'a'),
+        item('arch-2', 's-archived', 'a'),
+      ])
+      return {
+        dispose,
+        ops: useWorkspaceOperations({
+          workspaces: () => [
+            ws('ws-1'),
+            ws('arch-2'),
+          ],
+          activeWorkspaceId: () => 'arch-2',
+          sectionStore,
+          loadSections: async () => {},
+          onSelectWorkspace: () => {},
+          onRefreshWorkspaces: onRefreshAllFail,
+          onDeleteWorkspace: onDeleteAllFail,
+        }),
+      }
+    })
+    try {
+      await h2.ops.emptyArchive()
+      expect(onDeleteAllFail).not.toHaveBeenCalled()
+      expect(onRefreshAllFail).not.toHaveBeenCalled()
+      expect(readWorkspaceMru()).toEqual(['arch-2', 'ws-1'])
+    }
+    finally {
+      h2.dispose()
+    }
   })
 })
 

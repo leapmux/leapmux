@@ -10,10 +10,12 @@ import { showWarnToast } from '~/components/common/Toast'
 import { canReorderWithinSection, sectionFilterQuery, workspaceSortOrder } from '~/components/workspace/workspaceListState'
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, mid } from '~/lib/lexorank'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { isWorkspaceSection } from './sectionUtils'
+import { readWorkspaceMru, removeWorkspaceFromMru } from './workspaceSwitcher'
 
 export interface SectionGroup {
   section: Section
@@ -398,33 +400,78 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     }
   }
 
-  const findFirstNonArchivedWorkspaceId = (): string | null => {
-    const allSections = store.state.sections
-    for (const section of allSections) {
+  const findFirstNonArchivedWorkspaceId = (excludedIds: ReadonlySet<string> = new Set()): string | null => {
+    const liveIds = new Set(props.workspaces().map(w => w.id))
+    for (const section of store.state.sections) {
       if (section.sectionType === SectionType.WORKSPACES_ARCHIVED)
         continue
       if (!isWorkspaceSection(section.sectionType))
         continue
-      const items = store.getItemsForSection(section.id)
-      if (items.length > 0) {
-        // items is non-empty here; the ?. is the type-level guard alone.
-        const ws = props.workspaces().find(w => w.id === items[0]?.workspaceId)
-        if (ws)
-          return ws.id
+      for (const item of store.getItemsForSection(section.id)) {
+        if (excludedIds.has(item.workspaceId))
+          continue
+        if (liveIds.has(item.workspaceId))
+          return item.workspaceId
       }
     }
     return null
   }
 
-  /** Re-read the lists a delete invalidated, then hand the caller the next id. */
-  const finishDelete = async (workspaceId: string) => {
-    await Promise.all([
-      props.onRefreshWorkspaces(),
-      props.loadSections(),
-    ])
-    if (props.onDeleteWorkspace) {
-      const nextId = findFirstNonArchivedWorkspaceId()
-      props.onDeleteWorkspace(workspaceId, nextId)
+  const findNextWorkspaceId = (excludedIds: ReadonlySet<string>): string | null => {
+    const liveIds = new Set(props.workspaces().map(w => w.id))
+    const survivingNonArchived = new Set<string>()
+    for (const section of store.state.sections) {
+      if (section.sectionType === SectionType.WORKSPACES_ARCHIVED)
+        continue
+      if (!isWorkspaceSection(section.sectionType))
+        continue
+      for (const item of store.getItemsForSection(section.id)) {
+        if (!excludedIds.has(item.workspaceId) && liveIds.has(item.workspaceId))
+          survivingNonArchived.add(item.workspaceId)
+      }
+    }
+    if (hasStorageAccount()) {
+      for (const id of readWorkspaceMru()) {
+        if (survivingNonArchived.has(id))
+          return id
+      }
+    }
+    return findFirstNonArchivedWorkspaceId(excludedIds)
+  }
+
+  /**
+   * Evict deleted IDs from workspace MRU, transition selection to the next
+   * surviving non-archived workspace (preferring MRU order), and re-read the
+   * workspace and section lists.
+   *
+   * When a surviving fallback exists, `onDeleteWorkspace` runs BEFORE
+   * `onRefreshWorkspaces` so `AppShell`'s `resolveActiveWorkspace` effect does
+   * not beat it to a stale fallback. When no surviving non-archived workspace
+   * remains (`nextId === null`), the refresh runs first so clearing
+   * `activeWorkspaceId` cannot immediately re-adopt the still-listed deleted id.
+   */
+  const finishDelete = async (deletedIds: readonly string[]) => {
+    if (deletedIds.length === 0)
+      return
+    if (hasStorageAccount())
+      removeWorkspaceFromMru(deletedIds)
+    const deletedSet = new Set(deletedIds)
+    const nextId = findNextWorkspaceId(deletedSet)
+    const targetDeletedId = deletedIds.find(id => id === props.activeWorkspaceId())
+      ?? deletedIds[deletedIds.length - 1]!
+    if (nextId !== null) {
+      props.onDeleteWorkspace?.(targetDeletedId, nextId)
+      await Promise.all([
+        props.onRefreshWorkspaces(),
+        props.loadSections(),
+      ])
+    }
+    else {
+      await Promise.all([
+        props.onRefreshWorkspaces(),
+        props.loadSections(),
+      ])
+      props.onDeleteWorkspace?.(targetDeletedId, null)
     }
   }
 
@@ -435,7 +482,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * set instead of N times. It is not exported: every caller outside this hook
    * goes through `deleteWorkspace` and gets the confirm.
    */
-  const performDelete = async (workspaceId: string, refresh = true) => {
+  const performDelete = async (workspaceId: string, refresh = true): Promise<boolean> => {
     const done = startWorkspaceLoading(workspaceId)
     try {
       // 1. Hub soft-deletes the workspace and answers with each hosting worker
@@ -460,16 +507,16 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         showWarnToast('Workspace deleted. Worker cleanup is pending.')
       }
 
-      // A bulk caller passes `refresh: false` and runs this ONCE for the whole
-      // set. Both calls are full-collection RPCs, so a per-item refresh costs
-      // 2N round trips to fetch N-1 states nobody sees. The two steps move
-      // together because `findFirstNonArchivedWorkspaceId` reads the store the
-      // refresh just wrote.
+      // A bulk caller passes `refresh: false` and runs `finishDelete` ONCE for
+      // all succeeded deletes. Both refresh calls are full-collection RPCs, so
+      // a per-item refresh costs 2N round trips to fetch N-1 states nobody sees.
       if (refresh)
-        await finishDelete(workspaceId)
+        await finishDelete([workspaceId])
+      return true
     }
     catch (err) {
       showWarnToast('Failed to delete workspace', err)
+      return false
     }
     finally {
       done()
@@ -561,12 +608,13 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // never part of the count the user agreed to.
     const stillArchived = new Set(archivedWorkspaceIds())
     const doomed = workspaceIds.filter(id => stillArchived.has(id))
-    for (const workspaceId of doomed)
-      await performDelete(workspaceId, false)
-    if (doomed.length > 0) {
-      // The length check keeps the index in range; ?? '' is the type-level guard alone.
-      await finishDelete(doomed[doomed.length - 1] ?? '')
+    const deleted: string[] = []
+    for (const workspaceId of doomed) {
+      if (await performDelete(workspaceId, false))
+        deleted.push(workspaceId)
     }
+    if (deleted.length > 0)
+      await finishDelete(deleted)
   }
 
   const deleteWorkspace = async (workspaceId: string) => {
