@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/quartz"
@@ -889,27 +890,31 @@ func TestAwaitShellExit_ReturnsARefusal(t *testing.T) {
 }
 
 func TestAwaitShellExit_EndsWhenTheTimeoutPasses(t *testing.T) {
-	ctx := testutil.DeadlineContext(t)
-	clock := testutil.NewQuartzMock(t)
-	newTimer := clock.Trap().NewTimer(terminalWaitTimerTag)
-	defer newTimer.Close()
-	spec := terminalWaitSpec{mode: terminalWaitExit, timeout: time.Minute}
-	type ended struct {
-		result  terminalWaitResult
-		outcome terminalWaitOutcome
-		err     error
-	}
-	done := make(chan ended, 1)
-	go func() {
-		result, outcome, err := awaitShellExit(ctx, clock, feedOutputs(terminalFeedEvent(statusEvent(terminalReady, ""))), newStatusReads().read, newTerminalWaiter("t-1", spec))
-		done <- ended{result, outcome, err}
-	}()
-	assert.Equal(t, time.Minute, testutil.WaitForTimer(t, ctx, newTimer))
-	clock.Advance(time.Minute).MustWait(ctx)
-	got := receive(t, ctx, done)
-	require.NoError(t, got.err)
-	assert.Equal(t, terminalWaitTimedOut, got.outcome)
-	assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "ready", mode: terminalWaitExit}, got.result)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := testutil.DeadlineContext(t)
+		clock := testutil.NewQuartzMock(t)
+		newTimer := clock.Trap().NewTimer(terminalWaitTimerTag)
+		defer newTimer.Close()
+		spec := terminalWaitSpec{mode: terminalWaitExit, timeout: time.Minute}
+		type ended struct {
+			result  terminalWaitResult
+			outcome terminalWaitOutcome
+			err     error
+		}
+		done := make(chan ended, 1)
+		go func() {
+			result, outcome, err := awaitShellExit(ctx, clock, feedOutputs(terminalFeedEvent(statusEvent(terminalReady, ""))), newStatusReads().read, newTerminalWaiter("t-1", spec))
+			done <- ended{result, outcome, err}
+		}()
+		assert.Equal(t, time.Minute, testutil.WaitForTimer(t, ctx, newTimer))
+		// The wait must process the initial status before its deadline.
+		synctest.Wait()
+		clock.Advance(time.Minute).MustWait(ctx)
+		got := receive(t, ctx, done)
+		require.NoError(t, got.err)
+		assert.Equal(t, terminalWaitTimedOut, got.outcome)
+		assert.Equal(t, terminalWaitResult{ID: "t-1", Status: "ready", mode: terminalWaitExit}, got.result)
+	})
 }
 
 func TestAwaitShellExit_EndsWithItsContext(t *testing.T) {
