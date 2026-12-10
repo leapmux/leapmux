@@ -1,11 +1,11 @@
-// Canonical templated storage key builders. The persistence write path
-// (useTabPersistence), the restore path (restoreTabSelection), the
-// workspace switcher, and AppShell itself all need the same
-// `leapmux:…:${id}` template. Routing every call
-// through these helpers makes the template literally a function — typo
-// means build-time error. The prefix constants themselves and the
-// non-templated singletons such as `KEY_EXPANDED_WORKSPACES` live in `~/lib/browserStorage` next to the
-// TTL registry that grants them persistence.
+// Canonical templated logical storage key builders. The persistence write path
+// (`useTabPersistence`) and the restore path (`restoreTabSelection`) both need
+// the same `${PREFIX}${workspaceId}` logical names (`activeTab:${wsId}`,
+// `tileActiveTabs:${wsId}`, `focusedTile:${wsId}`). Routing every call through
+// these helpers makes each template a typed function so a typo is a compile
+// error. The prefix constants themselves and non-templated singletons such as
+// `KEY_EXPANDED_WORKSPACES` live in `~/lib/browserStorage` next to the TTL
+// registry that grants them persistence.
 //
 // Every key here is a per-workspace synchronous IndexedDB key (`LOCAL_KEY_SPECS`)
 // so active tabs, per-tile selections, and focused tiles survive tab close,

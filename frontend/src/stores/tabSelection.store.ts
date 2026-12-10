@@ -275,7 +275,7 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
       const stored = activeKey
         ? view.get(activeKey)
         : undefined
-      // `view.get` is a GLOBAL lookup, so a stored key can name a tab that has
+      // `view.get` is a GLOBAL lookup, so a stored key can identify a tab that has
       // since moved to another workspace (a cross-workspace move here, or one
       // from another device, outliving the reload in IndexedDB). Writing
       // its tile pointer would make THAT workspace's tile jump to this tab. The
@@ -286,7 +286,11 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
       setState(produce((s) => {
         if (activeKey)
           s.activeByWorkspace[workspaceId] = activeKey
-        if (activeTab?.tileId)
+        // Only backfill the tab's own tile when it has no live selection yet,
+        // so restoring a workspace pointer never clobbers an explicit tile-only
+        // choice (`setActiveInTile` / `claimTileIfUnclaimed`). Explicit
+        // `tileActives` entries below still apply on top.
+        if (activeTab?.tileId && !s.activeByTile[activeTab.tileId])
           s.activeByTile[activeTab.tileId] = activeKey
         for (const [tileId, key] of Object.entries(tileActives))
           s.activeByTile[tileId] = key
@@ -308,7 +312,7 @@ export type TabSelectionStore = ReturnType<typeof createTabSelectionStore>
  * forgets. The version this replaced was called from exactly one site, so a
  * workspace or tile closed on ANOTHER device leaked its entries permanently.
  *
- * Gated on `isBootstrapped()` and a non-null projection, which is what makes it
+ * Requires `isBootstrapped()` and a non-null projection, which is what makes it
  * safe to run against `activeByWorkspace` and `activeByTile`: before the
  * canonical bootstrap lands, a cold-start empty manager or a stale warm
  * checkpoint lacks unseen workspaces/tiles and sweeping then would wipe

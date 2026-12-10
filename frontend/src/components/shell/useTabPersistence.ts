@@ -2,12 +2,12 @@ import type { SyncLocalKey } from '~/lib/browserStorage'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
-import { createEffect, getOwner, onCleanup } from 'solid-js'
+import { createEffect } from 'solid-js'
 import {
   localStorageHas,
   localStorageRemove,
-  localStorageSet,
-  onStorageAccountChange,
+  localStorageSetIfChanged,
+  STORAGE_DEDUP_REFRESH_INTERVAL_MS,
 } from '~/lib/browserStorage'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
 
@@ -22,15 +22,15 @@ import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenc
  * design — so IndexedDB is the only carrier.
  *
  * Keys, as `browserStorage` stores them — every one is scoped to the signed-in
- * account:
- *   - `leapmux:u:<userId>:activeTab:${wsId}`      → the workspace's active tab key
- *   - `leapmux:u:<userId>:tileActiveTabs:${wsId}` → per-tile active tab keys
- *   - `leapmux:u:<userId>:focusedTile:${wsId}`    → `layoutStore.focusedTileIdFor(wsId)`
+ * storage account (Hub origin + user ID):
+ *   - `leapmux:u:<account>:activeTab:${wsId}`      → the workspace's active tab key
+ *   - `leapmux:u:<account>:tileActiveTabs:${wsId}` → per-tile active tab keys
+ *   - `leapmux:u:<account>:focusedTile:${wsId}`    → `layoutStore.focusedTileIdFor(wsId)`
  *
  * WHICH workspace is active is deliberately not here: `createWorkspaceSwitcher`
  * maintains the workspace MRU stack (`KEY_WORKSPACE_MRU`) at switch time.
  *
- * Every write gates on `isBootstrapped() && hasWorkspace(wsId) &&
+ * Every write requires `isBootstrapped() && hasWorkspace(wsId) &&
  * hasProjectedTree(wsId) && isSettled(wsId)`:
  *   - `isBootstrapped()` prevents a warm-start stale CRDT checkpoint from
  *     overwriting IndexedDB before `/ws/userevents` finishes bootstrapping.
@@ -69,63 +69,28 @@ export interface UseTabPersistenceOpts {
 }
 
 /**
- * How long a skipped write may leave a key un-refreshed.
- *
- * Shorter than the 30-day TTL of these keys in `LOCAL_KEY_SPECS` by a wide
- * margin, so the sweep can never reach an entry this writer still believes is
- * stored.
- */
-const DEDUP_REFRESH_INTERVAL_MS = 60 * 60 * 1000
-
-/**
  * An IndexedDB (`localStorage*`) writer that skips redundant work.
  *
  * The persistence effects re-fire whenever any tracked dependency changes, but
  * the underlying string is often unchanged (`activeKeyForTile` re-fires on any
- * leaf write). Caching the last value per key avoids re-serialising and
- * re-storing the same JSON payload on every store mutation.
+ * leaf write). Delegating to {@link localStorageSetIfChanged} compares directly
+ * against `browserStorage`'s cross-tab-authoritative mirror, so peer-tab
+ * `BroadcastChannel` updates, removals, and account switches stay consistent
+ * without a duplicate caller-local cache while still re-stamping the 30-day
+ * TTL once {@link STORAGE_DEDUP_REFRESH_INTERVAL_MS} elapses.
  *
- * The cache lives inside the closure rather than being threaded through every
- * call as a trailing argument, so no call site can be handed the wrong one, and
- * clears automatically on `onStorageAccountChange` so Account B writing the
- * same logical key and value as Account A still writes to Account B's storage.
- *
- * IT DEDUPES THE PAYLOAD, NOT THE TTL. `localStorageSet` re-stamps the
- * expiration on every write, so a key whose value never changes was never
- * re-stamped, while the hourly sweep still measured it against the same 30-day
- * TTL. A tab left open that long lost its stored tab, tile and focus state to
- * the sweep with the cache still reporting them as written, so the effect never
- * wrote them again and the next reload silently reopened on the default tab.
- * A skip therefore expires: past `DEDUP_REFRESH_INTERVAL_MS` the write goes
- * through for the stamp alone.
- *
- * Exported for its own test: the expiry is a property of this cache and of the
- * clock, and reaching it through `useTabPersistence` would need a mounted tree
- * held open across a simulated month.
+ * Exported for its own unit tests covering clock expiry, account switches, and
+ * cross-tab invalidation.
  */
 export function createDedupedStorageWriter() {
-  const lastWritten = new Map<string, { value: string, at: number }>()
-  const unsubscribe = onStorageAccountChange(() => {
-    lastWritten.clear()
-  })
-  if (getOwner())
-    onCleanup(unsubscribe)
   return {
     write(key: SyncLocalKey, value: string) {
-      const previous = lastWritten.get(key)
-      if (previous?.value === value && Date.now() - previous.at < DEDUP_REFRESH_INTERVAL_MS)
-        return
-      localStorageSet(key, value)
-      lastWritten.set(key, {
-        value,
-        at: Date.now(),
-      })
+      localStorageSetIfChanged(key, value, STORAGE_DEDUP_REFRESH_INTERVAL_MS)
     },
     clear(key: SyncLocalKey) {
-      if (!lastWritten.has(key) && !localStorageHas(key))
+      if (!localStorageHas(key))
         return
       localStorageRemove(key)
-      lastWritten.delete(key)
     },
   }
 }

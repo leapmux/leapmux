@@ -25,7 +25,7 @@ import { openTerminalViaUI, sidebarLeaves, tiles, waitForActiveTabContext, waitF
  * That is now fixed at the root: `mru` is persisted to IndexedDB
  * (`KEY_TAB_MRU`, seeded eagerly by `createTabMetadataStore`), so the healed
  * head after a reload is the genuinely most-recent tab. `useTabPersistence`
- * also gates on `isBootstrapped`, `hasProjectedTree`, and `isSettled` so it
+ * also requires `isBootstrapped`, `hasProjectedTree`, and `isSettled` so it
  * cannot overwrite saved keys before restoration completes. This spec stays
  * as the end-to-end guard: both the bar and the tree must land on the tab the
  * user actually activated, not the first one.

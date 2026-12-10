@@ -1041,60 +1041,64 @@ describe('useUserEvents (websocket dispatch)', () => {
     expect(initial.liveAtLifecycle).toEqual({ bootstrapped: true, clock: true })
   })
 
-  it.each(['initial', 'delta'] as const)('publishes projection and bootstrapped atomically on %s', async (arm) => {
+  it.each(['initial', 'delta'] as const)('publishes projection and bootstrapped atomically on %s', async (eventCase) => {
     await createRoot(async (dispose) => {
-      const [userId] = createSignal('user-1')
-      const [hasWorkspaces, setHasWorkspaces] = createSignal(false)
-      const pending = makeFakePending({ populated: arm === 'delta' })
-      pending.bootstrap.mockImplementation(() => setHasWorkspaces(true))
-      pending.applyDelta.mockImplementation(() => {
-        setHasWorkspaces(true)
-        return { droppedPending: false }
-      })
+      try {
+        const [userId] = createSignal('user-1')
+        const [hasWorkspaces, setHasWorkspaces] = createSignal(false)
+        const pending = makeFakePending({ populated: eventCase === 'delta' })
+        pending.bootstrap.mockImplementation(() => setHasWorkspaces(true))
+        pending.applyDelta.mockImplementation(() => {
+          setHasWorkspaces(true)
+          return { droppedPending: false }
+        })
 
-      const hook = useUserEvents({
-        userId,
-        activeClient: createActiveClientStore(),
-        pending: () => pending as never,
-        buildWsUrl: () => 'ws://test/userevents',
-      })
-      const observations: Array<readonly [boolean, boolean]> = []
-      createEffect(() => {
-        observations.push([
-          hasWorkspaces(),
-          hook.bootstrapped(),
-        ])
-      })
-      await flushEffects()
-      observations.length = 0
+        const hook = useUserEvents({
+          userId,
+          activeClient: createActiveClientStore(),
+          pending: () => pending as never,
+          buildWsUrl: () => 'ws://test/userevents',
+        })
+        const observations: Array<readonly [boolean, boolean]> = []
+        createEffect(() => {
+          observations.push([
+            hasWorkspaces(),
+            hook.bootstrapped(),
+          ])
+        })
+        await flushEffects()
+        observations.length = 0
 
-      const sock = FakeSocket.instances.at(-1)!
-      sock.sendEvent(create(WatchUserEventSchema, arm === 'initial'
-        ? {
-            event: {
-              case: 'initial',
-              value: create(UserMaterializedSchema, {
-                userId: 'user-1',
-                currentEpoch: 2n,
-              }),
-            },
-          }
-        : {
-            event: {
-              case: 'delta',
-              value: {
-                frames: [],
-                currentEpoch: 2n,
-                userId: 'user-1',
+        const sock = FakeSocket.instances.at(-1)!
+        sock.sendEvent(create(WatchUserEventSchema, eventCase === 'initial'
+          ? {
+              event: {
+                case: 'initial',
+                value: create(UserMaterializedSchema, {
+                  userId: 'user-1',
+                  currentEpoch: 2n,
+                }),
               },
-            },
-          }))
-      await flushEffects()
+            }
+          : {
+              event: {
+                case: 'delta',
+                value: {
+                  frames: [],
+                  currentEpoch: 2n,
+                  userId: 'user-1',
+                },
+              },
+            }))
+        await flushEffects()
 
-      expect(observations).toEqual([
-        [true, true],
-      ])
-      dispose()
+        expect(observations).toEqual([
+          [true, true],
+        ])
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

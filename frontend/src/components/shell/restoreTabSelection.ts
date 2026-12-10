@@ -52,11 +52,8 @@ export interface TabSelectionRestorer {
 
 interface PendingRestore {
   activeKey: string | null
-  appliedActiveKey: string | null
   tileActives: Record<string, string>
-  appliedTiles: Map<string, string>
-  focused: string | null
-  appliedFocused: string | null
+  deferredFocused: string | null
 }
 
 const FORBIDDEN_TILE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -130,6 +127,60 @@ export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts): TabSe
       opts.selection.restore(workspaceId, null, { [tab.tileId]: activeKey })
   }
 
+  function liveTilesFor(workspaceId: string): Set<string> {
+    return new Set([
+      ...opts.layoutStore.tileOrderFor(workspaceId),
+      ...opts.floatingWindowStore.getAllTileIdsFor(workspaceId),
+    ])
+  }
+
+  function reconcilePending(workspaceId: string, entry: PendingRestore): void {
+    const bootstrapped = opts.isBootstrapped()
+    const hasWs = opts.hasWorkspace(workspaceId)
+    const hasTree = opts.hasProjectedTree(workspaceId)
+    if (!bootstrapped)
+      return
+    if (!hasWs || !hasTree) {
+      pending.delete(workspaceId)
+      return
+    }
+    const liveTiles = liveTilesFor(workspaceId)
+    const survivingActiveKey = entry.activeKey !== null
+      && opts.selection.state.activeByWorkspace[workspaceId] === entry.activeKey
+      ? entry.activeKey
+      : null
+    const survivingTileActives = Object.create(null) as Record<string, string>
+    const preserveIfUntouched = (tileId: string, key: string): void => {
+      const current = opts.selection.state.activeByTile[tileId]
+      if (current === undefined || current === entry.tileActives[tileId])
+        survivingTileActives[tileId] = key
+    }
+    for (const [tileId, key] of Object.entries(entry.tileActives)) {
+      if (liveTiles.has(tileId))
+        preserveIfUntouched(tileId, key)
+    }
+    const activeTab = survivingActiveKey
+      ? opts.view.get(survivingActiveKey)
+      : undefined
+    if (
+      survivingActiveKey
+      && activeTab?.workspaceId === workspaceId
+      && activeTab.tileId
+      && liveTiles.has(activeTab.tileId)
+      && !(activeTab.tileId in survivingTileActives)
+    ) {
+      preserveIfUntouched(activeTab.tileId, survivingActiveKey)
+    }
+    if (Object.keys(survivingTileActives).length > 0)
+      opts.selection.restore(workspaceId, null, survivingTileActives)
+    if (survivingActiveKey && !activeTab)
+      pendingTileBackfill.set(workspaceId, survivingActiveKey)
+    if (entry.deferredFocused !== null && opts.layoutStore.focusedTileIdFor(workspaceId) === null)
+      focusTile(opts.layoutStore, opts.floatingWindowStore, entry.deferredFocused, workspaceId)
+    pending.delete(workspaceId)
+    markSettled(workspaceId)
+  }
+
   function restore(workspaceId: string): void {
     // Subscribe to account resets before any early return so even a
     // same-account `newSession: true` transition re-triggers the caller's
@@ -144,57 +195,7 @@ export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts): TabSe
 
     const entry = pending.get(workspaceId)
     if (entry !== undefined) {
-      const bootstrapped = opts.isBootstrapped()
-      const hasWs = opts.hasWorkspace(workspaceId)
-      const hasTree = opts.hasProjectedTree(workspaceId)
-      if (!bootstrapped)
-        return
-      if (!hasWs || !hasTree) {
-        pending.delete(workspaceId)
-        return
-      }
-      const liveTiles = new Set([
-        ...opts.layoutStore.tileOrderFor(workspaceId),
-        ...opts.floatingWindowStore.getAllTileIdsFor(workspaceId),
-      ])
-      const survivingActiveKey = entry.activeKey !== null
-        && opts.selection.state.activeByWorkspace[workspaceId] === entry.appliedActiveKey
-        ? entry.activeKey
-        : null
-      const survivingTileActives = Object.create(null) as Record<string, string>
-      for (const [tileId, key] of Object.entries(entry.tileActives)) {
-        if (!liveTiles.has(tileId))
-          continue
-        const current = opts.selection.state.activeByTile[tileId]
-        if (current === undefined || current === entry.appliedTiles.get(tileId))
-          survivingTileActives[tileId] = key
-      }
-      if (survivingActiveKey) {
-        const activeTab = opts.view.get(survivingActiveKey)
-        if (
-          activeTab?.workspaceId === workspaceId
-          && activeTab.tileId
-          && liveTiles.has(activeTab.tileId)
-          && !(activeTab.tileId in survivingTileActives)
-        ) {
-          const current = opts.selection.state.activeByTile[activeTab.tileId]
-          if (current === undefined || current === entry.appliedTiles.get(activeTab.tileId))
-            survivingTileActives[activeTab.tileId] = survivingActiveKey
-        }
-      }
-      if (Object.keys(survivingTileActives).length > 0)
-        opts.selection.restore(workspaceId, null, survivingTileActives)
-      if (survivingActiveKey && !opts.view.get(survivingActiveKey))
-        pendingTileBackfill.set(workspaceId, survivingActiveKey)
-      if (
-        entry.focused !== null
-        && entry.appliedFocused === null
-        && opts.layoutStore.focusedTileIdFor(workspaceId) === null
-      ) {
-        focusTile(opts.layoutStore, opts.floatingWindowStore, entry.focused, workspaceId)
-      }
-      pending.delete(workspaceId)
-      markSettled(workspaceId)
+      reconcilePending(workspaceId, entry)
       return
     }
 
@@ -225,32 +226,23 @@ export function createTabSelectionRestorer(opts: RestoreTabSelectionOpts): TabSe
       return
     }
 
-    const liveTiles = new Set([
-      ...opts.layoutStore.tileOrderFor(workspaceId),
-      ...opts.floatingWindowStore.getAllTileIdsFor(workspaceId),
-    ])
+    if (eligibleActiveKey || hasTileActives)
+      opts.selection.restore(workspaceId, eligibleActiveKey, eligibleTileActives)
 
     if (!opts.isBootstrapped()) {
-      if (eligibleActiveKey || hasTileActives)
-        opts.selection.restore(workspaceId, eligibleActiveKey, eligibleTileActives)
-      let appliedFocused: string | null = null
-      if (eligibleFocused && liveTiles.has(eligibleFocused)) {
+      let deferredFocused = eligibleFocused
+      if (eligibleFocused && liveTilesFor(workspaceId).has(eligibleFocused)) {
         focusTile(opts.layoutStore, opts.floatingWindowStore, eligibleFocused, workspaceId)
-        appliedFocused = eligibleFocused
+        deferredFocused = null
       }
       pending.set(workspaceId, {
         activeKey: eligibleActiveKey,
-        appliedActiveKey: eligibleActiveKey,
         tileActives: eligibleTileActives,
-        appliedTiles: new Map(Object.entries(eligibleTileActives)),
-        focused: eligibleFocused,
-        appliedFocused,
+        deferredFocused,
       })
       return
     }
 
-    if (eligibleActiveKey || hasTileActives)
-      opts.selection.restore(workspaceId, eligibleActiveKey, eligibleTileActives)
     if (eligibleActiveKey && !opts.view.get(eligibleActiveKey))
       pendingTileBackfill.set(workspaceId, eligibleActiveKey)
     if (eligibleFocused)

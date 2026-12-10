@@ -15,7 +15,7 @@ import { appendPosition, mid } from '~/lib/lexorank'
 import { cleanName } from '~/lib/validate'
 import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
 import { isWorkspaceSection } from './sectionUtils'
-import { readWorkspaceMru, removeWorkspaceFromMru } from './workspaceSwitcher'
+import { removeWorkspaceFromMru } from './workspaceSwitcher'
 
 export interface SectionGroup {
   section: Section
@@ -29,7 +29,7 @@ export interface UseWorkspaceOperationsProps {
   loadSections: () => Promise<void>
   onSelectWorkspace: (id: string) => void
   onRefreshWorkspaces: () => void | Promise<void>
-  onDeleteWorkspace: (deletedId: string, nextWorkspaceId: string | null) => void
+  onDeleteWorkspace: (deletedId: string) => void
   onConfirmDelete?: (workspaceId: string) => Promise<boolean>
   onConfirmArchive?: (workspaceId: string) => Promise<boolean>
   /**
@@ -400,79 +400,23 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     }
   }
 
-  const findFirstNonArchivedWorkspaceId = (excludedIds: ReadonlySet<string> = new Set()): string | null => {
-    const liveIds = new Set(props.workspaces().map(w => w.id))
-    for (const section of store.state.sections) {
-      if (section.sectionType === SectionType.WORKSPACES_ARCHIVED)
-        continue
-      if (!isWorkspaceSection(section.sectionType))
-        continue
-      for (const item of store.getItemsForSection(section.id)) {
-        if (excludedIds.has(item.workspaceId))
-          continue
-        if (liveIds.has(item.workspaceId))
-          return item.workspaceId
-      }
-    }
-    return null
-  }
-
-  const findNextWorkspaceId = (excludedIds: ReadonlySet<string>): string | null => {
-    const liveIds = new Set(props.workspaces().map(w => w.id))
-    const survivingNonArchived = new Set<string>()
-    for (const section of store.state.sections) {
-      if (section.sectionType === SectionType.WORKSPACES_ARCHIVED)
-        continue
-      if (!isWorkspaceSection(section.sectionType))
-        continue
-      for (const item of store.getItemsForSection(section.id)) {
-        if (!excludedIds.has(item.workspaceId) && liveIds.has(item.workspaceId))
-          survivingNonArchived.add(item.workspaceId)
-      }
-    }
-    if (hasStorageAccount()) {
-      for (const id of readWorkspaceMru()) {
-        if (survivingNonArchived.has(id))
-          return id
-      }
-    }
-    return findFirstNonArchivedWorkspaceId(excludedIds)
-  }
-
   /**
-   * Evict deleted IDs from workspace MRU, transition selection to the next
-   * surviving non-archived workspace (preferring MRU order), and re-read the
-   * workspace and section lists.
-   *
-   * When a surviving fallback exists, `onDeleteWorkspace` runs BEFORE
-   * `onRefreshWorkspaces` so `AppShell`'s `resolveActiveWorkspace` effect does
-   * not beat it to a stale fallback. When no surviving non-archived workspace
-   * remains (`nextId === null`), the refresh runs first so clearing
-   * `activeWorkspaceId` cannot immediately re-adopt the still-listed deleted id.
+   * Evict deleted IDs from workspace MRU, notify the shell to clean up
+   * per-workspace UI state for each deleted ID, and refresh the workspace and
+   * section lists so `resolveActiveWorkspace` picks the next non-archived MRU
+   * workspace (or clears selection when none remain).
    */
   const finishDelete = async (deletedIds: readonly string[]) => {
     if (deletedIds.length === 0)
       return
     if (hasStorageAccount())
       removeWorkspaceFromMru(deletedIds)
-    const deletedSet = new Set(deletedIds)
-    const nextId = findNextWorkspaceId(deletedSet)
-    const targetDeletedId = deletedIds.find(id => id === props.activeWorkspaceId())
-      ?? deletedIds[deletedIds.length - 1]!
-    if (nextId !== null) {
-      props.onDeleteWorkspace?.(targetDeletedId, nextId)
-      await Promise.all([
-        props.onRefreshWorkspaces(),
-        props.loadSections(),
-      ])
-    }
-    else {
-      await Promise.all([
-        props.onRefreshWorkspaces(),
-        props.loadSections(),
-      ])
-      props.onDeleteWorkspace?.(targetDeletedId, null)
-    }
+    for (const deletedId of deletedIds)
+      props.onDeleteWorkspace?.(deletedId)
+    await Promise.all([
+      props.onRefreshWorkspaces(),
+      props.loadSections(),
+    ])
   }
 
   /**

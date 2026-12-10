@@ -72,15 +72,21 @@ describe('createWorkspaceSwitcher', () => {
     })
   })
 
-  it('removes the persisted key when the selection is cleared', () => {
+  it('clears the active signal without wiping persisted MRU when the selection is cleared', () => {
     withTestBridge(() => {
       createRoot((dispose) => {
-        const { switchWorkspace } = setup()
-        switchWorkspace('w1')
-        switchWorkspace(null)
-        expect(localStorageHas(KEY_WORKSPACE_MRU)).toBe(false)
-        expect(readWorkspaceMru()).toEqual([])
-        dispose()
+        try {
+          const { switchWorkspace, active } = setup()
+          switchWorkspace('w1')
+          switchWorkspace('w2')
+          switchWorkspace(null)
+          expect(active.at(-1)).toBeNull()
+          expect(localStorageHas(KEY_WORKSPACE_MRU)).toBe(true)
+          expect(readWorkspaceMru()).toEqual(['w2', 'w1'])
+        }
+        finally {
+          dispose()
+        }
       })
     })
   })

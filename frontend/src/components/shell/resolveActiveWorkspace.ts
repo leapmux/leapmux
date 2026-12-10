@@ -11,6 +11,18 @@ export interface ResolveActiveWorkspaceArgs {
    * browser storage. Empty on a first visit or after the key expired.
    */
   savedWorkspaceIds: readonly string[]
+  /**
+   * IDs of workspaces currently in the archived section. Excluded from cold
+   * adoption and deletion fallback so only non-archived workspaces are adopted;
+   * an already-active workspace stays active even when archived.
+   */
+  archivedWorkspaceIds?: ReadonlySet<string>
+  /**
+   * Whether section metadata has finished loading (`loaded && !loading`). When
+   * `false`, returns `{ kind: 'keep' }` so archived membership is known before
+   * adopting or clearing. Defaults to `true` when omitted.
+   */
+  sectionsReady?: boolean
 }
 
 /**
@@ -56,6 +68,8 @@ export function resolveActiveWorkspace(args: ResolveActiveWorkspaceArgs): Active
     return { kind: 'keep' }
   if (args.workspaceState.error)
     return { kind: 'keep' }
+  if (args.sectionsReady === false)
+    return { kind: 'keep' }
 
   const { workspaces } = args.workspaceState
   const active = args.activeWorkspaceId
@@ -64,21 +78,28 @@ export function resolveActiveWorkspace(args: ResolveActiveWorkspaceArgs): Active
   if (active && has(active))
     return { kind: 'keep' }
 
-  // Past this point the selection is either absent or names a workspace this
-  // user demonstrably does not have -- deleted from another device, archived
-  // away, or a saved id that outlived its workspace.
-  if (workspaces.length === 0) {
+  // Past this point the selection is either absent or identifies a workspace
+  // this user demonstrably does not have -- deleted from another device,
+  // deleted locally, or a saved id that outlived its workspace. Only
+  // non-archived workspaces are eligible for cold adoption or fallback.
+  const archived = args.archivedWorkspaceIds
+  const selectable = archived && archived.size > 0
+    ? workspaces.filter(w => !archived.has(w.id))
+    : workspaces
+
+  if (selectable.length === 0) {
     return active
       ? { kind: 'clear' }
       : { kind: 'keep' }
   }
 
+  const selectableIds = new Set(selectable.map(w => w.id))
   for (const saved of args.savedWorkspaceIds) {
-    if (saved && has(saved))
+    if (saved && selectableIds.has(saved))
       return { kind: 'adopt', workspaceId: saved }
   }
   // The empty case returned above, so index 0 exists; the default is the
   // type-level guard alone.
-  const first = workspaces[0]?.id ?? ''
+  const first = selectable[0]?.id ?? ''
   return { kind: 'adopt', workspaceId: first }
 }

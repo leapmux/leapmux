@@ -211,9 +211,9 @@ describe('tabSelection', () => {
 
   /**
    * `restore` reads the stored key through `view.get`, which spans EVERY
-   * workspace. A key persisted for workspace A can therefore name a tab that
+   * workspace. A key persisted for workspace A can therefore identify a tab that
    * has since moved to B — a cross-workspace move here, or one from another
-   * device, outliving the reload in sessionStorage. Writing that tab's tile
+   * device, outliving the reload in IndexedDB. Writing that tab's tile
    * pointer would make B's tile jump to it while restoring A.
    */
   describe('restore does not reach across workspaces', () => {
@@ -389,64 +389,72 @@ describe('tabSelection', () => {
 
     it('does not sweep before the bootstrap lands', async () => {
       await createRoot(async (dispose) => {
-        setCRDTBridge(null)
-        const stores = createTestTabStores(WS)
-        useSelectionSweep(stores.projection, stores.selection, {
-          tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
-          getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
-        }, () => true)
-        // A restore ran from sessionStorage before any projection existed.
-        stores.selection.restore(WS, key('a'), {
-          'some-tile': key('a'),
-        })
-        await flush()
+        try {
+          setCRDTBridge(null)
+          const stores = createTestTabStores(WS)
+          useSelectionSweep(stores.projection, stores.selection, {
+            tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
+            getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
+          }, () => true)
+          // A restore ran from IndexedDB before any projection existed.
+          stores.selection.restore(WS, key('a'), {
+            'some-tile': key('a'),
+          })
+          await flush()
 
-        // Projection is null, so the sweep must stay its hand -- wiping here
-        // would destroy a restore that cannot run twice.
-        expect(stores.selection.state.activeByWorkspace[WS], 'restored pointer survives').toBeDefined()
-        expect(stores.selection.state.activeByTile['some-tile']).toBeDefined()
-        dispose()
+          // Projection is null, so the sweep must stay its hand -- wiping here
+          // would destroy a restore that cannot run twice.
+          expect(stores.selection.state.activeByWorkspace[WS], 'restored pointer survives').toBeDefined()
+          expect(stores.selection.state.activeByTile['some-tile']).toBeDefined()
+        }
+        finally {
+          dispose()
+        }
       })
     })
 
     it('preserves unseen tile pointers during a stale pre-bootstrap projection and sweeps dead tiles after bootstrap', async () => {
       await createRoot(async (dispose) => {
-        const harness = installTestBridge({ workspaceId: WS })
-        const stores = createTestTabStores(WS)
-        const [bootstrapped, setBootstrapped] = createSignal(false)
-        useSelectionSweep(stores.projection, stores.selection, {
-          tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
-          getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
-        }, bootstrapped)
+        try {
+          const harness = installTestBridge({ workspaceId: WS })
+          const stores = createTestTabStores(WS)
+          const [bootstrapped, setBootstrapped] = createSignal(false)
+          useSelectionSweep(stores.projection, stores.selection, {
+            tileOrderFor: wsId => stores.layoutStore.tileOrderFor(wsId),
+            getAllTileIdsFor: wsId => stores.floatingWindowStore.getAllTileIdsFor(wsId),
+          }, bootstrapped)
 
-        const futureTileId = 'tile-future'
-        stores.selection.restore(WS, key('a'), {
-          [harness.rootTileId]: key('a'),
-          [futureTileId]: key('b'),
-          'tile-dead': key('c'),
-        })
-        await flush()
+          const futureTileId = 'tile-future'
+          stores.selection.restore(WS, key('a'), {
+            [harness.rootTileId]: key('a'),
+            [futureTileId]: key('b'),
+            'tile-dead': key('c'),
+          })
+          await flush()
 
-        // While unbootstrapped, even non-null projection must NOT sweep.
-        expect(stores.selection.state.activeByWorkspace[WS]).toBe(key('a'))
-        expect(stores.selection.state.activeByTile[harness.rootTileId]).toBe(key('a'))
-        expect(stores.selection.state.activeByTile[futureTileId]).toBe(key('b'))
-        expect(stores.selection.state.activeByTile['tile-dead']).toBe(key('c'))
+          // While unbootstrapped, even non-null projection must NOT sweep.
+          expect(stores.selection.state.activeByWorkspace[WS]).toBe(key('a'))
+          expect(stores.selection.state.activeByTile[harness.rootTileId]).toBe(key('a'))
+          expect(stores.selection.state.activeByTile[futureTileId]).toBe(key('b'))
+          expect(stores.selection.state.activeByTile['tile-dead']).toBe(key('c'))
 
-        // Now deliver a new workspace containing futureTileId and flip bootstrapped.
-        seedWorkspace(harness, 'ws-2', futureTileId)
-        const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
-        harness.pending.bootstrap({
-          ...confirmed,
-          currentEpoch: 1n,
-        })
-        setBootstrapped(true)
-        await flush()
+          // Now deliver a new workspace containing futureTileId and flip bootstrapped.
+          seedWorkspace(harness, 'ws-2', futureTileId)
+          const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
+          harness.pending.bootstrap({
+            ...confirmed,
+            currentEpoch: 1n,
+          })
+          setBootstrapped(true)
+          await flush()
 
-        expect(stores.selection.state.activeByTile[harness.rootTileId]).toBe(key('a'))
-        expect(stores.selection.state.activeByTile[futureTileId]).toBe(key('b'))
-        expect(stores.selection.state.activeByTile['tile-dead']).toBeUndefined()
-        dispose()
+          expect(stores.selection.state.activeByTile[harness.rootTileId]).toBe(key('a'))
+          expect(stores.selection.state.activeByTile[futureTileId]).toBe(key('b'))
+          expect(stores.selection.state.activeByTile['tile-dead']).toBeUndefined()
+        }
+        finally {
+          dispose()
+        }
       })
     })
   })

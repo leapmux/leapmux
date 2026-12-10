@@ -153,6 +153,35 @@ export async function readKvPrefix(prefix: string): Promise<KvRow[]> {
   return readOrEmpty(db => db[TABLE].where('k').startsWith(prefix).toArray(), [])
 }
 
+/**
+ * Read exact `keys` and every row matching any of `prefixes` in one readonly
+ * IndexedDB transaction. Used by startup sync hydration to avoid opening one
+ * transaction per prefix family.
+ */
+export async function readKvKeysAndPrefixes(
+  keys: readonly string[],
+  prefixes: readonly string[],
+): Promise<KvRow[]> {
+  if (keys.length === 0 && prefixes.length === 0)
+    return []
+  return readOrEmpty(db => db.transaction('r', db[TABLE], async () => {
+    const [exact, ...families] = await Promise.all([
+      keys.length > 0
+        ? db[TABLE].bulkGet([...keys])
+        : Promise.resolve([]),
+      ...prefixes.map(prefix => db[TABLE].where('k').startsWith(prefix).toArray()),
+    ])
+    const rows: KvRow[] = []
+    for (const row of exact) {
+      if (row !== undefined)
+        rows.push(row)
+    }
+    for (const family of families)
+      rows.push(...family)
+    return rows
+  }), [])
+}
+
 /** One row, or undefined. */
 export async function readKvRow(key: string): Promise<KvRow | undefined> {
   return readOrEmpty<KvRow | undefined>(db => db[TABLE].get(key), undefined)
@@ -328,7 +357,7 @@ type KvTransform = (row: KvRow | undefined) => KvRow | undefined
 interface TransformResult { row: KvRow | undefined }
 
 type PendingOp
-  = | (PendingCommon & { kind: 'put', row: KvRow, monotonic: boolean })
+  = | (PendingCommon & { kind: 'put', row: KvRow, monotonic: boolean, replacesDelete: boolean })
     | (PendingCommon & { kind: 'delete', key: string })
     | (PendingCommon & {
       kind: 'transform'
@@ -349,6 +378,12 @@ let flushScheduled = false
  */
 const inFlightBatches: Array<Map<string, PendingOp>> = []
 const inFlightPromises = new Set<Promise<void>>()
+/**
+ * FIFO tail promise serializing post-transaction settlement across concurrent
+ * hot-path batches so a later batch that fails early cannot settle before an
+ * earlier batch commits and be overwritten by the earlier batch's mirror update.
+ */
+let settlementTail: Promise<void> = Promise.resolve()
 /**
  * Count of in-flight batches still awaiting `openKv()` before creating their
  * `IDBTransaction`. While non-zero, newer batches wait instead of opening a
@@ -398,20 +433,25 @@ function enqueue(
 }
 
 export function enqueueKvPut(row: KvRow, opts: KvWriteOptions): StorageWrite {
-  return enqueue(row.k, (settles, superseded) => ({
-    kind: 'put',
-    row,
-    publish: opts.publish,
-    // A put that supersedes a pending delete replaces the row. Later puts in
-    // the same batch retain that replacement policy until the batch commits.
-    //
-    // A corrupt high-water mark can exceed every replacement from a fresh
-    // sequence. A later put must not restore the comparison that would reject
-    // the reset. Once this batch commits, a new batch applies its own merge policy.
-    monotonic: opts.monotonic === true
-      && (superseded === undefined || (superseded.kind === 'put' && superseded.monotonic)),
-    settles,
-  }))
+  return enqueue(row.k, (settles, superseded) => {
+    const replacesDelete = superseded !== undefined
+      && (superseded.kind === 'delete' || (superseded.kind === 'put' && superseded.replacesDelete))
+    return {
+      kind: 'put',
+      row,
+      publish: opts.publish,
+      // A put that supersedes a pending delete replaces the row. Later puts in
+      // the same batch retain that replacement policy until the batch commits.
+      //
+      // A corrupt high-water mark can exceed every replacement from a fresh
+      // sequence. A later put must not restore the comparison that would reject
+      // the reset. Once this batch commits, a new batch applies its own merge policy.
+      monotonic: opts.monotonic === true
+        && (superseded === undefined || (superseded.kind === 'put' && superseded.monotonic)),
+      replacesDelete,
+      settles,
+    }
+  })
 }
 
 export function enqueueKvDelete(key: string, opts: KvWriteOptions): StorageWrite {
@@ -450,15 +490,16 @@ export function enqueueKvTransform(
   })
 }
 
+function applyTransforms(transforms: readonly KvTransform[], row: KvRow | undefined): KvRow | undefined {
+  return transforms.reduce((current, apply) => apply(current), row)
+}
+
 export function applyKvPendingTransforms(key: string, row: KvRow | undefined): KvRow | undefined {
-  for (const batch of inFlightBatches) {
+  for (const batch of [...inFlightBatches, pending]) {
     const op = batch.get(key)
     if (op?.kind === 'transform')
-      row = op.transforms.reduce((current, apply) => apply(current), row)
+      row = applyTransforms(op.transforms, row)
   }
-  const queued = pending.get(key)
-  if (queued?.kind === 'transform')
-    row = queued.transforms.reduce((current, apply) => apply(current), row)
   return row
 }
 
@@ -496,14 +537,14 @@ export function peekKvPending(key: string): { row: KvRow } | { removed: true } |
  * Latest queued or in-flight non-transform operation per key, for merging into
  * a freshly hydrated mirror.
  */
-export function listKvPendingForMirror(): Array<{ key: string, op: { row: KvRow } | { removed: true } }> {
-  const latest = new Map<string, { row: KvRow } | { removed: true }>()
+export function listKvPendingForMirror(): Array<{ key: string, op: { row: KvRow, monotonic: boolean } | { removed: true } }> {
+  const latest = new Map<string, { row: KvRow, monotonic: boolean } | { removed: true }>()
   const record = (batch: Map<string, PendingOp>) => {
     for (const [key, op] of batch) {
       if (op.kind === 'transform')
         continue
       latest.set(key, op.kind === 'put'
-        ? { row: op.row }
+        ? { row: op.row, monotonic: op.monotonic }
         : { removed: true })
     }
   }
@@ -545,8 +586,27 @@ interface BatchResult {
   transformed: Map<string, TransformResult>
 }
 
-function runFlush(allowConcurrent = false): Promise<void> {
-  if ((!allowConcurrent && inFlightPromises.size > 0) || pending.size === 0)
+/**
+ * Synchronously open a native read-write transaction when the database is
+ * already warm and no earlier cold open is in flight. Returns `null` if the
+ * caller must fall back to the async cold-open path.
+ */
+function tryOpenHotTransaction(): IDBTransaction | null {
+  if (awaitingOpen !== 0)
+    return null
+  const hotDb = connection.peek()
+  if (hotDb === null)
+    return null
+  try {
+    return hotDb.backendDB().transaction(TABLE, 'readwrite')
+  }
+  catch {
+    return null
+  }
+}
+
+function runFlush(preOpenedTx?: IDBTransaction): Promise<void> {
+  if ((preOpenedTx === undefined && inFlightPromises.size > 0) || pending.size === 0)
     return Promise.resolve()
   // Swapped out before the first await, so writes issued while this batch is in
   // flight accumulate into a fresh map and are flushed in order rather than
@@ -557,33 +617,53 @@ function runFlush(allowConcurrent = false): Promise<void> {
   inFlightBatches.push(batch)
 
   const generation = resetGeneration
+  const removeInFlightBatch = () => {
+    const idx = inFlightBatches.indexOf(batch)
+    if (idx !== -1)
+      inFlightBatches.splice(idx, 1)
+  }
 
   // Hot path: synchronously open a native IDBTransaction with zero await hops
   // when the database is already open and no earlier cold open is pending.
-  let hotTx: IDBTransaction | null = null
-  const hotDb = awaitingOpen === 0
-    ? connection.peek()
-    : null
-  if (hotDb !== null) {
-    try {
-      hotTx = hotDb.backendDB().transaction(TABLE, 'readwrite')
-    }
-    catch {
-      // Only fall back to openKv() if opening the transaction itself failed
-      // synchronously before any request was issued.
-      hotTx = null
-    }
-  }
-
+  const hotTx = preOpenedTx ?? tryOpenHotTransaction()
   const hotPromise = hotTx !== null
     ? applyBatchOnTransaction(hotTx, batch)
     : null
 
+  // Chain settlement strictly in dispatch order so a later concurrent hot batch
+  // that fails early waits for earlier batches to settle before running
+  // `settleRow` and publishing.
+  const previousSettlement = settlementTail
+  let resolveSettlement!: () => void
+  const thisSettlement = new Promise<void>((resolve) => {
+    resolveSettlement = resolve
+  })
+  settlementTail = thisSettlement
+
   async function executeBatch(): Promise<void> {
     let result: BatchResult | undefined
-    if (hotPromise !== null) {
+    try {
+      let batchPromise = hotPromise
       try {
-        result = await hotPromise
+        if (batchPromise === null) {
+          awaitingOpen++
+          let db: KvDb | null
+          try {
+            db = await openKv()
+          }
+          finally {
+            if (generation === resetGeneration)
+              awaitingOpen--
+          }
+          // The queue was reset while this batch was opening. `resetKvForTests`
+          // settled its ops and its database is not this one's, so it must not report.
+          if (generation !== resetGeneration)
+            return
+          if (db !== null)
+            batchPromise = applyBatchOnTransaction(db.backendDB().transaction(TABLE, 'readwrite'), batch)
+        }
+        if (batchPromise !== null)
+          result = await batchPromise
       }
       catch (err) {
         if (generation === resetGeneration) {
@@ -592,48 +672,35 @@ function runFlush(allowConcurrent = false): Promise<void> {
           ], err)
         }
       }
-    }
-    else {
-      awaitingOpen++
-      let db: KvDb | null
-      try {
-        db = await openKv()
-      }
-      finally {
-        if (generation === resetGeneration)
-          awaitingOpen--
-      }
-      // The queue was reset while this batch was opening. `resetKvForTests`
-      // settled its ops and its database is not this one's, so it must not report.
+      await previousSettlement
       if (generation !== resetGeneration)
         return
-      if (db !== null) {
+      // The committed transforms are now part of the mirror's base row.
+      // Remove only this batch so optimistic reads replay remaining batches.
+      removeInFlightBatch()
+      for (const op of batch.values()) {
+        if (op.kind === 'transform') {
+          try {
+            op.settleRow(result?.transformed.get(op.key), row => applyTransforms(op.transforms, row))
+          }
+          catch (err) {
+            log.warn(`browser storage settle callback failed for ${op.key}`, err)
+          }
+        }
+        settleOp(op, result !== undefined)
+      }
+      if (result !== undefined) {
         try {
-          result = await applyBatch(db, batch)
+          publishCommitted(batch, result.landed)
         }
         catch (err) {
-          if (generation === resetGeneration) {
-            reportWriteFailure([
-              ...batch.keys(),
-            ], err)
-          }
+          log.warn('browser storage broadcast publish failed', err)
         }
       }
     }
-    if (generation !== resetGeneration)
-      return
-    // The committed transforms are now part of the mirror's base row.
-    // Remove only this batch so optimistic reads replay remaining batches.
-    const idx = inFlightBatches.indexOf(batch)
-    if (idx !== -1)
-      inFlightBatches.splice(idx, 1)
-    for (const op of batch.values()) {
-      if (op.kind === 'transform')
-        op.settleRow(result?.transformed.get(op.key), row => op.transforms.reduce((current, apply) => apply(current), row))
-      settleOp(op, result !== undefined)
+    finally {
+      resolveSettlement()
     }
-    if (result !== undefined)
-      publishCommitted(batch, result.landed)
   }
 
   let resolveFlush!: () => void
@@ -643,9 +710,7 @@ function runFlush(allowConcurrent = false): Promise<void> {
   inFlightPromises.add(flushPromise)
   void executeBatch().finally(() => {
     if (generation === resetGeneration) {
-      const idx = inFlightBatches.indexOf(batch)
-      if (idx !== -1)
-        inFlightBatches.splice(idx, 1)
+      removeInFlightBatch()
       inFlightPromises.delete(flushPromise)
       if (pending.size > 0 && inFlightPromises.size === 0)
         scheduleFlush()
@@ -707,7 +772,7 @@ function applyBatchOnTransaction(tx: IDBTransaction, batch: Map<string, PendingO
           req.onsuccess = () => {
             try {
               const current = req.result as KvRow | undefined
-              const next = op.transforms.reduce((row, apply) => apply(row), current)
+              const next = applyTransforms(op.transforms, current)
               transformed.set(op.key, { row: next })
               if (next !== current) {
                 landed.add(op.key)
@@ -734,8 +799,14 @@ function applyBatchOnTransaction(tx: IDBTransaction, batch: Map<string, PendingO
               // wanted, so the write SUCCEEDS while writing nothing. It is not
               // published either -- another tab holding the larger value must not be
               // told to move back to this one.
-              if (typeof existing?.v === 'number' && typeof op.row.v === 'number' && existing.v >= op.row.v)
+              if (
+                typeof existing?.v === 'number'
+                && !Number.isNaN(existing.v)
+                && typeof op.row.v === 'number'
+                && (Number.isNaN(op.row.v) || existing.v >= op.row.v)
+              ) {
                 return
+              }
               landed.add(op.row.k)
               const putReq = store.put(op.row)
               putReq.onerror = () => fail(putReq.error ?? new Error('IndexedDB put failed'))
@@ -761,12 +832,6 @@ function applyBatchOnTransaction(tx: IDBTransaction, batch: Map<string, PendingO
   })
 }
 
-/** Apply one batch in a single native transaction. Resolves the keys that actually changed. */
-function applyBatch(db: KvDb, batch: Map<string, PendingOp>): Promise<BatchResult> {
-  const tx = db.backendDB().transaction(TABLE, 'readwrite')
-  return applyBatchOnTransaction(tx, batch)
-}
-
 /**
  * Report a batch that failed, and continue.
  *
@@ -781,21 +846,21 @@ function reportWriteFailure(keys: readonly string[], err: unknown): void {
 
 /** Wait for every queued write to reach disk. For `pagehide`, `visibilitychange`, and tests. */
 export async function flushKvWrites(): Promise<void> {
-  // On a warm connection with no cold open in flight, dispatch pending writes
-  // synchronously before the first await even if an earlier batch's native
-  // transaction is already open and in flight.
-  if (pending.size > 0 && awaitingOpen === 0 && connection.peek() !== null)
-    void runFlush(true)
-
   // A loop rather than one await: settling a batch can schedule the next one,
-  // and a caller that asked for durability means all of it. While a cold open
-  // is in flight (`awaitingOpen > 0`), wait for it before starting newer work
-  // so a newer batch cannot open its transaction ahead of the earlier batch.
+  // and a caller that asked for durability means all of it. On a warm
+  // connection with no cold open in flight, pending writes dispatch
+  // synchronously before the first await even if an earlier batch's native
+  // transaction is already open. While a cold open is in flight
+  // (`awaitingOpen > 0`), wait for it before starting newer work so a newer
+  // batch cannot open its transaction ahead of the earlier batch.
   while (pending.size > 0 || inFlightPromises.size > 0) {
     if (inFlightPromises.size > 0) {
-      if (pending.size > 0 && awaitingOpen === 0 && connection.peek() !== null) {
-        void runFlush(true)
-        continue
+      if (pending.size > 0) {
+        const hotTx = tryOpenHotTransaction()
+        if (hotTx !== null) {
+          void runFlush(hotTx)
+          continue
+        }
       }
       await Promise.all([...inFlightPromises])
     }
@@ -937,7 +1002,7 @@ export interface KeyInvalidationChange { readonly k: string, readonly invalidate
 
 /** One committed change, as another tab receives it. */
 export type StorageChange
-  = | { readonly k: string, readonly v: unknown, readonly e: number }
+  = | { readonly k: string, readonly v: unknown, readonly e: number, readonly replace?: true }
     | { readonly k: string, readonly removed: true }
     | KeyInvalidationChange
 
@@ -1074,8 +1139,16 @@ function publishCommitted(batch: Map<string, PendingOp>, landed: ReadonlySet<str
       continue
     }
     // A monotonic put the transaction skipped did not change the row.
-    if (landed.has(op.row.k))
-      changes.push({ k: op.row.k, v: op.row.v, e: op.row.e })
+    if (landed.has(op.row.k)) {
+      changes.push({
+        k: op.row.k,
+        v: op.row.v,
+        e: op.row.e,
+        ...(op.replacesDelete
+          ? { replace: true as const }
+          : {}),
+      })
+    }
   }
   if (changes.length > 0)
     channel.postMessage({ from: instanceId, changes } satisfies StorageBroadcast)
@@ -1111,6 +1184,7 @@ export function resetKvForTests(): void {
   pending = new Map()
   inFlightBatches.length = 0
   inFlightPromises.clear()
+  settlementTail = Promise.resolve()
   awaitingOpen = 0
   flushScheduled = false
   loggedUnavailable = false

@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { KEY_TAB_MRU, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { deliverStorageChangeForTests, KEY_TAB_MRU, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
+import { inRoot } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
 
@@ -982,7 +983,7 @@ describe('tabMetadata', () => {
 
     it('preserves unseen MRU tabs during a stale pre-bootstrap checkpoint and sweeps only genuinely deleted ones after bootstrap', async () => {
       localStorageSet(KEY_TAB_MRU, { kept: 1, unseenInCheckpoint: 2, deletedElsewhere: 3 })
-      await createRoot(async (dispose) => {
+      await inRoot(async () => {
         const m = createTabMetadataStore()
         const [state, setState] = createSignal<SweepState>({
           tabs: { kept: {} },
@@ -1011,13 +1012,12 @@ describe('tabMetadata', () => {
         expect(m.get('unseenInCheckpoint')?.mru).toBe(2)
         expect(m.get('deletedElsewhere')).toBeUndefined()
         expect(localStorageGet(KEY_TAB_MRU)).toEqual({ kept: 1, unseenInCheckpoint: 2 })
-        dispose()
       })
     })
 
     it('retires stale seeded MRU entries and removes KEY_TAB_MRU when a bootstrapped user has zero tabs', async () => {
       localStorageSet(KEY_TAB_MRU, { stale: 1 })
-      await createRoot(async (dispose) => {
+      await inRoot(async () => {
         const m = createTabMetadataStore()
         const [state] = createSignal<SweepState>({ tabs: {} })
         useMetadataSweep(() => ({
@@ -1031,7 +1031,46 @@ describe('tabMetadata', () => {
         expect(m.get('stale')).toBeUndefined()
         expect(localStorageGet(KEY_TAB_MRU)).toBeUndefined()
         expect(localStorageHas(KEY_TAB_MRU)).toBe(false)
-        dispose()
+      })
+    })
+
+    it('retires warm-checkpoint tabs absent from KEY_TAB_MRU when canonical bootstrap arrives without them', async () => {
+      await inRoot(async () => {
+        const m = createTabMetadataStore()
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        const [state, setState] = createSignal<SweepState>({
+          tabs: {
+            warmOnly: {},
+            kept: {},
+          },
+        })
+        const retired: string[] = []
+        useMetadataSweep(() => ({
+          userId: 'usertest',
+          ...state(),
+        }) as never, m, {
+          isBootstrapped: bootstrapped,
+          onRetire: ids => retired.push(...ids),
+        })
+
+        // Pre-bootstrap hydrator populates metadata for a warm-checkpoint tab not in KEY_TAB_MRU.
+        m.patch('warmOnly', { title: 'stale-checkpoint-tab' })
+        await flush()
+        expect(m.get('warmOnly')?.title).toBe('stale-checkpoint-tab')
+
+        // Canonical bootstrap lands without warmOnly (closed elsewhere while offline).
+        batch(() => {
+          setState({
+            tabs: {
+              kept: {},
+            },
+          })
+          setBootstrapped(true)
+        })
+        await flush()
+
+        expect(retired).toEqual(['warmOnly'])
+        expect(m.get('warmOnly')).toBeUndefined()
       })
     })
 
@@ -1145,7 +1184,7 @@ describe('tabMetadata', () => {
   })
 
   /**
-   * MRU is persisted to sessionStorage (`KEY_TAB_MRU`) so a reload restores the
+   * MRU is persisted to IndexedDB (`KEY_TAB_MRU`) so a reload restores the
    * prior ordering rather than leaving every tab at zero (which made `mruHead`
    * silently fall back to `tabs[0]`). The store seeds eagerly on construction
    * and writes back (deduped) from `touchMru`, `remove`, and `dropTabs`.
@@ -1215,21 +1254,59 @@ describe('tabMetadata', () => {
 
     it('dedupes head-tab touches within an hour and refreshes the TTL after an hour without advancing mru', () => {
       vi.useFakeTimers()
-      localStorageSet(KEY_TAB_MRU, { a: 1 })
-      const m = createTabMetadataStore()
-      const key = storedKeyFor(KEY_TAB_MRU)!
-      const e1 = mirrorEntryForTests(key)!.e
-      const epoch1 = kvWriteEpoch()
+      createRoot((dispose) => {
+        try {
+          localStorageSet(KEY_TAB_MRU, { a: 1 })
+          const m = createTabMetadataStore()
+          const key = storedKeyFor(KEY_TAB_MRU)!
+          const e1 = mirrorEntryForTests(key)!.e
+          const epoch1 = kvWriteEpoch()
 
-      vi.advanceTimersByTime(10_000)
-      expect(m.touchMru('a')).toBe(1)
-      expect(kvWriteEpoch()).toBe(epoch1)
-      expect(mirrorEntryForTests(key)!.e).toBe(e1)
+          vi.advanceTimersByTime(10_000)
+          const stringifySpy = vi.spyOn(JSON, 'stringify')
+          try {
+            expect(m.touchMru('a')).toBe(1)
+            expect(kvWriteEpoch()).toBe(epoch1)
+            expect(mirrorEntryForTests(key)!.e).toBe(e1)
+            expect(stringifySpy).not.toHaveBeenCalled()
+          }
+          finally {
+            stringifySpy.mockRestore()
+          }
 
-      vi.advanceTimersByTime(60 * 60 * 1000 + 1)
-      expect(m.touchMru('a')).toBe(1)
-      expect(kvWriteEpoch()).toBe(epoch1 + 1)
-      expect(mirrorEntryForTests(key)!.e).toBeGreaterThan(e1)
+          vi.advanceTimersByTime(60 * 60 * 1000 + 1)
+          expect(m.touchMru('a')).toBe(1)
+          expect(kvWriteEpoch()).toBe(epoch1 + 1)
+          expect(mirrorEntryForTests(key)!.e).toBeGreaterThan(e1)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('re-persists head-tab MRU within an hour after a peer tab overwrites KEY_TAB_MRU', () => {
+      vi.useFakeTimers()
+      createRoot((dispose) => {
+        try {
+          const m = createTabMetadataStore()
+          m.touchMru('a')
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ a: 1 })
+
+          // Peer tab writes a different MRU ordering to shared IndexedDB.
+          localStorageSet(KEY_TAB_MRU, { b: 9 })
+          deliverStorageChangeForTests(new Set([
+            storedKeyFor(KEY_TAB_MRU)!,
+          ]))
+          vi.advanceTimersByTime(10_000)
+
+          expect(m.touchMru('a')).toBe(1)
+          expect(localStorageGet(KEY_TAB_MRU)).toEqual({ a: 1 })
+        }
+        finally {
+          dispose()
+        }
+      })
     })
 
     /**
@@ -1240,22 +1317,29 @@ describe('tabMetadata', () => {
      * wins over every restored one.
      */
     it('survives a simulated reload: store B seeds from store A\'s writes', () => {
-      const a = createTabMetadataStore()
-      a.touchMru('first')
-      a.touchMru('second') // 'second' is the MRU head at handoff
-      a.patch('second', { title: 'has metadata too' })
+      createRoot((dispose) => {
+        try {
+          const a = createTabMetadataStore()
+          a.touchMru('first')
+          a.touchMru('second') // 'second' is the MRU head at handoff
+          a.patch('second', { title: 'has metadata too' })
 
-      // New store — what a page reload constructs.
-      const b = createTabMetadataStore()
-      expect(b.get('first')?.mru).toBe(1)
-      expect(b.get('second')?.mru).toBe(2)
-      // Metadata on other fields is NOT carried by KEY_TAB_MRU (it holds stamps
-      // only); a separate hydrator repopulates the rest. This pins that contract
-      // so a future change that accidentally broadens the blob is caught.
-      expect(b.get('second')?.title).toBeUndefined()
+          // New store — what a page reload constructs.
+          const b = createTabMetadataStore()
+          expect(b.get('first')?.mru).toBe(1)
+          expect(b.get('second')?.mru).toBe(2)
+          // Metadata on other fields is NOT carried by KEY_TAB_MRU (it holds stamps
+          // only); a separate hydrator repopulates the rest. This pins that contract
+          // so a future change that accidentally broadens the blob is caught.
+          expect(b.get('second')?.title).toBeUndefined()
 
-      // A fresh touch on 'first' must outrank the restored head.
-      expect(b.touchMru('first')).toBeGreaterThan(b.get('second')!.mru!)
+          // A fresh touch on 'first' must outrank the restored head.
+          expect(b.touchMru('first')).toBeGreaterThan(b.get('second')!.mru!)
+        }
+        finally {
+          dispose()
+        }
+      })
     })
   })
 

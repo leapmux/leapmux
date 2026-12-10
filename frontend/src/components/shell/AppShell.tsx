@@ -184,19 +184,32 @@ export const AppShell: Component = () => {
     keyPinConfirmDialog,
   })
 
-  // Workspace & section loading
+  // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
+  // + user ID) rather than raw `hubUserId()` so switching between two Hubs
+  // with a colliding user ID resets `workspaceStore` and `sectionStore` before
+  // `resolveActiveWorkspace` or `pruneWorkspaceMru` runs for the incoming Hub.
   const { loadWorkspaces, loadSections, handleMoveSection, handleMoveSectionServer } = useWorkspaceLoader({
-    userId: hubUserId,
+    userId: () => auth.storageAccount() ?? undefined,
     workspaceStore,
     sectionStore,
   })
 
+  // The only writer of WorkspaceContext's activeWorkspaceId. It flips the
+  // signal and records non-null selections in workspace MRU — see
+  // workspaceSwitcher for why the write has to happen there rather than in an
+  // effect. Terminal scrollback is NOT captured here: a workspace switch is
+  // only one of the ways a terminal's view goes away, so the capture lives in
+  // `disposeTerminalInstance`, the teardown chokepoint every path reaches.
+  const switchWorkspace = createWorkspaceSwitcher({
+    setActiveWorkspaceId: next => workspace.setActiveWorkspaceId(next),
+  })
+
   // Reset the active workspace synchronously right after `useWorkspaceLoader`
-  // resets `workspaceStore` on an in-place account switch, without calling
-  // `switchWorkspace(null)` (which would delete the incoming account's MRU).
+  // resets `workspaceStore` on an in-place account switch. `switchWorkspace(null)`
+  // clears only the in-memory selection without touching persisted MRU.
   createComputed(() => {
     auth.storageAccount()
-    untrack(() => workspace.setActiveWorkspaceId(null))
+    untrack(() => switchWorkspace(null))
   })
 
   const storageAligned = () => {
@@ -600,16 +613,6 @@ export const AppShell: Component = () => {
   // metadata hydration run for the account.
   const isWorkspaceRoute = createMemo(() => hasWorkspaceDesktopChrome(location.pathname))
 
-  // The only writer of WorkspaceContext's activeWorkspaceId. It flips the
-  // signal and persists the new selection — see workspaceSwitcher for why the
-  // write has to happen there rather than in an effect. Terminal scrollback is
-  // NOT captured here: a workspace switch is only one of the ways a terminal's
-  // view goes away, so the capture lives in `disposeTerminalInstance`, the
-  // teardown chokepoint every path reaches.
-  const switchWorkspace = createWorkspaceSwitcher({
-    setActiveWorkspaceId: next => workspace.setActiveWorkspaceId(next),
-  })
-
   // Where a disposing terminal's scrollback lands. Registered once, here,
   // because `TerminalView` owns the xterm instances but must not know about the
   // store graph — the same seam as `setCRDTBridge`. Every teardown path routes
@@ -633,19 +636,45 @@ export const AppShell: Component = () => {
   }))
   onCleanup(() => setTerminalScreenSink(null))
 
+  // Archived workspace IDs for archive-aware fallback selection and BootSplash
+  // readiness. Degrades to an empty set on a `listSections` error so a failed
+  // section load never blocks cold boot or workspace selection.
+  const archivedWorkspaceIds = createMemo<ReadonlySet<string>>(() => {
+    if (sectionStore.state.error !== null)
+      return new Set()
+    const archivedSection = sectionStore.getArchivedSection()
+    if (!archivedSection)
+      return new Set()
+    return new Set(sectionStore.getItemsForSection(archivedSection.id).map(i => i.workspaceId))
+  })
+
+  const selectableWorkspaceCount = createMemo(() => {
+    const archived = archivedWorkspaceIds()
+    if (archived.size === 0)
+      return workspaceStore.state.workspaces.length
+    let count = 0
+    for (const ws of workspaceStore.state.workspaces) {
+      if (!archived.has(ws.id))
+        count++
+    }
+    return count
+  })
+
   // Keep the active workspace pointed at one this user actually has. Runs on
   // load (nothing selected yet -> reopen where they left off) and whenever the
-  // list changes underneath the selection (a delete from another device ->
-  // fall back to a sibling, or to nothing when none is left). Since the URL no
-  // longer carries a workspace id, this effect is the whole of that policy;
+  // list changes underneath the selection (a delete locally or from another
+  // device -> fall back to the next non-archived MRU sibling, or to nothing
+  // when only archived or zero workspaces remain). Since the URL no longer
+  // carries a workspace id, this effect is the whole of that policy;
   // `resolveActiveWorkspace` holds the reasoning, including why an incomplete
   // or failed load must never move the user.
   //
-  // This serializes a cold load behind `listWorkspaces`: nothing activates
-  // until the list proves the saved id is still this user's. Adopting the saved
-  // id optimistically would recover that wait and is deliberately not done — a
-  // stale id would address a workspace the user no longer has, turning a silent
-  // fallback into a permission-denied toast on every cold start.
+  // This serializes a cold load behind `listWorkspaces` and `listSections`:
+  // nothing activates until both lists prove which non-archived workspaces
+  // belong to this user. Adopting the saved id optimistically would recover
+  // that wait and is deliberately not done — a stale id would address a
+  // workspace the user no longer has, turning a silent fallback into a
+  // permission-denied toast on every cold start.
   createEffect(() => {
     if (!isWorkspaceRoute())
       return
@@ -659,14 +688,24 @@ export const AppShell: Component = () => {
     if (!storageAligned())
       return
     const uid = hubUserId()
+    const sectionsReady = sectionStore.state.loaded && !sectionStore.state.loading
+    const archived = archivedWorkspaceIds()
+    const active = workspace.activeWorkspaceId()
+    const needsFallback = Boolean(uid)
+      && workspaceStore.state.loaded
+      && !workspaceStore.state.loading
+      && !workspaceStore.state.error
+      && sectionsReady
+      && (!active || !workspaceStore.state.workspaces.some(w => w.id === active))
     const decision = resolveActiveWorkspace({
-      activeWorkspaceId: workspace.activeWorkspaceId(),
+      activeWorkspaceId: active,
       userId: uid,
       workspaceState: workspaceStore.state,
-      // The `uid` guard stays even though the key no longer carries it:
-      // `resolveActiveWorkspace` refuses to act on an empty user id, and a read
-      // that ran anyway would throw before the identity resolved.
-      savedWorkspaceIds: uid
+      archivedWorkspaceIds: archived,
+      sectionsReady,
+      // Read workspace MRU only when fallback selection is actually needed so
+      // routine workspace switches skip cloning and sanitizing `KEY_WORKSPACE_MRU`.
+      savedWorkspaceIds: needsFallback
         ? readWorkspaceMru()
         : [],
     })
@@ -682,8 +721,17 @@ export const AppShell: Component = () => {
       default:
         assertNever(decision)
     }
-    if (uid && workspaceStore.state.loaded && !workspaceStore.state.loading && !workspaceStore.state.error)
-      pruneWorkspaceMru(new Set(workspaceStore.state.workspaces.map(w => w.id)))
+  })
+
+  // Prune stale IDs from `KEY_WORKSPACE_MRU` only when the authoritative
+  // workspace list finishes loading, rather than on every workspace switch or
+  // dialog toggle.
+  createEffect(() => {
+    if (!storageAligned())
+      return
+    if (!hubUserId() || !workspaceStore.state.loaded || workspaceStore.state.loading || workspaceStore.state.error)
+      return
+    pruneWorkspaceMru(new Set(workspaceStore.state.workspaces.map(w => w.id)))
   })
 
   // Dynamic page title
@@ -1085,10 +1133,14 @@ export const AppShell: Component = () => {
   // one run without the other. See `useTabPersistence`'s module doc.
   const hasWorkspace = (wsId: string) => Boolean(projection()?.workspaces.has(wsId))
   const hasProjectedTree = (wsId: string) => layoutStore.hasProjectedTreeFor(wsId)
-  const isBootstrapped = () =>
+  // Memoized so `crdtState()`'s `{ equals: false }` ticks (including ~60/s
+  // layout ratio drags) stop propagating to downstream sweep and persistence
+  // effects once canonical bootstrap has settled.
+  const isBootstrapped = createMemo(() =>
     storageAligned()
     && userEvents.bootstrapped()
-    && crdtState()?.userId === hubUserId()
+    && crdtState()?.userId === hubUserId(),
+  )
 
   // Read back the per-client pointers a reload wiped, so the user lands on the
   // tab they left rather than watching the MRU fallback pick one and then jump.
@@ -1150,7 +1202,7 @@ export const AppShell: Component = () => {
   const shellReady = createMemo(() => isShellReady({
     workspacesLoaded: workspaceStore.state.loaded,
     sectionsLoaded: sectionStore.state.loaded,
-    workspaceCount: workspaceStore.state.workspaces.length,
+    workspaceCount: selectableWorkspaceCount(),
     workspaceError: workspaceStore.state.error,
     activeWorkspaceId: workspace.activeWorkspaceId(),
     centerReady: centerReady(),
@@ -1236,7 +1288,7 @@ export const AppShell: Component = () => {
   const watchdogKey = createMemo(() => bootstrapWatchdogKey({
     workspacesLoaded: workspaceStore.state.loaded,
     sectionsLoaded: sectionStore.state.loaded,
-    workspaceCount: workspaceStore.state.workspaces.length,
+    workspaceCount: selectableWorkspaceCount(),
     workspaceError: workspaceStore.state.error,
     activeWorkspaceId: workspace.activeWorkspaceId(),
     workspaceReady: workspaceReady(),
@@ -1718,24 +1770,12 @@ export const AppShell: Component = () => {
     },
   }
 
-  // Handle workspace deletion
-  const handleDeleteWorkspace = (deletedId: string, nextWorkspaceId: string | null) => {
+  // Handle workspace deletion cleanup. Selection fallback is owned solely by
+  // `resolveActiveWorkspace` once the refreshed workspace and section lists
+  // arrive, so local, bulk (`emptyArchive`), and remote deletions follow the
+  // same archive-aware MRU fallback policy.
+  const handleDeleteWorkspace = (deletedId: string) => {
     evictWorkspaceTreeCollapse(deletedId)
-    // No selection cleanup here. `useSelectionSweep` reclaims the deleted
-    // workspace's pointers off the projection, which covers the delete this
-    // client issued AND one issued on another device -- the latter arrives as a
-    // lifecycle event with no local handler at all. Doing it here also never
-    // worked: by this point the RPC and two list refreshes have been awaited,
-    // so the hub's tombstone has usually already removed the workspace and the
-    // tile-id lookup returned nothing.
-    if (workspace.activeWorkspaceId() !== deletedId)
-      return
-    // No store to clear here: the workspace's tabs leave the projection when
-    // the Hub tombstones them. `useMetadataSweep` then reclaims their metadata
-    // and queue snapshots. Only the selection pointer needs an explicit write.
-    // A null id clears the selection, which is what surfaces the
-    // "Create a new workspace..." empty state once the last one is gone.
-    switchWorkspace(nextWorkspaceId)
   }
 
   // Promise-based confirmation callbacks for workspace operations

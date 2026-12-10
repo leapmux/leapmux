@@ -1,4 +1,5 @@
 import { KEY_WORKSPACE_MRU, localStorageGet, localStorageRemove, localStorageSet } from '~/lib/browserStorage'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
 
 export const MAX_WORKSPACE_MRU = 100
 
@@ -22,10 +23,21 @@ function sanitizeWorkspaceMru(raw: unknown): string[] {
   return out
 }
 
-function sameStringArray(raw: unknown, next: readonly string[]): boolean {
-  return Array.isArray(raw)
-    && raw.length === next.length
-    && raw.every((item, index) => item === next[index])
+function isSameWorkspaceMru(raw: unknown, next: readonly string[]): boolean {
+  return Array.isArray(raw) && shallowEqualArrays(raw, next)
+}
+
+function updateWorkspaceMru(transform: (current: string[]) => string[]): void {
+  const raw = localStorageGet<unknown>(KEY_WORKSPACE_MRU)
+  const next = transform(sanitizeWorkspaceMru(raw))
+  if (isSameWorkspaceMru(raw, next))
+    return
+  if (next.length === 0) {
+    if (raw !== undefined)
+      localStorageRemove(KEY_WORKSPACE_MRU)
+    return
+  }
+  localStorageSet(KEY_WORKSPACE_MRU, next)
 }
 
 /** Read the persisted workspace MRU list (most recent first, sanitized and capped). */
@@ -37,46 +49,23 @@ export function readWorkspaceMru(): string[] {
 export function touchWorkspaceMru(workspaceId: string): void {
   if (!workspaceId)
     return
-  const raw = localStorageGet<unknown>(KEY_WORKSPACE_MRU)
-  const current = sanitizeWorkspaceMru(raw)
-  const next = [
+  updateWorkspaceMru(current => [
     workspaceId,
     ...current.filter(id => id !== workspaceId),
-  ].slice(0, MAX_WORKSPACE_MRU)
-  if (sameStringArray(raw, next))
-    return
-  localStorageSet(KEY_WORKSPACE_MRU, next)
+  ].slice(0, MAX_WORKSPACE_MRU))
 }
 
 /** Remove `workspaceIds` from the persisted workspace MRU list. */
 export function removeWorkspaceFromMru(workspaceIds: readonly string[]): void {
   if (workspaceIds.length === 0)
     return
-  const raw = localStorageGet<unknown>(KEY_WORKSPACE_MRU)
-  if (raw === undefined)
-    return
   const doomed = new Set(workspaceIds)
-  const next = sanitizeWorkspaceMru(raw).filter(id => !doomed.has(id))
-  if (sameStringArray(raw, next))
-    return
-  if (next.length === 0)
-    localStorageRemove(KEY_WORKSPACE_MRU)
-  else
-    localStorageSet(KEY_WORKSPACE_MRU, next)
+  updateWorkspaceMru(current => current.filter(id => !doomed.has(id)))
 }
 
 /** Retain only workspace IDs present in `liveWorkspaceIds` in the persisted MRU list. */
 export function pruneWorkspaceMru(liveWorkspaceIds: ReadonlySet<string>): void {
-  const raw = localStorageGet<unknown>(KEY_WORKSPACE_MRU)
-  if (raw === undefined)
-    return
-  const next = sanitizeWorkspaceMru(raw).filter(id => liveWorkspaceIds.has(id))
-  if (sameStringArray(raw, next))
-    return
-  if (next.length === 0)
-    localStorageRemove(KEY_WORKSPACE_MRU)
-  else
-    localStorageSet(KEY_WORKSPACE_MRU, next)
+  updateWorkspaceMru(current => current.filter(id => liveWorkspaceIds.has(id)))
 }
 
 /**
@@ -112,9 +101,12 @@ export function createWorkspaceSwitcher(opts: CreateWorkspaceSwitcherOpts): (nex
   return (next: string | null) => {
     opts.setActiveWorkspaceId(next)
 
+    // Clearing the active selection (`null`) leaves `KEY_WORKSPACE_MRU` intact:
+    // MRU eviction is owned strictly by `removeWorkspaceFromMru` (on delete) and
+    // `pruneWorkspaceMru` (on authoritative workspace-list loads), so account
+    // switches and clearing selection while archived workspaces remain never
+    // wipe persisted MRU history.
     if (next)
       touchWorkspaceMru(next)
-    else
-      localStorageRemove(KEY_WORKSPACE_MRU)
   }
 }

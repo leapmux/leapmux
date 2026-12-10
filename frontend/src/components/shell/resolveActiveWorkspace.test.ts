@@ -29,6 +29,12 @@ function resolve(args: Partial<ResolveActiveWorkspaceArgs> & { workspaceState: R
     userId: args.userId ?? 'u1',
     savedWorkspaceIds: args.savedWorkspaceIds ?? [],
     workspaceState: args.workspaceState,
+    ...(args.archivedWorkspaceIds !== undefined
+      ? { archivedWorkspaceIds: args.archivedWorkspaceIds }
+      : {}),
+    ...(args.sectionsReady !== undefined
+      ? { sectionsReady: args.sectionsReady }
+      : {}),
   })
 }
 
@@ -228,6 +234,91 @@ describe('resolveActiveWorkspace', () => {
             ws('w1'),
           ],
           error: 'hub unavailable',
+        }),
+      })).toEqual({ kind: 'keep' })
+    })
+  })
+
+  describe('archive-aware fallback and section gating', () => {
+    it('skips archived workspaces in MRU and list order during cold load and active-deletion fallback', () => {
+      const archivedWorkspaceIds = new Set(['w-arch'])
+      const workspaceState = stateOf({
+        workspaces: [
+          ws('w-arch'),
+          ws('w-1'),
+          ws('w-2'),
+        ],
+      })
+
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w-arch', 'w-2', 'w-1'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'adopt', workspaceId: 'w-2' })
+
+      expect(resolve({
+        activeWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-arch', 'w-2', 'w-1'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'adopt', workspaceId: 'w-2' })
+
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w-arch'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'adopt', workspaceId: 'w-1' })
+    })
+
+    it('clears on active deletion and keeps null on cold load when only archived workspaces remain', () => {
+      const archivedWorkspaceIds = new Set(['w-arch-1', 'w-arch-2'])
+      const workspaceState = stateOf({
+        workspaces: [
+          ws('w-arch-1'),
+          ws('w-arch-2'),
+        ],
+      })
+
+      expect(resolve({
+        activeWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-arch-1', 'w-arch-2'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'clear' })
+
+      expect(resolve({
+        activeWorkspaceId: null,
+        savedWorkspaceIds: ['w-arch-1', 'w-arch-2'],
+        archivedWorkspaceIds,
+        workspaceState,
+      })).toEqual({ kind: 'keep' })
+    })
+
+    it('keeps an already-active workspace even when it is archived', () => {
+      expect(resolve({
+        activeWorkspaceId: 'w-arch',
+        savedWorkspaceIds: ['w-arch', 'w-1'],
+        archivedWorkspaceIds: new Set(['w-arch']),
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w-arch'),
+            ws('w-1'),
+          ],
+        }),
+      })).toEqual({ kind: 'keep' })
+    })
+
+    it('keeps while sections are still loading', () => {
+      expect(resolve({
+        activeWorkspaceId: 'w-deleted',
+        savedWorkspaceIds: ['w-1'],
+        sectionsReady: false,
+        workspaceState: stateOf({
+          workspaces: [
+            ws('w-1'),
+          ],
         }),
       })).toEqual({ kind: 'keep' })
     })

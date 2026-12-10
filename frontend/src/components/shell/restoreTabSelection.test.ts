@@ -8,6 +8,7 @@ import {
   hydrateStorageAccount,
   localStorageSet,
   resetBrowserStorageForTests,
+  resetStorageAccountForTests,
   setStorageAccount,
   setStorageAccountForTests,
   storageAccountFor,
@@ -18,6 +19,7 @@ import { emitAddFloatingWindow } from '~/stores/floatingWindowOps'
 import { emitSplitTile } from '~/stores/layoutOps'
 import { emitAddTab } from '~/stores/tabOps'
 import { useSelectionSweep } from '~/stores/tabSelection.store'
+import { flush, inRoot } from '~/test-support/async'
 import { installTestBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { createTabSelectionRestorer } from './restoreTabSelection'
@@ -534,63 +536,56 @@ describe('createTabSelectionRestorer', () => {
 
   describe('two-phase bootstrap reconciliation', () => {
     it('reconciles tiles and deferred focusedTile after bootstrap without resurrecting dead tiles', async () => {
-      let dispose!: () => void
-      await new Promise<void>((resolve, reject) => {
-        createRoot((d) => {
-          dispose = d
-          ;(async () => {
-            const [bootstrapped, setBootstrapped] = createSignal(false)
-            const s = setup({ isBootstrapped: bootstrapped })
-            useSelectionSweep(
-              s.projection,
-              s.selection,
-              {
-                tileOrderFor: wsId => s.layoutStore.tileOrderFor(wsId),
-                getAllTileIdsFor: wsId => s.floatingWindowStore.getAllTileIdsFor(wsId),
-              },
-              bootstrapped,
-            )
+      await inRoot(async () => {
+        const [bootstrapped, setBootstrapped] = createSignal(false)
+        const s = setup({ isBootstrapped: bootstrapped })
+        useSelectionSweep(
+          s.projection,
+          s.selection,
+          {
+            tileOrderFor: wsId => s.layoutStore.tileOrderFor(wsId),
+            getAllTileIdsFor: wsId => s.floatingWindowStore.getAllTileIdsFor(wsId),
+          },
+          bootstrapped,
+        )
 
-            const { t1, t2, t3, staleState, fullState } = buildThreeTileStaleAndFullStates(s, {
-              t1: ['a1'],
-              t2: ['a2'],
-              t3: ['a3'],
-            })
-
-            localStorageSet(activeTabKey(WS), key('a2'))
-            localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
-              [t1]: key('a1'),
-              [t2]: key('a2'),
-              [t3]: key('a3'),
-              T_dead: key('a_dead'),
-            }))
-            localStorageSet(focusedTileKey(WS), t2)
-
-            // Pass 1: stale checkpoint has only T1:[a1] while not yet bootstrapped.
-            bootstrapState(s.harness.pending, staleState)
-            s.restore(WS)
-            await new Promise<void>(queueMicrotask)
-
-            expect(s.isSettled(WS)).toBe(false)
-            expect(s.selection.state.activeByTile[t1]).toBe(key('a1'))
-            expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
-
-            // Pass 2: ResumeDelta delivers T2 and T3 (not T_dead) and flips bootstrapped.
-            bootstrapState(s.harness.pending, fullState)
-            setBootstrapped(true)
-            s.restore(WS)
-            await new Promise<void>(queueMicrotask)
-
-            expect(s.isSettled(WS)).toBe(true)
-            expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
-            expect(s.selection.state.activeByTile[t2]).toBe(key('a2'))
-            expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
-            expect(s.selection.state.activeByTile.T_dead).toBeUndefined()
-            expect(s.layoutStore.focusedTileId()).toBe(t2)
-          })().then(resolve, reject)
+        const { t1, t2, t3, staleState, fullState } = buildThreeTileStaleAndFullStates(s, {
+          t1: ['a1'],
+          t2: ['a2'],
+          t3: ['a3'],
         })
+
+        localStorageSet(activeTabKey(WS), key('a2'))
+        localStorageSet(tileActiveTabsKey(WS), JSON.stringify({
+          [t1]: key('a1'),
+          [t2]: key('a2'),
+          [t3]: key('a3'),
+          T_dead: key('a_dead'),
+        }))
+        localStorageSet(focusedTileKey(WS), t2)
+
+        // Pass 1: stale checkpoint has only T1:[a1] while not yet bootstrapped.
+        bootstrapState(s.harness.pending, staleState)
+        s.restore(WS)
+        await flush()
+
+        expect(s.isSettled(WS)).toBe(false)
+        expect(s.selection.state.activeByTile[t1]).toBe(key('a1'))
+        expect(s.layoutStore.focusedTileIdFor(WS)).toBeNull()
+
+        // Pass 2: ResumeDelta delivers T2 and T3 (not T_dead) and flips bootstrapped.
+        bootstrapState(s.harness.pending, fullState)
+        setBootstrapped(true)
+        s.restore(WS)
+        await flush()
+
+        expect(s.isSettled(WS)).toBe(true)
+        expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+        expect(s.selection.state.activeByTile[t2]).toBe(key('a2'))
+        expect(s.selection.state.activeByTile[t3]).toBe(key('a3'))
+        expect(s.selection.state.activeByTile.T_dead).toBeUndefined()
+        expect(s.layoutStore.focusedTileId()).toBe(t2)
       })
-      dispose()
     })
 
     it('preserves pre-bootstrap user interactions over Pass 2 while still restoring untouched tiles', () => {
@@ -761,18 +756,44 @@ describe('createTabSelectionRestorer', () => {
       })
     })
 
+    it('preserves an explicit tile-only selection when activeByWorkspace is unset on first restore', () => {
+      createRoot((dispose) => {
+        try {
+          const s = setup()
+          s.add('a1')
+          s.add('a2')
+          localStorageSet(activeTabKey(WS), key('a2'))
+          // Explicit tile-only selection before first visit (activeByWorkspace[WS] stays unset).
+          s.selection.setActiveInTile(s.view.get(key('a1'))!, s.rootTileId)
+          expect(s.selection.state.activeByWorkspace[WS]).toBeUndefined()
+
+          s.restore(WS)
+
+          expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+          expect(s.selection.state.activeByTile[s.rootTileId]).toBe(key('a1'))
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
     it('ignores an empty workspace id without settling or reading storage', () => {
       createRoot((dispose) => {
-        // Clear the storage account so any storage read throws, and stub both
-        // readiness predicates to true so only the empty-id guard blocks settling.
-        resetBrowserStorageForTests()
-        const s = setup({
-          hasWorkspace: () => true,
-          hasProjectedTree: () => true,
-        })
-        expect(() => s.restore('')).not.toThrow()
-        expect(s.isSettled('')).toBe(false)
-        dispose()
+        try {
+          const s = setup({
+            hasWorkspace: () => true,
+            hasProjectedTree: () => true,
+          })
+          // Clear the storage account after setup so any storage read throws, and
+          // both readiness predicates are true so only the empty-id guard blocks settling.
+          resetStorageAccountForTests()
+          expect(() => s.restore('')).not.toThrow()
+          expect(s.isSettled('')).toBe(false)
+        }
+        finally {
+          dispose()
+        }
       })
     })
   })
@@ -785,61 +806,50 @@ describe('createTabSelectionRestorer', () => {
       // (a) Switching from Account A to Account B clears settled and restores Account B's keys.
       await hydrateStorageAccount(accountA)
       setStorageAccount(accountA)
-      let disposeA!: () => void
-      const sA = createRoot((dispose) => {
-        disposeA = dispose
-        const s = setup()
-        s.add('a1')
-        s.add('a2')
+      await inRoot(async () => {
+        const sA = setup()
+        sA.add('a1')
+        sA.add('a2')
         localStorageSet(activeTabKey(WS), key('a1'))
 
-        s.restore(WS)
-        expect(s.isSettled(WS)).toBe(true)
-        expect(s.selection.state.activeByWorkspace[WS]).toBe(key('a1'))
-        return s
-      })
+        sA.restore(WS)
+        expect(sA.isSettled(WS)).toBe(true)
+        expect(sA.selection.state.activeByWorkspace[WS]).toBe(key('a1'))
 
-      await hydrateStorageAccount(accountB)
-      setStorageAccount(accountB)
-      expect(sA.isSettled(WS)).toBe(false)
-      localStorageSet(activeTabKey(WS), key('a2'))
-      // Clear selection to simulate the fresh workspace/selection state under Account B.
-      sA.selection.retainOnly(new Set(), new Set())
-      sA.restore(WS)
-      expect(sA.isSettled(WS)).toBe(true)
-      expect(sA.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
-      disposeA()
+        await hydrateStorageAccount(accountB)
+        setStorageAccount(accountB)
+        expect(sA.isSettled(WS)).toBe(false)
+        localStorageSet(activeTabKey(WS), key('a2'))
+        // Clear selection to simulate the fresh workspace/selection state under Account B.
+        sA.selection.retainOnly(new Set(), new Set())
+        sA.restore(WS)
+        expect(sA.isSettled(WS)).toBe(true)
+        expect(sA.selection.state.activeByWorkspace[WS]).toBe(key('a2'))
+      })
 
       // (b) Same-account `newSession: true` re-triggers a `createEffect(() => restore(W))` via resetGeneration.
       await hydrateStorageAccount(accountA)
       setStorageAccount(accountA)
-      let dispose!: () => void
-      await new Promise<void>((resolve, reject) => {
-        createRoot((d) => {
-          dispose = d
-          ;(async () => {
-            const s = setup()
-            s.add('a1')
-            localStorageSet(activeTabKey(WS), key('a1'))
+      await inRoot(async () => {
+        const s = setup()
+        s.add('a1')
+        localStorageSet(activeTabKey(WS), key('a1'))
 
-            let runs = 0
-            createEffect(() => {
-              runs += 1
-              s.restore(WS)
-            })
-            await new Promise<void>(queueMicrotask)
-            expect(s.isSettled(WS)).toBe(true)
-            const runsBefore = runs
-
-            setStorageAccount(accountA, { newSession: true })
-            await new Promise<void>(queueMicrotask)
-
-            expect(runs).toBeGreaterThan(runsBefore)
-            expect(s.isSettled(WS)).toBe(true)
-          })().then(resolve, reject)
+        let runs = 0
+        createEffect(() => {
+          runs += 1
+          s.restore(WS)
         })
+        await flush()
+        expect(s.isSettled(WS)).toBe(true)
+        const runsBefore = runs
+
+        setStorageAccount(accountA, { newSession: true })
+        await flush()
+
+        expect(runs).toBeGreaterThan(runsBefore)
+        expect(s.isSettled(WS)).toBe(true)
       })
-      dispose()
     })
   })
 
@@ -847,7 +857,7 @@ describe('createTabSelectionRestorer', () => {
    * The stored tab can be projected in a LATER frame than its workspace's first
    * tab. The emptiness gate is satisfied by whichever tab lands first, so the
    * one-shot is consumed while `selection.restore`'s own-tile back-fill silently
-   * no-ops — and the `restored.has` early return then exits before the reactive
+   * no-ops — and the `settled.has` early return then exits before the reactive
    * `forWorkspace` read, so nothing ever runs it again.
    */
   it('back-fills the tab own tile when the stored tab arrives after the first pass', () => {

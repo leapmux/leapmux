@@ -32,6 +32,7 @@ import {
   resetBrowserStorageForTests,
   resetStorageAccountForTests,
   runCleanup,
+  sessionStorageClearForTests,
   setStorageAccount,
   setStorageAccountForTests,
   STORAGE_HYDRATION_TIMEOUT_MS,
@@ -57,6 +58,27 @@ import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
 const ACCOUNT = TEST_ACCOUNT
 const OTHER_USER = 'otheraccount'
 const OTHER = storageAccountFor(TEST_HUB, OTHER_USER)
+
+function createHangingIdbFactory(): IDBFactory {
+  return {
+    open: () => Object.assign(new EventTarget(), {
+      onblocked: null,
+      onupgradeneeded: null,
+      onsuccess: null,
+      onerror: null,
+      readyState: 'pending',
+      source: null,
+      transaction: null,
+      error: null,
+    }),
+    deleteDatabase: () => Object.assign(new EventTarget(), {
+      onblocked: null,
+      onsuccess: null,
+      onerror: null,
+      readyState: 'pending',
+    }),
+  } as unknown as IDBFactory
+}
 
 // The worker segment is UNIQUE TO THIS FILE, and that is load-bearing rather
 // than cosmetic. A BroadcastChannel bus is shared by every test file running in
@@ -283,6 +305,173 @@ describe('hydrateStorageAccount', () => {
     expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(50)
   })
 
+  it('preserves a mid-hydration monotonic reset-after-delete across queued and already-committed flushes', async () => {
+    // Still queued when prepared.commit() runs:
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 999_999)
+    await flushStorageWrites()
+
+    resetBrowserStorageForTests()
+    const preparedQueued = await prepareStorageAccount(ACCOUNT)
+    localStorageRemove(KEY_CHANNEL_RELAY_SEQ)
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 1)
+    preparedQueued.commit()
+    setStorageAccount(ACCOUNT)
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(1)
+    await flushStorageWrites()
+    expect(await readKvRow(storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!)).toMatchObject({ v: 1 })
+
+    // Already committed to disk after rows were fetched, before prepared.commit():
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 999_999)
+    await flushStorageWrites()
+
+    resetBrowserStorageForTests()
+    const preparedCommitted = await prepareStorageAccount(ACCOUNT)
+    localStorageRemove(KEY_CHANNEL_RELAY_SEQ)
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 1)
+    await flushStorageWrites()
+    preparedCommitted.commit()
+    setStorageAccount(ACCOUNT)
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(1)
+  })
+
+  it('ignores NaN writes and broadcasts on a monotonic key', async () => {
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 50)
+    await flushStorageWrites()
+
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, Number.NaN)
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(50)
+    await flushStorageWrites()
+    expect(await readKvRow(storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!)).toMatchObject({ v: 50 })
+
+    // Direct queue put with NaN must also be rejected by applyBatchOnTransaction.
+    enqueueKvPut({
+      k: storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!,
+      v: Number.NaN,
+      e: Date.now() + 60_000,
+    }, { publish: false, monotonic: true })
+    await flushStorageWrites()
+    expect(await readKvRow(storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!)).toMatchObject({ v: 50 })
+  })
+
+  it('hydrates all sync exact keys and prefix families in a single readonly IndexedDB transaction', async () => {
+    const wsId = 'ws-tx-count'
+    localStorageSet(KEY_WORKSPACE_MRU, [wsId])
+    localStorageSet(activeTabKey(wsId), '1:a1')
+    localStorageSet(tileActiveTabsKey(wsId), JSON.stringify({ 'tile-1': '1:a1' }))
+    localStorageSet(focusedTileKey(wsId), 'tile-1')
+    await flushStorageWrites()
+
+    // Install the spy before opening the connection (Dexie wraps `idbdb.transaction`
+    // at open time), warm the connection on `OTHER`, then clear so we count only
+    // `readSyncRows(ACCOUNT)`.
+    resetBrowserStorageForTests()
+    const txSpy = vi.spyOn(IDBDatabase.prototype, 'transaction')
+    try {
+      await hydrateStorageAccount(OTHER)
+      txSpy.mockClear()
+
+      await hydrateStorageAccount(ACCOUNT)
+      setStorageAccount(ACCOUNT)
+      expect(localStorageGet(KEY_WORKSPACE_MRU)).toEqual([wsId])
+      expect(localStorageGet(activeTabKey(wsId))).toBe('1:a1')
+      expect(localStorageGet(tileActiveTabsKey(wsId))).toBe(JSON.stringify({ 'tile-1': '1:a1' }))
+      expect(localStorageGet(focusedTileKey(wsId))).toBe('tile-1')
+      const readonlyTxs = txSpy.mock.calls.filter(call => call[1] === undefined || call[1] === 'readonly')
+      expect(readonlyTxs).toHaveLength(1)
+    }
+    finally {
+      txSpy.mockRestore()
+    }
+  })
+
+  it('releases mid-hydration tracking and invalidates commit when prepared.cancel() is called', async () => {
+    localStorageSet(SYNC_KEY, 'on-disk')
+    await flushStorageWrites()
+
+    resetBrowserStorageForTests()
+    const prepared = await prepareStorageAccount(ACCOUNT)
+    prepared.cancel()
+
+    // A cancelled preparation cannot commit later and calling cancel() twice is a no-op.
+    expect(prepared.commit()).toBe(false)
+    prepared.cancel()
+    expect(mirrorEntryForTests(accountStorageKey(ACCOUNT, SYNC_KEY))).toBeUndefined()
+  })
+
+  it('preserves a readMirror TTL refresh and does not delete the key on prepared.commit', async () => {
+    const nowSpy = vi.spyOn(Date, 'now')
+    try {
+      const base = 1_700_000_000_000
+      nowSpy.mockReturnValue(base)
+      const deviceKey = storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!
+      await updateKvTransaction(tx => tx.put({
+        k: deviceKey,
+        v: 42,
+        e: base + 1_000,
+      }))
+      resetBrowserStorageForTests()
+      await hydrateStorageAccount(ACCOUNT)
+      setStorageAccount(ACCOUNT)
+
+      // Snapshot captures the nearly-expired row before readMirror refreshes it.
+      const prepared = await prepareStorageAccount(OTHER)
+      expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(42)
+      await flushStorageWrites()
+
+      // Advance past the stale snapshot's expiration, then commit.
+      nowSpy.mockReturnValue(base + 2_000)
+      prepared.commit()
+      setStorageAccount(OTHER)
+      await flushStorageWrites()
+
+      expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(42)
+      expect(await readKvRow(deviceKey)).toMatchObject({ v: 42 })
+    }
+    finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it('does not resurrect a device key deleted on expiry by readMirror during prepareStorageAccount', async () => {
+    const nowSpy = vi.spyOn(Date, 'now')
+    try {
+      const base = 1_700_000_000_000
+      nowSpy.mockReturnValue(base)
+      const deviceKey = storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!
+      await updateKvTransaction(tx => tx.put({
+        k: deviceKey,
+        v: 42,
+        e: base + 1_000,
+      }))
+      resetBrowserStorageForTests()
+      await hydrateStorageAccount(ACCOUNT)
+      setStorageAccount(ACCOUNT)
+
+      // Disk has a later expiration (e.g., refreshed by a peer with publish: false),
+      // while this tab's mirror still holds e = base + 1_000.
+      await updateKvTransaction(tx => tx.put({
+        k: deviceKey,
+        v: 42,
+        e: base + 60_000,
+      }))
+      const prepared = await prepareStorageAccount(OTHER)
+
+      // Local mirror expires; readMirror deletes from mirror and disk before commit.
+      nowSpy.mockReturnValue(base + 2_000)
+      expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBeUndefined()
+      await flushStorageWrites()
+      expect(await readKvRow(deviceKey)).toBeUndefined()
+
+      prepared.commit()
+      setStorageAccount(OTHER)
+
+      expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBeUndefined()
+    }
+    finally {
+      nowSpy.mockRestore()
+    }
+  })
+
   it('round-trips workspace MRU, tab MRU, and per-tile selection keys across a simulated restart with empty sessionStorage', async () => {
     const wsId = 'ws-restart'
     const tileActives = JSON.stringify({ 'tile-1': '1:a1', 'tile-2': '1:a2' })
@@ -293,7 +482,7 @@ describe('hydrateStorageAccount', () => {
     localStorageSet(focusedTileKey(wsId), 'tile-2')
     await flushStorageWrites()
 
-    sessionStorage.clear()
+    sessionStorageClearForTests()
     resetBrowserStorageForTests()
     await hydrateStorageAccount(ACCOUNT)
     setStorageAccount(ACCOUNT)
@@ -374,25 +563,7 @@ describe('hydrateStorageAccount', () => {
   it('resolves with an empty mirror when opening the database hangs past its deadline', async () => {
     resetBrowserStorageForTests()
     vi.useFakeTimers()
-    const hangingFactory = {
-      open: () => Object.assign(new EventTarget(), {
-        onblocked: null,
-        onupgradeneeded: null,
-        onsuccess: null,
-        onerror: null,
-        readyState: 'pending',
-        source: null,
-        transaction: null,
-        error: null,
-      }),
-      deleteDatabase: () => Object.assign(new EventTarget(), {
-        onblocked: null,
-        onsuccess: null,
-        onerror: null,
-        readyState: 'pending',
-      }),
-    } as unknown as IDBFactory
-    vi.stubGlobal('indexedDB', hangingFactory)
+    vi.stubGlobal('indexedDB', createHangingIdbFactory())
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -956,6 +1127,94 @@ describe('the write queue', () => {
     expect(await readKvRow(storedKeyFor(OTHER_SYNC_KEY)!)).toBeUndefined()
   })
 
+  it('settles concurrent hot batches strictly in FIFO order even when a later batch fails first', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const order: string[] = []
+    const key = storedKeyFor(KEY_BROWSER_PREFS)!
+    const origPut = IDBObjectStore.prototype.put
+    let failSecondBatch = false
+    const putSpy = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, ...rest) {
+      if (failSecondBatch && (value as { k?: string })?.k === storedKeyFor(OTHER_SYNC_KEY))
+        throw new Error('sync batch2 failure')
+      return origPut.call(this, value, ...rest)
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      // Batch 1: slow transform (reads then writes on IDBObjectStore).
+      const b1 = enqueueKvTransform(
+        key,
+        row => ({
+          k: key,
+          v: { step: 1, prev: row?.v ?? null },
+          e: Date.now() + 60_000,
+        }),
+        { publish: false },
+        (result) => {
+          order.push(result ? 'b1-ok' : 'b1-fail')
+        },
+      )
+      // Start Batch 1 immediately on the warm DB.
+      const p1 = flushStorageWrites()
+
+      // Batch 2: transform + sibling write that throws synchronously in applyBatchOnTransaction.
+      failSecondBatch = true
+      const b2 = enqueueKvTransform(
+        key,
+        row => ({
+          k: key,
+          v: { step: 2, prev: row?.v ?? null },
+          e: Date.now() + 60_000,
+        }),
+        { publish: false },
+        (result) => {
+          order.push(result ? 'b2-ok' : 'b2-fail')
+        },
+      )
+      const b2Sibling = localStorageSet(OTHER_SYNC_KEY, 'boom')
+      const p2 = flushStorageWrites()
+
+      await Promise.all([p1, p2])
+      await expect(b1.durable).resolves.toBe(true)
+      await expect(b2.durable).resolves.toBe(false)
+      await expect(b2Sibling.durable).resolves.toBe(false)
+      expect(order).toEqual(['b1-ok', 'b2-fail'])
+    }
+    finally {
+      putSpy.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it('still settles remaining ops durable promises when a settleRow callback throws', async () => {
+    resetBrowserStorageForTests()
+    await hydrateStorageAccount(ACCOUNT)
+    setStorageAccount(ACCOUNT)
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const throwingOp = enqueueKvTransform(
+        storedKeyFor(KEY_BROWSER_PREFS)!,
+        () => {
+          throw new Error('bad reducer')
+        },
+        { publish: false },
+        (_result, applyBatch) => {
+          applyBatch(undefined)
+        },
+      )
+      const sibling = localStorageSet(SYNC_KEY, 'alongside')
+      await flushStorageWrites()
+      await expect(throwingOp.durable).resolves.toBe(false)
+      await expect(sibling.durable).resolves.toBe(false)
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
+
   it('flushes synchronously on visibilitychange hidden via installStorageFlushListeners and stops after cleanup', async () => {
     resetBrowserStorageForTests()
     await hydrateStorageAccount(ACCOUNT)
@@ -1286,25 +1545,7 @@ describe('cross-tab changes', () => {
   it('does not let a peer broadcast clobber a pending local write or lower a monotonic key', async () => {
     // Pending local write wins while IndexedDB open is stalled:
     resetBrowserStorageForTests()
-    const hangingFactory = {
-      open: () => Object.assign(new EventTarget(), {
-        onblocked: null,
-        onupgradeneeded: null,
-        onsuccess: null,
-        onerror: null,
-        readyState: 'pending',
-        source: null,
-        transaction: null,
-        error: null,
-      }),
-      deleteDatabase: () => Object.assign(new EventTarget(), {
-        onblocked: null,
-        onsuccess: null,
-        onerror: null,
-        readyState: 'pending',
-      }),
-    } as unknown as IDBFactory
-    vi.stubGlobal('indexedDB', hangingFactory)
+    vi.stubGlobal('indexedDB', createHangingIdbFactory())
     setStorageAccountForTests(TEST_USER_ID)
     localStorageSet(SYNC_KEY, 'local')
     expect(peekKvPending(storedKeyFor(SYNC_KEY)!)).toBeDefined()
@@ -1333,6 +1574,90 @@ describe('cross-tab changes', () => {
       },
     ])
     expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(20)
+
+    // NaN broadcast must also be rejected for monotonic keys:
+    await announce([
+      {
+        k: storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!,
+        v: Number.NaN,
+        e: Date.now() + 60_000,
+      },
+    ])
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(20)
+  })
+
+  it('preserves device-scoped and incoming-account peer broadcasts arriving during prepareStorageAccount', async () => {
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, 10)
+    localStorageSet(KEY_WORKSPACE_MRU, ['ws-old'])
+    await flushStorageWrites()
+
+    resetBrowserStorageForTests()
+    const prepared = await prepareStorageAccount(ACCOUNT)
+    // Peer updates arrive after rows were fetched, before prepared.commit().
+    // Use a probe channel on the same bus to wait for broadcast delivery since
+    // `mirroredAccount` is still null until `commit()`.
+    let delivered = false
+    const probe = new BroadcastChannel('leapmux:browser-storage')
+    probe.onmessage = (event: MessageEvent<StorageBroadcast>) => {
+      if (event.data?.from === 'mid-hydration-probe')
+        delivered = true
+    }
+    const sender = new BroadcastChannel('leapmux:browser-storage')
+    try {
+      sender.postMessage({
+        from: 'another-tab',
+        changes: [
+          {
+            k: storedKeyFor(KEY_CHANNEL_RELAY_SEQ)!,
+            v: 15,
+            e: Date.now() + 60_000,
+          },
+          {
+            k: accountStorageKey(ACCOUNT, KEY_WORKSPACE_MRU),
+            v: ['ws-new'],
+            e: Date.now() + 60_000,
+          },
+        ],
+      })
+      sender.postMessage({ from: 'mid-hydration-probe', changes: [] })
+      await until('mid-hydration peer broadcast delivery', () => delivered)
+    }
+    finally {
+      probe.close()
+      sender.close()
+    }
+    prepared.commit()
+    setStorageAccount(ACCOUNT)
+
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(15)
+    expect(localStorageGet(KEY_WORKSPACE_MRU)).toEqual(['ws-new'])
+  })
+
+  it('allows a peer non-monotonic reset-after-delete broadcast to replace a corrupt high monotonic mirror value', async () => {
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, Number.POSITIVE_INFINITY)
+    await flushStorageWrites()
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(Number.POSITIVE_INFINITY)
+
+    // Simulate a peer tab resetting via localStorageRemove + localStorageSet(1)
+    // in one coalesced batch (which publishes replace: true).
+    const { seen, drain, stop } = recordPublished()
+    try {
+      localStorageRemove(KEY_CHANNEL_RELAY_SEQ)
+      localStorageSet(KEY_CHANNEL_RELAY_SEQ, 1)
+      await flushStorageWrites()
+      await drain()
+    }
+    finally {
+      stop()
+    }
+    const resetMsg = seen.find(msg => msg.changes?.some(c => c.k === storedKeyFor(KEY_CHANNEL_RELAY_SEQ)))
+    expect(resetMsg?.changes).toBeDefined()
+
+    // Now seed Tab A with corrupt Infinity and replay Tab B's published change.
+    localStorageSet(KEY_CHANNEL_RELAY_SEQ, Number.POSITIVE_INFINITY)
+    await flushStorageWrites()
+    await announce(resetMsg!.changes!)
+    expect(localStorageGet(KEY_CHANNEL_RELAY_SEQ)).toBe(1)
   })
 
   // Some embedded webviews expose the constructor and then refuse to construct

@@ -515,8 +515,10 @@ export const AuthProvider: ParentComponent = (props) => {
       // owns the mirror now, so publishing this one would point the namespace
       // at an account the mirror no longer holds -- which `setStorageAccount`
       // would refuse anyway, loudly, in the middle of a sign-in.
-      if (generation !== authGeneration || opts.isCurrent?.() === false || isRetiredDesktopSessionBinding(incomingBinding))
+      if (generation !== authGeneration || opts.isCurrent?.() === false || isRetiredDesktopSessionBinding(incomingBinding)) {
+        prepared.cancel()
         return false
+      }
       if (!prepared.commit())
         return false
     }

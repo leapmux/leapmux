@@ -416,33 +416,37 @@ describe('hasProjectedTreeFor', () => {
   it('tracks projection presence per workspace and memoizes hasProjectedTree across sibling workspace splits', async () => {
     await withTestBridge(async (harness) => {
       await createRoot(async (dispose) => {
-        const store = createTestLayoutStore('ws-active')
-        expect(store.hasProjectedTree()).toBe(true)
-        expect(store.hasProjectedTreeFor('ws-active')).toBe(true)
-        expect(store.hasProjectedTreeFor('ws-missing')).toBe(false)
-        expect(store.hasProjectedTreeFor('ws-other')).toBe(false)
+        try {
+          const store = createTestLayoutStore('ws-active')
+          expect(store.hasProjectedTree()).toBe(true)
+          expect(store.hasProjectedTreeFor('ws-active')).toBe(true)
+          expect(store.hasProjectedTreeFor('ws-missing')).toBe(false)
+          expect(store.hasProjectedTreeFor('ws-other')).toBe(false)
 
-        let runs = 0
-        createEffect(() => {
-          void store.hasProjectedTree()
-          runs++
-        })
-        await new Promise<void>(queueMicrotask)
-        expect(runs).toBe(1)
+          let runs = 0
+          createEffect(() => {
+            void store.hasProjectedTree()
+            runs++
+          })
+          await new Promise<void>(queueMicrotask)
+          expect(runs).toBe(1)
 
-        seedWorkspace(harness, 'ws-other', 'other-root')
-        const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
-        harness.pending.bootstrap({
-          ...confirmed,
-          currentEpoch: 1n,
-        })
-        expect(store.hasProjectedTreeFor('ws-other')).toBe(true)
+          seedWorkspace(harness, 'ws-other', 'other-root')
+          const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
+          harness.pending.bootstrap({
+            ...confirmed,
+            currentEpoch: 1n,
+          })
+          expect(store.hasProjectedTreeFor('ws-other')).toBe(true)
 
-        const bridge = getCRDTBridge()!
-        emitSplitTile(bridge, 'other-root', 'horizontal')
-        await new Promise<void>(queueMicrotask)
-        expect(runs, 'mutating another workspace must not wake active hasProjectedTree observers').toBe(1)
-        dispose()
+          const bridge = getCRDTBridge()!
+          emitSplitTile(bridge, 'other-root', 'horizontal')
+          await new Promise<void>(queueMicrotask)
+          expect(runs, 'mutating another workspace must not wake active hasProjectedTree observers').toBe(1)
+        }
+        finally {
+          dispose()
+        }
       })
     }, { workspaceId: 'ws-active', rootTileId: 'active-root' })
   })
@@ -452,31 +456,35 @@ describe('useLayoutFocusSweep', () => {
   it('preserves remembered focus before bootstrap and sweeps absent workspaces once bootstrapped', async () => {
     await withTestBridge(async (harness) => {
       await createRoot(async (dispose) => {
-        const stores = createTestTabStores('ws-seed')
-        const [bootstrapped, setBootstrapped] = createSignal(false)
-        useLayoutFocusSweep(stores.projection, stores.layoutStore, bootstrapped)
+        try {
+          const stores = createTestTabStores('ws-seed')
+          const [bootstrapped, setBootstrapped] = createSignal(false)
+          useLayoutFocusSweep(stores.projection, stores.layoutStore, bootstrapped)
 
-        stores.layoutStore.setFocusedTile('tile-w1', 'W1')
-        stores.layoutStore.setFocusedTile('tile-gone', 'W_gone')
-        await new Promise<void>(queueMicrotask)
+          stores.layoutStore.setFocusedTile('tile-w1', 'W1')
+          stores.layoutStore.setFocusedTile('tile-gone', 'W_gone')
+          await new Promise<void>(queueMicrotask)
 
-        // Non-null projection lacking W1 must not wipe focus while unbootstrapped.
-        expect(stores.layoutStore.focusedTileIdFor('W1')).toBe('tile-w1')
-        expect(stores.layoutStore.focusedTileIdFor('W_gone')).toBe('tile-gone')
+          // Non-null projection lacking W1 must not wipe focus while unbootstrapped.
+          expect(stores.layoutStore.focusedTileIdFor('W1')).toBe('tile-w1')
+          expect(stores.layoutStore.focusedTileIdFor('W_gone')).toBe('tile-gone')
 
-        // Deliver W1 (still without W_gone) and flip bootstrapped.
-        seedWorkspace(harness, 'W1', 'tile-w1')
-        const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
-        harness.pending.bootstrap({
-          ...confirmed,
-          currentEpoch: 1n,
-        })
-        setBootstrapped(true)
-        await new Promise<void>(queueMicrotask)
+          // Deliver W1 (still without W_gone) and flip bootstrapped.
+          seedWorkspace(harness, 'W1', 'tile-w1')
+          const { maxHlc: _, ...confirmed } = harness.pending.state.confirmedState
+          harness.pending.bootstrap({
+            ...confirmed,
+            currentEpoch: 1n,
+          })
+          setBootstrapped(true)
+          await new Promise<void>(queueMicrotask)
 
-        expect(stores.layoutStore.focusedTileIdFor('W1')).toBe('tile-w1')
-        expect(stores.layoutStore.focusedTileIdFor('W_gone')).toBeNull()
-        dispose()
+          expect(stores.layoutStore.focusedTileIdFor('W1')).toBe('tile-w1')
+          expect(stores.layoutStore.focusedTileIdFor('W_gone')).toBeNull()
+        }
+        finally {
+          dispose()
+        }
       })
     }, { workspaceId: 'ws-seed', rootTileId: 'seed-root' })
   })

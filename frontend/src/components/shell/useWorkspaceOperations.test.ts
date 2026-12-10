@@ -62,7 +62,7 @@ vi.mock('~/components/common/Toast', () => ({
 }))
 
 interface HarnessOpts {
-  onDeleteWorkspace?: (deletedId: string, nextId: string | null) => void
+  onDeleteWorkspace?: (deletedId: string) => void
 }
 
 /**
@@ -228,7 +228,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
 
       expect(mockDeleteWorkspace).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws-1' })
       expect(mockCleanupWorkspace).not.toHaveBeenCalled()
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
       expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
     }
     finally {
@@ -254,7 +254,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     try {
       await h.ops.deleteWorkspace('ws-1')
 
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
       expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
     }
     finally {
@@ -285,7 +285,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     try {
       await h.ops.deleteWorkspace('ws-1')
 
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
       expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Workspace deleted. Worker cleanup is pending.')
     }
     finally {
@@ -293,25 +293,14 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     }
   })
 
-  it('picks the next surviving non-archived MRU workspace before refreshing and evicts the deleted id', async () => {
+  it('evicts the deleted workspace from MRU, notifies onDeleteWorkspace, and refreshes lists', async () => {
     setStorageAccountForTests(TEST_USER_ID)
     localStorageSet(KEY_WORKSPACE_MRU, ['ws-3', 'ws-archived', 'ws-2', 'ws-1'])
     mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
 
-    const order: string[] = []
-    let currentWorkspaces = [
-      ws('ws-1'),
-      ws('ws-2'),
-      ws('ws-3'),
-      ws('ws-archived'),
-    ]
-    const onDeleteWorkspace = vi.fn(() => {
-      order.push('onDeleteWorkspace')
-    })
-    const onRefreshWorkspaces = vi.fn(async () => {
-      order.push('onRefreshWorkspaces')
-      currentWorkspaces = currentWorkspaces.filter(w => w.id !== 'ws-3')
-    })
+    const onDeleteWorkspace = vi.fn()
+    const onRefreshWorkspaces = vi.fn(async () => {})
+    const loadSections = vi.fn(async () => {})
 
     const h = createRoot((dispose) => {
       const sectionStore = createSectionStore()
@@ -328,10 +317,15 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
-          workspaces: () => currentWorkspaces,
+          workspaces: () => [
+            ws('ws-1'),
+            ws('ws-2'),
+            ws('ws-3'),
+            ws('ws-archived'),
+          ],
           activeWorkspaceId: () => 'ws-3',
           sectionStore,
-          loadSections: async () => {},
+          loadSections,
           onSelectWorkspace: () => {},
           onRefreshWorkspaces,
           onDeleteWorkspace,
@@ -340,8 +334,9 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     })
     try {
       await h.ops.deleteWorkspace('ws-3')
-      expect(order).toEqual(['onDeleteWorkspace', 'onRefreshWorkspaces'])
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-3', 'ws-2')
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-3')
+      expect(onRefreshWorkspaces).toHaveBeenCalledOnce()
+      expect(loadSections).toHaveBeenCalledOnce()
       expect(readWorkspaceMru()).toEqual(['ws-archived', 'ws-2', 'ws-1'])
     }
     finally {
@@ -349,56 +344,10 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
     }
   })
 
-  it('refreshes before calling onDeleteWorkspace with null when deleting the last surviving non-archived workspace', async () => {
-    setStorageAccountForTests(TEST_USER_ID)
-    localStorageSet(KEY_WORKSPACE_MRU, ['ws-1'])
-    mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
-
-    const order: string[] = []
-    const onDeleteWorkspace = vi.fn(() => {
-      order.push('onDeleteWorkspace')
-    })
-    const onRefreshWorkspaces = vi.fn(async () => {
-      order.push('onRefreshWorkspaces')
-    })
-
-    const h = createRoot((dispose) => {
-      const sectionStore = createSectionStore()
-      sectionStore.setSections([
-        section('s-progress', SectionType.WORKSPACES_IN_PROGRESS),
-      ])
-      sectionStore.setItems([
-        item('ws-1', 's-progress', 'a'),
-      ])
-      return {
-        dispose,
-        ops: useWorkspaceOperations({
-          workspaces: () => [
-            ws('ws-1'),
-          ],
-          activeWorkspaceId: () => 'ws-1',
-          sectionStore,
-          loadSections: async () => {},
-          onSelectWorkspace: () => {},
-          onRefreshWorkspaces,
-          onDeleteWorkspace,
-        }),
-      }
-    })
-    try {
-      await h.ops.deleteWorkspace('ws-1')
-      expect(order).toEqual(['onRefreshWorkspaces', 'onDeleteWorkspace'])
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', null)
-      expect(readWorkspaceMru()).toEqual([])
-    }
-    finally {
-      h.dispose()
-    }
-  })
-
-  it('falls back to the next item in the same section without throwing when no storage account is set', async () => {
+  it('completes delete cleanup without throwing when no storage account is set', async () => {
     mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
     const onDeleteWorkspace = vi.fn()
+    const onRefreshWorkspaces = vi.fn()
     resetStorageAccountForTests()
 
     const h = createRoot((dispose) => {
@@ -421,14 +370,15 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
           sectionStore,
           loadSections: async () => {},
           onSelectWorkspace: () => {},
-          onRefreshWorkspaces: () => {},
+          onRefreshWorkspaces,
           onDeleteWorkspace,
         }),
       }
     })
     try {
       await h.ops.deleteWorkspace('ws-1')
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1', 'ws-2')
+      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
+      expect(onRefreshWorkspaces).toHaveBeenCalledOnce()
     }
     finally {
       h.dispose()
@@ -1307,7 +1257,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
     h.dispose()
   })
 
-  it('evicts only succeeded deletes from MRU, targets the active deleted id, and skips finishDelete if all fail', async () => {
+  it('evicts only succeeded deletes from MRU, notifies onDeleteWorkspace for each succeeded id, and skips finishDelete if all fail', async () => {
     setStorageAccountForTests(TEST_USER_ID)
     localStorageSet(KEY_WORKSPACE_MRU, ['arch-1', 'arch-2', 'arch-3', 'ws-1'])
     mockDeleteWorkspace.mockImplementation(async (req) => {
@@ -1351,7 +1301,11 @@ describe('useWorkspaceOperations emptyArchive', () => {
     try {
       await h.ops.emptyArchive()
       expect(readWorkspaceMru()).toEqual(['arch-2', 'ws-1'])
-      expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('arch-1', 'ws-1')
+      expect(onDeleteWorkspace.mock.calls).toEqual([
+        ['arch-1'],
+        ['arch-3'],
+      ])
+      expect(onRefreshWorkspaces).toHaveBeenCalledOnce()
     }
     finally {
       h.dispose()
