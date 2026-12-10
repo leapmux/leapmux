@@ -1688,6 +1688,7 @@ func TestCleanupDrainsAlreadyPendingBlockingControl(t *testing.T) {
 		rootSink := svc.Output.sinkForAgent(rootID)
 		require.NotNil(t, rootSink)
 		svc.Output.NoteAgentProcessStarted(rootID)
+		svc.Output.WaitActivityRefreshes()
 		childSink := rootSink.ChildSink(childID)
 		childSink.SetTurnState(agent.TurnState{Active: true}, 1)
 		writer := &controlPublicationWriter{mockResponseWriter: mockResponseWriter{channelID: "cleanup-child"}}

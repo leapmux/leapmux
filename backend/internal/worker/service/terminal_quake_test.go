@@ -229,7 +229,11 @@ func TestQuakeTerminal_ShellExitClosesTheRow(t *testing.T) {
 	testutil.AssertEventually(t, func() bool {
 		return !svc.QuakeTerminals.Has(terminalID)
 	}, "the quake entry is deleted on exit")
-	assert.False(t, svc.Terminals.HasTerminal(terminalID), "the quake terminal leaves the manager too")
+	// closeQuakeTerminalOnShellExit runs asynchronously and removes the entry
+	// from QuakeTerminals (beginRetirement) before calling Terminals.RemoveTerminal.
+	testutil.AssertEventually(t, func() bool {
+		return !svc.Terminals.HasTerminal(terminalID)
+	}, "the quake terminal leaves the manager too")
 }
 
 // The mirror, and the reason the branch is keyed on is_quake: an ordinary

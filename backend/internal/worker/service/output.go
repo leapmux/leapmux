@@ -276,6 +276,10 @@ type OutputHandler struct {
 	// derivation's own rules should depend on.
 	processRunning func(rootAgentID string) bool
 
+	// afterTreeRowsRead runs in tests after refreshOwnedActivityTree reads the
+	// background-task snapshot and before it re-acquires the mutation lease.
+	afterTreeRowsRead func(rootAgentID string)
+
 	// treeChildren indexes the activity map by ROOT, so a tree refresh asks for
 	// one tree rather than walking every agent this worker ever published for.
 	// Derived from the rootAgentID that activityFor already records, written by

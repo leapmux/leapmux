@@ -108,6 +108,13 @@ type agentActivity struct {
 	acceptedTurnEnd    bool
 	exitedBeforeSettle bool
 
+	// childRetireGen increments on a root entry before any child under that root
+	// leaves h.activity. refreshOwnedActivityTree samples it before reading
+	// background-task rows and retries if it changed, so stale active rows cannot
+	// recreate a child entry that CleanupChildAgent or automatic retirement just
+	// deleted.
+	childRetireGen atomic.Uint64
+
 	// settleTimer runs the debounce window for a settle this entry derived but
 	// did not publish. See settleDelay.
 	//
@@ -667,6 +674,7 @@ func (h *OutputHandler) removeActivityLocked(removal *activityRemoval) bool {
 		activity.mu.Unlock()
 		return true
 	}
+	h.noteChildRetired(removal.agentID, removal.rootAgentID)
 	removed := h.activity.CompareAndDelete(removal.agentID, activity)
 	activity.mu.Unlock()
 	if removed {
@@ -715,10 +723,20 @@ func (h *OutputHandler) retireActivity(agentID string, st *agentActivity) {
 		return
 	}
 	rootAgentID := st.rootAgentID
+	h.noteChildRetired(agentID, rootAgentID)
 	removed := h.activity.CompareAndDelete(agentID, st)
 	st.mu.Unlock()
 	if removed {
 		h.removeActivityIndex(agentID, rootAgentID, st)
+	}
+}
+
+func (h *OutputHandler) noteChildRetired(agentID, rootAgentID string) {
+	if agentID == "" || rootAgentID == "" || agentID == rootAgentID {
+		return
+	}
+	if v, ok := h.activity.Load(rootAgentID); ok {
+		v.(*agentActivity).childRetireGen.Add(1)
 	}
 }
 
@@ -1302,41 +1320,57 @@ func (owner activityTreeOwner) current(h *OutputHandler) bool {
 func (h *OutputHandler) refreshOwnedActivityTree(owner activityTreeOwner, mode settleMode) {
 	rootAgentID := owner.rootAgentID
 	mutation := h.transcriptMutationMutex(rootAgentID)
-	mutation.RLock()
-	if !owner.current(h) {
-		mutation.RUnlock()
-		return
-	}
-	var cache *bgTaskCache
-	if h.queries != nil {
-		cache = h.bgTaskCache(rootAgentID)
-	}
-	mutation.RUnlock()
-
-	// ONE read for the whole tree, and ONE ticket: every tab here derives from
-	// the same instant, so they share the age that orders them against a
-	// concurrent refresh. Asking per tab reloaded the same list once for the
-	// root and once more for every child, and each tab then derived from a
-	// different instant.
-	seq := h.activitySeq.Add(1)
-	rows := h.backgroundTaskRowsIn(context.Background(), rootAgentID, cache)
-
-	mutation.RLock()
-	if !owner.current(h) {
-		mutation.RUnlock()
-		return
-	}
 	type activityRefreshTarget struct {
 		id    string
 		entry *agentActivity
 	}
-	childIDs := h.treeChildIDs(rootAgentID, rows)
-	targets := make([]activityRefreshTarget, 1, 1+len(childIDs))
-	targets[0] = activityRefreshTarget{id: rootAgentID, entry: owner.entry}
-	for _, childID := range childIDs {
-		targets = append(targets, activityRefreshTarget{id: childID, entry: h.activityFor(childID, rootAgentID)})
+	var (
+		seq     uint64
+		rows    []bgtask.Item
+		targets []activityRefreshTarget
+	)
+	for {
+		mutation.RLock()
+		if !owner.current(h) {
+			mutation.RUnlock()
+			return
+		}
+		var cache *bgTaskCache
+		if h.queries != nil {
+			cache = h.bgTaskCache(rootAgentID)
+		}
+		mutation.RUnlock()
+
+		// ONE read for the whole tree, and ONE ticket: every tab here derives from
+		// the same instant, so they share the age that orders them against a
+		// concurrent refresh. Asking per tab reloaded the same list once for the
+		// root and once more for every child, and each tab then derived from a
+		// different instant.
+		retireGen := owner.entry.childRetireGen.Load()
+		seq = h.activitySeq.Add(1)
+		rows = h.backgroundTaskRowsIn(context.Background(), rootAgentID, cache)
+		if h.afterTreeRowsRead != nil {
+			h.afterTreeRowsRead(rootAgentID)
+		}
+
+		mutation.RLock()
+		if !owner.current(h) {
+			mutation.RUnlock()
+			return
+		}
+		if owner.entry.childRetireGen.Load() != retireGen {
+			mutation.RUnlock()
+			continue
+		}
+		childIDs := h.treeChildIDs(rootAgentID, rows)
+		targets = make([]activityRefreshTarget, 1, 1+len(childIDs))
+		targets[0] = activityRefreshTarget{id: rootAgentID, entry: owner.entry}
+		for _, childID := range childIDs {
+			targets = append(targets, activityRefreshTarget{id: childID, entry: h.activityFor(childID, rootAgentID)})
+		}
+		mutation.RUnlock()
+		break
 	}
-	mutation.RUnlock()
 
 	for _, target := range targets {
 		inputs := h.externalActivityInputs(target.id, rootAgentID, rows)

@@ -616,3 +616,256 @@ func TestChildRetirementWatcherPreservesReplacementProgressOnTheWire(t *testing.
 	assert.True(t, receivedPositive)
 	assert.Equal(t, int64(23), latestThinking, "a retirement clear must not carry a later revision than replacement progress")
 }
+
+func TestStaleTreeRefreshDoesNotResurrectCleanedUpChild(t *testing.T) {
+	t.Parallel()
+
+	t.Run("after rows read with CleanupChildAgent", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		const rootID = "stale-tree-cleanup-root"
+		svc, parent, childID := setupRunningSubagent(t, rootID, bgtask.StatusRunning)
+		svc.Output.processRunning = func(string) bool { return true }
+		svc.Output.NoteAgentProcessStarted(rootID)
+		svc.Output.WaitActivityRefreshes()
+
+		rec := watchActivity(t, svc, childID)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var paused atomic.Bool
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		svc.Output.afterTreeRowsRead = func(string) {
+			if paused.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		}
+
+		refreshed := make(chan struct{})
+		go func() {
+			defer close(refreshed)
+			svc.Output.refreshActivityTree(rootID, settleImmediate)
+		}()
+		t.Cleanup(func() {
+			unblock()
+			<-refreshed
+		})
+
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("refreshActivityTree did not pause after reading background tasks")
+		}
+
+		require.NoError(t, parent.CloseBackgroundTask("task-1", bgtask.StatusSucceeded))
+		parent.CleanupChildAgent(childID)
+		_, present := svc.Output.activity.Load(childID)
+		require.False(t, present, "cleanup must remove the child activity entry")
+
+		unblock()
+		select {
+		case <-refreshed:
+		case <-ctx.Done():
+			t.Fatal("stale refreshActivityTree did not finish")
+		}
+
+		_, resurrected := svc.Output.activity.Load(childID)
+		assert.False(t, resurrected, "stale tree refresh must not resurrect a cleaned-up child entry")
+		assert.NotContains(t, svc.Output.treeChildIDs(rootID, nil), childID,
+			"stale tree refresh must not re-index a cleaned-up child")
+		busy := rec.busyStates()
+		require.NotEmpty(t, busy)
+		assert.False(t, busy[len(busy)-1], "stale tree refresh must not publish WORKING after IDLE")
+	})
+
+	t.Run("after rows read with automatic retirement", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		const rootID = "stale-tree-retire-root"
+		svc, parent, childID := setupRunningSubagent(t, rootID, bgtask.StatusRunning)
+		svc.Output.processRunning = func(string) bool { return true }
+		settles := holdSettles(t, svc.Output)
+		svc.Output.NoteAgentProcessStarted(rootID)
+		svc.Output.WaitActivityRefreshes()
+		svc.Output.setTurnActive(rootID, rootID, true)
+		require.True(t, svc.Output.AgentActivitySnapshot(childID, rootID).Working())
+
+		rec := watchActivity(t, svc, childID)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var paused atomic.Bool
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		svc.Output.afterTreeRowsRead = func(string) {
+			if paused.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		}
+
+		refreshed := make(chan struct{})
+		go func() {
+			defer close(refreshed)
+			svc.Output.refreshActivityTree(rootID, settleImmediate)
+		}()
+		t.Cleanup(func() {
+			unblock()
+			<-refreshed
+		})
+
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("refreshActivityTree did not pause after reading background tasks")
+		}
+
+		require.NoError(t, parent.CloseBackgroundTask("task-1", bgtask.StatusSucceeded))
+		require.Equal(t, 1, settles.close(), "closing the task settles and retires the child")
+		_, present := svc.Output.activity.Load(childID)
+		require.False(t, present, "automatic retirement must remove the finished child entry")
+
+		unblock()
+		select {
+		case <-refreshed:
+		case <-ctx.Done():
+			t.Fatal("stale refreshActivityTree did not finish")
+		}
+
+		_, resurrected := svc.Output.activity.Load(childID)
+		assert.False(t, resurrected, "stale tree refresh must not resurrect an automatically retired child")
+		assert.NotContains(t, svc.Output.treeChildIDs(rootID, nil), childID,
+			"stale tree refresh must not re-index an automatically retired child")
+		busy := rec.busyStates()
+		require.NotEmpty(t, busy)
+		assert.False(t, busy[len(busy)-1], "stale tree refresh must not publish WORKING after retirement")
+	})
+
+	t.Run("after targets built with CleanupChildAgent", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		const rootID = "stale-tree-target-root"
+		svc, parent, childID := setupRunningSubagent(t, rootID, bgtask.StatusRunning)
+		svc.Output.processRunning = func(string) bool { return true }
+		svc.Output.NoteAgentProcessStarted(rootID)
+		svc.Output.WaitActivityRefreshes()
+
+		rec := watchActivity(t, svc, childID)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var calls atomic.Int32
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		// Call 1 is the root target; call 2 is the child target inside the target loop.
+		// Returning false simulates a process-exit refresh whose derived state differs
+		// from the already-published WORKING state.
+		svc.Output.processRunning = func(string) bool {
+			if calls.Add(1) == 2 {
+				close(entered)
+				<-release
+			}
+			return false
+		}
+
+		refreshed := make(chan struct{})
+		go func() {
+			defer close(refreshed)
+			svc.Output.refreshActivityTree(rootID, settleImmediate)
+		}()
+		t.Cleanup(func() {
+			unblock()
+			<-refreshed
+		})
+
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("refreshActivityTree did not reach child externalActivityInputs")
+		}
+
+		parent.CleanupChildAgent(childID)
+		_, present := svc.Output.activity.Load(childID)
+		require.False(t, present, "cleanup must remove the child activity entry")
+
+		unblock()
+		select {
+		case <-refreshed:
+		case <-ctx.Done():
+			t.Fatal("stale refreshActivityTree did not finish")
+		}
+
+		_, resurrected := svc.Output.activity.Load(childID)
+		assert.False(t, resurrected, "stale target loop must not recreate the child entry")
+		assert.Empty(t, rec.busyStates(), "stale target loop must not publish for a cleaned-up child")
+	})
+
+	t.Run("retried refresh still updates surviving sibling", func(t *testing.T) {
+		t.Parallel()
+		ctx := testutil.DeadlineContext(t)
+		const rootID = "stale-tree-sibling-root"
+		svc, parent, retiredChildID := setupRunningSubagent(t, rootID, bgtask.StatusRunning)
+		survivingChildID, err := parent.EnsureChildAgent(agent.ChildAgentSpec{
+			RegistryRole:     bgtask.RoleChildTask,
+			SpawnSpanID:      "spawn-span-2",
+			ProviderChildKey: "task-2",
+			Title:            "surviving sibling",
+		})
+		require.NoError(t, err)
+		require.NoError(t, parent.UpsertBackgroundTask(bgtask.Upsert{
+			RowKey:       "task-2",
+			Role:         bgtask.RoleChildTask,
+			Title:        "surviving sibling",
+			Status:       bgtask.StatusRunning,
+			ChildAgentID: survivingChildID,
+		}))
+		svc.Output.processRunning = func(string) bool { return true }
+		svc.Output.NoteAgentProcessStarted(rootID)
+		svc.Output.WaitActivityRefreshes()
+		svc.Output.ForgetActivity(survivingChildID)
+		_, survivingBefore := svc.Output.activity.Load(survivingChildID)
+		require.False(t, survivingBefore, "precondition: surviving sibling entry is absent before refresh")
+
+		entered, release := make(chan struct{}), make(chan struct{})
+		var paused atomic.Bool
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		svc.Output.afterTreeRowsRead = func(string) {
+			if paused.CompareAndSwap(false, true) {
+				close(entered)
+				<-release
+			}
+		}
+
+		refreshed := make(chan struct{})
+		go func() {
+			defer close(refreshed)
+			svc.Output.refreshActivityTree(rootID, settleImmediate)
+		}()
+		t.Cleanup(func() {
+			unblock()
+			<-refreshed
+		})
+
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("refreshActivityTree did not pause after reading background tasks")
+		}
+
+		require.NoError(t, parent.CloseBackgroundTask("task-1", bgtask.StatusSucceeded))
+		parent.CleanupChildAgent(retiredChildID)
+		_, present := svc.Output.activity.Load(retiredChildID)
+		require.False(t, present, "cleanup must remove the retired child entry")
+
+		unblock()
+		select {
+		case <-refreshed:
+		case <-ctx.Done():
+			t.Fatal("retried refreshActivityTree did not finish")
+		}
+
+		_, resurrected := svc.Output.activity.Load(retiredChildID)
+		assert.False(t, resurrected, "retried refresh must not resurrect the retired child")
+		_, survivingPresent := svc.Output.activity.Load(survivingChildID)
+		assert.True(t, survivingPresent, "retried refresh must still populate the surviving active sibling")
+		assert.True(t, svc.Output.AgentActivitySnapshot(survivingChildID, rootID).Working(),
+			"surviving sibling must stay WORKING")
+	})
+}

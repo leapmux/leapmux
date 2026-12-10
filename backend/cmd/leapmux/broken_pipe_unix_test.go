@@ -5,10 +5,12 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -31,11 +33,13 @@ const childTimeout = 60 * time.Second
 // lostStderrProcess is a running command whose stderr the test can revoke the
 // way a dead pipe peer does.
 type lostStderrProcess struct {
-	cmd    *exec.Cmd
-	stderr *os.File
-	output testutil.LogBuffer
-	exited chan error
-	reaped chan struct{}
+	cmd        *exec.Cmd
+	stderr     *os.File
+	output     testutil.LogBuffer
+	exited     chan error
+	waited     chan struct{}
+	reaped     chan struct{}
+	stderrDone chan struct{}
 }
 
 // isolatedChildEnv returns a copy of os.Environ() with a per-test sandboxed
@@ -73,28 +77,40 @@ func isolatedChildEnv(t *testing.T) []string {
 // stderr on a pipe the test holds the read end of.
 func startWithStderrPipe(t *testing.T, extraEnv []string, args ...string) *lostStderrProcess {
 	t.Helper()
-	stderrR, stderrW, err := os.Pipe()
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = stderrR.Close(); _ = stderrW.Close() })
 	cmd := exec.Command(os.Args[0], args...)
 	if extraEnv != nil {
 		cmd.Env = extraEnv
 	} else {
 		cmd.Env = append(os.Environ(), runMainEnv+"=1")
 	}
+	return startCommandWithStderrPipe(t, cmd, nil)
+}
+
+func startCommandWithStderrPipe(t *testing.T, cmd *exec.Cmd, wrapReader func(io.Reader) io.Reader) *lostStderrProcess {
+	t.Helper()
+	stderrR, stderrW, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stderrR.Close(); _ = stderrW.Close() })
 	cmd.Stdout = &bytes.Buffer{}
 	cmd.Stderr = stderrW
 	require.NoError(t, cmd.Start())
 	// The child holds its inherited writer copy; drop ours.
 	_ = stderrW.Close()
 	p := &lostStderrProcess{
-		cmd:    cmd,
-		stderr: stderrR,
-		exited: make(chan error, 1),
-		reaped: make(chan struct{}),
+		cmd:        cmd,
+		stderr:     stderrR,
+		exited:     make(chan error, 1),
+		waited:     make(chan struct{}),
+		reaped:     make(chan struct{}),
+		stderrDone: make(chan struct{}),
 	}
-	reader := bufio.NewReader(stderrR)
+	var src io.Reader = stderrR
+	if wrapReader != nil {
+		src = wrapReader(src)
+	}
+	reader := bufio.NewReader(src)
 	go func() {
+		defer close(p.stderrDone)
 		for {
 			line, readErr := reader.ReadString('\n')
 			_, _ = p.output.Write([]byte(line))
@@ -104,11 +120,18 @@ func startWithStderrPipe(t *testing.T, extraEnv []string, args ...string) *lostS
 		}
 	}()
 	go func() {
-		p.exited <- cmd.Wait()
+		waitErr := cmd.Wait()
+		close(p.waited)
+		// cmd.Wait does not join our stderrR reader goroutine when cmd.Stderr is
+		// an *os.File. Wait for EOF (or loseStderr closing stderrR) before
+		// signaling exited so callers reading p.output observe every final log.
+		<-p.stderrDone
+		p.exited <- waitErr
 		close(p.reaped)
 	}()
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
+		_ = stderrR.Close()
 		// reaped, not exited: the exit value may already be consumed, and
 		// cleanup must not wait for a second one.
 		<-p.reaped
@@ -192,4 +215,57 @@ func TestCommandsSurviveALostStderrDuringShutdown(t *testing.T) {
 		p.loseStderr(t)
 		p.signalThenRequireCleanExit(t, syscall.SIGTERM)
 	})
+}
+
+type gatedReader struct {
+	r       io.Reader
+	release <-chan struct{}
+	once    func()
+}
+
+func (g *gatedReader) Read(p []byte) (int, error) {
+	g.once()
+	<-g.release
+	return g.r.Read(p)
+}
+
+func TestStartWithStderrPipeDrainsOutputBeforeExited(t *testing.T) {
+	t.Parallel()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	cmd := exec.Command("/bin/sh", "-c", `printf 'final-stderr-line\n' >&2`)
+	p := startCommandWithStderrPipe(t, cmd, func(r io.Reader) io.Reader {
+		return &gatedReader{
+			r:       r,
+			release: release,
+			once:    func() { enteredOnce.Do(func() { close(entered) }) },
+		}
+	})
+
+	<-entered
+	// Wait until cmd.Wait has returned while the stderr reader is still blocked.
+	select {
+	case <-p.waited:
+	case <-time.After(childTimeout):
+		t.Fatal("child command did not exit")
+	}
+	select {
+	case exitErr := <-p.exited:
+		t.Fatalf("exited delivered (%v) before stderr reader finished draining; output=%q", exitErr, p.output.String())
+	default:
+	}
+
+	unblock()
+	select {
+	case exitErr := <-p.exited:
+		require.NoError(t, exitErr)
+	case <-time.After(childTimeout):
+		t.Fatal("child command did not report exit after releasing stderr reader")
+	}
+	require.Contains(t, p.output.String(), "final-stderr-line",
+		"exited must wait until buffered stderr lines reach p.output")
 }
