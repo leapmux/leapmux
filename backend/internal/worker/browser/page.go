@@ -62,8 +62,10 @@ type Page struct {
 	canGoBack    bool
 	canGoForward bool
 	mainFrameID  cdp.FrameID
-	// browserTargetURL is the last URL from the browser's Target domain.
-	// The renderer can update url before the browser commits its history.
+	// browserTargetURL is the last URL from a browser Target event
+	// (Target.targetCreated or Target.targetInfoChanged). The renderer can
+	// update url before the browser commits its history, and
+	// Target.getTargetInfo can return a pending navigation's visible URL.
 	browserTargetURL string
 	// metadataRevision changes when a target update arrives or a title read
 	// starts. A later update or read supersedes earlier reads.
@@ -813,8 +815,8 @@ func (p *Page) runTitleRefresh() {
 	}
 }
 
-// refreshTitle reads the title and URL of the page's target. An update or
-// read that starts later can supersede this read before its reply arrives.
+// refreshTitle reads the title of the page's target. An update or read that
+// starts later can supersede this read before its reply arrives.
 func (p *Page) refreshTitle() {
 	p.s.mu.Lock()
 	revision := p.currentMetadataRevisionLocked()

@@ -726,11 +726,14 @@ func (s *Session) checkOpening(ctx context.Context, flight *sessionOpen, proc *b
 // pageOpening reserves one pre-attach page slot and records a target end before
 // the target is attached as a Page in s.pages.
 type pageOpening struct {
-	proc             *browserProcess
-	target           target.ID
-	ended            bool
-	end              pageEnd
-	targetInfo       *target.Info
+	proc       *browserProcess
+	target     target.ID
+	ended      bool
+	end        pageEnd
+	targetInfo *target.Info
+	// browserTargetURL holds the last URL confirmed by a Target event
+	// (targetCreated or targetInfoChanged), never a Target.getTargetInfo poll.
+	browserTargetURL string
 	metadataRevision uint64
 	cleanupPending   bool
 	// waitingFor owns a popup until its initial session open publishes.
@@ -782,7 +785,9 @@ func (s *Session) publishPageLocked(opening *pageOpening, p *Page) error {
 	}
 	if info := opening.targetInfo; info != nil && info.URL == p.url {
 		p.title = stripNUL(info.Title)
-		p.browserTargetURL = info.URL
+	}
+	if opening.browserTargetURL != "" && opening.browserTargetURL == p.url {
+		p.browserTargetURL = opening.browserTargetURL
 	}
 	p.metadataRevision = opening.metadataRevision
 	delete(s.pageOpenings, opening)
@@ -1239,6 +1244,7 @@ func (s *Session) onTargetCreated(proc *browserProcess, info *target.Info) {
 	opening := s.reservePageLocked(proc)
 	opening.target = info.TargetID
 	opening.targetInfo = info
+	opening.browserTargetURL = info.URL
 	opening.waitingFor = waitingFor
 	s.mu.Unlock()
 	if waitingFor == nil {
@@ -1574,28 +1580,41 @@ func (s *Session) onTargetInfoChanged(proc *browserProcess, info *target.Info) {
 	s.finishTargetInfoUpdate(refreshHistory, refreshTitle, changed)
 }
 
+// updateTargetInfoLocked applies target metadata from a Target.targetInfoChanged
+// event (fromEvent=true) or a Target.getTargetInfo poll (fromEvent=false).
+// Target.getTargetInfo reads Chromium's WebContents::GetVisibleURL(), which can
+// return a pending navigation's URL before NavigationController commits it; only
+// Target.targetInfoChanged updates p.url, browserTargetURL, and history refreshes.
 func (s *Session) updateTargetInfoLocked(proc *browserProcess, info *target.Info, fromEvent bool) (refreshHistory, refreshTitle *Page, changed bool) {
 	for opening := range s.pageOpenings {
 		if opening.proc == proc && opening.target == info.TargetID {
 			opening.metadataRevision++
 			opening.targetInfo = info
+			if fromEvent {
+				opening.browserTargetURL = info.URL
+			}
 			return nil, nil, false
 		}
 	}
 	if p := s.pageByTargetLocked(info.TargetID); p != nil && p.proc == proc {
 		p.metadataRevision++
 		title := stripNUL(info.Title)
-		changed = p.title != title || p.url != info.URL
+		changed = p.title != title
 		p.title = title
-		p.url = info.URL
+		if fromEvent && p.url != info.URL {
+			changed = true
+			p.url = info.URL
+		}
 		if p.preparing {
-			p.browserTargetURL = info.URL
+			if fromEvent {
+				p.browserTargetURL = info.URL
+			}
 			if !s.pageVisibleLocked(p) {
 				changed = false
 			}
 			return nil, nil, changed
 		}
-		if p.browserTargetURL != info.URL {
+		if fromEvent && p.browserTargetURL != info.URL {
 			p.browserTargetURL = info.URL
 			refreshHistory = p
 		}

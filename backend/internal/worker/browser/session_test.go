@@ -756,6 +756,171 @@ func TestSessionReadsCommittedHistoryAfterTheRendererReportsTheSameURL(t *testin
 	})
 }
 
+func TestTargetInfoReadDuringPendingNavigationDoesNotSuppressCommittedHistoryRefresh(t *testing.T) {
+	t.Parallel()
+
+	t.Run("published page", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s := f.session("tab-pending-gettargetinfo", "")
+		f.open(s)
+		p := pageOf(t, s, "p1")
+		const nextURL = "https://example.com/a"
+
+		var committed atomic.Bool
+		f.server.hook("Page.getNavigationHistory", func(json.RawMessage) (any, error) {
+			if !committed.Load() {
+				return map[string]any{
+					"currentIndex": 0,
+					"entries": []any{
+						map[string]any{"id": 1, "url": AboutBlank, "transitionType": "auto_toplevel"},
+					},
+				}, nil
+			}
+			return map[string]any{
+				"currentIndex": 1,
+				"entries": []any{
+					map[string]any{"id": 1, "url": AboutBlank, "transitionType": "auto_toplevel"},
+					map[string]any{"id": 2, "url": nextURL, "transitionType": "typed"},
+				},
+			}, nil
+		})
+		// Chromium's Target.getTargetInfo reads WebContents::GetVisibleURL(), which
+		// already returns a pending navigation's URL before NavigationController commits.
+		f.server.hook("Target.getTargetInfo", func(json.RawMessage) (any, error) {
+			return map[string]any{"targetInfo": &target.Info{
+				TargetID: p.targetID, Type: "page", URL: nextURL, Title: AboutBlank,
+				Attached: true, BrowserContextID: cdp.BrowserContextID(contextOf(s)),
+			}}, nil
+		})
+
+		p.refreshTitle()
+		assert.Equal(t, AboutBlank, s.Pages()[0].GetUrl(), "uncommitted URL from Target.getTargetInfo must not replace committed URL")
+		assert.False(t, s.Pages()[0].GetCanGoBack())
+
+		before := f.server.called("Page.getNavigationHistory")
+		f.server.emit(p.sessionID, "Page.frameNavigated", map[string]any{"frame": map[string]any{
+			"id": "frame-1", "loaderId": "loader-a", "url": nextURL,
+		}})
+		eventually(t, "renderer history read before browser commit to finish", func() bool {
+			p.historyReads.mu.Lock()
+			defer p.historyReads.mu.Unlock()
+			return !p.historyReads.running && f.server.called("Page.getNavigationHistory") >= before+1
+		})
+		assert.False(t, s.Pages()[0].GetCanGoBack(), "browser has not committed history yet")
+
+		committed.Store(true)
+		f.server.emit("", "Target.targetInfoChanged", map[string]any{"targetInfo": map[string]any{
+			"targetId": string(p.targetID), "type": "page", "title": "example.com", "url": nextURL,
+			"attached": true, "canAccessOpener": false, "browserContextId": contextOf(s),
+		}})
+		eventually(t, "Back to become available after browser commits navigation", func() bool {
+			return s.Pages()[0].GetCanGoBack()
+		})
+	})
+
+	t.Run("opening page before publish", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		const nextURL = "https://example.com/a"
+		s, err := f.m.Session(t.Context(), SessionKey{TabID: "tab-opening-pending-gettargetinfo", URL: nextURL})
+		require.NoError(t, err)
+
+		var targetID, sessionID atomic.Value
+		var committed atomic.Bool
+		titleReadDone := make(chan struct{})
+		titleReadOnce := sync.OnceFunc(func() { close(titleReadDone) })
+		f.server.hook("Target.createTarget", func(params json.RawMessage) (any, error) {
+			res, err := f.server.defaultAnswer("Target.createTarget", params)
+			if err == nil {
+				targetID.Store(res.(map[string]any)["targetId"].(string))
+			}
+			return res, err
+		})
+		f.server.hook("Target.attachToTarget", func(params json.RawMessage) (any, error) {
+			res, err := f.server.defaultAnswer("Target.attachToTarget", params)
+			if err == nil {
+				sessionID.Store(res.(map[string]any)["sessionId"].(string))
+			}
+			return res, err
+		})
+		f.server.hook("Page.getNavigationHistory", func(json.RawMessage) (any, error) {
+			if !committed.Load() {
+				return map[string]any{
+					"currentIndex": 0,
+					"entries": []any{
+						map[string]any{"id": 1, "url": AboutBlank, "transitionType": "auto_toplevel"},
+					},
+				}, nil
+			}
+			return map[string]any{
+				"currentIndex": 1,
+				"entries": []any{
+					map[string]any{"id": 1, "url": AboutBlank, "transitionType": "auto_toplevel"},
+					map[string]any{"id": 2, "url": nextURL, "transitionType": "typed"},
+				},
+			}, nil
+		})
+		f.server.hook("Target.getTargetInfo", func(params json.RawMessage) (any, error) {
+			var req target.GetTargetInfoParams
+			_ = json.Unmarshal(params, &req)
+			titleReadOnce()
+			return map[string]any{"targetInfo": &target.Info{
+				TargetID: req.TargetID, Type: "page", URL: nextURL, Title: AboutBlank,
+				Attached: true, BrowserContextID: cdp.BrowserContextID(contextOf(s)),
+			}}, nil
+		})
+		f.server.hook("Page.navigate", func(params json.RawMessage) (any, error) {
+			res, err := f.server.defaultAnswer("Page.navigate", params)
+			if err != nil {
+				return nil, err
+			}
+			sid := sessionID.Load().(string)
+			loaderID := res.(map[string]any)["loaderId"].(string)
+			// Trigger about:blank's load lifecycle refresh while nextURL is pending,
+			// wait for it to record on the opening, then commit frameNavigated before
+			// the browser commits history.
+			f.server.emit(sid, "Page.lifecycleEvent", map[string]any{
+				"frameId": "frame-1", "loaderId": "initial", "name": "load", "timestamp": 1,
+			})
+			testutil.Receive(t, titleReadDone, "opening Target.getTargetInfo to return pending URL")
+			// Wait until updateTargetInfoLocked records the Target.getTargetInfo reply on the opening.
+			eventually(t, "opening targetInfo to be populated by refreshTitle", func() bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				for opening := range s.pageOpenings {
+					if opening.targetInfo != nil && opening.targetInfo.URL == nextURL {
+						return true
+					}
+				}
+				return false
+			})
+			f.server.emit(sid, "Page.frameNavigated", map[string]any{
+				"frame": map[string]any{"id": "frame-1", "loaderId": loaderID, "url": nextURL, "mimeType": "text/html"},
+			})
+			return res, nil
+		})
+
+		require.NoError(t, s.EnsureOpen(testutil.DeadlineContext(t)))
+		p := pageOf(t, s, "p1")
+		eventually(t, "initial renderer history read to settle", func() bool {
+			p.historyReads.mu.Lock()
+			defer p.historyReads.mu.Unlock()
+			return !p.historyReads.running
+		})
+		assert.False(t, s.Pages()[0].GetCanGoBack(), "browser has not committed history yet")
+
+		committed.Store(true)
+		f.server.emit("", "Target.targetInfoChanged", map[string]any{"targetInfo": map[string]any{
+			"targetId": targetID.Load().(string), "type": "page", "title": "example.com", "url": nextURL,
+			"attached": true, "canAccessOpener": false, "browserContextId": contextOf(s),
+		}})
+		eventually(t, "Back to become available after browser commits navigation", func() bool {
+			return s.Pages()[0].GetCanGoBack()
+		})
+	})
+}
+
 func TestSessionConsoleQueries(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)

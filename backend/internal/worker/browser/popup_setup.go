@@ -32,7 +32,10 @@ func (s *Session) preparePopup(opening *pageOpening) (*Page, error) {
 	p.preparing = true
 	p.metadataRevision = opening.metadataRevision
 	if info := opening.targetInfo; info != nil && info.URL != "" {
-		p.url, p.title, p.browserTargetURL = info.URL, stripNUL(info.Title), info.URL
+		p.url, p.title = info.URL, stripNUL(info.Title)
+	}
+	if opening.browserTargetURL != "" {
+		p.browserTargetURL = opening.browserTargetURL
 	}
 	delete(s.pageOpenings, opening)
 	s.pages[p.id] = p
