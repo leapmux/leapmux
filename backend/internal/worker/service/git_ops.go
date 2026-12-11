@@ -431,13 +431,34 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 
+	// Run the read-only containment walk and removal policy check before
+	// taking the repository-wide index lock so large working trees do not block
+	// concurrent Git operations across sibling worktrees.
+	policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, info, policyEvalOptions{
+		hardBlocksOnly:    r.GetForce(),
+		needStatusDetails: false,
+	})
+	if policyErr != nil {
+		sendInternalError(sender, policyErr.Error())
+		return
+	}
+	if policy.hardBlock != "" {
+		sendFailedPrecondition(sender, policy.hardBlock)
+		return
+	}
+	if !r.GetForce() && len(policy.forceReasons) > 0 {
+		sendFailedPrecondition(sender, fmt.Sprintf("%s. Pass --force to remove it anyway", formatForceRemovalRequired(policy.forceReasons)))
+		return
+	}
+
 	var (
 		preconditionErr error
 		internalErr     error
 		branchCleanup   *leapmuxv1.WorktreeBranchCleanup
 	)
-	// The policy check, merge check, removal, and branch deletion run under one
-	// index lock, so the state that the checks read is the state that goes.
+	// The live identity/lock re-check, merge check, removal, and branch
+	// deletion run under one index lock, so the state verified here is the
+	// state removed.
 	_ = svc.withGitIndexLock(info.CommonDir, func() error {
 		liveInfo, probeErr := queryGitPathInfo(ctx, info.TopLevel)
 		if probeErr != nil {
@@ -453,22 +474,11 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			preconditionErr = errSelectedWorktreeChanged
 			return nil
 		}
-		containment, contErr := svc.observeReviewedCheckout(ctx, liveInfo.TopLevel, nil, nil)
-		if contErr != nil {
-			internalErr = contErr
+		if lockReason, lockErr := svc.worktreeRemovalBlockedReason(ctx, liveInfo.TopLevel, liveInfo); lockErr != nil {
+			internalErr = lockErr
 			return nil
-		}
-		policy, policyErr := svc.evaluateWorktreeRemovalPolicy(ctx, liveInfo, containment, false)
-		if policyErr != nil {
-			internalErr = policyErr
-			return nil
-		}
-		if policy.hardBlock != "" {
-			preconditionErr = errors.New(policy.hardBlock)
-			return nil
-		}
-		if !r.GetForce() && len(policy.forceReasons) > 0 {
-			preconditionErr = fmt.Errorf("%s. Pass --force to remove it anyway", formatForceRemovalRequired(policy.forceReasons))
+		} else if lockReason != "" {
+			preconditionErr = errors.New(lockReason)
 			return nil
 		}
 		// Through the common directory, HEAD is the main checkout's HEAD. Inside
@@ -491,12 +501,15 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			wt := db.Worktree{WorktreePath: liveInfo.TopLevel, RepoRoot: liveInfo.RepoRoot, RepoGitDir: liveInfo.CommonDir}
 			if _, statErr := os.Stat(liveInfo.TopLevel); !errors.Is(statErr, os.ErrNotExist) || svc.gitStillListsWorktree(ctx, wt) {
 				msg := removeErr.Error()
-				if native := nativeGitExit(removeErr); native != nil && native.ExitCode() == 128 &&
-					strings.Contains(strings.ToLower(string(native.Stderr)), "contains modified or untracked files") {
-					preconditionErr = errors.New(msg)
-				} else {
-					internalErr = errors.New(msg)
+				if native := nativeGitExit(removeErr); native != nil && native.ExitCode() == 128 {
+					lower := strings.ToLower(string(native.Stderr))
+					if strings.Contains(lower, "contains modified or untracked files") ||
+						strings.Contains(lower, "working trees containing submodules") {
+						preconditionErr = errors.New(msg)
+						return nil
+					}
 				}
+				internalErr = errors.New(msg)
 				return nil
 			}
 		}

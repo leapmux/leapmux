@@ -647,7 +647,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               tabs={state.tabs}
               affectedTabs={state.worktreeTabReview?.tabs}
               closeWorktreeTabsKeeping={() => props.tabOps.closeWorktreeTabsKeeping(state.workerId, state.gitToplevel, state.worktreeTabReview, refresh)}
-              closeReviewedWorktree={(workerId, path, selectionId, force) => props.tabOps.closeReviewedWorktree(workerId, path, selectionId, force, state.worktreeTabReview, refresh)}
+              closeReviewedWorktree={options => props.tabOps.closeReviewedWorktree({ ...options, reviewed: state.worktreeTabReview, onRefresh: refresh })}
               checkActivity={props.busyProbe.checkMany}
               onBranchChanged={newBranch => props.onBranchChanged?.(state, newBranch)}
               onClose={() => {

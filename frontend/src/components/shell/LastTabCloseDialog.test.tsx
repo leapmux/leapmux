@@ -688,4 +688,17 @@ describe('LastTabCloseDialog', () => {
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
     expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeDisabled()
   })
+
+  it('suppresses the clean summary when force reasons mark contents uninspected', () => {
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      hasUncommittedChanges: false,
+      unpushedCommitCount: 0,
+      upstreamExists: true,
+      worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+    }))
+    expect(screen.getByTestId('worktree-force-warning')).toBeInTheDocument()
+    expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+  })
 })

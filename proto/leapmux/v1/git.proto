@@ -486,13 +486,9 @@ message GetGitWorktreeResponse {
 // want to see it.
 message InspectBranchDeletionRequest {
   string path = 1;             // working directory of the branch group
-  // Optional branch label the caller already holds, such as the branch
-  // argument of a CLI command. The Worker starts the status snapshot from
-  // this label in parallel with its own checkout probe, and replaces the
-  // snapshot when the probe reports a different branch or path. Pass
-  // empty to probe first. The browser sends no hint. A request with
-  // `prepare_worktree_removal` set ignores this field and reads the live
-  // branch.
+  // Optional branch label previously used for speculative snapshots. The
+  // Worker now always resolves the live checkout path and branch first before
+  // inspecting status or worktree removal policy.
   string branch_name_hint = 2;
   // Reads the live checkout, and for a linked worktree prepares the
   // selection that one later worktree removal can consume.

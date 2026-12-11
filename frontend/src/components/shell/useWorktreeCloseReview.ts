@@ -19,6 +19,15 @@ import {
 
 type RefreshWorktreeReview = (review: WorktreeTabReview) => void
 
+export interface CloseReviewedWorktreeOptions {
+  workerId: string
+  path: string
+  selectionId: string
+  force?: boolean | undefined
+  reviewed?: WorktreeTabReview | undefined
+  onRefresh?: RefreshWorktreeReview | undefined
+}
+
 export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
   const { view } = deps
 
@@ -100,7 +109,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     return false
   }
 
-  const closeReviewedWorktree = async (workerId: string, path: string, selectionId: string, force = false, reviewed?: WorktreeTabReview, onRefresh?: RefreshWorktreeReview): Promise<boolean> => {
+  const closeReviewedWorktree = async ({ workerId, path, selectionId, force = false, reviewed, onRefresh }: CloseReviewedWorktreeOptions): Promise<boolean> => {
     const bridge = getCRDTBridge()
     const account = closeState()?.userId
     const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)

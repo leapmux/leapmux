@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"runtime/debug"
+	"strings"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -806,27 +807,29 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 	}
 	// Enforce the unified removal policy inside the per-worktree removal lock
 	// before invoking `git worktree remove`.
-	containment, contErr := svc.observeReviewedCheckout(ctx, wt.WorktreePath, nil, nil)
-	if contErr != nil {
-		setWorktreeRemovalFailed(result, wt, contErr)
-		return nil
-	}
-	policy, policyErr := svc.evaluateWorktreeRemovalPolicy(ctx, verdict.info, containment, false)
+	policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, verdict.info, policyEvalOptions{
+		hardBlocksOnly:    journal.ForceRemoval(),
+		needStatusDetails: false,
+	})
 	if policyErr != nil {
 		setWorktreeRemovalFailed(result, wt, policyErr)
 		return nil
 	}
 	if policy.hardBlock != "" {
-		slog.Info("refusing a worktree removal git would reject",
+		slog.Info("refusing a worktree removal due to a hard block",
 			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", policy.hardBlock)
-		setWorktreeRemovalRefused(result, wt, "Worktree kept: git refuses to remove it", policy.hardBlock)
+		msg := "Worktree kept: git refuses to remove it"
+		if policy.containmentBlocked {
+			msg = "Worktree kept: removal is blocked"
+		}
+		setWorktreeRemovalRefused(result, wt, msg, policy.hardBlock)
 		return nil
 	}
 	if !journal.ForceRemoval() && len(policy.forceReasons) > 0 {
-		reason := formatForceRemovalRequired(policy.forceReasons)
+		detail := strings.Join(formatWorktreeForceReasons(policy.forceReasons), "; ")
 		slog.Info("refusing a worktree removal that requires force",
-			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", reason)
-		setWorktreeRemovalRefused(result, wt, "Worktree kept: force delete is required", reason)
+			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", detail)
+		setWorktreeRemovalRefused(result, wt, "Worktree kept: force delete is required", detail)
 		return nil
 	}
 	if svc.beforeWorktreeRemovalFn != nil {
@@ -983,10 +986,7 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, choice worktreeC
 	// without waiting for that lock. The start path stops a late process.
 	releaseCloseAdmission := svc.AgentStartup.holdCloseAdmission(agentID)
 	defer releaseCloseAdmission()
-	effectiveAction := svc.startupCloseAction(choice.Action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), dbAgent.WorkingDir, &svc.AgentStartup.startupCore)
-	effectiveChoice := choice
-	effectiveChoice.Action = effectiveAction
-	svc.AgentStartup.cancelAndClear(agentID, closeWorktreeDispositionFor(effectiveChoice))
+	svc.AgentStartup.cancelAndClear(agentID, svc.startupCloseDisposition(choice, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), dbAgent.WorkingDir, &svc.AgentStartup.startupCore))
 	if svc.beforeAgentCloseTeardownFn != nil {
 		svc.beforeAgentCloseTeardownFn(agentID)
 	}
@@ -1136,11 +1136,19 @@ func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir strin
 	if known {
 		svc.closeQuakeTerminalIfUnused(userID, workingDir, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID)
 	}
-	effectiveAction := svc.startupCloseAction(choice.Action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID), workingDir, &svc.TerminalStartup.startupCore)
-	effectiveChoice := choice
-	effectiveChoice.Action = effectiveAction
-	svc.TerminalStartup.cancelAndClear(terminalID, closeWorktreeDispositionFor(effectiveChoice))
+	svc.TerminalStartup.cancelAndClear(terminalID, svc.startupCloseDisposition(choice, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID), workingDir, &svc.TerminalStartup.startupCore))
 	svc.Terminals.RemoveTerminal(terminalID)
 	svc.clearTerminalBellCoalesce(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)
+}
+
+func (svc *Service) startupCloseDisposition(choice worktreeCloseChoice, key ownedTabKey, workingDir string, core *startupCore) closeWorktreeDisposition {
+	effectiveAction := svc.startupCloseAction(choice.Action, key, workingDir, core)
+	if effectiveAction != leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
+		return keepWorktreeOnClose
+	}
+	if choice.ForceWorktreeRemoval {
+		return forceRemoveWorktreeOnClose
+	}
+	return removeWorktreeOnClose
 }

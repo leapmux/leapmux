@@ -381,6 +381,7 @@ type gitBranchInspectResult struct {
 	DiffUntracked         int32  `json:"diff_untracked,omitempty"`
 	gitInspectionFacts
 	WorktreeRemovalBlockedReason string      `json:"worktree_removal_blocked_reason,omitempty"`
+	WorktreeRemovalForceReasons  []string    `json:"worktree_removal_force_reasons,omitempty"`
 	ErrorHint                    string      `json:"error_hint,omitempty"`
 	SwitchBranches               []gitBranch `json:"switch_branches,omitempty"`
 }
@@ -411,6 +412,7 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		DiffUntracked:                gs.GetDiffUntracked(),
 		gitInspectionFacts:           inspectionFacts(gs),
 		WorktreeRemovalBlockedReason: resp.GetWorktreeRemovalBlockedReason(),
+		WorktreeRemovalForceReasons:  resp.GetWorktreeRemovalForceReasons(),
 		ErrorHint:                    resp.GetErrorHint(),
 		SwitchBranches:               branches,
 	}

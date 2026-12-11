@@ -804,8 +804,27 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	assert.Equal(t, int32(3), lastDeclaredOrdinal(t, leapmuxv1.TabPublicationCancellationMode_name))
 	// The pin and force flag of a REMOVE cancellation spell WORKTREE_ACTION_REMOVE as 2.
 	assert.Contains(t, declaration, "CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2)")
-	assert.Contains(t, declaration, "CHECK (NOT cancel_force_worktree_removal OR cancel_action = 2)")
+	assert.Contains(t, declaration, "CHECK (NOT cancel_force_worktree_removal OR cancel_action IS 2)")
 	assert.Equal(t, int32(2), int32(leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE))
+
+	// Verify SQLite rejects cancel_force_worktree_removal=1 when cancel_action is NULL or KEEP.
+	conn := integerEnumStore(t)
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO tab_creations (
+			user_id, worker_id, tab_id, tab_type, request_hash,
+			request_payload, publication_payload, runtime_payload, publication_result,
+			state, cancel_action, cancel_mode, cancel_force_worktree_removal
+		) VALUES ('u1', 'w1', 't-null', 1, zeroblob(32), X'', X'', X'', X'', 1, NULL, NULL, 1)
+	`)
+	require.ErrorContains(t, err, "CHECK constraint failed", "CHECK must reject cancel_force_worktree_removal=1 when cancel_action is NULL")
+	_, err = conn.ExecContext(t.Context(), `
+		INSERT INTO tab_creations (
+			user_id, worker_id, tab_id, tab_type, request_hash,
+			request_payload, publication_payload, runtime_payload, publication_result,
+			state, cancel_action, cancel_mode, cancel_force_worktree_removal
+		) VALUES ('u1', 'w1', 't-keep', 1, zeroblob(32), X'', X'', X'', X'', 2, 1, 1, 1)
+	`)
+	require.ErrorContains(t, err, "CHECK constraint failed", "CHECK must reject cancel_force_worktree_removal=1 when cancel_action is KEEP")
 }
 
 func TestArtifactSnapshotSizeChecks(t *testing.T) {

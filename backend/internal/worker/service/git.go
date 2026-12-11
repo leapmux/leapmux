@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1015,61 +1014,65 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 		return resp, nil
 	}
 
+	var (
+		snap    branchSnapshot
+		policy  worktreeRemovalPolicy
+		pushErr error
+		snapErr error
+	)
 	if tabCtx.isWorktree {
-		degrade := func(phase string, err error) (*leapmuxv1.InspectLastTabCloseResponse, error) {
-			slog.Warn("inspectLastTabClose: git snapshot failed; closing without prompt",
-				"tab_type", tabType, "tab_id", tabID,
-				"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", err)
-			trace(phase)
-			detail := truncateGitHint(err.Error(), maxDegradedHintDetail)
-			resp.ErrorHint = "git state unavailable; closed without checking for uncommitted or unpushed changes" + detail
-			return resp, nil
-		}
-		containment, contErr := svc.observeReviewedCheckout(ctx, tabCtx.worktreeRoot, nil, nil)
-		if contErr != nil {
-			return degrade("snapshot_failed", contErr)
-		}
-		policy, policyErr := svc.evaluateWorktreeRemovalPolicy(ctx, tabCtx.pathInfo, containment, false)
-		if policyErr != nil {
-			return degrade("snapshot_failed", policyErr)
-		}
-		snap, pushErr, snapErr := reviewedCheckoutSnapshot(ctx, tabCtx.pathInfo, policy)
-		if snapErr != nil {
-			return degrade("snapshot_failed", snapErr)
-		}
-		if pushErr != nil {
-			slog.Warn("inspectLastTabClose: push-status probe failed; keeping diff-driven snapshot",
-				"tab_type", tabType, "tab_id", tabID,
-				"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", pushErr)
-			trace("push_status_failed")
-		}
-		trace("diff_and_push_done")
-		resp.GitState = snap.toProto(tabCtx.branchName)
 		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE
 		resp.ShouldPrompt = true
 		resp.WorktreePath = tabCtx.worktreeRoot
 		resp.WorktreeId = tabCtx.worktreeID
 		// The commit that a confirmed removal pins (CloseTabRequest.expected_head_commit).
 		resp.HeadCommit = tabCtx.pathInfo.HeadSHA
-		if tabCtx.worktreeID == "" {
-			resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
-			return resp, nil
-		}
-		if policy.hardBlock != "" {
-			resp.WorktreeRemovalBlockedReason = policy.hardBlock
-			return resp, nil
-		}
-		resp.WorktreeRemovalForceReasons = slices.Clone(policy.forceReasons)
-		return resp, nil
-	}
 
-	snap, pushErr, err := gatherCloseSnapshot(ctx, tabCtx.commitDir(), tabCtx.branchName)
-	if err != nil {
+		var policyErr error
+		if tabCtx.worktreeID == "" {
+			// Untracked worktrees are always hard-blocked for removal; skip the
+			// containment walk and git worktree list while still reading status safely.
+			policy, policyErr = svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, tabCtx.pathInfo, worktreeContainment{}, policyEvalOptions{
+				needStatusDetails:     true,
+				skipWorktreeLockCheck: true,
+			})
+		} else {
+			policy, policyErr = svc.evaluateLiveWorktreeRemovalPolicy(ctx, tabCtx.pathInfo, policyEvalOptions{
+				needStatusDetails: true,
+			})
+		}
+		if policyErr != nil {
+			if ctx.Err() != nil {
+				slog.Warn("inspectLastTabClose: ctx cancelled during policy probe; closing without prompt",
+					"tab_type", tabType, "tab_id", tabID, "error", policyErr)
+				trace("ctx_cancelled")
+				resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE
+				resp.ShouldPrompt = false
+				resp.ErrorHint = "close request was cancelled; closed without checking for uncommitted or unpushed changes"
+				return resp, nil
+			}
+			// Keep prompting with an ErrorHint instead of silently closing a worktree tab.
+			slog.Warn("inspectLastTabClose: worktree policy check failed; prompting with hint",
+				"tab_type", tabType, "tab_id", tabID, "worktree", tabCtx.worktreeRoot, "error", policyErr)
+			trace("policy_failed")
+			resp.ErrorHint = "could not check whether git will remove this worktree" + truncateGitHint(policyErr.Error(), maxDegradedHintDetail)
+			if tabCtx.worktreeID == "" {
+				resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
+			}
+			return resp, nil
+		}
+		snap, pushErr, snapErr = reviewedCheckoutSnapshot(ctx, tabCtx.pathInfo, policy)
+	} else {
+		snap, pushErr, snapErr = gatherCloseSnapshot(ctx, tabCtx.commitDir(), tabCtx.branchName)
+	}
+	if snapErr != nil {
 		slog.Warn("inspectLastTabClose: git snapshot failed; closing without prompt",
 			"tab_type", tabType, "tab_id", tabID,
-			"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", err)
+			"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", snapErr)
 		trace("snapshot_failed")
-		detail := truncateGitHint(err.Error(), maxDegradedHintDetail)
+		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_NONE
+		resp.ShouldPrompt = false
+		detail := truncateGitHint(snapErr.Error(), maxDegradedHintDetail)
 		resp.ErrorHint = "git state unavailable; closed without checking for uncommitted or unpushed changes" + detail
 		return resp, nil
 	}
@@ -1081,10 +1084,21 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 			"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", pushErr)
 		trace("push_status_failed")
 	}
-	// Single emission covers both parallel calls completing — their
-	// individual timestamps are no longer meaningful once they race.
 	trace("diff_and_push_done")
 	resp.GitState = snap.toProto(tabCtx.branchName)
+
+	if tabCtx.isWorktree {
+		if tabCtx.worktreeID == "" {
+			resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
+			return resp, nil
+		}
+		if policy.hardBlock != "" {
+			resp.WorktreeRemovalBlockedReason = policy.hardBlock
+			return resp, nil
+		}
+		resp.WorktreeRemovalForceReasons = formatWorktreeForceReasons(policy.forceReasons)
+		return resp, nil
+	}
 
 	// Non-worktree, last tab on branch: prompt only if the branch has
 	// state the user might lose.
@@ -1160,6 +1174,7 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		infoErr     error
 		snap        branchSnapshot
 		policy      worktreeRemovalPolicy
+		policyErr   error
 		branches    []*leapmuxv1.GitBranchEntry
 		branchesErr error
 	)
@@ -1168,23 +1183,25 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error {
-		var (
-			b   []*leapmuxv1.GitBranchEntry
-			err error
-		)
-		if discoveredInfo != nil {
-			b, err = listRepositoryBranches(gctx, gitutil.Repository{GitDir: discoveredInfo.CommonDir})
-		} else {
-			b, err = listGitBranches(gctx, dirPath)
-		}
-		if err != nil {
-			branchesErr = err
+	if discoveredInfo == nil || !discoveredInfo.IsWorktree {
+		g.Go(func() error {
+			var (
+				b   []*leapmuxv1.GitBranchEntry
+				err error
+			)
+			if discoveredInfo != nil {
+				b, err = listRepositoryBranches(gctx, gitutil.Repository{GitDir: discoveredInfo.CommonDir})
+			} else {
+				b, err = listGitBranches(gctx, dirPath)
+			}
+			if err != nil {
+				branchesErr = err
+				return nil
+			}
+			branches = b
 			return nil
-		}
-		branches = b
-		return nil
-	})
+		})
+	}
 	g.Go(func() error {
 		if discoveredInfo == nil {
 			info, infoErr = queryGitPathInfo(gctx, dirPath)
@@ -1193,13 +1210,19 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 			}
 		}
 		if info.IsWorktree {
-			containment, err := svc.observeReviewedCheckout(gctx, info.TopLevel, nil, nil)
+			p, err := svc.evaluateLiveWorktreeRemovalPolicy(gctx, info, policyEvalOptions{
+				needStatusDetails: true,
+			})
 			if err != nil {
-				return err
-			}
-			p, err := svc.evaluateWorktreeRemovalPolicy(gctx, info, containment, false)
-			if err != nil {
-				return err
+				if gctx.Err() != nil {
+					return err
+				}
+				policyErr = err
+				s, _, snapErr := reviewedCheckoutSnapshot(gctx, info, worktreeRemovalPolicy{statusSkipped: true})
+				if snapErr == nil {
+					snap = s
+				}
+				return nil
 			}
 			s, _, err := reviewedCheckoutSnapshot(gctx, info, p)
 			if err != nil {
@@ -1244,9 +1267,15 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		} else if !errors.Is(wtErr, sql.ErrNoRows) {
 			return nil, wtErr
 		}
+		if policyErr != nil {
+			slog.Warn("inspectBranchDeletion: worktree policy check failed; returning degraded response",
+				"dir", dirPath, "error", policyErr)
+			resp.ErrorHint = "could not check whether git will remove this worktree" + truncateGitHint(policyErr.Error(), maxDegradedHintDetail)
+			return resp, nil
+		}
 		resp.WorktreeRemovalBlockedReason = policy.hardBlock
 		if policy.hardBlock == "" {
-			resp.WorktreeRemovalForceReasons = slices.Clone(policy.forceReasons)
+			resp.WorktreeRemovalForceReasons = formatWorktreeForceReasons(policy.forceReasons)
 		}
 	} else {
 		resp.Branches = branches
@@ -1266,47 +1295,18 @@ func (svc *Service) inspectWorktreeRemoval(ctx context.Context, dirPath string) 
 	return &leapmuxv1.InspectWorktreeRemovalResponse{BlockedReason: reason}, nil
 }
 
-// worktreeRemovalBlockedReason is the single definition of when `git worktree
-// remove` is refused. It returns the user-facing sentence, or "" when nothing
-// known refuses the removal. It reaches the clients three ways: the RPC above,
-// and the two inspects they already fetch -- inspectLastTabClose's WORKTREE
-// prompt and inspectBranchDeletion -- where the dialogs and `control tab close`
-// learn it at no extra round trip.
-//
-// It reaches the removal site too. removeWorktreeIfLastReferenceRecorded calls it
-// inside the per-worktree removal lock it already holds, so a client that
-// ignores the verdict is still refused at the line that runs the removal, and a
-// `git worktree lock` taken after a dialog opened beats the answer that dialog
-// was given. A refusal this does NOT predict (a permission error, a file
-// another process holds open) still reaches `git worktree remove`, and
-// removeWorktreeFromDisk tells one of those apart from a removal that had
-// nothing left to do with gitStillListsWorktree.
-//
-// Every refusal comes from ONE source, `git worktree list`, so the verdict
-// states what git itself records instead of a guess assembled from several
-// probes:
+// worktreeRemovalBlockedReason checks Git's own `git worktree list` metadata
+// for repository-level hard blocks that neither safe nor single-`--force`
+// `git worktree remove` can override:
 //
 //   - git does not list the path as a working tree of this repository,
 //   - it is the repository's MAIN working tree, which git removes never,
-//   - `git worktree lock` holds it, which the single `--force` of
-//     removeWorktreeFromDisk does not override.
+//   - `git worktree lock` holds it, which requires two `--force` flags
+//     (LeapMux emits at most one).
 //
-// Each one is a property of the repository, so it holds whether the close runs
-// or not. That is what makes a block trustworthy.
-//
-// A live reference count ("a tab outside this branch group still holds the
-// worktree") is deliberately NOT a blocking reason, although the worker can
-// read one. The close DROPS those links, so a count read here describes a state
-// the close then changes, and a block on it would refuse removals that would
-// have succeeded. The same holds for an untracked worktree, which the close
-// degrades to KEEP. Both stay with the close, which reports what actually
-// happened -- see worktreeRemovalToast on the frontend.
-//
-// A probe that cannot answer returns an ERROR, never a block. Every caller
-// fails open on an error and lets the close report the real outcome, which is
-// what every close did before the preflight existed. A block the worker cannot
-// confirm refuses a removal the user can actually have, and it refuses it in
-// the one dialog that would otherwise have gone through.
+// Callers reach this check through evaluateWorktreeRemovalPolicy (for inspect,
+// close, and removal paths) or through the legacy non-selection
+// inspectWorktreeRemoval RPC above.
 //
 // info is the rev-parse result for dirPath when the caller already holds one,
 // and nil when it does not.
@@ -1442,10 +1442,9 @@ func (svc *Service) inspectBranchChange(ctx context.Context, dirPath string) (*l
 
 // snapshotStatsPath returns the directory for gatherBranchSnapshot's diff
 // and push probes. A linked worktree uses its already canonical info.TopLevel;
-// other paths use pathutil.Canonicalize(dirPath). The hint comparison uses the
-// same canonicalization, so equivalent path spellings do not trigger another
-// snapshot. Canonicalize resolves symlinks when possible and otherwise cleans
-// the path, using the host's native separators.
+// other paths use pathutil.Canonicalize(dirPath). Canonicalize resolves
+// symlinks when possible and otherwise cleans the path, using the host's
+// native separators.
 func snapshotStatsPath(info *gitPathInfo, dirPath string) string {
 	if info != nil && info.IsWorktree {
 		// info.TopLevel was already canonicalized by queryGitPathInfo.

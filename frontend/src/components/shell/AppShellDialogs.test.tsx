@@ -448,7 +448,14 @@ describe('AppShellDialogs branch dialogs', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
-    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledWith('w1', '/wt', 'reviewed-worktree', false, undefined, expect.any(Function)))
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledWith({
+      workerId: 'w1',
+      path: '/wt',
+      selectionId: 'reviewed-worktree',
+      force: false,
+      reviewed: undefined,
+      onRefresh: expect.any(Function),
+    }))
     // The worktree path removes the tabs outright. There is no branch to
     // stamp, so the dialog must not tell the parent that a branch changed.
     await waitFor(() => expect(dialogs.deleteBranch.value()).toBeNull())

@@ -191,7 +191,9 @@ describe('CloseTabTreeDialog', () => {
     const group = within(screen.getByRole('group', { name: 'linked' }))
     const notes = (text: string) => group.getAllByText(text).filter(element => element.tagName === 'P')
     expect(notes('Could not verify the linked checkout.')).toHaveLength(1)
-    expect(notes('The selected checkout changed.')).toHaveLength(1)
+    const alert = group.getByRole('alert')
+    expect(alert).toHaveAttribute('data-variant', 'danger')
+    expect(alert).toHaveTextContent('The selected checkout changed.')
   })
 
   it('shows one comparison notice for a verified checkout that can still be deleted', () => {
@@ -401,6 +403,11 @@ describe('CloseTabTreeDialog', () => {
 
     const lockedGroup = within(screen.getByRole('group', { name: 'locked' }))
     expect(lockedGroup.getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-disabled', 'true')
+    const lockedAlert = lockedGroup.getByRole('alert')
+    expect(lockedAlert).toHaveAttribute('data-variant', 'danger')
+    expect(lockedAlert).toHaveTextContent('This worktree is locked.')
+    expect(lockedGroup.getByRole('heading', { level: 4, name: 'locked' })).toBeInTheDocument()
+    expect(lockedGroup.getByRole('img', { name: 'Worktree' })).toBeInTheDocument()
 
     fireEvent.click(forceRadio)
     const submitBtn = screen.getByRole('button', { name: 'Close 1 tab and force delete 1 worktree' })
@@ -412,6 +419,43 @@ describe('CloseTabTreeDialog', () => {
     const selectedKeys = onCloseTabs.mock.calls[0]![0]
     expect(selectedKeys.size).toBe(1)
     expect(selectedKeys.has(JSON.stringify(['worker', '/submod', 'submod']))).toBe(true)
+  })
+
+  it('suppresses the clean summary when force reasons mark the working tree uninspected and labels main checkouts', () => {
+    const submod = checkout('/submod', 'submod-proof')
+    submod.review.worktreeRemovalForceReasons = [
+      'Initialized submodule "vendor/lib" (its contents were not inspected)',
+    ]
+    submod.review.gitState = {
+      $typeName: 'leapmux.v1.BranchGitState',
+      hasUncommittedChanges: false,
+      upstreamExists: true,
+      comparison: {
+        $typeName: 'leapmux.v1.GitCommitComparison',
+        basis: GitCommitComparisonBasis.UPSTREAM,
+        result: { case: 'aheadCount', value: 0 },
+      },
+    } as BranchGitState
+    const main = checkout('/main', '')
+    main.review.target = LastTabCloseTarget.BRANCH
+    main.review.disposition = TabCloseCheckoutDisposition.STILL_IN_USE
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          hints: [],
+          checkouts: [submod, main],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const submodGroup = within(screen.getByRole('group', { name: 'submod' }))
+    expect(submodGroup.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+    const mainGroup = within(screen.getByRole('group', { name: 'main' }))
+    expect(mainGroup.getByRole('img', { name: 'Branch' })).toBeInTheDocument()
   })
 })
 

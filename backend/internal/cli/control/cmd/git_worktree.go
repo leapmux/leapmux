@@ -485,6 +485,10 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	if blocked == "" {
 		blocked = brResp.GetWorktreeRemovalBlockedReason()
 	}
+	var forceReasons []string
+	if blocked == "" {
+		forceReasons = brResp.GetWorktreeRemovalForceReasons()
+	}
 	gs := brResp.GetGitState()
 	return worktreeInspectResult{
 		Path:                  path,
@@ -493,7 +497,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		WorktreeID:            brResp.GetWorktreeId(),
 		BranchName:            brResp.GetBranchName(),
 		RemovalBlockedReason:  blocked,
-		RemovalForceReasons:   brResp.GetWorktreeRemovalForceReasons(),
+		RemovalForceReasons:   forceReasons,
 		HasUncommittedChanges: gs.GetHasUncommittedChanges(),
 		DiffAdded:             gs.GetDiffAdded(),
 		DiffDeleted:           gs.GetDiffDeleted(),

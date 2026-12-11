@@ -95,17 +95,13 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		return true
 	}
 	if row.State == creationCanceled && row.CancelAction.Valid {
-		action, actionErr := normalizedCreationCloseAction(request.GetWorktreeAction())
+		choice, actionErr := creationCloseChoice(request)
 		if actionErr != nil {
 			unlock()
 			sendInvalidArgument(sender, actionErr.Error())
 			return true
 		}
-		if !sameCreationClose(row, worktreeCloseChoice{
-			Action:               action,
-			ExpectedHeadCommit:   request.ExpectedHeadCommit,
-			ForceWorktreeRemoval: request.GetForceWorktreeRemoval(),
-		}) {
+		if !sameCreationClose(row, choice) {
 			unlock()
 			sendFailedPrecondition(sender, "the creation already has a different close action")
 			return true
@@ -126,17 +122,11 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		unlock()
 		return true
 	}
-	action, actionErr := normalizedCreationCloseAction(request.GetWorktreeAction())
+	choice, actionErr := creationCloseChoice(request)
 	if actionErr != nil {
 		unlock()
 		sendInvalidArgument(sender, actionErr.Error())
 		return true
-	}
-	// handleCloseTab validated the pin and force flag before this call.
-	choice := worktreeCloseChoice{
-		Action:               action,
-		ExpectedHeadCommit:   request.ExpectedHeadCommit,
-		ForceWorktreeRemoval: request.GetForceWorktreeRemoval(),
 	}
 	if row.State == creationCancelRequested && !sameCreationClose(row, choice) {
 		unlock()
@@ -371,6 +361,19 @@ func sameCreationClose(row db.TabCreation, choice worktreeCloseChoice) bool {
 	return row.CancelAction.Int64 == int64(choice.Action) &&
 		row.CancelExpectedHeadCommit == storedHeadPin(choice.ExpectedHeadCommit) &&
 		row.CancelForceWorktreeRemoval == choice.ForceWorktreeRemoval
+}
+
+func creationCloseChoice(request *leapmuxv1.CloseTabRequest) (worktreeCloseChoice, error) {
+	action, err := normalizedCreationCloseAction(request.GetWorktreeAction())
+	if err != nil {
+		return worktreeCloseChoice{}, err
+	}
+	// handleCloseTab validated ExpectedHeadCommit and ForceWorktreeRemoval before this call.
+	return worktreeCloseChoice{
+		Action:               action,
+		ExpectedHeadCommit:   request.ExpectedHeadCommit,
+		ForceWorktreeRemoval: request.GetForceWorktreeRemoval(),
+	}, nil
 }
 
 func normalizedCreationCloseAction(action leapmuxv1.WorktreeAction) (leapmuxv1.WorktreeAction, error) {

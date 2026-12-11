@@ -105,7 +105,7 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
     isWorktree: false,
     tabs,
     closeWorktreeTabsKeeping: makeCloseWorktreeTabsKeeping(),
-    closeReviewedWorktree: vi.fn(async (_workerId: string, _path: string, _selectionId: string, _force: boolean) => true),
+    closeReviewedWorktree: vi.fn(async (_options: { workerId: string, path: string, selectionId: string, force: boolean }) => true),
     // Nothing running, unless a case says otherwise.
     checkActivity: async () => ({ busyTabs: [], errors: [] }),
     onClose: vi.fn(),
@@ -420,7 +420,12 @@ describe('DeleteBranchDialog', () => {
 
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
     expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
-    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree', false)
+    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'w1',
+      path: '/wt',
+      selectionId: 'reviewed-worktree',
+      force: false,
+    })
     expect(props.closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
@@ -438,7 +443,12 @@ describe('DeleteBranchDialog', () => {
 
     await clickDelete()
 
-    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'untracked-selection', false))
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'w1',
+      path: '/wt',
+      selectionId: 'untracked-selection',
+      force: false,
+    }))
   })
 
   it('waits for the reviewed close to report its outcome', async () => {
@@ -606,7 +616,12 @@ describe('DeleteBranchDialog', () => {
 
     await clickDelete()
 
-    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree', false))
+    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith({
+      workerId: 'w1',
+      path: '/wt',
+      selectionId: 'reviewed-worktree',
+      force: false,
+    }))
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 
@@ -1429,7 +1444,12 @@ describe('DeleteBranchDialog', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm force delete?' })).toBeInTheDocument())
       fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
 
-      await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree', true))
+      await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith({
+        workerId: 'w1',
+        path: '/wt',
+        selectionId: 'reviewed-worktree',
+        force: true,
+      }))
       await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
     })
 
@@ -1479,6 +1499,23 @@ describe('DeleteBranchDialog', () => {
 
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+    })
+
+    it('suppresses the clean summary when force reasons mark contents uninspected', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+          hasUncommittedChanges: false,
+          unpushedCommitCount: 0,
+          upstreamExists: true,
+          worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+        }),
+      )
+      renderDialog({ isWorktree: true })
+      await waitFor(() => expect(screen.getByTestId('worktree-force-warning')).toBeInTheDocument())
+
+      expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
     })
   })
 })

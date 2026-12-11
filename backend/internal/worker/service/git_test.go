@@ -3342,12 +3342,8 @@ func TestInspectLastTabClose_SubmoduleAndFilterSafety(t *testing.T) {
 		t.Parallel()
 		svc, _, _ := setupTestService(t)
 		ctx := t.Context()
-		repo, source := initRepo(t), initRepo(t)
-		require.NoError(t, os.WriteFile(filepath.Join(source, "lib.txt"), []byte("lib\n"), 0o600))
-		run(t, source, "git", "add", "lib.txt")
-		run(t, source, "git", "commit", "-m", "Add lib")
-		run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, "vendor/lib")
-		run(t, repo, "git", "commit", "-m", "Add submodule")
+		repo := initRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
 
 		wtDir := filepath.Join(t.TempDir(), "last-tab-uninit-sub")
 		run(t, repo, "git", "worktree", "add", "-b", "last-tab-uninit-sub", wtDir)
@@ -6899,14 +6895,9 @@ func TestBranchInfoProbe_Matches(t *testing.T) {
 }
 
 // TestSnapshotStatsPath_CanonicalizesNonWorktreePath pins the
-// canonical-path invariant. The inspectBranchDeletion gate compares
-// `snapshotStatsPath(info, dirPath)` against
-// `pathutil.Canonicalize(dirPath)`. If snapshotStatsPath returned the
-// raw dirPath verbatim for the non-worktree case, the two would
-// diverge on a symlinked ancestor (`/tmp` -> `/private/tmp` on
-// macOS), the gate would fire on every dialog open, and the hint
-// snapshot would be discarded for a re-probe that always produces
-// the same result.
+// canonical-path invariant: for a non-worktree path, snapshotStatsPath
+// canonicalizes dirPath (resolving symlinks and cleaning trailing slashes)
+// so callers receive a normalized native path.
 func TestSnapshotStatsPath_CanonicalizesNonWorktreePath(t *testing.T) {
 	t.Parallel()
 
@@ -6922,7 +6913,7 @@ func TestSnapshotStatsPath_CanonicalizesNonWorktreePath(t *testing.T) {
 	got := snapshotStatsPath(info, "/canonical/repo/")
 	want := pathutil.Canonicalize("/canonical/repo/")
 	assert.Equal(t, want, got,
-		"non-worktree snapshotStatsPath must canonicalize so the inspectBranchDeletion hint gate doesn't spuriously fire")
+		"non-worktree snapshotStatsPath must canonicalize dirPath")
 }
 
 // TestSnapshotStatsPath_WorktreeUsesTopLevel pins the worktree-case
@@ -7149,32 +7140,31 @@ func TestInspectBranchChange_CtxCanceledDoesNotMasqueradeAsNotARepo(t *testing.T
 
 // TestInspectBranchDeletion_CtxCanceledDoesNotMasqueradeAsNotARepo
 // mirrors the change-branch case for the deletion-inspect goroutines.
-// Both the hint branch and no-hint branch goroutines used to wrap any
-// queryGitPathInfo error as errNotGitRepo; with the fix the raw error
-// flows back to g.Wait() and the wait-handler reports it as-is when
-// it's not errNotGitRepo.
+// Cancelled contexts must return the raw cancellation error rather than
+// misreporting the repository as errNotGitRepo, regardless of whether the
+// caller passed a branch hint.
 func TestInspectBranchDeletion_CtxCanceledDoesNotMasqueradeAsNotARepo(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
 	repoDir := initRepo(t)
 
-	t.Run("hint arm", func(t *testing.T) {
+	t.Run("with hint", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		_, err := svc.inspectBranchDeletion(ctx, repoDir, "feature-hint")
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "not a git repository",
-			"hint-arm: cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
+			"with hint: cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
 	})
 
-	t.Run("no-hint arm", func(t *testing.T) {
+	t.Run("without hint", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		_, err := svc.inspectBranchDeletion(ctx, repoDir, "")
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "not a git repository",
-			"no-hint arm: cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
+			"without hint: cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
 	})
 }
 

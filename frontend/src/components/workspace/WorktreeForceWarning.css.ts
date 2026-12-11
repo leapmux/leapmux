@@ -12,12 +12,8 @@ export const callout = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-1)',
-  padding: 'var(--space-2) var(--space-3)',
-  border: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--warning)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--lm-warning-subtle)',
-  color: 'var(--warning-text)',
+  width: '100%',
+  margin: 0,
   fontSize: 'var(--text-7)',
   lineHeight: 'var(--leading-normal)',
 })
@@ -36,8 +32,9 @@ export const list = style({
 })
 
 export const checkboxRow = style({
-  display: 'flex',
-  alignItems: 'flex-start',
+  display: 'grid',
+  gridTemplateColumns: 'auto 1fr',
+  alignItems: 'center',
   gap: 'var(--space-2)',
   padding: 'var(--space-2) var(--space-3)',
   border: '1px solid var(--border)',
@@ -57,6 +54,5 @@ export const checkboxRow = style({
 
 export const checkboxInput = style({
   margin: 0,
-  marginTop: '2px',
   flexShrink: 0,
 })

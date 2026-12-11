@@ -595,12 +595,8 @@ func TestRemoveGitWorktree_SubmodulesAndNestedTrackedWorktree(t *testing.T) {
 	t.Run("uninitialized submodule succeeds without force", func(t *testing.T) {
 		t.Parallel()
 		_, d, _ := setupTestService(t)
-		repo, source := testutil.NewGitRepo(t), testutil.NewGitRepo(t)
-		require.NoError(t, os.WriteFile(filepath.Join(source, "lib.txt"), []byte("lib\n"), 0o600))
-		run(t, source, "git", "add", "lib.txt")
-		run(t, source, "git", "commit", "-m", "Add lib")
-		run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, "vendor/lib")
-		run(t, repo, "git", "commit", "-m", "Add submodule")
+		repo := testutil.NewGitRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
 		dir := addLinkedWorktree(t, repo, "feat-uninit-sub")
 
 		removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))

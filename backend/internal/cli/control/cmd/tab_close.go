@@ -51,11 +51,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 			{Comment: "Close the last tab of a worktree and keep the worktree.", Command: "leapmux " + noun + " close 87a19d5f --worktree keep"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("worktree", "", "choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs")
-			cli.SetEnum(fs, "worktree", "keep", "push", "discard")
-			cli.SetFlagGroup(fs, "worktree", "Worktree")
-			fs.Bool("force", false, "force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters")
-			cli.SetFlagGroup(fs, "force", "Worktree")
+			addTabCloseWorktreeFlags(fs, "choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs")
 			fs.Bool(layoutOnlyFlag, false, "remove one stale tab from the layout after its Worker is deregistered")
 			fs.Bool("allow-busy", false, allowBusyFlagHelp)
 			fs.Bool(allowSelfFlag, false, "close the tab even when it is this tab, which ends this command's own process")
@@ -131,13 +127,9 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 // Closing the calling tab itself kills its PTY mid-response, so
 // `guardTabClose` rejects that case unless --allow-self is supplied.
 func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
-	wt, err := parseTabCloseWorktree(stringFlag(inv, "worktree"))
+	wt, force, err := parseTabCloseWorktreeFlags(inv)
 	if err != nil {
 		return nil, err
-	}
-	force := boolFlag(inv, "force")
-	if force && wt != closeWorktreeDiscard {
-		return nil, cli.Usagef("--force requires --worktree discard")
 	}
 	s, err := openSession(inv)
 	if err != nil {
@@ -258,7 +250,7 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 	var result *tabCloseResult
 	err = withBestEffortWorkerChannel(s.ctx, s.c, target.WorkerID, func(w workerCall) error {
 		var closeErr error
-		result, closeErr = closeTabOnWorker(s.ctx, w, cc, target, topology, wt, force, allowBusy)
+		result, closeErr = closeTabOnWorker(s.ctx, w, cc, target, topology, opts)
 		return closeErr
 	})
 	if err != nil {
@@ -372,7 +364,8 @@ func closeArtifactTabInLayout(cc *crdtCall, tabID string, topology tabCloseTopol
 // w is valid only inside the body of withBestEffortWorkerChannel, which closes
 // the shared channel when it returns. A parameter keeps each use inside that
 // body, where a variable outside the body would allow a call after the close.
-func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTarget, topology tabCloseTopology, wt tabCloseWorktree, force, allowBusy bool) (*tabCloseResult, error) {
+func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTarget, topology tabCloseTopology, opts tabCloseOptions) (*tabCloseResult, error) {
+	wt, force, allowBusy := opts.worktree, opts.force, opts.allowBusy
 	tt := got.Type
 	callWorker := func(method string, in, out proto.Message) error {
 		return w.Call(ctx, method, in, out)
@@ -411,14 +404,8 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 		}
 	}
 	if reviewErr == nil && wt == closeWorktreeDiscard {
-		if msg := discardRefusalMessage(wt, lastTabCheckoutDecision(checkout)); msg != "" {
-			return nil, cli.Usagef("%s", msg)
-		}
-		if !force {
-			if reasons := checkout.GetWorktreeRemovalForceReasons(); len(reasons) > 0 {
-				return nil, cli.Usagef("cannot discard: %s", strings.Join(reasons, "; ")).
-					WithHint("pass --force with --worktree discard to remove it anyway, or --worktree keep to close the tab")
-			}
+		if refusal := discardRefusalError(wt, force, lastTabCheckoutDecision(checkout)); refusal != nil {
+			return nil, refusal
 		}
 		if checkout != nil && checkout.GetRemovalSelectionId() == "" {
 			return nil, cli.Usagef("cannot discard: the Worker did not prepare a reviewed worktree removal selection for %s", checkoutLabel(checkout)).
@@ -502,6 +489,16 @@ func closeTabOnWorker(ctx context.Context, w workerCall, cc *crdtCall, got tabTa
 	for _, item := range review.GetItems() {
 		if hint := item.GetErrorHint(); hint != "" {
 			inspectHint = hint
+		}
+	}
+	if inspectHint == "" {
+		for _, reviewCheckout := range review.GetCheckouts() {
+			if reviewCheckout.GetDisposition() == leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED {
+				if hint := strings.TrimSpace(reviewCheckout.GetErrorHint()); hint != "" {
+					inspectHint = hint
+					break
+				}
+			}
 		}
 	}
 	if reviewErr != nil && inspectHint == "" {
@@ -616,6 +613,14 @@ func singleCloseCheckout(review *leapmuxv1.InspectTabsCloseResponse, action tabC
 		switch checkout.GetDisposition() {
 		case leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED:
 			if action == closeWorktreePush || action == closeWorktreeDiscard {
+				detail := strings.TrimSpace(checkout.GetErrorHint())
+				if detail == "" {
+					detail = strings.TrimSpace(checkout.GetWorktreeRemovalBlockedReason())
+				}
+				if detail != "" {
+					return nil, cli.Usagef("cannot %s: %s", action, detail).
+						WithHint("pass --worktree keep to close the tab")
+				}
 				return nil, cli.Usagef("cannot %s: the Worker could not verify checkout %s", action, checkoutLabel(checkout)).
 					WithHint("pass --worktree keep to close the tab")
 			}
@@ -674,6 +679,26 @@ var tabCloseWorktreeMap = map[string]tabCloseWorktree{
 	"discard": closeWorktreeDiscard,
 }
 
+func addTabCloseWorktreeFlags(fs *pflag.FlagSet, worktreeHelp string) {
+	fs.String("worktree", "", worktreeHelp)
+	cli.SetEnum(fs, "worktree", "keep", "push", "discard")
+	cli.SetFlagGroup(fs, "worktree", "Worktree")
+	fs.Bool("force", false, "force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters")
+	cli.SetFlagGroup(fs, "force", "Worktree")
+}
+
+func parseTabCloseWorktreeFlags(inv *cli.Invocation) (tabCloseWorktree, bool, error) {
+	wt, err := parseTabCloseWorktree(stringFlag(inv, "worktree"))
+	if err != nil {
+		return closeWorktreeUnspecified, false, err
+	}
+	force := boolFlag(inv, "force")
+	if force && wt != closeWorktreeDiscard {
+		return closeWorktreeUnspecified, false, cli.Usagef("--force requires --worktree discard")
+	}
+	return wt, force, nil
+}
+
 func parseTabCloseWorktree(s string) (tabCloseWorktree, error) {
 	if s == "" {
 		return closeWorktreeUnspecified, nil
@@ -699,13 +724,19 @@ func lastTabPromptError(r *leapmuxv1.InspectLastTabCloseResponse) error {
 	if r.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE {
 		choices += "|discard"
 	}
+	if r.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE &&
+		r.GetWorktreeRemovalBlockedReason() == "" &&
+		len(r.GetWorktreeRemovalForceReasons()) > 0 {
+		return cli.Usagef("%s", lastTabPromptMessage(r)).
+			WithHint("pass --worktree=%s (add --force with --worktree discard) to say what happens to it", choices)
+	}
 	return cli.Usagef("%s", lastTabPromptMessage(r)).
 		WithHint("pass --worktree=%s to say what happens to it", choices)
 }
 
 // lastTabPromptMessage describes what the close would lose. Mirrors the
 // frontend dialog body: worktree path / branch name / diff stats /
-// unpushed commit count, in plain text.
+// unpushed commit count / force-removal reasons, in plain text.
 func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 	var b strings.Builder
 	switch r.GetTarget() {
@@ -724,6 +755,7 @@ func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 		details = append(details, fmt.Sprintf("%d added / %d deleted / %d untracked", gs.GetDiffAdded(), gs.GetDiffDeleted(), gs.GetDiffUntracked()))
 	}
 	details = append(details, commitComparisonDetails(gs)...)
+	details = append(details, extraWorktreeForceReasons(gs, r.GetWorktreeRemovalForceReasons())...)
 	if len(details) > 0 {
 		b.WriteString(" (")
 		b.WriteString(strings.Join(details, ", "))
@@ -732,14 +764,30 @@ func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 	return b.String()
 }
 
-// discardRefusalMessage returns the message that refuses a
-// `--worktree=discard`, or "" when nothing refuses it.
+// discardRefusalError returns the usage error that refuses a
+// `--worktree=discard`, or nil when nothing refuses it.
 //
-// It tests the disposition as well as the reason, because the reason describes
-// the REMOVAL only: `keep` and `push` leave the worktree in place, so a locked
-// worktree must not stop either of them. The worker states the reason (git's
-// rules are its to read) and this only frames it, the same split
-// pushBlockedReason has.
+// It tests the disposition as well as the hard-block and force reasons,
+// because those reasons describe the REMOVAL only: `keep` and `push` leave
+// the worktree in place, so a locked or force-required worktree must not stop
+// either of them.
+func discardRefusalError(wt tabCloseWorktree, force bool, r *leapmuxv1.InspectLastTabCloseResponse) error {
+	if msg := discardRefusalMessage(wt, r); msg != "" {
+		return cli.Usagef("%s", msg)
+	}
+	if wt != closeWorktreeDiscard || force {
+		return nil
+	}
+	if reasons := r.GetWorktreeRemovalForceReasons(); len(reasons) > 0 {
+		return cli.Usagef("cannot discard: %s", strings.Join(reasons, "; ")).
+			WithHint("pass --force with --worktree discard to remove it anyway, or --worktree keep to close the tab")
+	}
+	return nil
+}
+
+// discardRefusalMessage returns the message that refuses a
+// `--worktree=discard` unconditionally (hard block or ineligible target), or
+// "" when nothing refuses it.
 func discardRefusalMessage(wt tabCloseWorktree, r *leapmuxv1.InspectLastTabCloseResponse) string {
 	if wt != closeWorktreeDiscard {
 		return ""

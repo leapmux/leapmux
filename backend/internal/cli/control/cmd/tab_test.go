@@ -583,6 +583,68 @@ func TestDiscardRefusalMessage_EmptyReasonAllowsDiscard(t *testing.T) {
 	assert.NotEmpty(t, discardRefusalMessage(closeWorktreeDiscard, nil))
 }
 
+func TestLastTabPromptAndBulkGuardIncludeForceReasons(t *testing.T) {
+	t.Run("lastTabPromptError includes force reasons and --force hint", func(t *testing.T) {
+		env := failureOf(t, lastTabPromptError(&leapmuxv1.InspectLastTabCloseResponse{
+			Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+			WorktreePath: "/repo/wt-sub",
+			GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, DiffAdded: 1},
+			WorktreeRemovalForceReasons: []string{
+				"The worktree has uncommitted or untracked changes",
+				`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+			},
+		}))
+		assert.Contains(t, env.Error["message"], `Initialized submodule "vendor/lib"`)
+		assert.NotContains(t, env.Error["message"], "The worktree has uncommitted or untracked changes",
+			"diff stats already report uncommitted changes")
+		assert.Contains(t, env.Error["hints"], "add --force with --worktree discard")
+	})
+
+	t.Run("discardRefusalError refuses non-forced discard and allows forced discard", func(t *testing.T) {
+		resp := &leapmuxv1.InspectLastTabCloseResponse{
+			ShouldPrompt:                true,
+			Target:                      leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+			WorktreeRemovalForceReasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+		}
+		env := failureOf(t, discardRefusalError(closeWorktreeDiscard, false, resp))
+		assert.Contains(t, env.Error["message"], `Initialized submodule "vendor/lib"`)
+		assert.Contains(t, env.Error["hints"], "--force")
+		assert.NoError(t, discardRefusalError(closeWorktreeDiscard, true, resp))
+	})
+
+	t.Run("dirtyCloseReasonsFromReview flags force-required clean worktrees", func(t *testing.T) {
+		review := &leapmuxv1.InspectTabsCloseResponse{
+			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+				Tabs:         []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "a1"}},
+				BranchName:   "feat-sub",
+				CheckoutPath: "/repo/wt-sub",
+				Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+				Disposition:  leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				WorktreeRemovalForceReasons: []string{
+					`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+				},
+			}},
+		}
+		dirty, err := dirtyCloseReasonsFromReview(review)
+		require.NoError(t, err)
+		require.Len(t, dirty, 1)
+		assert.Contains(t, dirty[0].detail, `Initialized submodule "vendor/lib"`)
+	})
+
+	t.Run("singleCloseCheckout surfaces unverified checkout detail on discard", func(t *testing.T) {
+		review := &leapmuxv1.InspectTabsCloseResponse{
+			Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+				CheckoutPath: "/repo/unverified",
+				Disposition:  leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED,
+				ErrorHint:    "The checkout defines local Git filters",
+			}},
+		}
+		_, err := singleCloseCheckout(review, closeWorktreeDiscard)
+		env := failureOf(t, err)
+		assert.Contains(t, env.Error["message"], "The checkout defines local Git filters")
+	})
+}
+
 // closeDispatcher answers the worker-local inner RPCs `tab close` issues, and
 // records each method it receives. The same checkout supplies the batch
 // review and the legacy decision for the working directory.

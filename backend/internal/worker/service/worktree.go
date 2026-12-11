@@ -901,7 +901,7 @@ func (svc *Service) registerTabForWorktreeAfterClose(worktreeID string, tabType 
 		svc.registerTabForWorktree(worktreeID, tabType, tabID)
 		return
 	}
-	// A switch with no default so `exhaustive` fails the build if a third
+	// A switch with no default so `exhaustive` fails the build if another
 	// disposition is added without deciding whether it wants the link.
 	switch disposition {
 	case keepWorktreeOnClose, removeWorktreeOnClose, forceRemoveWorktreeOnClose:
@@ -1271,7 +1271,7 @@ func rollbackBranchFromPathInfo(workingDir string, info *gitPathInfo) (*rollback
 // KEEP preserves the artifact, even when the close interrupts startup.
 // Recheck the directory and live references because the close can precede worktree registration.
 func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition closeWorktreeDisposition) {
-	// A switch with no default so `exhaustive` fails the build if a third
+	// A switch with no default so `exhaustive` fails the build if another
 	// disposition is added without deciding what it means here -- the no-op
 	// case is spelled out rather than defaulted for that reason.
 	switch disposition {
@@ -1289,11 +1289,10 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 		if verdict.refusal != "" || verdict.err != nil || verdict.otherLiveTabs {
 			return
 		}
-		containment, err := svc.observeReviewedCheckout(bgCtx(), created.WorktreePath, nil, nil)
-		if err != nil {
-			return
-		}
-		policy, err := svc.evaluateWorktreeRemovalPolicy(bgCtx(), verdict.info, containment, false)
+		policy, err := svc.evaluateLiveWorktreeRemovalPolicy(bgCtx(), verdict.info, policyEvalOptions{
+			hardBlocksOnly:    force,
+			needStatusDetails: false,
+		})
 		if err != nil || policy.hardBlock != "" || (!force && len(policy.forceReasons) > 0) {
 			return
 		}
@@ -1366,8 +1365,15 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("repository, branch or commit changed after creation", nil)
 		return
 	}
-	// Git can remove ignored files without --force. Include them in progress.
-	status, err := gitutil.Output(ctx, r.WorktreePath, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
+	// Rule out executable local Git filters before running `git status` so
+	// automatic startup rollback never executes untrusted repository filters.
+	if cfg, cfgErr := readLocalGitConfigRegexp(ctx, r.WorktreePath, `^filter\..*\.(clean|process)$`); cfgErr != nil || len(cfg) > 0 {
+		preserve("repository defines local Git filters or config is unreadable", cfgErr)
+		return
+	}
+	// Git can remove ignored files without --force. Include them in progress,
+	// while skipping submodule status so submodule clean filters never execute.
+	status, err := gitutil.Output(ctx, r.WorktreePath, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all")
 	if err != nil || strings.TrimSpace(status) != "" {
 		preserve("working-tree state is changed or unreadable", err)
 		return

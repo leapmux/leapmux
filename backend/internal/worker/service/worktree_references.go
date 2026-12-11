@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/tabcreation"
@@ -272,14 +274,17 @@ func observeWorktreeContainment(ctx context.Context, top string, dirs, protected
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if path != top && entry.Name() == ".git" {
+		gitEntry := path != top && isGitEntryName(entry.Name())
+		if gitEntry {
 			if protected != nil && !pathutil.SamePath(filepath.Dir(path), top) {
 				observation.nestedGitPaths = append(observation.nestedGitPaths, relativeNestedGitPath(top, filepath.Dir(path)))
 			}
-			if entry.IsDir() {
-				return filepath.SkipDir
+			if !entry.IsDir() {
+				return nil
 			}
-			return nil
+			// Continue descending into nested .git directories so mount crossings,
+			// cycles, and live/protected directory aliases inside them are still
+			// hard-blocked even under forced removal.
 		}
 		if !entry.IsDir() {
 			return nil
@@ -310,9 +315,13 @@ func observeWorktreeContainment(ctx context.Context, top string, dirs, protected
 		if protected == nil && len(candidates) == 0 {
 			return filepath.SkipAll
 		}
-		if protected != nil && path != top && bareRepositoryAt(path) {
-			observation.nestedGitPaths = append(observation.nestedGitPaths, relativeNestedGitPath(top, path))
-			return filepath.SkipDir
+		if protected != nil && path != top && !gitEntry && bareRepositoryAt(path) {
+			rel := relativeNestedGitPath(top, path)
+			if !isPathAtOrInside(rel, observation.nestedGitPaths) {
+				observation.nestedGitPaths = append(observation.nestedGitPaths, rel)
+			}
+			// Continue descending into bare-repository-shaped directories so mount
+			// crossings, cycles, and protected/live aliases remain hard-blocked.
 		}
 		return nil
 	})
@@ -321,6 +330,13 @@ func observeWorktreeContainment(ctx context.Context, top string, dirs, protected
 		observation.nestedGitPaths = slices.Compact(observation.nestedGitPaths)
 	}
 	return observation, err
+}
+
+func isGitEntryName(name string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(name, ".git")
+	}
+	return name == ".git"
 }
 
 func relativeNestedGitPath(top, nested string) string {

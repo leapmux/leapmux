@@ -1099,7 +1099,7 @@ CREATE TABLE tab_creations (
     CHECK ((cancel_action IS NULL) = (cancel_mode IS NULL)),
     CHECK (NOT cancel_admitted OR cancel_mode IS NOT NULL),
     CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2),
-    CHECK (NOT cancel_force_worktree_removal OR cancel_action = 2),
+    CHECK (NOT cancel_force_worktree_removal OR cancel_action IS 2),
     PRIMARY KEY (user_id, worker_id, tab_id)
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);

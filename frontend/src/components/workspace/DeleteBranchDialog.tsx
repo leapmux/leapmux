@@ -16,7 +16,7 @@ import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSe
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
-import { WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
+import { useWorktreeForceConfirmation, WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
@@ -51,7 +51,7 @@ interface DeleteBranchDialogProps {
   /** The reviewed tab subtrees that a worktree close will retire. */
   affectedTabs?: readonly Tab[] | undefined
   closeWorktreeTabsKeeping: () => Promise<boolean>
-  closeReviewedWorktree: (workerId: string, path: string, selectionId: string, force: boolean) => Promise<boolean>
+  closeReviewedWorktree: (options: { workerId: string, path: string, selectionId: string, force: boolean }) => Promise<boolean>
 
   /**
    * What closing this group would interrupt, per tab.
@@ -197,7 +197,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // the <Tooltip describedBy> prop for why the description must not be a
   // second copy of a sentence the dialog already shows.
   const blockedReasonId = `branch-delete-blocked-reason-${createUniqueId()}`
-  const forceCheckboxId = `branch-delete-force-${createUniqueId()}`
 
   const removalBlockedReason = createMemo(() => {
     const i = info()
@@ -215,8 +214,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       : []
   })
   const requiresForce = () => forceReasons().length > 0
-  const [forceConfirmed, setForceConfirmed] = createSignal(false)
-  createEffect(on(info, () => setForceConfirmed(false)))
+  const forceConfirm = useWorktreeForceConfirmation(() => info())
 
   // Check activity only when the Worker confirms this action stops tabs.
   const [activityCheck, setActivityCheck] = createSignal<ActivityCheck>({ status: 'checking' })
@@ -271,7 +269,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     if (!i || operationPending())
       return false
     if (i.isWorktree)
-      return canCloseWorktreeTabs() && !removalBlockedReason() && (!requiresForce() || forceConfirmed())
+      return canCloseWorktreeTabs() && !removalBlockedReason() && (!requiresForce() || forceConfirm.confirmed())
     return !isOnlyBranch() && switchTo() !== ''
   }
 
@@ -291,8 +289,14 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
         return
       }
       const path = info.worktreePath || props.gitToplevel
-      if (await props.closeReviewedWorktree(props.workerId, path, info.removalSelectionId, requiresForce()))
+      if (await props.closeReviewedWorktree({
+        workerId: props.workerId,
+        path,
+        selectionId: info.removalSelectionId,
+        force: requiresForce(),
+      })) {
         props.onClose()
+      }
     })
   }
 
@@ -448,6 +452,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 guard would silently drop the seed and paint the wrong kind
                 until the RPC lands. One accessor answers everywhere. */}
             <BranchStatusInfo
+              uninspectedWorkingTree={requiresForce()}
               branch={{
                 isWorktree: isWorktree(),
                 branchName: i().branchName,
@@ -520,18 +525,15 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 {removalBlockedReason()}
               </div>
             </Show>
-            <Show when={requiresForce()}>
-              <WorktreeForceWarning
-                reasons={forceReasons()}
-                checkbox={{
-                  id: forceCheckboxId,
-                  checked: forceConfirmed(),
-                  disabled: operationPending(),
-                  label: 'Force delete worktree and discard uncommitted or uninspected contents',
-                  onChange: setForceConfirmed,
-                }}
-              />
-            </Show>
+            <WorktreeForceWarning
+              reasons={forceReasons()}
+              checkbox={{
+                id: forceConfirm.checkboxId,
+                checked: forceConfirm.confirmed(),
+                disabled: operationPending(),
+                onChange: forceConfirm.setConfirmed,
+              }}
+            />
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog
                 would render the stale pre-push state until the refresh

@@ -1,12 +1,15 @@
 import type { Component } from 'solid-js'
-import { For, Show } from 'solid-js'
+import { createEffect, createSignal, createUniqueId, For, on, Show } from 'solid-js'
+import { Alert } from '~/components/common/Alert'
 import * as styles from './WorktreeForceWarning.css'
+
+export const DEFAULT_FORCE_WORKTREE_CHECKBOX_LABEL = 'Force delete worktree and discard uncommitted or uninspected contents'
 
 export interface WorktreeForceCheckbox {
   id: string
   checked: boolean
   disabled?: boolean | undefined
-  label: string
+  label?: string | undefined
   onChange: (checked: boolean) => void
 }
 
@@ -16,11 +19,23 @@ export interface WorktreeForceWarningProps {
   checkbox?: WorktreeForceCheckbox | undefined
 }
 
+/**
+ * Shared confirmation state for dialogs that require an explicit force-delete
+ * checkbox acknowledgement, automatically resetting whenever the underlying
+ * inspection snapshot changes.
+ */
+export function useWorktreeForceConfirmation(resetSource: () => unknown) {
+  const checkboxId = `worktree-force-${createUniqueId()}`
+  const [confirmed, setConfirmed] = createSignal(false)
+  createEffect(on(resetSource, () => setConfirmed(false)))
+  return { checkboxId, confirmed, setConfirmed }
+}
+
 export const WorktreeForceWarning: Component<WorktreeForceWarningProps> = (props) => {
   return (
     <Show when={props.reasons.length > 0}>
       <div class={styles.container} data-testid="worktree-force-warning">
-        <div class={styles.callout} role="alert">
+        <Alert variant="warning" class={styles.callout}>
           <p class={styles.heading}>
             {props.heading ?? 'Force delete is required to remove this worktree:'}
           </p>
@@ -29,7 +44,7 @@ export const WorktreeForceWarning: Component<WorktreeForceWarningProps> = (props
               {reason => <li>{reason}</li>}
             </For>
           </ul>
-        </div>
+        </Alert>
         <Show when={props.checkbox}>
           {checkbox => (
             <label class={styles.checkboxRow} for={checkbox().id}>
@@ -41,7 +56,7 @@ export const WorktreeForceWarning: Component<WorktreeForceWarningProps> = (props
                 disabled={checkbox().disabled}
                 onChange={e => checkbox().onChange(e.currentTarget.checked)}
               />
-              <span>{checkbox().label}</span>
+              <span>{checkbox().label ?? DEFAULT_FORCE_WORKTREE_CHECKBOX_LABEL}</span>
             </label>
           )}
         </Show>

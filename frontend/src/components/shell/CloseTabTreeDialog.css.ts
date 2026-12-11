@@ -27,13 +27,6 @@ export const tabs = style({
   paddingInlineStart: 'var(--space-4)',
 })
 
-export const checkoutList = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
 export const checkoutCard = style({
   display: 'flex',
   flexDirection: 'column',
@@ -59,6 +52,10 @@ export const checkoutTitle = style({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const checkoutHeading = style({
   margin: 0,
   fontSize: 'var(--text-7)',
   fontWeight: 'var(--font-semibold)',
@@ -69,7 +66,7 @@ export const checkoutTitle = style({
 
 export const tabCountTag = style({
   flexShrink: 0,
-  padding: '2px var(--space-2)',
+  padding: 'var(--space-1) var(--space-2)',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'var(--muted)',
   color: 'var(--muted-foreground)',
@@ -86,23 +83,9 @@ export const path = style({
   fontSize: 'var(--text-8)',
 })
 
-export const actionRow = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  width: '100%',
-})
-
-export const dangerCallout = style({
+export const blockedAlert = style({
   width: '100%',
   marginBlock: 0,
-  padding: 'var(--space-2) var(--space-3)',
-  border: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--danger)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--lm-danger-subtle)',
-  color: 'var(--danger-text)',
   fontSize: 'var(--text-7)',
   lineHeight: 'var(--leading-normal)',
 })

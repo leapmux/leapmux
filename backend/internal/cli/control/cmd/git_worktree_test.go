@@ -456,6 +456,23 @@ func TestRunGitWorktreeInspect_RunsInspectRPCsConcurrentlyAndPropagatesErrors(t 
 		failure := runControl(t, "worktree", "inspect", "/wt/feat").requireFailure(t, cli.CodeInternal)
 		assert.Contains(t, failure.Message, "branch inspection failed")
 	})
+
+	t.Run("omits removal_force_reasons when removal_blocked_reason is present and includes force reasons in git branch inspect", func(t *testing.T) {
+		disp := &worktreeTestDispatcher{
+			removalBlocked:     "worktree is locked",
+			removalForceReason: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+		}
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+
+		wtData := runControl(t, "worktree", "inspect", "/wt/feat").Data(t)
+		assert.Equal(t, "worktree is locked", wtData["removal_blocked_reason"])
+		_, hasForce := wtData["removal_force_reasons"]
+		assert.False(t, hasForce, "worktree inspect must omit removal_force_reasons when a hard block exists")
+
+		brData := runControl(t, "git", "branch", "inspect", "--dir", "/wt/feat").Data(t)
+		assert.Equal(t, []any{`Initialized submodule "vendor/lib" (its contents were not inspected)`}, brData["worktree_removal_force_reasons"])
+	})
 }
 
 func TestRunGitWorktreeInspect_OmittedPathUsesDirFlag(t *testing.T) {

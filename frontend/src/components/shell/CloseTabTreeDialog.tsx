@@ -2,13 +2,14 @@ import type { Component } from 'solid-js'
 import type { BusyTab } from './tabBusyProbe'
 import type { TabCloseCheckoutReview, TabCloseReviewedPush } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
-import { createSignal, createUniqueId, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
-import { WorkingTreeIcon } from '~/components/common/WorkingTree'
-import { BranchStatusInfo } from '~/components/workspace/BranchStatusInfo'
+import { WorkingTreeIcon, workingTreeKindLabel } from '~/components/common/WorkingTree'
+import { BranchGitStatusLines } from '~/components/workspace/BranchStatusInfo'
 import { WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
@@ -52,22 +53,186 @@ const forceChoices = [
   { key: 'delete', label: 'Force delete' },
 ] as const
 
+interface CheckoutReviewCardProps {
+  row: CloseCheckout
+  label: string
+  selectedToken: string | undefined
+  pushOpen: boolean
+  pending: boolean
+  onSelectWorktreeChoice: (choice: 'keep' | 'delete') => void
+  onOpenPush: () => void
+  onPush: (selection: TabCloseReviewedPush) => void
+}
+
+const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
+  const headingId = `close-checkout-heading-${createUniqueId()}`
+  const review = () => props.row.review
+  const reviewed = () => {
+    const selection = review().reviewedPush
+    return selection?.selectionId ? selection : undefined
+  }
+  const pushUnavailableReason = () => {
+    const reason = review().reviewedPushUnavailableReason
+    if (reason)
+      return reason
+    // A selection without a token identifies no reviewed commit.
+    return review().reviewedPush?.selectionId === ''
+      ? 'Review the commit and Push destination again before pushing.'
+      : undefined
+  }
+  const worktree = () => review().target === LastTabCloseTarget.WORKTREE
+  const inUse = () => review().disposition === TabCloseCheckoutDisposition.STILL_IN_USE
+  const forceReasons = () => review().worktreeRemovalForceReasons
+  const requiresForce = () => worktree() && !inUse() && Boolean(review().removalSelectionId) && forceReasons().length > 0
+  const deleteSelected = () => Boolean(review().removalSelectionId) && props.selectedToken === review().removalSelectionId
+  const blocked = () => review().worktreeRemovalBlockedReason || review().errorHint || 'Worktree deletion is unavailable for this checkout.'
+  const isHardBlocked = () => worktree() && !inUse() && !review().removalSelectionId
+  const hardBlockReason = () => {
+    if (!isHardBlocked())
+      return undefined
+    const reason = blocked()
+    // An unverified row states its verification error above already.
+    return review().disposition === TabCloseCheckoutDisposition.UNVERIFIED && reason === review().errorHint
+      ? undefined
+      : reason
+  }
+  const deleteConsequenceNote = () => {
+    if (!review().removalSelectionId)
+      return undefined
+    if (requiresForce() && deleteSelected())
+      return 'Force deleting removes this worktree, discards uncommitted or uninspected contents, and deletes its branch.'
+    return 'Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.'
+  }
+  const activeChoices = () => (requiresForce()
+    ? forceChoices
+    : choices)
+
+  return (
+    <section class={styles.checkoutCard} role="group" aria-labelledby={headingId}>
+      <div class={styles.checkoutHeader}>
+        <div class={styles.checkoutTitle}>
+          <WorkingTreeIcon
+            isWorktree={worktree()}
+            size="xs"
+            label={workingTreeKindLabel(worktree())}
+          />
+          <h4 id={headingId} class={styles.checkoutHeading}>{props.label}</h4>
+        </div>
+        <Show when={review().tabs.length}>
+          {count => (
+            <span class={styles.tabCountTag}>
+              {count() === 1
+                ? '1 tab uses this checkout'
+                : `${count()} tabs use this checkout`}
+            </span>
+          )}
+        </Show>
+      </div>
+      <p class={styles.path}>{review().checkoutPath}</p>
+      <Show when={review().gitState} keyed>
+        {state => (
+          <BranchGitStatusLines
+            gitState={state}
+            uninspectedWorkingTree={requiresForce()}
+          />
+        )}
+      </Show>
+      <Show when={review().disposition === TabCloseCheckoutDisposition.UNVERIFIED && review().errorHint}>
+        {reason => <p class={styles.note}>{reason()}</p>}
+      </Show>
+      <Show when={requiresForce()}>
+        <WorktreeForceWarning
+          reasons={forceReasons()}
+          heading="Requires force delete:"
+        />
+      </Show>
+      <Show when={hardBlockReason()}>
+        {reason => (
+          <Alert variant="danger" class={styles.blockedAlert}>
+            {reason()}
+          </Alert>
+        )}
+      </Show>
+      <Show when={inUse()}>
+        <span class={styles.note}>Still in use by other tabs</span>
+      </Show>
+      <Show when={worktree() && !inUse()}>
+        <PillGroup
+          label={`Worktree action for ${review().checkoutPath}`}
+          options={[
+            activeChoices()[0],
+            review().removalSelectionId
+              ? activeChoices()[1]
+              : {
+                  ...activeChoices()[1],
+                  disabledReason: blocked(),
+                },
+          ]}
+          selectedKey={deleteSelected()
+            ? 'delete'
+            : 'keep'}
+          disabled={props.pending}
+          onSelect={choice => props.onSelectWorktreeChoice(choice === 'delete'
+            ? 'delete'
+            : 'keep')}
+        />
+        <Show when={deleteConsequenceNote()}>
+          {note => <p class={styles.note}>{note()}</p>}
+        </Show>
+      </Show>
+      <Show when={review().target === LastTabCloseTarget.BRANCH && !inUse() && (review().disposition === TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED || reviewed())}>
+        <p class={styles.note}>Keep files</p>
+      </Show>
+      <Show when={!reviewed() && pushUnavailableReason()}>
+        {reason => <p class={styles.note}>{reason()}</p>}
+      </Show>
+      <Show when={reviewed()} keyed>
+        {selection => (
+          <Show
+            when={props.pushOpen}
+            fallback={(
+              <button type="button" class="outline" disabled={props.pending} onClick={() => props.onOpenPush()}>Push reviewed commits…</button>
+            )}
+          >
+            <p class={styles.path}>
+              Push
+              {' '}
+              {selection.sourceRef}
+              {' '}
+              at
+              {' '}
+              {selection.sourceCommit.slice(0, 10)}
+              {' '}
+              to
+              {' '}
+              {selection.destinationLabel}
+              {' '}
+              {selection.destinationRef}
+            </p>
+            <button type="button" class="outline" disabled={props.pending} onClick={() => props.onPush(selection)}>Push commit</button>
+          </Show>
+        )}
+      </Show>
+    </section>
+  )
+}
+
 export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) => {
   const [selected, setSelected] = createSignal(new Map<string, string>())
   const [pending, setPending] = createSignal(false)
   const [message, setMessage] = createSignal('')
   const [pushRow, setPushRow] = createSignal<string>()
-  const selectedRows = () => props.review.checkouts.filter((row) => {
+  const selectedRows = createMemo(() => props.review.checkouts.filter((row) => {
     const token = row.review.removalSelectionId
     return token && selected().get(closeCheckoutKey(row)) === token
-  })
+  }))
   const checkoutLabel = (row: CloseCheckout) => {
     const branch = row.review.branchName || 'Checkout'
     return props.review.checkouts.some(other => other.workerId !== row.workerId && other.review.checkoutPath === row.review.checkoutPath)
       ? `${branch} · Worker ${row.workerId}`
       : branch
   }
-  const actionText = () => {
+  const actionText = createMemo(() => {
     const tabCount = props.review.tabs.length
     const rows = selectedRows()
     const forceCount = rows.filter(row => row.review.worktreeRemovalForceReasons.length > 0).length
@@ -90,7 +255,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
     return `${tabPart}, delete ${safeCount} and force delete ${forceCount} ${forceCount === 1
       ? 'worktree'
       : 'worktrees'}`
-  }
+  })
 
   const submit = async () => {
     if (pending())
@@ -136,14 +301,14 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
     <Dialog title="Close tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
         <Show when={props.review.tabs.length > 0}>
-          <div class={styles.sectionBlock}>
+          <section class={styles.sectionBlock}>
             <h3 class={styles.sectionHeading}>Tabs to close</h3>
             <ul class={styles.tabs}>
               <For each={props.review.tabs}>
                 {tab => <li>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</li>}
               </For>
             </ul>
-          </div>
+          </section>
         </Show>
         <Show when={props.review.tabs.some(tab => tab.type === TabType.ARTIFACT)}>
           <p class={styles.note} data-testid="close-tab-tree-artifact-note">
@@ -162,165 +327,35 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
           {hint => <p role="status">{hint}</p>}
         </For>
         <Show when={props.review.checkouts.length > 0}>
-          <div class={styles.sectionBlock}>
+          <section class={styles.sectionBlock}>
             <h3 class={styles.sectionHeading}>Checkouts</h3>
-            <div class={styles.checkoutList}>
+            <div class={styles.sectionBlock}>
               <For each={props.review.checkouts}>
                 {(row) => {
-                  const headingId = `close-checkout-heading-${createUniqueId()}`
-                  const key = () => closeCheckoutKey(row)
-                  const reviewed = () => {
-                    const selection = row.review.reviewedPush
-                    return selection?.selectionId ? selection : undefined
-                  }
-                  const pushUnavailableReason = () => {
-                    const reason = row.review.reviewedPushUnavailableReason
-                    if (reason)
-                      return reason
-                    // A selection without a token identifies no reviewed commit.
-                    return row.review.reviewedPush?.selectionId === ''
-                      ? 'Review the commit and Push destination again before pushing.'
-                      : undefined
-                  }
-                  const worktree = () => row.review.target === LastTabCloseTarget.WORKTREE
-                  const inUse = () => row.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE
-                  const forceReasons = () => row.review.worktreeRemovalForceReasons
-                  const requiresForce = () => worktree() && !inUse() && Boolean(row.review.removalSelectionId) && forceReasons().length > 0
-                  const deleteSelected = () => Boolean(row.review.removalSelectionId) && selected().get(key()) === row.review.removalSelectionId
-                  const blocked = () => row.review.worktreeRemovalBlockedReason || row.review.errorHint || 'Worktree deletion is unavailable for this checkout.'
-                  const isHardBlocked = () => worktree() && !inUse() && !row.review.removalSelectionId
-                  const removalNote = () => {
-                    if (row.review.removalSelectionId) {
-                      if (requiresForce() && deleteSelected())
-                        return 'Force deleting removes this worktree, discards uncommitted or uninspected contents, and deletes its branch.'
-                      return 'Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.'
-                    }
-                    const reason = blocked()
-                    // An unverified row states its verification error above already.
-                    return row.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED && reason === row.review.errorHint
-                      ? undefined
-                      : reason
-                  }
-                  const activeChoices = () => (requiresForce()
-                    ? forceChoices
-                    : choices)
+                  const key = closeCheckoutKey(row)
                   return (
-                    <section class={styles.checkoutCard} role="group" aria-labelledby={headingId}>
-                      <div class={styles.checkoutHeader}>
-                        <h3 id={headingId} class={styles.checkoutTitle}>
-                          <WorkingTreeIcon isWorktree={worktree()} size="xs" />
-                          <span>{checkoutLabel(row)}</span>
-                        </h3>
-                        <Show when={row.review.tabs.length}>
-                          {count => (
-                            <span class={styles.tabCountTag}>
-                              {count() === 1
-                                ? '1 tab uses this checkout'
-                                : `${count()} tabs use this checkout`}
-                            </span>
-                          )}
-                        </Show>
-                      </div>
-                      <p class={styles.path}>{row.review.checkoutPath}</p>
-                      <Show when={row.review.gitState} keyed>
-                        {state => (
-                          <BranchStatusInfo
-                            hideWorkingTreeRows
-                            branch={{
-                              isWorktree: worktree(),
-                              branchName: row.review.branchName,
-                              directory: row.review.checkoutPath,
-                              homeDir: '',
-                              gitState: state,
-                            }}
-                          />
-                        )}
-                      </Show>
-                      <Show when={row.review.disposition === TabCloseCheckoutDisposition.UNVERIFIED && row.review.errorHint}>
-                        {reason => <p class={styles.note}>{reason()}</p>}
-                      </Show>
-                      <Show when={requiresForce()}>
-                        <WorktreeForceWarning
-                          reasons={forceReasons()}
-                          heading="Requires force delete:"
-                        />
-                      </Show>
-                      <Show when={isHardBlocked() && removalNote()}>
-                        {reason => <p class={styles.dangerCallout}>{reason()}</p>}
-                      </Show>
-                      <Show when={inUse()}>
-                        <span class={styles.note}>Still in use by other tabs</span>
-                      </Show>
-                      <Show when={worktree() && !inUse()}>
-                        <div class={styles.actionRow}>
-                          <PillGroup
-                            label={`Worktree action for ${row.review.checkoutPath}`}
-                            options={[
-                              activeChoices()[0],
-                              row.review.removalSelectionId
-                                ? activeChoices()[1]
-                                : {
-                                    ...activeChoices()[1],
-                                    disabledReason: blocked(),
-                                  },
-                            ]}
-                            selectedKey={deleteSelected()
-                              ? 'delete'
-                              : 'keep'}
-                            disabled={pending()}
-                            onSelect={(choice) => {
-                              const replacement = new Map(selected())
-                              if (choice === 'delete' && row.review.removalSelectionId)
-                                replacement.set(key(), row.review.removalSelectionId)
-                              else
-                                replacement.delete(key())
-                              setSelected(replacement)
-                            }}
-                          />
-                        </div>
-                        <Show when={!isHardBlocked() && removalNote()}>
-                          {note => <p class={styles.note}>{note()}</p>}
-                        </Show>
-                      </Show>
-                      <Show when={row.review.target === LastTabCloseTarget.BRANCH && !inUse() && (row.review.disposition === TabCloseCheckoutDisposition.LAST_REVIEW_REQUIRED || reviewed())}>
-                        <p class={styles.note}>Keep files</p>
-                      </Show>
-                      <Show when={!reviewed() && pushUnavailableReason()}>
-                        {reason => <p class={styles.note}>{reason()}</p>}
-                      </Show>
-                      <Show when={reviewed()} keyed>
-                        {selection => (
-                          <Show
-                            when={pushRow() === key()}
-                            fallback={(
-                              <button type="button" class="outline" disabled={pending()} onClick={() => setPushRow(key())}>Push reviewed commits…</button>
-                            )}
-                          >
-                            <p class={styles.path}>
-                              Push
-                              {' '}
-                              {selection.sourceRef}
-                              {' '}
-                              at
-                              {' '}
-                              {selection.sourceCommit.slice(0, 10)}
-                              {' '}
-                              to
-                              {' '}
-                              {selection.destinationLabel}
-                              {' '}
-                              {selection.destinationRef}
-                            </p>
-                            <button type="button" class="outline" disabled={pending()} onClick={() => void push(row, selection)}>Push commit</button>
-                          </Show>
-                        )}
-                      </Show>
-                    </section>
+                    <CheckoutReviewCard
+                      row={row}
+                      label={checkoutLabel(row)}
+                      selectedToken={selected().get(key)}
+                      pushOpen={pushRow() === key}
+                      pending={pending()}
+                      onSelectWorktreeChoice={(choice) => {
+                        const replacement = new Map(selected())
+                        if (choice === 'delete' && row.review.removalSelectionId)
+                          replacement.set(key, row.review.removalSelectionId)
+                        else
+                          replacement.delete(key)
+                        setSelected(replacement)
+                      }}
+                      onOpenPush={() => setPushRow(key)}
+                      onPush={selection => void push(row, selection)}
+                    />
                   )
                 }}
               </For>
             </div>
-          </div>
+          </section>
         </Show>
         <Show when={message()}>
           <p role="status">{message()}</p>
