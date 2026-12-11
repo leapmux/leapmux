@@ -20,7 +20,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/cenkalti/backoff/v4 v4.3.0](#githubcomcenkaltibackoffv4-v430)
 - [github.com/cenkalti/backoff/v7 v7.0.3](#githubcomcenkaltibackoffv7-v703)
 - [github.com/cespare/xxhash/v2 v2.3.0](#githubcomcesparexxhashv2-v230)
-- [github.com/chromedp/cdproto v0.161.0](#githubcomchromedpcdproto-v01610)
+- [github.com/chromedp/cdproto v0.161.1](#githubcomchromedpcdproto-v01611)
 - [github.com/cloudflare/circl v1.6.5](#githubcomcloudflarecircl-v165)
 - [github.com/coder/quartz v0.3.1](#githubcomcoderquartz-v031)
 - [github.com/coder/websocket v1.8.15](#githubcomcoderwebsocket-v1815)
@@ -28,7 +28,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/containerd/errdefs/pkg v0.3.0](#githubcomcontainerderrdefspkg-v030)
 - [github.com/containerd/log v0.2.0](#githubcomcontainerdlog-v020)
 - [github.com/containerd/platforms v0.2.1](#githubcomcontainerdplatforms-v021)
-- [github.com/coreos/go-oidc/v3 v3.21.0](#githubcomcoreosgo-oidcv3-v3210)
+- [github.com/coreos/go-oidc/v3 v3.22.0](#githubcomcoreosgo-oidcv3-v3220)
 - [github.com/cpuguy83/dockercfg v0.3.2](#githubcomcpuguy83dockercfg-v032)
 - [github.com/creack/pty v1.1.24](#githubcomcreackpty-v1124)
 - [github.com/descope/virtualwebauthn v1.0.5](#githubcomdescopevirtualwebauthn-v105)
@@ -47,7 +47,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/go-logr/stdr v1.2.2](#githubcomgo-logrstdr-v122)
 - [github.com/go-ole/go-ole v1.3.0](#githubcomgo-olego-ole-v130)
 - [github.com/go-sourcemap/sourcemap v2.1.4+incompatible](#githubcomgo-sourcemapsourcemap-v214incompatible)
-- [github.com/go-sql-driver/mysql v1.10.2](#githubcomgo-sql-drivermysql-v1102)
+- [github.com/go-sql-driver/mysql v1.11.0](#githubcomgo-sql-drivermysql-v1110)
 - [github.com/go-viper/mapstructure/v2 v2.5.0](#githubcomgo-vipermapstructurev2-v250)
 - [github.com/go-webauthn/webauthn v0.18.2](#githubcomgo-webauthnwebauthn-v0182)
 - [github.com/go-webauthn/x v0.3.1](#githubcomgo-webauthnx-v031)
@@ -102,7 +102,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/realclientip/realclientip-go v1.0.1-0.20260615104152-545b12e0e8c7](#githubcomrealclientiprealclientip-go-v101-020260615104152-545b12e0e8c7)
 - [github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec](#githubcomremyoudomphengbigfft-v000-20230129092748-24d4a6f8daec)
 - [github.com/santhosh-tekuri/jsonschema/v6 v6.0.3](#githubcomsanthosh-tekurijsonschemav6-v603)
-- [github.com/shirou/gopsutil/v4 v4.26.10](#githubcomshirougopsutilv4-v42610)
+- [github.com/shirou/gopsutil/v4 v4.26.11](#githubcomshirougopsutilv4-v42611)
 - [github.com/sirupsen/logrus v1.10.2](#githubcomsirupsenlogrus-v1102)
 - [github.com/spf13/cobra v1.10.2](#githubcomspf13cobra-v1102)
 - [github.com/spf13/pflag v1.1.0](#githubcomspf13pflag-v110)
@@ -131,7 +131,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [golang.org/x/net v0.63.0](#golangorgxnet-v0630)
 - [golang.org/x/oauth2 v0.38.0](#golangorgxoauth2-v0380)
 - [golang.org/x/sync v0.25.0](#golangorgxsync-v0250)
-- [golang.org/x/sys v0.50.0](#golangorgxsys-v0500)
+- [golang.org/x/sys v0.51.0](#golangorgxsys-v0510)
 - [golang.org/x/term v0.48.0](#golangorgxterm-v0480)
 - [golang.org/x/text v0.44.0](#golangorgxtext-v0440)
 - [golang.org/x/tools v0.53.0](#golangorgxtools-v0530)
@@ -140,7 +140,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [modernc.org/libc v1.80.2](#moderncorglibc-v1802)
 - [modernc.org/mathutil v1.7.1](#moderncorgmathutil-v171)
 - [modernc.org/memory v1.12.1](#moderncorgmemory-v1121)
-- [modernc.org/sqlite v1.63.0](#moderncorgsqlite-v1630)
+- [modernc.org/sqlite v1.64.0](#moderncorgsqlite-v1640)
 
 ### Rust Dependencies
 
@@ -1278,7 +1278,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/chromedp/cdproto v0.161.0
+### github.com/chromedp/cdproto v0.161.1
 
 ```
 The MIT License (MIT)
@@ -2187,7 +2187,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
    limitations under the License.
 ```
 
-### github.com/coreos/go-oidc/v3 v3.21.0
+### github.com/coreos/go-oidc/v3 v3.22.0
 
 ```
 Apache License
@@ -4113,7 +4113,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### github.com/go-sql-driver/mysql v1.10.2
+### github.com/go-sql-driver/mysql v1.11.0
 
 ```
 Mozilla Public License Version 2.0
@@ -9560,7 +9560,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
       of your accepting any such warranty or additional liability.
 ```
 
-### github.com/shirou/gopsutil/v4 v4.26.10
+### github.com/shirou/gopsutil/v4 v4.26.11
 
 ```
 gopsutil is distributed under BSD license reproduced below.
@@ -12173,7 +12173,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/sys v0.50.0
+### golang.org/x/sys v0.51.0
 
 ```
 Copyright 2009 The Go Authors.
@@ -12635,7 +12635,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### modernc.org/sqlite v1.63.0
+### modernc.org/sqlite v1.64.0
 
 ```
 Copyright (c) 2017 The Sqlite Authors. All rights reserved.
