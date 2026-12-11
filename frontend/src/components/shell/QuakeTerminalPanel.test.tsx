@@ -313,6 +313,18 @@ describe('QuakeTerminalPanel', () => {
       expect(clip.style.getPropertyValue('--quake-opacity')).toBe('90%')
     })
 
+    it('uses Default Dark background by default even when the UI theme is light', () => {
+      localStorageSet(KEY_BROWSER_PREFS, {
+        theme: { name: 'catppuccin', mode: 'light' },
+      })
+
+      const { getByTestId } = mount({ entry: OPEN })
+      const clip = getByTestId('quake-panel').parentElement!
+      expect(clip.style.getPropertyValue('--quake-background')).toBe(
+        terminalThemeFor('default', 'dark').background,
+      )
+    })
+
     it('updates its background when the terminal theme changes independently from the UI', () => {
       localStorageSet(KEY_BROWSER_PREFS, {
         theme: { name: 'catppuccin', mode: 'light' },

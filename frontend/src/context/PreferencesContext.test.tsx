@@ -237,10 +237,34 @@ describe('PreferencesContext — terminal theme override', () => {
 
   it('treats the pre-split scalar shape as no override at all', () => {
     // `terminal_theme` used to be the bare string 'match-ui' | 'dark' | 'light'.
-    localStorageSet(KEY_BROWSER_PREFS, { terminalTheme: 'dark' as unknown as { name: string } })
+    localStorageSet(KEY_BROWSER_PREFS, {
+      terminalTheme: 'dark' as unknown as { name: string },
+      syntaxTheme: 'dark' as unknown as { name: string },
+    })
     const ctx = captureContext()
     expect(ctx.get().dual.terminalTheme.browser()).toBeNull()
     expect(ctx.get().terminalTheme()).toEqual(DEFAULT_DARK)
+    expect(ctx.get().dual.syntaxTheme.browser()).toBeNull()
+    expect(ctx.get().syntaxTheme()).toEqual(MATCH_BOTH)
+  })
+
+  it('hydrates an account Match UI terminal theme and resets back to Default Dark', async () => {
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_theme', JSON.stringify(MATCH_BOTH), true),
+      ],
+    })
+    resetUserSetting.mockResolvedValue({
+      value: settingValue('terminal_theme', JSON.stringify(DEFAULT_DARK), false),
+    })
+    const ctx = captureContext()
+    await waitFor(() => expect(ctx.get().terminalTheme()).toEqual(MATCH_BOTH))
+    expect(ctx.get().dual.terminalTheme.customized()).toBe(true)
+
+    await ctx.get().dual.terminalTheme.reset()
+    await waitFor(() => expect(ctx.get().terminalTheme()).toEqual(DEFAULT_DARK))
+    expect(ctx.get().dual.terminalTheme.customized()).toBe(false)
   })
 })
 

@@ -107,6 +107,11 @@ describe('parseTerminalThemeValue', () => {
   it('reads a well-formed pinned document or Match UI sentinel', () => {
     expect(parseTerminalThemeValue({ name: 'nord', mode: 'dark' })).toEqual({ name: 'nord', mode: 'dark' })
     expect(parseTerminalThemeValue({ name: 'match-ui', mode: 'match-ui' })).toEqual(MATCH_UI_THEME_VALUE)
+    expect(parseTerminalThemeValue({
+      name: 'match-ui',
+      mode: 'match-ui',
+      variant: { dark: 'catppuccin-mocha' },
+    })).toEqual(MATCH_UI_THEME_VALUE)
   })
 
   it('reports a non-document as no stored value at all', () => {

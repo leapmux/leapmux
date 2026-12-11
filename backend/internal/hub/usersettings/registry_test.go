@@ -31,8 +31,29 @@ func TestDecodeEmptyBlobReturnsDefaults(t *testing.T) {
 	}
 	// Spot-check a few defaults.
 	assert.Equal(t, ThemeValue{Name: "default", Mode: "system"}, values["theme"])
+	assert.Equal(t, ThemeValue{Name: DefaultThemeName, Mode: "dark"}, values["terminal_theme"])
+	assert.Equal(t, ThemeValue{Name: MatchUI, Mode: MatchUI}, values["syntax_theme"])
+	assert.Equal(t, float64(14), values["terminal_font_size"])
 	assert.Equal(t, int64(100), values["turn_end_sound_volume"])
 	assert.Equal(t, FontFamilyValue{}, values["ui_fonts"])
+}
+
+func TestApplyPartialOnDefaultTerminalThemeMergesOntoDefaultDark(t *testing.T) {
+	t.Parallel()
+
+	merged, err := Default.ApplyPartial("", "terminal_theme", json.RawMessage(`{"mode":"light"}`))
+	require.NoError(t, err)
+
+	doc := map[string]json.RawMessage{}
+	require.NoError(t, json.Unmarshal([]byte(merged), &doc))
+	assert.JSONEq(t, `{"name":"default","mode":"light"}`, string(doc["terminal_theme"]))
+
+	matchUI, err := Default.ApplyPartial("", "terminal_theme", json.RawMessage(`{"name":"match-ui","mode":"match-ui"}`))
+	require.NoError(t, err)
+
+	doc = map[string]json.RawMessage{}
+	require.NoError(t, json.Unmarshal([]byte(matchUI), &doc))
+	assert.JSONEq(t, `{"name":"match-ui","mode":"match-ui"}`, string(doc["terminal_theme"]))
 }
 
 func TestDecodeBadFieldDegradesOnlyThatField(t *testing.T) {

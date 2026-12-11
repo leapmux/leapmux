@@ -612,6 +612,9 @@ func TestUserService_ListUserSettings_Default(t *testing.T) {
 	}
 	// The effective value of an absent key is the decoded default.
 	assert.JSONEq(t, `{"name":"default","mode":"system"}`, byKey["theme"].GetEffectiveJson())
+	assert.JSONEq(t, `{"name":"default","mode":"dark"}`, byKey["terminal_theme"].GetEffectiveJson())
+	assert.JSONEq(t, `{"name":"match-ui","mode":"match-ui"}`, byKey["syntax_theme"].GetEffectiveJson())
+	assert.JSONEq(t, `14`, byKey["terminal_font_size"].GetEffectiveJson())
 	assert.JSONEq(t, `{"enabled":false}`, byKey["ui_fonts"].GetEffectiveJson())
 }
 
