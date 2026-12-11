@@ -2163,6 +2163,173 @@ func TestCdpProxySetAutoAttachSkipsRedundantGetTargetInfo(t *testing.T) {
 	assert.Equal(t, infoBefore, f.server.called("Target.getTargetInfo"), "setAutoAttach already has TargetInfo from Target.getTargets")
 }
 
+func TestCdpProxySetAutoAttachOffCancelsStaleAndInFlightAutoAttach(t *testing.T) {
+	t.Parallel()
+
+	t.Run("autoAttachTarget and tryBeginAutoAttach do not attach when autoAttach is off", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s, _ := openCDPSession(t, f, "tab-auto-off-stale")
+		fakeContextTargets(f, s)
+		p1 := pageOf(t, s, "p1")
+		ctxID := contextOf(s)
+		client := newCDPClient(&cdpEndpoint{s: s}, Actor{}, nil, p1.proc, cdp.BrowserContextID(ctxID), func() {})
+		defer client.events.Close()
+		defer client.cancel()
+		defer client.writeCancel()
+
+		f.server.hook("Target.attachToTarget", func(json.RawMessage) (any, error) {
+			return nil, errors.New("unexpected attach while autoAttach is off")
+		})
+		attachesBefore := f.server.called("Target.attachToTarget")
+		rawInfo, err := json.Marshal(target.Info{
+			TargetID:         "later-page",
+			Type:             "page",
+			URL:              "https://example.com",
+			BrowserContextID: cdp.BrowserContextID(ctxID),
+		})
+		require.NoError(t, err)
+		_, _, _, ok := client.tryBeginAutoAttach("later-page")
+		assert.False(t, ok, "tryBeginAutoAttach must refuse when autoAttach is off")
+		client.autoAttachTarget("later-page", &contextTargetInfo{
+			info: target.Info{TargetID: "later-page", Type: "page", URL: "https://example.com", BrowserContextID: cdp.BrowserContextID(ctxID)},
+			raw:  rawInfo,
+		})
+		assert.Equal(t, attachesBefore, f.server.called("Target.attachToTarget"), "autoAttachTarget must not attach once autoAttach is off")
+		client.mu.Lock()
+		assert.Empty(t, client.attaching, "refused autoAttachTarget must not leave an attaching entry")
+		client.mu.Unlock()
+	})
+
+	t.Run("tryBeginAutoAttach claims a target once per enabled epoch", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s, _ := openCDPSession(t, f, "tab-try-begin-once")
+		fakeContextTargets(f, s)
+		p1 := pageOf(t, s, "p1")
+		ctxID := contextOf(s)
+		client := newCDPClient(&cdpEndpoint{s: s}, Actor{}, nil, p1.proc, cdp.BrowserContextID(ctxID), func() {})
+		defer client.events.Close()
+		defer client.cancel()
+		defer client.writeCancel()
+
+		client.mu.Lock()
+		client.autoAttach = true
+		client.autoAttachGen = 1
+		client.autoAttachCtx, client.autoAttachCancel = context.WithCancel(client.ctx)
+		client.mu.Unlock()
+
+		done1, ctx1, gen1, ok1 := client.tryBeginAutoAttach("later-page")
+		require.True(t, ok1)
+		require.NotNil(t, done1)
+		require.NotNil(t, ctx1)
+		assert.Equal(t, uint64(1), gen1)
+		close(done1)
+
+		_, _, _, ok2 := client.tryBeginAutoAttach("later-page")
+		assert.False(t, ok2, "duplicate targetCreated in the same epoch must not start a second attach")
+	})
+
+	t.Run("stale finishAutoAttach detaches its session without clearing a newer generation claim", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s, _ := openCDPSession(t, f, "tab-auto-stale-gen")
+		fakeContextTargets(f, s)
+		p1 := pageOf(t, s, "p1")
+		ctxID := contextOf(s)
+		client := newCDPClient(&cdpEndpoint{s: s}, Actor{}, nil, p1.proc, cdp.BrowserContextID(ctxID), func() {})
+		defer client.events.Close()
+		defer client.cancel()
+		defer client.writeCancel()
+
+		f.server.hook("Target.attachToTarget", func(json.RawMessage) (any, error) {
+			return map[string]any{"sessionId": "stale-gen-session"}, nil
+		})
+		rawInfo, err := json.Marshal(target.Info{
+			TargetID:         "later-page",
+			Type:             "page",
+			URL:              "https://example.com",
+			BrowserContextID: cdp.BrowserContextID(ctxID),
+		})
+		require.NoError(t, err)
+		staleDone := make(chan struct{})
+		newerDone := make(chan struct{})
+		client.mu.Lock()
+		client.autoAttach = true
+		client.autoAttachGen = 2
+		client.autoAttachCtx, client.autoAttachCancel = context.WithCancel(client.ctx)
+		client.attaching["later-page"] = newerDone
+		client.mu.Unlock()
+
+		// Run finishAutoAttach with generation 1 (stale) while generation 2 owns attaching["later-page"].
+		client.finishAutoAttach(client.ctx, 1, "later-page", &contextTargetInfo{
+			info: target.Info{TargetID: "later-page", Type: "page", URL: "https://example.com", BrowserContextID: cdp.BrowserContextID(ctxID)},
+			raw:  rawInfo,
+		}, staleDone)
+		<-staleDone
+
+		client.mu.Lock()
+		_, stillRegistered := client.sessions["stale-gen-session"]
+		keptNewer := client.attaching["later-page"] == newerDone
+		client.mu.Unlock()
+		assert.False(t, stillRegistered, "stale session must be removed from client sessions")
+		assert.True(t, keptNewer, "stale cleanup must not delete a newer generation's attaching claim")
+		eventually(t, "stale generation session to be detached", func() bool {
+			for _, call := range f.server.callLog("Target.detachFromTarget") {
+				if strings.Contains(string(call.params), "stale-gen-session") {
+					return true
+				}
+			}
+			return false
+		})
+	})
+
+	t.Run("turning autoAttach off cancels an in-flight attach and detaches its late session", func(t *testing.T) {
+		t.Parallel()
+		f := newSessionFixture(t, nil)
+		s, url := openCDPSession(t, f, "tab-auto-off-inflight")
+		fakeContextTargets(f, s)
+		ctxID := contextOf(s)
+		client, _, err := DialCDPForTest(t, url)
+		require.NoError(t, err)
+		root := attachClientToPage(t, client, s, "p1")
+
+		require.Nil(t, client.Call("", "Target.setAutoAttach", map[string]any{"autoAttach": true, "flatten": true}).Error)
+
+		attachStarted, releaseAttach := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(releaseAttach) })
+		defer release()
+		f.server.hook("Target.attachToTarget", func(params json.RawMessage) (any, error) {
+			if strings.Contains(string(params), "slow-page") {
+				close(attachStarted)
+				<-releaseAttach
+				return map[string]any{"sessionId": "stale-auto-session"}, nil
+			}
+			return map[string]any{"sessionId": "other-session"}, nil
+		})
+
+		f.server.emit("", "Target.targetCreated", targetInfoOf("slow-page", "page", ctxID))
+		testutil.Receive(t, attachStarted, "auto-attach of slow-page to start")
+
+		require.Nil(t, client.Call("", "Target.setAutoAttach", map[string]any{"autoAttach": false}).Error)
+		release()
+
+		eventually(t, "stale auto-attached session to be detached", func() bool {
+			for _, call := range f.server.callLog("Target.detachFromTarget") {
+				if strings.Contains(string(call.params), "stale-auto-session") {
+					return true
+				}
+			}
+			return false
+		})
+		flushRelayedEvents(t, client, root)
+		attached, _ := client.Events("Target.attachedToTarget")
+		for _, ev := range attached {
+			assert.NotContains(t, string(ev.Params), "stale-auto-session", "canceled auto-attach must not emit Target.attachedToTarget")
+		}
+	})
+}
+
 func TestCdpPageTargetURLAllowlist(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -531,8 +531,11 @@ type cdpClient struct {
 	// sessions are the sessions that the proxy attached for the client: at
 	// the browser level, and the children that Chromium auto-attached to
 	// them.
-	sessions   map[string]cdpClientSession
-	autoAttach bool
+	sessions         map[string]cdpClientSession
+	autoAttach       bool
+	autoAttachGen    uint64
+	autoAttachCtx    context.Context
+	autoAttachCancel context.CancelFunc
 	// attaching holds, for each target that the browser-level auto-attach
 	// took, a channel that closes when its attach ended, so the proxy
 	// auto-attaches a target once.
@@ -615,6 +618,14 @@ func (c *cdpClient) run() {
 	c.events.Close()
 	<-pumpDone
 	c.autoAttachWG.Wait()
+	c.mu.Lock()
+	cancelAutoAttach := c.autoAttachCancel
+	c.autoAttachCancel = nil
+	c.autoAttachCtx = nil
+	c.mu.Unlock()
+	if cancelAutoAttach != nil {
+		cancelAutoAttach()
+	}
 	c.releasePendingInputLifts()
 	c.detachSessions()
 	c.ep.leave(c)
@@ -1345,12 +1356,26 @@ func (c *cdpClient) setAutoAttach(ctx context.Context, params json.RawMessage) e
 	if err != nil {
 		return err
 	}
+	var cancelPrev context.CancelFunc
 	c.mu.Lock()
-	c.autoAttach = enabled
-	if !enabled {
+	if enabled {
+		if !c.autoAttach {
+			c.autoAttach = true
+			c.autoAttachGen++
+			c.autoAttachCtx, c.autoAttachCancel = context.WithCancel(c.ctx)
+		}
+	} else {
+		c.autoAttach = false
+		c.autoAttachGen++
 		clear(c.attaching)
+		cancelPrev = c.autoAttachCancel
+		c.autoAttachCancel = nil
+		c.autoAttachCtx = nil
 	}
 	c.mu.Unlock()
+	if cancelPrev != nil {
+		cancelPrev()
+	}
 	if !enabled {
 		return nil
 	}
@@ -1367,6 +1392,24 @@ func (c *cdpClient) setAutoAttach(ctx context.Context, params json.RawMessage) e
 	return nil
 }
 
+// tryBeginAutoAttach claims targetID for browser-level auto-attach under c.mu.
+// It returns ok == false when auto-attach is off or another attach already
+// claimed targetID, so relayBrowserEvent never spawns duplicate or post-disable
+// attach goroutines.
+func (c *cdpClient) tryBeginAutoAttach(targetID target.ID) (done chan struct{}, autoCtx context.Context, gen uint64, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.autoAttach {
+		return nil, nil, 0, false
+	}
+	if _, taken := c.attaching[targetID]; taken {
+		return nil, nil, 0, false
+	}
+	done = make(chan struct{})
+	c.attaching[targetID] = done
+	return done, c.autoAttachCtx, c.autoAttachGen, true
+}
+
 // autoAttachTarget attaches the client to a page for the browser-level
 // auto-attach and announces the session with Target.attachedToTarget, once per
 // target. A caller that finds the target taken waits until that attach
@@ -1374,19 +1417,30 @@ func (c *cdpClient) setAutoAttach(ctx context.Context, params json.RawMessage) e
 // its targetInfo avoids an extra Target.getTargetInfo round-trip.
 func (c *cdpClient) autoAttachTarget(targetID target.ID, known *contextTargetInfo) {
 	c.mu.Lock()
+	if !c.autoAttach {
+		c.mu.Unlock()
+		return
+	}
 	if done, taken := c.attaching[targetID]; taken {
+		autoCtx := c.autoAttachCtx
 		c.mu.Unlock()
 		select {
 		case <-done:
-		case <-c.ctx.Done():
+		case <-autoCtx.Done():
 		}
 		return
 	}
 	done := make(chan struct{})
 	c.attaching[targetID] = done
+	autoCtx := c.autoAttachCtx
+	gen := c.autoAttachGen
 	c.mu.Unlock()
+	c.finishAutoAttach(autoCtx, gen, targetID, known, done)
+}
+
+func (c *cdpClient) finishAutoAttach(autoCtx context.Context, gen uint64, targetID target.ID, known *contextTargetInfo, done chan struct{}) {
 	defer close(done)
-	ctx, cancel := context.WithTimeout(c.ctx, cdpCallTimeout)
+	ctx, cancel := context.WithTimeout(autoCtx, cdpCallTimeout)
 	defer cancel()
 	var (
 		sessionID string
@@ -1406,6 +1460,23 @@ func (c *cdpClient) autoAttachTarget(targetID target.ID, known *contextTargetInf
 		}
 		c.mu.Unlock()
 		slog.Debug("browser: auto-attach a raw CDP client to a page", "tab_id", c.s.tabID, "target_id", targetID, "error", err)
+		return
+	}
+	c.mu.Lock()
+	stale := !c.autoAttach || c.autoAttachGen != gen || c.attaching[targetID] != done
+	var detach bool
+	if stale {
+		if _, ok := c.sessions[sessionID]; ok {
+			delete(c.sessions, sessionID)
+			c.events.Unfollow(sessionID)
+			detach = true
+		}
+	}
+	c.mu.Unlock()
+	if stale {
+		if detach {
+			go c.detachOrphanSession(sessionID)
+		}
 		return
 	}
 	c.emit("", "Target.attachedToTarget", attachedToTargetParams{SessionID: sessionID, TargetInfo: raw})
@@ -1536,12 +1607,7 @@ func (c *cdpClient) createTarget(ctx context.Context, params json.RawMessage) (a
 	if err != nil {
 		return nil, origin, err
 	}
-	c.mu.Lock()
-	autoAttach := c.autoAttach
-	c.mu.Unlock()
-	if autoAttach {
-		c.autoAttachTarget(page.targetID, nil)
-	}
+	c.autoAttachTarget(page.targetID, nil)
 	return cdpCreateTargetResult{TargetID: page.targetID}, origin, nil
 }
 
@@ -1635,14 +1701,13 @@ func (c *cdpClient) relayBrowserEvent(event cdpconn.Event) {
 		if emitMethod != "" {
 			c.write(cdpOutEvent{Method: emitMethod, Params: event.Params})
 		}
-		c.mu.Lock()
-		autoAttach := c.autoAttach
-		c.mu.Unlock()
-		if event.Method == "Target.targetCreated" && autoAttach && info.Type == "page" {
-			known := contextTargetInfo{info: info, raw: rawEv.TargetInfo}
-			c.autoAttachWG.Go(func() {
-				c.autoAttachTarget(known.info.TargetID, &known)
-			})
+		if event.Method == "Target.targetCreated" && info.Type == "page" {
+			if done, autoCtx, gen, ok := c.tryBeginAutoAttach(info.TargetID); ok {
+				known := contextTargetInfo{info: info, raw: rawEv.TargetInfo}
+				c.autoAttachWG.Go(func() {
+					c.finishAutoAttach(autoCtx, gen, known.info.TargetID, &known, done)
+				})
+			}
 		}
 	case "Target.targetDestroyed", "Target.targetCrashed":
 		var ev struct {
