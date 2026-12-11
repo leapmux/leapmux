@@ -1277,6 +1277,67 @@ func TestUpdateSettings_ModelSwitchDropsAChoiceThatTheNewModelLacks(t *testing.T
 	}
 }
 
+// TestUpdateSettings_ModelSwitchToUnconfirmedModelEndsChosenEffort covers D1 when
+// the target model is absent from the active catalog (either unknown to both
+// catalogs, or dropped from the live catalog). The Worker clears effort when
+// ModelEffortKnown is false, so UpdateSettings receives no effort; the provider
+// must end chosenEffort too so neither SettingsSnapshot nor refreshSettingsFromAgent
+// writes the cleared effort back.
+func TestUpdateSettings_ModelSwitchToUnconfirmedModelEndsChosenEffort(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		models string
+		chosen string
+		target string
+	}{
+		{name: "unknown model with level", models: claudeD1TestModels, chosen: agent.EffortHigh, target: "claude-future-preview"},
+		{name: "unknown model with max", models: claudeD1TestModels, chosen: "max", target: "claude-future-preview"},
+		{name: "unknown model with ultracode", models: claudeD1TestModels, chosen: EffortUltracode, target: "claude-future-preview"},
+		{name: "unknown model with auto", models: claudeD1TestModels, chosen: agent.EffortAuto, target: "claude-future-preview"},
+		{
+			name: "model omitted from live catalog",
+			models: `GO_HELPER_MODELS=[` +
+				`{"value":"opus[1m]","displayName":"Opus","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},` +
+				`{"value":"haiku","displayName":"Haiku","supportsEffort":false}]`,
+			chosen: agent.EffortHigh,
+			target: "sonnet",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			a, sink, _ := startMockHandshake(t, map[string]string{agent.OptionIDModel: "opus[1m]"}, tc.models, autoEffortModelDefaultsEnv)
+			require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: tc.chosen}).AppliedLive)
+			requireChosenEffortReported(t, a, tc.chosen)
+
+			result := a.UpdateSettings(map[string]string{agent.OptionIDModel: tc.target})
+
+			require.True(t, result.AppliedLive)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			assert.NotContains(t, result.Settlements, agent.OptionIDEffort)
+			a.Mu.Lock()
+			chosen := a.chosenEffort
+			a.Mu.Unlock()
+			assert.Empty(t, chosen, "the switch to an unconfirmed model ends the effort choice")
+			refreshes := sink.Refreshes()
+			assertNoEffortPersisted(t, refreshes[len(refreshes)-1:])
+		})
+	}
+
+	t.Run("account default model requests restart", func(t *testing.T) {
+		t.Parallel()
+		a, _, _ := startMockHandshake(t, map[string]string{agent.OptionIDModel: "opus[1m]"}, claudeD1TestModels, autoEffortModelDefaultsEnv)
+		require.True(t, a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortHigh}).AppliedLive)
+
+		result := a.UpdateSettings(map[string]string{agent.OptionIDModel: agent.DefaultModelSentinel})
+		assert.False(t, result.AppliedLive, "switching to the account-default model requires a relaunch")
+	})
+}
+
 // TestUpdateSettings_AnUnsetEffortNeverReportsAuto: after D1 ends a chosen Auto,
 // the CLI still runs its automatic effort. A later switch back to a model with an
 // effort reports the level that the automatic effort runs as the observed value,

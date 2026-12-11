@@ -80,8 +80,8 @@ func TestApplySettingsSnapshot_ReadsTheAuthoritativeCurrentFields(t *testing.T) 
 	assert.Equal(t, "high", a.thoughtLevel)
 
 	ids := agenttest.OptionIDs(a.observedThoughtLevels)
-	assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, ids,
-		"auto leads the list, then the levels strongest first -- the same order the configured catalog uses, so the menu does not reorder itself when the first snapshot lands")
+	assert.Equal(t, []string{"high", "low"}, ids,
+		"without a declared model default, Auto is omitted and concrete levels sort strongest first")
 }
 
 func TestApplySettingsSnapshot_BuildsTheCurrentProtocolModelCatalog(t *testing.T) {
@@ -205,7 +205,7 @@ func TestApplySettingsSnapshot_OrdersTheLevelsLikeTheConfiguredCatalog(t *testin
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	fromSnapshot := agenttest.OptionIDs(a.observedThoughtLevels)
-	assert.Equal(t, []string{agent.EffortAuto, "max", "high", "low"}, fromSnapshot)
+	assert.Equal(t, []string{"max", "high", "low"}, fromSnapshot)
 	assert.Equal(t, fromConfig, fromSnapshot, "the live list must not reorder the menu")
 }
 
@@ -282,9 +282,9 @@ func TestApplySettingsSnapshot_LastUsedFillsOnlyAnUnsetModel(t *testing.T) {
 	})
 }
 
-// A model that offers no thought level leaves the axis selectable-but-inert rather
-// than showing a level the app-server would refuse. No level runs, so the agent
-// reports none. Auto is a choice, and nobody chose it here.
+// A model that offers no thought level hides the axis instead of offering an Auto option
+// that sends nothing. No level runs, so the agent reports none. Auto is a choice, and
+// nobody chose it here.
 func TestApplySettingsSnapshot_AModelWithNoThoughtLevelsReportsNoLevel(t *testing.T) {
 	t.Parallel()
 
@@ -307,8 +307,8 @@ func TestApplySettingsSnapshot_AModelWithNoThoughtLevelsReportsNoLevel(t *testin
 			defer a.Mu.Unlock()
 			assert.Empty(t, a.thoughtLevel)
 			assert.Empty(t, a.thoughtLevelAxisLocked())
-			require.Len(t, a.observedThoughtLevels, 1)
-			assert.Equal(t, agent.EffortAuto, a.observedThoughtLevels[0].GetId())
+			assert.NotNil(t, a.observedThoughtLevels, "non-nil empty slice overrides any catalog levels")
+			assert.Empty(t, a.observedThoughtLevels)
 		})
 	}
 }
@@ -492,14 +492,13 @@ func TestZCodeOptionGroups_TheEffortDefaultIsTheModelsDeclaredDefault(t *testing
 		})
 	}
 
-	t.Run("a model with no thought levels has no default", func(t *testing.T) {
+	t.Run("a model with no thought levels hides the effort group", func(t *testing.T) {
 		t.Parallel()
 		a, _ := zcodeAgentOnTheWideModel(t, "low")
 		zcodeApplySettings(t, a, `{"thoughtLevel":{"enabled":false}}`)
 
 		group := optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort)
-		require.NotNil(t, group)
-		assert.NotEqual(t, agent.EffortAuto, group.GetDefaultValue())
+		assert.Nil(t, group)
 	})
 }
 
@@ -1263,7 +1262,8 @@ func TestZCodeOptionGroups_LabelsTheLiveAndConfiguredLevelsAlike(t *testing.T) {
 	for _, e := range optionids.GroupByID(groups, agent.OptionIDEffort).GetOptions() {
 		live[e.GetId()] = e.GetName()
 	}
-	assert.Equal(t, map[string]string{agent.EffortAuto: "Auto", "low": "Low", "max": "Max"}, live)
+	// acme/acme-1 declares no default variant, so its live list omits Auto.
+	assert.Equal(t, map[string]string{"low": "Low", "max": "Max"}, live)
 
 	// The catalog path builds the level list for every OTHER model, and reads the same.
 	configured := map[string]string{}

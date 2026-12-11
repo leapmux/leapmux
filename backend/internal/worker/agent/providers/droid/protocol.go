@@ -79,6 +79,10 @@ const droidNotificationQueuedMessagesChanged = "queued_messages_changed"
 // droidNotificationScriptOracleChanged updates the live Script tool call's oracle.
 const droidNotificationScriptOracleChanged = "script_oracle_changed"
 
+// droidNotificationSessionProgramStatusChanged reports session program lifecycle state,
+// not conversation content.
+const droidNotificationSessionProgramStatusChanged = "session_program_status_changed"
+
 // droidNotificationBackgroundProcessesChanged reports the active background shell processes.
 const droidNotificationBackgroundProcessesChanged = "background_processes_changed"
 

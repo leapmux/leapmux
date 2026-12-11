@@ -361,7 +361,11 @@ func TestApplySettingsSnapshot_KeepsAHeldAuto(t *testing.T) {
 	assert.Empty(t, zcodeRunningThoughtLevel(a), "the model does not offer the level that the session ran")
 
 	zcodeApplySettings(t, a, `{"thoughtLevel":{"enabled":false}}`)
-	assert.Equal(t, agent.EffortAuto, zcodeEffortAxis(t, a))
+	assert.Nil(t, optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort), "disabled thinking hides the effort axis")
+	a.Mu.Lock()
+	held := a.thoughtLevelAxisLocked()
+	a.Mu.Unlock()
+	assert.Equal(t, agent.EffortAuto, held)
 	assert.Empty(t, zcodeRunningThoughtLevel(a))
 }
 
@@ -405,6 +409,196 @@ func TestZCodeUpdateSettings_ACombinedModelAndAutoEditNeedsNoSetter(t *testing.T
 	assert.Equal(t, "high", attempts[0].ReasoningLevel, "the narrow model's default level")
 	requireNoZCodeThoughtLevelRequest(t, stdin)
 	assert.Equal(t, agent.EffortAuto, result.ConfirmedOptions()[agent.OptionIDEffort])
+}
+
+// Auto sends the model's declared default level, so a model that declares no default offers no
+// Auto across all three option builders: the configured catalog, the live model list, and the
+// live snapshot. A model whose thinking is disabled hides the thought-level axis completely.
+func TestZCodeAutoEffort_OmittedForModelsWithoutDeclaredDefault(t *testing.T) {
+	t.Parallel()
+
+	t.Run("configured catalog", func(t *testing.T) {
+		t.Parallel()
+		catalog := zcodeTestCatalog(t, `{
+          "provider": {"builtin:zai": {"kind": "openai", "options": {"apiKey": "k"}, "models": {
+            "with-default": {"reasoning": {"enabled": true, "variants": ["low", "high"], "defaultVariant": "high"}},
+            "no-default":   {"reasoning": {"enabled": true, "variants": ["low", "high"]}}
+          }}}
+        }`)
+		withDef := agent.FindAvailableModel(catalog.Models, "builtin:zai/with-default")
+		noDef := agent.FindAvailableModel(catalog.Models, "builtin:zai/no-default")
+		require.NotNil(t, withDef)
+		require.NotNil(t, noDef)
+		assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, agenttest.OptionIDs(withDef.SupportedEfforts))
+		assert.Equal(t, []string{"high", "low"}, agenttest.OptionIDs(noDef.SupportedEfforts))
+	})
+
+	t.Run("live catalog and snapshot", func(t *testing.T) {
+		t.Parallel()
+		a := newZCodeTestAgent(t, agent.NewProviderServices(&agenttest.ControlSink{}))
+		a.Mu.Lock()
+		a.account = &zcodeAccountState{}
+		a.Mu.Unlock()
+		zcodeApplySettings(t, a, `{
+          "model": {
+            "current": {"providerId":"account:p","modelId":"no-default"},
+            "available": [
+              {"ref":{"providerId":"account:p","modelId":"with-default"},"label":"With Default","providerLabel":"P",
+               "reasoning":{"levels":[{"value":"low"},{"value":"high"}],"defaultLevel":"high"}},
+              {"ref":{"providerId":"account:p","modelId":"no-default"},"label":"No Default","providerLabel":"P",
+               "reasoning":{"levels":[{"value":"low"},{"value":"high"}]}}
+            ]
+          },
+          "thoughtLevel": {"enabled": true, "current": "low", "defaultLevel": "low", "available": [{"value":"low"},{"value":"high"}]}
+        }`)
+
+		models, _, _ := a.zcodeModelsForUI()
+		withDef := agent.FindAvailableModel(models, "account:p/with-default")
+		noDef := agent.FindAvailableModel(models, "account:p/no-default")
+		require.NotNil(t, withDef)
+		require.NotNil(t, noDef)
+		assert.Equal(t, []string{agent.EffortAuto, "high", "low"}, agenttest.OptionIDs(withDef.SupportedEfforts))
+		assert.Equal(t, []string{"high", "low"}, agenttest.OptionIDs(noDef.SupportedEfforts))
+
+		group := zcodeEffortGroup(t, a)
+		assert.Equal(t, []string{"high", "low"}, agenttest.OptionIDs(group.GetOptions()))
+	})
+
+	t.Run("disabled thinking hides the axis", func(t *testing.T) {
+		t.Parallel()
+		a, _ := zcodeAgentOnTheWideModel(t, "low")
+		zcodeApplySettings(t, a, `{"thoughtLevel":{"enabled":false,"available":[{"value":"low"}]}}`)
+		assert.Nil(t, optionids.GroupByID(a.OptionGroups(), agent.OptionIDEffort))
+	})
+}
+
+// A model without a declared default has no level that Auto can send, so UpdateSettings
+// sends no thought-level request and never records Auto as the selection.
+func TestZCodeUpdateSettings_AutoWithoutDeclaredDefaultIsNotSelected(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unchosen effort stays unchosen", func(t *testing.T) {
+		t.Parallel()
+		a, stdin := zcodeAgentOnTheWideModel(t, "low")
+		a.Mu.Lock()
+		a.liveModels["account:p/wide"].info.DefaultEffort = ""
+		a.Mu.Unlock()
+		answerZCodeSettersLikeZCode(t, a, stdin)
+
+		result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+		require.True(t, result.AppliedLive)
+		requireNoZCodeThoughtLevelRequest(t, stdin)
+		assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+		group := zcodeEffortGroup(t, a)
+		assert.Empty(t, group.GetCurrentValue())
+		assert.Equal(t, "low", group.GetObservedValue())
+	})
+
+	t.Run("chosen level stays chosen", func(t *testing.T) {
+		t.Parallel()
+		a, stdin := zcodeAgentOnTheWideModel(t, "low")
+		a.Mu.Lock()
+		a.liveModels["account:p/wide"].info.DefaultEffort = ""
+		a.setThoughtLevelAxisLocked("low")
+		a.Mu.Unlock()
+		answerZCodeSettersLikeZCode(t, a, stdin)
+
+		result := a.UpdateSettings(map[string]string{agent.OptionIDEffort: agent.EffortAuto})
+
+		require.True(t, result.AppliedLive)
+		requireNoZCodeThoughtLevelRequest(t, stdin)
+		assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+		assert.Equal(t, "low", zcodeEffortAxis(t, a))
+	})
+}
+
+// D1: a model switch to a model without a declared default ends a held Auto choice, whether
+// the Worker echoes Auto or sends the model alone.
+func TestZCodeUpdateSettings_AModelSwitchToNoDefaultEndsHeldAuto(t *testing.T) {
+	t.Parallel()
+
+	for name, options := range map[string]map[string]string{
+		"worker echoes held auto": {agent.OptionIDModel: "account:p/narrow", agent.OptionIDEffort: agent.EffortAuto},
+		"edit states model alone": {agent.OptionIDModel: "account:p/narrow"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, stdin := zcodeAgentHoldingAuto(t)
+			a.Mu.Lock()
+			a.liveModels["account:p/narrow"].info.DefaultEffort = ""
+			a.liveModels["account:p/narrow"].info.SupportedEfforts = []*agent.EffortInfo{
+				zcodeEffortTier("high", "", ""),
+				zcodeEffortTier("low", "", ""),
+			}
+			a.Mu.Unlock()
+
+			result := a.UpdateSettings(options)
+
+			require.True(t, result.AppliedLive)
+			requireNoZCodeThoughtLevelRequest(t, stdin)
+			assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+			group := zcodeEffortGroup(t, a)
+			assert.Empty(t, group.GetCurrentValue())
+			assert.Equal(t, "high", group.GetObservedValue())
+			assert.Equal(t, []string{"high", "low"}, agenttest.OptionIDs(group.GetOptions()))
+		})
+	}
+	t.Run("combined edit asks for auto from a concrete level", func(t *testing.T) {
+		t.Parallel()
+		a, stdin := zcodeAgentOnTheWideModel(t, "low")
+		a.Mu.Lock()
+		a.setThoughtLevelAxisLocked("low")
+		a.liveModels["account:p/narrow"].info.DefaultEffort = ""
+		a.liveModels["account:p/narrow"].info.SupportedEfforts = []*agent.EffortInfo{
+			zcodeEffortTier("high", "", ""),
+			zcodeEffortTier("low", "", ""),
+		}
+		a.Mu.Unlock()
+		answerZCodeSettersLikeZCode(t, a, stdin)
+
+		result := a.UpdateSettings(map[string]string{agent.OptionIDModel: "account:p/narrow", agent.OptionIDEffort: agent.EffortAuto})
+
+		require.True(t, result.AppliedLive)
+		requireNoZCodeThoughtLevelRequest(t, stdin)
+		assert.NotContains(t, result.SurfacedOptions, agent.OptionIDEffort)
+		group := zcodeEffortGroup(t, a)
+		assert.Empty(t, group.GetCurrentValue())
+		assert.Equal(t, "low", group.GetObservedValue())
+	})
+}
+
+// A stored Auto at launch on a model without a declared default counts as no choice: startup
+// states the running level, records no selection, and does not leave effort unresolved.
+func TestApplyStartupSettings_StoredAutoWithoutDeclaredDefaultCountsAsNoChoice(t *testing.T) {
+	t.Parallel()
+
+	for name, reqModel := range map[string]string{
+		"launch states model": "account:p/wide",
+		"launch omits model":  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, stdin := zcodeAgentOnTheWideModel(t, "low")
+			a.Mu.Lock()
+			a.liveModels["account:p/wide"].info.DefaultEffort = ""
+			a.Mu.Unlock()
+			answerZCodeSettersLikeZCode(t, a, stdin)
+
+			a.applyStartupSettings(zcodeSettingsRequest{Model: reqModel, ThoughtLevel: agent.EffortAuto}, 5*time.Second)
+
+			attempts := zcodeSetModelAttempts(t, stdin)
+			require.Len(t, attempts, 1)
+			assert.Equal(t, "low", attempts[0].ReasoningLevel, "states the level that the session already runs")
+			requireNoZCodeThoughtLevelRequest(t, stdin)
+			snapshot := a.SettingsSnapshot()
+			assert.NotContains(t, snapshot.SurfacedOptions, agent.OptionIDEffort)
+			assert.NotEqual(t, agent.OptionSettlementUnresolved, snapshot.Settlements[agent.OptionIDEffort].State)
+			group := zcodeEffortGroup(t, a)
+			assert.Empty(t, group.GetCurrentValue())
+			assert.Equal(t, "low", group.GetObservedValue())
+		})
+	}
 }
 
 // updateZCodeSettings runs UpdateSettings on its own goroutine, because the setters block until

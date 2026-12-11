@@ -611,6 +611,15 @@ describe('exerciseEffortModelRoundTrip', () => {
       expect(proof).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stepIndex: 0 }))
     })
 
+    it('accepts regular expressions for observed effort and chip text', async () => {
+      await exerciseEffortModelRoundTrip(context, {
+        ...options,
+        settled: { observed: /^(?:low|high)$/, chip: /^(?:Low|High) \(configured\)$/ },
+      })
+      expect(browser.events).toContain('none chosen effort')
+      expect(browser.events).toContain('chip /^(?:Low|High) \\(configured\\)$/')
+    })
+
     it('checks no chip for a provider whose chip cannot name the level', async () => {
       await exerciseEffortModelRoundTrip(context, {
         ...options,

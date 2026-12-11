@@ -59,9 +59,16 @@ func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 // when the new model offers it, so the default of the new model must be stated
 // again. A model that states no default gives Auto no native meaning: the
 // update states no level, leaves the effort unchosen, and observes the level
-// that Droid runs, never a false Auto. A request that states no effort leaves
-// an unchosen effort unchosen, also on a model switch: Droid keeps or clamps
-// the level, and that level stays observed.
+// that Droid runs, never a false Auto.
+//
+// Droid is not in Registry.ManagesEffort, so the Worker echoes the full option
+// map (including any held level) on a model switch. Comparing the effort in the
+// request against current.selection() distinguishes a held choice from a new
+// request. On a model switch to a model whose ladder does not offer the held or
+// requested level (D1), the choice ends (droidEffortUnchosen), no level is
+// stated, and the level that Droid settles on stays observed rather than stored.
+// A held level that the new model offers stays chosen. A request that states no
+// effort leaves an unchosen effort unchosen, also on a model switch.
 func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult {
 	a.settingsApplyMu.Lock()
 	defer func() { a.settingsApplyMu.Unlock(); a.queuePermissionApprovals() }()
@@ -82,6 +89,8 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		params.ModelID = requested
 		model = requested
 	}
+	modelChanged := params.ModelID != ""
+	curEffort := current.selection()
 	choice := current.effortChoice
 	switch effort := options[agent.OptionIDEffort]; {
 	case effort == agent.EffortAuto, effort == "" && current.effortChoice == droidEffortAuto:
@@ -92,13 +101,21 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 			break
 		}
 		choice = droidEffortAuto
-		if level != current.reasoningEffort || params.ModelID != "" {
+		if level != current.reasoningEffort || modelChanged {
 			params.ReasoningEffort = level
 		}
 	case effort != "":
+		if modelChanged && !droidModelOffersEffort(models, model, effort) {
+			choice = droidEffortUnchosen
+			break
+		}
 		choice = droidEffortLevel
-		if effort != current.reasoningEffort {
+		if effort != curEffort && effort != current.reasoningEffort {
 			params.ReasoningEffort = effort
+		}
+	case modelChanged && current.effortChoice == droidEffortLevel:
+		if !droidModelOffersEffort(models, model, current.reasoningEffort) {
+			choice = droidEffortUnchosen
 		}
 	}
 	if mode := options[agent.OptionIDPermissionMode]; mode != "" && mode != current.permissionMode {

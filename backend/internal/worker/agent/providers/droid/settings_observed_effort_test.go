@@ -88,22 +88,102 @@ func TestDroidModelSwitchOfAnUnchosenEffortObservesTheNewLevel(t *testing.T) {
 	assert.Equal(t, "medium", group.GetObservedValue())
 }
 
-// A chosen level is the effort, also after Droid clamps it on a model switch,
-// and it has no observed value.
-func TestDroidChosenLevelIsTheEffortWithoutAnObservedValue(t *testing.T) {
+// D1: a chosen level that the new model does not offer ends the choice on a model
+// switch. Droid's clamped level is observed, never stored as the user's choice.
+// (This test previously pinned storing the clamped level, which violated D1.)
+func TestDroidModelSwitchEndsUnsupportedChosenLevelAndObservesClamp(t *testing.T) {
 	t.Parallel()
-	a, _, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "low"})
-	peer.clamped = map[string]string{"gpt-5.5": "medium"}
 
-	chosen := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "max"})
-	require.True(t, chosen.AppliedLive)
-	require.Equal(t, "max", chosen.ConfirmedOptions()[agent.OptionIDEffort])
+	for name, options := range map[string]optionmap.Map{
+		"worker echoes held level": {agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: "max"},
+		"edit states model alone":  {agent.OptionIDModel: "gpt-5.5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "low"})
+			peer.clamped = map[string]string{"gpt-5.5": "medium"}
 
-	result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: "max"})
+			chosen := a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "max"})
+			require.True(t, chosen.AppliedLive)
+			require.Equal(t, "max", chosen.ConfirmedOptions()[agent.OptionIDEffort])
 
-	require.True(t, result.AppliedLive)
-	assert.Equal(t, "medium", result.ConfirmedOptions()[agent.OptionIDEffort], "a choice existed, so the clamped level stays the effort")
-	group := droidEffortGroupOf(t, a)
-	assert.Equal(t, "medium", group.GetCurrentValue())
-	assert.Empty(t, group.GetObservedValue())
+			result := a.UpdateSettings(options)
+
+			require.True(t, result.AppliedLive)
+			assert.Equal(t, []map[string]any{{"reasoningEffort": "max"}, {"modelId": "gpt-5.5"}}, peer.sent())
+			assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort, "unsupported held level ends the choice")
+			assert.Empty(t, sink.LastSettingsRefresh().Effort)
+			group := droidEffortGroupOf(t, a)
+			assert.Empty(t, group.GetCurrentValue())
+			assert.Equal(t, "medium", group.GetObservedValue())
+		})
+	}
+
+	t.Run("combined edit asking for unsupported level ends choice", func(t *testing.T) {
+		t.Parallel()
+		a, sink, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "low", effortChoice: droidEffortLevel})
+		peer.clamped = map[string]string{"gpt-5.5": "medium"}
+
+		result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: "max"})
+
+		require.True(t, result.AppliedLive)
+		assert.Equal(t, []map[string]any{{"modelId": "gpt-5.5"}}, peer.sent())
+		assert.NotContains(t, result.ConfirmedOptions(), agent.OptionIDEffort)
+		assert.Empty(t, sink.LastSettingsRefresh().Effort)
+		group := droidEffortGroupOf(t, a)
+		assert.Empty(t, group.GetCurrentValue())
+		assert.Equal(t, "medium", group.GetObservedValue())
+	})
+}
+
+// A held level that the new model offers stays chosen on a model switch, with no
+// observed value beside it, and a combined edit that picks a new supported level
+// states it explicitly.
+func TestDroidModelSwitchKeepsSupportedHeldLevelAndAppliesCombinedEdit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("held supported level stays chosen", func(t *testing.T) {
+		t.Parallel()
+		a, sink, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "high"})
+		require.True(t, a.UpdateSettings(optionmap.Map{agent.OptionIDEffort: "low"}).AppliedLive)
+
+		result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: "low"})
+
+		require.True(t, result.AppliedLive)
+		assert.Equal(t, []map[string]any{{"reasoningEffort": "low"}, {"modelId": "gpt-5.5"}}, peer.sent())
+		assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+		assert.Equal(t, "low", sink.LastSettingsRefresh().Effort)
+		group := droidEffortGroupOf(t, a)
+		assert.Equal(t, "low", group.GetCurrentValue())
+		assert.Empty(t, group.GetObservedValue())
+	})
+
+	t.Run("combined edit applies new supported level", func(t *testing.T) {
+		t.Parallel()
+		a, sink, peer := newAutoEffortAgent(t, droidSettings{model: "claude-fable-5.1", reasoningEffort: "max", effortChoice: droidEffortLevel})
+
+		result := a.UpdateSettings(optionmap.Map{agent.OptionIDModel: "gpt-5.5", agent.OptionIDEffort: "low"})
+
+		require.True(t, result.AppliedLive)
+		assert.Equal(t, []map[string]any{{"modelId": "gpt-5.5", "reasoningEffort": "low"}}, peer.sent())
+		assert.Equal(t, "low", result.ConfirmedOptions()[agent.OptionIDEffort])
+		assert.Equal(t, "low", sink.LastSettingsRefresh().Effort)
+		group := droidEffortGroupOf(t, a)
+		assert.Equal(t, "low", group.GetCurrentValue())
+		assert.Empty(t, group.GetObservedValue())
+	})
+}
+
+func TestDroidModelOffersEffort_FallsBackToStaticLevels(t *testing.T) {
+	t.Parallel()
+	models := []droidModel{
+		{id: "custom-ladder", efforts: []string{"low", "max"}},
+		{id: "empty-ladder"},
+	}
+	assert.True(t, droidModelOffersEffort(models, "custom-ladder", "max"))
+	assert.False(t, droidModelOffersEffort(models, "custom-ladder", "high"))
+	assert.True(t, droidModelOffersEffort(models, "empty-ladder", "high"))
+	assert.False(t, droidModelOffersEffort(models, "empty-ladder", "max"))
+	assert.True(t, droidModelOffersEffort(models, "unknown-model", "medium"))
+	assert.False(t, droidModelOffersEffort(models, "unknown-model", "max"))
 }

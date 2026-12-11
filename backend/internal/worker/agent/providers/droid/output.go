@@ -178,7 +178,8 @@ func (a *Agent) handleNotification(env *droidEnvelope) func() {
 		}
 	case contracts.DroidNotificationSessionTitleUpdated, contracts.DroidNotificationSessionTokenUsageChanged,
 		contracts.DroidNotificationToolExecutionHeartbeat, contracts.DroidNotificationPermissionResolved,
-		droidNotificationQueuedMessagesChanged, droidNotificationScriptOracleChanged:
+		droidNotificationQueuedMessagesChanged, droidNotificationScriptOracleChanged,
+		droidNotificationSessionProgramStatusChanged:
 	// These native state updates supply no transcript content.
 	case contracts.DroidNotificationHookExecutionStarted, contracts.DroidNotificationStructuredOutput:
 	// LeapMux asks for no structured output. A hook reports its result separately.
