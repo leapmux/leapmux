@@ -13,7 +13,8 @@ import (
 )
 
 func TestTerminalFontSizeAcceptsHundredthsWithinItsRange(t *testing.T) {
-	for _, size := range []float64{6, 6.01, 13, 19.26, 99.99, 100} {
+	assert.Equal(t, float64(14), KeyTerminalFontSize.Default())
+	for _, size := range []float64{6, 6.01, 14, 19.26, 99.99, 100} {
 		require.NoErrorf(t, KeyTerminalFontSize.Validate(size), "size %v", size)
 	}
 	for _, size := range []float64{0, -1, 5.99, 100.01, 1e6, math.Inf(1), math.NaN()} {
@@ -272,7 +273,8 @@ func TestEnumErrorCapsTheRejectedValue(t *testing.T) {
 // writing a sentinel this hub refuses, or storing one it never resolves.
 func TestTerminalThemeSentinelMatchesTheClient(t *testing.T) {
 	assert.Equal(t, "match-ui", MatchUI)
-	assert.Equal(t, ThemeValue{Name: MatchUI, Mode: MatchUI}, KeyTerminalTheme.Default())
+	assert.Equal(t, ThemeValue{Name: DefaultThemeName, Mode: "dark"}, KeyTerminalTheme.Default())
+	assert.Equal(t, ThemeValue{Name: MatchUI, Mode: MatchUI}, KeySyntaxTheme.Default())
 }
 
 func TestThemeNameIsCapped(t *testing.T) {

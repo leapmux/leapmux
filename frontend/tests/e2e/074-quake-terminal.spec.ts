@@ -72,7 +72,7 @@ test('applies the device font size to an open Quake terminal', async ({ page, qu
   await expect(panel(page)).toBeInViewport()
   await waitForTerminalReady(page)
   const rows = panel(page).locator('.xterm-rows')
-  await expect(rows).toHaveCSS('font-size', '13px')
+  await expect(rows).toHaveCSS('font-size', '14px')
   const terminalId = await panel(page).locator('[data-terminal-id][data-active="true"]').getAttribute('data-terminal-id')
   if (!terminalId)
     throw new Error('The open Quake terminal has no ID.')
@@ -117,7 +117,7 @@ test('applies the device font size to an open Quake terminal', async ({ page, qu
 
   await openPreferencesDialog(page, 'terminal')
   await setPreferenceScope(page, 'terminal.fontSize', 'account')
-  await expect(rows).toHaveCSS('font-size', '13px')
+  await expect(rows).toHaveCSS('font-size', '14px')
   await expect.poll(() => getBrowserPrefValue(page, quakeServer.adminUserId, 'terminalFontSize')).toBeNull()
   await retryUntilPass(async () => {
     expect(await workerSize()).toEqual(initial)

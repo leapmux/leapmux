@@ -36,7 +36,7 @@ export function makeFakePrefs() {
   return {
     dual: {
       theme: fakeDual('theme', { name: 'default', mode: 'system' }),
-      terminalTheme: fakeDual('terminal_theme', { name: 'match-ui', mode: 'match-ui' }),
+      terminalTheme: fakeDual('terminal_theme', { name: 'default', mode: 'dark' }),
       syntaxTheme: fakeDual('syntax_theme', { name: 'match-ui', mode: 'match-ui' }),
       diffView: fakeDual('diff_view', 'unified'),
       turnEndSound: fakeDual('turn_end_sound', 'ding-dong'),

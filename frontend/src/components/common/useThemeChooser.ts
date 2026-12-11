@@ -40,8 +40,7 @@ export function useThemeChooser(): ThemeChooserBinding<ThemeValue> {
  * The same binding for the TERMINAL theme.
  *
  * The terminal row exists only in the Preferences dialog. The empty state
- * deliberately shows one control -- the terminal defaults to `match-ui`, so
- * choosing a palette there moves the terminal with it, and offering a second
+ * deliberately shows one control for the app theme, because offering a second
  * picker before the user opens a terminal would be noise.
  */
 export function useTerminalThemeChooser(): ThemeChooserBinding<TerminalThemeValue> {

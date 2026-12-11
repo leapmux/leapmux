@@ -35,15 +35,15 @@ test.describe('Terminal', () => {
     await typeInTerminal(page, 'echo FONT_SIZE_""MARKER')
     await waitForTerminalText(page, 'FONT_SIZE_MARKER')
     const rows = activeXterm(page).locator('.xterm-rows')
-    await expect(rows).toHaveCSS('font-size', '13px')
+    await expect(rows).toHaveCSS('font-size', '14px')
     const initialRows = await getTerminalRows(page)
     await openPreferencesDialog(page, 'terminal')
     const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
-    await expect(size).toHaveValue('13')
+    await expect(size).toHaveValue('14')
     await expect(size).toHaveAccessibleDescription('px')
     await setPreferenceScope(page, 'terminal.fontSize', 'device')
     await size.fill('19.25')
-    await expect(rows).toHaveCSS('font-size', '13px')
+    await expect(rows).toHaveCSS('font-size', '14px')
     await size.press('Enter')
     await expect(rows).toHaveCSS('font-size', '19.25px')
     await expect.poll(() => getTerminalRows(page)).toBeLessThan(initialRows)
@@ -87,13 +87,13 @@ test.describe('Terminal', () => {
     await expect(rows).toHaveCSS('font-size', '19.26px')
     await openPreferencesDialog(page, 'terminal')
     await setPreferenceScope(page, 'terminal.fontSize', 'account')
-    await expect(size).toHaveValue('13')
-    await expect(rows).toHaveCSS('font-size', '13px')
+    await expect(size).toHaveValue('14')
+    await expect(rows).toHaveCSS('font-size', '14px')
     await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBeNull()
 
     const hiddenTerminal = terminalXterm(page, terminalId)
     await expect(hiddenTerminal).toBeHidden()
-    await expect(hiddenTerminal.locator('.xterm-rows')).toHaveCSS('font-size', '13px')
+    await expect(hiddenTerminal.locator('.xterm-rows')).toHaveCSS('font-size', '14px')
     await dialog.getByLabel('Close').click()
     await expect(dialog).toBeHidden()
     await visibleOnly(terminalTabs(page).and(page.locator(tabIdSelector(terminalId)))).first().click()
@@ -116,7 +116,7 @@ test.describe('Terminal', () => {
     const size = dialog.getByRole('spinbutton', { name: 'Terminal font size' })
     const reset = dialog.getByTestId('setting-reset-terminal.fontSize')
     await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('Account default')
-    await expect(size).toHaveValue('13')
+    await expect(size).toHaveValue('14')
     await size.fill('15.25')
     await size.press('Enter')
     await expect(reset).toBeVisible()
@@ -128,9 +128,9 @@ test.describe('Terminal', () => {
 
       await setPreferenceScope(page, 'terminal.fontSize', 'device')
       await expect(size).toHaveValue('15.25')
-      await size.fill('13')
+      await size.fill('14')
       await size.press('Enter')
-      await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBe(13)
+      await expect.poll(() => getBrowserPrefValue(page, leapmuxServer.adminUserId, 'terminalFontSize')).toBe(14)
       await expect(reset).toBeHidden()
 
       await otherDevice.reload()
@@ -139,15 +139,15 @@ test.describe('Terminal', () => {
 
       await page.reload()
       await expect(dialog.getByTestId('scope-chip-terminal.fontSize')).toHaveText('This device')
-      await expect(size).toHaveValue('13')
+      await expect(size).toHaveValue('14')
       await setPreferenceScope(page, 'terminal.fontSize', 'account')
       await expect(size).toHaveValue('15.25')
       await reset.click()
       await expect(reset).toBeHidden()
-      await expect(size).toHaveValue('13')
+      await expect(size).toHaveValue('14')
 
       await otherDevice.reload()
-      await expect(otherSize).toHaveValue('13')
+      await expect(otherSize).toHaveValue('14')
     })
   })
 
@@ -205,7 +205,7 @@ test.describe('Terminal', () => {
         return terminal.cols
       })
       releaseFont.resolve()
-      await expect.poll(() => page.evaluate(family => document.fonts.check(`13px "${family}"`, 'W'), family)).toBe(true)
+      await expect.poll(() => page.evaluate(family => document.fonts.check(`14px "${family}"`, 'W'), family)).toBe(true)
       await retryUntilPass(async () => {
         const terminal = await readTerminal()
         expect(terminal.cols).toBeLessThan(fallbackCols)
@@ -307,8 +307,9 @@ test.describe('Terminal', () => {
     const viewportBackground = await viewport.evaluate(el => getComputedStyle(el).backgroundColor)
     expect(viewportBackground).toBe('rgba(0, 0, 0, 0)')
 
-    // The terminal theme follows the UI theme by default (`match-ui`), so the
-    // background xterm paints equals the wrapper's own theme background.
+    // The terminal theme defaults to Default Dark, and the wrapper carries
+    // `data-theme="dark"` under the default UI palette, so the background xterm
+    // paints equals the wrapper's own dark theme background.
     const wrapper = page.locator('[data-terminal-id][data-active="true"]')
     const painted = await activeXterm(page).evaluate(el => getComputedStyle(el).backgroundColor)
     expect(painted).not.toBe('rgba(0, 0, 0, 0)')

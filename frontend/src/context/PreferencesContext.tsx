@@ -68,7 +68,7 @@ import { createKeyedSeq } from '~/lib/keyedSeq'
 import { createLogger, setDebugEnabled } from '~/lib/logger'
 import { parseSettingJson } from '~/lib/settingJson'
 import { getTerminalRendererPreference } from '~/lib/terminal'
-import { applyTheme, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
+import { applyTheme, DEFAULT_SYNTAX_THEME_VALUE, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from '~/lib/themeStore'
 import { sanitizeName } from '~/lib/validate'
 import { useOptionalAuth } from './AuthContext'
 
@@ -1006,7 +1006,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
     syntaxTheme: createDualSetting<TerminalThemeValue>({
       protoKey: SETTING_KEY_SYNTAX_THEME,
       browserPrefKey: 'syntaxTheme',
-      fallback: DEFAULT_TERMINAL_THEME_VALUE,
+      fallback: DEFAULT_SYNTAX_THEME_VALUE,
       parse: parseTerminalThemeValue,
     }),
     // The font overrides are whole-object tiers: null means "use the

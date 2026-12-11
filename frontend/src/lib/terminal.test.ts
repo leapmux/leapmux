@@ -48,7 +48,7 @@ describe('createTerminalInstance', () => {
     const fromDefault = createTerminalInstance()
     const fromCaller = createTerminalInstance({ fontSize: 14.01 })
     try {
-      expect(fromDefault.terminal.options.fontSize).toBe(13)
+      expect(fromDefault.terminal.options.fontSize).toBe(14)
       expect(fromCaller.terminal.options.fontSize).toBe(14.01)
     }
     finally {
@@ -654,20 +654,25 @@ describe('terminalThemeFor', () => {
 })
 
 describe('getTerminalThemePreference', () => {
-  it('defaults to following the UI in both halves', () => {
-    expect(getTerminalThemePreference()).toEqual({ name: 'match-ui', mode: 'match-ui' })
+  it('defaults to Default Dark', () => {
+    expect(getTerminalThemePreference()).toEqual({ name: 'default', mode: 'dark' })
   })
 
-  it('reads a stored pair', () => {
+  it('reads a stored pair or Match UI sentinel', () => {
     localStorageSet(KEY_BROWSER_PREFS, {
       terminalTheme: { name: 'ayu', mode: 'dark' },
     })
     expect(getTerminalThemePreference()).toEqual({ name: 'ayu', mode: 'dark' })
+
+    localStorageSet(KEY_BROWSER_PREFS, {
+      terminalTheme: { name: 'match-ui', mode: 'match-ui' },
+    })
+    expect(getTerminalThemePreference()).toEqual({ name: 'match-ui', mode: 'match-ui' })
   })
 
-  it('degrades the pre-split scalar shape to match-ui', () => {
+  it('degrades the pre-split scalar shape to Default Dark', () => {
     localStorageSet(KEY_BROWSER_PREFS, { terminalTheme: 'dark' })
-    expect(getTerminalThemePreference()).toEqual({ name: 'match-ui', mode: 'match-ui' })
+    expect(getTerminalThemePreference()).toEqual({ name: 'default', mode: 'dark' })
   })
 
   it('repairs a document that carries the sentinel in one half only', () => {
@@ -825,7 +830,7 @@ describe('lazy WebGL renderer', () => {
     const measure = vi.spyOn(instance.terminal, 'refreshFontMetrics')
     const repaint = vi.spyOn(instance.terminal, 'refresh')
     try {
-      expect(load).toHaveBeenCalledExactlyOnceWith('normal normal 13px TestMonospace', 'W')
+      expect(load).toHaveBeenCalledExactlyOnceWith('normal normal 14px TestMonospace', 'W')
       refreshTerminalFontMetrics(instance.terminal)
       expect(measure).not.toHaveBeenCalled()
       complete([])
@@ -880,7 +885,7 @@ describe('lazy WebGL renderer', () => {
     // Same family (the font effect re-firing on preference hydration) must not
     // replace fontsReady -- that would needlessly delay a pending WebGL attach --
     // and must report `false` so the caller skips the re-fit.
-    expect(refreshTerminalFont(instance, currentFamily, 13)).toBe(false)
+    expect(refreshTerminalFont(instance, currentFamily, 14)).toBe(false)
     expect(instance.fontsReady).toBe(before)
     expect(instance.terminal.options.fontFamily).toBe(currentFamily)
 

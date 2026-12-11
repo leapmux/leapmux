@@ -8,11 +8,9 @@ import { themeStore } from '~/lib/themeStore'
  * The Appearance section's Terminal theme row: the same `<ThemeChooser>` the UI
  * theme uses, with "Match UI" offered in both halves.
  *
- * A separate ROW from the UI theme, and separate on purpose. The terminal
- * defaults to following the app, so a user who never opens this row gets one
- * coherent look -- but a terminal is a different surface with different habits,
- * and pinning it to a palette, or to dark while the app stays light, are both
- * things people want.
+ * A separate ROW from the UI theme, and separate on purpose. A terminal is a
+ * different surface with different habits, so it defaults to Default Dark while
+ * still offering "Match UI" to follow the app or any other palette and mode.
  *
  * The UI theme is passed in because it is what "Match UI" resolves to: it fills
  * the governed mode pills, and it seeds both halves when the user picks a

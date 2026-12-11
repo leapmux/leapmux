@@ -9,6 +9,7 @@ import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkC
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { attachWebgl, darkTerminalTheme, detachWebgl, lightTerminalTheme } from '~/lib/terminal'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -147,6 +148,7 @@ function makeMockTerminalInstance(): TerminalInstance {
 
 describe('TerminalView', () => {
   beforeEach(() => {
+    localStorageClearForTests()
     mockCreateTerminalInstance.mockReset()
     // Reset shared pool state between tests (module-level singleton).
     webglPool.disposeAll()
@@ -639,14 +641,58 @@ describe('TerminalView', () => {
     releaseSpy.mockRestore()
   })
 
+  it('uses Default Dark and 14 px font size by default even when the UI is light', () => {
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    const matchMedia = stubMatchMedia()
+
+    try {
+      applyTheme({ ...DEFAULT_THEME_VALUE, mode: 'light' })
+      const { container } = render(() => (
+        <PreferencesProvider>
+          <TerminalView
+            isWorkerStreamOnline={() => true}
+            terminals={[
+              {
+                id: 'default-dark-tab',
+                type: TabType.TERMINAL as const,
+                workspaceId: 'ws-1',
+                screen: new Uint8Array(),
+              },
+            ]}
+            activeTerminalId="default-dark-tab"
+            visible
+            tileFocused
+            onInput={vi.fn()}
+            onResize={vi.fn()}
+            onContentReady={vi.fn()}
+          />
+        </PreferencesProvider>
+      ))
+
+      expect(mockCreateTerminalInstance).toHaveBeenCalledWith(expect.objectContaining({
+        fontSize: 14,
+        theme: darkTerminalTheme,
+      }))
+      expect(container.firstElementChild?.getAttribute('data-theme')).toBe('dark')
+    }
+    finally {
+      applyTheme(DEFAULT_THEME_VALUE)
+      matchMedia.restore()
+    }
+  })
+
   it('re-applies a genuine terminal-theme change to every live instance', async () => {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
+    localStorageSet(KEY_BROWSER_PREFS, {
+      terminalTheme: { name: 'match-ui', mode: 'match-ui' },
+    })
 
     // Drive an OS prefers-color-scheme flip through the change handler the view
-    // registers. With the default match-ui terminal theme + system UI theme the
-    // resolved theme follows the OS, so this exercises the (guarded) theme
-    // effect end to end. matchMedia starts in light.
+    // registers. With match-ui terminal theme + system UI theme the resolved
+    // theme follows the OS, so this exercises the (guarded) theme effect end to
+    // end. matchMedia starts in light.
     const matchMedia = stubMatchMedia()
     const colorScheme = () => matchMedia.handlersFor('(prefers-color-scheme: dark)')[0]
 
@@ -730,6 +776,9 @@ describe('TerminalView', () => {
 
     const instanceA = makeMockTerminalInstance()
     const instanceB = makeMockTerminalInstance()
+    localStorageSet(KEY_BROWSER_PREFS, {
+      terminalTheme: { name: 'match-ui', mode: 'match-ui' },
+    })
     const writesA = withThemeCounter(instanceA)
     const writesB = withThemeCounter(instanceB)
     mockCreateTerminalInstance
