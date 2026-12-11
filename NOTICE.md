@@ -722,10 +722,10 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [@tauri-apps/plugin-opener 2.7.3 (MIT OR Apache-2.0)](#tauri-appsplugin-opener-273-mit-or-apache-20)
 - [@thisbeyond/solid-dnd 0.7.5 (MIT)](#thisbeyondsolid-dnd-075-mit)
 - [@vanilla-extract/css 1.21.3 (MIT)](#vanilla-extractcss-1213-mit)
-- [@xterm/addon-fit 0.12.0-beta.335 (MIT)](#xtermaddon-fit-0120-beta335-mit)
-- [@xterm/addon-serialize 0.15.0-beta.333 (MIT)](#xtermaddon-serialize-0150-beta333-mit)
-- [@xterm/addon-webgl 0.20.0-beta.332 (MIT)](#xtermaddon-webgl-0200-beta332-mit)
-- [@xterm/xterm 6.1.0-beta.339 (MIT)](#xtermxterm-610-beta339-mit)
+- [@xterm/addon-fit 0.12.0-beta.336 (MIT)](#xtermaddon-fit-0120-beta336-mit)
+- [@xterm/addon-serialize 0.15.0-beta.334 (MIT)](#xtermaddon-serialize-0150-beta334-mit)
+- [@xterm/addon-webgl 0.20.0-beta.333 (MIT)](#xtermaddon-webgl-0200-beta333-mit)
+- [@xterm/xterm 6.1.0-beta.340 (MIT)](#xtermxterm-610-beta340-mit)
 - [altcha 3.8.0 (MIT)](#altcha-380-mit)
 - [css-tree 3.2.1 (MIT)](#css-tree-321-mit)
 - [dexie 4.4.7 (Apache-2.0)](#dexie-447-apache-20)
@@ -736,7 +736,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [lightningcss 1.33.0 (MPL-2.0)](#lightningcss-1330-mpl-20)
 - [lucide-solid 1.82.0 (ISC)](#lucide-solid-1820-isc)
 - [parse5 8.1.1 (MIT)](#parse5-811-mit)
-- [pdfjs-dist 5.4.624 (Apache-2.0)](#pdfjs-dist-54624-apache-20)
+- [pdfjs-dist 5.7.284 (Apache-2.0)](#pdfjs-dist-57284-apache-20)
 - [pele 1.13.0 (MIT)](#pele-1130-mit)
 - [quickjs-emscripten 0.32.0 (MIT)](#quickjs-emscripten-0320-mit)
 - [random-word-slugs 0.1.7 (MIT)](#random-word-slugs-017-mit)
@@ -103916,7 +103916,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @xterm/addon-fit 0.12.0-beta.335 (MIT)
+### @xterm/addon-fit 0.12.0-beta.336 (MIT)
 
 ```
 Copyright (c) 2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -103940,7 +103940,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @xterm/addon-serialize 0.15.0-beta.333 (MIT)
+### @xterm/addon-serialize 0.15.0-beta.334 (MIT)
 
 ```
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -103966,7 +103966,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @xterm/addon-webgl 0.20.0-beta.332 (MIT)
+### @xterm/addon-webgl 0.20.0-beta.333 (MIT)
 
 ```
 Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -103990,7 +103990,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @xterm/xterm 6.1.0-beta.339 (MIT)
+### @xterm/xterm 6.1.0-beta.340 (MIT)
 
 ```
 Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)
@@ -104842,7 +104842,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### pdfjs-dist 5.4.624 (Apache-2.0)
+### pdfjs-dist 5.7.284 (Apache-2.0)
 
 ```
                                  Apache License
