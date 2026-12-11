@@ -1,12 +1,12 @@
 # The sha256 of each pinned CLI tool release asset. scripts/download-cli-tools.mjs
 # refuses a download that differs. `task sync-cli-tool-digests` rewrites this file
 # for the pins in versions.env.
-f71b009ebd8530b12fd85b060c6c245e15d6e5110ccc8da48d8b6fa71e59330b  buf 1.75.0 buf-Darwin-arm64
-ff6d0979143c661d59178a032c57be883b2ac03dc9bf7d00ffca222b0354bd46  buf 1.75.0 buf-Darwin-x86_64
-00eb190aa82df17f393e05b04889cc60a0b13b3259d336e21a87d5f23ab4fd26  buf 1.75.0 buf-Linux-aarch64
-fad1e38d6909bbb583a4da81d8c02a01046e2cd663bde7e337dd24277393764b  buf 1.75.0 buf-Linux-x86_64
-57fdfac407c0538707a7d8f7ddc13fcd8770e3c58dcffe7d55e7d8f1804cca61  buf 1.75.0 buf-Windows-arm64.exe
-de35b288e7962ac72aefee5048aff80551a4f0e6ac865a21f838693461ac8b8d  buf 1.75.0 buf-Windows-x86_64.exe
+e911a56bc976944429e4435e754a7bcd2431354e797be622eeed891611f2664c  buf 1.76.0 buf-Darwin-arm64
+53ebb24b13a1d9073c1b0880d4becf506409188d5a7292c1b093c5fc51e2c4a6  buf 1.76.0 buf-Darwin-x86_64
+fdb1d5ab6aedbc5b87974e6266ac45c34335fc68675682809871185d0df8ed49  buf 1.76.0 buf-Linux-aarch64
+a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8  buf 1.76.0 buf-Linux-x86_64
+69fdda804a9d1cd350a40aaa7e5a946ccc8f0745057e10b22c2fcdb72909982b  buf 1.76.0 buf-Windows-arm64.exe
+afa9d3ec29d0cfe48b6e93470b77391fe2416c24ed6428a39840fe55f1361a74  buf 1.76.0 buf-Windows-x86_64.exe
 8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a  protoc 36.2 protoc-36.2-linux-aarch_64.zip
 121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278  protoc 36.2 protoc-36.2-linux-x86_64.zip
 9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466  protoc 36.2 protoc-36.2-osx-aarch_64.zip
