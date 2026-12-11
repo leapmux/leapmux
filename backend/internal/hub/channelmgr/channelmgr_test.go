@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -911,14 +912,111 @@ func TestCloseByBearer_EmptyTokenIDIsNoop(t *testing.T) {
 	assert.True(t, m.Exists("ch-cookie"))
 }
 
+func TestWithClockRejectsNil(t *testing.T) {
+	t.Parallel()
+	assert.Panics(t, func() { WithClock(nil) })
+	m := New(0, nil)
+	require.IsType(t, quartz.NewReal(), m.clock, "New must install the real clock by default")
+}
+
+func TestScheduleExpiryPastDeadlineFiresImmediately(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	require.True(t, m.RegisterWithAuthInfo("past", "worker", "user", AuthInfo{}, nil))
+
+	expired := make(chan string, 1)
+	require.True(t, m.ScheduleExpiry("past", auth.DeadlineAt(clock.Now().Add(-time.Second)), func(ch ClosedChannel) {
+		expired <- ch.ChannelID
+	}))
+
+	select {
+	case got := <-expired:
+		assert.Equal(t, "past", got)
+	case <-ctx.Done():
+		t.Fatal("channel with an already-past deadline did not expire immediately")
+	}
+	assert.False(t, m.Exists("past"))
+}
+
+func TestScheduleExpiryRearmsTimerAfterHeapEmpties(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	require.True(t, m.RegisterWithAuthInfo("first", "worker", "user", AuthInfo{}, nil))
+	require.True(t, m.RegisterWithAuthInfo("second", "worker", "user", AuthInfo{}, nil))
+
+	expired := make(chan string, 2)
+	require.True(t, m.ScheduleExpiry("first", auth.DeadlineAt(clock.Now().Add(time.Minute)), func(ch ClosedChannel) {
+		expired <- ch.ChannelID
+	}))
+	timer := m.expiryTimer
+	require.NotNil(t, timer)
+
+	// Closing the only scheduled channel empties the heap and stops the timer.
+	m.CloseByID("first")
+	clock.Advance(2 * time.Minute).MustWait(ctx)
+	assert.Empty(t, expired)
+
+	// Scheduling a later channel reuses and re-arms the stopped timer.
+	require.True(t, m.ScheduleExpiry("second", auth.DeadlineAt(clock.Now().Add(30*time.Second)), func(ch ClosedChannel) {
+		expired <- ch.ChannelID
+	}))
+	require.Same(t, timer, m.expiryTimer, "re-arming after an empty heap must reuse the same timer")
+
+	clock.Advance(29 * time.Second).MustWait(ctx)
+	assert.Empty(t, expired)
+	assert.True(t, m.Exists("second"))
+
+	clock.Advance(time.Second).MustWait(ctx)
+	select {
+	case got := <-expired:
+		assert.Equal(t, "second", got)
+	case <-ctx.Done():
+		t.Fatal("second channel did not expire after re-arming the timer")
+	}
+	assert.False(t, m.Exists("second"))
+}
+
+func TestScheduleUnboundExpiryHonorsDelayOnClock(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	require.True(t, m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{}, nil))
+
+	expired := make(chan ClosedChannel, 1)
+	require.True(t, m.ScheduleUnboundExpiry("opening", 30*time.Second, func(closed ClosedChannel) {
+		expired <- closed
+	}))
+
+	clock.Advance(29 * time.Second).MustWait(ctx)
+	assert.True(t, m.Exists("opening"))
+	assert.Empty(t, expired)
+
+	clock.Advance(time.Second).MustWait(ctx)
+	select {
+	case closed := <-expired:
+		assert.Equal(t, "opening", closed.ChannelID)
+	case <-ctx.Done():
+		t.Fatal("the unbound channel did not expire at its deadline")
+	}
+	assert.False(t, m.Exists("opening"))
+}
+
 func TestScheduleExpiryReusesTimerAndHonorsRescheduleAndRemoval(t *testing.T) {
-	m := New(0)
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
 	m.RegisterWithAuthInfo("first", "worker", "user", AuthInfo{}, nil)
 	m.RegisterWithAuthInfo("rescheduled", "worker", "user", AuthInfo{}, nil)
 	m.RegisterWithAuthInfo("removed", "worker", "user", AuthInfo{}, nil)
 
 	expired := make(chan string, 3)
-	now := time.Now()
+	now := clock.Now()
 	require.True(t, m.ScheduleExpiry("rescheduled", auth.DeadlineAt(now.Add(25*time.Millisecond)), func(ch ClosedChannel) {
 		expired <- ch.ChannelID
 	}))
@@ -936,25 +1034,41 @@ func TestScheduleExpiryReusesTimerAndHonorsRescheduleAndRemoval(t *testing.T) {
 	}))
 	m.CloseByID("removed")
 
+	// Advancing past the old rescheduled (25ms) and removed (30ms) deadlines
+	// up to 44ms must fire nothing; quartz fails the advance if any timer
+	// remained armed before 45ms.
+	clock.Advance(44 * time.Millisecond).MustWait(ctx)
+	assert.Empty(t, expired)
+	assert.True(t, m.Exists("first"))
+	assert.True(t, m.Exists("rescheduled"))
+
+	clock.Advance(time.Millisecond).MustWait(ctx)
 	select {
 	case got := <-expired:
 		assert.Equal(t, "first", got)
-	case <-time.After(time.Second):
+	case <-ctx.Done():
 		t.Fatal("first channel did not expire")
 	}
+	assert.False(t, m.Exists("first"))
+	assert.True(t, m.Exists("rescheduled"))
+	require.Same(t, timer, m.expiryTimer, "re-arming after a sweep must reuse the same timer")
+
+	clock.Advance(24 * time.Millisecond).MustWait(ctx)
+	assert.Empty(t, expired)
+	assert.True(t, m.Exists("rescheduled"))
+
+	clock.Advance(time.Millisecond).MustWait(ctx)
 	select {
 	case got := <-expired:
 		assert.Equal(t, "rescheduled", got)
-	case <-time.After(time.Second):
+	case <-ctx.Done():
 		t.Fatal("rescheduled channel did not expire")
 	}
-	select {
-	case got := <-expired:
-		t.Fatalf("removed channel unexpectedly expired: %s", got)
-	case <-time.After(50 * time.Millisecond):
-	}
-	assert.False(t, m.Exists("first"))
 	assert.False(t, m.Exists("rescheduled"))
+
+	// No stray timer remains armed (including the removed channel).
+	clock.Advance(time.Hour).MustWait(ctx)
+	assert.Empty(t, expired)
 }
 
 // A panic in a channel's onExpire callback (or the frontend close-notification
@@ -964,26 +1078,29 @@ func TestScheduleExpiryReusesTimerAndHonorsRescheduleAndRemoval(t *testing.T) {
 // Without the recover this test crashes the test binary; with it, the manager
 // stays usable.
 func TestExpirySweepRecoversFromCallbackPanic(t *testing.T) {
-	m := New(0)
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
 	m.RegisterWithAuthInfo("boom", "worker", "user", AuthInfo{}, nil)
 
 	fired := make(chan struct{})
-	now := time.Now()
+	now := clock.Now()
 	require.True(t, m.ScheduleExpiry("boom", auth.DeadlineAt(now.Add(10*time.Millisecond)), func(ClosedChannel) {
 		defer close(fired)
 		panic("onExpire blew up")
 	}))
 
+	clock.Advance(10 * time.Millisecond).MustWait(ctx)
 	select {
 	case <-fired:
-	case <-time.After(2 * time.Second):
+	case <-ctx.Done():
 		t.Fatal("expiry callback never fired")
 	}
 
 	// The panicking channel is still torn down and the manager keeps working --
 	// the sweep goroutine recovered rather than crashing the process.
-	require.Eventually(t, func() bool { return !m.Exists("boom") },
-		time.Second, 5*time.Millisecond, "expired channel must be removed despite the panic")
+	assert.False(t, m.Exists("boom"), "expired channel must be removed despite the panic")
 	m.RegisterWithAuthInfo("after", "worker", "user", AuthInfo{}, nil)
 	assert.True(t, m.Exists("after"), "manager must remain usable after recovering the panic")
 }
@@ -1043,8 +1160,11 @@ func TestCloseDoesNotHeadOfLineBlockOnWedgedChannel(t *testing.T) {
 // must not be lost. The recorded extension is carried into ScheduleExpiry so the
 // channel is armed at the extended deadline, not the stale connect-time one.
 func TestScheduleExpiryHonorsRescheduleDuringOpenWindow(t *testing.T) {
-	m := New(0)
-	now := time.Now()
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	now := clock.Now()
 	connectExpiry := now.Add(20 * time.Millisecond)
 	extended := now.Add(10 * time.Second)
 	m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{
@@ -1061,16 +1181,23 @@ func TestScheduleExpiryHonorsRescheduleDuringOpenWindow(t *testing.T) {
 		fired <- ch.ChannelID
 	}))
 
-	// It must NOT tear down at the stale pre-rotation deadline (~20ms).
-	select {
-	case id := <-fired:
-		t.Fatalf("channel %s torn down at the stale pre-rotation deadline", id)
-	case <-time.After(80 * time.Millisecond):
-	}
+	// It must NOT tear down at the stale pre-rotation deadline (20ms).
+	clock.Advance(5 * time.Second).MustWait(ctx)
+	assert.Empty(t, fired)
 	assert.True(t, m.Exists("opening"), "channel must survive to its extended deadline")
 	info, ok := m.GetChannelInfo("opening")
 	require.True(t, ok)
 	assert.Equal(t, auth.DeadlineAt(extended), info.AuthInfo.CredentialExpiresAt, "channel must carry the extended expiry")
+
+	// It MUST tear down once the extended deadline arrives.
+	clock.Advance(5 * time.Second).MustWait(ctx)
+	select {
+	case id := <-fired:
+		assert.Equal(t, "opening", id)
+	case <-ctx.Done():
+		t.Fatal("channel did not expire at its extended deadline")
+	}
+	assert.False(t, m.Exists("opening"))
 }
 
 // ScheduleExpiry must report failure for a never-expires (zero) credential when
@@ -1128,8 +1255,11 @@ func TestScheduleExpiryRejectsNilOnExpire(t *testing.T) {
 // change, the mid-open carry folded a zero recorded value back to the connect
 // base and tore the channel down at ~20ms.
 func TestScheduleExpiryHonorsZeroClearDuringOpenWindow(t *testing.T) {
-	m := New(0)
-	connectExpiry := time.Now().Add(20 * time.Millisecond)
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	connectExpiry := clock.Now().Add(20 * time.Millisecond)
 	m.RegisterWithAuthInfo("opening", "worker", "user", AuthInfo{
 		Credential:          auth.APICredential("tok-1"),
 		CredentialExpiresAt: auth.DeadlineAt(connectExpiry),
@@ -1144,11 +1274,8 @@ func TestScheduleExpiryHonorsZeroClearDuringOpenWindow(t *testing.T) {
 		fired <- ch.ChannelID
 	}))
 
-	select {
-	case id := <-fired:
-		t.Fatalf("channel %s torn down at the stale connect deadline despite the clear", id)
-	case <-time.After(80 * time.Millisecond):
-	}
+	clock.Advance(time.Hour).MustWait(ctx)
+	assert.Empty(t, fired)
 	assert.True(t, m.Exists("opening"), "a cleared channel must never expire")
 	info, ok := m.GetChannelInfo("opening")
 	require.True(t, ok)
@@ -1161,8 +1288,11 @@ func TestScheduleExpiryHonorsZeroClearDuringOpenWindow(t *testing.T) {
 // heap and tear a still-valid channel down early. Mirrors the cache-side
 // RecordBearerExpiry CAS.
 func TestRescheduleExpiryDoesNotRegressScheduledDeadline(t *testing.T) {
-	m := New(0)
-	now := time.Now()
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	now := clock.Now()
 	late := now.Add(10 * time.Second)
 	early := now.Add(20 * time.Millisecond)
 	m.RegisterWithAuthInfo("ch", "worker", "user", AuthInfo{
@@ -1177,16 +1307,22 @@ func TestRescheduleExpiryDoesNotRegressScheduledDeadline(t *testing.T) {
 	// A stale reschedule delivered out of order carries the earlier deadline.
 	m.RescheduleExpiryByBearer(auth.NewBearerRef(auth.BearerKindAPI, "tok-1"), auth.DeadlineAt(early))
 
-	select {
-	case id := <-fired:
-		t.Fatalf("channel %s torn down at the regressed earlier deadline", id)
-	case <-time.After(80 * time.Millisecond):
-	}
+	clock.Advance(5 * time.Second).MustWait(ctx)
+	assert.Empty(t, fired)
 	assert.True(t, m.Exists("ch"))
 	info, ok := m.GetChannelInfo("ch")
 	require.True(t, ok)
 	assert.Equal(t, auth.DeadlineAt(late), info.AuthInfo.CredentialExpiresAt,
 		"the later finite deadline must survive an out-of-order earlier reschedule")
+
+	clock.Advance(5 * time.Second).MustWait(ctx)
+	select {
+	case id := <-fired:
+		assert.Equal(t, "ch", id)
+	case <-ctx.Done():
+		t.Fatal("channel did not expire at its surviving later deadline")
+	}
+	assert.False(t, m.Exists("ch"))
 }
 
 // A genuine LATER reschedule of an already-scheduled channel still extends it (the
@@ -1360,40 +1496,50 @@ func TestRestampSessionGenerationSparesSurvivingSession(t *testing.T) {
 }
 
 func TestRescheduleExpiryBySessionExtendsDeadline(t *testing.T) {
-	m := New(0)
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
 	expired := make(chan string, 1)
+	now := clock.Now()
 	m.RegisterWithAuthInfo("ch", "w1", "u1", AuthInfo{Credential: auth.SessionCredential("s1")}, nil)
-	require.True(t, m.ScheduleExpiry("ch", auth.DeadlineAt(time.Now().Add(30*time.Millisecond)), func(cc ClosedChannel) {
+	require.True(t, m.ScheduleExpiry("ch", auth.DeadlineAt(now.Add(30*time.Millisecond)), func(cc ClosedChannel) {
 		expired <- cc.ChannelID
 	}))
 
 	// Extend well before the original deadline fires.
-	m.RescheduleExpiryBySession("s1", auth.DeadlineAt(time.Now().Add(10*time.Second)))
+	m.RescheduleExpiryBySession("s1", auth.DeadlineAt(now.Add(10*time.Second)))
 
+	clock.Advance(5 * time.Second).MustWait(ctx)
+	assert.Empty(t, expired)
+	assert.True(t, m.Exists("ch"), "a rescheduled channel must survive past its original deadline")
+
+	clock.Advance(5 * time.Second).MustWait(ctx)
 	select {
 	case id := <-expired:
-		t.Fatalf("channel %q expired at the stale deadline despite the reschedule", id)
-	case <-time.After(80 * time.Millisecond):
+		assert.Equal(t, "ch", id)
+	case <-ctx.Done():
+		t.Fatal("rescheduled channel did not expire at its extended deadline")
 	}
-	assert.True(t, m.Exists("ch"), "a rescheduled channel must survive past its original deadline")
+	assert.False(t, m.Exists("ch"))
 }
 
 func TestRescheduleExpiryByBearerClearsDeadlineOnZeroExpiry(t *testing.T) {
-	m := New(0)
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
 	expired := make(chan string, 1)
 	m.RegisterWithAuthInfo("ch", "w1", "u1", AuthInfo{Credential: auth.APICredential("tok")}, nil)
-	require.True(t, m.ScheduleExpiry("ch", auth.DeadlineAt(time.Now().Add(30*time.Millisecond)), func(cc ClosedChannel) {
+	require.True(t, m.ScheduleExpiry("ch", auth.DeadlineAt(clock.Now().Add(30*time.Millisecond)), func(cc ClosedChannel) {
 		expired <- cc.ChannelID
 	}))
 
 	// A zero expiry disarms the deadline entirely.
 	m.RescheduleExpiryByBearer(auth.NewBearerRef(auth.BearerKindAPI, "tok"), auth.NeverExpires())
 
-	select {
-	case id := <-expired:
-		t.Fatalf("channel %q expired despite the deadline being cleared", id)
-	case <-time.After(80 * time.Millisecond):
-	}
+	clock.Advance(time.Hour).MustWait(ctx)
+	assert.Empty(t, expired)
 	assert.True(t, m.Exists("ch"))
 }
 
@@ -1434,11 +1580,16 @@ func TestCloseByBearer_NotifiesFrontend(t *testing.T) {
 // teardowns and (b) still tear down EVERY due channel -- the semaphore caps
 // concurrency, it must not drop work.
 func TestExpireDueChannelsBoundedFanOutClosesAll(t *testing.T) {
-	m := New(0)
-	const n = channelExpireConcurrency*3 + 5 // comfortably over the bound
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	ctx := testutil.DeadlineContext(t)
+	m := New(0, WithClock(clock))
+	const n = channelExpireConcurrency*3 + 5 // comfortably over the cap
 	expired := make(chan string, n)
 	var concurrent, maxConcurrent atomic.Int64
-	now := time.Now()
+	fullConcurrency := make(chan struct{})
+	var releaseOnce sync.Once
+	now := clock.Now()
 	for i := 0; i < n; i++ {
 		id := fmt.Sprintf("ch-%d", i)
 		m.RegisterWithAuthInfo(id, "worker", "user", AuthInfo{}, nil)
@@ -1450,27 +1601,35 @@ func TestExpireDueChannelsBoundedFanOutClosesAll(t *testing.T) {
 					break
 				}
 			}
-			// Hold the slot briefly so overlapping teardowns are observable; the
-			// semaphore is released only after this callback returns.
-			time.Sleep(3 * time.Millisecond)
+			// Hold every slot until the fan-out reaches its cap so the test
+			// deterministically proves both that teardowns overlap and that the
+			// semaphore never admits more than channelExpireConcurrency at once.
+			if cur >= channelExpireConcurrency {
+				releaseOnce.Do(func() { close(fullConcurrency) })
+			}
+			select {
+			case <-fullConcurrency:
+			case <-ctx.Done():
+			}
 			concurrent.Add(-1)
 			expired <- ch.ChannelID
 		}))
 	}
 
+	clock.Advance(20 * time.Millisecond).MustWait(ctx)
+
 	seen := make(map[string]struct{}, n)
-	deadline := time.After(10 * time.Second)
 	for len(seen) < n {
 		select {
 		case id := <-expired:
 			seen[id] = struct{}{}
-		case <-deadline:
-			t.Fatalf("only %d of %d channels expired under the bounded fan-out", len(seen), n)
+		default:
+			t.Fatalf("only %d of %d channels expired under the fan-out cap", len(seen), n)
 		}
 	}
 
-	assert.LessOrEqual(t, maxConcurrent.Load(), int64(channelExpireConcurrency),
-		"the expiry fan-out must not exceed channelExpireConcurrency concurrent teardowns")
+	assert.Equal(t, int64(channelExpireConcurrency), maxConcurrent.Load(),
+		"the expiry fan-out must run up to and never exceed channelExpireConcurrency concurrent teardowns")
 	for i := 0; i < n; i++ {
 		assert.False(t, m.Exists(fmt.Sprintf("ch-%d", i)), "every due channel must be torn down")
 	}

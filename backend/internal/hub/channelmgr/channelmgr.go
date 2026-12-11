@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coder/quartz"
+
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -51,7 +53,7 @@ type channel struct {
 	// pointer nil-ness to keep in sync and no zero-vs-unset ambiguity.
 	pendingExpiry auth.CredentialDeadline
 	onExpire      func(ClosedChannel)
-	unboundTimer  *time.Timer
+	unboundTimer  *quartz.Timer
 	cancel        context.CancelFunc
 }
 
@@ -76,7 +78,8 @@ type Manager struct {
 	channelsByBearer  map[auth.BearerRef]map[string]struct{}
 	userSenders       map[string]map[string]*userConn // userID -> connID -> multiplexed WS connection
 	expiries          channelExpiryHeap
-	expiryTimer       *time.Timer
+	expiryTimer       *quartz.Timer
+	clock             quartz.Clock
 	ChunkTracker      *chunkTracker // chunk-aware relay enforcement
 	// maxMessageSize is the Hub's resolved application payload budget
 	// (from config max_message_size, or the protocol default). Announced
@@ -87,23 +90,43 @@ type Manager struct {
 	maxMessageSize int
 }
 
+// Option changes one New setting.
+type Option func(*Manager)
+
+// WithClock sets the clock that supplies channel expiry instants and timers.
+func WithClock(clock quartz.Clock) Option {
+	if clock == nil {
+		panic("channelmgr: clock must not be nil")
+	}
+	return func(m *Manager) {
+		m.clock = clock
+	}
+}
+
 // New creates a new channel Manager. maxMessageSize is the configured
 // application payload budget; non-positive values resolve to the protocol
 // default. The ChunkTracker starts with MaxReassembledMessageSize of that
 // budget; successful opens may lower the per-channel ceiling to the
 // negotiated effective size.
-func New(maxMessageSize int) *Manager {
+func New(maxMessageSize int, opts ...Option) *Manager {
 	payloadMax := channelwire.ResolveMaxMessageSize(maxMessageSize)
-	return &Manager{
+	m := &Manager{
 		channels:          make(map[string]*channel),
 		channelsByUser:    make(map[string]map[string]struct{}),
 		channelsByWorker:  make(map[string]map[string]struct{}),
 		channelsBySession: make(map[string]map[string]struct{}),
 		channelsByBearer:  make(map[auth.BearerRef]map[string]struct{}),
 		userSenders:       make(map[string]map[string]*userConn),
+		clock:             quartz.NewReal(),
 		ChunkTracker:      newChunkTracker(channelwire.MaxReassembledMessageSize(payloadMax)),
 		maxMessageSize:    payloadMax,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(m)
+		}
+	}
+	return m
 }
 
 // MaxMessageSize returns the Hub's resolved application payload budget.
@@ -192,7 +215,7 @@ func (m *Manager) ScheduleUnboundExpiry(channelID string, delay time.Duration, o
 	if ch.unboundTimer != nil {
 		return true
 	}
-	ch.unboundTimer = time.AfterFunc(delay, func() {
+	ch.unboundTimer = m.clock.AfterFunc(delay, func() {
 		closed := m.CloseByIDIf(channelID, func(info ChannelInfo) bool { return info.ConnID == "" })
 		for _, item := range closed {
 			onExpire(item)
@@ -535,9 +558,9 @@ func (m *Manager) resetExpiryTimerLocked() {
 		}
 		return
 	}
-	delay := expiryDelay(m.expiries[0].expiresAt)
+	delay := expiryDelay(m.clock, m.expiries[0].expiresAt)
 	if m.expiryTimer == nil {
-		m.expiryTimer = time.AfterFunc(delay, m.expireDueChannels)
+		m.expiryTimer = m.clock.AfterFunc(delay, m.expireDueChannels)
 		return
 	}
 	m.expiryTimer.Reset(delay)
@@ -551,7 +574,7 @@ func (m *Manager) resetExpiryTimerLocked() {
 const channelExpireConcurrency = 32
 
 func (m *Manager) expireDueChannels() {
-	now := time.Now()
+	now := m.clock.Now()
 
 	// Phase 1 (sequential, under m.mu): drain the heap of every currently-due
 	// channel ID and reset the timer. Popping the IDs here -- rather than tearing

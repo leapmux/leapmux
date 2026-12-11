@@ -3,6 +3,8 @@ package channelmgr
 import (
 	"time"
 
+	"github.com/coder/quartz"
+
 	"github.com/leapmux/leapmux/internal/hub/auth"
 )
 
@@ -42,10 +44,10 @@ func (h *channelExpiryHeap) Pop() any {
 	return ch
 }
 
-func expiryDelay(d auth.CredentialDeadline) time.Duration {
+func expiryDelay(clock quartz.Clock, d auth.CredentialDeadline) time.Duration {
 	at, ok := d.At()
 	if !ok {
 		return 0
 	}
-	return max(time.Until(at), 0)
+	return max(clock.Until(at), 0)
 }

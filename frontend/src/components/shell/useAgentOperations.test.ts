@@ -1113,6 +1113,47 @@ describe('useAgentOperations', () => {
             worktreeAction: WorktreeAction.REMOVE,
             closeId: expect.any(String),
             expectedHeadCommit: REVIEWED_HEAD,
+            forceWorktreeRemoval: false,
+          })
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('passes through forced worktree removal and reviewed force reasons', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, add } = setup()
+          const agent = create(AgentInfoSchema, { id: 'a-force-remove', workerId: 'w-1' })
+          add({
+            id: agent.id,
+            ...protoToAgentTabFields(fixtureStore, agent.workerId, agent),
+          })
+
+          mockCloseTab.mockImplementationOnce(answerCloseTab({
+            worktreePath: '',
+            worktreeId: '',
+            failureMessage: '',
+            failureDetail: '',
+          }))
+
+          ops.handleAgentClose('a-force-remove', {
+            action: WorktreeAction.REMOVE,
+            expectedHeadCommit: REVIEWED_HEAD,
+            force: true,
+            reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
+          })
+          await flush()
+
+          expect(mockCloseTab).toHaveBeenCalledWith('w-1', {
+            tab: { tabType: TabType.AGENT, tabId: 'a-force-remove' },
+            worktreeAction: WorktreeAction.REMOVE,
+            closeId: expect.any(String),
+            expectedHeadCommit: REVIEWED_HEAD,
+            forceWorktreeRemoval: true,
+            reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
           })
         }
         finally {
