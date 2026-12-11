@@ -219,6 +219,9 @@ describe('CloseTabTreeDialog', () => {
     ))
     const group = within(screen.getByRole('group', { name: 'linked' }))
     expect(group.getAllByText('Commit comparison is unavailable because origin is not configured.')).toHaveLength(1)
+    expect(group.getAllByText('linked')).toHaveLength(1)
+    expect(group.getAllByText('/linked')).toHaveLength(1)
+    expect(group.queryByTestId('working-tree-rows')).toBeNull()
     expect(group.getByRole('radio', { name: 'Delete worktree' })).toBeEnabled()
   })
 

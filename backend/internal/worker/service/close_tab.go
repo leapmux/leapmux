@@ -253,7 +253,8 @@ func (svc *Service) runTabClose(caller channel.Caller, tab *leapmuxv1.TabIdent, 
 // whether the caller passed.
 //
 // For Git-participating tab types, WORKTREE_ACTION_REMOVE also needs git:write:
-// the removal runs `git worktree remove --force` and `git branch -D`, a
+// the removal runs `git worktree remove` (with `--force` when
+// `force_worktree_removal` is set) and `git branch -D`, a
 // destructive write that scope.proto places under git:write ("manage a
 // worktree"). No closeScope carries git:write, so without this check a grant
 // that may only close agent tabs, or only read files, could delete a worktree
@@ -355,9 +356,9 @@ func worktreeCloseChoiceOf(r *leapmuxv1.CloseTabRequest) (worktreeCloseChoice, e
 //
 // It exists because the outcome of closing a tab must NOT depend on whether
 // the close raced startup. Without it the startup goroutine treated every
-// close as a failed startup and force-removed the worktree -- discarding a
+// close as a failed startup and rolled back the created worktree -- removing a
 // directory the user had just been shown a dialog about and explicitly asked
-// to keep, along with any uncommitted work in it.
+// to keep.
 type closeWorktreeDisposition int
 
 const (

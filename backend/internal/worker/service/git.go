@@ -1138,19 +1138,13 @@ func hasOtherNonWorktreeTabInDirs(ctx context.Context, dirs []string, probe *bra
 // alongside the snapshot when the dialog will render the non-worktree
 // variant, so the dialog needs only one RPC at open time.
 //
-// `branchNameHint` is the branch label the caller already holds, such as the
-// branch argument of a CLI command. When non-empty, queryGitPathInfo runs
-// in parallel with the snapshot since the snapshot already has the
-// branch name; when empty, queryGitPathInfo must finish first so we can
-// derive both the branch name and the worktree-aware statsPath before
-// dispatching the snapshot.
+// `branchNameHint` is unused; queryGitPathInfo always resolves the checkout
+// path and branch first before inspecting status or worktree removal policy.
 //
-// The branch list always runs concurrently with the path probe and the
-// snapshot so the response is correct regardless of the path's worktree
-// disposition. The non-worktree response uses Branches for the dialog's
-// switch-target picker; the worktree response strips Branches because
-// the worktree dialog renders no picker. Both paths are limited by
-// max(probe, snapshot, branches) instead of summing them.
+// The branch list runs concurrently with the path probe so the response is
+// correct regardless of the path's worktree disposition. The non-worktree
+// response uses Branches for the dialog's switch-target picker; the worktree
+// response strips Branches because the worktree dialog renders no picker.
 func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNameHint string) (*leapmuxv1.InspectBranchDeletionResponse, error) {
 	return svc.inspectBranchDeletionWithPathInfo(ctx, dirPath, branchNameHint, nil)
 }

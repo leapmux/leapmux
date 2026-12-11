@@ -805,6 +805,12 @@ func TestReviewedRemovalForceHonoursReviewedWarningsAndStillBlocksHardBlocks(t *
 		ctx := t.Context()
 		outerRepo, innerRepo := initRepo(t), initRepo(t)
 		outer := createWorktreeForTest(t, svc, outerRepo, "outer-hard-block")
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		beforeNested, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		require.NoError(t, err)
+		require.NotEmpty(t, beforeNested.GetRemovalSelectionId())
+
 		innerPath := filepath.Join(outer.WorkingDir, "nested-tracked")
 		plan, err := svc.validateCreateWorktree(ctx, createWorktreeValidation{
 			workingDir: innerRepo, branch: "inner-tracked", explicitPath: innerPath,
@@ -813,12 +819,21 @@ func TestReviewedRemovalForceHonoursReviewedWarningsAndStillBlocksHardBlocks(t *
 		_, err = svc.executeCreateWorktree(ctx, plan)
 		require.NoError(t, err)
 
-		caller := channel.LocalAgentCaller(svc.RegisteredBy())
 		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
 		require.NoError(t, err)
 		require.Contains(t, review.GetWorktreeRemovalBlockedReason(), "contains another worktree")
 		require.Empty(t, review.GetWorktreeRemovalForceReasons())
 		require.Empty(t, review.GetRemovalSelectionId())
+
+		refused := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+			Path:               beforeNested.GetWorktreePath(),
+			RemovalSelectionId: beforeNested.GetRemovalSelectionId(),
+			Force:              true,
+		}, beforeNested.GetWorktreePath())
+		require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
+		require.Contains(t, refused.GetErrorHint(), "contains another worktree")
+		require.DirExists(t, outer.WorkingDir)
+		assert.True(t, localBranchExists(t, outerRepo, "outer-hard-block"))
 	})
 }
 

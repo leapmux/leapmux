@@ -225,6 +225,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
                       <Show when={row.review.gitState} keyed>
                         {state => (
                           <BranchStatusInfo
+                            hideWorkingTreeRows
                             branch={{
                               isWorktree: worktree(),
                               branchName: row.review.branchName,

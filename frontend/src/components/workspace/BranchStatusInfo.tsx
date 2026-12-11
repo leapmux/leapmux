@@ -85,6 +85,8 @@ function hasAnyAffectedTabs(t: AffectedTabs | undefined): boolean {
 export interface BranchStatusInfoProps {
   branch: BranchSnapshot
   affectedTabs?: AffectedTabs | undefined
+  /** Omit the kind/branch/directory rows when the parent card already renders them. */
+  hideWorkingTreeRows?: boolean | undefined
 }
 
 // A clean checkout has a verified zero count against its upstream and no
@@ -153,17 +155,19 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           row and the composer chip show on hover. One component for all three,
           so a dialog cannot call a worktree a branch while the row that opened
           it does not. */}
-      <WorkingTreeRows
-        isWorktree={props.branch.isWorktree}
-        name={props.branch.branchName}
-        directory={props.branch.directory}
-        {...(props.branch.homeDir !== undefined
-          ? { homeDir: props.branch.homeDir }
-          : {})}
-        {...(props.branch.flavor !== undefined
-          ? { flavor: props.branch.flavor }
-          : {})}
-      />
+      <Show when={!props.hideWorkingTreeRows}>
+        <WorkingTreeRows
+          isWorktree={props.branch.isWorktree}
+          name={props.branch.branchName}
+          directory={props.branch.directory}
+          {...(props.branch.homeDir !== undefined
+            ? { homeDir: props.branch.homeDir }
+            : {})}
+          {...(props.branch.flavor !== undefined
+            ? { flavor: props.branch.flavor }
+            : {})}
+        />
+      </Show>
       <Show when={props.branch.gitState}>
         {(gs) => {
           const comparison = () => gs().comparison
