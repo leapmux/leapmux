@@ -144,7 +144,7 @@ func AcquireDirectory(owner DirectoryOwner, componentMode Role, dataDirectory st
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: open the data lock of %s: %w", canonical, err)
 	}
-	held, err := filelock.TryLock(lock)
+	held, err := tryLockExclusive(lock)
 	if err != nil {
 		_ = lock.Close()
 		return nil, fmt.Errorf("lifecycle: lock %s: %w", paths.DataLock, err)

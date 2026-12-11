@@ -165,7 +165,7 @@ func startRuntimeOwned(cfg RuntimeConfig, lease *DirectoryLease) (*Runtime, erro
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: open the runtime lock: %w", err)
 	}
-	held, err := filelock.TryLock(lock)
+	held, err := tryLockExclusive(lock)
 	if err != nil {
 		_ = lock.Close()
 		return nil, fmt.Errorf("lifecycle: take the runtime lock: %w", err)
@@ -501,7 +501,7 @@ func OperationLock(dataDirectory string) (release func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle: open the operation lock: %w", err)
 	}
-	held, err := filelock.TryLock(lock)
+	held, err := tryLockExclusive(lock)
 	if err == nil && !held {
 		err = ErrOperationInUse
 	}

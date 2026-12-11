@@ -308,3 +308,58 @@ func TestLockPropagatesAClosedHandleFailureWithoutRetrying(t *testing.T) {
 	assert.EqualError(t, lockErr, tryErr.Error(),
 		"Lock must propagate TryLock's native cause unchanged instead of retrying")
 }
+
+func TestTryLockSharedAllowsConcurrentReadersAndBlocksExclusive(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "shared.lock")
+
+	first, err := Open(path, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = first.Close() })
+	second, err := Open(path, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = second.Close() })
+	third, err := Open(path, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = third.Close() })
+
+	held, err := TryLockShared(first)
+	require.NoError(t, err)
+	require.True(t, held)
+
+	held, err = TryLockShared(second)
+	require.NoError(t, err)
+	assert.True(t, held, "a second shared lock must succeed while the first is held")
+
+	held, err = TryLock(third)
+	require.NoError(t, err)
+	assert.False(t, held, "an exclusive lock must fail while shared locks are held")
+
+	require.NoError(t, Unlock(first))
+	held, err = TryLock(third)
+	require.NoError(t, err)
+	assert.False(t, held, "an exclusive lock must still fail while one shared lock remains")
+
+	require.NoError(t, Unlock(second))
+	held, err = TryLock(third)
+	require.NoError(t, err)
+	assert.True(t, held, "an exclusive lock must succeed once all shared locks are released")
+
+	held, err = TryLockShared(first)
+	require.NoError(t, err)
+	assert.False(t, held, "a shared lock must fail while an exclusive lock is held")
+
+	require.NoError(t, Unlock(third))
+}
+
+func TestTryLockSharedPropagatesClosedHandleError(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "closed.lock")
+	file, err := Open(path, true)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	held, err := TryLockShared(file)
+	assert.False(t, held)
+	require.Error(t, err)
+}

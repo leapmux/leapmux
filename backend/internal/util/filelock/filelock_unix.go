@@ -62,8 +62,18 @@ func requireRegular(f *os.File, path string) error {
 }
 
 // TryLock takes an exclusive flock on file without waiting. It reports
-// false when another open file holds the lock.
+// false when another open file holds an exclusive or shared lock.
 func TryLock(file *os.File) (bool, error) {
+	return tryFlock(file, unix.LOCK_EX|unix.LOCK_NB)
+}
+
+// TryLockShared takes a shared flock on file without waiting. Multiple
+// handles can hold a shared lock at once, while an exclusive lock blocks it.
+func TryLockShared(file *os.File) (bool, error) {
+	return tryFlock(file, unix.LOCK_SH|unix.LOCK_NB)
+}
+
+func tryFlock(file *os.File, how int) (bool, error) {
 	raw, err := file.SyscallConn()
 	if err != nil {
 		return false, err
@@ -71,7 +81,7 @@ func TryLock(file *os.File) (bool, error) {
 	var lockErr error
 	if err := raw.Control(func(fd uintptr) {
 		for {
-			lockErr = unix.Flock(int(fd), unix.LOCK_EX|unix.LOCK_NB)
+			lockErr = unix.Flock(int(fd), how)
 			if !errors.Is(lockErr, unix.EINTR) {
 				return
 			}

@@ -65,11 +65,22 @@ func openRegular(path string, disposition uint32) (*os.File, error) {
 }
 
 // TryLock takes an exclusive lock on the first byte of file without
-// waiting. It reports false when another handle holds the lock.
+// waiting. It reports false when another handle holds an exclusive or
+// shared lock.
 func TryLock(file *os.File) (bool, error) {
+	return tryLockFileEx(file, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY)
+}
+
+// TryLockShared takes a shared lock on the first byte of file without
+// waiting. Multiple handles can hold a shared lock at once, while an
+// exclusive lock blocks it.
+func TryLockShared(file *os.File) (bool, error) {
+	return tryLockFileEx(file, windows.LOCKFILE_FAIL_IMMEDIATELY)
+}
+
+func tryLockFileEx(file *os.File, flags uint32) (bool, error) {
 	var overlapped windows.Overlapped
-	err := windows.LockFileEx(windows.Handle(file.Fd()),
-		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &overlapped)
+	err := windows.LockFileEx(windows.Handle(file.Fd()), flags, 0, 1, 0, &overlapped)
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		return false, nil
 	}
