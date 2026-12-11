@@ -49,18 +49,60 @@ func initScriptPath(a Account, getenv func(string) string, shell pb.SetupShell) 
 	}
 }
 
-func includeLineFor(shell pb.SetupShell, initPath string) string {
+var posixDoubleQuoteReplacer = strings.NewReplacer(
+	`\`, `\\`,
+	`"`, `\"`,
+	`$`, `\$`,
+	"`", "\\`",
+)
+
+// relativeToHome returns initPath relative to home when initPath sits strictly
+// inside home and home is not a filesystem root (where "$HOME/..." would expand
+// to "//..."). Otherwise it returns false so callers fall back to a quoted
+// absolute path.
+func relativeToHome(home, initPath string) (string, bool) {
+	if !filepath.IsAbs(home) || !filepath.IsAbs(initPath) {
+		return "", false
+	}
+	cleanHome := filepath.Clean(home)
+	if filepath.Dir(cleanHome) == cleanHome {
+		return "", false
+	}
+	rel, err := filepath.Rel(cleanHome, filepath.Clean(initPath))
+	if err != nil || rel == "" || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) ||
+		filepath.IsAbs(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+func posixPathExpr(home, initPath string) string {
+	if rel, ok := relativeToHome(home, initPath); ok {
+		return `"$HOME/` + posixDoubleQuoteReplacer.Replace(filepath.ToSlash(rel)) + `"`
+	}
+	return shellquote.POSIX.Quote(initPath)
+}
+
+func powerShellPathExpr(home, initPath string) string {
+	if rel, ok := relativeToHome(home, initPath); ok {
+		return "(Join-Path $HOME " + shellquote.PowerShell.Quote(rel) + ")"
+	}
+	return shellquote.PowerShell.Quote(initPath)
+}
+
+func includeLineFor(shell pb.SetupShell, home, initPath string) string {
 	switch shell {
 	case pb.SetupShell_SETUP_SHELL_ZSH, pb.SetupShell_SETUP_SHELL_BASH:
-		q := shellquote.POSIX.Quote(initPath)
-		return "if [ -f " + q + " ]; then . " + q + "; fi"
+		expr := posixPathExpr(home, initPath)
+		return "if [ -f " + expr + " ]; then . " + expr + "; fi"
 	case pb.SetupShell_SETUP_SHELL_ELVISH:
 		return "use leapmux"
 	case pb.SetupShell_SETUP_SHELL_NUSHELL:
 		return "source " + quoteNuPath(initPath)
 	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
-		q := shellquote.PowerShell.Quote(initPath)
-		return "if (Test-Path -LiteralPath " + q + ") { . " + q + " }"
+		expr := powerShellPathExpr(home, initPath)
+		return "if (Test-Path -LiteralPath " + expr + ") { . " + expr + " }"
 	default:
 		return ""
 	}
@@ -209,7 +251,7 @@ func (h *Host) inspectShells(a Account, state AccountState, inv shelldiscovery.I
 		}
 
 		initPath := initScriptPath(a, h.cfg.Getenv, target.shell)
-		includeLine := includeLineFor(target.shell, initPath)
+		includeLine := includeLineFor(target.shell, a.Home, initPath)
 		initPresent := nonEmptyRegularFile(initPath)
 		key := canonicalProfileKey(target.profilePath)
 		rec, hasRec := state.Shells[key]
@@ -474,7 +516,7 @@ func (h *Host) syncShellProfile(
 	force, dryRun, allowDotfileEdit bool,
 	now time.Time,
 ) (*pb.SetupPlannedChange, error) {
-	includeLine := includeLineFor(target.shell, initPath)
+	includeLine := includeLineFor(target.shell, a.Home, initPath)
 	key := canonicalProfileKey(target.profilePath)
 	if state.Shells == nil {
 		state.Shells = make(map[string]ShellRecord)
@@ -691,7 +733,7 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 
 	for _, entry := range entries {
 		initPath := initScriptPath(a, h.cfg.Getenv, entry.shell)
-		includeLine := includeLineFor(entry.shell, initPath)
+		includeLine := includeLineFor(entry.shell, a.Home, initPath)
 		raw, exists, readErr := readProfileNoFollow(entry.profilePath)
 		if readErr != nil {
 			// Symlink or unreadable profile: cannot confirm removal.

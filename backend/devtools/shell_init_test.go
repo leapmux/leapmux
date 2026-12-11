@@ -3,8 +3,10 @@ package devtools
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -58,6 +60,8 @@ func TestZshInit_FreshAndOhMyZsh(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(rcBytes), managedLineComment)
 			assert.Contains(t, string(rcBytes), sh.GetIncludeLine())
+			assert.Equal(t, `if [ -f "$HOME/.local/share/leapmux/shell/init.zsh" ]; then . "$HOME/.local/share/leapmux/shell/init.zsh"; fi`, sh.GetIncludeLine())
+			assert.NotContains(t, string(rcBytes), a.Home, "managed rc line must use $HOME instead of hard-coding the home directory")
 			if tc.initial != "" {
 				assert.True(t, len(rcBytes) > len(tc.initial))
 			}
@@ -486,4 +490,261 @@ func TestPowerShellInit_DualEditions(t *testing.T) {
 		shellNoteID(targets[0].shell, targets[0].profilePath),
 		shellNoteID(targets[1].shell, targets[1].profilePath),
 	)
+}
+
+func TestIncludeLineFor_HomeRelativeAndFallback(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "alice")
+	siblingHome := filepath.Join(filepath.Dir(home), "alice2")
+	outsideDir := t.TempDir()
+
+	t.Run("bash and zsh use $HOME when initPath is under home", func(t *testing.T) {
+		t.Parallel()
+		bashInit := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.bash")
+		zshInit := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.zsh")
+
+		assert.Equal(
+			t,
+			`if [ -f "$HOME/.local/share/leapmux/shell/init.bash" ]; then . "$HOME/.local/share/leapmux/shell/init.bash"; fi`,
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, bashInit),
+		)
+		assert.Equal(
+			t,
+			`if [ -f "$HOME/.local/share/leapmux/shell/init.zsh" ]; then . "$HOME/.local/share/leapmux/shell/init.zsh"; fi`,
+			includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, home, zshInit),
+		)
+	})
+
+	t.Run("bash and zsh escape double-quote metacharacters in relative suffix", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows forbids quotes and backslashes inside path segments")
+		}
+		tricky := filepath.Join(home, `..dir with spaces`, `O'Brien "$HOME" `+"`id`"+` \end`, "init.bash")
+		got := includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, tricky)
+		wantPath := `"$HOME/..dir with spaces/O'Brien \"\$HOME\" \` + "`id\\` \\\\end/init.bash\""
+		assert.Equal(t, "if [ -f "+wantPath+" ]; then . "+wantPath+"; fi", got)
+	})
+
+	t.Run("bash and zsh fall back to single-quoted literal outside home", func(t *testing.T) {
+		t.Parallel()
+		outsideInit := filepath.Join(outsideDir, "init.bash")
+		siblingInit := filepath.Join(siblingHome, ".local", "share", "leapmux", "shell", "init.bash")
+
+		assert.Equal(
+			t,
+			"if [ -f '"+outsideInit+"' ]; then . '"+outsideInit+"'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, outsideInit),
+		)
+		assert.Equal(
+			t,
+			"if [ -f '"+siblingInit+"' ]; then . '"+siblingInit+"'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, siblingInit),
+		)
+		assert.Equal(
+			t,
+			"if [ -f '"+home+"' ]; then . '"+home+"'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, home),
+		)
+		assert.Equal(
+			t,
+			"if [ -f '"+outsideInit+"' ]; then . '"+outsideInit+"'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, "", outsideInit),
+		)
+		assert.Equal(
+			t,
+			"if [ -f '"+filepath.Dir(home)+"' ]; then . '"+filepath.Dir(home)+"'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, filepath.Dir(home)),
+		)
+		assert.Equal(
+			t,
+			"if [ -f 'relative/init.bash' ]; then . 'relative/init.bash'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, "relative/init.bash"),
+		)
+		assert.Equal(
+			t,
+			"if [ -f '"+outsideInit+"' ]; then . '"+outsideInit+"'; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, "relative/home", outsideInit),
+		)
+		assert.Equal(
+			t,
+			"if [ -f '' ]; then . ''; fi",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home, ""),
+		)
+		if runtime.GOOS != "windows" {
+			assert.Equal(
+				t,
+				"if [ -f '/init.bash' ]; then . '/init.bash'; fi",
+				includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, "/", "/init.bash"),
+			)
+		}
+	})
+
+	t.Run("normalizes trailing slashes and interior parent segments", func(t *testing.T) {
+		t.Parallel()
+		bashInit := filepath.Join(home, "tmp", "..", ".local", "share", "leapmux", "shell", "init.bash")
+		assert.Equal(
+			t,
+			`if [ -f "$HOME/.local/share/leapmux/shell/init.bash" ]; then . "$HOME/.local/share/leapmux/shell/init.bash"; fi`,
+			includeLineFor(pb.SetupShell_SETUP_SHELL_BASH, home+string(filepath.Separator), bashInit),
+		)
+	})
+
+	t.Run("powershell uses Join-Path $HOME under home and falls back outside home", func(t *testing.T) {
+		t.Parallel()
+		psUnderHome := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.ps1")
+		relUnderHome := filepath.Join(".local", "share", "leapmux", "shell", "init.ps1")
+		assert.Equal(
+			t,
+			"if (Test-Path -LiteralPath (Join-Path $HOME '"+relUnderHome+"')) { . (Join-Path $HOME '"+relUnderHome+"') }",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_POWERSHELL, home, psUnderHome),
+		)
+
+		psSpecial := filepath.Join(home, "O’Brien[1]", "init.ps1")
+		relSpecial := filepath.Join("O’’Brien[1]", "init.ps1")
+		assert.Equal(
+			t,
+			"if (Test-Path -LiteralPath (Join-Path $HOME '"+relSpecial+"')) { . (Join-Path $HOME '"+relSpecial+"') }",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_POWERSHELL, home, psSpecial),
+		)
+
+		psOutside := filepath.Join(outsideDir, "init.ps1")
+		assert.Equal(
+			t,
+			"if (Test-Path -LiteralPath '"+psOutside+"') { . '"+psOutside+"' }",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_POWERSHELL, home, psOutside),
+		)
+	})
+
+	t.Run("nushell and elvish keep their existing syntax", func(t *testing.T) {
+		t.Parallel()
+		nuInit := filepath.Join(home, ".local", "share", "leapmux", "shell", "init.nu")
+		assert.Equal(
+			t,
+			"source "+quoteNuPath(nuInit),
+			includeLineFor(pb.SetupShell_SETUP_SHELL_NUSHELL, home, nuInit),
+		)
+		assert.Equal(
+			t,
+			"use leapmux",
+			includeLineFor(pb.SetupShell_SETUP_SHELL_ELVISH, home, filepath.Join(home, ".config", "elvish", "lib", "leapmux.elv")),
+		)
+		assert.Empty(t, includeLineFor(pb.SetupShell_SETUP_SHELL_FISH, home, filepath.Join(home, "leapmux.fish")))
+		assert.Empty(t, includeLineFor(pb.SetupShell_SETUP_SHELL_UNSPECIFIED, home, filepath.Join(home, "init")))
+	})
+}
+
+func TestBashInit_HomeRelativeAndExternalXDGDataRoundTrip(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix bash rc round-trip test")
+	}
+
+	t.Run("default data root writes and removes $HOME include line", func(t *testing.T) {
+		h, a := setupShellTestHost(t, []string{"/bin/bash"})
+		bashrc := filepath.Join(a.Home, ".bashrc")
+		require.NoError(t, os.WriteFile(bashrc, []byte("export EXISTING=1\n"), 0o644))
+
+		on := true
+		resp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		require.NotEmpty(t, resp.GetStatus().GetTerminal().GetShells())
+
+		wantLine := `if [ -f "$HOME/.local/share/leapmux/shell/init.bash" ]; then . "$HOME/.local/share/leapmux/shell/init.bash"; fi`
+		rcBytes, err := os.ReadFile(bashrc)
+		require.NoError(t, err)
+		assert.Contains(t, string(rcBytes), wantLine)
+		assert.NotContains(t, string(rcBytes), a.Home)
+
+		off := false
+		_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		rcAfterOff, err := os.ReadFile(bashrc)
+		require.NoError(t, err)
+		assert.Equal(t, "export EXISTING=1\n", string(rcAfterOff))
+	})
+
+	t.Run("external XDG_DATA_HOME falls back to absolute path and removes cleanly", func(t *testing.T) {
+		h, a := setupShellTestHost(t, []string{"/bin/bash"})
+		externalXDG := t.TempDir()
+		h.cfg.Getenv = func(key string) string {
+			if key == "XDG_DATA_HOME" {
+				return externalXDG
+			}
+			return ""
+		}
+		bashrc := filepath.Join(a.Home, ".bashrc")
+		require.NoError(t, os.WriteFile(bashrc, []byte("export EXISTING=1\n"), 0o644))
+
+		on := true
+		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+
+		expectedInit := filepath.Join(externalXDG, "leapmux", "shell", "init.bash")
+		wantLine := "if [ -f '" + expectedInit + "' ]; then . '" + expectedInit + "'; fi"
+		rcBytes, err := os.ReadFile(bashrc)
+		require.NoError(t, err)
+		assert.Contains(t, string(rcBytes), wantLine)
+		assert.NotContains(t, string(rcBytes), "$HOME")
+
+		// Idempotent re-run emits zero changes.
+		second, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.Empty(t, second.GetChanges())
+
+		off := false
+		_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+		rcAfterOff, err := os.ReadFile(bashrc)
+		require.NoError(t, err)
+		assert.Equal(t, "export EXISTING=1\n", string(rcAfterOff))
+	})
+}
+
+func TestIncludeLineFor_RealPOSIXShells(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix POSIX shell execution test")
+	}
+
+	home := filepath.Join(t.TempDir(), "O'Brien home")
+	trickyDir := filepath.Join(home, `dir with spaces`, `sub "$UNSET" `+"`echo INJECTED`"+` \tail`)
+	require.NoError(t, os.MkdirAll(trickyDir, 0o755))
+
+	for _, tc := range []struct {
+		bin      string
+		shell    pb.SetupShell
+		initName string
+	}{
+		{bin: "bash", shell: pb.SetupShell_SETUP_SHELL_BASH, initName: "init.bash"},
+		{bin: "zsh", shell: pb.SetupShell_SETUP_SHELL_ZSH, initName: "init.zsh"},
+	} {
+		t.Run(tc.bin, func(t *testing.T) {
+			t.Parallel()
+			shellPath, err := exec.LookPath(tc.bin)
+			if err != nil {
+				t.Skipf("%s not installed", tc.bin)
+			}
+			initPath := filepath.Join(trickyDir, tc.initName)
+			require.NoError(t, os.WriteFile(initPath, []byte("printf 'LOADED_OK'\n"), 0o644))
+
+			line := includeLineFor(tc.shell, home, initPath)
+			assert.Contains(t, line, `"$HOME/`)
+			assert.NotContains(t, line, home)
+
+			cmd := exec.CommandContext(testutil.WallClockContext(t), shellPath, "-c", line)
+			cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "UNSET=WRONG"}
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, "%s failed to evaluate %q: %s", tc.bin, line, string(out))
+			assert.Equal(t, "LOADED_OK", strings.TrimSpace(string(out)))
+
+			// When HOME points to a directory without the init script, the guard stays silent and exits 0.
+			emptyHome := t.TempDir()
+			cmdMissing := exec.CommandContext(testutil.WallClockContext(t), shellPath, "-c", line)
+			cmdMissing.Env = []string{"HOME=" + emptyHome, "PATH=" + os.Getenv("PATH")}
+			outMissing, err := cmdMissing.CombinedOutput()
+			require.NoError(t, err, "%s failed when init script is absent: %s", tc.bin, string(outMissing))
+			assert.Empty(t, string(outMissing))
+		})
+	}
 }
