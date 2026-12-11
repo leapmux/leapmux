@@ -159,7 +159,11 @@ func (p *workflowPoller) start(clock quartz.Clock) {
 			}
 		}()
 	}
-	p.wakeReader()
+	// Wake the reader only when stop or finish raced ahead of p.reader
+	// registration. A normal start has no tick or final status yet.
+	if p.stopRequested() || len(p.finalStatus) > 0 {
+		p.wakeReader()
+	}
 }
 
 type workflowSessionReader struct {
@@ -256,8 +260,8 @@ func (reader *workflowSessionReader) refresh(tick bool) bool {
 		if err != nil {
 			slog.Debug("qwen workflow task list failed", "agent_id", a.AgentID(), "session_id", reader.sessionID, "error", err)
 		}
+		a.FlushRegistryObservations()
 	}
-	a.FlushRegistryObservations()
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	if len(reader.pollers) > 0 {

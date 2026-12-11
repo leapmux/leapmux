@@ -696,3 +696,64 @@ func TestQwenBackgroundWorkflowClosesOnBackgroundTaskCompletedNotice(t *testing.
 	assert.False(t, row.EndedAt.IsZero())
 	assert.Empty(t, statusTexts(sink), "a tracked workflow completion notice is consumed by its row")
 }
+
+func TestQwenWorkflowReaderIdleRefreshDoesNotFlushOutputQueue(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	a, _, _ := newQwenAgent(t, clock, qwenWorkflowTaskList(""))
+	queue := agent.OutputQueueFor(a.Sink())
+	require.NotNil(t, queue)
+
+	poller := newWorkflowPoller(a, "call_wf", "triage")
+	reader := &workflowSessionReader{
+		agent:     a,
+		sessionID: poller.sessionID,
+		wake:      make(chan struct{}, 1),
+		pollers:   map[*workflowPoller]struct{}{poller: {}},
+	}
+	poller.reader = reader
+
+	var flushed atomic.Bool
+	queue.Append(agent.OutputWrite{
+		Label: "unrelated pending write",
+		Run: func() error {
+			flushed.Store(true)
+			return nil
+		},
+	})
+
+	assert.True(t, reader.refresh(false), "active poller keeps the reader alive")
+	assert.False(t, flushed.Load(), "idle refresh with no tick or final status must not flush the output queue")
+
+	poller.requestStop()
+	assert.False(t, reader.refresh(false), "stopped poller retires the reader")
+	assert.False(t, flushed.Load(), "stop-only refresh with no work must not flush the output queue")
+
+	require.NoError(t, queue.Flush())
+	assert.True(t, flushed.Load())
+}
+
+func TestQwenWorkflowPollerStartWakesReaderForPreQueuedFinal(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	a, sink, _ := newQwenAgent(t, clock, qwenWorkflowTaskList(qwenWorkflowRunningEntry))
+	poller := newWorkflowPoller(a, "call_wf", "triage")
+	a.stateMu.Lock()
+	a.children.workflows = map[string]*workflowPoller{"call_wf": poller}
+	a.stateMu.Unlock()
+
+	// Finish arrives before start attaches p.reader; start must wake the reader
+	// so the final snapshot still runs and settles the workflow's rows.
+	poller.finish(bgtask.StatusSucceeded)
+	poller.start(clock)
+
+	select {
+	case <-poller.stopped:
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("start did not wake the reader for a pre-queued final status")
+	}
+	waitForQwenWorkflowStorage(t, a, poller)
+	first, ok := sink.BackgroundTask(qwenWorkflowDispatchRowKey(qwenTestSession, "call_wf", "dispatch-1"))
+	require.True(t, ok, "final snapshot must publish workflow dispatch rows")
+	assert.Equal(t, bgtask.StatusSucceeded, first.Status)
+}
