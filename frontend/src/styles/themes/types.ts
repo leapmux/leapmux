@@ -50,8 +50,8 @@ export interface ThemeValue {
  *
  * A stored VALUE, not an absence. "Follow the UI" has to survive the UI
  * changing, so it cannot be recorded as a copy of whatever the UI happened to
- * hold at the time -- a user whose terminal keeps tracking the app after they
- * switch palettes is the default case, not the exception.
+ * hold at the time -- a row set to follow the app must keep tracking the app
+ * after the user switches palettes.
  *
  * It fills BOTH halves of a `TerminalThemeValue` or neither of them.
  */

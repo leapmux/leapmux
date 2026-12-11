@@ -112,8 +112,8 @@ test.describe('pill group segmented control', () => {
       .toBe(await resolvedColor(page, 'var(--muted-foreground)'))
 
     const governedGroup = page
-      .locator('[data-setting-id="appearance.terminalTheme"]')
-      .getByRole('radiogroup', { name: 'Terminal theme mode' })
+      .locator('[data-setting-id="appearance.syntaxTheme"]')
+      .getByRole('radiogroup', { name: 'Syntax theme mode' })
     await expect(governedGroup.getByRole('radio').first()).toBeDisabled()
     expect(await governedGroup.evaluate(element => getComputedStyle(element).opacity)).toBe('0.55')
     expect(await governedGroup.getByRole('radio').first().evaluate(element => getComputedStyle(element).opacity))

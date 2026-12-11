@@ -58,7 +58,7 @@
     "terminalFontSize": {
       "protoKey": "terminal_font_size",
       "kind": "float",
-      "default": 13,
+      "default": 14,
       "min": 6,
       "max": 100,
       "decimalPlaces": 2

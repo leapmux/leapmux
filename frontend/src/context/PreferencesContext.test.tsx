@@ -186,18 +186,19 @@ describe('PreferencesContext — browser-level theme override', () => {
   })
 })
 
-// The terminal theme is a SECOND appearance choice. It defaults to following
-// the UI, which is what makes the empty state's single picker move the terminal
-// too without writing to this key at all.
+// The terminal theme is a SECOND appearance choice. It defaults to Default Dark
+// while still letting the user choose `match-ui` to follow the app.
 describe('PreferencesContext — terminal theme override', () => {
+  const DEFAULT_DARK = { name: 'default', mode: 'dark' } as const
   const MATCH_BOTH = { name: 'match-ui', mode: 'match-ui' } as const
 
-  it('defaults to following the UI in both halves', () => {
+  it('defaults terminals to Default Dark and syntax highlighting to Match UI', () => {
     const ctx = captureContext()
-    expect(ctx.get().terminalTheme()).toEqual(MATCH_BOTH)
+    expect(ctx.get().terminalTheme()).toEqual(DEFAULT_DARK)
+    expect(ctx.get().syntaxTheme()).toEqual(MATCH_BOTH)
   })
 
-  it('stores a palette and a mode that differ from the UI', () => {
+  it('stores a palette and a mode that differ from the UI, or Match UI', () => {
     const ctx = captureContext()
     ctx.get().dual.theme.setBrowser({ name: 'catppuccin', mode: 'light' })
     ctx.get().dual.terminalTheme.setBrowser({ name: 'nord', mode: 'dark' })
@@ -205,6 +206,10 @@ describe('PreferencesContext — terminal theme override', () => {
     expect(ctx.get().theme()).toEqual({ name: 'catppuccin', mode: 'light' })
     expect(ctx.get().terminalTheme()).toEqual({ name: 'nord', mode: 'dark' })
     expect(loadBrowserPrefs().terminalTheme).toEqual({ name: 'nord', mode: 'dark' })
+
+    ctx.get().dual.terminalTheme.setBrowser(MATCH_BOTH)
+    expect(ctx.get().terminalTheme()).toEqual(MATCH_BOTH)
+    expect(loadBrowserPrefs().terminalTheme).toEqual(MATCH_BOTH)
   })
 
   it('reads a stored mixed document back as one decision', () => {
@@ -235,7 +240,7 @@ describe('PreferencesContext — terminal theme override', () => {
     localStorageSet(KEY_BROWSER_PREFS, { terminalTheme: 'dark' as unknown as { name: string } })
     const ctx = captureContext()
     expect(ctx.get().dual.terminalTheme.browser()).toBeNull()
-    expect(ctx.get().terminalTheme()).toEqual(MATCH_BOTH)
+    expect(ctx.get().terminalTheme()).toEqual(DEFAULT_DARK)
   })
 })
 
@@ -472,11 +477,11 @@ describe('PreferencesContext — per-key account writes', () => {
     const secondReply = deferred<{ value: ReturnType<typeof settingValue> }>()
     updateUserSetting.mockReturnValueOnce(firstReply.promise).mockReturnValueOnce(secondReply.promise)
     const size = captureContext().get().dual.terminalFontSize
-    const first = size.setAccount(14).catch((error: unknown) => error)
-    const second = size.setAccount(15)
+    const first = size.setAccount(15).catch((error: unknown) => error)
+    const second = size.setAccount(16)
     if (firstSucceeds) {
       firstReply.resolve({
-        value: settingValue(key, '14', true),
+        value: settingValue(key, '15', true),
       })
     }
     else {
@@ -487,8 +492,8 @@ describe('PreferencesContext — per-key account writes', () => {
     secondReply.reject(new Error('Second write refused'))
     await expect(second).rejects.toThrow('Second write refused')
 
-    expect(duringSecond).toBe(15)
-    expect(size.account()).toBe(firstSucceeds ? 14 : 13)
+    expect(duringSecond).toBe(16)
+    expect(size.account()).toBe(firstSucceeds ? 15 : 14)
     expect(size.customized()).toBe(firstSucceeds)
   })
 
@@ -1262,7 +1267,7 @@ describe('PreferencesContext — parses exactly what the hub declares', () => {
 })
 
 describe('PreferencesContext — terminalFontSize', () => {
-  it('keeps a device size of 13 px until the user restores the account default', async () => {
+  it('keeps a device size of 14 px until the user restores the account default', async () => {
     localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'canvas' })
     listUserSettings.mockResolvedValue({
       descriptors: [],
@@ -1274,13 +1279,13 @@ describe('PreferencesContext — terminalFontSize', () => {
     const size = prefs.dual.terminalFontSize
     await waitFor(() => expect(prefs.terminalFontSize()).toBe(15.26))
 
-    size.setBrowser(13.07)
-    expect(prefs.terminalFontSize()).toBe(13.07)
-    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13.07 })
+    size.setBrowser(14.07)
+    expect(prefs.terminalFontSize()).toBe(14.07)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 14.07 })
 
-    size.setBrowser(13)
-    expect(prefs.terminalFontSize()).toBe(13)
-    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 13 })
+    size.setBrowser(14)
+    expect(prefs.terminalFontSize()).toBe(14)
+    expect(loadBrowserPrefs()).toEqual({ terminalRenderer: 'canvas', terminalFontSize: 14 })
 
     size.setBrowser(null)
     expect(prefs.terminalFontSize()).toBe(15.26)
@@ -1324,13 +1329,13 @@ describe('PreferencesContext — terminalFontSize', () => {
     await expect(fontSize.setAccount(size)).rejects.toThrow(message)
     expect(prefs.terminalFontSize()).toBe(14.25)
     expect(loadBrowserPrefs().terminalFontSize).toBe(14.25)
-    expect(fontSize.account()).toBe(13)
+    expect(fontSize.account()).toBe(14)
     expect(updateUserSetting).not.toHaveBeenCalled()
   })
 
-  it.each([0, -1, 100.01, 13.005, '13.25', null])('uses 13 px when the stored size is %s', (size) => {
+  it.each([0, -1, 100.01, 13.005, '13.25', null])('uses 14 px when the stored size is %s', (size) => {
     localStorageSet(KEY_BROWSER_PREFS, { terminalFontSize: size })
-    expect(captureContext().get().terminalFontSize()).toBe(13)
+    expect(captureContext().get().terminalFontSize()).toBe(14)
   })
 })
 
@@ -1818,7 +1823,7 @@ describe('PreferencesContext — cross-tab sync', () => {
 
     localStorageSet(KEY_BROWSER_PREFS, {})
     announceWrite()
-    expect(prefs.terminalFontSize()).toBe(13)
+    expect(prefs.terminalFontSize()).toBe(14)
   })
 
   it('re-reads the stored value when another tab rewrites the prefs document', async () => {
@@ -2059,7 +2064,7 @@ describe('PreferencesContext — the device tier follows the account', () => {
     expect(ctx.get().diffView()).toBe('unified')
     expect(ctx.get().enterKeyMode()).toBe('cmd-enter-sends')
     expect(ctx.get().terminalRenderer()).toBe('auto')
-    expect(ctx.get().terminalFontSize()).toBe(13)
+    expect(ctx.get().terminalFontSize()).toBe(14)
     expect(ctx.get().showHiddenMessages()).toBe(false)
     expect(ctx.get().preferredExternalAppId()).toBeUndefined()
     expect(ctx.get().directoryPickerShowHidden()).toBe(true)

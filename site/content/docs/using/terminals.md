@@ -59,7 +59,7 @@ The Worker launches each shell with its interactive login flags (`-i -l` for mos
 
 - **Copy and paste:** Selecting text automatically copies it to your clipboard (copy-on-select); paste with your system shortcut.
 - **Scrollback and resizing:** Scroll with the mouse or trackpad, or page with `⌥PageUp` / `Alt+PageUp` and `⌥PageDown` / `Alt+PageDown`. Resizing a tile automatically resizes the PTY on the Worker. On macOS, line and word navigation keys (`⌘←`, `⌘→`, `⌥←`, `⌥→`) send standard shell movement sequences; see [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#terminal).
-- **Themes and fonts:** Terminals use your monospace font stack (defaulting to bundled **Hack NF**) and follow your app theme by default (**Match UI**), or can use an independent palette and renderer. Configure appearance and renderer backend in [Settings & Preferences](/docs/using/settings/#appearance).
+- **Themes and fonts:** Terminals use your monospace font stack (defaulting to bundled **Hack NF**) and default to **Default (Dimidium)** in **Dark** mode, or can follow your app theme (**Match UI**) or use another palette and renderer. Configure appearance and renderer backend in [Settings & Preferences](/docs/using/settings/#appearance).
 - **Status indicators:** Tabs show a spinner while starting (including git worktree setup), a faded label when the Worker disconnects, a faded struck-through label after the shell exits, and a notification dot when a background terminal rings the bell.
 
 ## Quake-mode terminal

@@ -150,15 +150,18 @@ test.describe('Theme picker', () => {
     expect(new Set(fills).size).toBeGreaterThanOrEqual(8)
   })
 
-  // The terminal is a SECOND appearance choice that defaults to following the
-  // app. These cases are the requirement the split exists for.
-  test('moves the terminal with the app while the terminal is left alone', async ({ page, leapmuxServer }) => {
+  // The terminal is a SECOND appearance choice that defaults to Default Dark,
+  // and can also follow the app via Match UI.
+  test('defaults the terminal to Default Dark and moves it with the app when set to Match UI', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
     const themeRow = dialog.locator('[data-setting-id="appearance.theme"]')
     const terminalRow = dialog.locator('[data-setting-id="appearance.terminalTheme"]')
 
-    // The sentinel is the shipped default, and it is what makes the empty
-    // state's single picker move the terminal too.
+    await expect(terminalRow.getByTestId('theme-chooser-name')).toHaveAttribute('data-value', 'default')
+    const terminalDark = themeModeRadio(terminalRow, 'Terminal theme mode', 'Dark')
+    await expect(terminalDark).toBeEnabled()
+    await expect(terminalDark).toHaveAttribute('aria-checked', 'true')
+
     await resetToMatchUi(terminalRow)
     // One control says "follow the app", and it governs the mode pills, which
     // keep reporting the mode the app is on.

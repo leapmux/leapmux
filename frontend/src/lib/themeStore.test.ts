@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
-import { applyTheme, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, isThemeMode, parseTerminalThemeValue, parseThemeValue, themeStore } from '~/lib/themeStore'
+import { applyTheme, DEFAULT_SYNTAX_THEME_VALUE, DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, isThemeMode, MATCH_UI_THEME_VALUE, parseTerminalThemeValue, parseThemeValue, themeStore } from '~/lib/themeStore'
 import { resolveVariant, themeById } from '~/styles/themes'
 
 /**
@@ -99,8 +99,14 @@ describe('parseThemeValue', () => {
 })
 
 describe('parseTerminalThemeValue', () => {
-  it('reads a well-formed pinned document', () => {
+  it('defaults terminals to Default Dark and syntax highlighting to Match UI', () => {
+    expect(DEFAULT_TERMINAL_THEME_VALUE).toEqual({ name: 'default', mode: 'dark' })
+    expect(DEFAULT_SYNTAX_THEME_VALUE).toEqual(MATCH_UI_THEME_VALUE)
+  })
+
+  it('reads a well-formed pinned document or Match UI sentinel', () => {
     expect(parseTerminalThemeValue({ name: 'nord', mode: 'dark' })).toEqual({ name: 'nord', mode: 'dark' })
+    expect(parseTerminalThemeValue({ name: 'match-ui', mode: 'match-ui' })).toEqual(MATCH_UI_THEME_VALUE)
   })
 
   it('reports a non-document as no stored value at all', () => {
@@ -123,11 +129,11 @@ describe('parseTerminalThemeValue', () => {
     expect(parseTerminalThemeValue({ name: 'ayu', mode: 'match-ui' }))
       .toEqual({ name: 'ayu', mode: 'system' })
     expect(parseTerminalThemeValue({ name: 'match-ui', mode: 'dark' }))
-      .toEqual(DEFAULT_TERMINAL_THEME_VALUE)
+      .toEqual(MATCH_UI_THEME_VALUE)
   })
 
   it('degrades an unresolvable palette to following the app', () => {
-    // "Follow the app" leaves the terminal agreeing with what the user can
+    // "Follow the app" leaves the surface agreeing with what the user can
     // see; pinning it to Default would be a palette they never chose.
     for (const name of [
       'from-the-future',
@@ -138,7 +144,7 @@ describe('parseTerminalThemeValue', () => {
       7,
     ]) {
       expect(parseTerminalThemeValue({ name, mode: 'dark' }), String(name))
-        .toEqual(DEFAULT_TERMINAL_THEME_VALUE)
+        .toEqual(MATCH_UI_THEME_VALUE)
     }
   })
 

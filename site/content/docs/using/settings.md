@@ -40,7 +40,7 @@ See [Accounts & Connected Apps](/docs/using/accounts-and-apps/) for the full wal
 Every row in **Appearance** is dual-tier (account default with optional per-device override):
 
 - **Theme** — picks a color palette (LeapMux's default or ten adapted community palettes, some with multiple variants) and light/dark mode (**System**, **Light**, or **Dark**). Built-in default: **Default** at **System**. Pre-login screens always use the default palette following your OS mode until you sign in.
-- **Terminal theme** — defaults to **Match UI**, following your app theme automatically. Pick any other palette to detach terminal colors (all sixteen ANSI colors, background, foreground, cursor, and selection stay coordinated).
+- **Terminal theme** — defaults to **Default (Dimidium)** in **Dark** mode. Pick **Match UI** to follow your app theme automatically, or pick any other palette and mode (all sixteen ANSI colors, background, foreground, cursor, and selection stay coordinated).
 - **Syntax theme** — controls code highlighting in chat, diffs, and the file viewer. Defaults to **Match UI** and can be detached independently.
 - **Diff view** — sets the default layout for new diffs (**Unified** or **Side by side**; default **Unified**). Individual diffs still keep their own toggle.
 - **Custom UI fonts / Custom monospace fonts** — enable an ordered priority list (up to 32 fonts per family; drag handles reorder, double-click edits). Monospace appends LeapMux's bundled **Hack NF** stack (`"Hack NF", Hack, "SF Mono", Consolas, monospace`) as a fallback so Nerd Font icons render by default.
@@ -70,7 +70,7 @@ Open **Developer tools** (or choose **Developer tools…** from any Worker’s c
 
 | Setting | Scope | Default | What it does |
 | --- | --- | --- | --- |
-| **Terminal font size** | Dual-tier | 13 px | Changes text size in terminal tabs and the Quake terminal. |
+| **Terminal font size** | Dual-tier | 14 px | Changes text size in terminal tabs and the Quake terminal. |
 | **Quake terminal position** | Dual-tier | Top | Edge the Quake panel slides from: **Top**, **Bottom**, **Left**, or **Right**. |
 | **Quake terminal size** | Dual-tier | 65% | Share of the center canvas covered by the Quake panel. |
 | **Quake terminal animation** | Dual-tier | 200 ms | Slide duration (disabled automatically when OS reduced motion is active). |

@@ -341,7 +341,7 @@ describe('usePreferencesForIdentity', () => {
     await app.auth().login('u1', 'pw')
     expect(app.prefs().terminalFontSize()).toBe(16.75)
     await app.auth().logout()
-    expect(app.prefs().terminalFontSize()).toBe(13)
+    expect(app.prefs().terminalFontSize()).toBe(14)
     await app.auth().login('u1', 'pw')
     expect(app.prefs().terminalFontSize()).toBe(16.75)
   })
@@ -352,11 +352,11 @@ describe('usePreferencesForIdentity', () => {
         user: user('u1'),
       },
     })
-    let storedSize = 13
+    let storedSize = 14
     listUserSettings.mockImplementation(async () => ({
       descriptors: [],
       values: [
-        settingValue('terminal_font_size', String(storedSize), storedSize !== 13),
+        settingValue('terminal_font_size', String(storedSize), storedSize !== 14),
       ],
     }))
     const firstApp = await renderBootstrapped()

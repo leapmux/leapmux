@@ -242,7 +242,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'appearance.terminalTheme',
     protoKey: 'terminal_theme',
     label: 'Terminal theme',
-    help: 'Colors for terminal tabs. Follows the app until you give it a palette of its own.',
+    help: 'Colors for terminal tabs. Uses Default Dark until you pick another palette or Match UI.',
     // `themeLabel(t, 'terminal')`, not the plain label: the surface labels
     // exist so Dimidium stays findable under a theme called Default, and the
     // row's own menu shows exactly that word. Indexing the plain label meant a

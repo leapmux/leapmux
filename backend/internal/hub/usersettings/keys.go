@@ -514,7 +514,7 @@ var (
 		})
 
 	KeyTerminalTheme = settings.NewKey[ThemeValue](contracts.SettingKeyTerminalTheme).
-				WithDefault(ThemeValue{Name: MatchUI, Mode: MatchUI}).
+				WithDefault(ThemeValue{Name: DefaultThemeName, Mode: "dark"}).
 				WithNormalize(dropStaleVariant).
 				WithValidate(validateTerminalTheme).
 				WithUI(settings.UIMeta{

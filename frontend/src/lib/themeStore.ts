@@ -98,8 +98,14 @@ function withVariant(themeName: string, raw: unknown): { variant?: ThemeVariantC
     : {}
 }
 
-/** The terminal preference's default: both halves follow the UI. */
-export const DEFAULT_TERMINAL_THEME_VALUE: TerminalThemeValue = { name: MATCH_UI, mode: MATCH_UI }
+/** The sentinel value for a theme row that follows the UI theme. */
+export const MATCH_UI_THEME_VALUE: TerminalThemeValue = { name: MATCH_UI, mode: MATCH_UI }
+
+/** The terminal preference's default: Default Dark. */
+export const DEFAULT_TERMINAL_THEME_VALUE: TerminalThemeValue = { name: DEFAULT_THEME_ID, mode: 'dark' }
+
+/** The syntax preference's default: both halves follow the UI. */
+export const DEFAULT_SYNTAX_THEME_VALUE: TerminalThemeValue = MATCH_UI_THEME_VALUE
 
 /**
  * Read a stored terminal or syntax `{ name, mode }` document, and REPAIR one
@@ -112,7 +118,7 @@ export const DEFAULT_TERMINAL_THEME_VALUE: TerminalThemeValue = { name: MATCH_UI
  *
  *   - `match-ui`, or a palette this build cannot resolve, means the whole
  *     choice follows the UI, so both halves take the sentinel. "Follow the app"
- *     is the safer answer for a name we cannot resolve: it leaves the terminal
+ *     is the safer answer for a name we cannot resolve: it leaves the surface
  *     agreeing with what the user can see, instead of pinning it to a palette
  *     they never chose.
  *   - a resolvable palette keeps its own mode. A `match-ui` mode beside it
@@ -126,7 +132,7 @@ export function parseTerminalThemeValue(raw: unknown): TerminalThemeValue | unde
   // `isThemeId` rejects the sentinel too, so this one test covers "follow the
   // app" and "a palette this build does not carry" together.
   if (typeof name !== 'string' || !isThemeId(name))
-    return DEFAULT_TERMINAL_THEME_VALUE
+    return MATCH_UI_THEME_VALUE
   return {
     name,
     mode: isThemeMode(mode)
