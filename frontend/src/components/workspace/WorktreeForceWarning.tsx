@@ -1,9 +1,22 @@
 import type { Component } from 'solid-js'
+import type { WorktreeRemovalVerdict } from '~/generated/proto/leapmux/v1/git_pb'
 import { createEffect, createSignal, createUniqueId, For, on, Show } from 'solid-js'
 import { Alert } from '~/components/common/Alert'
 import * as styles from './WorktreeForceWarning.css'
 
 export const DEFAULT_FORCE_WORKTREE_CHECKBOX_LABEL = 'Force delete worktree and discard uncommitted or uninspected contents'
+
+export function worktreeRemovalBlockedReason(verdict: WorktreeRemovalVerdict | undefined): string {
+  return verdict?.state.case === 'blockedReason'
+    ? verdict.state.value
+    : ''
+}
+
+export function worktreeRemovalForceReasons(verdict: WorktreeRemovalVerdict | undefined): readonly string[] {
+  return verdict?.state.case === 'forceRequired'
+    ? verdict.state.value.reasons
+    : []
+}
 
 export interface WorktreeForceCheckbox {
   id: string

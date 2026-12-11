@@ -11,7 +11,12 @@ import { Dialog } from '~/components/common/Dialog'
 import { showWarnToast } from '~/components/common/Toast'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
-import { useWorktreeForceConfirmation, WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
+import {
+  useWorktreeForceConfirmation,
+  WorktreeForceWarning,
+  worktreeRemovalBlockedReason,
+  worktreeRemovalForceReasons,
+} from '~/components/workspace/WorktreeForceWarning'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { createLogger } from '~/lib/logger'
@@ -42,7 +47,7 @@ function flavorProps(flavor: PathFlavor | undefined): { flavor?: PathFlavor } {
 export type LastTabCloseChoice
   = | { kind: 'cancel' }
     | { kind: 'close-anyway' }
-    | { kind: 'schedule-delete', expectedHeadCommit: string, force: boolean }
+    | { kind: 'schedule-delete', expectedHeadCommit: string, force: boolean, reviewedForceReasons: string[] }
 
 export interface LastTabConfirmState extends InspectLastTabCloseResponse {
   workerId: string
@@ -93,13 +98,13 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   // button beside it.
   const removalBlockedReason = createMemo(() =>
     isWorktree()
-      ? props.state.worktreeRemovalBlockedReason
+      ? worktreeRemovalBlockedReason(props.state.worktreeRemovalVerdict)
       : '',
   )
 
   const forceReasons = createMemo(() =>
     isWorktree() && !removalBlockedReason()
-      ? (props.state.worktreeRemovalForceReasons ?? [])
+      ? worktreeRemovalForceReasons(props.state.worktreeRemovalVerdict)
       : [],
   )
   const requiresForce = () => forceReasons().length > 0
@@ -166,6 +171,9 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
       kind: 'schedule-delete',
       expectedHeadCommit: props.state.headCommit,
       force: requiresForce(),
+      reviewedForceReasons: [
+        ...forceReasons(),
+      ],
     })
     props.onDismiss()
   }
@@ -192,7 +200,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
           </Show>
         </p>
         <BranchStatusInfo
-          uninspectedWorkingTree={requiresForce()}
+          uninspectedWorkingTree={requiresForce() || Boolean(props.state.errorHint)}
           branch={{
             isWorktree: isWorktree(),
             branchName: props.state.branchName,

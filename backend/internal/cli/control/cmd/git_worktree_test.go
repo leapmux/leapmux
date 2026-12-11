@@ -166,14 +166,25 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 		if state == nil {
 			state = &leapmuxv1.BranchGitState{HasUncommittedChanges: true, Comparison: fixtureCommitComparison(upstreamComparison, proto.Int32(1))}
 		}
+		var verdict *leapmuxv1.WorktreeRemovalVerdict
+		if d.removalBlocked != "" {
+			verdict = &leapmuxv1.WorktreeRemovalVerdict{
+				State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{BlockedReason: d.removalBlocked},
+			}
+		} else if len(d.removalForceReason) > 0 {
+			verdict = &leapmuxv1.WorktreeRemovalVerdict{
+				State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+					ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{Reasons: d.removalForceReason},
+				},
+			}
+		}
 		writeProtoResponse(w, &leapmuxv1.InspectBranchDeletionResponse{
-			IsWorktree:                   true,
-			WorktreePath:                 in.GetPath(),
-			BranchName:                   "feat",
-			GitState:                     state,
-			Branches:                     d.switchBranches,
-			WorktreeRemovalBlockedReason: d.removalBlocked,
-			WorktreeRemovalForceReasons:  d.removalForceReason,
+			IsWorktree:             true,
+			WorktreePath:           in.GetPath(),
+			BranchName:             "feat",
+			GitState:               state,
+			Branches:               d.switchBranches,
+			WorktreeRemovalVerdict: verdict,
 		})
 	default:
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
@@ -470,6 +481,11 @@ func TestRunGitWorktreeInspect_RunsInspectRPCsConcurrentlyAndPropagatesErrors(t 
 		_, hasForce := wtData["removal_force_reasons"]
 		assert.False(t, hasForce, "worktree inspect must omit removal_force_reasons when a hard block exists")
 
+		dispForce := &worktreeTestDispatcher{
+			removalForceReason: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+		}
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispForce)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 		brData := runControl(t, "git", "branch", "inspect", "--dir", "/wt/feat").Data(t)
 		assert.Equal(t, []any{`Initialized submodule "vendor/lib" (its contents were not inspected)`}, brData["worktree_removal_force_reasons"])
 	})

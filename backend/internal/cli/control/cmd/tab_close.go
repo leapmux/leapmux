@@ -615,7 +615,7 @@ func singleCloseCheckout(review *leapmuxv1.InspectTabsCloseResponse, action tabC
 			if action == closeWorktreePush || action == closeWorktreeDiscard {
 				detail := strings.TrimSpace(checkout.GetErrorHint())
 				if detail == "" {
-					detail = strings.TrimSpace(checkout.GetWorktreeRemovalBlockedReason())
+					detail = strings.TrimSpace(checkout.GetWorktreeRemovalVerdict().GetBlockedReason())
 				}
 				if detail != "" {
 					return nil, cli.Usagef("cannot %s: %s", action, detail).
@@ -725,8 +725,8 @@ func lastTabPromptError(r *leapmuxv1.InspectLastTabCloseResponse) error {
 		choices += "|discard"
 	}
 	if r.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE &&
-		r.GetWorktreeRemovalBlockedReason() == "" &&
-		len(r.GetWorktreeRemovalForceReasons()) > 0 {
+		r.GetWorktreeRemovalVerdict().GetBlockedReason() == "" &&
+		len(r.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()) > 0 {
 		return cli.Usagef("%s", lastTabPromptMessage(r)).
 			WithHint("pass --worktree=%s (add --force with --worktree discard) to say what happens to it", choices)
 	}
@@ -755,7 +755,7 @@ func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 		details = append(details, fmt.Sprintf("%d added / %d deleted / %d untracked", gs.GetDiffAdded(), gs.GetDiffDeleted(), gs.GetDiffUntracked()))
 	}
 	details = append(details, commitComparisonDetails(gs)...)
-	details = append(details, extraWorktreeForceReasons(gs, r.GetWorktreeRemovalForceReasons())...)
+	details = append(details, extraWorktreeForceReasons(gs, r.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())...)
 	if len(details) > 0 {
 		b.WriteString(" (")
 		b.WriteString(strings.Join(details, ", "))
@@ -778,7 +778,7 @@ func discardRefusalError(wt tabCloseWorktree, force bool, r *leapmuxv1.InspectLa
 	if wt != closeWorktreeDiscard || force {
 		return nil
 	}
-	if reasons := r.GetWorktreeRemovalForceReasons(); len(reasons) > 0 {
+	if reasons := r.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(); len(reasons) > 0 {
 		return cli.Usagef("cannot discard: %s", strings.Join(reasons, "; ")).
 			WithHint("pass --force with --worktree discard to remove it anyway, or --worktree keep to close the tab")
 	}
@@ -795,7 +795,7 @@ func discardRefusalMessage(wt tabCloseWorktree, r *leapmuxv1.InspectLastTabClose
 	if !r.GetShouldPrompt() || r.GetTarget() != leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE {
 		return "cannot discard: this tab is not eligible to delete a linked worktree"
 	}
-	reason := r.GetWorktreeRemovalBlockedReason()
+	reason := r.GetWorktreeRemovalVerdict().GetBlockedReason()
 	if reason == "" {
 		return ""
 	}

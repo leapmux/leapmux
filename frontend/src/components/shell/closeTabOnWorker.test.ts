@@ -60,9 +60,19 @@ describe('closeTabOnWorker', () => {
       { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: 'c1', forceWorktreeRemoval: false },
     ],
     [
-      'a forced REMOVE close carries forceWorktreeRemoval=true',
-      { action: WorktreeAction.REMOVE, expectedHeadCommit: 'c1', force: true } as const,
-      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: 'c1', forceWorktreeRemoval: true },
+      'a forced REMOVE close carries forceWorktreeRemoval=true and reviewedForceReasons',
+      {
+        action: WorktreeAction.REMOVE,
+        expectedHeadCommit: 'c1',
+        force: true,
+        reviewedForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      } as const,
+      {
+        worktreeAction: WorktreeAction.REMOVE,
+        expectedHeadCommit: 'c1',
+        forceWorktreeRemoval: true,
+        reviewedForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      },
     ],
     [
       'a REMOVE close of an unborn HEAD carries the empty pin',

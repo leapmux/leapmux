@@ -483,11 +483,11 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	}
 	blocked := rmResp.GetBlockedReason()
 	if blocked == "" {
-		blocked = brResp.GetWorktreeRemovalBlockedReason()
+		blocked = brResp.GetWorktreeRemovalVerdict().GetBlockedReason()
 	}
 	var forceReasons []string
 	if blocked == "" {
-		forceReasons = brResp.GetWorktreeRemovalForceReasons()
+		forceReasons = brResp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()
 	}
 	gs := brResp.GetGitState()
 	return worktreeInspectResult{

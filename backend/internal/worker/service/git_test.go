@@ -1201,8 +1201,8 @@ func TestInspectLastTabClose_WorktreePromptCarriesRemovalBlockedReason(t *testin
 	resp, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-locked-wt", "")
 	require.NoError(t, err)
 	assert.True(t, resp.GetShouldPrompt(), "a lock must not suppress the prompt; it only removes the Delete option")
-	assert.Contains(t, resp.GetWorktreeRemovalBlockedReason(), "locked")
-	assert.Contains(t, resp.GetWorktreeRemovalBlockedReason(), "held by the release script")
+	assert.Contains(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason(), "locked")
+	assert.Contains(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason(), "held by the release script")
 }
 
 // The mirror case, and the one that matters most: an ordinary worktree must
@@ -1224,7 +1224,7 @@ func TestInspectLastTabClose_UnlockedWorktreePromptCarriesNoBlockedReason(t *tes
 	resp, err := svc.inspectLastTabClose(context.Background(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-unlocked-wt", "")
 	require.NoError(t, err)
 	assert.True(t, resp.GetShouldPrompt())
-	assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
+	assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason())
 }
 
 // A NON-worktree prompt offers no removal, so it must carry no reason either --
@@ -1241,7 +1241,7 @@ func TestInspectLastTabClose_BranchPromptCarriesNoBlockedReason(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH, resp.GetTarget())
 	assert.True(t, resp.GetShouldPrompt())
-	assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
+	assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason())
 }
 
 func TestInspectLastTabClose_BranchLastTabCleanDoesNotPrompt(t *testing.T) {
@@ -1750,7 +1750,7 @@ func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T)
 	t.Setenv("GIT_TRACE2_EVENT", trace)
 	writer := newTestWriter()
 	dispatchWithContext(dispatcher, creationOutcomeContext(t), leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure,
-		&leapmuxv1.InspectBranchDeletionRequest{Path: repo, BranchNameHint: "stale-hint", PrepareWorktreeRemoval: true}, writer)
+		&leapmuxv1.InspectBranchDeletionRequest{Path: repo, PrepareWorktreeRemoval: true}, writer)
 	require.Empty(t, writer.rejections())
 	require.Len(t, writer.responsesSnapshot(), 1)
 	var response leapmuxv1.InspectBranchDeletionResponse
@@ -1808,11 +1808,11 @@ func TestInspectBranchDeletionWithDiscoveryIgnoresTheHint(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace.json")
 	t.Setenv("GIT_TRACE2_EVENT", trace)
 
-	response, err := svc.inspectBranchDeletionWithPathInfo(ctx, repo, "stale-hint", info)
+	response, err := svc.inspectBranchDeletionWithPathInfo(ctx, repo, info)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, countGitTraceStarts(t, trace, "status", "--porcelain"),
-		"a snapshot taken from the discovery must not run again for a hint")
+	assert.Equal(t, 1, countGitTraceStarts(t, trace, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=all"),
+		"a snapshot taken from the discovery must run status once")
 	assert.Equal(t, live, response.GetBranchName(), "the stale hint must not determine the branch")
 	assert.True(t, response.GetGitState().GetHasUncommittedChanges(), "the dirty file must reach the dialog")
 }
@@ -2808,7 +2808,7 @@ func TestInspectBranchDeletion_NonWorktreeClean(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	repoDir := initRepo(t)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.False(t, resp.GetIsWorktree())
 	assert.Empty(t, resp.GetWorktreePath())
@@ -2834,7 +2834,7 @@ func TestInspectBranchDeletion_NonWorktreeBranchesIncludesCurrent(t *testing.T) 
 	run(t, repoDir, "git", "checkout", "-b", "feature")
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "f1")
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "feature")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	names := make([]string, 0, len(resp.GetBranches()))
 	for _, b := range resp.GetBranches() {
@@ -3333,8 +3333,8 @@ func TestInspectLastTabClose_SubmoduleAndFilterSafety(t *testing.T) {
 		resp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-sub-filter", "")
 		require.NoError(t, err)
 		assert.True(t, resp.GetShouldPrompt())
-		assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
-		assert.Contains(t, strings.Join(resp.GetWorktreeRemovalForceReasons(), "; "), `Initialized submodule "vendor/lib"`)
+		assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason())
+		assert.Contains(t, strings.Join(resp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(), "; "), `Initialized submodule "vendor/lib"`)
 		assert.NoFileExists(t, marker)
 	})
 
@@ -3355,8 +3355,62 @@ func TestInspectLastTabClose_SubmoduleAndFilterSafety(t *testing.T) {
 		resp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-uninit-last-tab", "")
 		require.NoError(t, err)
 		assert.True(t, resp.GetShouldPrompt())
-		assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
-		assert.Empty(t, resp.GetWorktreeRemovalForceReasons())
+		assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason())
+		assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+	})
+
+	t.Run("non-worktree local Git filter never executes and surfaces ErrorHint", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("tracked.txt filter=marker\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("tracked\n"), 0o600))
+		run(t, repo, "git", "add", ".gitattributes", "tracked.txt")
+		run(t, repo, "git", "commit", "-m", "Add filtered file")
+		filter, marker := gitProgramMarker(t, "clean", "cat")
+		run(t, repo, "git", "config", "filter.marker.clean", filter)
+		require.NoError(t, os.Chtimes(filepath.Join(repo, "tracked.txt"), time.Unix(1, 0), time.Unix(1, 0)))
+
+		createAgentForPath(t, svc, "agent-main-filter", repo)
+		lastResp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-main-filter", "")
+		require.NoError(t, err)
+		assert.True(t, lastResp.GetShouldPrompt())
+		assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH, lastResp.GetTarget())
+		assert.Contains(t, lastResp.GetErrorHint(), "local Git filters")
+		assert.NoFileExists(t, marker)
+
+		brResp, err := svc.inspectBranchDeletion(ctx, repo)
+		require.NoError(t, err)
+		assert.False(t, brResp.GetIsWorktree())
+		assert.Contains(t, brResp.GetErrorHint(), "local Git filters")
+		assert.NoFileExists(t, marker)
+	})
+
+	t.Run("non-worktree initialized submodule keeps diff stats without running submodule filter", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo, source := initRepo(t), initRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(source, ".gitattributes"), []byte("tracked.txt filter=marker\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "tracked.txt"), []byte("tracked\n"), 0o600))
+		run(t, source, "git", "add", ".gitattributes", "tracked.txt")
+		run(t, source, "git", "commit", "-m", "Add filtered file")
+		run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, "vendor/lib")
+		run(t, repo, "git", "commit", "-m", "Add submodule")
+		subDir := filepath.Join(repo, "vendor/lib")
+		filter, marker := gitProgramMarker(t, "clean", "cat")
+		run(t, subDir, "git", "config", "filter.marker.clean", filter)
+		require.NoError(t, os.Chtimes(filepath.Join(subDir, "tracked.txt"), time.Unix(1, 0), time.Unix(1, 0)))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "super-dirty.txt"), []byte("dirty\n"), 0o600))
+
+		brResp, err := svc.inspectBranchDeletion(ctx, repo)
+		require.NoError(t, err)
+		assert.False(t, brResp.GetIsWorktree())
+		assert.Empty(t, brResp.GetErrorHint())
+		assert.True(t, brResp.GetGitState().GetHasUncommittedChanges())
+		assert.Equal(t, int32(1), brResp.GetGitState().GetDiffUntracked())
+		assert.NoFileExists(t, marker)
 	})
 }
 
@@ -3373,10 +3427,10 @@ func TestInspectBranchDeletion_WorktreeCarriesTheRemovalBlockedReason(t *testing
 	run(t, repoDir, "git", "worktree", "add", "-b", "inspect-del-locked", wtDir)
 	run(t, repoDir, "git", "worktree", "lock", "--reason", "held by the release script", wtDir)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetIsWorktree())
-	assert.Contains(t, resp.GetWorktreeRemovalBlockedReason(), "held by the release script")
+	assert.Contains(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason(), "held by the release script")
 	assert.Empty(t, resp.GetErrorHint(), "a verdict is not a degraded probe")
 }
 
@@ -3391,10 +3445,10 @@ func TestInspectBranchDeletion_UnlockedWorktreeCarriesNoBlockedReason(t *testing
 	wtDir := filepath.Join(t.TempDir(), "inspect-del-unlocked")
 	run(t, repoDir, "git", "worktree", "add", "-b", "inspect-del-unlocked", wtDir)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetIsWorktree())
-	assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
+	assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason())
 	assert.Empty(t, resp.GetErrorHint())
 }
 
@@ -3407,10 +3461,10 @@ func TestInspectBranchDeletion_NonWorktreeCarriesNoBlockedReason(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	repoDir := initRepo(t)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.False(t, resp.GetIsWorktree())
-	assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
+	assert.Empty(t, resp.GetWorktreeRemovalVerdict().GetBlockedReason())
 }
 
 func TestInspectBranchDeletion_Worktree(t *testing.T) {
@@ -3421,7 +3475,7 @@ func TestInspectBranchDeletion_Worktree(t *testing.T) {
 	wtDir := filepath.Join(t.TempDir(), "delete-wt")
 	run(t, repoDir, "git", "worktree", "add", "-b", "delete-wt-branch", wtDir)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetIsWorktree())
 	expectedPath, err := filepath.EvalSymlinks(wtDir)
@@ -3456,7 +3510,7 @@ func TestInspectBranchDeletion_WorktreeReturnsTrackedID(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, wtID)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetIsWorktree())
 	assert.Equal(t, wtID, resp.GetWorktreeId(),
@@ -3471,18 +3525,11 @@ func TestInspectBranchDeletion_WorktreeStripsBranches(t *testing.T) {
 	repoDir := initRepo(t)
 	wtDir := filepath.Join(t.TempDir(), "delete-wt")
 	run(t, repoDir, "git", "worktree", "add", "-b", "delete-wt-branch", wtDir)
-	noHint, err := svc.inspectBranchDeletion(context.Background(), wtDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
-	require.True(t, noHint.GetIsWorktree())
-	require.Equal(t, "delete-wt-branch", noHint.GetBranchName())
-	require.Empty(t, noHint.GetBranches())
-	for _, hint := range []string{"delete-wt-branch", "stale-branch"} {
-		t.Run(hint, func(t *testing.T) {
-			resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, hint)
-			require.NoError(t, err)
-			assert.True(t, proto.Equal(noHint, resp), "hint must preserve every response field")
-		})
-	}
+	require.True(t, resp.GetIsWorktree())
+	require.Equal(t, "delete-wt-branch", resp.GetBranchName())
+	require.Empty(t, resp.GetBranches())
 }
 
 func TestInspectBranchDeletion_NonWorktreeAlwaysReturnsBranches(t *testing.T) {
@@ -3500,7 +3547,7 @@ func TestInspectBranchDeletion_NonWorktreeAlwaysReturnsBranches(t *testing.T) {
 	run(t, repoDir, "git", "checkout", "-b", "feature")
 	run(t, repoDir, "git", "checkout", "-")
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.False(t, resp.GetIsWorktree())
 	assert.NotEmpty(t, resp.GetBranches(), "branches must be populated when probe reports non-worktree")
@@ -3513,7 +3560,7 @@ func TestInspectBranchDeletion_UncommittedChanges(t *testing.T) {
 	repoDir := initRepo(t)
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("dirty\n"), 0o644))
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetGitState().GetHasUncommittedChanges())
 	assert.Equal(t, int32(1), resp.GetGitState().GetDiffUntracked())
@@ -3533,7 +3580,7 @@ func TestInspectBranchDeletion_UnpushedCommits(t *testing.T) {
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "ahead 1")
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "ahead 2")
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetGitState().GetCanPush())
 	assert.True(t, resp.GetGitState().GetUpstreamExists())
@@ -3546,7 +3593,7 @@ func TestInspectBranchDeletion_NotAGitRepo(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	dir := t.TempDir()
 
-	_, err := svc.inspectBranchDeletion(context.Background(), dir, "")
+	_, err := svc.inspectBranchDeletion(context.Background(), dir)
 	require.Error(t, err)
 }
 
@@ -3657,7 +3704,7 @@ func TestInspectBranchDeletion_LiveProbeOverridesStaleHint(t *testing.T) {
 	run(t, repoDir, "git", "checkout", "-b", "feature")
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "f1")
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "stale-label")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.Equal(t, "feature", resp.GetBranchName(),
 		"BranchName must come from the live queryGitPathInfo, not the hint")
@@ -3677,7 +3724,7 @@ func TestInspectBranchDeletion_HintInWorktreeStillReportsWorktreeFields(t *testi
 	wtDir := filepath.Join(t.TempDir(), "delete-wt")
 	run(t, repoDir, "git", "worktree", "add", "-b", "wt-branch", wtDir)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, "wt-branch")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
 	assert.Equal(t, "wt-branch", resp.GetBranchName())
 	assert.True(t, resp.GetIsWorktree())
@@ -3695,7 +3742,7 @@ func TestInspectBranchDeletion_HintDoesNotMaskNotAGitRepoError(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	dir := t.TempDir()
 
-	_, err := svc.inspectBranchDeletion(context.Background(), dir, "main")
+	_, err := svc.inspectBranchDeletion(context.Background(), dir)
 	require.Error(t, err)
 }
 
@@ -3725,40 +3772,27 @@ func TestInspectBranchDeletion_HintAndNoHintAgreeOnSameRepo(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("changes\n"), 0o644))
 
 	ctx := context.Background()
-	withHint, err := svc.inspectBranchDeletion(ctx, repoDir, branchName)
-	require.NoError(t, err)
-	noHint, err := svc.inspectBranchDeletion(ctx, repoDir, "")
+	resp, err := svc.inspectBranchDeletion(ctx, repoDir)
 	require.NoError(t, err)
 
-	assert.Equal(t, noHint.GetBranchName(), withHint.GetBranchName())
-	assert.Equal(t, noHint.GetIsWorktree(), withHint.GetIsWorktree())
-	assert.Equal(t, noHint.GetWorktreePath(), withHint.GetWorktreePath())
-	// Every BranchGitState field must agree across the two paths. A
-	// per-field assertion catches divergence the top-level shape
-	// comparison would paper over.
-	wHint, wNo := withHint.GetGitState(), noHint.GetGitState()
-	assert.Equal(t, wNo.GetDiffAdded(), wHint.GetDiffAdded())
-	assert.Equal(t, wNo.GetDiffDeleted(), wHint.GetDiffDeleted())
-	assert.Equal(t, wNo.GetDiffUntracked(), wHint.GetDiffUntracked())
-	assert.Equal(t, wNo.GetHasUncommittedChanges(), wHint.GetHasUncommittedChanges())
-	assert.Equal(t, wNo.GetComparison().GetAheadCount(), wHint.GetComparison().GetAheadCount())
-	assert.Equal(t, wNo.GetUpstreamExists(), wHint.GetUpstreamExists())
-	assert.Equal(t, wNo.GetRemoteBranchMissing(), wHint.GetRemoteBranchMissing())
-	assert.Equal(t, wNo.GetOriginExists(), wHint.GetOriginExists())
-	assert.Equal(t, wNo.GetCanPush(), wHint.GetCanPush())
-	// The picker list must also agree across hint/no-hint paths:
-	// listGitBranches is independent of the hint and runs in the same
-	// errgroup either way, so any divergence would mean the goroutine
-	// structure leaks ordering into the result.
-	hintNames := make([]string, 0, len(withHint.GetBranches()))
-	for _, b := range withHint.GetBranches() {
-		hintNames = append(hintNames, b.GetName())
+	assert.Equal(t, branchName, resp.GetBranchName())
+	assert.False(t, resp.GetIsWorktree())
+	assert.Empty(t, resp.GetWorktreePath())
+	gs := resp.GetGitState()
+	assert.Equal(t, int32(0), gs.GetDiffAdded())
+	assert.Equal(t, int32(0), gs.GetDiffDeleted())
+	assert.Equal(t, int32(1), gs.GetDiffUntracked())
+	assert.True(t, gs.GetHasUncommittedChanges())
+	assert.Equal(t, int32(1), gs.GetComparison().GetAheadCount())
+	assert.False(t, gs.GetUpstreamExists())
+	assert.False(t, gs.GetRemoteBranchMissing())
+	assert.True(t, gs.GetOriginExists())
+	assert.True(t, gs.GetCanPush())
+	names := make([]string, 0, len(resp.GetBranches()))
+	for _, b := range resp.GetBranches() {
+		names = append(names, b.GetName())
 	}
-	noHintNames := make([]string, 0, len(noHint.GetBranches()))
-	for _, b := range noHint.GetBranches() {
-		noHintNames = append(noHintNames, b.GetName())
-	}
-	assert.Equal(t, noHintNames, hintNames)
+	assert.Contains(t, names, branchName)
 }
 
 func TestCheckoutBranch_Local(t *testing.T) {
@@ -4619,7 +4653,7 @@ func TestInspectBranchDeletion_FromSubdirectory(t *testing.T) {
 	subDir := filepath.Join(repoDir, "deep", "nest")
 	require.NoError(t, os.MkdirAll(subDir, 0o755))
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), subDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), subDir)
 	require.NoError(t, err)
 	assert.False(t, resp.GetIsWorktree())
 	assert.NotEmpty(t, resp.GetBranchName())
@@ -4635,7 +4669,7 @@ func TestInspectBranchDeletion_DetachedHead(t *testing.T) {
 	// Detach HEAD by checking out the commit SHA directly.
 	run(t, repoDir, "git", "checkout", "--detach", "HEAD")
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.False(t, resp.GetIsWorktree())
 	// Short SHA is 7+ hex chars; we don't need to match exactly.
@@ -4652,7 +4686,7 @@ func TestInspectBranchDeletion_WorktreeWithUncommittedChanges(t *testing.T) {
 	run(t, repoDir, "git", "worktree", "add", "-b", "dirty-wt-branch", wtDir)
 	require.NoError(t, os.WriteFile(filepath.Join(wtDir, "f.txt"), []byte("x\n"), 0o644))
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), wtDir)
 	require.NoError(t, err)
 	assert.True(t, resp.GetIsWorktree())
 	assert.True(t, resp.GetGitState().GetHasUncommittedChanges())
@@ -4945,7 +4979,7 @@ func TestInspectBranchDeletion_NoOrigin(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	repoDir := initRepo(t)
 
-	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 	require.NoError(t, err)
 	assert.False(t, resp.GetGitState().GetOriginExists())
 	assert.False(t, resp.GetGitState().GetCanPush())
@@ -4988,7 +5022,7 @@ func TestInspectBranchDeletion_UnbornHEAD(t *testing.T) {
 	_, err := gitutil.Output(t.Context(), repoDir, "rev-parse", "--verify", "HEAD")
 	require.Error(t, err)
 	require.Equal(t, "refs/heads/main", strings.TrimSpace(run(t, repoDir, "git", "symbolic-ref", "HEAD")))
-	resp, err := svc.inspectBranchDeletion(t.Context(), repoDir, "")
+	resp, err := svc.inspectBranchDeletion(t.Context(), repoDir)
 	require.NoError(t, err)
 	assert.Equal(t, "main", resp.GetBranchName())
 	assert.False(t, resp.GetIsWorktree())
@@ -5017,7 +5051,7 @@ func TestInspectBranchDeletion_Concurrent(t *testing.T) {
 	results := make(chan result, N)
 	for i := 0; i < N; i++ {
 		go func() {
-			resp, err := svc.inspectBranchDeletion(context.Background(), repoDir, "")
+			resp, err := svc.inspectBranchDeletion(context.Background(), repoDir)
 			results <- result{resp, err}
 		}()
 	}
@@ -7149,23 +7183,12 @@ func TestInspectBranchDeletion_CtxCanceledDoesNotMasqueradeAsNotARepo(t *testing
 	svc, _, _ := setupTestService(t)
 	repoDir := initRepo(t)
 
-	t.Run("with hint", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := svc.inspectBranchDeletion(ctx, repoDir, "feature-hint")
-		require.Error(t, err)
-		assert.NotContains(t, err.Error(), "not a git repository",
-			"with hint: cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
-	})
-
-	t.Run("without hint", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		_, err := svc.inspectBranchDeletion(ctx, repoDir, "")
-		require.Error(t, err)
-		assert.NotContains(t, err.Error(), "not a git repository",
-			"without hint: cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
-	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := svc.inspectBranchDeletion(ctx, repoDir)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "not a git repository",
+		"cancelled inspectBranchDeletion against a real repo must NOT report 'not a git repository'")
 }
 
 // TestRemoveWorktreeFromDisk_DeletesCurrentHEADNotStampedBranch pins

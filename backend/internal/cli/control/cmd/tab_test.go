@@ -555,9 +555,13 @@ func TestLastTabPromptMessage_CleanWorktree(t *testing.T) {
 // locked worktree is no reason to stop them.
 func TestDiscardRefusalMessage_BlocksOnlyDiscard(t *testing.T) {
 	resp := &leapmuxv1.InspectLastTabCloseResponse{
-		ShouldPrompt:                 true,
-		Target:                       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-		WorktreeRemovalBlockedReason: "This worktree is locked (held for review). Unlock it with `git worktree unlock` first.",
+		ShouldPrompt: true,
+		Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+		WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+			State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{
+				BlockedReason: "This worktree is locked (held for review). Unlock it with `git worktree unlock` first.",
+			},
+		},
 	}
 
 	msg := discardRefusalMessage(closeWorktreeDiscard, resp)
@@ -589,9 +593,15 @@ func TestLastTabPromptAndBulkGuardIncludeForceReasons(t *testing.T) {
 			Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 			WorktreePath: "/repo/wt-sub",
 			GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, DiffAdded: 1},
-			WorktreeRemovalForceReasons: []string{
-				"The worktree has uncommitted or untracked changes",
-				`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+			WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+				State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+					ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+						Reasons: []string{
+							"The worktree has uncommitted or untracked changes",
+							`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+						},
+					},
+				},
 			},
 		}))
 		assert.Contains(t, env.Error["message"], `Initialized submodule "vendor/lib"`)
@@ -602,9 +612,15 @@ func TestLastTabPromptAndBulkGuardIncludeForceReasons(t *testing.T) {
 
 	t.Run("discardRefusalError refuses non-forced discard and allows forced discard", func(t *testing.T) {
 		resp := &leapmuxv1.InspectLastTabCloseResponse{
-			ShouldPrompt:                true,
-			Target:                      leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-			WorktreeRemovalForceReasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+			ShouldPrompt: true,
+			Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+			WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+				State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+					ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+						Reasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+					},
+				},
+			},
 		}
 		env := failureOf(t, discardRefusalError(closeWorktreeDiscard, false, resp))
 		assert.Contains(t, env.Error["message"], `Initialized submodule "vendor/lib"`)
@@ -620,8 +636,14 @@ func TestLastTabPromptAndBulkGuardIncludeForceReasons(t *testing.T) {
 				CheckoutPath: "/repo/wt-sub",
 				Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
 				Disposition:  leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
-				WorktreeRemovalForceReasons: []string{
-					`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+				WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+					State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+						ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+							Reasons: []string{
+								`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+							},
+						},
+					},
 				},
 			}},
 		}
@@ -748,11 +770,15 @@ func (d *closeDispatcher) called() []string {
 // both be absent from what the command issued.
 func TestRunTabClose_BlockedDiscardRefusesBeforeTheTombstone(t *testing.T) {
 	disp := &closeDispatcher{inspect: &leapmuxv1.InspectLastTabCloseResponse{
-		ShouldPrompt:                 true,
-		Target:                       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-		WorktreePath:                 "/tmp/wt",
-		WorkingDir:                   "/tmp/wt",
-		WorktreeRemovalBlockedReason: "This worktree is locked (held for review). Unlock it with `git worktree unlock` first.",
+		ShouldPrompt: true,
+		Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+		WorktreePath: "/tmp/wt",
+		WorkingDir:   "/tmp/wt",
+		WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+			State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{
+				BlockedReason: "This worktree is locked (held for review). Unlock it with `git worktree unlock` first.",
+			},
+		},
 	}}
 	hub := &recordingHub{
 		workers: workerRows("worker-A"),

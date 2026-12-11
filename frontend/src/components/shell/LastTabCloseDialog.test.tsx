@@ -12,7 +12,7 @@ import { LastTabCloseTarget, PushBranchResponseSchema } from '~/generated/proto/
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
-import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
+import { makeWorktreeRemovalVerdict, splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 
@@ -38,8 +38,21 @@ vi.mock('~/stores/workerInfo.store', () => ({
   },
 }))
 
-function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture = {}): LastTabConfirmState {
-  const { gitState: defaultGitState, rest: { gitState, ...rest } } = splitBranchGitFixture(overrides)
+function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture & {
+  worktreeRemovalBlockedReason?: string
+  worktreeRemovalForceReasons?: string[]
+} = {}): LastTabConfirmState {
+  const {
+    gitState: defaultGitState,
+    rest: {
+      gitState,
+      worktreeRemovalBlockedReason,
+      worktreeRemovalForceReasons,
+      worktreeRemovalVerdict,
+      ...rest
+    },
+  } = splitBranchGitFixture(overrides)
+  const verdict = worktreeRemovalVerdict ?? makeWorktreeRemovalVerdict(worktreeRemovalBlockedReason, worktreeRemovalForceReasons)
   return {
     $typeName: 'leapmux.v1.InspectLastTabCloseResponse',
     target: LastTabCloseTarget.BRANCH,
@@ -47,11 +60,9 @@ function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture = 
     repoRoot: '/repo',
     worktreePath: '',
     worktreeId: '',
-    // The worker sets this on a WORKTREE prompt only, and empty is the
-    // normal answer there too. The fixture default therefore matches the
-    // shape every response that git does not refuse carries.
-    worktreeRemovalBlockedReason: '',
-    worktreeRemovalForceReasons: [],
+    ...(verdict !== undefined
+      ? { worktreeRemovalVerdict: verdict }
+      : {}),
     // Empty for an unborn HEAD, and outside a WORKTREE prompt.
     headCommit: '',
     branchName: 'feature',
@@ -259,7 +270,12 @@ describe('LastTabCloseDialog', () => {
     }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c1', force: false })
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({
+      kind: 'schedule-delete',
+      expectedHeadCommit: 'c1',
+      force: false,
+      reviewedForceReasons: [],
+    })
     expect(onDismiss).toHaveBeenCalled()
   })
 
@@ -273,7 +289,12 @@ describe('LastTabCloseDialog', () => {
     setState(makeState({ ...worktree, headCommit: 'c2' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c2', force: false })
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({
+      kind: 'schedule-delete',
+      expectedHeadCommit: 'c2',
+      force: false,
+      reviewedForceReasons: [],
+    })
   })
 
   it('disables Delete and states why when the worker reports the removal blocked', () => {
@@ -655,7 +676,15 @@ describe('LastTabCloseDialog', () => {
     fireEvent.click(forceBtn)
     fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
 
-    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c9', force: true })
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({
+      kind: 'schedule-delete',
+      expectedHeadCommit: 'c9',
+      force: true,
+      reviewedForceReasons: [
+        'The worktree has uncommitted or untracked changes.',
+        'Initialized submodule "vendor/lib" (its contents were not inspected)',
+      ],
+    })
     expect(onDismiss).toHaveBeenCalled()
   })
 

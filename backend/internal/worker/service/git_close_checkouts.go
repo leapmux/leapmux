@@ -291,7 +291,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		row.Disposition = checkoutUnverified
 		row.ErrorHint = reviewedGitDiagnostic(err.Error())
 		if info.IsWorktree {
-			row.WorktreeRemovalBlockedReason = row.ErrorHint
+			row.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(row.ErrorHint)
 		}
 	}
 	var selection worktreeRemovalSelection
@@ -396,7 +396,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	}
 	if info.IsWorktree {
 		if policy.hardBlock != "" {
-			row.WorktreeRemovalBlockedReason = reviewedGitDiagnostic(policy.hardBlock)
+			row.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(reviewedGitDiagnostic(policy.hardBlock))
 		} else {
 			if selectionErr == nil {
 				_, selectionErr = selection.verify(ctx)
@@ -405,7 +405,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 				block(selectionErr)
 				return
 			}
-			row.WorktreeRemovalForceReasons = formatWorktreeForceReasons(policy.forceReasons)
+			row.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 		}
 	}
 	if pushErr != nil {
@@ -468,7 +468,7 @@ func populateCloseCheckoutItems(items []*leapmuxv1.TabCloseInspection, workingGr
 		gitState := checkout.GetGitState()
 		item.GitState = gitState
 		item.ShouldPrompt = checkout.GetDisposition() == checkoutReview &&
-			(gitState.GetHasUncommittedChanges() || gitState.GetComparison().GetAheadCount() > 0 || gitState.GetRemoteBranchMissing() || len(checkout.GetWorktreeRemovalForceReasons()) > 0)
+			(gitState.GetHasUncommittedChanges() || gitState.GetComparison().GetAheadCount() > 0 || gitState.GetRemoteBranchMissing() || len(checkout.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()) > 0)
 		if checkout.GetDisposition() == checkoutUnverified {
 			if item.GetErrorHint() == "" {
 				item.ErrorHint = checkout.GetErrorHint()

@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 
@@ -315,6 +316,9 @@ type worktreeCloseChoice struct {
 	// ForceWorktreeRemoval authorizes `git worktree remove --force` for a
 	// REMOVE close with forceable conditions.
 	ForceWorktreeRemoval bool
+	// ReviewedForceReasons pins the force-removal reasons that the user
+	// reviewed when authorizing ForceWorktreeRemoval.
+	ReviewedForceReasons []string
 }
 
 // keepWorktreeChoice keeps the worktree. A close that no user confirmed uses
@@ -335,6 +339,9 @@ func worktreeCloseChoiceOf(r *leapmuxv1.CloseTabRequest) (worktreeCloseChoice, e
 			return worktreeCloseChoice{}, errors.New("force_worktree_removal needs worktree_action REMOVE")
 		}
 		choice.ForceWorktreeRemoval = true
+		choice.ReviewedForceReasons = slices.Clone(r.GetReviewedForceReasons())
+	} else if len(r.GetReviewedForceReasons()) > 0 {
+		return worktreeCloseChoice{}, errors.New("reviewed_force_reasons needs force_worktree_removal")
 	}
 	if r.ExpectedHeadCommit == nil {
 		return choice, nil
@@ -527,9 +534,10 @@ func (svc *Service) closeTabCommon(
 		}
 	}
 	journal := &memoryWorktreeRemovalJournal{
-		identity:           snapshot.RemovalIdentity,
-		expectedHeadCommit: choice.ExpectedHeadCommit,
-		forceRemoval:       choice.ForceWorktreeRemoval,
+		identity:             snapshot.RemovalIdentity,
+		expectedHeadCommit:   choice.ExpectedHeadCommit,
+		forceRemoval:         choice.ForceWorktreeRemoval,
+		reviewedForceReasons: choice.ReviewedForceReasons,
 	}
 	continued, continuationErr := svc.continueTabClose(bgCtx(), snapshot, retiredLiveRow, journal)
 	if continuationErr != nil {
@@ -806,9 +814,9 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		}
 	}
 	// Enforce the unified removal policy inside the per-worktree removal lock
-	// before invoking `git worktree remove`.
+	// before invoking `git worktree remove`. Always evaluate forceable reasons
+	// so forced closes reject newly introduced unreviewed conditions.
 	policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, verdict.info, policyEvalOptions{
-		hardBlocksOnly:    journal.ForceRemoval(),
 		needStatusDetails: false,
 	})
 	if policyErr != nil {
@@ -830,6 +838,13 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		slog.Info("refusing a worktree removal that requires force",
 			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", detail)
 		setWorktreeRemovalRefused(result, wt, "Worktree kept: force delete is required", detail)
+		return nil
+	}
+	if journal.ForceRemoval() && !forceReasonStringsCoveredBy(policy.forceReasons, journal.ReviewedForceReasons()) {
+		detail := strings.Join(formatWorktreeForceReasons(policy.forceReasons), "; ")
+		slog.Info("refusing a forced worktree removal because unreviewed conditions appeared",
+			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", detail)
+		setWorktreeRemovalRefused(result, wt, "Worktree kept: it changed after the review", detail)
 		return nil
 	}
 	if svc.beforeWorktreeRemovalFn != nil {

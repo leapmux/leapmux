@@ -1088,6 +1088,9 @@ CREATE TABLE tab_creations (
     -- Whether a REMOVE cancellation authorized forced worktree removal.
     -- The literal 2 is WORKTREE_ACTION_REMOVE; TestTabCreationEnumColumnsMatchProto pins it.
     cancel_force_worktree_removal BOOLEAN NOT NULL DEFAULT FALSE CHECK (cancel_force_worktree_removal IN (0, 1)),
+    -- JSON-encoded list of reviewed force-removal reasons pinned by the user
+    -- when cancel_force_worktree_removal is TRUE. Empty string when unset.
+    cancel_reviewed_force_reasons TEXT NOT NULL DEFAULT '',
     -- NULL means no checkpoint/result. X'' is a recorded empty close response.
     cancel_progress_payload BLOB,
     close_response_payload BLOB,
@@ -1100,6 +1103,7 @@ CREATE TABLE tab_creations (
     CHECK (NOT cancel_admitted OR cancel_mode IS NOT NULL),
     CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2),
     CHECK (NOT cancel_force_worktree_removal OR cancel_action IS 2),
+    CHECK (cancel_reviewed_force_reasons = '' OR cancel_force_worktree_removal = 1),
     PRIMARY KEY (user_id, worker_id, tab_id)
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);

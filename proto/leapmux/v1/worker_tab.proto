@@ -77,6 +77,11 @@ message CloseTabRequest {
   // checkouts, or uninspected filters). Rejected unless worktree_action is
   // REMOVE. Never overrides hard blocks such as `git worktree lock`.
   bool force_worktree_removal = 5;
+  // REMOVE + force_worktree_removal only: force-removal reasons from the
+  // InspectLastTabCloseResponse that the user reviewed. The Worker refuses
+  // forced removal if any live force reason is absent from this list.
+  // Rejected unless force_worktree_removal is true.
+  repeated string reviewed_force_reasons = 6;
 }
 
 // CloseTabResponse acknowledges that the Worker started the close.

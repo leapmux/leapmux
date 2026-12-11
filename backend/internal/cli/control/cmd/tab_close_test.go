@@ -182,11 +182,11 @@ func singleCheckoutInspectionFixture(legacy *leapmuxv1.InspectLastTabCloseRespon
 		}
 		checkout := &leapmuxv1.TabCloseCheckoutReview{
 			Tabs: tabs, Target: legacy.GetTarget(), CheckoutPath: path, BranchName: legacy.GetBranchName(),
-			GitState: legacy.GetGitState(), WorktreeRemovalBlockedReason: legacy.GetWorktreeRemovalBlockedReason(),
+			GitState: legacy.GetGitState(), WorktreeRemovalVerdict: legacy.GetWorktreeRemovalVerdict(),
 			Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
 		}
 		if prepare {
-			if legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE && legacy.GetWorktreeRemovalBlockedReason() == "" {
+			if legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE && legacy.GetWorktreeRemovalVerdict().GetBlockedReason() == "" {
 				checkout.RemovalSelectionId = "sel-remove-" + path
 			}
 			if legacy.GetGitState().GetCanPush() {
@@ -1870,12 +1870,18 @@ func TestRunTabClose_ForceDiscardPolicy(t *testing.T) {
 			inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
 				Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/sub-wt"}},
 				Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
-					Tabs:                        []*leapmuxv1.TabIdent{ident},
-					CheckoutPath:                "/repo/sub-wt",
-					Target:                      leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-					RemovalSelectionId:          "sel-sub-1",
-					WorktreeRemovalForceReasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
-					Disposition:                 leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+					Tabs:               []*leapmuxv1.TabIdent{ident},
+					CheckoutPath:       "/repo/sub-wt",
+					Target:             leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+					RemovalSelectionId: "sel-sub-1",
+					WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+						State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+							ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+								Reasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+							},
+						},
+					},
+					Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
 				}},
 			},
 		}
@@ -1900,12 +1906,18 @@ func TestRunTabClose_ForceDiscardPolicy(t *testing.T) {
 			inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
 				Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/sub-wt"}},
 				Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
-					Tabs:                        []*leapmuxv1.TabIdent{ident},
-					CheckoutPath:                "/repo/sub-wt",
-					Target:                      leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-					RemovalSelectionId:          "sel-sub-force",
-					WorktreeRemovalForceReasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
-					Disposition:                 leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+					Tabs:               []*leapmuxv1.TabIdent{ident},
+					CheckoutPath:       "/repo/sub-wt",
+					Target:             leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+					RemovalSelectionId: "sel-sub-force",
+					WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+						State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+							ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+								Reasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+							},
+						},
+					},
+					Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
 				}},
 			},
 			removeResp: &leapmuxv1.RemoveReviewedWorktreeResponse{
@@ -1941,11 +1953,15 @@ func TestRunTabClose_ForceDiscardPolicy(t *testing.T) {
 			inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
 				Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/locked-wt"}},
 				Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
-					Tabs:                         []*leapmuxv1.TabIdent{ident},
-					CheckoutPath:                 "/repo/locked-wt",
-					Target:                       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
-					WorktreeRemovalBlockedReason: "This worktree is locked. Unlock it with `git worktree unlock` first.",
-					Disposition:                  leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+					Tabs:         []*leapmuxv1.TabIdent{ident},
+					CheckoutPath: "/repo/locked-wt",
+					Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+					WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+						State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{
+							BlockedReason: "This worktree is locked. Unlock it with `git worktree unlock` first.",
+						},
+					},
+					Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
 				}},
 			},
 		}

@@ -779,7 +779,7 @@ func TestInspectTabsCloseRetainsBothCheckoutDependenciesForARetiringFile(t *test
 
 	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "lock", secondPath))
 	rows = endpoint(tabs...)
-	require.Contains(t, rows[secondPath].GetWorktreeRemovalBlockedReason(), "locked")
+	require.Contains(t, rows[secondPath].GetWorktreeRemovalVerdict().GetBlockedReason(), "locked")
 	require.Empty(t, rows[secondPath].GetRemovalSelectionId())
 	require.NotEmpty(t, rows[firstPath].GetRemovalSelectionId())
 	require.NoError(t, gitutil.Run(ctx, repo, "worktree", "unlock", secondPath))
@@ -807,7 +807,7 @@ func TestInspectTabsCloseRetainsBothCheckoutDependenciesForARetiringFile(t *test
 		require.Len(t, rows[path].GetTabs(), 2)
 		require.True(t, proto.Equal(file, rows[path].GetTabs()[1]))
 		require.Equal(t, checkoutUnverified, rows[path].GetDisposition())
-		require.Contains(t, rows[path].GetWorktreeRemovalBlockedReason(), "still stopping")
+		require.Contains(t, rows[path].GetWorktreeRemovalVerdict().GetBlockedReason(), "still stopping")
 		require.Empty(t, rows[path].GetRemovalSelectionId())
 	}
 	w := newTestWriter()

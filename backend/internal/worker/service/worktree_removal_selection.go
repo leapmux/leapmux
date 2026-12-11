@@ -233,9 +233,38 @@ func isDirEmpty(path string) (bool, error) {
 	return false, err
 }
 
+func worktreeRemovalBlockedVerdict(reason string) *leapmuxv1.WorktreeRemovalVerdict {
+	if reason == "" {
+		return nil
+	}
+	return &leapmuxv1.WorktreeRemovalVerdict{
+		State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{BlockedReason: reason},
+	}
+}
+
+func worktreeRemovalForceVerdict(reasons []string) *leapmuxv1.WorktreeRemovalVerdict {
+	if len(reasons) == 0 {
+		return nil
+	}
+	return &leapmuxv1.WorktreeRemovalVerdict{
+		State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+			ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{Reasons: reasons},
+		},
+	}
+}
+
 func forceReasonsCoveredBy(current, reviewed []worktreeForceReason) bool {
 	for _, reason := range current {
 		if !slices.Contains(reviewed, reason) {
+			return false
+		}
+	}
+	return true
+}
+
+func forceReasonStringsCoveredBy(current []worktreeForceReason, reviewed []string) bool {
+	for _, reason := range current {
+		if !slices.Contains(reviewed, reason.String()) {
 			return false
 		}
 	}
@@ -822,7 +851,7 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	if !info.IsWorktree {
 		// The first discovery is authoritative here; pass it directly to avoid
 		// probing the checkout path a second time.
-		return svc.inspectBranchDeletionWithPathInfo(ctx, path, "", info)
+		return svc.inspectBranchDeletionWithPathInfo(ctx, path, info)
 	}
 	response := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: true, WorktreePath: info.TopLevel, BranchName: branchOrShortSHA(info),
@@ -842,29 +871,29 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	}
 	dirs, err := worktreeReferenceDirs(retiring)
 	if err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
 	}
 	dirs = append(dirs, svc.QuakeTerminals.removalReferenceDirs(false)...)
 	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, dirs, nil)
 	if err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
 	}
 	for _, dir := range dirs {
 		if containment.matched[dir] {
-			response.WorktreeRemovalBlockedReason = "a tab that uses this checkout is still stopping"
+			response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("a tab that uses this checkout is still stopping")
 			return response, nil
 		}
 	}
 	policy, err := svc.evaluateWorktreeRemovalPolicy(ctx, info, containment, true)
 	if err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
 	}
-	response.WorktreeRemovalBlockedReason = policy.hardBlock
-	if selectionErr != nil && response.WorktreeRemovalBlockedReason == "" {
-		response.WorktreeRemovalBlockedReason = selectionErr.Error()
+	blockedReason := policy.hardBlock
+	if selectionErr != nil && blockedReason == "" {
+		blockedReason = selectionErr.Error()
 	}
 	if !policy.statusSkipped || policy.hardBlock == "" {
 		snapshot, _, err := reviewedCheckoutSnapshot(ctx, info, policy)
@@ -875,18 +904,19 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	}
 	if selectionErr == nil {
 		if _, err := selection.verify(ctx); err != nil {
-			response.WorktreeRemovalBlockedReason = err.Error()
+			blockedReason = err.Error()
 			response.GitState = nil
 		}
 	}
-	if response.WorktreeRemovalBlockedReason != "" {
+	if blockedReason != "" {
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(blockedReason)
 		return response, nil
 	}
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE) {
-		response.WorktreeRemovalBlockedReason = "Deleting a worktree requires Git write access"
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("Deleting a worktree requires Git write access")
 		return response, nil
 	}
-	response.WorktreeRemovalForceReasons = formatWorktreeForceReasons(policy.forceReasons)
+	response.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 	selection.forceReasons = slices.Clone(policy.forceReasons)
 	response.RemovalSelectionId = svc.storeRemovalSelection(selection)
 	return response, nil

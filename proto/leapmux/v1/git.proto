@@ -220,6 +220,20 @@ message BranchGitState {
   GitPublication publication = 10; // Absent when the Worker cannot offer Push.
 }
 
+message WorktreeRemovalForceReasons {
+  repeated string reasons = 1;
+}
+
+// WorktreeRemovalVerdict states whether a linked worktree can be deleted
+// cleanly (absent verdict), requires explicit force deletion, or is
+// hard-blocked from deletion.
+message WorktreeRemovalVerdict {
+  oneof state {
+    string blocked_reason = 1;
+    WorktreeRemovalForceReasons force_required = 2;
+  }
+}
+
 message InspectLastTabCloseResponse {
   LastTabCloseTarget target = 1;
   bool should_prompt = 2;
@@ -258,29 +272,15 @@ message InspectLastTabCloseResponse {
   // only the ids it holds a live tab record for; tombstoning an id the CRDT has
   // never seen is rejected, and the rejection is fatal for the whole batch.
   repeated string descendant_agent_ids = 10;
-  // Why `git worktree remove` refuses this worktree, in the words
-  // InspectWorktreeRemoval defines. Empty when nothing known refuses it.
-  // The worker sets it on a WORKTREE prompt only, which is the one
-  // response that offers the removal.
-  //
-  // It rides on THIS response, so the two clients that offer the choice
-  // pay no extra round trip. The frontend disables its "Delete worktree"
-  // button and shows the reason, and `control tab close` refuses
-  // `--worktree=discard` before it tombstones anything. Both then refuse
-  // the same removals for the same stated reason.
-  //
-  // An asynchronous removal is what makes that necessary: once the tab
-  // is gone, no client has a surface left to report a refusal.
-  string worktree_removal_blocked_reason = 11;
+  // Whether `git worktree remove` is eligible cleanly (absent), requires
+  // explicit force deletion, or is hard-blocked (for example, a locked
+  // worktree or a nested tracked worktree). Set on a WORKTREE prompt only,
+  // which is the one response that offers worktree removal.
+  WorktreeRemovalVerdict worktree_removal_verdict = 11;
   // The commit that HEAD of the checkout pointed at when the Worker
   // inspected it. Set on a WORKTREE prompt, the one response that offers the
   // removal. Empty for an unborn HEAD.
   string head_commit = 12;
-  // Conditions that require explicit force deletion (`git worktree remove
-  // --force`), such as uncommitted files, initialized submodules, nested
-  // untracked Git checkouts, or uninspected working trees. Empty when safe
-  // non-forced deletion is eligible or when a hard block prevents deletion.
-  repeated string worktree_removal_force_reasons = 13;
 }
 
 message InspectTabsCloseRequest {
@@ -318,16 +318,13 @@ message TabCloseCheckoutReview {
   string branch_name = 5;
   BranchGitState git_state = 6;
   repeated TabIdent tabs = 7;
-  string worktree_removal_blocked_reason = 8;
+  WorktreeRemovalVerdict worktree_removal_verdict = 8;
   string removal_selection_id = 9;
   string error_hint = 10;
   TabCloseCheckoutDisposition disposition = 11;
   TabCloseReviewedPush reviewed_push = 12;
   string reviewed_push_unavailable_reason = 13;
   string head_sha = 14; // Exact local checkout tip used by read-only confirmation.
-  // Conditions that require explicit force deletion. Empty when safe removal
-  // is eligible or when a hard block prevents removal.
-  repeated string worktree_removal_force_reasons = 15;
 }
 
 message TabCloseReviewedPush {
@@ -486,13 +483,9 @@ message GetGitWorktreeResponse {
 // want to see it.
 message InspectBranchDeletionRequest {
   string path = 1;             // working directory of the branch group
-  // Optional branch label previously used for speculative snapshots. The
-  // Worker now always resolves the live checkout path and branch first before
-  // inspecting status or worktree removal policy.
-  string branch_name_hint = 2;
   // Reads the live checkout, and for a linked worktree prepares the
   // selection that one later worktree removal can consume.
-  bool prepare_worktree_removal = 3;
+  bool prepare_worktree_removal = 2;
 }
 
 message InspectBranchDeletionResponse {
@@ -514,26 +507,16 @@ message InspectBranchDeletionResponse {
   // an empty id means the worktree dir stays on disk after the tabs
   // close.
   string worktree_id = 6;
-  // Why `git worktree remove` refuses this worktree, in the words
-  // InspectWorktreeRemoval defines. Empty when nothing known refuses it,
-  // and always empty when `is_worktree` is false.
-  //
-  // It rides on the OPEN-time inspect so the dialog disables its Delete
-  // button before the user arms a destructive two-click confirm, which is
-  // what the last-tab dialog already does from the same verdict on
-  // InspectLastTabClose. The dialog still re-checks at confirm time
-  // through InspectWorktreeRemoval, because a `git worktree lock` taken
-  // while the dialog sat open is not in this answer.
-  string worktree_removal_blocked_reason = 7;
+  // Whether `git worktree remove` is eligible cleanly (absent), requires
+  // explicit force deletion, or is hard-blocked. Always absent when
+  // `is_worktree` is false.
+  WorktreeRemovalVerdict worktree_removal_verdict = 7;
   // Set when a probe this response needed could not answer. An empty
-  // blocked reason is also what a clean worktree sends, so without this
+  // verdict is also what a clean worktree sends, so without this
   // the user cannot tell a removal git accepts from one nobody checked.
   // Mirrors InspectLastTabCloseResponse.error_hint.
   string error_hint = 8;
   string removal_selection_id = 9;
-  // Conditions that require explicit force deletion. Empty when safe removal
-  // is eligible or when a hard block prevents removal.
-  repeated string worktree_removal_force_reasons = 10;
 }
 
 // InspectWorktreeRemoval checks a checkout before tabs close. With a removal

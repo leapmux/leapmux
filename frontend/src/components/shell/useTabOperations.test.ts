@@ -1948,7 +1948,12 @@ describe('useTabOperations', () => {
 
           const closePromise = ops.handleTabClose(tab)
           await flush()
-          ops.lastTabConfirmDialog.value()!.resolve({ kind: 'schedule-delete', expectedHeadCommit: REVIEWED_HEAD, force: false })
+          ops.lastTabConfirmDialog.value()!.resolve({
+            kind: 'schedule-delete',
+            expectedHeadCommit: REVIEWED_HEAD,
+            force: false,
+            reviewedForceReasons: [],
+          })
           const ok = await closePromise
           expect(ok).toBe(true)
           await Promise.resolve()
@@ -2106,10 +2111,20 @@ describe('useTabOperations', () => {
         const closePromise = ops.handleTabClose(tab)
         await flush()
         expect(handleAgentClose).not.toHaveBeenCalled()
-        ops.lastTabConfirmDialog.value()!.resolve({ kind: 'schedule-delete', expectedHeadCommit: 'c2', force: true })
+        ops.lastTabConfirmDialog.value()!.resolve({
+          kind: 'schedule-delete',
+          expectedHeadCommit: 'c2',
+          force: true,
+          reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
+        })
         await closePromise
 
-        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', { action: WorktreeAction.REMOVE, expectedHeadCommit: 'c2', force: true })
+        expect(handleAgentClose).toHaveBeenCalledWith('agent-a', {
+          action: WorktreeAction.REMOVE,
+          expectedHeadCommit: 'c2',
+          force: true,
+          reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
+        })
         // The single-tab close reports the worker's REAL outcome when it lands,
         // through the same mapper the Delete branch dialog uses. It no longer
         // promises a removal at click time -- which left STILL_REFERENCED and a
@@ -3732,7 +3747,16 @@ describe('useTabOperations.closeTabWithAction', () => {
             { tabId, tabType: TabType.AGENT },
           ],
           removalSelectionId: token,
-          worktreeRemovalForceReasons: forceReasons,
+          ...(forceReasons.length > 0
+            ? {
+                worktreeRemovalVerdict: {
+                  state: {
+                    case: 'forceRequired' as const,
+                    value: { reasons: forceReasons },
+                  },
+                },
+              }
+            : {}),
         })
         const initial = create(InspectTabsCloseResponseSchema, {
           checkouts: [

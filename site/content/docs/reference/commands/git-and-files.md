@@ -152,14 +152,13 @@ Check whether the current branch or worktree has uncommitted or unpushed work be
 _Does not support `-q` / `--quiet`._
 
 ```text
-leapmux git branch inspect [branch] [flags]
+leapmux git branch inspect [flags]
 ```
 
 _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux git branch inspect
-leapmux git branch inspect fix-login
 ```
 
 ### `leapmux git push`

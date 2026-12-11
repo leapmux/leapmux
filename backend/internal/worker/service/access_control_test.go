@@ -544,7 +544,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.InspectBranchChangeRequest{Path: "/tmp"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, func() proto.Message {
-			return &leapmuxv1.InspectBranchDeletionRequest{Path: "/tmp", BranchNameHint: "feature"}
+			return &leapmuxv1.InspectBranchDeletionRequest{Path: "/tmp"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceInspectWorktreeRemovalProcedure, leapmuxv1connect.WorkerGitServiceInspectWorktreeRemovalProcedure, func() proto.Message {
 			return &leapmuxv1.InspectWorktreeRemovalRequest{Path: "/tmp"}

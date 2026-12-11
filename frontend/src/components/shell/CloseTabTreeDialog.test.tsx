@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonFailure, LastTabCloseTarget, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred } from '~/test-support/async'
+import { makeWorktreeRemovalVerdict } from '~/test-support/gitBranchFixtures'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
 import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
 
@@ -149,7 +150,7 @@ describe('CloseTabTreeDialog', () => {
     const row = checkout('/linked', '')
     row.review.disposition = TabCloseCheckoutDisposition.UNVERIFIED
     row.review.errorHint = 'Could not verify the linked checkout.'
-    row.review.worktreeRemovalBlockedReason = row.review.errorHint
+    row.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict(row.review.errorHint)
     render(() => (
       <CloseTabTreeDialog
         review={{
@@ -174,7 +175,7 @@ describe('CloseTabTreeDialog', () => {
     const row = checkout('/linked', '')
     row.review.disposition = TabCloseCheckoutDisposition.UNVERIFIED
     row.review.errorHint = 'Could not verify the linked checkout.'
-    row.review.worktreeRemovalBlockedReason = 'The selected checkout changed.'
+    row.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict('The selected checkout changed.')
     render(() => (
       <CloseTabTreeDialog
         review={{
@@ -369,11 +370,11 @@ describe('CloseTabTreeDialog', () => {
 
   it('renders Force delete pill and warning callout for forceable checkouts, updates footer label, and forwards the chosen checkout', async () => {
     const forceable = checkout('/submod', 'submod-proof')
-    forceable.review.worktreeRemovalForceReasons = [
+    forceable.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict(undefined, [
       'Initialized submodule "vendor/lib" (its contents were not inspected)',
-    ]
+    ])
     const blocked = checkout('/locked', '')
-    blocked.review.worktreeRemovalBlockedReason = 'This worktree is locked. Unlock it with `git worktree unlock` first.'
+    blocked.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict('This worktree is locked. Unlock it with `git worktree unlock` first.')
     const onCloseTabs = vi.fn<(selected: ReadonlySet<string>) => Promise<string | undefined>>(async () => undefined)
     render(() => (
       <CloseTabTreeDialog
@@ -423,9 +424,9 @@ describe('CloseTabTreeDialog', () => {
 
   it('suppresses the clean summary when force reasons mark the working tree uninspected and labels main checkouts', () => {
     const submod = checkout('/submod', 'submod-proof')
-    submod.review.worktreeRemovalForceReasons = [
+    submod.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict(undefined, [
       'Initialized submodule "vendor/lib" (its contents were not inspected)',
-    ]
+    ])
     submod.review.gitState = {
       $typeName: 'leapmux.v1.BranchGitState',
       hasUncommittedChanges: false,

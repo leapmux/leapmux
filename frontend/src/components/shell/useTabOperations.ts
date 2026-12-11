@@ -616,6 +616,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
             action: WorktreeAction.REMOVE,
             expectedHeadCommit: choice.expectedHeadCommit,
             force: choice.force,
+            reviewedForceReasons: choice.reviewedForceReasons,
           }
         }
       }

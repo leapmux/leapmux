@@ -16,7 +16,12 @@ import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSe
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
-import { useWorktreeForceConfirmation, WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
+import {
+  useWorktreeForceConfirmation,
+  WorktreeForceWarning,
+  worktreeRemovalBlockedReason,
+  worktreeRemovalForceReasons,
+} from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
@@ -201,7 +206,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   const removalBlockedReason = createMemo(() => {
     const i = info()
     return i?.isWorktree
-      ? i.worktreeRemovalBlockedReason || (!i.removalSelectionId
+      ? worktreeRemovalBlockedReason(i.worktreeRemovalVerdict) || (!i.removalSelectionId
         ? 'The Worker could not prepare a deletion for this checkout.'
         : '')
       : ''
@@ -210,7 +215,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   const forceReasons = createMemo(() => {
     const i = info()
     return i?.isWorktree && !removalBlockedReason()
-      ? (i.worktreeRemovalForceReasons ?? [])
+      ? worktreeRemovalForceReasons(i.worktreeRemovalVerdict)
       : []
   })
   const requiresForce = () => forceReasons().length > 0
@@ -452,7 +457,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 guard would silently drop the seed and paint the wrong kind
                 until the RPC lands. One accessor answers everywhere. */}
             <BranchStatusInfo
-              uninspectedWorkingTree={requiresForce()}
+              uninspectedWorkingTree={requiresForce() || Boolean(i().errorHint)}
               branch={{
                 isWorktree: isWorktree(),
                 branchName: i().branchName,
@@ -534,6 +539,13 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 onChange: forceConfirm.setConfirmed,
               }}
             />
+            <Show when={i().errorHint}>
+              {hint => (
+                <div class={warningText} data-testid="branch-delete-error-hint">
+                  {hint()}
+                </div>
+              )}
+            </Show>
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog
                 would render the stale pre-push state until the refresh

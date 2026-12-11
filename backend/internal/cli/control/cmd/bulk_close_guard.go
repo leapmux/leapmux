@@ -277,7 +277,7 @@ func dirtyCloseReasonsFromReview(review *leapmuxv1.InspectTabsCloseResponse) ([]
 			continue
 		}
 		parts := dirtyStateParts(checkout.GetGitState())
-		forceReasons := extraWorktreeForceReasons(checkout.GetGitState(), checkout.GetWorktreeRemovalForceReasons())
+		forceReasons := extraWorktreeForceReasons(checkout.GetGitState(), checkout.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
 		if len(parts) > 0 || len(forceReasons) > 0 {
 			var tabID string
 			if tabs := checkout.GetTabs(); len(tabs) > 0 {

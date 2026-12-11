@@ -169,7 +169,7 @@ func TestUntrackedPayloadWorktreeRefusesDeletion(t *testing.T) {
 	inspection, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_FILE, "file", "user-1")
 	require.NoError(t, err)
 	assert.True(t, inspection.ShouldPrompt)
-	assert.NotEmpty(t, inspection.WorktreeRemovalBlockedReason)
+	assert.NotEmpty(t, inspection.GetWorktreeRemovalVerdict().GetBlockedReason())
 	_, err = svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(wt))
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 	result := svc.closePayloadTabCommon("user-1", "file", leapmuxv1.TabType_TAB_TYPE_FILE, worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE})

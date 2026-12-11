@@ -10,7 +10,11 @@ import { Dialog } from '~/components/common/Dialog'
 import { PillGroup } from '~/components/common/PillGroup'
 import { WorkingTreeIcon, workingTreeKindLabel } from '~/components/common/WorkingTree'
 import { BranchGitStatusLines } from '~/components/workspace/BranchStatusInfo'
-import { WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
+import {
+  WorktreeForceWarning,
+  worktreeRemovalBlockedReason,
+  worktreeRemovalForceReasons,
+} from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatErrorMessage } from '~/lib/errors'
@@ -82,10 +86,10 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
   }
   const worktree = () => review().target === LastTabCloseTarget.WORKTREE
   const inUse = () => review().disposition === TabCloseCheckoutDisposition.STILL_IN_USE
-  const forceReasons = () => review().worktreeRemovalForceReasons
+  const forceReasons = () => worktreeRemovalForceReasons(review().worktreeRemovalVerdict)
   const requiresForce = () => worktree() && !inUse() && Boolean(review().removalSelectionId) && forceReasons().length > 0
   const deleteSelected = () => Boolean(review().removalSelectionId) && props.selectedToken === review().removalSelectionId
-  const blocked = () => review().worktreeRemovalBlockedReason || review().errorHint || 'Worktree deletion is unavailable for this checkout.'
+  const blocked = () => worktreeRemovalBlockedReason(review().worktreeRemovalVerdict) || review().errorHint || 'Worktree deletion is unavailable for this checkout.'
   const isHardBlocked = () => worktree() && !inUse() && !review().removalSelectionId
   const hardBlockReason = () => {
     if (!isHardBlocked())
@@ -235,7 +239,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   const actionText = createMemo(() => {
     const tabCount = props.review.tabs.length
     const rows = selectedRows()
-    const forceCount = rows.filter(row => row.review.worktreeRemovalForceReasons.length > 0).length
+    const forceCount = rows.filter(row => worktreeRemovalForceReasons(row.review.worktreeRemovalVerdict).length > 0).length
     const safeCount = rows.length - forceCount
     const tabPart = `Close ${tabCount} ${tabCount === 1
       ? 'tab'

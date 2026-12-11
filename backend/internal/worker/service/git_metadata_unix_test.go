@@ -43,7 +43,7 @@ symref)
 snapshot)
     case " $* " in
         *" for-each-ref "*) printf 'branch list refused\n' >&2; printf 'done\n' > "$LEAPMUX_TEST_GIT_GATE"; exit 1 ;;
-        *" status --porcelain "*) read -r _ < "$LEAPMUX_TEST_GIT_GATE"; printf 'status refused\n' >&2; exit 1 ;;
+        *" status --porcelain"*) read -r _ < "$LEAPMUX_TEST_GIT_GATE"; printf 'status refused\n' >&2; exit 1 ;;
     esac ;;
 esac
 PATH="$LEAPMUX_TEST_REAL_GIT_PATH" exec "$LEAPMUX_TEST_NATIVE_GIT" "$@"

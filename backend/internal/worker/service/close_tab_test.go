@@ -1627,7 +1627,11 @@ func TestCloseTabCommon_RemoveOnLiveTabStillHonoursTheUsersDelete(t *testing.T) 
 		require.NoError(t, os.WriteFile(filepath.Join(wt.WorktreePath, "dirty.txt"), []byte("unsaved\n"), 0o644))
 
 		result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
-			worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ForceWorktreeRemoval: true}, nil)
+			worktreeCloseChoice{
+				Action:               leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+				ForceWorktreeRemoval: true,
+				ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+			}, nil)
 
 		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
 		assert.NoDirExists(t, wt.WorktreePath)
@@ -1648,6 +1652,41 @@ func TestCloseTab_ForceWorktreeRemovalPolicy(t *testing.T) {
 		}, w)
 		require.Len(t, w.errors, 1)
 		assert.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
+	})
+
+	t.Run("reviewed_force_reasons without force_worktree_removal is invalid argument", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "reasons-no-force-invalid")
+		w := newTestWriter()
+		dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(fx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: false,
+			ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+		}, w)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
+	})
+
+	t.Run("forced close refuses when an unreviewed force condition appears after inspection", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "force-toctou-escalate")
+		require.NoError(t, os.WriteFile(filepath.Join(fx.wtDir, "dirty.txt"), []byte("dirty\n"), 0o600))
+		// A nested bare repo appears after the user only reviewed uncommitted changes.
+		nested := filepath.Join(fx.wtDir, "nested.git")
+		require.NoError(t, os.MkdirAll(nested, 0o700))
+		initBareRepo(t, nested)
+
+		resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(fx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+			ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
+		assert.Equal(t, "Worktree kept: it changed after the review", resp.GetFailureMessage())
+		assert.Contains(t, resp.GetFailureDetail(), `Nested Git checkout "nested.git"`)
+		assert.DirExists(t, fx.wtDir)
 	})
 
 	t.Run("uninitialized submodule removed without force", func(t *testing.T) {
@@ -1691,10 +1730,15 @@ func TestCloseTab_ForceWorktreeRemovalPolicy(t *testing.T) {
 				createAgentForPath(t, svc, tabID, wtDir)
 				svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID)
 
+				var reviewedReasons []string
+				if force {
+					reviewedReasons = []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`}
+				}
 				resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
 					Tab:                  agentTabIdent(tabID),
 					WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
 					ForceWorktreeRemoval: force,
+					ReviewedForceReasons: reviewedReasons,
 				})
 				if force {
 					assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "%s: %s", resp.GetFailureMessage(), resp.GetFailureDetail())

@@ -131,7 +131,7 @@ func (w *phase1aWorker) DispatchWith(ctx context.Context, _ channel.Caller, req 
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.inspectedBranches = append(w.inspectedBranches, &in)
 		writeProtoResponse(writer, &leapmuxv1.InspectBranchDeletionResponse{
-			BranchName: in.GetBranchNameHint(),
+			BranchName: "feat/x",
 			GitState: &leapmuxv1.BranchGitState{
 				Comparison:     fixtureCommitComparison(upstreamComparison, proto.Int32(2)),
 				DiffAdded:      5,
@@ -296,13 +296,15 @@ func TestPhase1A_GitBranchInspectAndWorktreeDefaultSelf(t *testing.T) {
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	t.Setenv(controlenv.WorkingDirVariable, "/repo")
 
-	data := runControl(t, "git", "branch", "inspect", "feat/x").Data(t)
+	data := runControl(t, "git", "branch", "inspect").Data(t)
 	assert.Equal(t, "feat/x", data["branch_name"])
 	assert.Equal(t, float64(2), data["unpushed_commits"])
 	assert.Equal(t, true, data["can_push"])
 	inspected := w.getInspectedBranches()
 	require.Len(t, inspected, 1)
 	assert.Equal(t, "/repo", inspected[0].GetPath())
+	// Positional [branch] argument is rejected now that inspect always probes HEAD.
+	runControl(t, "git", "branch", "inspect", "feat/x").requireFailure(t, cli.CodeUsage)
 
 	wt := runControl(t, "worktree", "get").Data(t)
 	assert.Equal(t, "/repo", wt["path"])

@@ -1517,5 +1517,21 @@ describe('DeleteBranchDialog', () => {
 
       expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
     })
+
+    it('renders errorHint and suppresses the clean summary on an uninspected non-worktree checkout', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+        makeInspectResp({
+          isWorktree: false,
+          hasUncommittedChanges: false,
+          unpushedCommitCount: 0,
+          upstreamExists: true,
+          errorHint: 'The checkout defines local Git filters; working files were not inspected',
+        }),
+      )
+      renderDialog({ isWorktree: false })
+      const hint = await screen.findByTestId('branch-delete-error-hint')
+      expect(hint).toHaveTextContent('The checkout defines local Git filters; working files were not inspected')
+      expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+    })
   })
 })

@@ -716,7 +716,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		if r.GetPrepareWorktreeRemoval() {
 			resp, err = svc.inspectReviewedBranchDeletion(ctx, caller, dirPath)
 		} else {
-			resp, err = svc.inspectBranchDeletion(ctx, dirPath, r.GetBranchNameHint())
+			resp, err = svc.inspectBranchDeletion(ctx, dirPath)
 		}
 		if err != nil {
 			slog.Error("inspect branch deletion failed", "path", dirPath, "error", err)
@@ -1057,13 +1057,22 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 			trace("policy_failed")
 			resp.ErrorHint = "could not check whether git will remove this worktree" + truncateGitHint(policyErr.Error(), maxDegradedHintDetail)
 			if tabCtx.worktreeID == "" {
-				resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
+				resp.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("LeapMux does not track this worktree. Open an agent or terminal at its root before deletion.")
 			}
 			return resp, nil
 		}
 		snap, pushErr, snapErr = reviewedCheckoutSnapshot(ctx, tabCtx.pathInfo, policy)
 	} else {
-		snap, pushErr, snapErr = gatherCloseSnapshot(ctx, tabCtx.commitDir(), tabCtx.branchName)
+		var policyErr error
+		policy, policyErr = svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, tabCtx.pathInfo, worktreeContainment{}, policyEvalOptions{
+			needStatusDetails:     true,
+			skipWorktreeLockCheck: true,
+		})
+		if policyErr != nil {
+			snapErr = policyErr
+		} else {
+			snap, pushErr, snapErr = reviewedCheckoutSnapshot(ctx, tabCtx.pathInfo, policy)
+		}
 	}
 	if snapErr != nil {
 		slog.Warn("inspectLastTabClose: git snapshot failed; closing without prompt",
@@ -1089,20 +1098,24 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 
 	if tabCtx.isWorktree {
 		if tabCtx.worktreeID == "" {
-			resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
+			resp.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("LeapMux does not track this worktree. Open an agent or terminal at its root before deletion.")
 			return resp, nil
 		}
 		if policy.hardBlock != "" {
-			resp.WorktreeRemovalBlockedReason = policy.hardBlock
+			resp.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(policy.hardBlock)
 			return resp, nil
 		}
-		resp.WorktreeRemovalForceReasons = formatWorktreeForceReasons(policy.forceReasons)
+		resp.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 		return resp, nil
 	}
 
 	// Non-worktree, last tab on branch: prompt only if the branch has
-	// state the user might lose.
-	if snap.needsCloseWarning() {
+	// state the user might lose, or if working files could not be inspected.
+	if policy.statusSkipped {
+		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH
+		resp.ShouldPrompt = true
+		resp.ErrorHint = policy.firstUninspectedReason()
+	} else if snap.needsCloseWarning() {
 		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH
 		resp.ShouldPrompt = true
 	} else if pushErr != nil {
@@ -1152,23 +1165,19 @@ func hasOtherNonWorktreeTabInDirs(ctx context.Context, dirs []string, probe *bra
 // alongside the snapshot when the dialog will render the non-worktree
 // variant, so the dialog needs only one RPC at open time.
 //
-// `branchNameHint` is unused; queryGitPathInfo always resolves the checkout
-// path and branch first before inspecting status or worktree removal policy.
-//
 // The branch list runs concurrently with the path probe so the response is
 // correct regardless of the path's worktree disposition. The non-worktree
 // response uses Branches for the dialog's switch-target picker; the worktree
 // response strips Branches because the worktree dialog renders no picker.
-func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNameHint string) (*leapmuxv1.InspectBranchDeletionResponse, error) {
-	return svc.inspectBranchDeletionWithPathInfo(ctx, dirPath, branchNameHint, nil)
+func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath string) (*leapmuxv1.InspectBranchDeletionResponse, error) {
+	return svc.inspectBranchDeletionWithPathInfo(ctx, dirPath, nil)
 }
 
 // inspectBranchDeletionWithPathInfo is inspectBranchDeletion for a caller that
-// already discovered the checkout. When the discovered path is a linked
-// worktree, it routes through evaluateWorktreeRemovalPolicy and
-// reviewedCheckoutSnapshot so local and submodule Git filters never execute
-// and both hard blocks and forceable warnings are reported.
-func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPath, _ string, discoveredInfo *gitPathInfo) (*leapmuxv1.InspectBranchDeletionResponse, error) {
+// already discovered the checkout. Both worktrees and non-worktree checkouts
+// route through evaluateWorktreeRemovalPolicyWithOptions and
+// reviewedCheckoutSnapshot so local and submodule Git filters never execute.
+func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPath string, discoveredInfo *gitPathInfo) (*leapmuxv1.InspectBranchDeletionResponse, error) {
 	var (
 		info        *gitPathInfo
 		infoErr     error
@@ -1232,10 +1241,18 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 			snap = s
 			return nil
 		}
-		s, err := gatherBranchSnapshot(gctx, snapshotStatsPath(info, dirPath), info.BranchName)
+		p, err := svc.evaluateWorktreeRemovalPolicyWithOptions(gctx, info, worktreeContainment{}, policyEvalOptions{
+			needStatusDetails:     true,
+			skipWorktreeLockCheck: true,
+		})
 		if err != nil {
 			return err
 		}
+		s, _, err := reviewedCheckoutSnapshot(gctx, info, p)
+		if err != nil {
+			return err
+		}
+		policy = p
 		snap = s
 		return nil
 	})
@@ -1273,12 +1290,16 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 			resp.ErrorHint = "could not check whether git will remove this worktree" + truncateGitHint(policyErr.Error(), maxDegradedHintDetail)
 			return resp, nil
 		}
-		resp.WorktreeRemovalBlockedReason = policy.hardBlock
-		if policy.hardBlock == "" {
-			resp.WorktreeRemovalForceReasons = formatWorktreeForceReasons(policy.forceReasons)
+		if policy.hardBlock != "" {
+			resp.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(policy.hardBlock)
+		} else {
+			resp.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 		}
 	} else {
 		resp.Branches = branches
+		if policy.statusSkipped {
+			resp.ErrorHint = policy.firstUninspectedReason()
+		}
 	}
 	return resp, nil
 }
@@ -1519,50 +1540,6 @@ func (s branchSnapshot) toProto(branchName string) *leapmuxv1.BranchGitState {
 		CanPush:               s.push.CanPush(branchName),
 		Publication:           s.push.Publication,
 	}
-}
-
-// gatherBranchSnapshot keeps commit comparison failures in the typed result
-// so the delete dialog can still show the verified diff and configuration.
-func gatherBranchSnapshot(ctx context.Context, statsPath, branchName string) (branchSnapshot, error) {
-	snap, comparisonErr, err := gatherCloseSnapshot(ctx, statsPath, branchName)
-	if comparisonErr != nil && err == nil {
-		slog.Warn("inspect branch: could not compare commits", "dir", statsPath, "branch", branchName, "error", comparisonErr)
-	}
-	return snap, err
-}
-
-// gatherCloseSnapshot runs the diff and push inspection concurrently. The
-// caller can still use the verified diff when commit comparison fails.
-//
-// Returns:
-//   - snap: always populated up to whichever halves succeeded.
-//   - pushErr: an operational commit comparison failure.
-//   - err: non-nil iff DIFF failed — the caller's hard-degrade trigger,
-//     because a failed diff means the uncommitted-work signal itself is
-//     gone and the close must warn. A push-only failure (err == nil,
-//     pushErr != nil) preserves the diff and any verified push facts.
-func gatherCloseSnapshot(ctx context.Context, statsPath, branchName string) (snap branchSnapshot, pushErr error, err error) {
-	g, gctx := errgroup.WithContext(ctx)
-	var diffErr error
-	g.Go(func() error {
-		a, d, u, hc, e := diffStatsForPath(gctx, statsPath)
-		diffErr = e
-		snap.diffAdded, snap.diffDeleted, snap.diffUntracked, snap.hasChanges = a, d, u, hc
-		return nil
-	})
-	g.Go(func() error {
-		ps, e := pushStatusForPath(gctx, statsPath, branchName)
-		snap.push = ps
-		if e != nil {
-			pushErr = fmt.Errorf("failed to inspect push status: %w", e)
-		}
-		return nil
-	})
-	_ = g.Wait()
-	if diffErr != nil {
-		return snap, pushErr, fmt.Errorf("failed to inspect diff stats: %w", diffErr)
-	}
-	return snap, pushErr, nil
 }
 
 // checkoutBranchInDir runs `git checkout <branch>` (or

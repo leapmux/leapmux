@@ -13,7 +13,7 @@ import { toastCloseFailure, warnWorktreeUnreachable } from './closeResultToast'
  */
 export type WorktreeCloseChoice
   = | { action: WorktreeAction.KEEP }
-    | { action: WorktreeAction.REMOVE, expectedHeadCommit: string, force?: boolean }
+    | { action: WorktreeAction.REMOVE, expectedHeadCommit: string, force?: boolean, reviewedForceReasons?: readonly string[] }
 
 /** Keeps the worktree. Every close that no user confirmed uses it. */
 export const KEEP_WORKTREE: WorktreeCloseChoice = { action: WorktreeAction.KEEP }
@@ -58,11 +58,17 @@ export async function closeTabOnWorker(
       tab: { tabType: tab.type, tabId: tab.id },
       worktreeAction: worktree.action,
       closeId: waiter.closeId,
-      // The pin and force flag go with a REMOVE only, also when the pin is '' (an unborn HEAD).
+      // The pin, force flag, and reviewed force reasons go with a REMOVE only,
+      // also when the pin is '' (an unborn HEAD).
       ...(worktree.action === WorktreeAction.REMOVE
         ? {
             expectedHeadCommit: worktree.expectedHeadCommit,
             forceWorktreeRemoval: Boolean(worktree.force),
+            ...(worktree.force && worktree.reviewedForceReasons?.length
+              ? {
+                  reviewedForceReasons: [...worktree.reviewedForceReasons],
+                }
+              : {}),
           }
         : {}),
     })
