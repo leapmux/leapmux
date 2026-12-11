@@ -146,10 +146,10 @@ func TestUpdateWorkerSkills_EphemeralAutoTargetAndEmptyAutoSync(t *testing.T) {
 
 func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 	t.Run("include lines and fish/powershell quoting", func(t *testing.T) {
-		posixLine := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, "/tmp/init.zsh")
+		posixLine := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, "/home/dev", "/tmp/init.zsh")
 		assert.Equal(t, "if [ -f '/tmp/init.zsh' ]; then . '/tmp/init.zsh'; fi", posixLine)
 
-		psLine := includeLineFor(pb.SetupShell_SETUP_SHELL_POWERSHELL, `C:\Users\O’Brien[1]\init.ps1`)
+		psLine := includeLineFor(pb.SetupShell_SETUP_SHELL_POWERSHELL, "", `C:\Users\O’Brien[1]\init.ps1`)
 		assert.Contains(t, psLine, "Test-Path -LiteralPath")
 		assert.Contains(t, psLine, "O’’Brien[1]")
 
@@ -255,7 +255,7 @@ func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 
 		nuInit := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_NUSHELL)
 		nuConfig := resolveStaticShellProfile(a, h.cfg.Getenv, "/opt/homebrew/bin/nu", runtime.GOOS)[0].profilePath
-		inc := includeLineFor(pb.SetupShell_SETUP_SHELL_NUSHELL, nuInit)
+		inc := includeLineFor(pb.SetupShell_SETUP_SHELL_NUSHELL, a.Home, nuInit)
 		both := inc + "\n" + inc + " # extra custom copy\n"
 		require.NoError(t, os.WriteFile(nuConfig, []byte(both), 0o644))
 
@@ -270,7 +270,7 @@ func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 }
 
 func TestProfileEdit_PreservesMixedLineEndings(t *testing.T) {
-	line := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, "/tmp/init.zsh")
+	line := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, "/home/dev", "/tmp/init.zsh")
 	mixed := []byte("export A=1\nexport B=2\r\nexport C=3\n")
 
 	updated, changed, err := appendProfileInclude(mixed, line)

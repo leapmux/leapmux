@@ -84,5 +84,5 @@ func TestQuoteNuPath_EscapesSpecialAndUnicode(t *testing.T) {
 	assert.Equal(t, `"/Users/O'Brien/init.nu"`, quoteNuPath(`/Users/O'Brien/init.nu`))
 	assert.Equal(t, `"C:\\Users\\Alice \"A\"\\init.nu"`, quoteNuPath(`C:\Users\Alice "A"\init.nu`))
 	assert.Equal(t, `"/Users/한글/init.nu"`, quoteNuPath(`/Users/한글/init.nu`))
-	assert.Equal(t, `source "/Users/O'Brien/init.nu"`, includeLineFor(pb.SetupShell_SETUP_SHELL_NUSHELL, `/Users/O'Brien/init.nu`))
+	assert.Equal(t, `source "/Users/O'Brien/init.nu"`, includeLineFor(pb.SetupShell_SETUP_SHELL_NUSHELL, `/Users/O'Brien`, `/Users/O'Brien/init.nu`))
 }
