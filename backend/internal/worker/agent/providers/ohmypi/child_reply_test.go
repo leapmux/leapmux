@@ -92,7 +92,7 @@ func TestOMPOrdinaryChildUncertainDeliveryForgetsPendingChildInput(t *testing.T)
 		errCh <- err
 	}()
 	r.waitForCommand(CommandSteerSubagent, 1)
-	require.NoError(t, r.stdinW.Close())
+	r.exit()
 	err := <-errCh
 	require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 	r.emit(frameCompleted)
@@ -192,7 +192,7 @@ func TestOMPChildSendInputErrorAndFallbackPaths(t *testing.T) {
 			errCh <- err
 		}()
 		r.waitForCommand(CommandSteerSubagent, 1)
-		require.NoError(t, r.stdinW.Close())
+		r.exit()
 		require.ErrorIs(t, <-errCh, agent.ErrDeliveryUncertain)
 
 		r.emit(frameCompleted)

@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,8 +49,7 @@ type rig struct {
 	t      *testing.T
 	agent  *Agent
 	sink   *agenttest.ControlSink
-	stdinR *os.File
-	stdinW *os.File
+	stdinW io.WriteCloser
 	cancel context.CancelFunc
 	// clock is the agent's clock. No timer of the agent fires unless a test
 	// advances it.
@@ -59,8 +61,10 @@ type rig struct {
 
 	// lines carries every frame to the one goroutine that dispatches them, so an
 	// emitted event and a response keep the order they were sent in.
-	lines chan rigLine
-	done  chan struct{}
+	lines    chan rigLine
+	done     chan struct{}
+	readDone chan struct{}
+	exitOnce sync.Once
 }
 
 type rigLine struct {
@@ -74,6 +78,11 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	stdinR, stdinW, err := os.Pipe()
 	require.NoError(t, err)
+	return newRigWithPipe(t, stdinR, stdinW)
+}
+
+func newRigWithPipe(t *testing.T, stdinR io.ReadCloser, stdinW io.WriteCloser) *rig {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	sink := &agenttest.ControlSink{}
 	clock := testutil.NewQuartzMock(t)
@@ -100,18 +109,34 @@ func newRig(t *testing.T) *rig {
 	}
 	a.SkipStderr()
 	r := &rig{
-		t: t, agent: a, sink: sink, stdinR: stdinR, stdinW: stdinW, cancel: cancel, clock: clock,
-		lines: make(chan rigLine, 256), done: make(chan struct{}),
+		t: t, agent: a, sink: sink, stdinW: stdinW, cancel: cancel, clock: clock,
+		lines: make(chan rigLine, 256), done: make(chan struct{}), readDone: make(chan struct{}),
 	}
 	go r.dispatch()
-	go r.readCommands()
+	go r.readCommands(stdinR)
 	t.Cleanup(func() {
 		cancel()
 		_ = stdinW.Close()
-		_ = stdinR.Close()
 		close(r.done)
 	})
 	return r
+}
+
+// exit closes the write end of the fake stdin pipe and waits for readCommands
+// to observe EOF, mark the fake process exited, and close the read end.
+// Closing the read end from another goroutine is impossible on Windows because
+// os.Pipe returns a synchronous anonymous pipe whose active Read blocks
+// FD.Close until the write end closes.
+func (r *rig) exit() {
+	r.t.Helper()
+	r.exitOnce.Do(func() {
+		require.NoError(r.t, r.stdinW.Close())
+	})
+	select {
+	case <-r.readDone:
+	case <-time.After(10 * time.Second):
+		r.t.Fatal("the fake omp did not exit after stdin closed")
+	}
 }
 
 // dispatch hands every frame to the agent's read path, one at a time.
@@ -130,9 +155,12 @@ func (r *rig) dispatch() {
 }
 
 // readCommands records each command the agent writes and answers it. It closes
-// the fake process when stdin closes, as omp exits on EOF.
-func (r *rig) readCommands() {
-	scanner := bufio.NewScanner(r.stdinR)
+// the fake process when stdin closes, as omp exits on EOF, and owns closing
+// stdinR so no other goroutine closes the read end while Read is active.
+func (r *rig) readCommands(stdinR io.ReadCloser) {
+	defer close(r.readDone)
+	defer func() { _ = stdinR.Close() }()
+	scanner := bufio.NewScanner(stdinR)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
 	for scanner.Scan() {
 		raw := append([]byte(nil), scanner.Bytes()...)
@@ -293,4 +321,88 @@ func persistedTypes(messages []agenttest.Message) []string {
 		out = append(out, head.Type)
 	}
 	return out
+}
+
+// windowsSyncPipeReader models Go's internal/poll.(*FD) on a Windows
+// synchronous anonymous pipe: Close cannot proceed while Read is active.
+type windowsSyncPipeReader struct {
+	r                io.ReadCloser
+	inRead           atomic.Bool
+	closed           atomic.Bool
+	closedDuringRead atomic.Bool
+	readEntered      chan struct{}
+	enterOnce        sync.Once
+}
+
+func newWindowsSyncPipeReader(r io.ReadCloser) *windowsSyncPipeReader {
+	return &windowsSyncPipeReader{
+		r:           r,
+		readEntered: make(chan struct{}),
+	}
+}
+
+func (w *windowsSyncPipeReader) Read(p []byte) (int, error) {
+	w.inRead.Store(true)
+	defer w.inRead.Store(false)
+	w.enterOnce.Do(func() { close(w.readEntered) })
+	return w.r.Read(p)
+}
+
+func (w *windowsSyncPipeReader) Close() error {
+	if w.inRead.Load() {
+		w.closedDuringRead.Store(true)
+		return errors.New("concurrent Close during active Read deadlocks on Windows")
+	}
+	w.closed.Store(true)
+	return w.r.Close()
+}
+
+func TestRigExitDoesNotCloseReadEndDuringRead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exit closes write end so reader closes read end after Read returns", func(t *testing.T) {
+		t.Parallel()
+		rawR, stdinW, err := os.Pipe()
+		require.NoError(t, err)
+		reader := newWindowsSyncPipeReader(rawR)
+		r := newRigWithPipe(t, reader, stdinW)
+		select {
+		case <-reader.readEntered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("readCommands did not enter Read")
+		}
+		r.exit()
+		r.exit()
+		select {
+		case <-r.agent.ProcessDone():
+		default:
+			t.Fatal("ProcessDone did not close after exit")
+		}
+		require.False(t, reader.closedDuringRead.Load(), "closing the pipe read end during an active Read deadlocks on Windows")
+		require.True(t, reader.closed.Load(), "readCommands must close the pipe read end when exiting")
+	})
+
+	t.Run("cleanup closes write end so reader closes read end after Read returns", func(t *testing.T) {
+		t.Parallel()
+		rawR, stdinW, err := os.Pipe()
+		require.NoError(t, err)
+		reader := newWindowsSyncPipeReader(rawR)
+		var readDone chan struct{}
+		t.Run("inner", func(t *testing.T) {
+			r := newRigWithPipe(t, reader, stdinW)
+			readDone = r.readDone
+			select {
+			case <-reader.readEntered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("readCommands did not enter Read")
+			}
+		})
+		select {
+		case <-readDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("readCommands did not exit after cleanup closed stdin")
+		}
+		require.False(t, reader.closedDuringRead.Load(), "cleanup must not close the pipe read end during an active Read")
+		require.True(t, reader.closed.Load(), "readCommands must close the pipe read end on cleanup")
+	})
 }

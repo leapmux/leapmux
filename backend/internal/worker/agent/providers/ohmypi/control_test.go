@@ -542,15 +542,12 @@ func TestDialogAnswerRefusesUnknownAndRepeatedRequests(t *testing.T) {
 func TestSendRawInputFailsAfterExit(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	require.NoError(t, r.stdinR.Close())
-	waitFor(t, func() bool {
-		select {
-		case <-r.agent.ProcessDone():
-			return true
-		default:
-			return false
-		}
-	})
+	r.exit()
+	select {
+	case <-r.agent.ProcessDone():
+	default:
+		t.Fatal("process should be done after exit")
+	}
 	err := r.agent.SendRawInput(agent.RawInput{Data: []byte(`{"type":"extension_ui_response","id":"x","value":"Approve"}`)})
 	require.ErrorIs(t, err, agent.ErrControlRequestNotPending)
 }

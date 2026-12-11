@@ -336,7 +336,7 @@ func TestOMPProcessExitDuringWrittenSteerReturnsUncertainAndPreservesIdentifiedS
 		})
 	}()
 	r.waitForCommand(CommandPrompt, 1)
-	require.NoError(t, r.stdinW.Close())
+	r.exit()
 	err := <-errCh
 	require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 	r.agent.finishOutput(agent.MessageCompletionError)

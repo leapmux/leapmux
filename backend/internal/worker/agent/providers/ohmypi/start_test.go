@@ -156,7 +156,7 @@ func TestAwaitReady(t *testing.T) {
 
 	t.Run("an exit before the frame is the answer", func(t *testing.T) {
 		r := newRig(t)
-		require.NoError(t, r.stdinW.Close())
+		r.exit()
 		_, err := r.agent.awaitReady(10 * time.Second)
 		assert.Error(t, err)
 	})

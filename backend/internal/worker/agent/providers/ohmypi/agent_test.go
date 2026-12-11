@@ -196,7 +196,7 @@ func TestSendInputReleasesTheArmWhenOmpExitsBeforeItsAcknowledgement(t *testing.
 	go func() { result <- agenttest.SendInput(r.agent, "hello", nil) }()
 	r.waitForCommand(CommandPrompt, 1)
 
-	require.NoError(t, r.stdinR.Close())
+	r.exit()
 	select {
 	case err := <-result:
 		require.Error(t, err)
@@ -463,7 +463,7 @@ func TestCompactContext(t *testing.T) {
 		require.NoError(t, r.agent.CompactContext())
 		r.waitForCommand(contracts.OhMyPiCommandCompact, 1)
 
-		require.NoError(t, r.stdinR.Close())
+		r.exit()
 		waitFor(t, func() bool {
 			active, _ := r.sink.LastTurnActive()
 			return !active
@@ -605,7 +605,7 @@ func TestAnUnexpectedExitKeepsTheUnfinishedOutputAsAnError(t *testing.T) {
 		frameTaskStart, frameStarted,
 	)
 
-	require.NoError(t, r.stdinR.Close())
+	r.exit()
 	require.NoError(t, r.agent.Wait())
 
 	var assembled, tool *agenttest.Message
@@ -960,7 +960,7 @@ func TestSendLegacySteerLockedFailurePaths(t *testing.T) {
 			errCh <- agenttest.SteerInput(r.agent, agent.SteerRequest{Content: "exit steer"})
 		}()
 		r.waitForCommand(CommandPrompt, 1)
-		require.NoError(t, r.stdinR.Close())
+		r.exit()
 
 		err := <-errCh
 		require.Error(t, err)

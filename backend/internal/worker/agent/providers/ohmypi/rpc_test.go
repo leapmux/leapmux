@@ -72,7 +72,7 @@ func TestSendCommandFailsWhenTheProcessExits(t *testing.T) {
 		done <- err
 	}()
 	r.waitForCommand(CommandGetState, 1)
-	require.NoError(t, r.stdinR.Close())
+	r.exit()
 	select {
 	case err := <-done:
 		assert.Error(t, err, "a caller never waits for a process that is gone")
@@ -216,7 +216,7 @@ func TestSendCommandWaitsOnTheAgentsClock(t *testing.T) {
 			result <- err
 		}()
 		testutil.WaitForTimer(t, ctx, wait)
-		require.NoError(t, r.stdinR.Close())
+		r.exit()
 		select {
 		case err := <-result:
 			require.Error(t, err)
