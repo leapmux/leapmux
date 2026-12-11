@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, watch, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -323,6 +324,31 @@ windowsOnly('Windows command job native integration', () => {
       writeFileSync(`${data.receipt}.release`, 'release')
       await resource.stop()
     }
+  }, WINDOWS_NATIVE_DEADLINE_MS)
+
+  it('caches and reuses the compiled helper assembly across invocations', async () => {
+    const sourcePath = resolve(import.meta.dirname, 'windows-command-job.cs')
+    const hash = createHash('sha256').update(readFileSync(sourcePath)).digest('hex')
+    const cachedAssembly = resolve(import.meta.dirname, '../../.tmp/windows-command-job-cache', `LeapMuxCommandJob-${hash}.dll`)
+    const runShortCommand = async () => {
+      const data = fixture()
+      const resource = spawnCommandProcess(process.execPath, ['-e', 'process.exit(0)'], {
+        cwd: data.directory,
+        stdio: 'ignore',
+      }, { ownTree: true })
+      const completion = closed(resource.child)
+      try {
+        expect(await completion).toEqual({ code: 0, signal: null })
+      }
+      finally {
+        await resource.stop()
+      }
+    }
+    await runShortCommand()
+    expect(existsSync(cachedAssembly)).toBe(true)
+    const mtimeAfterFirst = statSync(cachedAssembly).mtimeMs
+    await runShortCommand()
+    expect(statSync(cachedAssembly).mtimeMs).toBe(mtimeAfterFirst)
   }, WINDOWS_NATIVE_DEADLINE_MS)
 
   it('keeps a second private job alive when the first job stops', async () => {

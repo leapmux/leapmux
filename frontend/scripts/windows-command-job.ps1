@@ -61,6 +61,53 @@ function Create-EnvironmentBlock($Environment) {
     return $Builder.ToString()
 }
 
+function Load-CommandJobAssembly([string] $Source) {
+    $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $Hash = [System.BitConverter]::ToString($Sha256.ComputeHash([System.IO.File]::ReadAllBytes($Source))).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $Sha256.Dispose()
+    }
+    $CacheDir = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($PSScriptRoot, '..\..\.tmp\windows-command-job-cache'))
+    $AssemblyPath = [System.IO.Path]::Combine($CacheDir, "LeapMuxCommandJob-$Hash.dll")
+    if (-not [System.IO.File]::Exists($AssemblyPath)) {
+        [void][System.IO.Directory]::CreateDirectory($CacheDir)
+        $Mutex = [System.Threading.Mutex]::new($false, "Local\LeapMuxCommandJobCompile-$Hash")
+        $Acquired = $false
+        try {
+            try {
+                $Acquired = $Mutex.WaitOne()
+            }
+            catch [System.Threading.AbandonedMutexException] {
+                $Acquired = $true
+            }
+            if (-not [System.IO.File]::Exists($AssemblyPath)) {
+                $BuildDir = [System.IO.Path]::Combine($CacheDir, "build-$PID-$([System.Guid]::NewGuid().ToString('N'))")
+                $TempPath = [System.IO.Path]::Combine($BuildDir, "LeapMuxCommandJob-$Hash.dll")
+                try {
+                    [void][System.IO.Directory]::CreateDirectory($BuildDir)
+                    # DataContractJsonSerializer.WriteObject takes an XmlWriter, so System.Xml must be referenced or Add-Type fails to compile.
+                    Add-Type -Path $Source -OutputAssembly $TempPath -OutputType Library -ReferencedAssemblies 'System.dll', 'System.Core.dll', 'System.Runtime.Serialization.dll', 'System.Xml.dll'
+                    [System.IO.File]::Move($TempPath, $AssemblyPath)
+                }
+                finally {
+                    if ([System.IO.Directory]::Exists($BuildDir)) {
+                        [System.IO.Directory]::Delete($BuildDir, $true)
+                    }
+                }
+            }
+        }
+        finally {
+            if ($Acquired) {
+                $Mutex.ReleaseMutex()
+            }
+            $Mutex.Dispose()
+        }
+    }
+    [void][System.Reflection.Assembly]::LoadFrom($AssemblyPath)
+}
+
 try {
     if ($Mode -ne 'Snapshot') {
         $Payload = Read-PrivateJson $PayloadPath
@@ -74,8 +121,7 @@ try {
         $env:TMP = $PrivateDirectory
     }
     $Source = [System.IO.Path]::Combine($PSScriptRoot, 'windows-command-job.cs')
-    # DataContractJsonSerializer.WriteObject takes an XmlWriter, so System.Xml must be referenced or Add-Type fails to compile.
-    Add-Type -Path $Source -ReferencedAssemblies 'System.dll', 'System.Core.dll', 'System.Runtime.Serialization.dll', 'System.Xml.dll'
+    Load-CommandJobAssembly $Source
     if ($Mode -eq 'Stop') {
         if ([LeapMuxCommandJob]::RequestStop([string]$Payload.stopEventName)) { exit 0 }
         exit 2
