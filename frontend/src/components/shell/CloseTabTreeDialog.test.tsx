@@ -361,6 +361,55 @@ describe('CloseTabTreeDialog', () => {
     ))
     expect(screen.queryByTestId('close-tab-tree-artifact-note')).toBeNull()
   })
+
+  it('renders Force delete pill and warning callout for forceable checkouts, updates footer label, and forwards the chosen checkout', async () => {
+    const forceable = checkout('/submod', 'submod-proof')
+    forceable.review.worktreeRemovalForceReasons = [
+      'Initialized submodule "vendor/lib" (its contents were not inspected)',
+    ]
+    const blocked = checkout('/locked', '')
+    blocked.review.worktreeRemovalBlockedReason = 'This worktree is locked. Unlock it with `git worktree unlock` first.'
+    const onCloseTabs = vi.fn<(selected: ReadonlySet<string>) => Promise<string | undefined>>(async () => undefined)
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [
+            {
+              type: TabType.AGENT,
+              id: 'a-1',
+              title: 'Claude',
+              workspaceId: 'ws',
+            },
+          ],
+          busy: [],
+          hints: [],
+          checkouts: [forceable, blocked],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={onCloseTabs}
+        onPush={vi.fn()}
+      />
+    ))
+
+    const submodGroup = within(screen.getByRole('group', { name: 'submod' }))
+    expect(submodGroup.getByText('Initialized submodule "vendor/lib" (its contents were not inspected)')).toBeVisible()
+    const forceRadio = submodGroup.getByRole('radio', { name: 'Force delete' })
+    expect(forceRadio).toBeEnabled()
+
+    const lockedGroup = within(screen.getByRole('group', { name: 'locked' }))
+    expect(lockedGroup.getByRole('radio', { name: 'Delete worktree' })).toHaveAttribute('aria-disabled', 'true')
+
+    fireEvent.click(forceRadio)
+    const submitBtn = screen.getByRole('button', { name: 'Close 1 tab and force delete 1 worktree' })
+    fireEvent.click(submitBtn)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm close 1 tab and force delete 1 worktree' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm close 1 tab and force delete 1 worktree' }))
+
+    await waitFor(() => expect(onCloseTabs).toHaveBeenCalledOnce())
+    const selectedKeys = onCloseTabs.mock.calls[0]![0]
+    expect(selectedKeys.size).toBe(1)
+    expect(selectedKeys.has(JSON.stringify(['worker', '/submod', 'submod']))).toBe(true)
+  })
 })
 
 describe('RemoveStaleTabDialog', () => {

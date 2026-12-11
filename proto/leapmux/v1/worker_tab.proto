@@ -72,6 +72,11 @@ message CloseTabRequest {
   // close: 1 to 64 characters from [A-Za-z0-9_-], chosen by the client.
   // Empty: the Worker reports no outcome.
   string close_id = 4;
+  // REMOVE only: authorize `git worktree remove --force` when the checkout
+  // has forceable warnings (dirty files, initialized submodules, nested Git
+  // checkouts, or uninspected filters). Rejected unless worktree_action is
+  // REMOVE. Never overrides hard blocks such as `git worktree lock`.
+  bool force_worktree_removal = 5;
 }
 
 // CloseTabResponse acknowledges that the Worker started the close.

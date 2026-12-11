@@ -16,6 +16,7 @@ import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSe
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
+import { WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
@@ -50,7 +51,7 @@ interface DeleteBranchDialogProps {
   /** The reviewed tab subtrees that a worktree close will retire. */
   affectedTabs?: readonly Tab[] | undefined
   closeWorktreeTabsKeeping: () => Promise<boolean>
-  closeReviewedWorktree: (workerId: string, path: string, selectionId: string) => Promise<boolean>
+  closeReviewedWorktree: (workerId: string, path: string, selectionId: string, force: boolean) => Promise<boolean>
 
   /**
    * What closing this group would interrupt, per tab.
@@ -196,6 +197,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // the <Tooltip describedBy> prop for why the description must not be a
   // second copy of a sentence the dialog already shows.
   const blockedReasonId = `branch-delete-blocked-reason-${createUniqueId()}`
+  const forceCheckboxId = `branch-delete-force-${createUniqueId()}`
 
   const removalBlockedReason = createMemo(() => {
     const i = info()
@@ -205,6 +207,16 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
         : '')
       : ''
   })
+
+  const forceReasons = createMemo(() => {
+    const i = info()
+    return i?.isWorktree && !removalBlockedReason()
+      ? (i.worktreeRemovalForceReasons ?? [])
+      : []
+  })
+  const requiresForce = () => forceReasons().length > 0
+  const [forceConfirmed, setForceConfirmed] = createSignal(false)
+  createEffect(on(info, () => setForceConfirmed(false)))
 
   // Check activity only when the Worker confirms this action stops tabs.
   const [activityCheck, setActivityCheck] = createSignal<ActivityCheck>({ status: 'checking' })
@@ -259,12 +271,12 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     if (!i || operationPending())
       return false
     if (i.isWorktree)
-      return canCloseWorktreeTabs() && !removalBlockedReason()
+      return canCloseWorktreeTabs() && !removalBlockedReason() && (!requiresForce() || forceConfirmed())
     return !isOnlyBranch() && switchTo() !== ''
   }
 
   const handleCloseTabsKeepingWorktree = () => {
-    if (!canCloseWorktreeTabs() || !removalBlockedReason())
+    if (!canCloseWorktreeTabs() || (!removalBlockedReason() && !requiresForce()))
       return
     void run(async () => {
       if (await props.closeWorktreeTabsKeeping())
@@ -279,7 +291,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
         return
       }
       const path = info.worktreePath || props.gitToplevel
-      if (await props.closeReviewedWorktree(props.workerId, path, info.removalSelectionId))
+      if (await props.closeReviewedWorktree(props.workerId, path, info.removalSelectionId, requiresForce()))
         props.onClose()
     })
   }
@@ -373,11 +385,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               disabled={pending()}
             />
           </Show>
-          {/* The escape hatch for a refused removal, and the counterpart of
-              the last-tab dialog's "Close anyway": the tabs are still
-              closable, only the removal is refused. Without it a refusal
-              leaves Cancel as the dialog's one enabled action. */}
-          <Show when={removalBlockedReason()}>
+          {/* The escape hatch for a refused or force-required removal, and the
+              counterpart of the last-tab dialog's "Close anyway": the tabs are
+              still closable even if the user keeps the worktree on disk. */}
+          <Show when={removalBlockedReason() || requiresForce()}>
             <ConfirmButton
               data-variant="danger"
               disabled={!canCloseWorktreeTabs()}
@@ -402,6 +413,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           <ConfirmButton
             data-variant="danger"
             disabled={!canSubmit()}
+            {...(requiresForce()
+              ? { confirmLabel: 'Confirm force delete?' }
+              : {})}
             {...(removalBlockedReason()
               ? {
                   blocked: {
@@ -412,7 +426,12 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               : {})}
             onClick={handleDelete}
           >
-            <Show when={submitting.loading()} fallback={deleteLabel()}>
+            <Show
+              when={submitting.loading()}
+              fallback={requiresForce()
+                ? 'Force delete worktree'
+                : deleteLabel()}
+            >
               <Spinner />
               Deleting...
             </Show>
@@ -500,6 +519,18 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               <div id={blockedReasonId} class={warningText} data-testid="branch-delete-blocked-reason">
                 {removalBlockedReason()}
               </div>
+            </Show>
+            <Show when={requiresForce()}>
+              <WorktreeForceWarning
+                reasons={forceReasons()}
+                checkbox={{
+                  id: forceCheckboxId,
+                  checked: forceConfirmed(),
+                  disabled: operationPending(),
+                  label: 'Force delete worktree and discard uncommitted or uninspected contents',
+                  onChange: setForceConfirmed,
+                }}
+              />
             </Show>
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog

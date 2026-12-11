@@ -105,7 +105,7 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
     isWorktree: false,
     tabs,
     closeWorktreeTabsKeeping: makeCloseWorktreeTabsKeeping(),
-    closeReviewedWorktree: vi.fn(async (_workerId: string, _path: string, _selectionId: string) => true),
+    closeReviewedWorktree: vi.fn(async (_workerId: string, _path: string, _selectionId: string, _force: boolean) => true),
     // Nothing running, unless a case says otherwise.
     checkActivity: async () => ({ busyTabs: [], errors: [] }),
     onClose: vi.fn(),
@@ -420,7 +420,7 @@ describe('DeleteBranchDialog', () => {
 
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
     expect(workerGit.inspectWorktreeRemoval).not.toHaveBeenCalled()
-    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree')
+    expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree', false)
     expect(props.closeWorktreeTabsKeeping).not.toHaveBeenCalled()
   })
 
@@ -438,7 +438,7 @@ describe('DeleteBranchDialog', () => {
 
     await clickDelete()
 
-    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'untracked-selection'))
+    await waitFor(() => expect(closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'untracked-selection', false))
   })
 
   it('waits for the reviewed close to report its outcome', async () => {
@@ -606,7 +606,7 @@ describe('DeleteBranchDialog', () => {
 
     await clickDelete()
 
-    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree'))
+    await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree', false))
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
   })
 
@@ -1396,5 +1396,89 @@ describe('DeleteBranchDialog', () => {
     // The body must still be visible — error never replaces it.
     expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument()
     expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument()
+  })
+
+  describe('force delete worktree', () => {
+    it('renders force reasons, enables keep escape hatch, requires checkbox before enabling Force delete worktree, and forwards force=true', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+          worktreeRemovalForceReasons: [
+            'The worktree has uncommitted or untracked changes.',
+            'Initialized submodule "vendor/lib" (its contents were not inspected)',
+          ],
+        }),
+      )
+      const props = renderDialog({ isWorktree: true })
+      await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+
+      expect(screen.getByText('The worktree has uncommitted or untracked changes.')).toBeInTheDocument()
+      expect(screen.getByText('Initialized submodule "vendor/lib" (its contents were not inspected)')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Close tabs, keep worktree' })).toBeEnabled()
+
+      const forceBtn = screen.getByRole('button', { name: 'Force delete worktree' }) as HTMLButtonElement
+      expect(forceBtn).toBeDisabled()
+
+      const checkbox = screen.getByRole('checkbox') as HTMLInputElement
+      expect(checkbox.checked).toBe(false)
+      fireEvent.click(checkbox)
+      await waitFor(() => expect(forceBtn).toBeEnabled())
+
+      fireEvent.click(forceBtn)
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm force delete?' })).toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
+
+      await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w1', '/wt', 'reviewed-worktree', true))
+      await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
+    })
+
+    it('resets the force confirmation checkbox when Push refreshes inspect state', async () => {
+      const initial = makeInspectResp({
+        isWorktree: true,
+        worktreePath: '/wt',
+        canPush: true,
+        unpushedCommitCount: 1,
+        worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      })
+      const refreshed = makeInspectResp({
+        isWorktree: true,
+        worktreePath: '/wt',
+        canPush: false,
+        unpushedCommitCount: 0,
+        worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      })
+      vi.mocked(workerGit.inspectBranchDeletion)
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce(refreshed)
+      renderDialog({ isWorktree: true })
+      await waitFor(() => expect(screen.getByRole('checkbox')).toBeInTheDocument())
+
+      const checkbox = screen.getByRole('checkbox') as HTMLInputElement
+      fireEvent.click(checkbox)
+      expect(checkbox.checked).toBe(true)
+      expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeEnabled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Push' }))
+      await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false))
+      expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeDisabled()
+    })
+
+    it('renders no force checkbox when a hard block exists', async () => {
+      vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+        makeInspectResp({
+          isWorktree: true,
+          worktreePath: '/wt',
+          worktreeRemovalBlockedReason: 'This worktree is locked. Unlock it with `git worktree unlock` first.',
+          worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+        }),
+      )
+      renderDialog({ isWorktree: true })
+      await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+
+      expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+    })
   })
 })

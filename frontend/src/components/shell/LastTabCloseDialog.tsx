@@ -3,7 +3,7 @@ import type { TabBusyReason } from './tabBusyProbe'
 import type { TabType as TabTypeT } from '~/generated/proto/leapmux/v1/common_pb'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { PathFlavor } from '~/lib/paths'
-import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, Show } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
@@ -11,6 +11,7 @@ import { Dialog } from '~/components/common/Dialog'
 import { showWarnToast } from '~/components/common/Toast'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
+import { WorktreeForceWarning } from '~/components/workspace/WorktreeForceWarning'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { createLogger } from '~/lib/logger'
@@ -41,7 +42,7 @@ function flavorProps(flavor: PathFlavor | undefined): { flavor?: PathFlavor } {
 export type LastTabCloseChoice
   = | { kind: 'cancel' }
     | { kind: 'close-anyway' }
-    | { kind: 'schedule-delete', expectedHeadCommit: string }
+    | { kind: 'schedule-delete', expectedHeadCommit: string, force: boolean }
 
 export interface LastTabConfirmState extends InspectLastTabCloseResponse {
   workerId: string
@@ -81,6 +82,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   // the <Tooltip describedBy> prop for why the description must not be a
   // second copy of a sentence the dialog already shows.
   const blockedReasonId = `last-tab-blocked-reason-${createUniqueId()}`
+  const forceCheckboxId = `last-tab-force-${createUniqueId()}`
 
   const isWorktree = () => props.state.target === LastTabCloseTarget.WORKTREE
   const [pushPending, setPushPending] = createSignal(false)
@@ -95,6 +97,15 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
       ? props.state.worktreeRemovalBlockedReason
       : '',
   )
+
+  const forceReasons = createMemo(() =>
+    isWorktree() && !removalBlockedReason()
+      ? (props.state.worktreeRemovalForceReasons ?? [])
+      : [],
+  )
+  const requiresForce = () => forceReasons().length > 0
+  const [forceConfirmed, setForceConfirmed] = createSignal(false)
+  createEffect(on(() => props.state, () => setForceConfirmed(false)))
 
   // The directory the prompt is about. `worktreePath` carries it on the
   // worktree target; on the branch target the checkout IS the main repo, so
@@ -149,11 +160,15 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   }
 
   const handleScheduleDelete = () => {
-    if (pushPending() || removalBlockedReason())
+    if (pushPending() || removalBlockedReason() || (requiresForce() && !forceConfirmed()))
       return
     // The state follows every refreshed inspection (onStatusRefreshed), so the
     // pin is the commit of the response that the user saw last.
-    props.state.resolve({ kind: 'schedule-delete', expectedHeadCommit: props.state.headCommit })
+    props.state.resolve({
+      kind: 'schedule-delete',
+      expectedHeadCommit: props.state.headCommit,
+      force: requiresForce(),
+    })
     props.onDismiss()
   }
   const handleCloseAnyway = () => {
@@ -225,6 +240,18 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             {removalBlockedReason()}
           </div>
         </Show>
+        <Show when={requiresForce()}>
+          <WorktreeForceWarning
+            reasons={forceReasons()}
+            checkbox={{
+              id: forceCheckboxId,
+              checked: forceConfirmed(),
+              disabled: pushPending(),
+              label: 'Force delete worktree and discard uncommitted or uninspected contents',
+              onChange: setForceConfirmed,
+            }}
+          />
+        </Show>
         {/* The worker sets error_hint when a probe it needed did not answer.
             An empty blocked reason is also what a clean worktree sends, so
             without this the user cannot tell a removal git accepts from one
@@ -266,7 +293,10 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
               rather than twice. */}
           <ConfirmButton
             data-variant="danger"
-            disabled={pushPending() || Boolean(removalBlockedReason())}
+            disabled={pushPending() || Boolean(removalBlockedReason()) || (requiresForce() && !forceConfirmed())}
+            {...(requiresForce()
+              ? { confirmLabel: 'Confirm force delete?' }
+              : {})}
             {...(removalBlockedReason() !== ''
               ? {
                   blocked: {
@@ -277,7 +307,9 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
               : {})}
             onClick={handleScheduleDelete}
           >
-            Delete worktree
+            {requiresForce()
+              ? 'Force delete worktree'
+              : 'Delete worktree'}
           </ConfirmButton>
         </Show>
         <ConfirmButton data-variant="danger" onClick={handleCloseAnyway} disabled={pushPending()}>

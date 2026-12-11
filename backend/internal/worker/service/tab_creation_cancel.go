@@ -101,7 +101,11 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 			sendInvalidArgument(sender, actionErr.Error())
 			return true
 		}
-		if !sameCreationClose(row, worktreeCloseChoice{Action: action, ExpectedHeadCommit: request.ExpectedHeadCommit}) {
+		if !sameCreationClose(row, worktreeCloseChoice{
+			Action:               action,
+			ExpectedHeadCommit:   request.ExpectedHeadCommit,
+			ForceWorktreeRemoval: request.GetForceWorktreeRemoval(),
+		}) {
 			unlock()
 			sendFailedPrecondition(sender, "the creation already has a different close action")
 			return true
@@ -128,8 +132,12 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		sendInvalidArgument(sender, actionErr.Error())
 		return true
 	}
-	// handleCloseTab validated the pin before this call.
-	choice := worktreeCloseChoice{Action: action, ExpectedHeadCommit: request.ExpectedHeadCommit}
+	// handleCloseTab validated the pin and force flag before this call.
+	choice := worktreeCloseChoice{
+		Action:               action,
+		ExpectedHeadCommit:   request.ExpectedHeadCommit,
+		ForceWorktreeRemoval: request.GetForceWorktreeRemoval(),
+	}
 	if row.State == creationCancelRequested && !sameCreationClose(row, choice) {
 		unlock()
 		sendFailedPrecondition(sender, "the creation already has a different close action")
@@ -332,7 +340,8 @@ func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, c
 	actionValue, modeValue := sql.NullInt64{Int64: int64(choice.Action), Valid: true}, sql.NullInt64{Int64: int64(mode), Valid: true}
 	pinValue := storedHeadPin(choice.ExpectedHeadCommit)
 	changed, err := q.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
-		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted, CancelExpectedHeadCommit: pinValue,
+		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted,
+		CancelExpectedHeadCommit: pinValue, CancelForceWorktreeRemoval: choice.ForceWorktreeRemoval,
 		UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
 	})
 	if err != nil {
@@ -343,6 +352,7 @@ func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, c
 	}
 	row.State, row.CancelAction, row.CancelMode, row.CancelAdmitted = creationCancelRequested, actionValue, modeValue, admitted
 	row.CancelExpectedHeadCommit = pinValue
+	row.CancelForceWorktreeRemoval = choice.ForceWorktreeRemoval
 	return row, nil
 }
 
@@ -356,9 +366,11 @@ func storedHeadPin(pin *string) sql.NullString {
 }
 
 // sameCreationClose reports whether choice asks for the close that row already
-// admitted: the same action and the same HEAD pin.
+// admitted: the same action, HEAD pin, and force-removal flag.
 func sameCreationClose(row db.TabCreation, choice worktreeCloseChoice) bool {
-	return row.CancelAction.Int64 == int64(choice.Action) && row.CancelExpectedHeadCommit == storedHeadPin(choice.ExpectedHeadCommit)
+	return row.CancelAction.Int64 == int64(choice.Action) &&
+		row.CancelExpectedHeadCommit == storedHeadPin(choice.ExpectedHeadCommit) &&
+		row.CancelForceWorktreeRemoval == choice.ForceWorktreeRemoval
 }
 
 func normalizedCreationCloseAction(action leapmuxv1.WorktreeAction) (leapmuxv1.WorktreeAction, error) {

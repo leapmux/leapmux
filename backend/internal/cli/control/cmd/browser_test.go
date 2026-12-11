@@ -2498,4 +2498,8 @@ func TestBrowserClose_PassesTheWorktreeChoiceToTheClose(t *testing.T) {
 	assert.Equal(t, `--worktree must be one of "keep", "push", "discard"; got "trash"`, f.Message)
 	assert.Empty(t, refused.worker.methods())
 	assert.Empty(t, refused.closeSteps())
+
+	forceWithoutDiscard := runControl(t, "browser", "close", "--tab", testBrowserTabID, "--force").requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, forceWithoutDiscard.Message, "--force requires --worktree discard")
+	assert.Empty(t, refused.worker.methods())
 }

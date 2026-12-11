@@ -431,18 +431,13 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 
-	if reason, ierr := svc.worktreeRemovalBlockedReason(ctx, info.TopLevel, info); ierr == nil && reason != "" {
-		sendFailedPrecondition(sender, reason)
-		return
-	}
-
 	var (
 		preconditionErr error
 		internalErr     error
 		branchCleanup   *leapmuxv1.WorktreeBranchCleanup
 	)
-	// The merge check, the removal, and the branch deletion run under one index
-	// lock, so the branch that the check reads is the branch that goes.
+	// The policy check, merge check, removal, and branch deletion run under one
+	// index lock, so the state that the checks read is the state that goes.
 	_ = svc.withGitIndexLock(info.CommonDir, func() error {
 		liveInfo, probeErr := queryGitPathInfo(ctx, info.TopLevel)
 		if probeErr != nil {
@@ -456,6 +451,24 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		}
 		if !liveInfo.IsWorktree || !pathutil.SamePath(liveInfo.TopLevel, info.TopLevel) || !pathutil.SamePath(liveInfo.CommonDir, info.CommonDir) {
 			preconditionErr = errSelectedWorktreeChanged
+			return nil
+		}
+		containment, contErr := svc.observeReviewedCheckout(ctx, liveInfo.TopLevel, nil, nil)
+		if contErr != nil {
+			internalErr = contErr
+			return nil
+		}
+		policy, policyErr := svc.evaluateWorktreeRemovalPolicy(ctx, liveInfo, containment, false)
+		if policyErr != nil {
+			internalErr = policyErr
+			return nil
+		}
+		if policy.hardBlock != "" {
+			preconditionErr = errors.New(policy.hardBlock)
+			return nil
+		}
+		if !r.GetForce() && len(policy.forceReasons) > 0 {
+			preconditionErr = fmt.Errorf("%s. Pass --force to remove it anyway", formatForceRemovalRequired(policy.forceReasons))
 			return nil
 		}
 		// Through the common directory, HEAD is the main checkout's HEAD. Inside
@@ -474,12 +487,7 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			}
 		}
 
-		args := []string{"worktree", "remove"}
-		if r.GetForce() {
-			args = append(args, "--force")
-		}
-		args = append(args, liveInfo.TopLevel)
-		if removeErr := repository.Run(ctx, args...); removeErr != nil {
+		if removeErr := repository.Run(ctx, worktreeRemoveArgs(liveInfo.TopLevel, r.GetForce())...); removeErr != nil {
 			wt := db.Worktree{WorktreePath: liveInfo.TopLevel, RepoRoot: liveInfo.RepoRoot, RepoGitDir: liveInfo.CommonDir}
 			if _, statErr := os.Stat(liveInfo.TopLevel); !errors.Is(statErr, os.ErrNotExist) || svc.gitStillListsWorktree(ctx, wt) {
 				msg := removeErr.Error()

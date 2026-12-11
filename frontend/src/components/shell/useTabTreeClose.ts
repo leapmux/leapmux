@@ -223,6 +223,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
               const proof = await workerGit.inspectWorktreeRemoval(matching.workerId, {
                 path: matching.review.checkoutPath,
                 removalSelectionId: matching.review.removalSelectionId,
+                force: matching.review.worktreeRemovalForceReasons.length > 0,
               })
               return proof.blockedReason ? next : matching
             }
@@ -257,6 +258,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
               const result = await workerGit.inspectWorktreeRemoval(row.workerId, {
                 path: row.review.checkoutPath,
                 removalSelectionId: row.review.removalSelectionId,
+                force: row.review.worktreeRemovalForceReasons.length > 0,
               })
               return result.blockedReason
             }
@@ -289,8 +291,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             // The Worker waits for the closing tabs, so the guard against a
             // second tree close is released once the Hub committed this one.
             if (outcome.isCurrent()) {
-              for (const row of removals)
-                startCheckoutRemoval(row.workerId, row.review.checkoutPath, row.review.removalSelectionId, [...row.review.tabs])
+              for (const row of removals) {
+                startCheckoutRemoval(
+                  row.workerId,
+                  row.review.checkoutPath,
+                  row.review.removalSelectionId,
+                  [...row.review.tabs],
+                  row.review.worktreeRemovalForceReasons.length > 0,
+                )
+              }
             }
           }
           resolve(true)

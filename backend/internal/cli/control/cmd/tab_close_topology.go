@@ -247,6 +247,7 @@ func lastTabCheckoutDecision(checkout *leapmuxv1.TabCloseCheckoutReview) *leapmu
 		WorktreePath: checkout.GetCheckoutPath(), WorkingDir: checkout.GetCheckoutPath(),
 		BranchName: checkout.GetBranchName(), GitState: checkout.GetGitState(),
 		WorktreeRemovalBlockedReason: checkout.GetWorktreeRemovalBlockedReason(),
+		WorktreeRemovalForceReasons:  checkout.GetWorktreeRemovalForceReasons(),
 	}
 }
 

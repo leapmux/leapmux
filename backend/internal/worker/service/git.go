@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -769,7 +770,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 				var info *gitPathInfo
 				info, err = selection.verify(ctx)
 				if err == nil {
-					err = svc.verifyReviewedRemovalEligibility(ctx, info, false)
+					err = svc.verifyReviewedRemovalEligibility(ctx, info, false, r.GetForce(), selection.forceReasons)
 					if err == nil {
 						_, err = selection.verify(ctx)
 					}
@@ -1014,35 +1015,60 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 		return resp, nil
 	}
 
+	if tabCtx.isWorktree {
+		degrade := func(phase string, err error) (*leapmuxv1.InspectLastTabCloseResponse, error) {
+			slog.Warn("inspectLastTabClose: git snapshot failed; closing without prompt",
+				"tab_type", tabType, "tab_id", tabID,
+				"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", err)
+			trace(phase)
+			detail := truncateGitHint(err.Error(), maxDegradedHintDetail)
+			resp.ErrorHint = "git state unavailable; closed without checking for uncommitted or unpushed changes" + detail
+			return resp, nil
+		}
+		containment, contErr := svc.observeReviewedCheckout(ctx, tabCtx.worktreeRoot, nil, nil)
+		if contErr != nil {
+			return degrade("snapshot_failed", contErr)
+		}
+		policy, policyErr := svc.evaluateWorktreeRemovalPolicy(ctx, tabCtx.pathInfo, containment, false)
+		if policyErr != nil {
+			return degrade("snapshot_failed", policyErr)
+		}
+		snap, pushErr, snapErr := reviewedCheckoutSnapshot(ctx, tabCtx.pathInfo, policy)
+		if snapErr != nil {
+			return degrade("snapshot_failed", snapErr)
+		}
+		if pushErr != nil {
+			slog.Warn("inspectLastTabClose: push-status probe failed; keeping diff-driven snapshot",
+				"tab_type", tabType, "tab_id", tabID,
+				"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", pushErr)
+			trace("push_status_failed")
+		}
+		trace("diff_and_push_done")
+		resp.GitState = snap.toProto(tabCtx.branchName)
+		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE
+		resp.ShouldPrompt = true
+		resp.WorktreePath = tabCtx.worktreeRoot
+		resp.WorktreeId = tabCtx.worktreeID
+		// The commit that a confirmed removal pins (CloseTabRequest.expected_head_commit).
+		resp.HeadCommit = tabCtx.pathInfo.HeadSHA
+		if tabCtx.worktreeID == "" {
+			resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
+			return resp, nil
+		}
+		if policy.hardBlock != "" {
+			resp.WorktreeRemovalBlockedReason = policy.hardBlock
+			return resp, nil
+		}
+		resp.WorktreeRemovalForceReasons = slices.Clone(policy.forceReasons)
+		return resp, nil
+	}
+
 	snap, pushErr, err := gatherCloseSnapshot(ctx, tabCtx.commitDir(), tabCtx.branchName)
 	if err != nil {
-		// The snapshot populates the confirmation dialog (diff stats,
-		// unpushed commit count) AND, for non-worktree last-tab closes,
-		// is the sole determinant of whether to prompt at all (lines
-		// below: should_prompt is set from snap.hasChanges / Unpushed /
-		// RemoteMissing). If the DIFF half of the snapshot failed here
-		// — corrupt repo, a transient .git/index.lock race, a
-		// dubious-ownership rejection that rev-parse tolerated but
-		// `git status` rejected, a gitReadTimeout deadline on a large
-		// diff, or a working tree that vanished after the initial path probe — we
-		// skip the prompt rather than block the close:
-		// the user's ability to close takes priority. But because
-		// skipping can hide real uncommitted work, surface an error_hint
-		// so the frontend warns the user (toast) that the check was
-		// skipped, instead of closing silently. The underlying error is
-		// also slog.Warn'd for server-side observability. (A push-only
-		// failure does NOT reach here: gatherCloseSnapshot keeps the
-		// diff result in that case and returns pushErr separately, so
-		// the uncommitted-work warning survives a flaky origin.)
 		slog.Warn("inspectLastTabClose: git snapshot failed; closing without prompt",
 			"tab_type", tabType, "tab_id", tabID,
 			"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", err)
 		trace("snapshot_failed")
-		// Surface the underlying git diagnostic (gitutil.Output already
-		// folds git's stderr into the error message) so the user can act
-		// on the real cause — e.g. dubious-ownership points at the
-		// `safe.directory` fix. Mirrors GetGitInfo's error_hint pattern.
-		// Cap the length so a noisy multi-line stderr stays toast-readable.
 		detail := truncateGitHint(err.Error(), maxDegradedHintDetail)
 		resp.ErrorHint = "git state unavailable; closed without checking for uncommitted or unpushed changes" + detail
 		return resp, nil
@@ -1059,55 +1085,6 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 	// individual timestamps are no longer meaningful once they race.
 	trace("diff_and_push_done")
 	resp.GitState = snap.toProto(tabCtx.branchName)
-
-	if tabCtx.isWorktree {
-		// If we reached here, the worktree fast path didn't apply
-		// (no other live tab uses this worktree). The last-tab case is
-		// the only reason we still need worktree details in the
-		// response.
-		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE
-		resp.ShouldPrompt = true
-		resp.WorktreePath = tabCtx.worktreeRoot
-		resp.WorktreeId = tabCtx.worktreeID
-		// The commit that a confirmed removal pins (CloseTabRequest.expected_head_commit).
-		resp.HeadCommit = tabCtx.pathInfo.HeadSHA
-		if tabCtx.worktreeID == "" {
-			resp.WorktreeRemovalBlockedReason = "LeapMux does not track this worktree. Open an agent or terminal at its root before deletion."
-			return resp, nil
-		}
-		// This is the ONE response that offers a worktree removal, so it also
-		// carries whether git would refuse one. Both clients decide from it
-		// while the tab is still open -- the frontend disables its "Delete
-		// worktree" button, and `control tab close` refuses
-		// `--worktree=discard` before it tombstones anything. The removal
-		// itself runs after the tab is gone, so a refusal that arrives later
-		// has no dialog and no command left to report it.
-		//
-		// Sequential, not raced against the snapshot above: the one extra git
-		// fork is small next to the diff and push probes that just ran (the
-		// rev-parse it would otherwise pay for comes free from tabCtx.pathInfo),
-		// and a goroutine writing this field would have to be joined on all four
-		// of that snapshot's return paths to stay race-free.
-		if reason, err := svc.worktreeRemovalBlockedReason(ctx, tabCtx.worktreeRoot, tabCtx.pathInfo); err != nil {
-			// An unknown verdict must NOT read as "blocked": that would hide a
-			// removal the user can still have. Leave the field empty, which
-			// returns this close to reporting the outcome afterwards -- the
-			// behaviour every close had before the preflight existed.
-			//
-			// error_hint, not a log line alone: an empty reason is also what a
-			// clean worktree sends, so without the hint the user cannot tell a
-			// removal git accepts from one nobody checked. Both clients already
-			// surface this field, and every other degraded path in this function
-			// sets it for the same reason.
-			slog.Warn("inspectLastTabClose: worktree removal preflight failed; offering the removal unqualified",
-				"tab_type", tabType, "tab_id", tabID, "worktree_path", tabCtx.worktreeRoot, "error", err)
-			resp.ErrorHint = "could not check whether git will remove this worktree" +
-				truncateGitHint(err.Error(), maxDegradedHintDetail)
-		} else {
-			resp.WorktreeRemovalBlockedReason = reason
-		}
-		return resp, nil
-	}
 
 	// Non-worktree, last tab on branch: prompt only if the branch has
 	// state the user might lose.
@@ -1179,17 +1156,16 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 }
 
 // inspectBranchDeletionWithPathInfo is inspectBranchDeletion for a caller that
-// already discovered the checkout. A nonnil discoveredInfo starts the branch
-// list and the snapshot at once and runs no second discovery. The legacy
-// goroutines assign the local info, so a supplied discovery is only read.
-// A nil discoveredInfo keeps the legacy entry above. A snapshot failure is
-// returned before a branch-list failure, whichever goroutine ends first.
-func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPath, branchNameHint string, discoveredInfo *gitPathInfo) (*leapmuxv1.InspectBranchDeletionResponse, error) {
+// already discovered the checkout. When the discovered path is a linked
+// worktree, it routes through evaluateWorktreeRemovalPolicy and
+// reviewedCheckoutSnapshot so local and submodule Git filters never execute
+// and both hard blocks and forceable warnings are reported.
+func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPath, _ string, discoveredInfo *gitPathInfo) (*leapmuxv1.InspectBranchDeletionResponse, error) {
 	var (
 		info        *gitPathInfo
 		infoErr     error
 		snap        branchSnapshot
-		snapshotErr error
+		policy      worktreeRemovalPolicy
 		branches    []*leapmuxv1.GitBranchEntry
 		branchesErr error
 	)
@@ -1197,28 +1173,13 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		info = discoveredInfo
 	}
 
-	// The hint is used only to start the snapshot in parallel with the
-	// path probe — the response branchName is always derived from
-	// queryGitPathInfo. A stale hint (e.g. the caller read its label
-	// while the worktree was on 'feature-A' but an external `git
-	// checkout feature-B` has since switched it) would otherwise make
-	// the snapshot's upstream and comparison fields reflect
-	// a different branch than the dialog actually renders.
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
-		// Capture the error without propagating it through the errgroup:
-		// the worktree response variant discards Branches anyway, so a
-		// transient for-each-ref failure shouldn't block a dialog whose
-		// rendered shape doesn't need the list. The check below routes
-		// the error only when the response actually needs branches.
 		var (
 			b   []*leapmuxv1.GitBranchEntry
 			err error
 		)
 		if discoveredInfo != nil {
-			// The discovery already read the three checkout paths. Listing
-			// from the common directory skips the path-only discovery that
-			// listGitBranches runs.
 			b, err = listRepositoryBranches(gctx, gitutil.Repository{GitDir: discoveredInfo.CommonDir})
 		} else {
 			b, err = listGitBranches(gctx, dirPath)
@@ -1230,122 +1191,48 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		branches = b
 		return nil
 	})
-	var hintSnapshotPath string
-	switch {
-	case discoveredInfo != nil:
-		// The reviewed route supplies an empty hint, so the re-probe below
-		// never runs and the snapshot is final.
-		g.Go(func() error {
-			var err error
-			snap, err = gatherBranchSnapshot(gctx, snapshotStatsPath(discoveredInfo, dirPath), discoveredInfo.BranchName)
-			return err
-		})
-	case branchNameHint != "":
-		// Fast path: the hint lets the snapshot start without waiting
-		// for queryGitPathInfo. If queryGitPathInfo returns a different
-		// branch name OR a different statsPath we DROP the hint-derived
-		// snapshot below and re-probe with the authoritative inputs.
-		// This races but doesn't race-window: the dialog already locks
-		// the user out of the repo (no actions fire until the response
-		// lands).
-		//
-		// Canonicalize dirPath up front so the hint snapshot runs from
-		// the same path string the post-wait gate compares against
-		// (snapshotStatsPath also returns a canonical path for the
-		// non-worktree case). Without this both branches diverge on a
-		// symlinked ancestor — `/tmp` -> `/private/tmp` on macOS — and
-		// the gate fires every dialog open even when the hint was
-		// correct, doubling open latency.
-		hintSnapshotPath = pathutil.Canonicalize(dirPath)
-		g.Go(func() error {
-			info, infoErr = queryGitPathInfo(gctx, dirPath)
-			// Surface the raw error to the errgroup so a ctx.Canceled
-			// (propagated by a sibling goroutine's failure) doesn't get
-			// masked as errNotGitRepo. The g.Wait() handler below routes
-			// the user-visible message based on whether infoErr is truly
-			// errNotGitRepo — anything else (DeadlineExceeded, ctx-cancel
-			// from a sibling, permission) must surface as itself.
-			return infoErr
-		})
-		g.Go(func() error {
-			// A stale hint can fail independently of the live checkout.
-			// Keep the path probe running so it can decide which result to use.
-			snap, snapshotErr = gatherBranchSnapshot(gctx, hintSnapshotPath, branchNameHint)
-			return nil
-		})
-	default:
-		// queryGitPathInfo must land before gatherBranchSnapshot — the
-		// branch name and (for worktrees) the statsPath come from it.
-		// Both run inside this single goroutine so the errgroup still
-		// races them against the branches probe above.
-		g.Go(func() error {
+	g.Go(func() error {
+		if discoveredInfo == nil {
 			info, infoErr = queryGitPathInfo(gctx, dirPath)
 			if infoErr != nil {
-				// See the hint branch goroutine above: returning the raw
-				// error keeps ctx.Canceled and friends distinguishable
-				// from errNotGitRepo at g.Wait().
 				return infoErr
 			}
-			name := info.BranchName
-			s, err := gatherBranchSnapshot(gctx, snapshotStatsPath(info, dirPath), name)
+		}
+		if info.IsWorktree {
+			containment, err := svc.observeReviewedCheckout(gctx, info.TopLevel, nil, nil)
 			if err != nil {
 				return err
 			}
+			p, err := svc.evaluateWorktreeRemovalPolicy(gctx, info, containment, false)
+			if err != nil {
+				return err
+			}
+			s, _, err := reviewedCheckoutSnapshot(gctx, info, p)
+			if err != nil {
+				return err
+			}
+			policy = p
 			snap = s
 			return nil
-		})
-	}
+		}
+		s, err := gatherBranchSnapshot(gctx, snapshotStatsPath(info, dirPath), info.BranchName)
+		if err != nil {
+			return err
+		}
+		snap = s
+		return nil
+	})
 	if err := g.Wait(); err != nil {
-		// Only the canonical "git says this isn't a work tree" signal
-		// (errNotGitRepo) maps to the user-facing "not a git repository".
-		// A ctx.Canceled / DeadlineExceeded / permission error stored in
-		// infoErr by a sibling-cancelled goroutine must NOT be conflated
-		// with that — earlier revisions wrapped every queryGitPathInfo
-		// failure as errNotGitRepo, which silently turned dialog
-		// dismissals and probe timeouts into "this isn't a repo" toasts
-		// against real repos.
 		if errors.Is(infoErr, errNotGitRepo) {
 			return nil, errors.New("not a git repository")
 		}
 		return nil, err
 	}
 
-	// Re-probe the snapshot when the hint disagrees with the
-	// authoritative info — either the branch name has changed since the
-	// caller read its label, or the hint path used dirPath while the
-	// authoritative statsPath is info.TopLevel (worktree variant).
-	// Either disagreement means the hint-derived snapshot reflects a
-	// different shape than the dialog will render.
-	//
-	// Apply the same canonicalization to both paths before comparing them.
-	// Otherwise a symlinked ancestor or a redundant path component can
-	// discard a usable hint snapshot and trigger another probe.
-	//
-	// A supplied discovery already took its snapshot from the
-	// authoritative branch and path, so the hint cannot improve on it.
-	branchName := info.BranchName
-	statsPath := snapshotStatsPath(info, dirPath)
-	if discoveredInfo == nil && branchNameHint != "" && (branchNameHint != branchName || statsPath != hintSnapshotPath) {
-		snap, snapshotErr = gatherBranchSnapshot(ctx, statsPath, branchName)
-	}
-	if snapshotErr != nil {
-		return nil, snapshotErr
-	}
-
-	// Surface the branches error ONLY when the response variant needs
-	// the list. Worktree dialogs render no picker and strip Branches
-	// from the response, so a transient for-each-ref failure on a
-	// worktree path shouldn't block the dialog from opening.
 	if branchesErr != nil {
 		if !info.IsWorktree {
 			return nil, branchesErr
 		}
-		// Log the swallowed error so a future call site that adds a
-		// branch picker to the worktree variant (or an operator
-		// triaging "no branches" reports against a corrupted-refs
-		// repo) has a breadcrumb instead of silent zero. Warn-level
-		// because the dialog still opens correctly; the user just
-		// loses the branch list this one render.
 		slog.Warn("inspectBranchDeletion: branches probe failed on worktree path; response omits branches",
 			"dir", dirPath, "error", branchesErr)
 	}
@@ -1353,41 +1240,21 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 	resp := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: info.IsWorktree,
 		BranchName: branchOrShortSHA(info),
-		GitState:   snap.toProto(branchName),
+		GitState:   snap.toProto(info.BranchName),
 	}
 	if info.IsWorktree {
 		resp.WorktreePath = info.TopLevel
-		// Look up the worktree DB row so callers can tell a tracked worktree
-		// from an untracked one. Treat sql.ErrNoRows as "untracked worktree"
-		// and return worktree_id=""; surface every other lookup error so a
-		// transient DB failure does not silently strip the id.
 		wt, wtErr := svc.Queries.GetWorktreeByPath(ctx, pathutil.Canonicalize(info.TopLevel))
 		if wtErr == nil {
 			resp.WorktreeId = wt.ID
 		} else if !errors.Is(wtErr, sql.ErrNoRows) {
 			return nil, wtErr
 		}
-		// The removal verdict rides on the OPEN-time response so the dialog
-		// disables its Delete button before the user arms a destructive
-		// two-click confirm. `info` is already resolved, so this costs one
-		// `git worktree list` and no second rev-parse.
-		//
-		// A probe that cannot answer leaves the field empty and says so in
-		// error_hint, exactly as inspectLastTabClose does: an unknown verdict
-		// must not read as "blocked", because that would hide a removal the
-		// user can still have.
-		if reason, reasonErr := svc.worktreeRemovalBlockedReason(ctx, info.TopLevel, info); reasonErr != nil {
-			slog.Warn("inspectBranchDeletion: worktree removal preflight failed; offering the removal unqualified",
-				"dir", dirPath, "worktree_path", info.TopLevel, "error", reasonErr)
-			resp.ErrorHint = "could not check whether git will remove this worktree" +
-				truncateGitHint(reasonErr.Error(), maxDegradedHintDetail)
-		} else {
-			resp.WorktreeRemovalBlockedReason = reason
+		resp.WorktreeRemovalBlockedReason = policy.hardBlock
+		if policy.hardBlock == "" {
+			resp.WorktreeRemovalForceReasons = slices.Clone(policy.forceReasons)
 		}
 	} else {
-		// Worktree path renders no branch picker — saving the bytes.
-		// Non-worktree path needs the candidates for the switch-to
-		// dropdown; filtering out the doomed branch happens client-side.
 		resp.Branches = branches
 	}
 	return resp, nil

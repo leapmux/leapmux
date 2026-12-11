@@ -41,7 +41,7 @@ WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creation
 
 -- name: RequestTabCreationCancel :execrows
 UPDATE tab_creations SET state = ?, cancel_action = ?, cancel_mode = ?, cancel_admitted = ?,
-    cancel_expected_head_commit = ?,
+    cancel_expected_head_commit = ?, cancel_force_worktree_removal = ?,
     teardown_payload = (SELECT p.payload FROM worker_tab_payloads p
         WHERE p.user_id = tab_creations.user_id AND p.tab_id = tab_creations.tab_id AND p.tab_type = tab_creations.tab_type)
 WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creations.tab_id = ? AND tab_creations.state = ? AND NOT tab_creations.teardown_pending;

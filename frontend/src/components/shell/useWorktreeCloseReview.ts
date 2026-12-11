@@ -100,7 +100,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     return false
   }
 
-  const closeReviewedWorktree = async (workerId: string, path: string, selectionId: string, reviewed?: WorktreeTabReview, onRefresh?: RefreshWorktreeReview): Promise<boolean> => {
+  const closeReviewedWorktree = async (workerId: string, path: string, selectionId: string, force = false, reviewed?: WorktreeTabReview, onRefresh?: RefreshWorktreeReview): Promise<boolean> => {
     const bridge = getCRDTBridge()
     const account = closeState()?.userId
     const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)
@@ -121,7 +121,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     }
     let blockedReason
     try {
-      const proof = await workerGit.inspectWorktreeRemoval(workerId, { path, removalSelectionId: selectionId })
+      const proof = await workerGit.inspectWorktreeRemoval(workerId, { path, removalSelectionId: selectionId, force })
       blockedReason = proof.blockedReason
     }
     catch {
@@ -154,7 +154,7 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     if (outcome.isCurrent()) {
       startCheckoutRemoval(workerId, path, selectionId, checkout
         ? [...checkout.review.tabs]
-        : [])
+        : [], force)
     }
     return true
   }

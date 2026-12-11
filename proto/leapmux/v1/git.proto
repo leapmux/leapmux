@@ -276,6 +276,11 @@ message InspectLastTabCloseResponse {
   // inspected it. Set on a WORKTREE prompt, the one response that offers the
   // removal. Empty for an unborn HEAD.
   string head_commit = 12;
+  // Conditions that require explicit force deletion (`git worktree remove
+  // --force`), such as uncommitted files, initialized submodules, nested
+  // untracked Git checkouts, or uninspected working trees. Empty when safe
+  // non-forced deletion is eligible or when a hard block prevents deletion.
+  repeated string worktree_removal_force_reasons = 13;
 }
 
 message InspectTabsCloseRequest {
@@ -320,6 +325,9 @@ message TabCloseCheckoutReview {
   TabCloseReviewedPush reviewed_push = 12;
   string reviewed_push_unavailable_reason = 13;
   string head_sha = 14; // Exact local checkout tip used by read-only confirmation.
+  // Conditions that require explicit force deletion. Empty when safe removal
+  // is eligible or when a hard block prevents removal.
+  repeated string worktree_removal_force_reasons = 15;
 }
 
 message TabCloseReviewedPush {
@@ -527,6 +535,9 @@ message InspectBranchDeletionResponse {
   // Mirrors InspectLastTabCloseResponse.error_hint.
   string error_hint = 8;
   string removal_selection_id = 9;
+  // Conditions that require explicit force deletion. Empty when safe removal
+  // is eligible or when a hard block prevents removal.
+  repeated string worktree_removal_force_reasons = 10;
 }
 
 // InspectWorktreeRemoval checks a checkout before tabs close. With a removal
@@ -537,6 +548,9 @@ message InspectWorktreeRemovalRequest {
   string removal_selection_id = 2;
   // Read only the typed live references to this checkout. Omit the removal selection.
   bool include_live_tabs = 3;
+  // Revalidate a reviewed selection for forced deletion. Ignored unless
+  // removal_selection_id is set.
+  bool force = 4;
 }
 
 message InspectWorktreeRemovalResponse {
@@ -695,6 +709,11 @@ message RemoveReviewedWorktreeRequest {
   // The tabs that the caller closes for this removal. The Worker waits, up
   // to a deadline, until none of them is live or still closing.
   repeated TabIdent closing_tabs = 3;
+  // Authorize `git worktree remove --force` when the reviewed inspection
+  // reported forceable conditions (dirty files, initialized submodules,
+  // nested Git checkouts, or uninspected filters/sparse checkouts). Never
+  // overrides hard blocks such as `git worktree lock`.
+  bool force = 4;
 }
 
 message RemoveReviewedWorktreeResponse {

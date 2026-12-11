@@ -1085,6 +1085,9 @@ CREATE TABLE tab_creations (
     -- pin, and '' pins an unborn HEAD. The literal 2 is WORKTREE_ACTION_REMOVE;
     -- TestTabCreationEnumColumnsMatchProto pins it.
     cancel_expected_head_commit TEXT,
+    -- Whether a REMOVE cancellation authorized forced worktree removal.
+    -- The literal 2 is WORKTREE_ACTION_REMOVE; TestTabCreationEnumColumnsMatchProto pins it.
+    cancel_force_worktree_removal BOOLEAN NOT NULL DEFAULT FALSE CHECK (cancel_force_worktree_removal IN (0, 1)),
     -- NULL means no checkpoint/result. X'' is a recorded empty close response.
     cancel_progress_payload BLOB,
     close_response_payload BLOB,
@@ -1096,6 +1099,7 @@ CREATE TABLE tab_creations (
     CHECK ((cancel_action IS NULL) = (cancel_mode IS NULL)),
     CHECK (NOT cancel_admitted OR cancel_mode IS NOT NULL),
     CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2),
+    CHECK (NOT cancel_force_worktree_removal OR cancel_action = 2),
     PRIMARY KEY (user_id, worker_id, tab_id)
 );
 CREATE INDEX idx_tab_creations_pending ON tab_creations(worker_id, state);

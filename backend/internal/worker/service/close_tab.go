@@ -303,12 +303,16 @@ func callerMaySeeCloseOutcome(caller channel.Caller, finished *leapmuxv1.TabClos
 }
 
 // worktreeCloseChoice is what a close asks for the worktree of its tab: the
-// action, and for REMOVE the commit that the user reviewed.
+// action, and for REMOVE the commit that the user reviewed and whether forced
+// removal was authorized.
 type worktreeCloseChoice struct {
 	Action leapmuxv1.WorktreeAction
 	// ExpectedHeadCommit is the reviewed HEAD of a REMOVE close, or nil when
 	// the close carries no pin. "" pins an unborn HEAD.
 	ExpectedHeadCommit *string
+	// ForceWorktreeRemoval authorizes `git worktree remove --force` for a
+	// REMOVE close with forceable conditions.
+	ForceWorktreeRemoval bool
 }
 
 // keepWorktreeChoice keeps the worktree. A close that no user confirmed uses
@@ -319,10 +323,17 @@ var keepWorktreeChoice = worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WO
 // lowercase hexadecimal, as `git rev-parse` prints it.
 var headCommitPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-// worktreeCloseChoiceOf reads the worktree choice of r. It refuses a pin on a
-// close that is not REMOVE, and a pin that is neither "" nor a full commit ID.
+// worktreeCloseChoiceOf reads the worktree choice of r. It refuses a pin or
+// force flag on a close that is not REMOVE, and a pin that is neither "" nor a
+// full commit ID.
 func worktreeCloseChoiceOf(r *leapmuxv1.CloseTabRequest) (worktreeCloseChoice, error) {
 	choice := worktreeCloseChoice{Action: r.GetWorktreeAction()}
+	if r.GetForceWorktreeRemoval() {
+		if choice.Action != leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
+			return worktreeCloseChoice{}, errors.New("force_worktree_removal needs worktree_action REMOVE")
+		}
+		choice.ForceWorktreeRemoval = true
+	}
 	if r.ExpectedHeadCommit == nil {
 		return choice, nil
 	}
@@ -356,19 +367,23 @@ const (
 	// links -- exactly what an online KEEP close of a fully-started tab
 	// leaves behind, and deliberately excluded from orphan GC.
 	keepWorktreeOnClose closeWorktreeDisposition = iota
-	// removeWorktreeOnClose rolls the worktree back on the close's behalf.
-	// The user confirmed REMOVE in the last-tab (or delete-branch) dialog,
-	// which is the one path allowed to discard uncommitted work -- they were
-	// shown the dirty/unpushed counts first. The close could not honour it
-	// itself because the link did not exist yet.
+	// removeWorktreeOnClose rolls back a clean worktree on the close's behalf.
+	// The user confirmed non-forced REMOVE while startup still owned the
+	// worktree link.
 	removeWorktreeOnClose
+	// forceRemoveWorktreeOnClose rolls back a worktree with forceable warnings
+	// on the close's behalf after the user explicitly authorized force removal.
+	forceRemoveWorktreeOnClose
 )
 
-// closeWorktreeDispositionFor derives the disposition from the worktree action
+// closeWorktreeDispositionFor derives the disposition from the worktree choice
 // of the close that interrupted the startup. Kept next to the enum so the
 // mapping cannot drift from what each disposition means.
-func closeWorktreeDispositionFor(action leapmuxv1.WorktreeAction) closeWorktreeDisposition {
-	if action == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
+func closeWorktreeDispositionFor(choice worktreeCloseChoice) closeWorktreeDisposition {
+	if choice.Action == leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE {
+		if choice.ForceWorktreeRemoval {
+			return forceRemoveWorktreeOnClose
+		}
 		return removeWorktreeOnClose
 	}
 	return keepWorktreeOnClose
@@ -509,7 +524,11 @@ func (svc *Service) closeTabCommon(
 			return result
 		}
 	}
-	journal := &memoryWorktreeRemovalJournal{identity: snapshot.RemovalIdentity, expectedHeadCommit: choice.ExpectedHeadCommit}
+	journal := &memoryWorktreeRemovalJournal{
+		identity:           snapshot.RemovalIdentity,
+		expectedHeadCommit: choice.ExpectedHeadCommit,
+		forceRemoval:       choice.ForceWorktreeRemoval,
+	}
 	continued, continuationErr := svc.continueTabClose(bgCtx(), snapshot, retiredLiveRow, journal)
 	if continuationErr != nil {
 		slog.Warn("continue closed tab cleanup failed", "tab_id", tabID, "error", continuationErr)
@@ -776,25 +795,37 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		result.WorktreeRemoval = leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_STILL_REFERENCED
 		return nil
 	}
-	// Enforce the removal policy HERE, at the site that runs the removal, and
-	// not only at the clients that offered the choice. The clients read the
-	// same verdict to disable a button and to refuse a flag, but a client that
-	// ignores the field still reaches this line, and a `git worktree lock`
-	// taken after the dialog opened beats any answer they were given. This
-	// check runs inside the per-worktree removal lock the caller already holds,
-	// so it cannot be raced, and it reports the curated sentence rather than
-	// git's raw stderr.
-	//
-	// A probe that cannot answer falls through to the removal. That matches the
-	// fail-open rule worktreeRemovalBlockedReason states: a block the worker
-	// cannot confirm would refuse a removal the user can have.
-	if reason, err := svc.worktreeRemovalBlockedReason(ctx, wt.WorktreePath, verdict.info); err != nil {
-		slog.Warn("worktree removal policy could not be read; attempting the removal",
-			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "error", err)
-	} else if reason != "" {
+	// Check the reviewed HEAD pin before the dirty/force policy so a moved or
+	// orphaned HEAD reports the review-drift refusal instead of a force prompt.
+	if expected, pinned := journal.ExpectedHeadCommit(); pinned {
+		if err := reviewedHeadChange(expected, verdict.info); err != nil {
+			setWorktreeRemovalRefused(result, wt, "Worktree kept: it changed after the review", err.Error())
+			return nil
+		}
+	}
+	// Enforce the unified removal policy inside the per-worktree removal lock
+	// before invoking `git worktree remove`.
+	containment, contErr := svc.observeReviewedCheckout(ctx, wt.WorktreePath, nil, nil)
+	if contErr != nil {
+		setWorktreeRemovalFailed(result, wt, contErr)
+		return nil
+	}
+	policy, policyErr := svc.evaluateWorktreeRemovalPolicy(ctx, verdict.info, containment, false)
+	if policyErr != nil {
+		setWorktreeRemovalFailed(result, wt, policyErr)
+		return nil
+	}
+	if policy.hardBlock != "" {
 		slog.Info("refusing a worktree removal git would reject",
+			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", policy.hardBlock)
+		setWorktreeRemovalRefused(result, wt, "Worktree kept: git refuses to remove it", policy.hardBlock)
+		return nil
+	}
+	if !journal.ForceRemoval() && len(policy.forceReasons) > 0 {
+		reason := formatForceRemovalRequired(policy.forceReasons)
+		slog.Info("refusing a worktree removal that requires force",
 			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", reason)
-		setWorktreeRemovalRefused(result, wt, "Worktree kept: git refuses to remove it", reason)
+		setWorktreeRemovalRefused(result, wt, "Worktree kept: force delete is required", reason)
 		return nil
 	}
 	if svc.beforeWorktreeRemovalFn != nil {
@@ -952,7 +983,9 @@ func (svc *Service) closeAgentTabCommon(userID, agentID string, choice worktreeC
 	releaseCloseAdmission := svc.AgentStartup.holdCloseAdmission(agentID)
 	defer releaseCloseAdmission()
 	effectiveAction := svc.startupCloseAction(choice.Action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, userID), dbAgent.WorkingDir, &svc.AgentStartup.startupCore)
-	svc.AgentStartup.cancelAndClear(agentID, closeWorktreeDispositionFor(effectiveAction))
+	effectiveChoice := choice
+	effectiveChoice.Action = effectiveAction
+	svc.AgentStartup.cancelAndClear(agentID, closeWorktreeDispositionFor(effectiveChoice))
 	if svc.beforeAgentCloseTeardownFn != nil {
 		svc.beforeAgentCloseTeardownFn(agentID)
 	}
@@ -1007,7 +1040,7 @@ func (svc *Service) closeTerminalTabCommon(userID, terminalID string, choice wor
 		userID,
 		choice,
 		func() {
-			svc.stopTerminalTabForClose(userID, terminalID, workingDir, termErr == nil, choice.Action)
+			svc.stopTerminalTabForClose(userID, terminalID, workingDir, termErr == nil, choice)
 		},
 		func() (bool, error) {
 			key := newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID)
@@ -1098,12 +1131,14 @@ func (svc *Service) stopRootAgentTabForClose(ctx context.Context, userID, agentI
 	svc.Output.MarkAgentBackgroundTasksExited(agentID, true)
 }
 
-func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir string, known bool, action leapmuxv1.WorktreeAction) {
+func (svc *Service) stopTerminalTabForClose(userID, terminalID, workingDir string, known bool, choice worktreeCloseChoice) {
 	if known {
 		svc.closeQuakeTerminalIfUnused(userID, workingDir, leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID)
 	}
-	effectiveAction := svc.startupCloseAction(action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID), workingDir, &svc.TerminalStartup.startupCore)
-	svc.TerminalStartup.cancelAndClear(terminalID, closeWorktreeDispositionFor(effectiveAction))
+	effectiveAction := svc.startupCloseAction(choice.Action, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_TERMINAL, terminalID, userID), workingDir, &svc.TerminalStartup.startupCore)
+	effectiveChoice := choice
+	effectiveChoice.Action = effectiveAction
+	svc.TerminalStartup.cancelAndClear(terminalID, closeWorktreeDispositionFor(effectiveChoice))
 	svc.Terminals.RemoveTerminal(terminalID)
 	svc.clearTerminalBellCoalesce(terminalID)
 	svc.terminalCleanups.closeTab(terminalID)

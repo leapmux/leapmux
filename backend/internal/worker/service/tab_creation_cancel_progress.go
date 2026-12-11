@@ -28,12 +28,14 @@ type creationCancelJournal struct {
 	// expectedHeadCommit is the HEAD pin that the cancellation stored with its
 	// admitted close. NULL means no pin.
 	expectedHeadCommit sql.NullString
+	forceRemoval       bool
 }
 
 func loadCreationCancelJournal(svc *Service, row db.TabCreation) (*creationCancelJournal, error) {
 	journal := &creationCancelJournal{
 		svc: svc, key: db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID},
 		expectedHeadCommit: row.CancelExpectedHeadCommit,
+		forceRemoval:       row.CancelForceWorktreeRemoval,
 	}
 	if row.CancelProgressPayload == nil {
 		return journal, nil
@@ -87,6 +89,7 @@ func (j *creationCancelJournal) TargetIdentity() *worktreeRemovalIdentity {
 func (j *creationCancelJournal) ExpectedHeadCommit() (string, bool) {
 	return j.expectedHeadCommit.String, j.expectedHeadCommit.Valid
 }
+func (j *creationCancelJournal) ForceRemoval() bool { return j.forceRemoval }
 func (*creationCancelJournal) TrackingCleanupFailed(err error) error {
 	return &closeProgressWriteError{err}
 }
@@ -245,7 +248,10 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		}
 		known := err == nil
 		return func() {
-			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action)
+			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, worktreeCloseChoice{
+				Action:               action,
+				ForceWorktreeRemoval: row.CancelForceWorktreeRemoval,
+			})
 		}, nil
 	case isPayloadTabType(kind):
 		resource, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID.String(), TabID: row.TabID})

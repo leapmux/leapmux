@@ -369,17 +369,24 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			return
 		}
 	}
-	status, blocked, err := svc.readReviewedCheckoutStatus(ctx, info, containment)
+	policy, err := svc.evaluateWorktreeRemovalPolicy(ctx, info, containment, true)
 	if err != nil {
 		block(err)
 		return
 	}
-	row.WorktreeRemovalBlockedReason = reviewedGitDiagnostic(blocked)
-	if status == nil && blocked != "" {
-		block(errors.New(blocked))
+	if policy.hardBlock != "" {
+		block(errors.New(policy.hardBlock))
 		return
 	}
-	snapshot, pushErr, err := reviewedCheckoutSnapshot(ctx, info, status)
+	if !info.IsWorktree && policy.statusSkipped {
+		reason := policy.statusSkipReason
+		if reason == "" {
+			reason = "working files were not inspected"
+		}
+		block(errors.New(reason))
+		return
+	}
+	snapshot, pushErr, err := reviewedCheckoutSnapshot(ctx, info, policy)
 	if err != nil {
 		block(err)
 		return
@@ -392,18 +399,20 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			block(selectionErr)
 			return
 		}
+		row.WorktreeRemovalForceReasons = slices.Clone(policy.forceReasons)
 	}
 	if pushErr != nil {
 		row.ErrorHint = commitComparisonAdvisory(pushErr)
 	}
 	row.GitState = snapshot.toProto(info.BranchName)
-	if snapshot.needsCloseWarning() {
+	if (info.IsWorktree && len(policy.forceReasons) > 0) || snapshot.needsCloseWarning() {
 		row.Disposition = checkoutReview
 	}
 	if !inspection.prepare {
 		return
 	}
-	if info.IsWorktree && blocked == "" {
+	if info.IsWorktree {
+		selection.forceReasons = slices.Clone(policy.forceReasons)
 		row.RemovalSelectionId = svc.storeRemovalSelection(selection)
 	}
 	if row.GitState.GetCanPush() && row.Disposition == checkoutReview {

@@ -51,6 +51,7 @@ function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture = 
     // normal answer there too. The fixture default therefore matches the
     // shape every response that git does not refuse carries.
     worktreeRemovalBlockedReason: '',
+    worktreeRemovalForceReasons: [],
     // Empty for an unborn HEAD, and outside a WORKTREE prompt.
     headCommit: '',
     branchName: 'feature',
@@ -258,7 +259,7 @@ describe('LastTabCloseDialog', () => {
     }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c1' })
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c1', force: false })
     expect(onDismiss).toHaveBeenCalled()
   })
 
@@ -272,7 +273,7 @@ describe('LastTabCloseDialog', () => {
     setState(makeState({ ...worktree, headCommit: 'c2' }))
     fireEvent.click(screen.getByRole('button', { name: 'Delete worktree' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
-    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c2' })
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c2', force: false })
   })
 
   it('disables Delete and states why when the worker reports the removal blocked', () => {
@@ -327,6 +328,7 @@ describe('LastTabCloseDialog', () => {
       target: LastTabCloseTarget.WORKTREE,
       worktreePath: '/tmp/wt',
       worktreeRemovalBlockedReason: '',
+      worktreeRemovalForceReasons: [],
     }))
     const del = screen.getByRole('button', { name: 'Delete worktree' }) as HTMLButtonElement
     expect(del.disabled).toBe(false)
@@ -356,6 +358,7 @@ describe('LastTabCloseDialog', () => {
       target: LastTabCloseTarget.WORKTREE,
       worktreePath: '/tmp/wt',
       worktreeRemovalBlockedReason: '',
+      worktreeRemovalForceReasons: [],
     }))
     render(() => <LastTabCloseDialog state={state()} onDismiss={vi.fn()} />)
 
@@ -624,5 +627,65 @@ describe('LastTabCloseDialog', () => {
     }))
 
     expect(screen.getByTestId('working-tree-directory').textContent).toBe('~/w/feature')
+  })
+
+  it('requires force confirmation checkbox when worktreeRemovalForceReasons are present and resolves force=true', () => {
+    const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
+    const { onDismiss } = renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      headCommit: 'c9',
+      worktreeRemovalForceReasons: [
+        'The worktree has uncommitted or untracked changes.',
+        'Initialized submodule "vendor/lib" (its contents were not inspected)',
+      ],
+      resolve,
+    }))
+
+    expect(screen.getByText('The worktree has uncommitted or untracked changes.')).toBeInTheDocument()
+    expect(screen.getByText('Initialized submodule "vendor/lib" (its contents were not inspected)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close anyway' })).toBeEnabled()
+
+    const forceBtn = screen.getByRole('button', { name: 'Force delete worktree' }) as HTMLButtonElement
+    expect(forceBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(forceBtn).toBeEnabled()
+
+    fireEvent.click(forceBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
+
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'schedule-delete', expectedHeadCommit: 'c9', force: true })
+    expect(onDismiss).toHaveBeenCalled()
+  })
+
+  it('renders no force checkbox when a hard block is present', () => {
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      worktreeRemovalBlockedReason: 'This worktree is locked. Unlock it with `git worktree unlock` first.',
+      worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+    }))
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete worktree' })).toBeDisabled()
+  })
+
+  it('resets the force checkbox when refreshed state replaces the dialog payload', () => {
+    const worktree = {
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+    }
+    const [state, setState] = createSignal(makeState({ ...worktree, headCommit: 'c1' }))
+    render(() => <LastTabCloseDialog state={state()} onDismiss={vi.fn()} />)
+
+    const checkbox = screen.getByRole('checkbox') as HTMLInputElement
+    fireEvent.click(checkbox)
+    expect(checkbox.checked).toBe(true)
+    expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeEnabled()
+
+    setState(makeState({ ...worktree, headCommit: 'c2' }))
+    expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
+    expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeDisabled()
   })
 })

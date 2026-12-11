@@ -1439,6 +1439,8 @@ func TestInspectLastTabClose_WorktreeFileTabHoldsWorktree(t *testing.T) {
 	run(t, repoDir, "git", "worktree", "add", "-b", "file-tab-bug", wtDir)
 	openPath := filepath.Join(wtDir, "open.txt")
 	require.NoError(t, os.WriteFile(openPath, []byte("open\n"), 0o644))
+	run(t, wtDir, "git", "add", "open.txt")
+	run(t, wtDir, "git", "commit", "-m", "Add open.txt")
 
 	wtID, err := svc.ensureTrackedWorktree(context.Background(), wtDir)
 	require.NoError(t, err)
@@ -2117,6 +2119,8 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 	run(t, repoDir, "git", "worktree", "add", "-b", "file-only-branch", wtDir)
 	openPath := filepath.Join(wtDir, "open.txt")
 	require.NoError(t, os.WriteFile(openPath, []byte("open\n"), 0o644))
+	run(t, wtDir, "git", "add", "open.txt")
+	run(t, wtDir, "git", "commit", "-m", "Add open.txt")
 
 	wtID, err := svc.ensureTrackedWorktree(context.Background(), wtDir)
 	require.NoError(t, err)
@@ -3280,16 +3284,84 @@ func TestWorktreeRemoveArgs_PinsThePreflightsAssumption(t *testing.T) {
 	run(t, repoDir, "git", "worktree", "add", "-b", "argv-pin", wtDir)
 	run(t, repoDir, "git", "worktree", "lock", wtDir)
 
-	args := worktreeRemoveArgs(wtDir)
+	safeArgs := worktreeRemoveArgs(wtDir, false)
+	assert.Equal(t, []string{"worktree", "remove", wtDir}, safeArgs,
+		"non-forced removal passes zero --force flags")
+
+	args := worktreeRemoveArgs(wtDir, true)
 	assert.Equal(t, []string{"worktree", "remove", "--force", wtDir}, args,
-		"exactly one --force, and it is the only argv this function can produce")
+		"forced removal passes exactly one --force flag")
 
 	// git's own behaviour, not a restatement of the line above: the argv the
 	// production path builds is refused, and the two-force form is not.
+	assert.Error(t, gitutil.Run(context.Background(), repoDir, safeArgs...),
+		"non-forced removal must refuse a locked worktree")
 	assert.Error(t, gitutil.Run(context.Background(), repoDir, args...),
 		"one --force must keep refusing a locked worktree, or the lock block is wrong")
 	assert.NoError(t, gitutil.Run(context.Background(), repoDir, "worktree", "remove", "--force", "--force", wtDir),
 		"two --force overrides the lock, which is what the preflight must never assume")
+}
+
+func TestInspectLastTabClose_SubmoduleAndFilterSafety(t *testing.T) {
+	t.Parallel()
+
+	t.Run("initialized submodule with clean filter reports force reasons without executing filter", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo, source := initRepo(t), initRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(source, ".gitattributes"), []byte("tracked.txt filter=marker\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "tracked.txt"), []byte("tracked\n"), 0o600))
+		run(t, source, "git", "add", ".gitattributes", "tracked.txt")
+		run(t, source, "git", "commit", "-m", "Add filtered file")
+		run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, "vendor/lib")
+		run(t, repo, "git", "commit", "-m", "Add submodule")
+
+		wtDir := filepath.Join(t.TempDir(), "last-tab-sub-filter")
+		run(t, repo, "git", "worktree", "add", "-b", "last-tab-sub-filter", wtDir)
+		run(t, wtDir, "git", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+		subDir := filepath.Join(wtDir, "vendor/lib")
+		filter, marker := gitProgramMarker(t, "clean", "cat")
+		run(t, subDir, "git", "config", "filter.marker.clean", filter)
+		require.NoError(t, os.Chtimes(filepath.Join(subDir, "tracked.txt"), time.Unix(1, 0), time.Unix(1, 0)))
+
+		wtID, err := svc.ensureTrackedWorktree(ctx, wtDir)
+		require.NoError(t, err)
+		createAgentForPath(t, svc, "agent-sub-filter", wtDir)
+		svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-sub-filter")
+
+		resp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-sub-filter", "")
+		require.NoError(t, err)
+		assert.True(t, resp.GetShouldPrompt())
+		assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
+		assert.Contains(t, strings.Join(resp.GetWorktreeRemovalForceReasons(), "; "), `Initialized submodule "vendor/lib"`)
+		assert.NoFileExists(t, marker)
+	})
+
+	t.Run("uninitialized submodule carries no blocked or force reasons", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo, source := initRepo(t), initRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(source, "lib.txt"), []byte("lib\n"), 0o600))
+		run(t, source, "git", "add", "lib.txt")
+		run(t, source, "git", "commit", "-m", "Add lib")
+		run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, "vendor/lib")
+		run(t, repo, "git", "commit", "-m", "Add submodule")
+
+		wtDir := filepath.Join(t.TempDir(), "last-tab-uninit-sub")
+		run(t, repo, "git", "worktree", "add", "-b", "last-tab-uninit-sub", wtDir)
+		wtID, err := svc.ensureTrackedWorktree(ctx, wtDir)
+		require.NoError(t, err)
+		createAgentForPath(t, svc, "agent-uninit-last-tab", wtDir)
+		svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-uninit-last-tab")
+
+		resp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-uninit-last-tab", "")
+		require.NoError(t, err)
+		assert.True(t, resp.GetShouldPrompt())
+		assert.Empty(t, resp.GetWorktreeRemovalBlockedReason())
+		assert.Empty(t, resp.GetWorktreeRemovalForceReasons())
+	})
 }
 
 // The Delete branch dialog disables its Delete button from THIS field, before
@@ -7154,7 +7226,7 @@ func TestRemoveWorktreeFromDisk_DeletesCurrentHEADNotStampedBranch(t *testing.T)
 	wt, err := svc.Queries.GetWorktreeByID(context.Background(), "wt-stale-1")
 	require.NoError(t, err)
 
-	require.NoError(t, svc.removeWorktreeFromDisk(wt))
+	require.NoError(t, svc.removeWorktreeFromDisk(wt, false))
 
 	// The stamped (wrong) branch must still exist on the main repo.
 	_, mainExistsErr := gitutil.Output(context.Background(), repoDir, "rev-parse", "--verify", mainBranch)
