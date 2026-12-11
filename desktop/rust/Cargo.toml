@@ -72,7 +72,7 @@ objc2 = "0.6"
 # still need raw Win32 -- the force-kill path that used OpenProcess/TerminateProcess
 # is gone. The named-pipe transport itself is delegated to tokio's overlapped-I/O
 # client (see desktop/rust/src/main.rs).
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",
