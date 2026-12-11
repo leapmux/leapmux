@@ -1689,6 +1689,29 @@ func TestCloseTab_ForceWorktreeRemovalPolicy(t *testing.T) {
 		assert.DirExists(t, fx.wtDir)
 	})
 
+	t.Run("forced close with empty reviewed_force_reasons refuses dirty worktree and allows clean worktree", func(t *testing.T) {
+		t.Parallel()
+		dirtyFx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "force-empty-reasons-dirty")
+		require.NoError(t, os.WriteFile(filepath.Join(dirtyFx.wtDir, "dirty.txt"), []byte("dirty\n"), 0o600))
+		dirtyResp := closeTabAndWait(t, dirtyFx.svc, dirtyFx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(dirtyFx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, dirtyResp.GetWorktreeRemoval())
+		assert.Equal(t, "Worktree kept: it changed after the review", dirtyResp.GetFailureMessage())
+		assert.DirExists(t, dirtyFx.wtDir)
+
+		cleanFx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "force-empty-reasons-clean")
+		cleanResp := closeTabAndWait(t, cleanFx.svc, cleanFx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(cleanFx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, cleanResp.GetWorktreeRemoval())
+		assert.NoDirExists(t, cleanFx.wtDir)
+	})
+
 	t.Run("uninitialized submodule removed without force", func(t *testing.T) {
 		t.Parallel()
 		svc, d, _ := setupTestService(t)

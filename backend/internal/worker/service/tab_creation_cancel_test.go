@@ -581,12 +581,13 @@ func TestPendingTabCreationCancellationPersistsForceWorktreeRemoval(t *testing.T
 	require.Len(t, differentReasons.rejections(), 1)
 	assert.Equal(t, codeFailedPrecondition, differentReasons.rejections()[0].code)
 
-	// Replaying with matching ForceWorktreeRemoval and ReviewedForceReasons returns the recorded outcome.
+	// Replaying with matching ForceWorktreeRemoval and ReviewedForceReasons
+	// (including duplicates that normalize to the same set) returns the recorded outcome.
 	replayed := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
 		Tab:                  tab,
 		WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
 		ForceWorktreeRemoval: true,
-		ReviewedForceReasons: dirtyReason,
+		ReviewedForceReasons: []string{dirtyReason[0], dirtyReason[0]},
 	})
 	assert.True(t, proto.Equal(outcome, replayed))
 }

@@ -75,6 +75,16 @@ describe('closeTabOnWorker', () => {
       },
     ],
     [
+      'a non-forced REMOVE close omits reviewedForceReasons even when supplied',
+      {
+        action: WorktreeAction.REMOVE,
+        expectedHeadCommit: 'c1',
+        force: false,
+        reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
+      } as const,
+      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: 'c1', forceWorktreeRemoval: false },
+    ],
+    [
       'a REMOVE close of an unborn HEAD carries the empty pin',
       { action: WorktreeAction.REMOVE, expectedHeadCommit: '' } as const,
       { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: '', forceWorktreeRemoval: false },

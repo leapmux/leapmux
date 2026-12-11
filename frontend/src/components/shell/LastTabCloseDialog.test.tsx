@@ -730,4 +730,16 @@ describe('LastTabCloseDialog', () => {
     expect(screen.getByTestId('worktree-force-warning')).toBeInTheDocument()
     expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
   })
+
+  it('renders errorHint and suppresses the clean summary on an uninspected non-worktree branch prompt', () => {
+    renderDialog(makeState({
+      target: LastTabCloseTarget.BRANCH,
+      hasUncommittedChanges: false,
+      unpushedCommitCount: 0,
+      upstreamExists: true,
+      errorHint: 'The checkout defines local Git filters; working files were not inspected',
+    }))
+    expect(screen.getByText('The checkout defines local Git filters; working files were not inspected')).toBeInTheDocument()
+    expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+  })
 })

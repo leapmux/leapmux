@@ -3411,6 +3411,16 @@ func TestInspectLastTabClose_SubmoduleAndFilterSafety(t *testing.T) {
 		assert.True(t, brResp.GetGitState().GetHasUncommittedChanges())
 		assert.Equal(t, int32(1), brResp.GetGitState().GetDiffUntracked())
 		assert.NoFileExists(t, marker)
+
+		createAgentForPath(t, svc, "agent-main-submod", repo)
+		lastResp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-main-submod", "")
+		require.NoError(t, err)
+		assert.True(t, lastResp.GetShouldPrompt())
+		assert.Equal(t, leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH, lastResp.GetTarget())
+		assert.Empty(t, lastResp.GetErrorHint())
+		assert.True(t, lastResp.GetGitState().GetHasUncommittedChanges())
+		assert.Equal(t, int32(1), lastResp.GetGitState().GetDiffUntracked())
+		assert.NoFileExists(t, marker)
 	})
 }
 
