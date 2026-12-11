@@ -18,7 +18,7 @@ export function PanelLeftFilled(props: LucideProps) {
     <SidebarIcon
       {...props}
       divider="M9 3v18"
-      fill="M5 3H9V21H5A2 2 0 0 1 5 3Z"
+      fill="M5 3H9V21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3Z"
     />
   )
 }

@@ -1609,6 +1609,7 @@ export const DOM_SHARED_TEST_FILES = [
   'src/components/shell/SessionSelect.test.tsx',
   'src/components/shell/ShellSelector.test.tsx',
   'src/components/shell/SidebarElements.test.ts',
+  'src/components/shell/SidebarIcons.test.tsx',
   'src/components/shell/TabBusyDetails.test.tsx',
   'src/components/shell/TabParentPicker.test.tsx',
   'src/components/shell/TileActionsMenu.test.tsx',
