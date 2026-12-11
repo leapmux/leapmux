@@ -25,7 +25,24 @@
     {{- with .summary -}}
     <p class="lm-changelog-summary">{{ . | $.Page.RenderString (dict "display" "inline") }}</p>
     {{- end -}}
-    {{- with .highlights -}}
+    {{- with .sections -}}
+    <div class="lm-changelog-groups">
+      {{- range . -}}
+      <div class="lm-changelog-group">
+        {{- with .title -}}
+        <h3 class="lm-changelog-group-title">{{ . }}</h3>
+        {{- end -}}
+        {{- with .items -}}
+        <ul class="lm-changelog-highlights">
+          {{- range . -}}
+          <li>{{ . | $.Page.RenderString (dict "display" "inline") }}</li>
+          {{- end -}}
+        </ul>
+        {{- end -}}
+      </div>
+      {{- end -}}
+    </div>
+    {{- else with .highlights -}}
     <ul class="lm-changelog-highlights">
       {{- range . -}}
       <li>{{ . | $.Page.RenderString (dict "display" "inline") }}</li>

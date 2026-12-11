@@ -67,10 +67,22 @@
           {{- with .summary -}}
             {{- $clLines = $clLines | append . "" -}}
           {{- end -}}
-          {{- range .highlights -}}
-            {{- $clLines = $clLines | append (printf "- %s" .) -}}
+          {{- with .sections -}}
+            {{- range . -}}
+              {{- with .title -}}
+                {{- $clLines = $clLines | append (printf "### %s" .) "" -}}
+              {{- end -}}
+              {{- range .items -}}
+                {{- $clLines = $clLines | append (printf "- %s" .) -}}
+              {{- end -}}
+              {{- $clLines = $clLines | append "" -}}
+            {{- end -}}
+          {{- else with .highlights -}}
+            {{- range . -}}
+              {{- $clLines = $clLines | append (printf "- %s" .) -}}
+            {{- end -}}
+            {{- $clLines = $clLines | append "" -}}
           {{- end -}}
-          {{- $clLines = $clLines | append "" -}}
         {{- end -}}
       {{- end -}}
     {{- end -}}

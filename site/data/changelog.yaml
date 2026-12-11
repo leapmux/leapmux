@@ -6,6 +6,9 @@
 # `https://github.com/leapmux/leapmux/compare/<start_commit>...<end_commit>`
 # cover every commit in that milestone without gaps or overlap. Each entry's
 # `start_commit` equals the next (older) entry's `end_commit`.
+#
+# Entries list changes either under grouped `sections` (`title` + `items`) or a
+# flat `highlights` list for compact milestones.
 entries:
   - date: "2026-12-11"
     label: "2026-12-11"
@@ -13,18 +16,47 @@ entries:
     end_commit: "3b72676a7"
     title: "Live Browser Tabs, Artifacts Library, Zero-Install SSH, and Child Tabs"
     summary: "Drive live Chromium tabs alongside coding agents, save and preview rich Artifacts, connect to SSH hosts without pre-installing a Worker, and organize work with child tabs."
-    highlights:
-      - "Open live [Browser Tabs](/docs/using/browser/) hosted on a Worker so you and your coding agents can interact with the same web page. Drive them from the UI or `leapmux browser`, hand control between user and agent, pick elements with source-map context back into chat, capture screenshots, recordings, and downloads, or preview HTML, SVG, and PDF artifacts in offline browser tabs."
-      - "Save reports, interactive HTML previews, SVGs, multi-page PDFs, Mermaid diagrams, carousels, and raster comparisons as [Interactive Artifacts](/docs/using/interactive-artifacts/). Browse, filter, export, and promote workspace files or browser captures from the **Artifacts Library** and right sidebar, upload saved artifacts into browser forms, and scope OAuth or CLI tokens to `artifact:read` and `artifact:write`."
-      - "Connect to reachable Linux or macOS SSH hosts with no pre-installed Worker and no open inbound ports. LeapMux Desktop handles interactive SSH key passphrases, passwords, one-time codes, and security keys, and adds an opt-in local Worker for Remote-Hub sessions."
-      - "Nest spawned tabs under their parent as **child tabs**, navigate a flat-place sidebar tree without horizontal overflow, and triage pending requests across workspaces from the **Needs attention** section or `leapmux tab list --attention` / `leapmux tree --attention`. Mobile adds a dedicated app menu in the tab bar."
-      - "Set up CLI commands, shell completion, and bundled Agent Skills in one click from the Desktop banner, per-machine switches in **Preferences → Developer tools**, or `leapmux setup`. CLI commands automatically disable interactive prompts in agent and CI environments."
-      - "Syntax highlighting and diff views now run on Pierre (`@pierre/highlights` and `@pierre/diffs`) with inline word highlights and incremental gap expansion. Chat and `leapmux.dev` render interactive Mermaid diagrams, multi-slide carousels, and unified PanZoom dialogs."
-      - "Select code in chat or click gutter line numbers in the file viewer to copy or quote excerpts with file and line context. Markdown links support `#fragment` anchors and `:line` jumps, and `LEAPMUX_DIR` gives agents and terminals a repository-local scratch directory excluded from Git."
-      - "Steer any queued message immediately into a running turn or use **Send and steer** (`⌘Enter` / `Ctrl+Enter` to steer, `⌥⌘Enter` / `Ctrl+Alt+Enter` to queue). **Auto** effort is now an explicit choice, Antigravity supports `/swarm`, and agent-to-agent messages preserve slash commands verbatim."
-      - "Deleting a worktree now removes its merged branch, and worktree deletion and bulk tab close finish in the background without blocking dialogs. The scroll rail, `[ ↩ | ↑ | ↓ ]` episode header pill, and newest-first Outline align cleanly across desktop and phones, and terminal font size is configurable per account or device."
-      - "Worker channels now use signed hybrid P-521 + ML-KEM handshakes with automatic first-contact key pinning. Docker images run as non-root by default (including a `runtime-browser` variant), LeapMux follows the XDG Base Directory layout (`~/.local/share/leapmux` and `~/.config/leapmux`), and OAuth consent and loopback callback pages display the official LeapMux icon."
-      - "Removed the duplicate `--name` flag on `leapmux agent open`, `fork`, and `rename` in favor of `--title`, and added `leapmux auth login --with-token` for headless CI logins."
+    sections:
+      - title: "Browser & Artifacts"
+        items:
+          - "Open live [Browser Tabs](/docs/using/browser/) hosted on a Worker so you and your coding agents can drive the same web page from the UI or `leapmux browser`, hand control between user and agent, and capture screenshots, recordings, or downloads."
+          - "Pick page elements in a Browser tab to send source-map context and element crops directly into your chat draft."
+          - "Preview HTML, SVG, and PDF artifacts in hermetic offline Browser tabs with zero network egress, and upload saved artifacts into browser forms from the file chooser."
+          - "Save reports, interactive HTML previews, SVGs, multi-page PDFs, Mermaid diagrams, carousels, and raster comparisons as [Interactive Artifacts](/docs/using/interactive-artifacts/)."
+          - "Browse, filter, export, and promote workspace files or browser captures from the **Artifacts Library** and right sidebar, and scope OAuth or CLI tokens to `artifact:read` and `artifact:write`."
+      - title: "Workspaces, Sidebar & Tabs"
+        items:
+          - "Nest spawned tabs under their parent as **child tabs**, navigate a flat-place sidebar tree without horizontal overflow, and persist recently used workspaces and tile tabs in IndexedDB."
+          - "Triage pending requests across workspaces from the **Needs attention** sidebar section or `leapmux tab list --attention` and `leapmux tree --attention`."
+          - "Deleting a worktree now also removes its merged branch, and worktree deletion and bulk tab close finish in the background without blocking dialogs."
+          - "Mobile adds a dedicated app menu in the tab bar."
+      - title: "Chat, Code & File Viewer"
+        items:
+          - "Syntax highlighting and diff views now run on Pierre (`@pierre/highlights` and `@pierre/diffs`) with inline word highlights and incremental gap expansion."
+          - "Chat and `leapmux.dev` render interactive Mermaid diagrams, multi-slide carousels, and unified PanZoom dialogs without trapping transcript scrolling."
+          - "Select code in chat or click gutter line numbers in the file viewer to copy or quote excerpts with file and line context."
+          - "Markdown links support `#fragment` anchors and `:line` jumps in the file viewer."
+          - "Refined the scroll rail, merged `[ ↩ | ↑ | ↓ ]` navigation into one episode header pill, and sorted the Outline newest first on desktop and phones."
+      - title: "Agents, Input Queue & Terminal"
+        items:
+          - "Steer any queued message immediately into a running turn, or use **Send and steer** (`⌘Enter` / `Ctrl+Enter` to steer, `⌥⌘Enter` / `Ctrl+Alt+Enter` to queue)."
+          - "**Auto** effort is now an explicit choice instead of storing an unchosen default."
+          - "Antigravity CLI supports `/swarm` child rows, and agent-to-agent messages preserve slash commands verbatim."
+          - "Terminal font size is configurable per account or per device across open terminal tabs and the Quake terminal."
+          - "`LEAPMUX_DIR` gives agents and terminals a repository-local scratch directory excluded from Git."
+      - title: "SSH, Desktop & Developer Tools"
+        items:
+          - "Connect to reachable Linux or macOS SSH hosts with no pre-installed Worker and no open inbound ports."
+          - "LeapMux Desktop handles interactive SSH key passphrases, passwords, one-time codes, and security keys, and adds an opt-in local Worker for Remote-Hub sessions."
+          - "Set up CLI commands, shell completion, and bundled Agent Skills in one click from the Desktop banner, per-machine switches in **Preferences → Developer tools**, or `leapmux setup`."
+      - title: "CLI, Security & Operations"
+        items:
+          - "Worker channels use signed hybrid P-521 + ML-KEM handshakes with automatic first-contact key pinning."
+          - "Docker images run as a non-root user by default and include a `runtime-browser` variant."
+          - "LeapMux follows the XDG Base Directory layout (`~/.local/share/leapmux` and `~/.config/leapmux`)."
+          - "OAuth consent and loopback callback pages display the official LeapMux icon with Warm Precision styling."
+          - "Removed the duplicate `--name` flag on `leapmux agent open`, `fork`, and `rename` in favor of `--title`."
+          - "CLI commands disable interactive prompts automatically in agent and CI environments, and `leapmux auth login --with-token` supports headless logins."
 
   - date: "2026-11-30"
     label: "2026-11-30"
@@ -32,19 +64,29 @@ entries:
     end_commit: "028eeda2f"
     title: "Transcript Navigation, Interface Redesign, Tab Tunnels, and Homebrew"
     summary: "Search and jump through long agent transcripts, use a more consistent interface across LeapMux, open tunnels from tabs, and install LeapMux with Homebrew."
-    highlights:
-      - "Jump to prompts, turn outcomes, and errors anywhere in an agent transcript. Use the two-lane scroll rail with clickable previews, keyboard shortcuts, or touch controls. **Back** returns you to where you were reading."
-      - "Search prompts in the **Outline**, expand each prompt to see its turns, and filter for items that need your attention, errors, or reports. The Outline opens as a bottom sheet on phones."
-      - "If new messages arrive while you are away from a chat for at least 10 minutes, **New since** takes you to the first unread row. Scripts can list transcript landmarks with `leapmux agent landmarks`, which replaces `leapmux agent marks`."
-      - "Chat dividers and the scroll rail show consistent turn outcomes. Amp and Cline classify turn outcomes more reliably. Notifications from separate queued prompts stay in separate threads."
-      - "The app, desktop launcher, OAuth pages, and website share a design with higher-contrast text, clearer focus indicators, and consistent controls. The mobile `+` tab menu no longer closes as soon as it opens."
-      - "Run `leapmux tunnel forward` or `leapmux tunnel connect` from an agent or terminal tab. Reach a service on the current Worker or another Worker with the tab's existing credentials. See or stop tab tunnels in the Workers section."
-      - "Tunnels stay open when their credentials renew. Tab tunnels close when their tab closes."
-      - "Install the CLI or desktop app with Homebrew. On macOS and Linux, the install script verifies the download's SHA-256 checksum before installing the CLI. The download page updates after the Homebrew tap so it can point to the same release."
-      - "Find platform-specific installers, pages for every supported coding agent, and new workflow demos and comparison guides on the redesigned site. The [Transcript Navigation guide](/docs/using/transcript-navigation/) includes a walkthrough. LeapMux bookmarks added to the Apple Home Screen show the LeapMux icon."
-      - "The workspace layout stays steady when you switch tabs or send a message to an idle agent. A spinner shows when a control response is being applied."
-      - "Amp releases the input queue when a steered turn finishes, even if it cannot match the reply to an input. A delayed completion leaves newer turns active."
-      - "Improved tcsh startup at minute boundaries, terminal restoration after interrupted password prompts, and log rotation on Windows. Agent startup suppresses a spurious macOS shell warning from the PATH check."
+    sections:
+      - title: "Transcript Navigation"
+        items:
+          - "Jump to prompts, turn outcomes, and errors anywhere in an agent transcript using the two-lane scroll rail with clickable previews, keyboard shortcuts, or touch controls. **Back** returns you to where you were reading."
+          - "Search prompts in the **Outline**, expand each prompt to see its turns, and filter for items that need your attention, errors, or reports. The Outline opens as a bottom sheet on phones."
+          - "When new messages arrive while you are away from a chat for at least 10 minutes, **New since** takes you to the first unread row."
+          - "Scripts can list transcript landmarks with `leapmux agent landmarks`, which replaces `leapmux agent marks`."
+          - "Chat dividers and the scroll rail show consistent turn outcomes, Amp and Cline classify turn outcomes more reliably, and notifications from separate queued prompts stay in separate threads."
+      - title: "Tab Tunnels"
+        items:
+          - "Run `leapmux tunnel forward` or `leapmux tunnel connect` from an agent or terminal tab to reach a service on the current Worker or another Worker with the tab's existing credentials, and inspect or stop tab tunnels in the Workers section."
+          - "Tunnels stay open when their credentials renew, and tab tunnels close when their tab closes."
+      - title: "Interface & Website"
+        items:
+          - "The app, desktop launcher, OAuth pages, and website share a design with higher-contrast text, clearer focus indicators, and consistent controls."
+          - "The mobile `+` tab menu no longer closes as soon as it opens, the workspace layout stays steady when switching tabs or messaging an idle agent, and a spinner shows when a control response is being applied."
+          - "The redesigned site adds platform-specific installers, pages for every supported coding agent, new workflow demos, comparison guides, and the [Transcript Navigation guide](/docs/using/transcript-navigation/). LeapMux bookmarks added to the Apple Home Screen show the LeapMux icon."
+      - title: "Installation & Reliability"
+        items:
+          - "Install the CLI or desktop app with Homebrew. On macOS and Linux, the install script verifies the download's SHA-256 checksum before installing the CLI, and the download page updates after the Homebrew tap so it points to the same release."
+          - "Amp releases the input queue when a steered turn finishes, even if it cannot match the reply to an input, and a delayed completion leaves newer turns active."
+          - "Improved `tcsh` startup at minute boundaries, terminal restoration after interrupted password prompts, and log rotation on Windows."
+          - "Agent startup suppresses a spurious macOS shell warning from the PATH check."
 
   - date: "2026-11-29"
     label: "2026-11-29"

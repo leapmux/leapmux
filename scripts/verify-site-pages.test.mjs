@@ -1080,26 +1080,33 @@ describe('docs content regression guards', () => {
             start_commit: 'bbbbbbb',
             end_commit: 'ccccccc',
             title: 'Second',
+            sections: [
+              {
+                title: 'Group A',
+                items: ['Item 1'],
+              },
+            ],
           },
           {
             date: '2026-11-30',
             start_commit: 'aaaaaaa',
             end_commit: 'bbbbbbb',
             title: 'First',
+            highlights: ['Highlight 1'],
           },
         ],
       }))
       writeFileSync(
         join(dir, 'public/changelog/index.html'),
-        `<a class=lm-changelog-commits href=${repo}/compare/bbbbbbb...ccccccc>b</a><a href="${repo}/compare/aaaaaaa...bbbbbbb">a</a>`,
+        `<a class=lm-changelog-commits href=${repo}/compare/bbbbbbb...ccccccc>b</a><h3 class=lm-changelog-group-title>Group A</h3><a href="${repo}/compare/aaaaaaa...bbbbbbb">a</a>`,
       )
       writeFileSync(
         join(dir, 'public/changelog/index.md'),
-        `Commits: [\`bbbbbbb...ccccccc\`](${repo}/compare/bbbbbbb...ccccccc)\nCommits: [\`aaaaaaa...bbbbbbb\`](${repo}/compare/aaaaaaa...bbbbbbb)\n`,
+        `Commits: [\`bbbbbbb...ccccccc\`](${repo}/compare/bbbbbbb...ccccccc)\n\n### Group A\n\n- Item 1\n\nCommits: [\`aaaaaaa...bbbbbbb\`](${repo}/compare/aaaaaaa...bbbbbbb)\n`,
       )
       expect(verifyChangelogCommitRanges(join(dir, 'public'), yamlPath, repo)).toEqual([])
 
-      // Reject gaps, invalid SHAs, identical start/end commits, and missing rendered links.
+      // Reject gaps, invalid SHAs, identical start/end commits, empty groups, and missing rendered links/headings.
       writeFileSync(yamlPath, Bun.YAML.stringify({
         entries: [
           {
@@ -1107,12 +1114,16 @@ describe('docs content regression guards', () => {
             start_commit: 'ddddddd',
             end_commit: 'ddddddd',
             title: 'Gap and identical',
+            sections: [
+              { title: 'Missing Group', items: [] },
+            ],
           },
           {
             date: '2026-11-30',
             start_commit: 'not-hex',
             end_commit: 'bbbbbbb',
             title: 'Bad SHA',
+            highlights: ['One'],
           },
         ],
       }))
@@ -1121,6 +1132,9 @@ describe('docs content regression guards', () => {
       const errors = verifyChangelogCommitRanges(join(dir, 'public'), yamlPath, repo)
       expect(errors).toContain('site/data/changelog.yaml: entry[0] (2026-12-11) has identical start_commit and end_commit (ddddddd)')
       expect(errors).toContain('site/data/changelog.yaml: entry[0] (2026-12-11) start_commit (ddddddd) does not match older entry (2026-11-30) end_commit (bbbbbbb)')
+      expect(errors).toContain('site/data/changelog.yaml: entry[0] (2026-12-11) section[0] (Missing Group) has no items')
+      expect(errors).toContain('changelog/index.html: missing group heading "Missing Group" for entry[0] (2026-12-11)')
+      expect(errors).toContain('changelog/index.md: missing group heading "Missing Group" for entry[0] (2026-12-11)')
       expect(errors).toContain('site/data/changelog.yaml: entry[1] (2026-11-30) has invalid start_commit "not-hex"')
       expect(errors).toContain(`changelog/index.html: missing compare link ${repo}/compare/ddddddd...ddddddd for entry[0] (2026-12-11)`)
       expect(errors).toContain(`changelog/index.md: missing compare link ${repo}/compare/ddddddd...ddddddd for entry[0] (2026-12-11)`)

@@ -787,10 +787,11 @@ export function verifyChangelogCommitRanges(publicDir, changelogPath, repository
 
   const htmlPath = resolve(publicDir, 'changelog/index.html')
   const mdPath = resolve(publicDir, 'changelog/index.md')
-  const htmlHrefs = existsSync(htmlPath)
-    ? withDocument(readFileSync(htmlPath, 'utf8'), document => new Set(
-        Array.from(document.querySelectorAll('a[href]'), anchor => anchor.getAttribute('href')),
-      ))
+  const htmlState = existsSync(htmlPath)
+    ? withDocument(readFileSync(htmlPath, 'utf8'), document => ({
+        hrefs: new Set(Array.from(document.querySelectorAll('a[href]'), anchor => anchor.getAttribute('href'))),
+        groupTitles: new Set(Array.from(document.querySelectorAll('.lm-changelog-group-title'), heading => normalizeText(heading.textContent ?? ''))),
+      }))
     : null
   const md = existsSync(mdPath)
     ? readFileSync(mdPath, 'utf8')
@@ -820,8 +821,39 @@ export function verifyChangelogCommitRanges(publicDir, changelogPath, repository
       }
     }
 
+    const sections = Array.isArray(entry?.sections)
+      ? entry.sections
+      : null
+    const highlights = Array.isArray(entry?.highlights)
+      ? entry.highlights
+      : null
+    if (sections !== null && highlights !== null) {
+      errors.push(`site/data/changelog.yaml: ${label} must define either sections or highlights, not both`)
+    }
+    else if (sections !== null) {
+      if (sections.length === 0)
+        errors.push(`site/data/changelog.yaml: ${label} sections list is empty`)
+      for (let s = 0; s < sections.length; s++) {
+        const section = sections[s]
+        const title = typeof section?.title === 'string'
+          ? section.title.trim()
+          : ''
+        if (!title)
+          errors.push(`site/data/changelog.yaml: ${label} section[${s}] is missing a title`)
+        if (!Array.isArray(section?.items) || section.items.length === 0)
+          errors.push(`site/data/changelog.yaml: ${label} section[${s}] (${title || 'untitled'}) has no items`)
+        if (title && htmlState !== null && !htmlState.groupTitles.has(title))
+          errors.push(`changelog/index.html: missing group heading ${JSON.stringify(title)} for ${label}`)
+        if (title && md !== null && !md.includes(`### ${title}`))
+          errors.push(`changelog/index.md: missing group heading ${JSON.stringify(title)} for ${label}`)
+      }
+    }
+    else if (!highlights || highlights.length === 0) {
+      errors.push(`site/data/changelog.yaml: ${label} has neither sections nor highlights`)
+    }
+
     const compareURL = `${repo}/compare/${start}...${end}`
-    if (htmlHrefs !== null && !htmlHrefs.has(compareURL))
+    if (htmlState !== null && !htmlState.hrefs.has(compareURL))
       errors.push(`changelog/index.html: missing compare link ${compareURL} for ${label}`)
     if (md !== null && !md.includes(`](${compareURL})`))
       errors.push(`changelog/index.md: missing compare link ${compareURL} for ${label}`)
