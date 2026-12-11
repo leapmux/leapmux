@@ -155,7 +155,7 @@ runs:
         cache-to: ${{ inputs.save-caches == 'true' && format('type=gha,mode=min,ignore-error=true,scope={0}-browser-{1}', inputs.variant, inputs.arch) || '' }}
 
     - name: Setup Node.js for image tests
-      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: ${{ env.NODE_VERSION }}
 
