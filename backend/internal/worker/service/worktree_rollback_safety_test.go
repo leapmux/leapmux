@@ -293,3 +293,22 @@ func TestAutomaticWorktreeRollback_CleansAnUntrackedOwnedCreation(t *testing.T) 
 	_, err = svc.Queries.GetWorktreeByPath(t.Context(), plan.WorktreePath)
 	assert.ErrorIs(t, err, sql.ErrNoRows)
 }
+
+func TestAutomaticWorktreeRollback_PreservesLocalGitFilterWithoutRunningIt(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := canonicalRepoDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("tracked.txt filter=marker\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("tracked\n"), 0o600))
+	run(t, repo, "git", "add", ".gitattributes", "tracked.txt")
+	run(t, repo, "git", "commit", "-m", "Add filtered file")
+
+	result := createWorktreeForTest(t, svc, repo, "rollback-filter")
+	filter, marker := gitProgramMarker(t, "clean", "cat")
+	run(t, result.WorkingDir, "git", "config", "filter.marker.clean", filter)
+	require.NoError(t, os.Chtimes(filepath.Join(result.WorkingDir, "tracked.txt"), time.Unix(1, 0), time.Unix(1, 0)))
+
+	svc.rollbackCreatedWorktree(*result.Rollback.CreatedWorktree)
+	assert.DirExists(t, result.WorkingDir, "rollback must preserve worktree when local Git filters prevent safe inspection")
+	assert.NoFileExists(t, marker, "rollback must never execute local Git clean filters")
+}

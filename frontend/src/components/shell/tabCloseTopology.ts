@@ -343,6 +343,7 @@ export function startCheckoutRemoval(
   path: string,
   removalSelectionId: string,
   closingTabs: MessageInitShape<typeof TabIdentSchema>[],
+  force = false,
 ): void {
   void (async () => {
     try {
@@ -350,6 +351,7 @@ export function startCheckoutRemoval(
         path,
         removalSelectionId,
         closingTabs,
+        force,
       }, { waitWhileConnected: true, retryUnavailable: false })
       if (result.outcome === ReviewedWorktreeRemovalOutcome.CONFIRMED) {
         const cleanup = result.branchCleanup

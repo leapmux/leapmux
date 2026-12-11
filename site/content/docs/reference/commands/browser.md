@@ -113,6 +113,7 @@ leapmux browser close [flags]
 | Flag | Description |
 |---|---|
 | `--worktree string` | what happens to the git worktree when this is its last tab; required in that case (one of: keep, push, discard) |
+| `--force` | force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters |
 
 _Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 

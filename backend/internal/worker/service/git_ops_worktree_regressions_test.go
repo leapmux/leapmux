@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -586,4 +587,84 @@ func TestRemoveGitWorktreeReportsAKeptBranch(t *testing.T) {
 	assert.True(t, localBranchExists(t, repo, "feat-locked-ref"))
 	require.NotNil(t, response.GetBranchCleanup())
 	assert.True(t, strings.HasPrefix(response.GetBranchCleanup().GetKeptReason(), "Git could not delete the branch: "), response.GetBranchCleanup().GetKeptReason())
+}
+
+func TestRemoveGitWorktree_SubmodulesAndNestedTrackedWorktree(t *testing.T) {
+	t.Parallel()
+
+	t.Run("uninitialized submodule succeeds without force", func(t *testing.T) {
+		t.Parallel()
+		_, d, _ := setupTestService(t)
+		repo := testutil.NewGitRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
+		dir := addLinkedWorktree(t, repo, "feat-uninit-sub")
+
+		removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
+		assert.NoDirExists(t, dir)
+		assert.False(t, localBranchExists(t, repo, "feat-uninit-sub"))
+	})
+
+	t.Run("initialized submodule requires force without running clean filter", func(t *testing.T) {
+		t.Parallel()
+		_, d, _ := setupTestService(t)
+		repo, source := testutil.NewGitRepo(t), testutil.NewGitRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(source, ".gitattributes"), []byte("tracked.txt filter=marker\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(source, "tracked.txt"), []byte("tracked\n"), 0o600))
+		run(t, source, "git", "add", ".gitattributes", "tracked.txt")
+		run(t, source, "git", "commit", "-m", "Add filtered file")
+		run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, "vendor/lib")
+		run(t, repo, "git", "commit", "-m", "Add submodule")
+		dir := addLinkedWorktree(t, repo, "feat-init-sub")
+		run(t, dir, "git", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+		subDir := filepath.Join(dir, "vendor/lib")
+		filter, marker := gitProgramMarker(t, "clean", "cat")
+		run(t, subDir, "git", "config", "filter.marker.clean", filter)
+		require.NoError(t, os.Chtimes(filepath.Join(subDir, "tracked.txt"), time.Unix(1, 0), time.Unix(1, 0)))
+
+		refused := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: false})
+		require.Len(t, refused.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), refused.errors[0].code)
+		assert.Contains(t, refused.errors[0].message, `Initialized submodule "vendor/lib"`)
+		assert.DirExists(t, dir)
+		assert.NoFileExists(t, marker)
+
+		removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: true}))
+		assert.NoDirExists(t, dir)
+		assert.False(t, localBranchExists(t, repo, "feat-init-sub"))
+		assert.NoFileExists(t, marker)
+	})
+
+	t.Run("nested LeapMux-tracked worktree refused even with force", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		outerRepo, innerRepo := testutil.NewGitRepo(t), testutil.NewGitRepo(t)
+		outerDir := addLinkedWorktree(t, outerRepo, "outer-nested-test")
+		innerDir := filepath.Join(outerDir, "nested-tracked")
+		plan, err := svc.validateCreateWorktree(t.Context(), createWorktreeValidation{
+			workingDir: innerRepo, branch: "inner-nested-test", explicitPath: innerDir,
+		})
+		require.NoError(t, err)
+		_, err = svc.executeCreateWorktree(t.Context(), plan)
+		require.NoError(t, err)
+
+		w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: outerDir, Force: true})
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+		assert.Contains(t, w.errors[0].message, "contains another worktree")
+		assert.DirExists(t, outerDir)
+	})
+
+	t.Run("locked worktree refused even with force", func(t *testing.T) {
+		t.Parallel()
+		_, d, _ := setupTestService(t)
+		repo := testutil.NewGitRepo(t)
+		dir := addLinkedWorktree(t, repo, "feat-locked-force")
+		run(t, repo, "git", "worktree", "lock", "--reason", "pinned", dir)
+
+		w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: true})
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+		assert.Contains(t, w.errors[0].message, "locked")
+		assert.DirExists(t, dir)
+	})
 }

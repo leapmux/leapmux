@@ -41,6 +41,7 @@ describe('closeTabOnWorker', () => {
       worktreeAction: WorktreeAction.REMOVE,
       closeId: expect.any(String),
       expectedHeadCommit: REVIEWED_HEAD,
+      forceWorktreeRemoval: false,
     })
     expect(closeTab.mock.calls[0]?.[1].closeId).not.toBe('')
     expect(result?.worktreeRemoval).toBe(WorktreeRemovalOutcome.REMOVED)
@@ -54,14 +55,39 @@ describe('closeTabOnWorker', () => {
       { worktreeAction: WorktreeAction.KEEP },
     ],
     [
-      'a REMOVE close carries its pin',
+      'a REMOVE close carries its pin and force=false',
       { action: WorktreeAction.REMOVE, expectedHeadCommit: 'c1' } as const,
-      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: 'c1' },
+      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: 'c1', forceWorktreeRemoval: false },
+    ],
+    [
+      'a forced REMOVE close carries forceWorktreeRemoval=true and reviewedForceReasons',
+      {
+        action: WorktreeAction.REMOVE,
+        expectedHeadCommit: 'c1',
+        force: true,
+        reviewedForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      } as const,
+      {
+        worktreeAction: WorktreeAction.REMOVE,
+        expectedHeadCommit: 'c1',
+        forceWorktreeRemoval: true,
+        reviewedForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      },
+    ],
+    [
+      'a non-forced REMOVE close omits reviewedForceReasons even when supplied',
+      {
+        action: WorktreeAction.REMOVE,
+        expectedHeadCommit: 'c1',
+        force: false,
+        reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
+      } as const,
+      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: 'c1', forceWorktreeRemoval: false },
     ],
     [
       'a REMOVE close of an unborn HEAD carries the empty pin',
       { action: WorktreeAction.REMOVE, expectedHeadCommit: '' } as const,
-      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: '' },
+      { worktreeAction: WorktreeAction.REMOVE, expectedHeadCommit: '', forceWorktreeRemoval: false },
     ],
   ])('sends the exact request: %s', async (_label, worktree, expected) => {
     closeTab.mockImplementation(answerCloseTab({}))

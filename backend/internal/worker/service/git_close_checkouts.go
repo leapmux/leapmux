@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -290,7 +291,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 		row.Disposition = checkoutUnverified
 		row.ErrorHint = reviewedGitDiagnostic(err.Error())
 		if info.IsWorktree {
-			row.WorktreeRemovalBlockedReason = row.ErrorHint
+			row.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(row.ErrorHint)
 		}
 	}
 	var selection worktreeRemovalSelection
@@ -369,28 +370,42 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 			return
 		}
 	}
-	status, blocked, err := svc.readReviewedCheckoutStatus(ctx, info, containment)
+	policy, err := svc.evaluateWorktreeRemovalPolicy(ctx, info, containment, true)
 	if err != nil {
 		block(err)
 		return
 	}
-	row.WorktreeRemovalBlockedReason = reviewedGitDiagnostic(blocked)
-	if status == nil && blocked != "" {
-		block(errors.New(blocked))
+	if policy.containmentBlocked {
+		block(errors.New(policy.hardBlock))
 		return
 	}
-	snapshot, pushErr, err := reviewedCheckoutSnapshot(ctx, info, status)
+	if !info.IsWorktree {
+		if policy.statusSkipped {
+			block(errors.New(policy.firstUninspectedReason()))
+			return
+		}
+		if len(policy.initializedSubmodules) > 0 {
+			block(fmt.Errorf("this checkout has initialized submodule %q (its contents were not inspected)", policy.initializedSubmodules[0]))
+			return
+		}
+	}
+	snapshot, pushErr, err := reviewedCheckoutSnapshot(ctx, info, policy)
 	if err != nil {
 		block(err)
 		return
 	}
 	if info.IsWorktree {
-		if selectionErr == nil {
-			_, selectionErr = selection.verify(ctx)
-		}
-		if selectionErr != nil {
-			block(selectionErr)
-			return
+		if policy.hardBlock != "" {
+			row.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(reviewedGitDiagnostic(policy.hardBlock))
+		} else {
+			if selectionErr == nil {
+				_, selectionErr = selection.verify(ctx)
+			}
+			if selectionErr != nil {
+				block(selectionErr)
+				return
+			}
+			row.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 		}
 	}
 	if pushErr != nil {
@@ -403,7 +418,8 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 	if !inspection.prepare {
 		return
 	}
-	if info.IsWorktree && blocked == "" {
+	if info.IsWorktree && policy.hardBlock == "" {
+		selection.forceReasons = slices.Clone(policy.forceReasons)
 		row.RemovalSelectionId = svc.storeRemovalSelection(selection)
 	}
 	if row.GitState.GetCanPush() && row.Disposition == checkoutReview {
@@ -452,7 +468,7 @@ func populateCloseCheckoutItems(items []*leapmuxv1.TabCloseInspection, workingGr
 		gitState := checkout.GetGitState()
 		item.GitState = gitState
 		item.ShouldPrompt = checkout.GetDisposition() == checkoutReview &&
-			(gitState.GetHasUncommittedChanges() || gitState.GetComparison().GetAheadCount() > 0 || gitState.GetRemoteBranchMissing())
+			(gitState.GetHasUncommittedChanges() || gitState.GetComparison().GetAheadCount() > 0 || gitState.GetRemoteBranchMissing() || len(checkout.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()) > 0)
 		if checkout.GetDisposition() == checkoutUnverified {
 			if item.GetErrorHint() == "" {
 				item.ErrorHint = checkout.GetErrorHint()

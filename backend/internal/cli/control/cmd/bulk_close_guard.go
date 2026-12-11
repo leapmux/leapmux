@@ -277,12 +277,13 @@ func dirtyCloseReasonsFromReview(review *leapmuxv1.InspectTabsCloseResponse) ([]
 			continue
 		}
 		parts := dirtyStateParts(checkout.GetGitState())
-		if len(parts) > 0 {
+		forceReasons := extraWorktreeForceReasons(checkout.GetGitState(), checkout.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+		if len(parts) > 0 || len(forceReasons) > 0 {
 			var tabID string
 			if tabs := checkout.GetTabs(); len(tabs) > 0 {
 				tabID = tabs[0].GetTabId()
 			}
-			dirty = append(dirty, tabBusyReason{tabID: tabID, detail: formatDirtyCheckoutDetail(checkout.GetBranchName(), path, parts)})
+			dirty = append(dirty, tabBusyReason{tabID: tabID, detail: formatDirtyCheckoutDetail(checkout.GetBranchName(), path, parts, forceReasons)})
 		}
 	}
 	return dirty, errors.Join(probeErrors...)
@@ -342,7 +343,25 @@ func unavailableCommitComparisonDetail(failure leapmuxv1.GitCommitComparisonFail
 	}
 }
 
-func formatDirtyCheckoutDetail(branch, pathKey string, parts []string) string {
+// extraWorktreeForceReasons returns non-empty force-removal reasons that are
+// not already covered by GitState.HasUncommittedChanges.
+func extraWorktreeForceReasons(gs *leapmuxv1.BranchGitState, reasons []string) []string {
+	var extra []string
+	hasDirty := gs.GetHasUncommittedChanges()
+	for _, reason := range reasons {
+		reason = strings.TrimSpace(reason)
+		if reason == "" {
+			continue
+		}
+		if hasDirty && reason == "The worktree has uncommitted or untracked changes" {
+			continue
+		}
+		extra = append(extra, reason)
+	}
+	return extra
+}
+
+func formatDirtyCheckoutDetail(branch, pathKey string, parts, forceReasons []string) string {
 	label := "git checkout"
 	if branch != "" {
 		label = "branch " + branch
@@ -350,5 +369,12 @@ func formatDirtyCheckoutDetail(branch, pathKey string, parts []string) string {
 	if pathKey != "" {
 		label += " at " + pathKey
 	}
-	return label + " has " + strings.Join(parts, " and ")
+	switch {
+	case len(parts) > 0 && len(forceReasons) > 0:
+		return label + " has " + strings.Join(parts, " and ") + "; " + strings.Join(forceReasons, "; ")
+	case len(parts) > 0:
+		return label + " has " + strings.Join(parts, " and ")
+	default:
+		return label + ": " + strings.Join(forceReasons, "; ")
+	}
 }

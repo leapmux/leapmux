@@ -6,8 +6,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +22,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -41,11 +45,12 @@ func (svc *Service) reviewedRemovalTeardownWait() time.Duration {
 }
 
 type worktreeRemovalSelection struct {
-	owner    userid.UserID
-	identity selectedWorktreeIdentity
-	commonID worktreeDirectoryID
-	branch   string
-	head     string
+	owner        userid.UserID
+	identity     selectedWorktreeIdentity
+	commonID     worktreeDirectoryID
+	branch       string
+	head         string
+	forceReasons []worktreeForceReason
 }
 
 type worktreeRemovalSelections struct {
@@ -118,72 +123,370 @@ func (selection worktreeRemovalSelection) verify(ctx context.Context) (*gitPathI
 	return info, nil
 }
 
-// readReviewedCheckoutStatus checks containment, Gitlinks, filters and index
-// flags before running commands that read working files. The same status
-// supplies both removal eligibility and the user's change summary.
-func (svc *Service) readReviewedCheckoutStatus(ctx context.Context, info *gitPathInfo, containment worktreeContainment) (status []byte, blocked string, err error) {
+type worktreeForceReasonKind uint8
+
+const (
+	worktreeForceReasonUncommittedChanges worktreeForceReasonKind = iota + 1
+	worktreeForceReasonInitializedSubmodule
+	worktreeForceReasonNestedCheckout
+	worktreeForceReasonFilterConfigUnreadable
+	worktreeForceReasonLocalGitFilters
+	worktreeForceReasonSparseCheckout
+	worktreeForceReasonHiddenIndexFlags
+)
+
+type worktreeForceReason struct {
+	kind worktreeForceReasonKind
+	path string
+}
+
+func (r worktreeForceReason) String() string {
+	switch r.kind {
+	case worktreeForceReasonUncommittedChanges:
+		return "The worktree has uncommitted or untracked changes"
+	case worktreeForceReasonInitializedSubmodule:
+		return fmt.Sprintf("Initialized submodule %q (its contents were not inspected)", r.path)
+	case worktreeForceReasonNestedCheckout:
+		return fmt.Sprintf("Nested Git checkout %q (its contents were not inspected)", r.path)
+	case worktreeForceReasonFilterConfigUnreadable:
+		return "The Worker could not rule out executable Git filters; working files were not inspected"
+	case worktreeForceReasonLocalGitFilters:
+		return "The checkout defines local Git filters; working files were not inspected"
+	case worktreeForceReasonSparseCheckout:
+		return "The checkout uses sparse-checkout; LeapMux cannot verify all working files"
+	case worktreeForceReasonHiddenIndexFlags:
+		return "The Git index hides tracked files (skip-worktree or assume-unchanged)"
+	default:
+		return "working files were not inspected"
+	}
+}
+
+func formatWorktreeForceReasons(reasons []worktreeForceReason) []string {
+	if len(reasons) == 0 {
+		return nil
+	}
+	formatted := make([]string, len(reasons))
+	for i, reason := range reasons {
+		formatted[i] = reason.String()
+	}
+	return formatted
+}
+
+// worktreeRemovalPolicy classifies a checkout into a never-overridable hard
+// block or a set of forceable warnings, while collecting working-tree status
+// safely without executing untrusted local or submodule Git filters.
+type worktreeRemovalPolicy struct {
+	hardBlock             string
+	containmentBlocked    bool
+	forceReasons          []worktreeForceReason
+	status                []byte
+	statusSkipped         bool
+	uninspectedReasons    []worktreeForceReason
+	initializedSubmodules []string
+	hasStagedGitlinks     bool
+	hasMissingGitlinkDir  bool
+}
+
+type policyEvalOptions struct {
+	requireAttachedBranch bool
+	hardBlocksOnly        bool
+	needStatusDetails     bool
+	skipWorktreeLockCheck bool
+}
+
+func (p worktreeRemovalPolicy) firstUninspectedReason() string {
+	if len(p.uninspectedReasons) > 0 {
+		return p.uninspectedReasons[0].String()
+	}
+	return "working files were not inspected"
+}
+
+func isPathAtOrInside(rel string, roots []string) bool {
+	fold := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	for _, root := range roots {
+		if len(rel) == len(root) {
+			if (fold && strings.EqualFold(rel, root)) || (!fold && rel == root) {
+				return true
+			}
+			continue
+		}
+		if len(rel) > len(root) && rel[len(root)] == '/' {
+			prefix := rel[:len(root)]
+			if (fold && strings.EqualFold(prefix, root)) || (!fold && prefix == root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isDirEmpty(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	_, err = f.Readdirnames(1)
+	if errors.Is(err, io.EOF) {
+		return true, nil
+	}
+	return false, err
+}
+
+func worktreeRemovalBlockedVerdict(reason string) *leapmuxv1.WorktreeRemovalVerdict {
+	if reason == "" {
+		return nil
+	}
+	return &leapmuxv1.WorktreeRemovalVerdict{
+		State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{BlockedReason: reason},
+	}
+}
+
+func worktreeRemovalForceVerdict(reasons []string) *leapmuxv1.WorktreeRemovalVerdict {
+	if len(reasons) == 0 {
+		return nil
+	}
+	return &leapmuxv1.WorktreeRemovalVerdict{
+		State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+			ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{Reasons: reasons},
+		},
+	}
+}
+
+func forceReasonsCoveredBy(current, reviewed []worktreeForceReason) bool {
+	for _, reason := range current {
+		if !slices.Contains(reviewed, reason) {
+			return false
+		}
+	}
+	return true
+}
+
+func forceReasonStringsCoveredBy(current []worktreeForceReason, reviewed []string) bool {
+	for _, reason := range current {
+		if !slices.Contains(reviewed, reason.String()) {
+			return false
+		}
+	}
+	return true
+}
+
+func formatForceRemovalRequired(reasons []worktreeForceReason) string {
+	if len(reasons) == 0 {
+		return "force deletion is required"
+	}
+	return "force deletion is required: " + strings.Join(formatWorktreeForceReasons(reasons), "; ")
+}
+
+func (svc *Service) evaluateLiveWorktreeRemovalPolicy(ctx context.Context, info *gitPathInfo, opts policyEvalOptions) (worktreeRemovalPolicy, error) {
+	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, nil, nil)
+	if err != nil {
+		return worktreeRemovalPolicy{}, err
+	}
+	return svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, info, containment, opts)
+}
+
+// evaluateWorktreeRemovalPolicy checks containment, Gitlinks, local Git
+// filters, sparse-checkout settings, and hidden index flags before running
+// commands that read working files. Uninitialized submodules (empty stub
+// directories) do not block or require force deletion.
+func (svc *Service) evaluateWorktreeRemovalPolicy(ctx context.Context, info *gitPathInfo, containment worktreeContainment, requireAttachedBranch bool) (worktreeRemovalPolicy, error) {
+	return svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, info, containment, policyEvalOptions{
+		requireAttachedBranch: requireAttachedBranch,
+		needStatusDetails:     true,
+	})
+}
+
+func (svc *Service) evaluateWorktreeRemovalPolicyWithOptions(ctx context.Context, info *gitPathInfo, containment worktreeContainment, opts policyEvalOptions) (worktreeRemovalPolicy, error) {
 	if containment.blocked != nil {
-		return nil, "", containment.blocked
+		return worktreeRemovalPolicy{hardBlock: containment.blocked.Error(), containmentBlocked: true, statusSkipped: true}, nil
 	}
 	top := info.TopLevel
+	policy := worktreeRemovalPolicy{}
+	if info.IsWorktree && !opts.skipWorktreeLockCheck {
+		if opts.requireAttachedBranch && (info.BranchName == "" || info.HeadSHA == "") {
+			policy.hardBlock = "only an attached linked worktree can be deleted here"
+		} else {
+			reason, err := svc.worktreeRemovalBlockedReason(ctx, top, info)
+			if err != nil {
+				return worktreeRemovalPolicy{}, err
+			}
+			policy.hardBlock = reason
+		}
+	}
+	if opts.hardBlocksOnly || (!opts.needStatusDetails && policy.hardBlock != "") {
+		policy.statusSkipped = true
+		return policy, nil
+	}
+
 	// One full-index scan with `--stage -v -z` returns both the leading tag
 	// (`S`/lowercase for skip-worktree or assume-unchanged) and the mode
 	// (`160000 ` for gitlink submodules) per entry.
 	index, err := gitutil.Bytes(ctx, top, "ls-files", "--stage", "-v", "-z")
 	if err != nil {
-		return nil, "", fmt.Errorf("read the worktree index: %w", err)
+		return worktreeRemovalPolicy{}, fmt.Errorf("read the worktree index: %w", err)
 	}
+	var gitlinkPaths []string
+	hasHiddenIndexFlags := false
 	for record := range bytes.SplitSeq(index, []byte{0}) {
 		if len(record) == 0 {
 			continue
 		}
 		if len(record) > 2 && bytes.HasPrefix(record[2:], []byte("160000 ")) {
-			return nil, "", errors.New("this checkout has a submodule")
+			if _, pathBytes, ok := bytes.Cut(record, []byte{'\t'}); ok && len(pathBytes) > 0 {
+				gitlinkPaths = append(gitlinkPaths, filepath.ToSlash(string(pathBytes)))
+			}
 		}
 		tag := record[0]
 		if tag == 'S' || (tag >= 'a' && tag <= 'z') {
-			return nil, "", errors.New("the checkout has hidden tracked files in its Git index")
+			hasHiddenIndexFlags = true
 		}
 	}
-	cfg, err := readLocalGitConfigRegexp(ctx, top, `^(filter\..*\.(clean|process)|core\.sparsecheckout|index\.sparse)$`)
-	if err != nil {
-		return nil, "", errors.New("the Worker could not rule out executable Git filters")
+	if len(gitlinkPaths) > 1 {
+		slices.Sort(gitlinkPaths)
+		gitlinkPaths = slices.Compact(gitlinkPaths)
 	}
-	for key, value := range cfg {
-		if strings.HasPrefix(key, "filter.") {
-			return nil, "", errors.New("the Worker could not rule out executable Git filters")
-		}
-		switch strings.ToLower(value) {
-		case "false", "no", "off", "0":
+
+	// Inspect gitlink paths with plain filesystem calls only; never invoke git
+	// inside a submodule so submodule filters and configs cannot execute.
+	for _, rel := range gitlinkPaths {
+		fullPath := filepath.Join(top, filepath.FromSlash(rel))
+		st, statErr := os.Lstat(fullPath)
+		switch {
+		case errors.Is(statErr, os.ErrNotExist):
+			// A deleted submodule stub directory makes `git worktree remove`
+			// without `--force` fail with modified/untracked files.
+			policy.hasMissingGitlinkDir = true
+		case statErr == nil && st.IsDir():
+			empty, readErr := isDirEmpty(fullPath)
+			if readErr == nil && empty {
+				// Uninitialized submodule: empty stub directory on disk.
+			} else {
+				policy.initializedSubmodules = append(policy.initializedSubmodules, rel)
+			}
 		default:
-			return nil, "", errors.New("the Worker cannot verify a sparse checkout for deletion")
+			policy.initializedSubmodules = append(policy.initializedSubmodules, rel)
 		}
 	}
+
+	var nestedCheckouts []string
 	if info.IsWorktree {
-		if info.BranchName == "" || info.HeadSHA == "" {
-			return nil, "only an attached linked worktree can be deleted here", nil
+		for _, nestedRel := range containment.nestedGitPaths {
+			if isPathAtOrInside(nestedRel, policy.initializedSubmodules) {
+				continue
+			}
+			nestedCheckouts = append(nestedCheckouts, nestedRel)
 		}
-		reason, err := svc.worktreeRemovalBlockedReason(ctx, top, info)
-		if err != nil || reason != "" {
-			return nil, reason, err
+	}
+
+	cfg, cfgErr := readLocalGitConfigRegexp(ctx, top, `^(filter\..*\.(clean|process)|core\.sparsecheckout|index\.sparse)$`)
+	if cfgErr != nil {
+		policy.uninspectedReasons = append(policy.uninspectedReasons, worktreeForceReason{kind: worktreeForceReasonFilterConfigUnreadable})
+	} else {
+		hasLocalFilter := false
+		isSparse := false
+		for key, value := range cfg {
+			if strings.HasPrefix(key, "filter.") {
+				hasLocalFilter = true
+				continue
+			}
+			switch strings.ToLower(value) {
+			case "false", "no", "off", "0":
+			default:
+				isSparse = true
+			}
+		}
+		if hasLocalFilter {
+			policy.uninspectedReasons = append(policy.uninspectedReasons, worktreeForceReason{kind: worktreeForceReasonLocalGitFilters})
+		}
+		if isSparse {
+			policy.uninspectedReasons = append(policy.uninspectedReasons, worktreeForceReason{kind: worktreeForceReasonSparseCheckout})
 		}
 	}
-	status, err = gitutil.Bytes(ctx, top, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none")
-	if err != nil {
-		return nil, "", fmt.Errorf("read the worktree status: %w", err)
+	if hasHiddenIndexFlags {
+		policy.uninspectedReasons = append(policy.uninspectedReasons, worktreeForceReason{kind: worktreeForceReasonHiddenIndexFlags})
 	}
-	if info.IsWorktree && len(status) != 0 {
-		blocked = "the worktree has uncommitted changes"
+	policy.statusSkipped = len(policy.uninspectedReasons) > 0
+
+	hasUncommittedChanges := false
+	if !policy.statusSkipped {
+		untrackedFlag := "--untracked-files=normal"
+		if opts.needStatusDetails {
+			untrackedFlag = "--untracked-files=all"
+		}
+		status, err := gitutil.Bytes(ctx, top, "status", "--porcelain=v2", "-z", untrackedFlag, "--ignore-submodules=all")
+		if err != nil {
+			return worktreeRemovalPolicy{}, fmt.Errorf("read the worktree status: %w", err)
+		}
+		policy.status = status
+		// `--ignore-submodules=all` hides staged gitlink additions, updates, and
+		// deletions. Check the index against HEAD whenever status is empty so
+		// staged removal of the sole submodule is also caught without spawning
+		// an extra subprocess on already-dirty worktrees.
+		if len(status) == 0 {
+			if info.HeadSHA == "" {
+				if len(index) > 0 {
+					policy.hasStagedGitlinks = true
+				}
+			} else if diffErr := gitutil.Run(ctx, top, "diff-index", "--cached", "--quiet", "HEAD"); diffErr != nil {
+				if native := nativeGitExit(diffErr); native != nil && native.ExitCode() == 1 {
+					policy.hasStagedGitlinks = true
+				} else {
+					return worktreeRemovalPolicy{}, fmt.Errorf("read the worktree staged index: %w", diffErr)
+				}
+			}
+		}
+		hasUncommittedChanges = len(status) != 0 || policy.hasStagedGitlinks || policy.hasMissingGitlinkDir
 	}
-	return status, blocked, nil
+
+	if info.IsWorktree && policy.hardBlock == "" {
+		if hasUncommittedChanges {
+			policy.forceReasons = append(policy.forceReasons, worktreeForceReason{kind: worktreeForceReasonUncommittedChanges})
+		}
+		for _, rel := range policy.initializedSubmodules {
+			policy.forceReasons = append(policy.forceReasons, worktreeForceReason{kind: worktreeForceReasonInitializedSubmodule, path: rel})
+		}
+		for _, rel := range nestedCheckouts {
+			policy.forceReasons = append(policy.forceReasons, worktreeForceReason{kind: worktreeForceReasonNestedCheckout, path: rel})
+		}
+		policy.forceReasons = append(policy.forceReasons, policy.uninspectedReasons...)
+	}
+	return policy, nil
 }
 
 func (svc *Service) observeReviewedCheckout(ctx context.Context, top string, dirs, reviewRoots []string) (worktreeContainment, error) {
-	tracked, err := svc.Queries.ListTrackedWorktreePaths(ctx)
-	if err != nil {
-		return worktreeContainment{}, err
+	var tracked []string
+	if svc.Queries != nil {
+		var err error
+		tracked, err = svc.Queries.ListTrackedWorktreePaths(ctx)
+		if err != nil {
+			return worktreeContainment{}, err
+		}
+	}
+	// Include linked worktrees listed by Git itself so nested worktrees created
+	// outside LeapMux (including locked ones) remain hard-blocked even with --force.
+	if gitWorktrees, err := listGitWorktreePaths(ctx, top); err == nil {
+		tracked = append(tracked, gitWorktrees...)
 	}
 	return observeReviewedCheckoutWithTracked(ctx, top, dirs, tracked, reviewRoots)
+}
+
+func listGitWorktreePaths(ctx context.Context, top string) ([]string, error) {
+	info, err := queryGitPathInfo(ctx, top)
+	if err != nil || info.CommonDir == "" {
+		return nil, err
+	}
+	entries, err := listRepositoryWorktrees(ctx, gitutil.Repository{GitDir: info.CommonDir})
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if p := entry.GetPath(); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
 }
 
 func observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, tracked, reviewRoots []string) (worktreeContainment, error) {
@@ -193,29 +496,60 @@ func observeReviewedCheckoutWithTracked(ctx context.Context, top string, dirs, t
 	return observeWorktreeContainment(ctx, top, dirs, protected)
 }
 
-func reviewedCheckoutSnapshot(ctx context.Context, info *gitPathInfo, status []byte) (branchSnapshot, error, error) {
-	snapshot := branchSnapshot{hasChanges: len(status) != 0}
+func reviewedCheckoutSnapshot(ctx context.Context, info *gitPathInfo, policy worktreeRemovalPolicy) (branchSnapshot, error, error) {
+	snapshot := branchSnapshot{}
 	hasTrackedChanges := false
-	for _, entry := range parseStatusV2(status) {
-		if entry.GetUnstagedStatus() == leapmuxv1.GitFileStatusCode_GIT_FILE_STATUS_CODE_UNTRACKED {
-			snapshot.diffUntracked++
-		} else {
-			hasTrackedChanges = true
+	if !policy.statusSkipped {
+		snapshot.hasChanges = len(policy.status) != 0 || policy.hasStagedGitlinks || policy.hasMissingGitlinkDir
+		for _, entry := range parseStatusV2(policy.status) {
+			if entry.GetUnstagedStatus() == leapmuxv1.GitFileStatusCode_GIT_FILE_STATUS_CODE_UNTRACKED {
+				snapshot.diffUntracked++
+			} else {
+				hasTrackedChanges = true
+			}
 		}
 	}
-	if hasTrackedChanges {
-		diffArgs := []string{"--shortstat", "HEAD"}
-		if info.HeadSHA == "" {
-			diffArgs[1] = "--cached"
-		}
-		diff, err := gitutil.DiffBytes(ctx, info.TopLevel, diffArgs...)
-		if err != nil {
-			return snapshot, nil, fmt.Errorf("read the worktree change counts: %w", err)
-		}
-		snapshot.diffAdded, snapshot.diffDeleted = parseDiffShortstat(string(diff))
+	var (
+		diffErr error
+		pushErr error
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	if !policy.statusSkipped && hasTrackedChanges {
+		g.Go(func() error {
+			if info.HeadSHA != "" {
+				diff, err := gitutil.DiffBytes(gctx, info.TopLevel, "--shortstat", "--ignore-submodules=all", "HEAD")
+				if err != nil {
+					diffErr = fmt.Errorf("read the worktree change counts: %w", err)
+					return nil
+				}
+				snapshot.diffAdded, snapshot.diffDeleted = parseDiffShortstat(string(diff))
+				return nil
+			}
+			staged, err := gitutil.DiffBytes(gctx, info.TopLevel, "--shortstat", "--ignore-submodules=all", "--cached")
+			if err != nil {
+				diffErr = fmt.Errorf("read the worktree change counts: %w", err)
+				return nil
+			}
+			unstaged, err := gitutil.DiffBytes(gctx, info.TopLevel, "--shortstat", "--ignore-submodules=all")
+			if err != nil {
+				diffErr = fmt.Errorf("read the worktree change counts: %w", err)
+				return nil
+			}
+			sa, sd := parseDiffShortstat(string(staged))
+			ua, ud := parseDiffShortstat(string(unstaged))
+			snapshot.diffAdded = sa + ua
+			snapshot.diffDeleted = sd + ud
+			return nil
+		})
 	}
-	var pushErr error
-	snapshot.push, pushErr = pushStatusForPath(ctx, info.TopLevel, info.BranchName)
+	g.Go(func() error {
+		snapshot.push, pushErr = pushStatusForPath(gctx, info.TopLevel, info.BranchName)
+		return nil
+	})
+	_ = g.Wait()
+	if diffErr != nil {
+		return snapshot, nil, diffErr
+	}
 	return snapshot, pushErr, nil
 }
 
@@ -260,7 +594,7 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 		if err != nil {
 			return err
 		}
-		if err := svc.verifyReviewedRemovalEligibility(ctx, info, true); err != nil {
+		if err := svc.verifyReviewedRemovalEligibility(ctx, info, true, request.GetForce(), selection.forceReasons); err != nil {
 			return err
 		}
 		if _, err := selection.verify(ctx); err != nil {
@@ -272,11 +606,11 @@ func (svc *Service) removeReviewedWorktree(ctx context.Context, caller channel.C
 		repository := gitutil.Repository{GitDir: info.CommonDir}
 		run := svc.reviewedWorktreeRemoveRun
 		if run == nil {
-			run = func(ctx context.Context, repository gitutil.Repository, path string) error {
-				return repository.Run(ctx, "worktree", "remove", path)
+			run = func(ctx context.Context, repository gitutil.Repository, path string, force bool) error {
+				return repository.Run(ctx, worktreeRemoveArgs(path, force)...)
 			}
 		}
-		if err := run(ctx, repository, info.TopLevel); err != nil {
+		if err := run(ctx, repository, info.TopLevel, request.GetForce()); err != nil {
 			response = &leapmuxv1.RemoveReviewedWorktreeResponse{
 				Outcome:   leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_UNCERTAIN,
 				ErrorHint: reviewedGitDiagnostic(err.Error()),
@@ -417,7 +751,7 @@ func reviewedGitDiagnostic(detail string) string {
 	return truncateGitDiagnostic(firstLine, maxDegradedHintDetail)
 }
 
-func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *gitPathInfo, final bool) error {
+func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *gitPathInfo, final, force bool, reviewedForceReasons []worktreeForceReason) error {
 	// Retirement records its pending reference before it removes the live row.
 	// Read live first so that a concurrent close appears in at least one set.
 	var liveDirs []string
@@ -460,12 +794,21 @@ func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *
 			}
 		}
 	}
-	_, blocked, err := svc.readReviewedCheckoutStatus(ctx, info, containment)
+	policy, err := svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, info, containment, policyEvalOptions{
+		requireAttachedBranch: true,
+		needStatusDetails:     false,
+	})
 	if err != nil {
 		return err
 	}
-	if blocked != "" {
-		return errors.New(blocked)
+	if policy.hardBlock != "" {
+		return errors.New(policy.hardBlock)
+	}
+	if !force && len(policy.forceReasons) > 0 {
+		return errors.New(formatForceRemovalRequired(policy.forceReasons))
+	}
+	if force && !forceReasonsCoveredBy(policy.forceReasons, reviewedForceReasons) {
+		return errors.New("the checkout state changed after review. Review it again before deleting it")
 	}
 	return nil
 }
@@ -506,9 +849,9 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		return nil, err
 	}
 	if !info.IsWorktree {
-		// The first discovery is authoritative here. An empty hint keeps the
-		// ordinary inspection from starting a snapshot for a stale branch.
-		return svc.inspectBranchDeletionWithPathInfo(ctx, path, "", info)
+		// The first discovery is authoritative here; pass it directly to avoid
+		// probing the checkout path a second time.
+		return svc.inspectBranchDeletionWithPathInfo(ctx, path, info)
 	}
 	response := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: true, WorktreePath: info.TopLevel, BranchName: branchOrShortSHA(info),
@@ -522,55 +865,59 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		return nil, err
 	}
 	selection, selectionErr := captureRemovalSelection(caller.UserID, info)
-	if selectionErr != nil {
-		response.WorktreeRemovalBlockedReason = selectionErr.Error()
-		return response, nil
-	}
 	retiring, err := svc.retiringWorktreeTabs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	dirs, err := worktreeReferenceDirs(retiring)
 	if err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
 	}
 	dirs = append(dirs, svc.QuakeTerminals.removalReferenceDirs(false)...)
 	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, dirs, nil)
 	if err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
 	}
 	for _, dir := range dirs {
 		if containment.matched[dir] {
-			response.WorktreeRemovalBlockedReason = "a tab that uses this checkout is still stopping"
+			response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("a tab that uses this checkout is still stopping")
 			return response, nil
 		}
 	}
-	status, blocked, err := svc.readReviewedCheckoutStatus(ctx, info, containment)
+	policy, err := svc.evaluateWorktreeRemovalPolicy(ctx, info, containment, true)
 	if err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
 	}
-	response.WorktreeRemovalBlockedReason = blocked
-	if status != nil || blocked == "" {
-		snapshot, _, err := reviewedCheckoutSnapshot(ctx, info, status)
+	blockedReason := policy.hardBlock
+	if selectionErr != nil && blockedReason == "" {
+		blockedReason = selectionErr.Error()
+	}
+	if !policy.statusSkipped || policy.hardBlock == "" {
+		snapshot, _, err := reviewedCheckoutSnapshot(ctx, info, policy)
 		if err != nil {
 			return nil, err
 		}
 		response.GitState = snapshot.toProto(info.BranchName)
 	}
-	if _, err := selection.verify(ctx); err != nil {
-		response.WorktreeRemovalBlockedReason = err.Error()
-		response.GitState = nil
+	if selectionErr == nil {
+		if _, err := selection.verify(ctx); err != nil {
+			blockedReason = err.Error()
+			response.GitState = nil
+		}
 	}
-	if response.WorktreeRemovalBlockedReason != "" {
+	if blockedReason != "" {
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(blockedReason)
 		return response, nil
 	}
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_GIT_WRITE) {
-		response.WorktreeRemovalBlockedReason = "Deleting a worktree requires Git write access"
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("Deleting a worktree requires Git write access")
 		return response, nil
 	}
+	response.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
+	selection.forceReasons = slices.Clone(policy.forceReasons)
 	response.RemovalSelectionId = svc.storeRemovalSelection(selection)
 	return response, nil
 }

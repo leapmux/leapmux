@@ -12,10 +12,25 @@ import {
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, chooseGitMode, fillWorkspaceTitle, loginViaToken, openNewWorkspaceDialogAt, openWorkspace, submitNewWorkspaceDialog, waitForWorkspaceReady } from './helpers/ui'
+import { agentTabs, branchGroupRow, chooseGitMode, clickBranchMenuItem, fillWorkspaceTitle, loginViaToken, openNewWorkspaceDialogAt, openWorkspace, submitNewWorkspaceDialog, waitForWorkspaceReady } from './helpers/ui'
 import { closeAgentViaAPI, closeTerminalViaAPI, inspectLastTabCloseViaAPI, pushBranchViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
+import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, git, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
+
+function createGitRepoWithSubmodule(dataDir: string, name: string): string {
+  const subRepo = createGitRepo(dataDir, `${name}-sub`)
+  const mainRepo = createGitRepo(dataDir, name)
+  git(mainRepo, [
+    '-c',
+    'protocol.file.allow=always',
+    'submodule',
+    'add',
+    subRepo,
+    'vendor/lib',
+  ])
+  git(mainRepo, ['commit', '-m', 'add submodule'])
+  return mainRepo
+}
 
 test.describe('Worktree Lifecycle', () => {
   test('create workspace with worktree via UI', async ({
@@ -345,11 +360,16 @@ test.describe('Worktree Lifecycle', () => {
     // Dialog should show the branch name
     await expect(closeDialog.getByText('cancel-branch', { exact: true })).toBeVisible()
 
-    // Click "Delete worktree" once — should arm the button (show "Confirm?"),
-    // not remove. The button names what it destroys, so a worktree prompt
-    // spells it out rather than offering a bare "Delete".
-    await closeDialog.getByRole('button', { name: 'Delete worktree' }).click()
-    await expect(closeDialog.getByRole('button', { name: 'Confirm?' })).toBeVisible()
+    // Dirty worktrees require force confirmation before arming deletion.
+    const forceDeleteBtn = closeDialog.getByRole('button', { name: 'Force delete worktree' })
+    await expect(forceDeleteBtn).toBeDisabled()
+    await closeDialog.getByRole('checkbox').check()
+    await expect(forceDeleteBtn).toBeEnabled()
+
+    // Click "Force delete worktree" once — should arm the button (show "Confirm force delete?"),
+    // not remove.
+    await forceDeleteBtn.click()
+    await expect(closeDialog.getByRole('button', { name: 'Confirm force delete?' })).toBeVisible()
 
     // Dialog should still be open, tab should still be present
     await expect(closeDialog).toBeVisible()
@@ -364,7 +384,7 @@ test.describe('Worktree Lifecycle', () => {
       throw new Error('Cancel has no visible rectangle.')
     await page.mouse.move(cancelRect.x + cancelRect.width / 2, cancelRect.y + cancelRect.height / 2)
     await page.mouse.down()
-    await expect(closeDialog.getByRole('button', { name: 'Delete worktree' })).toBeVisible()
+    await expect(closeDialog.getByRole('button', { name: 'Force delete worktree' })).toBeVisible()
     await page.mouse.up()
 
     // Dialog should close
@@ -420,12 +440,18 @@ test.describe('Worktree Lifecycle', () => {
     await expect(page.getByRole('dialog').getByTestId('last-tab-delete-consequence'))
       .toHaveText('Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.')
 
-    // Click the dangerous action once — should arm the button (show "Confirm?")
-    await page.getByRole('button', { name: 'Delete worktree' }).click()
-    await expect(page.getByRole('button', { name: 'Confirm?' })).toBeVisible()
+    // Dirty worktrees require the force-delete acknowledgment checkbox before arming.
+    const forceDeleteBtn = page.getByRole('button', { name: 'Force delete worktree' })
+    await expect(forceDeleteBtn).toBeDisabled()
+    await page.getByRole('dialog').getByRole('checkbox').check()
+    await expect(forceDeleteBtn).toBeEnabled()
 
-    // Click "Confirm?" to actually remove
-    await page.getByRole('button', { name: 'Confirm?' }).click()
+    // Click the dangerous action once — should arm the button (show "Confirm force delete?")
+    await forceDeleteBtn.click()
+    await expect(page.getByRole('button', { name: 'Confirm force delete?' })).toBeVisible()
+
+    // Click "Confirm force delete?" to actually remove
+    await page.getByRole('button', { name: 'Confirm force delete?' }).click()
 
     // Dialog closes and tab is removed
     await expect(page.getByRole('heading', { name: 'Close Last Tab' })).not.toBeVisible()
@@ -565,5 +591,134 @@ test.describe('Worktree Lifecycle', () => {
 
     // Branch should also still exist
     expect(branchExists(repoDir, 'keep-branch')).toBe(true)
+  })
+
+  test('delete branch (worktree variant) removes a worktree with an uninitialized submodule without force', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepoWithSubmodule(dataDir, 'test-repo-uninit-submod')
+
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Uninit Submod WS',
+      repoDir,
+      'uninit-submod-branch',
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
+    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+
+    const deleteBtn = dialog.getByRole('button', { name: 'Delete worktree' })
+    await expect(deleteBtn).toBeEnabled()
+    await deleteBtn.click()
+    await dialog.getByRole('button', { name: 'Confirm?' }).click()
+
+    await expect(dialog).not.toBeVisible()
+    await waitForPathDeleted(worktreeDir)
+    await expect.poll(() => branchExists(repoDir, 'uninit-submod-branch')).toBe(false)
+  })
+
+  test('delete branch (worktree variant) requires force confirmation for an initialized submodule and removes it', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepoWithSubmodule(dataDir, 'test-repo-init-submod-branch')
+
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Init Submod Branch WS',
+      repoDir,
+      'init-submod-branch',
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+    git(worktreeDir, [
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'update',
+      '--init',
+    ])
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Delete worktree...')
+    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()
+
+    const forceDeleteBtn = dialog.getByRole('button', { name: 'Force delete worktree' })
+    await expect(forceDeleteBtn).toBeDisabled()
+    await dialog.getByRole('checkbox').check()
+    await expect(forceDeleteBtn).toBeEnabled()
+
+    await forceDeleteBtn.click()
+    await dialog.getByRole('button', { name: 'Confirm force delete?' }).click()
+
+    await expect(dialog).not.toBeVisible()
+    await waitForPathDeleted(worktreeDir)
+    await expect.poll(() => branchExists(repoDir, 'init-submod-branch')).toBe(false)
+  })
+
+  test('last tab close dialog requires force confirmation for an initialized submodule and removes it', async ({
+    page,
+    leapmuxServer,
+  }) => {
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const repoDir = createGitRepoWithSubmodule(dataDir, 'test-repo-init-submod-last-tab')
+
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Init Submod Last Tab WS',
+      repoDir,
+      'init-submod-last-tab',
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+    git(worktreeDir, [
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'update',
+      '--init',
+    ])
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+
+    const agentTab = agentTabs(page)
+    await expect(agentTab).toBeVisible()
+    await agentTab.locator('[data-testid="tab-close"]').dispatchEvent('click')
+
+    const dialog = page.getByRole('dialog', { name: 'Close Last Tab' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()
+
+    const forceDeleteBtn = dialog.getByRole('button', { name: 'Force delete worktree' })
+    await expect(forceDeleteBtn).toBeDisabled()
+    await dialog.getByRole('checkbox').check()
+    await expect(forceDeleteBtn).toBeEnabled()
+
+    await forceDeleteBtn.click()
+    await dialog.getByRole('button', { name: 'Confirm force delete?' }).click()
+
+    await expect(dialog).not.toBeVisible()
+    await expect(agentTab).not.toBeVisible()
+    await waitForPathDeleted(worktreeDir)
+    await expect.poll(() => branchExists(repoDir, 'init-submod-last-tab')).toBe(false)
   })
 })

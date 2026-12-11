@@ -348,7 +348,7 @@ type Service struct {
 	reviewedPushCAFile string
 	// Tests can synchronize the native invocation or supply its result.
 	beforeReviewedPushLaunch           func()
-	reviewedWorktreeRemoveRun          func(context.Context, gitutil.Repository, string) error
+	reviewedWorktreeRemoveRun          func(context.Context, gitutil.Repository, string, bool) error
 	beforeReviewedTrackingRetirementFn func()
 	// archiveTabLocks serializes one tab's whole archive lifecycle -- the flag
 	// write AND the process teardown or resume that follows it -- keyed by tab.

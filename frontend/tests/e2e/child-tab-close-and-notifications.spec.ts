@@ -106,7 +106,9 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('region', { name: 'Activity for Child agent' })).toBeVisible()
   await expect(dialog.getByText('Debug shell', { exact: true })).toBeVisible()
-  await expect(dialog.getByRole('group', { name: 'debug-branch' }).getByRole('radio', { name: 'Delete worktree' })).toBeDisabled()
+  const debugGroup = dialog.getByRole('group', { name: 'debug-branch' })
+  await expect(debugGroup.getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
+  await expect(debugGroup.getByRole('radio', { name: 'Force delete' })).toBeEnabled()
   const checkout = dialog.getByRole('group', { name: 'child-branch' })
   await checkout.getByRole('radio', { name: 'Delete worktree' }).click()
   await expect(checkout.getByText('Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.')).toBeVisible()
@@ -391,7 +393,7 @@ test('states an unverified file checkout once and closes without removing a chec
   const dialog = page.getByRole('dialog', { name: 'Close tabs' })
   const workingRow = dialog.getByRole('group', { name: 'unverified-working' })
   const fileRow = dialog.getByRole('group', { name: 'main' })
-  const reason = 'the checkout has hidden tracked files in its Git index'
+  const reason = 'The Git index hides tracked files (skip-worktree or assume-unchanged)'
   await expect(dialog.getByText(reason)).toHaveCount(1)
   await expect(fileRow.getByText(reason)).toBeVisible()
   await expect(fileRow.getByText('1 tab uses this checkout')).toBeVisible()

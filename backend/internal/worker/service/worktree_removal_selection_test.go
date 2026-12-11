@@ -37,7 +37,7 @@ func TestReviewedWorktreeRemovalKeepsObservedNewFilesAndDeletesTheBranch(t *test
 	ctx := t.Context()
 	info, err := queryGitPathInfo(ctx, worktree.WorkingDir)
 	require.NoError(t, err)
-	require.NoError(t, svc.verifyReviewedRemovalEligibility(ctx, info, true))
+	require.NoError(t, svc.verifyReviewedRemovalEligibility(ctx, info, true, false, nil))
 	owner := svc.RegisteredBy()
 	caller := channel.LocalAgentCaller(owner)
 	selection := storeWorktreeRemovalTestSelection(t, svc, owner, info)
@@ -108,23 +108,38 @@ func TestReviewedWorktreeRemovalWaitsForRetiringTerminal(t *testing.T) {
 	require.NoDirExists(t, worktree.WorkingDir)
 }
 
-func TestReviewedWorktreeDeletionReportsDirtyCheckoutWithoutPreparingRemoval(t *testing.T) {
+func TestReviewedWorktreeDeletionReportsDirtyCheckoutAsForceable(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
+	ctx := t.Context()
 	repo := initRepo(t)
 	worktree := createWorktreeForTest(t, svc, repo, "dirty-for-review")
 	file := filepath.Join(worktree.WorkingDir, "untracked.txt")
 	require.NoError(t, os.WriteFile(file, []byte("keep me\n"), 0o600))
-	require.NoError(t, gitutil.Run(t.Context(), worktree.WorkingDir, "config", "status.showUntrackedFiles", "no"))
+	require.NoError(t, gitutil.Run(ctx, worktree.WorkingDir, "config", "status.showUntrackedFiles", "no"))
 	caller := channel.LocalAgentCaller(svc.RegisteredBy())
-	response, err := svc.inspectReviewedBranchDeletion(t.Context(), caller, worktree.WorkingDir)
+	response, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
 	require.NoError(t, err)
 	require.Equal(t, "dirty-for-review", response.GetBranchName())
 	require.True(t, response.GetGitState().GetHasUncommittedChanges())
 	require.Equal(t, int32(1), response.GetGitState().GetDiffUntracked())
-	require.Contains(t, response.GetWorktreeRemovalBlockedReason(), "uncommitted changes")
-	require.Empty(t, response.GetRemovalSelectionId())
+	require.Empty(t, response.GetWorktreeRemovalVerdict().GetBlockedReason())
+	require.NotEmpty(t, response.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+	require.Contains(t, strings.Join(response.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(), "; "), "uncommitted or untracked changes")
+	require.NotEmpty(t, response.GetRemovalSelectionId())
+
+	refused := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: worktree.WorkingDir, RemovalSelectionId: response.GetRemovalSelectionId(), Force: false,
+	}, worktree.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
 	require.FileExists(t, file)
+
+	confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: worktree.WorkingDir, RemovalSelectionId: response.GetRemovalSelectionId(), Force: true,
+	}, worktree.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, confirmed.GetOutcome(), confirmed)
+	require.NoDirExists(t, worktree.WorkingDir)
+	assert.False(t, localBranchExists(t, repo, "dirty-for-review"))
 }
 
 func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t *testing.T) {
@@ -185,9 +200,9 @@ func TestReviewedRemovalAndInterruptedCreationPreserveTheFirstAdmittedCheckout(t
 			}
 
 			if removeFirst {
-				svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string) error {
+				svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string, force bool) error {
 					hold()
-					return repo.Run(ctx, "worktree", "remove", path)
+					return repo.Run(ctx, worktreeRemoveArgs(path, force)...)
 				}
 				svc.worktreeLifecycle.beforeCreationAdmissionFn = func() { close(contender) }
 				go remove()
@@ -311,14 +326,14 @@ func TestReviewedRemovalDoesNotBlockUnrelatedWorkspaceCreation(t *testing.T) {
 	release := make(chan struct{})
 	allow := sync.OnceFunc(func() { close(release) })
 	defer allow()
-	svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string) error {
+	svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string, force bool) error {
 		close(entered)
 		select {
 		case <-release:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		return repo.Run(ctx, "worktree", "remove", path)
+		return repo.Run(ctx, worktreeRemoveArgs(path, force)...)
 	}
 	removed := make(chan *leapmuxv1.RemoveReviewedWorktreeResponse, 1)
 	go func() {
@@ -392,13 +407,72 @@ func TestReviewedRemovalDoesNotRunASubmoduleCleanFilter(t *testing.T) {
 	caller := channel.LocalAgentCaller(owner)
 	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
 	require.NoError(t, err)
-	require.Empty(t, review.GetRemovalSelectionId())
-	require.NotEmpty(t, review.GetWorktreeRemovalBlockedReason())
-	request := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: checkout.WorkingDir, RemovalSelectionId: token}
-	result := svc.removeReviewedWorktree(ctx, caller, request, checkout.WorkingDir)
-	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
+	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+	require.NotEmpty(t, review.GetRemovalSelectionId())
+	require.Contains(t, strings.Join(review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(), "; "), `Initialized submodule "submodule"`)
+	require.NoFileExists(t, marker)
+
+	// Non-forced removal with a pre-submodule token or the new token must refuse without running the filter.
+	refusedOld := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: checkout.WorkingDir, RemovalSelectionId: token, Force: false,
+	}, checkout.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refusedOld.GetOutcome())
+	refusedNew := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: checkout.WorkingDir, RemovalSelectionId: review.GetRemovalSelectionId(), Force: false,
+	}, checkout.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refusedNew.GetOutcome())
 	require.FileExists(t, file)
 	require.NoFileExists(t, marker)
+
+	// Forced removal with the reviewed selection removes the worktree and branch without running the clean filter.
+	confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: checkout.WorkingDir, RemovalSelectionId: review.GetRemovalSelectionId(), Force: true,
+	}, checkout.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, confirmed.GetOutcome(), confirmed)
+	require.NoDirExists(t, checkout.WorkingDir)
+	assert.False(t, localBranchExists(t, repo, "with-submodule"))
+	require.NoFileExists(t, marker)
+}
+
+// addLocalSubmoduleForTest creates a local source repository with one committed
+// file, adds it as a submodule at relPath in repo, and commits the gitlink.
+func addLocalSubmoduleForTest(t *testing.T, repo, relPath string) string {
+	t.Helper()
+	source := initRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(source, "lib.txt"), []byte("lib\n"), 0o600))
+	run(t, source, "git", "add", "lib.txt")
+	run(t, source, "git", "commit", "-m", "Add library file")
+	run(t, repo, "git", "-c", "protocol.file.allow=always", "submodule", "add", source, relPath)
+	run(t, repo, "git", "commit", "-m", "Add submodule")
+	return source
+}
+
+func TestReviewedRemovalAllowsUninitializedSubmoduleWithoutForce(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx := t.Context()
+	repo := initRepo(t)
+	addLocalSubmoduleForTest(t, repo, "vendor/lib")
+
+	checkout := createWorktreeForTest(t, svc, repo, "uninit-submodule")
+	// Linked worktree created without `submodule update --init` has an empty stub dir on disk.
+	entries, err := os.ReadDir(filepath.Join(checkout.WorkingDir, "vendor/lib"))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+
+	caller := channel.LocalAgentCaller(svc.RegisteredBy())
+	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+	require.NoError(t, err)
+	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+	require.Empty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+	require.NotEmpty(t, review.GetRemovalSelectionId())
+
+	result := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: checkout.WorkingDir, RemovalSelectionId: review.GetRemovalSelectionId(), Force: false,
+	}, checkout.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
+	require.NoDirExists(t, checkout.WorkingDir)
+	assert.False(t, localBranchExists(t, repo, "uninit-submodule"))
 }
 
 func TestReviewedWorktreeRemovalRefusesExecutableFiltersBeforeReadingStatus(t *testing.T) {
@@ -424,15 +498,35 @@ func TestReviewedWorktreeRemovalRefusesExecutableFiltersBeforeReadingStatus(t *t
 	caller := channel.LocalAgentCaller(owner)
 	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
 	require.NoError(t, err)
-	require.Empty(t, review.GetRemovalSelectionId())
-	require.Contains(t, review.GetWorktreeRemovalBlockedReason(), "executable Git filters")
+	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+	require.NotEmpty(t, review.GetRemovalSelectionId())
+	require.Contains(t, strings.Join(review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(), "; "), "local Git filters")
+	require.NoFileExists(t, marker)
+
 	result := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
-		Path: worktree.WorkingDir, RemovalSelectionId: selection,
+		Path: worktree.WorkingDir, RemovalSelectionId: selection, Force: false,
 	}, worktree.WorkingDir)
 	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
-	require.Contains(t, result.GetErrorHint(), "executable Git filters")
+	require.Contains(t, result.GetErrorHint(), "local Git filters")
 	require.NoFileExists(t, marker)
 	require.FileExists(t, file)
+
+	// Force with the pre-filter token must fail the TOCTOU escalation guard.
+	escalated := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: worktree.WorkingDir, RemovalSelectionId: selection, Force: true,
+	}, worktree.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, escalated.GetOutcome())
+	require.NoFileExists(t, marker)
+	require.FileExists(t, file)
+
+	// Force with the reviewed selection removes the worktree and branch without running the filter.
+	confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+		Path: worktree.WorkingDir, RemovalSelectionId: review.GetRemovalSelectionId(), Force: true,
+	}, worktree.WorkingDir)
+	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, confirmed.GetOutcome(), confirmed)
+	require.NoDirExists(t, worktree.WorkingDir)
+	assert.False(t, localBranchExists(t, repo, "with-filter"))
+	require.NoFileExists(t, marker)
 }
 
 func TestReviewedCheckoutSubdirectoryRefusesStaleTracking(t *testing.T) {
@@ -493,10 +587,10 @@ func TestReviewedRemovalRPCReportsUncertainWithUTF8DiagnosticAfterNativeInvocati
 			require.Empty(t, inspected.GetWorktreeId())
 			require.NotEmpty(t, inspected.GetRemovalSelectionId())
 			calls := 0
-			svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repository gitutil.Repository, path string) error {
+			svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repository gitutil.Repository, path string, force bool) error {
 				calls++
 				if nativeRemoves {
-					if err := repository.Run(ctx, "worktree", "remove", path); err != nil {
+					if err := repository.Run(ctx, worktreeRemoveArgs(path, force)...); err != nil {
 						return err
 					}
 				}
@@ -562,7 +656,7 @@ func TestReviewedRemovalRejectsChangedIdentityAuthorityAndLateReferences(t *test
 			var review leapmuxv1.InspectBranchDeletionResponse
 			require.NoError(t, proto.Unmarshal(read.responses[0].GetPayload(), &review))
 			require.Empty(t, review.GetRemovalSelectionId())
-			require.Contains(t, review.GetWorktreeRemovalBlockedReason(), "Git write access")
+			require.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "Git write access")
 
 			full := channel.LocalAgentCaller(owner)
 			read = dispatchFor(full, leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, inspect)
@@ -648,8 +742,108 @@ func TestReviewedRemovalRejectsChangedIdentityAuthorityAndLateReferences(t *test
 			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, removed.GetOutcome())
 			require.DirExists(t, path)
 			require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/reviewed"))
+
+			// Force=true with a pre-change token must STILL be refused for BOTH hard blocks AND late forceable conditions (TOCTOU escalation guard).
+			forcedRemove := &leapmuxv1.RemoveReviewedWorktreeRequest{Path: path, RemovalSelectionId: token, Force: true}
+			forcedResult := dispatchFor(full, leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure, forcedRemove)
+			require.Empty(t, forcedResult.errors)
+			require.Len(t, forcedResult.responses, 1)
+			var forcedRemoved leapmuxv1.RemoveReviewedWorktreeResponse
+			require.NoError(t, proto.Unmarshal(forcedResult.responses[0].GetPayload(), &forcedRemoved))
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, forcedRemoved.GetOutcome())
+			require.DirExists(t, path)
+			require.NoError(t, gitutil.Run(ctx, repo, "show-ref", "--verify", "refs/heads/reviewed"))
 		})
 	}
+}
+
+func TestReviewedRemovalForceHonoursReviewedWarningsAndStillBlocksHardBlocks(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"dirty", "sparse", "assume unchanged", "skip worktree", "nested ignored checkout", "staged submodule"} {
+		t.Run("force-succeeds/"+scenario, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			ctx := t.Context()
+			repo := initRepo(t)
+			require.NoError(t, os.WriteFile(filepath.Join(repo, "tracked.txt"), []byte("tracked\n"), 0o600))
+			require.NoError(t, gitutil.Run(ctx, repo, "add", "tracked.txt"))
+			require.NoError(t, gitutil.Run(ctx, repo, "commit", "-m", "Add a tracked file"))
+			worktree := filepath.Join(t.TempDir(), "force-ok")
+			require.NoError(t, gitutil.Run(ctx, repo, "worktree", "add", "-b", "force-ok", worktree))
+
+			switch scenario {
+			case "dirty":
+				require.NoError(t, os.WriteFile(filepath.Join(worktree, "untracked.txt"), []byte("dirty\n"), 0o600))
+			case "sparse":
+				require.NoError(t, gitutil.Run(ctx, worktree, "config", "core.sparseCheckout", "true"))
+			case "assume unchanged":
+				require.NoError(t, gitutil.Run(ctx, worktree, "update-index", "--assume-unchanged", "--", "tracked.txt"))
+			case "skip worktree":
+				require.NoError(t, gitutil.Run(ctx, worktree, "update-index", "--skip-worktree", "--", "tracked.txt"))
+			case "nested ignored checkout":
+				directory := filepath.Join(worktree, "nested.git")
+				require.NoError(t, os.Mkdir(directory, 0o700))
+				initBareRepo(t, directory)
+				exclude := filepath.Join(repo, ".git", "info", "exclude")
+				require.NoError(t, os.WriteFile(exclude, []byte("nested.git/\n"), 0o600))
+			case "staged submodule":
+				head, err := gitutil.Output(ctx, worktree, "rev-parse", "HEAD")
+				require.NoError(t, err)
+				require.NoError(t, gitutil.Run(ctx, worktree, "update-index", "--add", "--cacheinfo", "160000,"+strings.TrimSpace(head)+",submodule"))
+			}
+
+			caller := channel.LocalAgentCaller(svc.RegisteredBy())
+			review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree)
+			require.NoError(t, err)
+			require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+			require.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+			require.NotEmpty(t, review.GetRemovalSelectionId())
+
+			confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+				Path: review.GetWorktreePath(), RemovalSelectionId: review.GetRemovalSelectionId(), Force: true,
+			}, review.GetWorktreePath())
+			require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, confirmed.GetOutcome(), confirmed)
+			require.NoDirExists(t, worktree)
+			assert.False(t, localBranchExists(t, repo, "force-ok"))
+		})
+	}
+
+	t.Run("hard-block/nested-tracked-worktree", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		outerRepo, innerRepo := initRepo(t), initRepo(t)
+		outer := createWorktreeForTest(t, svc, outerRepo, "outer-hard-block")
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		beforeNested, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		require.NoError(t, err)
+		require.NotEmpty(t, beforeNested.GetRemovalSelectionId())
+
+		innerPath := filepath.Join(outer.WorkingDir, "nested-tracked")
+		plan, err := svc.validateCreateWorktree(ctx, createWorktreeValidation{
+			workingDir: innerRepo, branch: "inner-tracked", explicitPath: innerPath,
+		})
+		require.NoError(t, err)
+		_, err = svc.executeCreateWorktree(ctx, plan)
+		require.NoError(t, err)
+
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		require.NoError(t, err)
+		require.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
+		require.Empty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+		require.Empty(t, review.GetRemovalSelectionId())
+
+		refused := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+			Path:               beforeNested.GetWorktreePath(),
+			RemovalSelectionId: beforeNested.GetRemovalSelectionId(),
+			Force:              true,
+		}, beforeNested.GetWorktreePath())
+		require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
+		require.Contains(t, refused.GetErrorHint(), "contains another worktree")
+		require.DirExists(t, outer.WorkingDir)
+		assert.True(t, localBranchExists(t, outerRepo, "outer-hard-block"))
+	})
 }
 
 func TestReviewedRemovalUsesOneTokenForOneOwnerAndWorker(t *testing.T) {
@@ -676,12 +870,12 @@ func TestReviewedRemovalUsesOneTokenForOneOwnerAndWorker(t *testing.T) {
 	allowRemoval := sync.OnceFunc(func() { close(release) })
 	defer allowRemoval()
 	var runs atomic.Int64
-	svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string) error {
+	svc.reviewedWorktreeRemoveRun = func(ctx context.Context, repo gitutil.Repository, path string, force bool) error {
 		if runs.Add(1) == 1 {
 			close(entered)
 		}
 		<-release
-		return repo.Run(ctx, "worktree", "remove", path)
+		return repo.Run(ctx, worktreeRemoveArgs(path, force)...)
 	}
 	results := make(chan leapmuxv1.ReviewedWorktreeRemovalOutcome, 2)
 	execute := func() { results <- svc.removeReviewedWorktree(ctx, caller, req, req.GetPath()).GetOutcome() }
@@ -726,17 +920,17 @@ func TestReviewedWorktreeRemovalIgnoresGlobalGitFilters(t *testing.T) {
 	caller := channel.LocalAgentCaller(svc.RegisteredBy())
 	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
 	require.NoError(t, err)
-	require.Empty(t, review.GetWorktreeRemovalBlockedReason(), "global git-lfs filters must not block worktree inspection")
+	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "global git-lfs filters must not block worktree inspection")
 	require.NotEmpty(t, review.GetRemovalSelectionId())
 }
 
 // reviewedRemovalAfterRemove returns a removal run that runs the real `git
 // worktree remove` and then after, to change the branch between the removal
 // and the branch step.
-func reviewedRemovalAfterRemove(t *testing.T, after func()) func(context.Context, gitutil.Repository, string) error {
+func reviewedRemovalAfterRemove(t *testing.T, after func()) func(context.Context, gitutil.Repository, string, bool) error {
 	t.Helper()
-	return func(ctx context.Context, repository gitutil.Repository, path string) error {
-		if err := repository.Run(ctx, "worktree", "remove", path); err != nil {
+	return func(ctx context.Context, repository gitutil.Repository, path string, force bool) error {
+		if err := repository.Run(ctx, worktreeRemoveArgs(path, force)...); err != nil {
 			return err
 		}
 		after()
@@ -1212,4 +1406,243 @@ func TestReviewedRemovalRefusesWhenItCannotReadTheLiveTabs(t *testing.T) {
 	assert.Contains(t, response.GetErrorHint(), "no_such_table")
 	assert.DirExists(t, fx.checkout)
 	assert.True(t, localBranchExists(t, fx.repo, fx.branch))
+}
+
+func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("staged removal of sole submodule requires force", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
+		checkout := createWorktreeForTest(t, svc, repo, "rm-cached-sub")
+		run(t, checkout.WorkingDir, "git", "rm", "--cached", "vendor/lib")
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		require.NoError(t, err)
+		assert.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+		assert.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+		assert.True(t, review.GetGitState().GetHasUncommittedChanges())
+
+		refused := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+			Path: review.GetWorktreePath(), RemovalSelectionId: review.GetRemovalSelectionId(), Force: false,
+		}, review.GetWorktreePath())
+		assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
+		assert.DirExists(t, checkout.WorkingDir)
+
+		review2, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		require.NoError(t, err)
+		confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+			Path: review2.GetWorktreePath(), RemovalSelectionId: review2.GetRemovalSelectionId(), Force: true,
+		}, review2.GetWorktreePath())
+		assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, confirmed.GetOutcome(), confirmed)
+		assert.NoDirExists(t, checkout.WorkingDir)
+	})
+
+	t.Run("deleted uninitialized submodule stub dir requires force", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
+		checkout := createWorktreeForTest(t, svc, repo, "missing-sub-stub")
+		require.NoError(t, os.Remove(filepath.Join(checkout.WorkingDir, "vendor/lib")))
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		require.NoError(t, err)
+		assert.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
+		assert.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+
+		refused := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+			Path: review.GetWorktreePath(), RemovalSelectionId: review.GetRemovalSelectionId(), Force: false,
+		}, review.GetWorktreePath())
+		assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
+
+		review2, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		require.NoError(t, err)
+		confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
+			Path: review2.GetWorktreePath(), RemovalSelectionId: review2.GetRemovalSelectionId(), Force: true,
+		}, review2.GetWorktreePath())
+		assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, confirmed.GetOutcome(), confirmed)
+		assert.NoDirExists(t, checkout.WorkingDir)
+	})
+
+	t.Run("nested bare repo containing a protected tracked worktree stays hard-blocked under force", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		outerRepo, innerRepo := initRepo(t), initRepo(t)
+		outer := createWorktreeForTest(t, svc, outerRepo, "outer-bare-nest")
+
+		nestedBare := filepath.Join(outer.WorkingDir, "nested.git")
+		require.NoError(t, os.MkdirAll(nestedBare, 0o700))
+		initBareRepo(t, nestedBare)
+		// Place a LeapMux-tracked linked worktree inside the nested bare repo tree.
+		protectedInner := filepath.Join(nestedBare, "sub", "tracked-wt")
+		plan, err := svc.validateCreateWorktree(ctx, createWorktreeValidation{
+			workingDir: innerRepo, branch: "inner-inside-bare", explicitPath: protectedInner,
+		})
+		require.NoError(t, err)
+		_, err = svc.executeCreateWorktree(ctx, plan)
+		require.NoError(t, err)
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		require.NoError(t, err)
+		assert.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
+		assert.Empty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+		assert.Empty(t, review.GetRemovalSelectionId())
+	})
+
+	t.Run("untracked nested linked worktree created outside LeapMux stays hard-blocked under force", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		outer := createWorktreeForTest(t, svc, repo, "outer-untracked-nest")
+		innerDir := filepath.Join(outer.WorkingDir, "nested-git-wt")
+		run(t, repo, "git", "worktree", "add", "-b", "nested-git-wt", innerDir)
+		run(t, repo, "git", "worktree", "lock", innerDir)
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		require.NoError(t, err)
+		assert.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
+		assert.Empty(t, review.GetRemovalSelectionId())
+	})
+
+	t.Run("locked dirty worktree preserves real GitState and LAST_REVIEW_REQUIRED across inspect surfaces", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		checkout := createWorktreeForTest(t, svc, repo, "locked-dirty")
+		require.NoError(t, os.WriteFile(filepath.Join(checkout.WorkingDir, "dirty.txt"), []byte("uncommitted\n"), 0o600))
+		run(t, repo, "git", "worktree", "lock", "--reason", "release freeze", checkout.WorkingDir)
+		tabID := "agent-locked-dirty"
+		createAgentForPath(t, svc, tabID, checkout.WorkingDir)
+		svc.registerTabForWorktree(checkout.WorktreeID, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID)
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		brResp, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		require.NoError(t, err)
+		assert.Contains(t, brResp.GetWorktreeRemovalVerdict().GetBlockedReason(), "locked")
+		assert.Empty(t, brResp.GetRemovalSelectionId())
+		assert.True(t, brResp.GetGitState().GetHasUncommittedChanges())
+		assert.Equal(t, int32(1), brResp.GetGitState().GetDiffUntracked())
+
+		lastResp, err := svc.inspectLastTabClose(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID, "")
+		require.NoError(t, err)
+		assert.True(t, lastResp.GetShouldPrompt())
+		assert.Contains(t, lastResp.GetWorktreeRemovalVerdict().GetBlockedReason(), "locked")
+		assert.True(t, lastResp.GetGitState().GetHasUncommittedChanges())
+
+		tabsResp := inspectTabsCloseViaRPC(t, d, []*leapmuxv1.TabIdent{agentTabIdent(tabID)})
+		require.Len(t, tabsResp.GetCheckouts(), 1)
+		row := tabsResp.GetCheckouts()[0]
+		assert.Equal(t, leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED, row.GetDisposition())
+		assert.Contains(t, row.GetWorktreeRemovalVerdict().GetBlockedReason(), "locked")
+		assert.Empty(t, row.GetRemovalSelectionId())
+		assert.True(t, row.GetGitState().GetHasUncommittedChanges())
+	})
+
+	t.Run("non-worktree checkout with initialized submodule is UNVERIFIED in InspectTabsClose", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		repo := initRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
+		tabID := "agent-main-sub"
+		createAgentForPath(t, svc, tabID, repo)
+
+		resp := inspectTabsCloseViaRPC(t, d, []*leapmuxv1.TabIdent{agentTabIdent(tabID)})
+		require.Len(t, resp.GetCheckouts(), 1)
+		assert.Equal(t, leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_UNVERIFIED, resp.GetCheckouts()[0].GetDisposition())
+		assert.Contains(t, resp.GetCheckouts()[0].GetErrorHint(), `initialized submodule "vendor/lib"`)
+	})
+
+	t.Run("InspectTabsClose sets item ShouldPrompt when worktree has force reasons", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		repo := initRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
+		checkout := createWorktreeForTest(t, svc, repo, "prompt-submod")
+		run(t, checkout.WorkingDir, "git", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+		tabID := "agent-prompt-submod"
+		createAgentForPath(t, svc, tabID, checkout.WorkingDir)
+		svc.registerTabForWorktree(checkout.WorktreeID, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID)
+
+		resp := inspectTabsCloseViaRPC(t, d, []*leapmuxv1.TabIdent{agentTabIdent(tabID)})
+		require.Len(t, resp.GetItems(), 1)
+		assert.True(t, resp.GetItems()[0].GetShouldPrompt())
+		require.Len(t, resp.GetCheckouts(), 1)
+		assert.NotEmpty(t, resp.GetCheckouts()[0].GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+	})
+
+	t.Run("unborn HEAD worktree sums staged and unstaged diff stats", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		wtDir := filepath.Join(t.TempDir(), "orphan-wt")
+		run(t, repo, "git", "worktree", "add", "--orphan", "-b", "orphan-wt", wtDir)
+		require.NoError(t, os.WriteFile(filepath.Join(wtDir, "a.txt"), []byte("line1\nline2\n"), 0o600))
+		run(t, wtDir, "git", "add", "a.txt")
+		// Modify after staging so both cached and working-tree diffs are non-zero.
+		require.NoError(t, os.WriteFile(filepath.Join(wtDir, "a.txt"), []byte("line1\nline2\nline3\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wtDir, "untracked.txt"), []byte("u\n"), 0o600))
+
+		caller := channel.LocalAgentCaller(svc.RegisteredBy())
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, wtDir)
+		require.NoError(t, err)
+		assert.True(t, review.GetGitState().GetHasUncommittedChanges())
+		assert.Equal(t, int32(3), review.GetGitState().GetDiffAdded())
+		assert.Equal(t, int32(1), review.GetGitState().GetDiffUntracked())
+	})
+
+	t.Run("InspectWorktreeRemoval with Force=true accepts reviewed force reasons and rejects escalation", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		checkout := createWorktreeForTest(t, svc, repo, "confirm-force")
+		require.NoError(t, os.WriteFile(filepath.Join(checkout.WorkingDir, "dirty.txt"), []byte("dirty\n"), 0o600))
+
+		owner := svc.RegisteredBy()
+		caller := channel.LocalAgentCaller(owner)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		require.NoError(t, err)
+		token := review.GetRemovalSelectionId()
+		require.NotEmpty(t, token)
+		require.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+
+		check := func(force bool) *leapmuxv1.InspectWorktreeRemovalResponse {
+			payload, mErr := proto.Marshal(&leapmuxv1.InspectWorktreeRemovalRequest{
+				Path: checkout.WorkingDir, RemovalSelectionId: token, Force: force,
+			})
+			require.NoError(t, mErr)
+			w := newTestWriter()
+			dispatchTestRequest(d, ctx, caller, &leapmuxv1.InnerRpcRequest{
+				Method: leapmuxv1connect.WorkerGitServiceInspectWorktreeRemovalProcedure, Payload: payload,
+			}, w)
+			require.Empty(t, w.errors)
+			var out leapmuxv1.InspectWorktreeRemovalResponse
+			require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &out))
+			return &out
+		}
+
+		// Without force, confirmation refuses.
+		assert.NotEmpty(t, check(false).GetBlockedReason())
+		// With force, reviewed force reason is accepted.
+		assert.Empty(t, check(true).GetBlockedReason())
+
+		// Adding a new unreviewed force reason (nested bare repo) escalates and refuses even with Force=true.
+		nested := filepath.Join(checkout.WorkingDir, "extra.git")
+		require.NoError(t, os.MkdirAll(nested, 0o700))
+		initBareRepo(t, nested)
+		assert.NotEmpty(t, check(true).GetBlockedReason())
+	})
 }

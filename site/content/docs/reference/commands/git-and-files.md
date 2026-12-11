@@ -152,14 +152,13 @@ Check whether the current branch or worktree has uncommitted or unpushed work be
 _Does not support `-q` / `--quiet`._
 
 ```text
-leapmux git branch inspect [branch] [flags]
+leapmux git branch inspect [flags]
 ```
 
 _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux git branch inspect
-leapmux git branch inspect fix-login
 ```
 
 ### `leapmux git push`
@@ -310,7 +309,7 @@ leapmux worktree create feat/cli-v2 --base main --path ~/wt/cli-v2
 
 ### `leapmux worktree remove`
 
-The command removes the worktree and deletes the local branch that the worktree had checked out. It deletes the branch only when the branch's commits are merged into its upstream, or into HEAD when the branch has no upstream. Otherwise it refuses, and changes nothing. `--force` also deletes a branch that is not merged. `--keep-branch` keeps the branch.
+The command removes the worktree and deletes the local branch that the worktree had checked out. It deletes the branch only when the branch's commits are merged into its upstream, or into HEAD when the branch has no upstream. Otherwise it refuses, and changes nothing. `--force` removes a dirty worktree or one with initialized submodules, nested Git checkouts, or uninspected local filters, and deletes an unmerged branch. Locked worktrees still require "git worktree unlock". `--keep-branch` keeps the branch.
 
 _Aliases: `rm`, `delete` · Mutates state._
 
@@ -320,7 +319,7 @@ leapmux worktree remove <path> [flags]
 
 | Flag | Description |
 |---|---|
-| `--force` | remove even if the worktree contains modified or untracked files, and delete its branch even if it is not merged |
+| `--force` | remove even if the worktree has modified or untracked files, initialized submodules, nested Git checkouts, or uninspected local filters, and delete its branch even if it is not merged |
 | `--keep-branch` | keep the local branch that the worktree had checked out |
 | `--dir string` | repository directory when resolving a branch:&lt;branch&gt; selector (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 

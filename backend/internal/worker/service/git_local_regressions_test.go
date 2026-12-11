@@ -206,7 +206,7 @@ func TestMergedBranchInspectionParity(t *testing.T) {
 
 				check := func(stage string, missing bool, unpushed *int32) {
 					t.Helper()
-					deletion, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+					deletion, err := svc.inspectBranchDeletion(t.Context(), dir)
 					require.NoError(t, err, stage)
 					close, err := svc.inspectLastTabClose(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "feature-agent", "user-1")
 					require.NoError(t, err, stage)
@@ -295,13 +295,10 @@ func TestInspectBranchDeletion_DiscardsFailureFromStaleBranchHint(t *testing.T) 
 	assert.False(t, bad.RemoteMissing)
 	assert.Nil(t, comparisonCount(bad.Comparison))
 
-	withoutHint, err := svc.inspectBranchDeletion(t.Context(), dir, "")
+	got, err := svc.inspectBranchDeletion(t.Context(), dir)
 	require.NoError(t, err)
-	require.Equal(t, "main", withoutHint.GetBranchName())
-	require.Equal(t, proto.Int32(0), comparisonCount(withoutHint.GetGitState().GetComparison()))
-	withHint, err := svc.inspectBranchDeletion(t.Context(), dir, "stale")
-	require.NoError(t, err)
-	assert.True(t, proto.Equal(withoutHint, withHint))
+	require.Equal(t, "main", got.GetBranchName())
+	require.Equal(t, proto.Int32(0), comparisonCount(got.GetGitState().GetComparison()))
 }
 
 func TestCloseInspection_PreservesPushConfigurationWhenCountFails(t *testing.T) {
@@ -341,7 +338,7 @@ func TestCloseInspection_PreservesPushConfigurationWhenCountFails(t *testing.T) 
 	assert.True(t, close.GetShouldPrompt())
 	assert.True(t, bulk.GetItems()[0].GetShouldPrompt())
 	assert.Empty(t, close.GetErrorHint())
-	deletion, err := svc.inspectBranchDeletion(t.Context(), dir, "main")
+	deletion, err := svc.inspectBranchDeletion(t.Context(), dir)
 	require.NoError(t, err)
 	for _, state := range []*leapmuxv1.BranchGitState{close.GetGitState(), bulk.GetItems()[0].GetGitState(), deletion.GetGitState()} {
 		require.NotNil(t, state)
@@ -376,7 +373,7 @@ func TestBranchInspectionReportsConfiguredPublicationDestination(t *testing.T) {
 	run(t, dir, "git", "branch", "--set-upstream-to=origin/review")
 	run(t, dir, "git", "config", "--add", "remote.origin.push", "refs/heads/feature:refs/heads/published")
 
-	before, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+	before, err := svc.inspectBranchDeletion(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, "refs/heads/published", before.GetGitState().GetPublication().GetDestinationRef())
 	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_NOT_FETCHED, before.GetGitState().GetPublication().GetState())
@@ -384,7 +381,7 @@ func TestBranchInspectionReportsConfiguredPublicationDestination(t *testing.T) {
 	require.NoError(t, svc.pushBranch(t.Context(), dir))
 	assert.Equal(t, run(t, dir, "git", "rev-parse", "HEAD"), run(t, remote, "git", "rev-parse", "refs/heads/published"))
 
-	after, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+	after, err := svc.inspectBranchDeletion(t.Context(), dir)
 	require.NoError(t, err)
 	assert.Equal(t, "refs/heads/published", after.GetGitState().GetPublication().GetDestinationRef())
 	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_UP_TO_DATE, after.GetGitState().GetPublication().GetState())
@@ -501,14 +498,12 @@ func TestDetachedGitInspection_DisplaysCommitWithoutOfferingPush(t *testing.T) {
 			run(t, dir, "git", "commit", "--allow-empty", "-m", "local only")
 			fullSHA := strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
 			run(t, dir, "git", "checkout", "--detach", "HEAD")
-			for _, hint := range []string{"", fullSHA[:7]} {
-				resp, err := svc.inspectBranchDeletion(t.Context(), dir, hint)
-				require.NoError(t, err)
-				assert.Equal(t, fullSHA[:7], resp.GetBranchName())
-				require.NotNil(t, resp.GetGitState())
-				assert.Equal(t, int32(1), resp.GetGitState().GetComparison().GetAheadCount())
-				assert.False(t, resp.GetGitState().GetCanPush())
-			}
+			brResp, err := svc.inspectBranchDeletion(t.Context(), dir)
+			require.NoError(t, err)
+			assert.Equal(t, fullSHA[:7], brResp.GetBranchName())
+			require.NotNil(t, brResp.GetGitState())
+			assert.Equal(t, int32(1), brResp.GetGitState().GetComparison().GetAheadCount())
+			assert.False(t, brResp.GetGitState().GetCanPush())
 			createAgentForPath(t, svc, "detached-agent", dir)
 			resp, err := svc.inspectLastTabClose(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "detached-agent", "user-1")
 			require.NoError(t, err)

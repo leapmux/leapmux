@@ -3,10 +3,12 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 
 	"connectrpc.com/connect/v2"
 
@@ -95,13 +97,13 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		return true
 	}
 	if row.State == creationCanceled && row.CancelAction.Valid {
-		action, actionErr := normalizedCreationCloseAction(request.GetWorktreeAction())
+		choice, actionErr := creationCloseChoice(request)
 		if actionErr != nil {
 			unlock()
 			sendInvalidArgument(sender, actionErr.Error())
 			return true
 		}
-		if !sameCreationClose(row, worktreeCloseChoice{Action: action, ExpectedHeadCommit: request.ExpectedHeadCommit}) {
+		if !sameCreationClose(row, choice) {
 			unlock()
 			sendFailedPrecondition(sender, "the creation already has a different close action")
 			return true
@@ -122,14 +124,12 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 		unlock()
 		return true
 	}
-	action, actionErr := normalizedCreationCloseAction(request.GetWorktreeAction())
+	choice, actionErr := creationCloseChoice(request)
 	if actionErr != nil {
 		unlock()
 		sendInvalidArgument(sender, actionErr.Error())
 		return true
 	}
-	// handleCloseTab validated the pin before this call.
-	choice := worktreeCloseChoice{Action: action, ExpectedHeadCommit: request.ExpectedHeadCommit}
 	if row.State == creationCancelRequested && !sameCreationClose(row, choice) {
 		unlock()
 		sendFailedPrecondition(sender, "the creation already has a different close action")
@@ -331,9 +331,15 @@ func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, c
 	row.UserID = ownerID.String()
 	actionValue, modeValue := sql.NullInt64{Int64: int64(choice.Action), Valid: true}, sql.NullInt64{Int64: int64(mode), Valid: true}
 	pinValue := storedHeadPin(choice.ExpectedHeadCommit)
+	reasonsValue, err := encodeReviewedForceReasons(choice.ReviewedForceReasons)
+	if err != nil {
+		return row, err
+	}
 	changed, err := q.RequestTabCreationCancel(ctx, db.RequestTabCreationCancelParams{
-		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted, CancelExpectedHeadCommit: pinValue,
-		UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
+		State: creationCancelRequested, CancelAction: actionValue, CancelMode: modeValue, CancelAdmitted: admitted,
+		CancelExpectedHeadCommit: pinValue, CancelForceWorktreeRemoval: choice.ForceWorktreeRemoval,
+		CancelReviewedForceReasons: reasonsValue,
+		UserID:                     row.UserID, WorkerID: row.WorkerID, TabID: row.TabID, State_2: row.State,
 	})
 	if err != nil {
 		return row, err
@@ -343,7 +349,36 @@ func setCreationCancel(ctx context.Context, q *db.Queries, row db.TabCreation, c
 	}
 	row.State, row.CancelAction, row.CancelMode, row.CancelAdmitted = creationCancelRequested, actionValue, modeValue, admitted
 	row.CancelExpectedHeadCommit = pinValue
+	row.CancelForceWorktreeRemoval = choice.ForceWorktreeRemoval
+	row.CancelReviewedForceReasons = reasonsValue
 	return row, nil
+}
+
+// encodeReviewedForceReasons serializes pinned force reasons for SQLite
+// persistence. Empty slices serialize as "" so the CHECK constraint stays crisp.
+func encodeReviewedForceReasons(reasons []string) (string, error) {
+	if len(reasons) == 0 {
+		return "", nil
+	}
+	normalized := slices.Clone(reasons)
+	slices.Sort(normalized)
+	normalized = slices.Compact(normalized)
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return "", fmt.Errorf("encode reviewed force reasons: %w", err)
+	}
+	return string(raw), nil
+}
+
+func decodeReviewedForceReasons(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var reasons []string
+	if err := json.Unmarshal([]byte(raw), &reasons); err != nil {
+		return nil, fmt.Errorf("decode reviewed force reasons: %w", err)
+	}
+	return reasons, nil
 }
 
 // storedHeadPin is the cancel_expected_head_commit value of a HEAD pin: NULL
@@ -356,9 +391,32 @@ func storedHeadPin(pin *string) sql.NullString {
 }
 
 // sameCreationClose reports whether choice asks for the close that row already
-// admitted: the same action and the same HEAD pin.
+// admitted: the same action, HEAD pin, force-removal flag, and reviewed force
+// reasons.
 func sameCreationClose(row db.TabCreation, choice worktreeCloseChoice) bool {
-	return row.CancelAction.Int64 == int64(choice.Action) && row.CancelExpectedHeadCommit == storedHeadPin(choice.ExpectedHeadCommit)
+	encoded, err := encodeReviewedForceReasons(choice.ReviewedForceReasons)
+	if err != nil {
+		return false
+	}
+	return row.CancelAction.Int64 == int64(choice.Action) &&
+		row.CancelExpectedHeadCommit == storedHeadPin(choice.ExpectedHeadCommit) &&
+		row.CancelForceWorktreeRemoval == choice.ForceWorktreeRemoval &&
+		row.CancelReviewedForceReasons == encoded
+}
+
+func creationCloseChoice(request *leapmuxv1.CloseTabRequest) (worktreeCloseChoice, error) {
+	action, err := normalizedCreationCloseAction(request.GetWorktreeAction())
+	if err != nil {
+		return worktreeCloseChoice{}, err
+	}
+	// handleCloseTab validated ExpectedHeadCommit, ForceWorktreeRemoval, and
+	// ReviewedForceReasons before this call.
+	return worktreeCloseChoice{
+		Action:               action,
+		ExpectedHeadCommit:   request.ExpectedHeadCommit,
+		ForceWorktreeRemoval: request.GetForceWorktreeRemoval(),
+		ReviewedForceReasons: slices.Clone(request.GetReviewedForceReasons()),
+	}, nil
 }
 
 func normalizedCreationCloseAction(action leapmuxv1.WorktreeAction) (leapmuxv1.WorktreeAction, error) {

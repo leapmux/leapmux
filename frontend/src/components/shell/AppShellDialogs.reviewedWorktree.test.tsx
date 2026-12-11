@@ -315,7 +315,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(selectionProofs()).toEqual([
         [
           'w-1',
-          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+          { path: CHECKOUT, removalSelectionId: 'original-selection', force: false },
         ],
       ])
       expect(mounted.commit).toHaveBeenCalledOnce()
@@ -326,6 +326,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
         closingTabs: [
           expect.objectContaining({ tabType: TabType.AGENT, tabId: TAB_ID }),
         ],
+        force: false,
       }, { waitWhileConnected: true, retryUnavailable: false })
     }
     finally {
@@ -366,7 +367,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(selectionProofs()).toEqual([
         [
           'w-1',
-          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+          { path: CHECKOUT, removalSelectionId: 'original-selection', force: false },
         ],
       ])
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
@@ -376,11 +377,11 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(selectionProofs()).toEqual([
         [
           'w-1',
-          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+          { path: CHECKOUT, removalSelectionId: 'original-selection', force: false },
         ],
         [
           'w-1',
-          { path: CHECKOUT, removalSelectionId: 'second-selection' },
+          { path: CHECKOUT, removalSelectionId: 'second-selection', force: false },
         ],
       ])
       expect(mounted.commit).toHaveBeenCalledOnce()
@@ -390,6 +391,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
         closingTabs: [
           expect.objectContaining({ tabType: TabType.AGENT, tabId: TAB_ID }),
         ],
+        force: false,
       }, { waitWhileConnected: true, retryUnavailable: false })
     }
     finally {
@@ -426,7 +428,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(selectionProofs()).toEqual([
         [
           'w-1',
-          { path: CHECKOUT, removalSelectionId: 'original-selection' },
+          { path: CHECKOUT, removalSelectionId: 'original-selection', force: false },
         ],
       ])
     }
@@ -455,6 +457,47 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(selectionProofs()).toEqual([])
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
       expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+    }
+    finally {
+      mounted.unmount()
+    }
+  })
+
+  it('forwards force=true through inspectWorktreeRemoval and removeReviewedWorktree when the user confirms force delete', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
+      makeInspectResp({
+        isWorktree: true,
+        worktreePath: CHECKOUT,
+        removalSelectionId: 'force-selection',
+        worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
+      }),
+    )
+    const mounted = mountReviewedDialog()
+    try {
+      mounted.open()
+      const checkbox = await screen.findByRole('checkbox')
+      fireEvent.click(checkbox)
+      const deleteButton = screen.getByRole('button', { name: 'Force delete worktree' })
+      await waitFor(() => expect(deleteButton).toBeEnabled())
+      fireEvent.click(deleteButton)
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm force delete?' })).toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
+
+      await waitFor(() => expect(mounted.dialogs.deleteBranch.value()).toBeNull())
+      expect(selectionProofs()).toEqual([
+        [
+          'w-1',
+          { path: CHECKOUT, removalSelectionId: 'force-selection', force: true },
+        ],
+      ])
+      expect(mockRemoveReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
+        path: CHECKOUT,
+        removalSelectionId: 'force-selection',
+        closingTabs: [
+          expect.objectContaining({ tabType: TabType.AGENT, tabId: TAB_ID }),
+        ],
+        force: true,
+      }, { waitWhileConnected: true, retryUnavailable: false })
     }
     finally {
       mounted.unmount()

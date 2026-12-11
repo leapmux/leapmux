@@ -69,7 +69,7 @@ func TestBareRepositoryLifecycleKeepsCommonContext(t *testing.T) {
 	assert.Equal(t, bare, restored.Intent.Result.Rollback.CreatedWorktree.RepoGitDir)
 	assert.Equal(t, bare, restored.Snapshot.Worktree.RepoGitDir)
 	assert.Equal(t, bare, restored.Removal.RepoGitDir)
-	require.NoError(t, svc.removeWorktreeFromDisk(tracked))
+	require.NoError(t, svc.removeWorktreeFromDisk(tracked, false))
 	_, err = os.Stat(result.WorkingDir)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	_, err = (gitutil.Repository{GitDir: bare}).Output(t.Context(), "show-ref", "--verify", "refs/heads/created")
@@ -90,7 +90,7 @@ func TestBareRepositoryLifecycleKeepsCommonContext(t *testing.T) {
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(entries), 2)
 	require.NoError(t, repository.Run(t.Context(), "worktree", "prune", "--expire", "now"))
-	require.NoError(t, svc.removeWorktreeFromDisk(tracked))
+	require.NoError(t, svc.removeWorktreeFromDisk(tracked, false))
 	// A missing checkout cannot prove which live branch it held. Keep that ref.
 	_, err = repository.Output(t.Context(), "show-ref", "--verify", "refs/heads/missing")
 	require.NoError(t, err)

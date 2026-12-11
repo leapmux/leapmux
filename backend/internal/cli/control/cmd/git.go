@@ -139,12 +139,11 @@ absolute path on the worker; the worker finds its repository.`,
 				Run: runGitBranchDelete,
 			}),
 			cli.NewLeaf(cli.Leaf{
-				Use:              "inspect [branch]",
+				Use:              "inspect",
 				Short:            "Check whether the current branch or worktree has uncommitted or unpushed work before deletion",
 				QuietUnsupported: true,
 				Examples: []cli.Example{
 					{Command: "leapmux git branch inspect"},
-					{Command: "leapmux git branch inspect fix-login"},
 				},
 				Flags: workingDirFlags,
 				Run:   runGitBranchInspect,
@@ -381,6 +380,7 @@ type gitBranchInspectResult struct {
 	DiffUntracked         int32  `json:"diff_untracked,omitempty"`
 	gitInspectionFacts
 	WorktreeRemovalBlockedReason string      `json:"worktree_removal_blocked_reason,omitempty"`
+	WorktreeRemovalForceReasons  []string    `json:"worktree_removal_force_reasons,omitempty"`
 	ErrorHint                    string      `json:"error_hint,omitempty"`
 	SwitchBranches               []gitBranch `json:"switch_branches,omitempty"`
 }
@@ -389,8 +389,7 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 	var resp leapmuxv1.InspectBranchDeletionResponse
 	if err := callOnWorkerWithDir(inv, leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure, func(dir string) proto.Message {
 		return &leapmuxv1.InspectBranchDeletionRequest{
-			Path:           dir,
-			BranchNameHint: inv.Arg("branch"),
+			Path: dir,
 		}
 	}, &resp); err != nil {
 		return nil, err
@@ -410,7 +409,8 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		DiffDeleted:                  gs.GetDiffDeleted(),
 		DiffUntracked:                gs.GetDiffUntracked(),
 		gitInspectionFacts:           inspectionFacts(gs),
-		WorktreeRemovalBlockedReason: resp.GetWorktreeRemovalBlockedReason(),
+		WorktreeRemovalBlockedReason: resp.GetWorktreeRemovalVerdict().GetBlockedReason(),
+		WorktreeRemovalForceReasons:  resp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(),
 		ErrorHint:                    resp.GetErrorHint(),
 		SwitchBranches:               branches,
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -181,11 +182,11 @@ func singleCheckoutInspectionFixture(legacy *leapmuxv1.InspectLastTabCloseRespon
 		}
 		checkout := &leapmuxv1.TabCloseCheckoutReview{
 			Tabs: tabs, Target: legacy.GetTarget(), CheckoutPath: path, BranchName: legacy.GetBranchName(),
-			GitState: legacy.GetGitState(), WorktreeRemovalBlockedReason: legacy.GetWorktreeRemovalBlockedReason(),
+			GitState: legacy.GetGitState(), WorktreeRemovalVerdict: legacy.GetWorktreeRemovalVerdict(),
 			Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
 		}
 		if prepare {
-			if legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE && legacy.GetWorktreeRemovalBlockedReason() == "" {
+			if legacy.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE && legacy.GetWorktreeRemovalVerdict().GetBlockedReason() == "" {
 				checkout.RemovalSelectionId = "sel-remove-" + path
 			}
 			if legacy.GetGitState().GetCanPush() {
@@ -1831,4 +1832,144 @@ func TestTabCloseResultRenderTextNamesTheBranch(t *testing.T) {
 	assert.Contains(t, text, "warning: kept branch x: Another worktree has this branch checked out.\n")
 	assert.True(t, kept.worktreeDiscardFailed(), "a kept branch fails the discard")
 	assert.False(t, deleted.worktreeDiscardFailed())
+}
+
+func TestRunTabClose_ForceDiscardPolicy(t *testing.T) {
+	t.Run("force without discard is usage error", func(t *testing.T) {
+		tabID := fullTestID("force-without-discard")
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tabID, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+		hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps}
+		worker := &childCloseWorker{}
+		startSpawnIPC(t, hub, worker)
+
+		f := runControl(t, "tab", "close", "id:"+tabID, "--force").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "--force requires --worktree discard")
+		assert.Empty(t, worker.recordedRemoveReqs())
+
+		f2 := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "keep", "--force").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f2.Message, "--force requires --worktree discard")
+	})
+
+	t.Run("discard without force refused when force reasons exist before CRDT submit", func(t *testing.T) {
+		tabID := fullTestID("discard-needs-force")
+		kind := leapmuxv1.TabType_TAB_TYPE_FILE
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tabID, "root-1", "worker-A", kind).st
+		state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+		ident := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
+		submitted := 0
+		hub := &recordingHub{
+			materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"),
+			onSubmitOps: func(ctx context.Context) ([]byte, error) {
+				submitted++
+				return tabCloseHub().onSubmitOps(ctx)
+			},
+		}
+		worker := &childCloseWorker{
+			inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
+				Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/sub-wt"}},
+				Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+					Tabs:               []*leapmuxv1.TabIdent{ident},
+					CheckoutPath:       "/repo/sub-wt",
+					Target:             leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+					RemovalSelectionId: "sel-sub-1",
+					WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+						State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+							ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+								Reasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+							},
+						},
+					},
+					Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				}},
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		f := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "discard").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, `Initialized submodule "vendor/lib"`)
+		assert.Contains(t, strings.Join(f.Hints, " "), "--force")
+		assert.Equal(t, 0, submitted, "must refuse before submitting CRDT tombstone batch")
+		assert.Empty(t, worker.recordedRemoveReqs())
+	})
+
+	t.Run("discard with force forwards Force=true to RemoveReviewedWorktree", func(t *testing.T) {
+		tabID := fullTestID("discard-with-force")
+		kind := leapmuxv1.TabType_TAB_TYPE_FILE
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tabID, "root-1", "worker-A", kind).st
+		state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+		ident := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
+		hub := &recordingHub{materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"), onSubmitOps: tabCloseHub().onSubmitOps}
+		worker := &childCloseWorker{
+			inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
+				Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/sub-wt"}},
+				Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+					Tabs:               []*leapmuxv1.TabIdent{ident},
+					CheckoutPath:       "/repo/sub-wt",
+					Target:             leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+					RemovalSelectionId: "sel-sub-force",
+					WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+						State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+							ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+								Reasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+							},
+						},
+					},
+					Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				}},
+			},
+			removeResp: &leapmuxv1.RemoveReviewedWorktreeResponse{
+				Outcome: leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED,
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		data := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "discard", "--force").Data(t)
+		assert.Equal(t, "removed", data["worktree_removal"])
+		reqs := worker.recordedRemoveReqs()
+		require.Len(t, reqs, 1)
+		assert.True(t, reqs[0].GetForce())
+		assert.Equal(t, "sel-sub-force", reqs[0].GetRemovalSelectionId())
+	})
+
+	t.Run("discard with force still refused on hard block before CRDT submit", func(t *testing.T) {
+		tabID := fullTestID("discard-hard-block")
+		kind := leapmuxv1.TabType_TAB_TYPE_FILE
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+			tabOnWorker(tabID, "root-1", "worker-A", kind).st
+		state.Tabs[tabID].ParentTabId = &leapmuxv1.LWWString{}
+		ident := &leapmuxv1.TabIdent{TabType: kind, TabId: tabID}
+		submitted := 0
+		hub := &recordingHub{
+			materialized: state, canonicalPlacement: true, workers: workerRows("worker-A"),
+			onSubmitOps: func(ctx context.Context) ([]byte, error) {
+				submitted++
+				return tabCloseHub().onSubmitOps(ctx)
+			},
+		}
+		worker := &childCloseWorker{
+			inspectBatchResp: &leapmuxv1.InspectTabsCloseResponse{
+				Items: []*leapmuxv1.TabCloseInspection{{Tab: ident, WorkingDir: "/repo/locked-wt"}},
+				Checkouts: []*leapmuxv1.TabCloseCheckoutReview{{
+					Tabs:         []*leapmuxv1.TabIdent{ident},
+					CheckoutPath: "/repo/locked-wt",
+					Target:       leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE,
+					WorktreeRemovalVerdict: &leapmuxv1.WorktreeRemovalVerdict{
+						State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{
+							BlockedReason: "This worktree is locked. Unlock it with `git worktree unlock` first.",
+						},
+					},
+					Disposition: leapmuxv1.TabCloseCheckoutDisposition_TAB_CLOSE_CHECKOUT_DISPOSITION_LAST_REVIEW_REQUIRED,
+				}},
+			},
+		}
+		startSpawnIPC(t, hub, worker)
+
+		f := runControl(t, "tab", "close", "id:"+tabID, "--worktree", "discard", "--force").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "locked")
+		assert.Equal(t, 0, submitted)
+		assert.Empty(t, worker.recordedRemoveReqs())
+	})
 }

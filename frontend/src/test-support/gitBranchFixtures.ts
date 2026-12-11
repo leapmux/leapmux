@@ -1,6 +1,28 @@
-import type { BranchGitState, GitBranchEntry, InspectBranchDeletionResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitState, GitBranchEntry, InspectBranchDeletionResponse, WorktreeRemovalVerdict } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
-import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
+import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState, WorktreeRemovalForceReasonsSchema, WorktreeRemovalVerdictSchema } from '~/generated/proto/leapmux/v1/git_pb'
+
+export function makeWorktreeRemovalVerdict(
+  blockedReason?: string,
+  forceReasons?: readonly string[],
+): WorktreeRemovalVerdict | undefined {
+  if (blockedReason) {
+    return create(WorktreeRemovalVerdictSchema, {
+      state: { case: 'blockedReason', value: blockedReason },
+    })
+  }
+  if (forceReasons && forceReasons.length > 0) {
+    return create(WorktreeRemovalVerdictSchema, {
+      state: {
+        case: 'forceRequired',
+        value: create(WorktreeRemovalForceReasonsSchema, {
+          reasons: [...forceReasons],
+        }),
+      },
+    })
+  }
+  return undefined
+}
 
 /**
  * Fixtures for the git inspect responses the branch dialogs drive.
@@ -76,8 +98,21 @@ export function splitBranchGitFixture<T extends BranchGitFixture>(overrides: T) 
 
 export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse> & BranchGitFixture & {
   branchNames?: string[]
+  worktreeRemovalBlockedReason?: string
+  worktreeRemovalForceReasons?: string[]
 } = {}): InspectBranchDeletionResponse {
-  const { gitState: defaultGitState, rest: { gitState, branchNames, branches, ...rest } } = splitBranchGitFixture(overrides)
+  const {
+    gitState: defaultGitState,
+    rest: {
+      gitState,
+      branchNames,
+      branches,
+      worktreeRemovalBlockedReason,
+      worktreeRemovalForceReasons,
+      worktreeRemovalVerdict,
+      ...rest
+    },
+  } = splitBranchGitFixture(overrides)
   // Default non-worktree responses include a picker list (the doomed
   // branch is in there too — the dialog filters it out). The worktree
   // path leaves `branches` empty to mirror the worker's contract.
@@ -85,11 +120,13 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
   const defaultBranches: GitBranchEntry[] = isWorktree
     ? []
     : makeBranches(['main', 'doomed'])
+  const verdict = worktreeRemovalVerdict ?? makeWorktreeRemovalVerdict(worktreeRemovalBlockedReason, worktreeRemovalForceReasons)
+  const hasBlockedReason = verdict?.state.case === 'blockedReason' && Boolean(verdict.state.value)
   return {
     $typeName: 'leapmux.v1.InspectBranchDeletionResponse',
     isWorktree,
     worktreePath: '',
-    removalSelectionId: isWorktree && !rest.worktreeRemovalBlockedReason
+    removalSelectionId: isWorktree && !hasBlockedReason
       ? 'reviewed-worktree'
       : '',
     // Worktree responses thread the DB row id so the dialog can tell a
@@ -100,6 +137,9 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
       ? makeBranches(branchNames)
       : defaultBranches),
     gitState: gitState ?? defaultGitState,
+    ...(verdict !== undefined
+      ? { worktreeRemovalVerdict: verdict }
+      : {}),
     ...rest,
   } as InspectBranchDeletionResponse
 }

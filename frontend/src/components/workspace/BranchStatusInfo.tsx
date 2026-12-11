@@ -82,15 +82,24 @@ function hasAnyAffectedTabs(t: AffectedTabs | undefined): boolean {
   return false
 }
 
+export interface BranchGitStatusLinesProps {
+  gitState: BranchGitState
+  /** Suppress the clean summary when working-tree contents were not fully inspected. */
+  uninspectedWorkingTree?: boolean | undefined
+}
+
 export interface BranchStatusInfoProps {
   branch: BranchSnapshot
   affectedTabs?: AffectedTabs | undefined
+  /** Suppress the clean summary when working-tree contents were not fully inspected. */
+  uninspectedWorkingTree?: boolean | undefined
 }
 
-// A clean checkout has a verified zero count against its upstream and no
-// uncommitted changes.
-function isClean(gs: BranchGitState): boolean {
-  return !gs.hasUncommittedChanges
+// A clean checkout has a verified zero count against its upstream, no
+// uncommitted changes, and no uninspected working-tree contents.
+function isClean(gs: BranchGitState, uninspectedWorkingTree = false): boolean {
+  return !uninspectedWorkingTree
+    && !gs.hasUncommittedChanges
     && gs.comparison?.basis === GitCommitComparisonBasis.UPSTREAM
     && gs.comparison.result.case === 'aheadCount'
     && gs.comparison.result.value === 0
@@ -140,6 +149,67 @@ function publicationStatus(publication: GitPublication): string {
   }
 }
 
+/**
+ * Git diff, commit-comparison, and publication lines for one checkout without
+ * the kind/branch/directory header rows.
+ */
+export const BranchGitStatusLines: Component<BranchGitStatusLinesProps> = (props) => {
+  const comparison = () => props.gitState.comparison
+  const usesOriginComparison = () => comparison()?.basis === GitCommitComparisonBasis.FETCHED_ORIGIN
+  const count = () => {
+    const result = comparison()?.result
+    return result?.case === 'aheadCount'
+      ? result.value
+      : undefined
+  }
+  const comparisonFailure = () => {
+    const result = comparison()?.result
+    return result?.case === 'unavailable'
+      ? result.value
+      : undefined
+  }
+  return (
+    <div class={css.statusLines}>
+      <Show when={props.gitState.hasUncommittedChanges}>
+        <div>
+          Uncommitted changes:
+          {' '}
+          <DiffStatsBadge stats={diffStatsFromRepo(props.gitState)} />
+        </div>
+      </Show>
+      <Show when={Math.max(0, count() ?? 0)}>
+        {ahead => (
+          <div>
+            {pluralize(ahead(), 'commit')}
+            {' '}
+            {usesOriginComparison()
+              ? 'absent from fetched origin branches.'
+              : 'not pushed.'}
+          </div>
+        )}
+      </Show>
+      <Show when={props.gitState.remoteBranchMissing}>
+        <div>Upstream branch is missing locally.</div>
+      </Show>
+      <Show when={usesOriginComparison() && count() === 0}>
+        <div>All commits are reachable from fetched origin branches.</div>
+      </Show>
+      <Show when={count() === undefined}>
+        <div>{comparisonUnavailableMessage(comparisonFailure())}</div>
+      </Show>
+      <Show when={!props.gitState.upstreamExists && props.gitState.canPush}>
+        <div>Branch has no configured upstream.</div>
+      </Show>
+      <Show when={isClean(props.gitState, props.uninspectedWorkingTree)}>
+        <div>No uncommitted changes or commits ahead of the upstream.</div>
+      </Show>
+      <Show when={props.gitState.publication}>
+        {publication => <div>{publicationStatus(publication())}</div>}
+      </Show>
+    </div>
+  )
+}
+
 // Shared status block rendered by both the last-tab-close dialog and the
 // Delete branch dialog so they show identical fields and copy. The lines
 // are stacked in an inner flex column with a small gap (see
@@ -165,62 +235,12 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           : {})}
       />
       <Show when={props.branch.gitState}>
-        {(gs) => {
-          const comparison = () => gs().comparison
-          const usesOriginComparison = () => comparison()?.basis === GitCommitComparisonBasis.FETCHED_ORIGIN
-          const count = () => {
-            const result = comparison()?.result
-            return result?.case === 'aheadCount'
-              ? result.value
-              : undefined
-          }
-          const comparisonFailure = () => {
-            const result = comparison()?.result
-            return result?.case === 'unavailable'
-              ? result.value
-              : undefined
-          }
-          return (
-            <>
-              <Show when={gs().hasUncommittedChanges}>
-                <div>
-                  Uncommitted changes:
-                  {' '}
-                  <DiffStatsBadge stats={diffStatsFromRepo(gs())} />
-                </div>
-              </Show>
-              <Show when={Math.max(0, count() ?? 0)}>
-                {ahead => (
-                  <div>
-                    {pluralize(ahead(), 'commit')}
-                    {' '}
-                    {usesOriginComparison()
-                      ? 'absent from fetched origin branches.'
-                      : 'not pushed.'}
-                  </div>
-                )}
-              </Show>
-              <Show when={gs().remoteBranchMissing}>
-                <div>Upstream branch is missing locally.</div>
-              </Show>
-              <Show when={usesOriginComparison() && count() === 0}>
-                <div>All commits are reachable from fetched origin branches.</div>
-              </Show>
-              <Show when={count() === undefined}>
-                <div>{comparisonUnavailableMessage(comparisonFailure())}</div>
-              </Show>
-              <Show when={!gs().upstreamExists && gs().canPush}>
-                <div>Branch has no configured upstream.</div>
-              </Show>
-              <Show when={isClean(gs())}>
-                <div>No uncommitted changes or commits ahead of the upstream.</div>
-              </Show>
-              <Show when={gs().publication}>
-                {publication => <div>{publicationStatus(publication())}</div>}
-              </Show>
-            </>
-          )
-        }}
+        {gs => (
+          <BranchGitStatusLines
+            gitState={gs()}
+            uninspectedWorkingTree={props.uninspectedWorkingTree}
+          />
+        )}
       </Show>
       <Show when={hasAnyAffectedTabs(props.affectedTabs)
         ? props.affectedTabs

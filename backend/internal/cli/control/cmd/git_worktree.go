@@ -78,8 +78,10 @@ tab's checkout.`,
 			Long: `The command removes the worktree and deletes the local branch that the
 worktree had checked out. It deletes the branch only when the branch's commits
 are merged into its upstream, or into HEAD when the branch has no upstream.
-Otherwise it refuses, and changes nothing. --force also deletes a branch that
-is not merged. --keep-branch keeps the branch.`,
+Otherwise it refuses, and changes nothing. --force removes a dirty worktree or
+one with initialized submodules, nested Git checkouts, or uninspected local
+filters, and deletes an unmerged branch. Locked worktrees still require
+"git worktree unlock". --keep-branch keeps the branch.`,
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -88,7 +90,7 @@ is not merged. --keep-branch keeps the branch.`,
 				{Command: "leapmux worktree remove ~/wt/cli-v2 --keep-branch"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Bool("force", false, "remove even if the worktree contains modified or untracked files, and delete its branch even if it is not merged")
+				fs.Bool("force", false, "remove even if the worktree has modified or untracked files, initialized submodules, nested Git checkouts, or uninspected local filters, and delete its branch even if it is not merged")
 				fs.Bool("keep-branch", false, "keep the local branch that the worktree had checked out")
 				addWorkingDirFlag(fs, "repository directory when resolving a branch:<branch> selector")
 				addWorkerFlag(fs)
@@ -390,16 +392,17 @@ func resolveWorktreeSelectorPath(s *session, w workerCall, selector *leapmuxv1.G
 }
 
 type worktreeInspectResult struct {
-	Path                  string `json:"path"`
-	IsWorktree            bool   `json:"is_worktree"`
-	WorktreePath          string `json:"worktree_path,omitempty"`
-	WorktreeID            string `json:"worktree_id,omitempty"`
-	BranchName            string `json:"branch_name,omitempty"`
-	RemovalBlockedReason  string `json:"removal_blocked_reason,omitempty"`
-	HasUncommittedChanges bool   `json:"has_uncommitted_changes"`
-	DiffAdded             int32  `json:"diff_added,omitempty"`
-	DiffDeleted           int32  `json:"diff_deleted,omitempty"`
-	DiffUntracked         int32  `json:"diff_untracked,omitempty"`
+	Path                  string   `json:"path"`
+	IsWorktree            bool     `json:"is_worktree"`
+	WorktreePath          string   `json:"worktree_path,omitempty"`
+	WorktreeID            string   `json:"worktree_id,omitempty"`
+	BranchName            string   `json:"branch_name,omitempty"`
+	RemovalBlockedReason  string   `json:"removal_blocked_reason,omitempty"`
+	RemovalForceReasons   []string `json:"removal_force_reasons,omitempty"`
+	HasUncommittedChanges bool     `json:"has_uncommitted_changes"`
+	DiffAdded             int32    `json:"diff_added,omitempty"`
+	DiffDeleted           int32    `json:"diff_deleted,omitempty"`
+	DiffUntracked         int32    `json:"diff_untracked,omitempty"`
 	gitInspectionFacts
 	ErrorHint string `json:"error_hint,omitempty"`
 }
@@ -480,7 +483,11 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	}
 	blocked := rmResp.GetBlockedReason()
 	if blocked == "" {
-		blocked = brResp.GetWorktreeRemovalBlockedReason()
+		blocked = brResp.GetWorktreeRemovalVerdict().GetBlockedReason()
+	}
+	var forceReasons []string
+	if blocked == "" {
+		forceReasons = brResp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()
 	}
 	gs := brResp.GetGitState()
 	return worktreeInspectResult{
@@ -490,6 +497,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		WorktreeID:            brResp.GetWorktreeId(),
 		BranchName:            brResp.GetBranchName(),
 		RemovalBlockedReason:  blocked,
+		RemovalForceReasons:   forceReasons,
 		HasUncommittedChanges: gs.GetHasUncommittedChanges(),
 		DiffAdded:             gs.GetDiffAdded(),
 		DiffDeleted:           gs.GetDiffDeleted(),

@@ -27,13 +27,21 @@ type creationCancelJournal struct {
 	progress creationCancelProgress
 	// expectedHeadCommit is the HEAD pin that the cancellation stored with its
 	// admitted close. NULL means no pin.
-	expectedHeadCommit sql.NullString
+	expectedHeadCommit   sql.NullString
+	forceRemoval         bool
+	reviewedForceReasons []string
 }
 
 func loadCreationCancelJournal(svc *Service, row db.TabCreation) (*creationCancelJournal, error) {
+	reasons, err := decodeReviewedForceReasons(row.CancelReviewedForceReasons)
+	if err != nil {
+		return nil, err
+	}
 	journal := &creationCancelJournal{
 		svc: svc, key: db.GetTabCreationParams{UserID: row.UserID, WorkerID: row.WorkerID, TabID: row.TabID},
-		expectedHeadCommit: row.CancelExpectedHeadCommit,
+		expectedHeadCommit:   row.CancelExpectedHeadCommit,
+		forceRemoval:         row.CancelForceWorktreeRemoval,
+		reviewedForceReasons: reasons,
 	}
 	if row.CancelProgressPayload == nil {
 		return journal, nil
@@ -86,6 +94,10 @@ func (j *creationCancelJournal) TargetIdentity() *worktreeRemovalIdentity {
 }
 func (j *creationCancelJournal) ExpectedHeadCommit() (string, bool) {
 	return j.expectedHeadCommit.String, j.expectedHeadCommit.Valid
+}
+func (j *creationCancelJournal) ForceRemoval() bool { return j.forceRemoval }
+func (j *creationCancelJournal) ReviewedForceReasons() []string {
+	return j.reviewedForceReasons
 }
 func (*creationCancelJournal) TrackingCleanupFailed(err error) error {
 	return &closeProgressWriteError{err}
@@ -245,7 +257,10 @@ func (svc *Service) cancellationStopAction(ctx context.Context, row db.TabCreati
 		}
 		known := err == nil
 		return func() {
-			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, action)
+			svc.stopTerminalTabForClose(row.UserID, row.TabID, workingDir, known, worktreeCloseChoice{
+				Action:               action,
+				ForceWorktreeRemoval: row.CancelForceWorktreeRemoval,
+			})
 		}, nil
 	case isPayloadTabType(kind):
 		resource, err := svc.Queries.GetWorkerTabPayload(ctx, db.GetWorkerTabPayloadParams{UserID: ownerID.String(), TabID: row.TabID})

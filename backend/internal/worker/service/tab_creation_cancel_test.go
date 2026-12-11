@@ -56,7 +56,12 @@ func TestCreationCancellation_ReplaysPendingRemoveResult(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("registration did not reach publication")
 	}
-	request := &leapmuxv1.CloseTabRequest{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "cancel-file"}, WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}
+	request := &leapmuxv1.CloseTabRequest{
+		Tab:                  &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "cancel-file"},
+		WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ForceWorktreeRemoval: true,
+		ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+	}
 	firstResult := closeTabAndWait(t, svc, dispatcher, request)
 	require.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, firstResult.GetWorktreeRemoval())
 	_, err := os.Stat(worktree.WorkingDir)
@@ -525,4 +530,64 @@ func TestPendingCreationCancelStoresTheHeadPin(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, sql.NullInt64{Int64: int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), Valid: true}, unspecified.CancelAction)
 	assert.False(t, unspecified.CancelExpectedHeadCommit.Valid)
+	assert.False(t, unspecified.CancelForceWorktreeRemoval)
+}
+
+func TestPendingTabCreationCancellationPersistsForceWorktreeRemoval(t *testing.T) {
+	t.Parallel()
+	svc, dispatcher, _ := setupTestService(t)
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		return leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, nil
+	}
+	repository := initRepo(t)
+	worktree := createWorktreeForTest(t, svc, repository, "forced-cancel")
+	require.NoError(t, os.WriteFile(filepath.Join(worktree.WorkingDir, "dirty.txt"), []byte("dirty\n"), 0o600))
+	tab := pendingRetirementFile(t, svc, dispatcher, "forced-cancel-file", worktree.WorkingDir)
+
+	dirtyReason := []string{"The worktree has uncommitted or untracked changes"}
+	outcome := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
+		Tab:                  tab,
+		WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ForceWorktreeRemoval: true,
+		ReviewedForceReasons: dirtyReason,
+	})
+	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, outcome.GetWorktreeRemoval())
+	assert.NoDirExists(t, worktree.WorkingDir)
+
+	stored, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: tab.GetTabId()})
+	require.NoError(t, err)
+	assert.True(t, stored.CancelForceWorktreeRemoval)
+	assert.Contains(t, stored.CancelReviewedForceReasons, dirtyReason[0])
+
+	// A retry with ForceWorktreeRemoval=false or different reviewed reasons must not be conflated.
+	differentForce := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab:                  tab,
+		WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ForceWorktreeRemoval: false,
+		CloseId:              "non-forced-retry",
+	}, differentForce)
+	require.Len(t, differentForce.rejections(), 1)
+	assert.Equal(t, codeFailedPrecondition, differentForce.rejections()[0].code)
+
+	differentReasons := newTestWriter()
+	dispatch(dispatcher, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+		Tab:                  tab,
+		WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ForceWorktreeRemoval: true,
+		ReviewedForceReasons: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+		CloseId:              "different-reasons-retry",
+	}, differentReasons)
+	require.Len(t, differentReasons.rejections(), 1)
+	assert.Equal(t, codeFailedPrecondition, differentReasons.rejections()[0].code)
+
+	// Replaying with matching ForceWorktreeRemoval and ReviewedForceReasons
+	// (including duplicates that normalize to the same set) returns the recorded outcome.
+	replayed := closeTabAndWait(t, svc, dispatcher, &leapmuxv1.CloseTabRequest{
+		Tab:                  tab,
+		WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		ForceWorktreeRemoval: true,
+		ReviewedForceReasons: []string{dirtyReason[0], dirtyReason[0]},
+	})
+	assert.True(t, proto.Equal(outcome, replayed))
 }

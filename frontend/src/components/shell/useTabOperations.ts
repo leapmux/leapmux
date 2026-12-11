@@ -612,7 +612,12 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           return false
         }
         if (choice.kind === 'schedule-delete') {
-          worktree = { action: WorktreeAction.REMOVE, expectedHeadCommit: choice.expectedHeadCommit }
+          worktree = {
+            action: WorktreeAction.REMOVE,
+            expectedHeadCommit: choice.expectedHeadCommit,
+            force: choice.force,
+            reviewedForceReasons: choice.reviewedForceReasons,
+          }
         }
       }
       else if (status.errorHint) {

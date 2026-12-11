@@ -16,6 +16,12 @@ import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSe
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
+import {
+  useWorktreeForceConfirmation,
+  WorktreeForceWarning,
+  worktreeRemovalBlockedReason,
+  worktreeRemovalForceReasons,
+} from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
@@ -50,7 +56,7 @@ interface DeleteBranchDialogProps {
   /** The reviewed tab subtrees that a worktree close will retire. */
   affectedTabs?: readonly Tab[] | undefined
   closeWorktreeTabsKeeping: () => Promise<boolean>
-  closeReviewedWorktree: (workerId: string, path: string, selectionId: string) => Promise<boolean>
+  closeReviewedWorktree: (options: { workerId: string, path: string, selectionId: string, force: boolean }) => Promise<boolean>
 
   /**
    * What closing this group would interrupt, per tab.
@@ -200,11 +206,20 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   const removalBlockedReason = createMemo(() => {
     const i = info()
     return i?.isWorktree
-      ? i.worktreeRemovalBlockedReason || (!i.removalSelectionId
+      ? worktreeRemovalBlockedReason(i.worktreeRemovalVerdict) || (!i.removalSelectionId
         ? 'The Worker could not prepare a deletion for this checkout.'
         : '')
       : ''
   })
+
+  const forceReasons = createMemo(() => {
+    const i = info()
+    return i?.isWorktree && !removalBlockedReason()
+      ? worktreeRemovalForceReasons(i.worktreeRemovalVerdict)
+      : []
+  })
+  const requiresForce = () => forceReasons().length > 0
+  const forceConfirm = useWorktreeForceConfirmation(() => info())
 
   // Check activity only when the Worker confirms this action stops tabs.
   const [activityCheck, setActivityCheck] = createSignal<ActivityCheck>({ status: 'checking' })
@@ -259,12 +274,12 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     if (!i || operationPending())
       return false
     if (i.isWorktree)
-      return canCloseWorktreeTabs() && !removalBlockedReason()
+      return canCloseWorktreeTabs() && !removalBlockedReason() && (!requiresForce() || forceConfirm.confirmed())
     return !isOnlyBranch() && switchTo() !== ''
   }
 
   const handleCloseTabsKeepingWorktree = () => {
-    if (!canCloseWorktreeTabs() || !removalBlockedReason())
+    if (!canCloseWorktreeTabs() || (!removalBlockedReason() && !requiresForce()))
       return
     void run(async () => {
       if (await props.closeWorktreeTabsKeeping())
@@ -279,8 +294,14 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
         return
       }
       const path = info.worktreePath || props.gitToplevel
-      if (await props.closeReviewedWorktree(props.workerId, path, info.removalSelectionId))
+      if (await props.closeReviewedWorktree({
+        workerId: props.workerId,
+        path,
+        selectionId: info.removalSelectionId,
+        force: requiresForce(),
+      })) {
         props.onClose()
+      }
     })
   }
 
@@ -373,11 +394,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               disabled={pending()}
             />
           </Show>
-          {/* The escape hatch for a refused removal, and the counterpart of
-              the last-tab dialog's "Close anyway": the tabs are still
-              closable, only the removal is refused. Without it a refusal
-              leaves Cancel as the dialog's one enabled action. */}
-          <Show when={removalBlockedReason()}>
+          {/* The escape hatch for a refused or force-required removal, and the
+              counterpart of the last-tab dialog's "Close anyway": the tabs are
+              still closable even if the user keeps the worktree on disk. */}
+          <Show when={removalBlockedReason() || requiresForce()}>
             <ConfirmButton
               data-variant="danger"
               disabled={!canCloseWorktreeTabs()}
@@ -402,6 +422,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           <ConfirmButton
             data-variant="danger"
             disabled={!canSubmit()}
+            {...(requiresForce()
+              ? { confirmLabel: 'Confirm force delete?' }
+              : {})}
             {...(removalBlockedReason()
               ? {
                   blocked: {
@@ -412,7 +435,12 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               : {})}
             onClick={handleDelete}
           >
-            <Show when={submitting.loading()} fallback={deleteLabel()}>
+            <Show
+              when={submitting.loading()}
+              fallback={requiresForce()
+                ? 'Force delete worktree'
+                : deleteLabel()}
+            >
               <Spinner />
               Deleting...
             </Show>
@@ -429,6 +457,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 guard would silently drop the seed and paint the wrong kind
                 until the RPC lands. One accessor answers everywhere. */}
             <BranchStatusInfo
+              uninspectedWorkingTree={requiresForce() || Boolean(i().errorHint)}
               branch={{
                 isWorktree: isWorktree(),
                 branchName: i().branchName,
@@ -500,6 +529,22 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               <div id={blockedReasonId} class={warningText} data-testid="branch-delete-blocked-reason">
                 {removalBlockedReason()}
               </div>
+            </Show>
+            <WorktreeForceWarning
+              reasons={forceReasons()}
+              checkbox={{
+                id: forceConfirm.checkboxId,
+                checked: forceConfirm.confirmed(),
+                disabled: operationPending(),
+                onChange: forceConfirm.setConfirmed,
+              }}
+            />
+            <Show when={i().errorHint}>
+              {hint => (
+                <div class={warningText} data-testid="branch-delete-error-hint">
+                  {hint()}
+                </div>
+              )}
             </Show>
             {/* A push-then-refresh keeps `info()` non-null but kicks the
                 inspect RPC again. Without this indicator the dialog

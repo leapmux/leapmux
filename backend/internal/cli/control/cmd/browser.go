@@ -740,9 +740,7 @@ owns or is bound to. An agent may close a browser tab under agent control.`,
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addBrowserTabFlag(fs)
-			fs.String("worktree", "", "what happens to the git worktree when this is its last tab; required in that case")
-			cli.SetEnum(fs, "worktree", "keep", "push", "discard")
-			cli.SetFlagGroup(fs, "worktree", "Worktree")
+			addTabCloseWorktreeFlags(fs, "what happens to the git worktree when this is its last tab; required in that case")
 		},
 		Run: runBrowserClose,
 	})
@@ -750,7 +748,7 @@ owns or is bound to. An agent may close a browser tab under agent control.`,
 
 // runBrowserClose closes one browser tab through the flow of `tab close`.
 func runBrowserClose(inv *cli.Invocation) (any, error) {
-	wt, err := parseTabCloseWorktree(stringFlag(inv, "worktree"))
+	wt, force, err := parseTabCloseWorktreeFlags(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +769,7 @@ func runBrowserClose(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := closeTabs(inv, s, []tabTarget{got}, tabCloseOptions{worktree: wt})
+	result, err := closeTabs(inv, s, []tabTarget{got}, tabCloseOptions{worktree: wt, force: force})
 	return result, browserWorkerError(err)
 }
 

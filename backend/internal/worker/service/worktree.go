@@ -901,10 +901,10 @@ func (svc *Service) registerTabForWorktreeAfterClose(worktreeID string, tabType 
 		svc.registerTabForWorktree(worktreeID, tabType, tabID)
 		return
 	}
-	// A switch with no default so `exhaustive` fails the build if a third
+	// A switch with no default so `exhaustive` fails the build if another
 	// disposition is added without deciding whether it wants the link.
 	switch disposition {
-	case keepWorktreeOnClose, removeWorktreeOnClose:
+	case keepWorktreeOnClose, removeWorktreeOnClose, forceRemoveWorktreeOnClose:
 		slog.Info("tab closed during startup; skipping worktree link",
 			"tab_type", tabType, "tab_id", tabID, "worktree_id", worktreeID)
 	}
@@ -1018,19 +1018,19 @@ func verifyTrackedWorktreeWithInfo(ctx context.Context, q *db.Queries, row db.Wo
 	return row, nil
 }
 
-// worktreeRemoveArgs builds the argv for `git worktree remove`. It is the one
-// description of that command, because worktreeRemovalBlockedReason derives its
-// refusals from exactly this shape: always ONE --force, which removes a
-// worktree holding untracked or modified files and still refuses a locked one.
+// worktreeRemoveArgs builds the argv for `git worktree remove`.
 //
-// Neither neighbouring form matches that policy, so neither is representable
-// here. Two --force override a lock, which the preflight blocks on. Zero
-// --force also refuse a DIRTY worktree, which the preflight deliberately never
-// blocks on. A change here changes which refusals the preflight may state, and
-// TestWorktreeRemoveArgs_PinsThePreflightsAssumption fails until both move
-// together.
-func worktreeRemoveArgs(worktreePath string) []string {
-	return []string{"worktree", "remove", "--force", worktreePath}
+// When force is false, it emits zero `--force` flags so Git removes only clean
+// worktrees (including ones with uninitialized submodules). When force is true,
+// it emits exactly one `--force` flag so Git removes dirty worktrees and
+// initialized submodules while still refusing a locked worktree (`git worktree
+// lock` requires two `--force` flags, which LeapMux never emits).
+// TestWorktreeRemoveArgs_PinsThePreflightsAssumption pins both forms.
+func worktreeRemoveArgs(worktreePath string, force bool) []string {
+	if force {
+		return []string{"worktree", "remove", "--force", worktreePath}
+	}
+	return []string{"worktree", "remove", worktreePath}
 }
 
 // gitStillListsWorktree reports whether `git worktree list` still carries an
@@ -1055,7 +1055,7 @@ func (svc *Service) gitStillListsWorktree(ctx context.Context, wt db.Worktree) b
 // The repository index lock protects removal and branch deletion as one operation.
 // Git locks still prevent removal. A failed removal keeps the tracking record.
 // A missing directory counts as removed only when Git no longer lists it.
-func (svc *Service) removeWorktreeFromDisk(wt db.Worktree) error {
+func (svc *Service) removeWorktreeFromDisk(wt db.Worktree, force bool) error {
 	identity, err := svc.captureWorktreeRemovalIdentity(bgCtx(), wt, newOwnedTabKey(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, wt.ID, ""))
 	if err != nil {
 		if _, statErr := os.Stat(wt.WorktreePath); !errors.Is(statErr, os.ErrNotExist) || svc.gitStillListsWorktree(bgCtx(), wt) {
@@ -1063,7 +1063,7 @@ func (svc *Service) removeWorktreeFromDisk(wt db.Worktree) error {
 		}
 	}
 	defer releaseRemovalIdentityBestEffort(identity)
-	_, err = svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{identity: identity})
+	_, err = svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{identity: identity, forceRemoval: force})
 	return err
 }
 
@@ -1071,7 +1071,7 @@ func (svc *Service) removeWorktreeFromDisk(wt db.Worktree) error {
 // closes. It reports what the removal did with the worktree's branch.
 func (svc *Service) removeWorktreeFromDiskRecorded(ctx context.Context, wt db.Worktree, journal worktreeRemovalJournal) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	defer svc.lockGitIndex(wt.RepoGitDir)()
-	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath))
+	return svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, journal.ForceRemoval()))
 }
 
 // checkoutChange is how a pinned checkout differs from the commit that the
@@ -1271,15 +1271,16 @@ func rollbackBranchFromPathInfo(workingDir string, info *gitPathInfo) (*rollback
 // KEEP preserves the artifact, even when the close interrupts startup.
 // Recheck the directory and live references because the close can precede worktree registration.
 func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition closeWorktreeDisposition) {
-	// A switch with no default so `exhaustive` fails the build if a third
+	// A switch with no default so `exhaustive` fails the build if another
 	// disposition is added without deciding what it means here -- the no-op
 	// case is spelled out rather than defaulted for that reason.
 	switch disposition {
-	case removeWorktreeOnClose:
+	case removeWorktreeOnClose, forceRemoveWorktreeOnClose:
 		created := result.Rollback.CreatedWorktree
 		if created == nil {
 			return
 		}
+		force := disposition == forceRemoveWorktreeOnClose
 		mu := svc.worktreeRemovalLock(created.WorktreeID)
 		mu.Lock()
 		defer mu.Unlock()
@@ -1288,7 +1289,11 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 		if verdict.refusal != "" || verdict.err != nil || verdict.otherLiveTabs {
 			return
 		}
-		if reason, err := svc.worktreeRemovalBlockedReason(bgCtx(), created.WorktreePath, verdict.info); err != nil || reason != "" {
+		policy, err := svc.evaluateLiveWorktreeRemovalPolicy(bgCtx(), verdict.info, policyEvalOptions{
+			hardBlocksOnly:    force,
+			needStatusDetails: false,
+		})
+		if err != nil || policy.hardBlock != "" || (!force && len(policy.forceReasons) > 0) {
 			return
 		}
 		wt, err := svc.createdWorktreeRecord(bgCtx(), *created)
@@ -1296,7 +1301,7 @@ func (svc *Service) rollbackGitModeAfterClose(result gitModeResult, disposition 
 			slog.Warn("read created worktree for confirmed removal failed", "error", err)
 			return
 		}
-		if err := svc.removeWorktreeFromDisk(wt); err != nil {
+		if err := svc.removeWorktreeFromDisk(wt, force); err != nil {
 			slog.Warn("confirmed created-worktree removal failed", "worktree_path", created.WorktreePath, "error", err)
 		}
 	case keepWorktreeOnClose:
@@ -1360,8 +1365,15 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("repository, branch or commit changed after creation", nil)
 		return
 	}
-	// Git can remove ignored files without --force. Include them in progress.
-	status, err := gitutil.Output(ctx, r.WorktreePath, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none")
+	// Rule out executable local Git filters before running `git status` so
+	// automatic startup rollback never executes untrusted repository filters.
+	if cfg, cfgErr := readLocalGitConfigRegexp(ctx, r.WorktreePath, `^filter\..*\.(clean|process)$`); cfgErr != nil || len(cfg) > 0 {
+		preserve("repository defines local Git filters or config is unreadable", cfgErr)
+		return
+	}
+	// Git can remove ignored files without --force. Include them in progress,
+	// while skipping submodule status so submodule clean filters never execute.
+	status, err := gitutil.Output(ctx, r.WorktreePath, "status", "--porcelain", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all")
 	if err != nil || strings.TrimSpace(status) != "" {
 		preserve("working-tree state is changed or unreadable", err)
 		return
@@ -1391,7 +1403,7 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		preserve("a lifecycle interruption owns the decision", nil)
 		return
 	}
-	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, []string{"worktree", "remove", wt.WorktreePath}); err != nil {
+	if _, err := svc.removeWorktreeFromDiskRecordedLocked(ctx, wt, journal, worktreeRemoveArgs(wt.WorktreePath, false)); err != nil {
 		preserve("native removal did not complete", err)
 	}
 }

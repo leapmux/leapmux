@@ -48,21 +48,23 @@ func TestGitWorktreeBranchRequiresTheSelectedWorkersDirectory(t *testing.T) {
 }
 
 type worktreeTestDispatcher struct {
-	mu              sync.Mutex
-	methods         []string
-	getResp         *leapmuxv1.GetGitWorktreeResponse
-	getReqs         []*leapmuxv1.GetGitWorktreeRequest
-	createReqs      []*leapmuxv1.CreateGitWorktreeRequest
-	removedPaths    []string
-	removeReqs      []*leapmuxv1.RemoveGitWorktreeRequest
-	removeResp      *leapmuxv1.RemoveGitWorktreeResponse
-	inspectedPaths  []string
-	removalArrived  chan struct{}
-	branchArrived   chan struct{}
-	removalErr      string
-	branchErr       string
-	inspectionState *leapmuxv1.BranchGitState
-	switchBranches  []*leapmuxv1.GitBranchEntry
+	mu                 sync.Mutex
+	methods            []string
+	getResp            *leapmuxv1.GetGitWorktreeResponse
+	getReqs            []*leapmuxv1.GetGitWorktreeRequest
+	createReqs         []*leapmuxv1.CreateGitWorktreeRequest
+	removedPaths       []string
+	removeReqs         []*leapmuxv1.RemoveGitWorktreeRequest
+	removeResp         *leapmuxv1.RemoveGitWorktreeResponse
+	inspectedPaths     []string
+	removalArrived     chan struct{}
+	branchArrived      chan struct{}
+	removalErr         string
+	branchErr          string
+	inspectionState    *leapmuxv1.BranchGitState
+	switchBranches     []*leapmuxv1.GitBranchEntry
+	removalForceReason []string
+	removalBlocked     string
 }
 
 func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -136,7 +138,11 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 			_ = w.SendError(int32(codes.Internal), d.removalErr)
 			return
 		}
-		writeProtoResponse(w, &leapmuxv1.InspectWorktreeRemovalResponse{BlockedReason: "worktree is locked"})
+		blocked := d.removalBlocked
+		if blocked == "" && len(d.removalForceReason) == 0 {
+			blocked = "worktree is locked"
+		}
+		writeProtoResponse(w, &leapmuxv1.InspectWorktreeRemovalResponse{BlockedReason: blocked})
 	case leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure:
 		var in leapmuxv1.InspectBranchDeletionRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -160,12 +166,25 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 		if state == nil {
 			state = &leapmuxv1.BranchGitState{HasUncommittedChanges: true, Comparison: fixtureCommitComparison(upstreamComparison, proto.Int32(1))}
 		}
+		var verdict *leapmuxv1.WorktreeRemovalVerdict
+		if d.removalBlocked != "" {
+			verdict = &leapmuxv1.WorktreeRemovalVerdict{
+				State: &leapmuxv1.WorktreeRemovalVerdict_BlockedReason{BlockedReason: d.removalBlocked},
+			}
+		} else if len(d.removalForceReason) > 0 {
+			verdict = &leapmuxv1.WorktreeRemovalVerdict{
+				State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
+					ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{Reasons: d.removalForceReason},
+				},
+			}
+		}
 		writeProtoResponse(w, &leapmuxv1.InspectBranchDeletionResponse{
-			IsWorktree:   true,
-			WorktreePath: in.GetPath(),
-			BranchName:   "feat",
-			GitState:     state,
-			Branches:     d.switchBranches,
+			IsWorktree:             true,
+			WorktreePath:           in.GetPath(),
+			BranchName:             "feat",
+			GitState:               state,
+			Branches:               d.switchBranches,
+			WorktreeRemovalVerdict: verdict,
 		})
 	default:
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
@@ -448,6 +467,28 @@ func TestRunGitWorktreeInspect_RunsInspectRPCsConcurrentlyAndPropagatesErrors(t 
 		failure := runControl(t, "worktree", "inspect", "/wt/feat").requireFailure(t, cli.CodeInternal)
 		assert.Contains(t, failure.Message, "branch inspection failed")
 	})
+
+	t.Run("omits removal_force_reasons when removal_blocked_reason is present and includes force reasons in git branch inspect", func(t *testing.T) {
+		disp := &worktreeTestDispatcher{
+			removalBlocked:     "worktree is locked",
+			removalForceReason: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+		}
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+
+		wtData := runControl(t, "worktree", "inspect", "/wt/feat").Data(t)
+		assert.Equal(t, "worktree is locked", wtData["removal_blocked_reason"])
+		_, hasForce := wtData["removal_force_reasons"]
+		assert.False(t, hasForce, "worktree inspect must omit removal_force_reasons when a hard block exists")
+
+		dispForce := &worktreeTestDispatcher{
+			removalForceReason: []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`},
+		}
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispForce)
+		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+		brData := runControl(t, "git", "branch", "inspect", "--dir", "/wt/feat").Data(t)
+		assert.Equal(t, []any{`Initialized submodule "vendor/lib" (its contents were not inspected)`}, brData["worktree_removal_force_reasons"])
+	})
 }
 
 func TestRunGitWorktreeInspect_OmittedPathUsesDirFlag(t *testing.T) {
@@ -619,4 +660,22 @@ func TestWorktreeRemoveRefusesDeleteBranch(t *testing.T) {
 
 	assert.Contains(t, failure.Message, "delete-branch")
 	assert.Empty(t, disp.recordedRemoveReqs())
+}
+
+func TestWorktreeInspectReportsForceReasonsInJSONAndText(t *testing.T) {
+	reasons := []string{
+		"The worktree has uncommitted or untracked changes",
+		`Initialized submodule "vendor/lib" (its contents were not inspected)`,
+	}
+	disp := &worktreeTestDispatcher{removalForceReason: reasons}
+	startWorktreeRemoveWorker(t, disp)
+
+	data := runControl(t, "worktree", "inspect", "/wt/sub").Data(t)
+	assert.NotContains(t, data, "removal_blocked_reason")
+	assert.Equal(t, []any{reasons[0], reasons[1]}, data["removal_force_reasons"])
+
+	text := runControlText(t, "worktree", "inspect", "/wt/sub")
+	require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
+	assert.Contains(t, text.Stdout, reasons[0])
+	assert.Contains(t, text.Stdout, reasons[1])
 }

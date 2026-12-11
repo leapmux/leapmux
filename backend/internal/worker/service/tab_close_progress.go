@@ -46,6 +46,11 @@ type worktreeRemovalJournal interface {
 	// REMOVE close, and whether the close carries such a pin. The removal
 	// refuses a worktree whose HEAD no longer points at a pinned commit.
 	ExpectedHeadCommit() (commit string, pinned bool)
+	// ForceRemoval reports whether the REMOVE close authorized forced deletion.
+	ForceRemoval() bool
+	// ReviewedForceReasons returns the force-removal reasons pinned by the user
+	// when authorizing ForceRemoval.
+	ReviewedForceReasons() []string
 	Checkpoint() *worktreeRemovalCheckpoint
 	SaveIntent(context.Context, worktreeRemovalCheckpoint) error
 	SaveRemoved(context.Context, worktreeRemovalCheckpoint) error
@@ -56,7 +61,9 @@ type memoryWorktreeRemovalJournal struct {
 	identity   *worktreeRemovalIdentity
 	// expectedHeadCommit is the commit that the user reviewed before a REMOVE
 	// close, or nil when the close carries no pin. "" pins an unborn HEAD.
-	expectedHeadCommit *string
+	expectedHeadCommit   *string
+	forceRemoval         bool
+	reviewedForceReasons []string
 }
 
 func (j *memoryWorktreeRemovalJournal) TargetIdentity() *worktreeRemovalIdentity { return j.identity }
@@ -67,6 +74,10 @@ func (j *memoryWorktreeRemovalJournal) ExpectedHeadCommit() (string, bool) {
 	}
 	return *j.expectedHeadCommit, true
 }
+
+func (j *memoryWorktreeRemovalJournal) ForceRemoval() bool { return j.forceRemoval }
+
+func (j *memoryWorktreeRemovalJournal) ReviewedForceReasons() []string { return j.reviewedForceReasons }
 
 func (j *memoryWorktreeRemovalJournal) Checkpoint() *worktreeRemovalCheckpoint { return j.checkpoint }
 func (j *memoryWorktreeRemovalJournal) SaveIntent(_ context.Context, checkpoint worktreeRemovalCheckpoint) error {

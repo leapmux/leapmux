@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -294,7 +295,7 @@ func TestRemoveWorktreeFromDiskSerializesBranchSelection(t *testing.T) {
 			require.NoError(t, gitutil.Run(ctx, fx.wtDir, "checkout", "alternate"))
 		}
 	}
-	require.NoError(t, fx.svc.removeWorktreeFromDisk(wt))
+	require.NoError(t, fx.svc.removeWorktreeFromDisk(wt, false))
 	assert.False(t, checkoutEntered, "a checkout must not enter after removal selects its branch")
 	if checkoutEntered {
 		assert.True(t, localBranchExists(t, wt.RepoRoot, wt.BranchName), "removal must retain a branch that the worktree left")
@@ -722,17 +723,18 @@ func TestCloseWorktreeDispositionFor(t *testing.T) {
 	// REMOVE rolls the worktree back; KEEP and an unspecified action keep it.
 	tests := []struct {
 		name   string
-		action leapmuxv1.WorktreeAction
+		choice worktreeCloseChoice
 		want   closeWorktreeDisposition
 	}{
-		{"user KEEP", leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, keepWorktreeOnClose},
-		{"user REMOVE", leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, removeWorktreeOnClose},
-		{"unspecified is keep", leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, keepWorktreeOnClose},
+		{"user KEEP", worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP}, keepWorktreeOnClose},
+		{"user REMOVE", worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, removeWorktreeOnClose},
+		{"user force REMOVE", worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE, ForceWorktreeRemoval: true}, forceRemoveWorktreeOnClose},
+		{"unspecified is keep", worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED}, keepWorktreeOnClose},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, closeWorktreeDispositionFor(tt.action))
+			assert.Equal(t, tt.want, closeWorktreeDispositionFor(tt.choice))
 		})
 	}
 }
@@ -1029,7 +1031,7 @@ func TestRemoveWorktreeFromDisk_Success_ReturnsNil(t *testing.T) {
 	wt, err := svc.Queries.GetWorktreeByID(context.Background(), wtID)
 	require.NoError(t, err)
 
-	err = svc.removeWorktreeFromDisk(wt)
+	err = svc.removeWorktreeFromDisk(wt, false)
 	assert.NoError(t, err)
 	_, statErr := os.Stat(wtDir)
 	assert.True(t, os.IsNotExist(statErr))
@@ -1070,7 +1072,7 @@ func TestRemoveWorktreeFromDisk_BranchInUse_KeepsBranch(t *testing.T) {
 	wtA_row, err := svc.Queries.GetWorktreeByID(context.Background(), wtIDA)
 	require.NoError(t, err)
 
-	require.NoError(t, svc.removeWorktreeFromDisk(wtA_row))
+	require.NoError(t, svc.removeWorktreeFromDisk(wtA_row, false))
 	assert.True(t, localBranchExists(t, repoDir, branch), "branch must survive when another worktree still uses it")
 	_, statErr := os.Stat(wtA)
 	assert.True(t, os.IsNotExist(statErr), "wtA path removed")
@@ -1104,7 +1106,7 @@ func TestRemoveWorktreeFromDisk_GitFailure_PathIntact_ReturnsError(t *testing.T)
 	})
 	require.NoError(t, cwErr)
 
-	err := svc.removeWorktreeFromDisk(wt)
+	err := svc.removeWorktreeFromDisk(wt, false)
 	require.Error(t, err, "git-remove failure with path intact should return error")
 	assert.ErrorContains(t, err, strconv.Quote(bogusPath))
 
@@ -1145,7 +1147,7 @@ func TestRemoveWorktreeFromDisk_PathMissing_ReturnsNil(t *testing.T) {
 	})
 	require.NoError(t, cwErr)
 
-	err := svc.removeWorktreeFromDisk(wt)
+	err := svc.removeWorktreeFromDisk(wt, false)
 	assert.NoError(t, err, "missing path should count as success")
 
 	row, err := svc.Queries.GetWorktreeByID(context.Background(), wt.ID)
@@ -1180,7 +1182,7 @@ func TestRemoveWorktreeFromDisk_PathMissingButStillListed_ReturnsError(t *testin
 	require.NoError(t, err)
 	require.NoError(t, os.RemoveAll(wtDir))
 
-	err = svc.removeWorktreeFromDisk(wt)
+	err = svc.removeWorktreeFromDisk(wt, false)
 	assert.Error(t, err, "git refused the removal, so the close must not report a removal")
 	assert.Contains(t, err.Error(), wt.WorktreePath)
 
@@ -1594,28 +1596,204 @@ func TestCloseTabCommon_RemoveOnAlreadyClosedTabDoesNotDiscardUnsavedWork(t *tes
 	assert.False(t, row.DeletedAt.Valid, "the row must not be soft-deleted when the removal was refused")
 }
 
-// TestCloseTabCommon_RemoveOnLiveTabStillHonoursTheUsersDelete is the other half:
-// when the close DOES retire a live row, the user saw the last-tab dialog with the
-// dirty and unpushed counts and chose Delete anyway. Second-guessing that would
-// make the button lie, so the probe must not run.
+// TestCloseTabCommon_RemoveOnLiveTabStillHonoursTheUsersDelete verifies that a
+// live tab close requires explicit ForceWorktreeRemoval on a dirty worktree and
+// honours it when set.
 func TestCloseTabCommon_RemoveOnLiveTabStillHonoursTheUsersDelete(t *testing.T) {
 	t.Parallel()
 
-	fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "confirmed-remove")
-	ctx := context.Background()
+	t.Run("dirty refused without force", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "confirmed-remove-no-force")
+		ctx := context.Background()
+		wt, err := fx.svc.Queries.GetWorktreeByID(ctx, fx.wtID)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(wt.WorktreePath, "dirty.txt"), []byte("unsaved\n"), 0o644))
 
-	wt, err := fx.svc.Queries.GetWorktreeByID(ctx, fx.wtID)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(wt.WorktreePath, "dirty.txt"), []byte("unsaved\n"), 0o644))
+		result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
+			worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
 
-	// Row is LIVE, so this close retires it: a user-confirmed delete.
-	result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
-		worktreeCloseChoice{Action: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE}, nil)
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, result.GetWorktreeRemoval())
+		assert.Equal(t, "Worktree kept: force delete is required", result.GetFailureMessage())
+		assert.DirExists(t, wt.WorktreePath)
+	})
 
-	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED,
-		result.GetWorktreeRemoval(),
-		"a confirmed delete of a live tab must still remove the worktree even when dirty")
-	assert.NoDirExists(t, wt.WorktreePath, "the user asked for the directory to go")
+	t.Run("dirty removed with force", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "confirmed-remove-force")
+		ctx := context.Background()
+		wt, err := fx.svc.Queries.GetWorktreeByID(ctx, fx.wtID)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(wt.WorktreePath, "dirty.txt"), []byte("unsaved\n"), 0o644))
+
+		result := fx.svc.closeAgentTabCommon(fx.svc.RegisteredBy().String(), fx.tabID,
+			worktreeCloseChoice{
+				Action:               leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+				ForceWorktreeRemoval: true,
+				ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+			}, nil)
+
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, result.GetWorktreeRemoval())
+		assert.NoDirExists(t, wt.WorktreePath)
+	})
+}
+
+func TestCloseTab_ForceWorktreeRemovalPolicy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("keep with force flag is invalid argument", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "keep-force-invalid")
+		w := newTestWriter()
+		dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(fx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP,
+			ForceWorktreeRemoval: true,
+		}, w)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
+	})
+
+	t.Run("reviewed_force_reasons without force_worktree_removal is invalid argument", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "reasons-no-force-invalid")
+		w := newTestWriter()
+		dispatch(fx.d, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(fx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: false,
+			ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+		}, w)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
+	})
+
+	t.Run("forced close refuses when an unreviewed force condition appears after inspection", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "force-toctou-escalate")
+		require.NoError(t, os.WriteFile(filepath.Join(fx.wtDir, "dirty.txt"), []byte("dirty\n"), 0o600))
+		// A nested bare repo appears after the user only reviewed uncommitted changes.
+		nested := filepath.Join(fx.wtDir, "nested.git")
+		require.NoError(t, os.MkdirAll(nested, 0o700))
+		initBareRepo(t, nested)
+
+		resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(fx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+			ReviewedForceReasons: []string{"The worktree has uncommitted or untracked changes"},
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
+		assert.Equal(t, "Worktree kept: it changed after the review", resp.GetFailureMessage())
+		assert.Contains(t, resp.GetFailureDetail(), `Nested Git checkout "nested.git"`)
+		assert.DirExists(t, fx.wtDir)
+	})
+
+	t.Run("forced close with empty reviewed_force_reasons refuses dirty worktree and allows clean worktree", func(t *testing.T) {
+		t.Parallel()
+		dirtyFx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "force-empty-reasons-dirty")
+		require.NoError(t, os.WriteFile(filepath.Join(dirtyFx.wtDir, "dirty.txt"), []byte("dirty\n"), 0o600))
+		dirtyResp := closeTabAndWait(t, dirtyFx.svc, dirtyFx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(dirtyFx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, dirtyResp.GetWorktreeRemoval())
+		assert.Equal(t, "Worktree kept: it changed after the review", dirtyResp.GetFailureMessage())
+		assert.DirExists(t, dirtyFx.wtDir)
+
+		cleanFx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "force-empty-reasons-clean")
+		cleanResp := closeTabAndWait(t, cleanFx.svc, cleanFx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(cleanFx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, cleanResp.GetWorktreeRemoval())
+		assert.NoDirExists(t, cleanFx.wtDir)
+	})
+
+	t.Run("uninitialized submodule removed without force", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		repo := initRepo(t)
+		addLocalSubmoduleForTest(t, repo, "vendor/lib")
+		wtDir := filepath.Join(t.TempDir(), "wt-uninit-sub")
+		run(t, repo, "git", "worktree", "add", "-b", "wt-uninit-sub", wtDir)
+		wtID, err := svc.ensureTrackedWorktree(ctx, wtDir)
+		require.NoError(t, err)
+		createAgentForPath(t, svc, "agent-uninit-sub", wtDir)
+		svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-uninit-sub")
+
+		resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
+			Tab:            agentTabIdent("agent-uninit-sub"),
+			WorktreeAction: leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "%s: %s", resp.GetFailureMessage(), resp.GetFailureDetail())
+		assert.NoDirExists(t, wtDir)
+		assert.False(t, localBranchExists(t, repo, "wt-uninit-sub"))
+	})
+
+	t.Run("initialized submodule refused without force and removed with force", func(t *testing.T) {
+		t.Parallel()
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+				t.Parallel()
+				svc, d, _ := setupTestService(t)
+				ctx := t.Context()
+				repo := initRepo(t)
+				addLocalSubmoduleForTest(t, repo, "vendor/lib")
+				branch := fmt.Sprintf("wt-init-sub-%t", force)
+				wtDir := filepath.Join(t.TempDir(), branch)
+				run(t, repo, "git", "worktree", "add", "-b", branch, wtDir)
+				run(t, wtDir, "git", "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+				wtID, err := svc.ensureTrackedWorktree(ctx, wtDir)
+				require.NoError(t, err)
+				tabID := "agent-" + branch
+				createAgentForPath(t, svc, tabID, wtDir)
+				svc.registerTabForWorktree(wtID, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID)
+
+				var reviewedReasons []string
+				if force {
+					reviewedReasons = []string{`Initialized submodule "vendor/lib" (its contents were not inspected)`}
+				}
+				resp := closeTabAndWait(t, svc, d, &leapmuxv1.CloseTabRequest{
+					Tab:                  agentTabIdent(tabID),
+					WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+					ForceWorktreeRemoval: force,
+					ReviewedForceReasons: reviewedReasons,
+				})
+				if force {
+					assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED, resp.GetWorktreeRemoval(), "%s: %s", resp.GetFailureMessage(), resp.GetFailureDetail())
+					assert.NoDirExists(t, wtDir)
+					assert.False(t, localBranchExists(t, repo, branch))
+				} else {
+					assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
+					assert.Equal(t, "Worktree kept: force delete is required", resp.GetFailureMessage())
+					assert.Contains(t, resp.GetFailureDetail(), `Initialized submodule "vendor/lib"`)
+					assert.NotContains(t, resp.GetFailureDetail(), "force deletion is required:")
+					assert.DirExists(t, wtDir)
+					assert.True(t, localBranchExists(t, repo, branch))
+				}
+			})
+		}
+	})
+
+	t.Run("locked worktree still refused with force", func(t *testing.T) {
+		t.Parallel()
+		fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, "locked-force")
+		run(t, fx.wtDir, "git", "worktree", "lock", "--reason", "release freeze", fx.wtDir)
+
+		resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
+			Tab:                  agentTabIdent(fx.tabID),
+			WorktreeAction:       leapmuxv1.WorktreeAction_WORKTREE_ACTION_REMOVE,
+			ForceWorktreeRemoval: true,
+		})
+		assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, resp.GetWorktreeRemoval())
+		assert.Equal(t, "Worktree kept: git refuses to remove it", resp.GetFailureMessage())
+		assert.Contains(t, resp.GetFailureDetail(), "locked")
+		assert.DirExists(t, fx.wtDir)
+	})
 }
 
 func TestExistingCheckoutPreservationUsesCheckoutBytes(t *testing.T) {

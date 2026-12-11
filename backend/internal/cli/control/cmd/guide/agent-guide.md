@@ -282,6 +282,7 @@ leapmux git commit -a -m "Checkpoint"
 leapmux worktree create feat/cli
 leapmux worktree inspect ~/wt/feat-cli
 leapmux worktree remove ~/wt/feat-cli
+leapmux worktree remove ~/wt/feat-cli --force   # also removes dirty files, initialized submodules, and unmerged branches
 leapmux window list
 leapmux section list
 leapmux rpc leapmux.v1.SystemService/GetSystemInfo '{}'
@@ -295,6 +296,7 @@ leapmux tab status clear self
 leapmux artifact publish --kind markdown --input docs/plan.md --request-id plan-v1 --json
 leapmux notify "Tests passed" --body "All checks pass"
 leapmux agent close "$A"
+leapmux agent close "$A" --worktree discard --force   # close last tab and force-remove a dirty or submodule worktree
 ```
 
 ## Browse and check web pages <!-- topic: browser -->

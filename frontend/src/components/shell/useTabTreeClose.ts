@@ -9,6 +9,7 @@ import { createSignal } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { workerAgent, workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { worktreeRemovalForceReasons } from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedPushOutcome } from '~/generated/proto/leapmux/v1/git_pb'
 import { HLCSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -223,6 +224,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
               const proof = await workerGit.inspectWorktreeRemoval(matching.workerId, {
                 path: matching.review.checkoutPath,
                 removalSelectionId: matching.review.removalSelectionId,
+                force: worktreeRemovalForceReasons(matching.review.worktreeRemovalVerdict).length > 0,
               })
               return proof.blockedReason ? next : matching
             }
@@ -257,6 +259,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
               const result = await workerGit.inspectWorktreeRemoval(row.workerId, {
                 path: row.review.checkoutPath,
                 removalSelectionId: row.review.removalSelectionId,
+                force: worktreeRemovalForceReasons(row.review.worktreeRemovalVerdict).length > 0,
               })
               return result.blockedReason
             }
@@ -289,8 +292,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             // The Worker waits for the closing tabs, so the guard against a
             // second tree close is released once the Hub committed this one.
             if (outcome.isCurrent()) {
-              for (const row of removals)
-                startCheckoutRemoval(row.workerId, row.review.checkoutPath, row.review.removalSelectionId, [...row.review.tabs])
+              for (const row of removals) {
+                startCheckoutRemoval(
+                  row.workerId,
+                  row.review.checkoutPath,
+                  row.review.removalSelectionId,
+                  [...row.review.tabs],
+                  worktreeRemovalForceReasons(row.review.worktreeRemovalVerdict).length > 0,
+                )
+              }
             }
           }
           resolve(true)
