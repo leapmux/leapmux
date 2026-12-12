@@ -1528,6 +1528,25 @@ describe('useWatchEventsStreams', () => {
     expect(watchEventsViaChannel).toHaveBeenCalledOnce()
   })
 
+  it('invalidates only readers of the Worker whose retry wait changes', async () => {
+    const { hook } = mount(() => identityPlans('first'))
+    await flush()
+    createRoot((dispose) => {
+      const sibling = vi.fn(() => hook.isWaiting('sibling'))
+      const read = createMemo(sibling)
+      try {
+        expect(read()).toBe(false)
+        handles[0]!._end()
+        expect(hook.isWaiting('w1')).toBe(true)
+        expect(read()).toBe(false)
+        expect(sibling).toHaveBeenCalledOnce()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
   it('wakes only the selected watch with current interest and resets its delay', async () => {
     const [cursor, setCursor] = createSignal(7n)
     const onWorkerOnline = vi.fn()
@@ -2224,10 +2243,44 @@ describe('useWatchEventsStreams', () => {
       expect(handles).toHaveLength(3)
     })
 
-    // A plan change opens a stream during the wait for a redial, and the redial
-    // timer of the lost stream stays armed. Its firing must not abort the signal
-    // that the loads of the new stream use.
-    it('ignores the redial timer of a lost stream once a plan change opened a new one', async () => {
+    it('starts a fresh doubled wait after a plan change interrupts backoff and fails', async () => {
+      const [agents, setAgents] = createSignal(['a1'])
+      const { harness, hook } = mount(
+        () => new Map([
+          [
+            'w1',
+            {
+              agents: agents().map(agentId => ({ agentId, mode: WatchMode.FULL }) as never),
+              terminals: [],
+              terminalResync: new Set<string>(),
+            },
+          ],
+        ]),
+      )
+      emitAddTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: '1',
+        workerId: 'w1',
+      })
+      await flush()
+      handles[0]!._error(new ChannelError('transport', 'channel disconnected'))
+      await flush()
+
+      await vi.advanceTimersByTimeAsync(900)
+      vi.mocked(watchEventsViaChannel).mockRejectedValueOnce(new ChannelError('transport', 'refused'))
+      setAgents(['a1', 'a2'])
+      await flush()
+      expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+      expect(hook.isWaiting('w1')).toBe(true)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(watchEventsViaChannel).toHaveBeenCalledTimes(3)
+    })
+
+    it('cancels the old redial timer when a plan change opens a new stream', async () => {
       const [agents, setAgents] = createSignal(['a1'])
       const { harness, hook } = mount(
         () => new Map([

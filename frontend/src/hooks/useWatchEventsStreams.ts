@@ -7,7 +7,7 @@ import type {
 } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
-import { batch, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createEffect, onCleanup, untrack } from 'solid-js'
 import { isDisconnectError } from '~/api/workerErrors'
 import { channelManager, watchEventsViaChannel } from '~/api/workerRpc'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
@@ -21,6 +21,7 @@ import { ChannelError } from '~/lib/channel'
 import { emitDevEvent } from '~/lib/devInstrument'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff, streamProvedHealthy } from '~/lib/retry'
+import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { shouldRetryRejection, watchPlanKey } from './watchPlan'
 
 const log = createLogger('watchEventsStreams')
@@ -99,19 +100,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   agentReplaySignal: (workerId: string, agentId: string) => AbortSignal | undefined
 } {
   const streams = new Map<string, WorkerStream>()
-  const [waitingWorkerIds, setWaitingWorkerIds] = createSignal<ReadonlySet<string>>(new Set())
-  function setWaiting(workerId: string, waiting: boolean): void {
-    setWaitingWorkerIds((ids) => {
-      if (ids.has(workerId) === waiting)
-        return ids
-      const next = new Set(ids)
-      if (waiting)
-        next.add(workerId)
-      else
-        next.delete(workerId)
-      return next
-    })
-  }
+  const { isWaiting, setWaiting } = createWorkerRetryWaits()
 
   let updateId = 0n
   /** Record one toast for the current outage across all workers. */
@@ -122,7 +111,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     multiplier: 2,
     // Spread reconnect attempts after a shared Hub outage.
     jitterFactor: 0.2,
-  })
+  }, setWaiting)
   // The CLI's streamevents command uses these same generated retry values.
   // The browser and CLI therefore use the same LOOKUP_FAILED schedule.
   const rejectionBackoff = createExponentialBackoff<string>(EVENTS_REJECTION_RETRY)
@@ -411,8 +400,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     const nextId = allocateUpdateId(workerId)
     if (nextId === null)
       return
-    setWaiting(workerId, false)
     s.opening = true
+    reconnectBackoff.cancelTimer(workerId)
     try {
       s.inflightUpdateId = nextId
       s.inflightKey = watchPlanKey(plan)
@@ -548,7 +537,6 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     // Check the relay in every path before scheduling a timer or a reconnect toast.
     // The shell already shows the Hub's refusal in a persistent toast.
     if (isFatalTransportError(err) || channelManager.fatalCloseInfo()) {
-      setWaiting(workerId, false)
       reconnectBackoff.reset(workerId)
       return
     }
@@ -557,14 +545,12 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     // Emit after the toast decision. Count the first connection loss as one failure.
     emitDevEvent('leapmux:watch-events-redial', () => ({ workerId, failures: reconnectBackoff.attemptCount(workerId) + 1 }))
     reconnectBackoff.schedule(workerId, () => {
-      if (streams.get(workerId) === s && waitingWorkerIds().has(workerId))
+      if (streams.get(workerId) === s)
         redialWorker(workerId, s)
     })
-    setWaiting(workerId, true)
   }
 
   function redialWorker(workerId: string, stream: WorkerStream): void {
-    setWaiting(workerId, false)
     if (stream.closed || stream.handle || stream.opening || channelManager.fatalCloseInfo())
       return
     const latest = untrack(opts.plans).get(workerId)
@@ -579,7 +565,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   function reconnectNow(workerId: string): void {
     const stream = streams.get(workerId)
     if (!workerId || !stream || stream.closed || stream.handle || stream.opening
-      || !untrack(waitingWorkerIds).has(workerId) || reconnectBackoff.peekNextDelay(workerId) !== null
+      || !untrack(() => isWaiting(workerId))
       || !untrack(opts.plans).has(workerId) || channelManager.fatalCloseInfo()) {
       return
     }
@@ -632,7 +618,6 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     const s = streams.get(workerId)
     if (!s)
       return
-    setWaiting(workerId, false)
     s.closed = true
     s.pendingPlan = null
     retireReplays(workerId, s, [
@@ -660,7 +645,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
         continue
       // A sibling's plan change must not bypass this Worker's retry delay.
       const prior = previous?.get(workerId)
-      if (prior && untrack(waitingWorkerIds).has(workerId) && watchPlanKey(prior) === key)
+      if (prior && untrack(() => isWaiting(workerId)) && watchPlanKey(prior) === key)
         continue
       update(workerId, plan)
     }
@@ -670,12 +655,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   onCleanup(channelManager.onFatalClose(() => {
     // The refusal is relay-wide. A stream can already be waiting with no
     // channel left to deliver its own close callback.
-    const waiting = untrack(waitingWorkerIds)
-    if (waiting.size === 0)
-      return
-    for (const workerId of waiting)
-      reconnectBackoff.reset(workerId)
-    setWaitingWorkerIds(new Set<string>())
+    batch(() => reconnectBackoff.cancelAll())
   }))
 
   onCleanup(() => {
@@ -698,7 +678,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
 
   return {
     reconnectNow,
-    isWaiting: workerId => waitingWorkerIds().has(workerId) && !channelManager.fatalCloseInfo(),
+    isWaiting: workerId => isWaiting(workerId) && !channelManager.fatalCloseInfo(),
     abortSignalFor: (workerId: string) => streams.get(workerId)?.abort.signal,
     agentReplaySignal: (workerId: string, agentId: string) => streams.get(workerId)?.replayRequests.get(agentId)?.abort.signal,
   }

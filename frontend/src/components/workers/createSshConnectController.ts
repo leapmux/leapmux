@@ -25,7 +25,8 @@ export interface ActiveSshHostTarget {
 
 export interface SshConnectControllerOptions {
   /** Sidebar actions own a specific attempt. Editors and selectors observe the host. */
-  onRegistrationMissing?: (entry: ManagedSshHost) => void
+  observeDispatchedAttempt?: boolean
+  registrationRecovery?: { mode: 'automatic' } | { mode: 'confirm', onMissing: (entry: ManagedSshHost) => void }
   canConnect?: (entry: ManagedSshHost) => boolean
   /** Resolves a host by `(gatewayWorkerId, hostId)`. Defaults to `sshHostsStore.hostById`. */
   resolveHost?: (gatewayWorkerId: string, hostId: string) => SshHost | undefined
@@ -172,9 +173,9 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     const obs = observation()
     if (starting) {
       const state = sshKeyLifecycle.stateOf(starting.gatewayWorkerId, starting.hostId)
-      if (startingAttempt?.resetting && typeof state === 'object'
+      if (startingAttempt && typeof state === 'object'
         && state.kind === 'aborted' && state.reason === 'gateway_offline'
-        && sshKeyLifecycle.attemptIdentityOf(starting.gatewayWorkerId, starting.hostId)?.attemptId === startingAttempt.attemptId) {
+        && (startingAttempt.attemptId === undefined || sshKeyLifecycle.attemptIdentityOf(starting.gatewayWorkerId, starting.hostId)?.attemptId === startingAttempt.attemptId)) {
         startingAttempt.gatewayLost = true
       }
       return
@@ -216,8 +217,9 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       abortHubWait()
       setObservation(null)
       const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host: state.host }
-      if (state.registrationMissing && opts.onRegistrationMissing) {
-        untrack(() => opts.onRegistrationMissing!(entry))
+      const recovery = opts.registrationRecovery
+      if (state.registrationMissing && recovery?.mode === 'confirm') {
+        untrack(() => recovery.onMissing(entry))
       }
       else if (obs.resetting) {
         reportConnectError(entry, resetFailure(state.errorMessage || state.host.status?.errorMessage))
@@ -361,7 +363,9 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       ? previous
       : undefined
     const priorIdentity = sshKeyLifecycle.attemptIdentityOf(gatewayWorkerId, host.id)
-    const wasWaiting = prior && waitingHubOnline() && priorIdentity?.attemptId === prior.attemptId
+    const waitingTarget = prior && waitingHubOnline() && priorIdentity?.attemptId === (prior.restored?.dispatchId ?? prior.attemptId)
+      ? prior.restored ?? priorIdentity
+      : undefined
     const wasActive = prior?.attemptId !== undefined && sshKeyLifecycle.isAttemptActive(gatewayWorkerId, host.id, prior.attemptId)
     const cancellation = sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id)
     const seq = ++attemptSeq
@@ -383,7 +387,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
         id: host.id,
         host,
         isLocalGateway,
-        ...(opts.canConnect
+        ...(opts.observeDispatchedAttempt
           ? {
               onAttempt: (id: number) => { attempt.attemptId = id },
             }
@@ -399,7 +403,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
               validateResetTarget: extra.validateResetTarget,
             }
           : {
-              ...(opts.onRegistrationMissing
+              ...(opts.registrationRecovery?.mode === 'confirm'
                 ? { registrationRecovery: 'confirm' as const }
                 : {}),
               ...(extra.forceReconnect
@@ -416,10 +420,9 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       if (disposed || seq !== attemptSeq)
         return
       if (cancellation !== sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id)) {
-        // The gateway acknowledged the reset, but it went offline while the
-        // API was still cleaning up the Desktop grant.
+        // A gateway can leave after admission during Desktop grant cleanup.
         if (attempt.gatewayLost)
-          reportAborted({ gatewayWorkerId, host: updated }, 'gateway_offline', true)
+          reportAborted({ gatewayWorkerId, host: updated }, 'gateway_offline', attempt.resetting)
         return
       }
       extra.onSuccess?.()
@@ -430,7 +433,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
         return
       if (cancellation !== sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id)) {
         if (attempt.gatewayLost)
-          reportAborted(entry, 'gateway_offline', true)
+          reportAborted(entry, 'gateway_offline', attempt.resetting)
         return
       }
       extra.onError(err)
@@ -440,15 +443,15 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       if (wasActive && owner?.attemptId === prior.attemptId) {
         setObservation({ ...prior, seq })
       }
-      else if (wasWaiting && priorIdentity && owner && owner.attemptId === attempt.attemptId
+      else if (waitingTarget && owner && owner.attemptId === attempt.attemptId
         && sshKeyLifecycle.stateOf(gatewayWorkerId, host.id) === 'idle') {
         setObservation({
           ...prior,
           seq,
           restored: {
-            workerId: priorIdentity.workerId,
-            generation: priorIdentity.generation,
-            runtimeId: priorIdentity.runtimeId,
+            workerId: waitingTarget.workerId,
+            generation: waitingTarget.generation,
+            runtimeId: waitingTarget.runtimeId,
             dispatchId: owner.attemptId,
           },
         })

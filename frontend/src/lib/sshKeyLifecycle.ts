@@ -233,6 +233,7 @@ interface AttemptEntry {
   retriedRegistrationRequired: boolean
   retriedStaleState: boolean
   isLocalGateway: boolean
+  resumeRetry?: () => void
   verificationToken: symbol | undefined
   prior: AttemptEntry | undefined
   deferredOutcome: ((latestHost?: SshHost) => void) | undefined
@@ -409,6 +410,8 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
 
   function teardownSingle(entry: AttemptEntry, excluded?: ReadonlySet<string>): void {
     entry.settled = true
+    entry.resumeRetry?.()
+    delete entry.resumeRetry
     entry.dispatchPromise = undefined
     entry.connectRunner = undefined
     entry.deferredOutcome = undefined
@@ -503,6 +506,8 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
 
   function restoreEntry(key: string, restored: AttemptEntry, latestHost?: SshHost): void {
     entries.set(key, restored)
+    restored.resumeRetry?.()
+    delete restored.resumeRetry
     const outcome = restored.deferredOutcome
     restored.deferredOutcome = undefined
     // A lookup may already have finished while this entry was displaced.
@@ -661,6 +666,12 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
         })
         return
       }
+      // The SSH handshake failed before the remote bridge could use the key.
+      // A lost reply or transport failure cannot establish that.
+      if (errorCode === SshErrorCode.HOST_KEY_CHANGED || errorCode === SshErrorCode.HOST_KEY_UNKNOWN
+        || errorCode === SshErrorCode.AUTH_FAILED || errorCode === SshErrorCode.AUTH_REQUIRED) {
+        entry.resetSubmitted = false
+      }
       settleWithError(entry, host)
       return
     }
@@ -673,6 +684,21 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       entry.phase = 'connecting'
       setState(key, 'connecting')
     }
+  }
+
+  // A replacement owns the slot provisionally until it commits. A displaced
+  // internal retry can still resume if that replacement rolls back.
+  function pendingReplacement(gatewayWorkerId: string, hostId: string, attemptId: number): Promise<void> | undefined {
+    const head = entries.get(entryKey(gatewayWorkerId, hostId))
+    for (let prior = head?.prior; prior; prior = prior.prior) {
+      if (prior.attemptId === attemptId && !prior.settled) {
+        const entry = prior
+        return new Promise<void>((resolve) => {
+          entry.resumeRetry = resolve
+        })
+      }
+    }
+    return undefined
   }
 
   function trackInternalRetry(
@@ -1092,12 +1118,17 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
 
   return {
     trackAttempt,
+    pendingReplacement,
     trackInternalRetry,
     activeAttemptOf,
     attemptIdentityOf,
     isAttemptActive,
     gatewayGenerationOf,
     hostGenerationOf,
+    // Create learns the unique host ID only from the reply. A cancellation
+    // for that ID already supersedes it, including a streamed removal.
+    isNewHost: (gateway: string, id: string, generation: string) =>
+      gatewayGenerationOf(gateway) === generation && !hostGenerations.has(entryKey(gateway, id)),
     stateOf,
     observeHostUpdate,
     cancelHost,

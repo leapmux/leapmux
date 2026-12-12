@@ -400,7 +400,6 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
     // saved screen. Queue the snapshot now so later deltas cannot pass it.
     const replay = Symbol('terminal snapshot replay')
     instance.pendingSnapshotReplay = replay
-    delete instance.lastParsedOffset
     instance.terminal.write(new Uint8Array(), () => {
       instance.terminal.reset()
       delete instance.lastParsedOffset

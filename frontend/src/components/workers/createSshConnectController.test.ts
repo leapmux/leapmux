@@ -100,6 +100,7 @@ async function flushMicrotasks(): Promise<void> {
 describe('createSshConnectController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockConnectSshHost.mockReset()
     sshHostsStore.reset()
     mockRetryConnect.mockReset()
     mockRetryConnect.mockImplementation(unavailableConnectRunner)
@@ -162,6 +163,7 @@ describe('createSshConnectController', () => {
     'dispatch',
     'verification',
     'wait',
+    'second rejection',
     'key',
     'successor',
     'cancel',
@@ -188,7 +190,7 @@ describe('createSshConnectController', () => {
       handle.commit(accepted)
       return accepted
     })
-    mockConnectSshHost.mockImplementationOnce(async (params) => {
+    mockConnectSshHost.mockImplementation(async (params) => {
       const handle = sshKeyLifecycle.trackAttempt('gw-1', host.id, undefined, undefined, params)
       await flushMicrotasks()
       handle.rollback(sshHostsStore.hostById('gw-1', host.id))
@@ -199,6 +201,7 @@ describe('createSshConnectController', () => {
       const controller = createSshConnectController({
         onConnected,
         onRequestError,
+        observeDispatchedAttempt: true,
         canConnect: () => true,
         getHubWorker: () => hub.promise,
       })
@@ -207,7 +210,7 @@ describe('createSshConnectController', () => {
         first.resolve()
         await pending
       }
-      if (phase === 'wait') {
+      if (phase === 'wait' || phase === 'second rejection') {
         lookup.resolve({
           worker: { online: false },
         })
@@ -232,6 +235,11 @@ describe('createSshConnectController', () => {
         dispose()
       cleanup.resolve()
       await replacing
+      if (phase === 'second rejection') {
+        expect(controller.waitingHubOnline()).toBe(true)
+        await controller.reconnect(entry)
+        expect(controller.waitingHubOnline()).toBe(true)
+      }
       hub.resolve({
         worker: { online: true },
       })
@@ -239,8 +247,15 @@ describe('createSshConnectController', () => {
       expect(controller.startingHost() && phase !== 'dispose').toBeFalsy()
       expect(onRequestError).toHaveBeenCalledTimes(['cancel', 'reset', 'dispose'].includes(phase)
         ? 0
-        : 1)
-      expect(onConnected).toHaveBeenCalledTimes(['dispatch', 'verification', 'wait'].includes(phase)
+        : phase === 'second rejection'
+          ? 2
+          : 1)
+      expect(onConnected).toHaveBeenCalledTimes([
+        'dispatch',
+        'verification',
+        'wait',
+        'second rejection',
+      ].includes(phase)
         ? 1
         : 0)
       expect(Boolean(controller.keyDialogHost())).toBe(phase === 'key')
@@ -258,8 +273,9 @@ describe('createSshConnectController', () => {
     })
     await createRoot(async (dispose) => {
       const c = createSshConnectController({
+        observeDispatchedAttempt: true,
         canConnect: () => true,
-        onRegistrationMissing,
+        registrationRecovery: { mode: 'confirm', onMissing: onRegistrationMissing },
       })
       for (const start of [
         () => c.connect(entry),
@@ -279,6 +295,35 @@ describe('createSshConnectController', () => {
       dispose()
     })
     mockConnectSshHost.mockReset()
+  })
+
+  it.each(['before reply', 'during cleanup'])('reports gateway departure once for an ordinary connection %s', async (phase) => {
+    const host = makeHost({ state: SshHostState.CONNECTING })
+    const release = deferred<void>()
+    const onConnectError = vi.fn()
+    mockConnectSshHost.mockImplementationOnce(async (params) => {
+      const handle = sshKeyLifecycle.trackAttempt('gw-1', host.id, undefined, undefined, params)
+      if (phase === 'during cleanup')
+        handle.commit(host)
+      await release.promise
+      if (phase === 'before reply')
+        throw new Error('gateway disconnected')
+      return host
+    })
+    const { controller, dispose } = createRoot(dispose => ({
+      controller: createSshConnectController({ onConnectError }),
+      dispose,
+    }))
+    try {
+      const pending = controller.connect(managed(host))
+      sshHostsStore.removeGateway('gw-1')
+      release.resolve()
+      await pending
+      expect(onConnectError).toHaveBeenCalledExactlyOnceWith(managed(host), 'Gateway Worker went offline while connecting.')
+    }
+    finally {
+      dispose()
+    }
   })
 
   it('ignores stale ERROR snapshot while connectSshHost is in flight', async () => {
@@ -760,8 +805,12 @@ describe('createSshConnectController', () => {
     })
     await createRoot(async (dispose) => {
       const controller = createSshConnectController({
+        observeDispatchedAttempt: true,
         canConnect: () => true,
-        onRegistrationMissing: vi.fn(),
+        registrationRecovery: {
+          mode: 'confirm',
+          onMissing: vi.fn(),
+        },
         onConnectError,
         onConnected,
       })
@@ -812,6 +861,7 @@ describe('createSshConnectController', () => {
     })
     await createRoot(async (dispose) => {
       const controller = createSshConnectController({
+        observeDispatchedAttempt: true,
         canConnect: () => true,
         onConnectError,
         onConnected,
@@ -865,6 +915,7 @@ describe('createSshConnectController', () => {
       })
       await createRoot(async (dispose) => {
         const controller = createSshConnectController({
+          observeDispatchedAttempt: true,
           canConnect: () => true,
           onConnectError,
           onConnected,

@@ -1316,6 +1316,21 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     else
       expect(linkedMenu).toHaveFocus()
     expect(existingMenu).not.toHaveFocus()
+
+    if (focused === 'retry' || focused === 'menu' || focused === 'menu item') {
+      const linked = screen.getAllByTestId('worker-row')[1]!
+      if (focused === 'retry')
+        screen.getByRole('button', { name: 'Retry now for new' }).focus()
+      if (focused === 'menu item') {
+        linkedMenu!.click()
+        within(linked).getByRole('menuitem', { name: 'Reconnect SSH' }).focus()
+      }
+      setWorkers([existingWorker])
+      const unlinked = within(screen.getByTestId('ssh-host-row')).getByRole('button')
+      giveMenuTriggerLayout(unlinked)
+      await settle()
+      expect(unlinked).toHaveFocus()
+    }
   })
 
   it('shows distinct retries for interrupted, offline and SSH rows without toggling the row', async () => {

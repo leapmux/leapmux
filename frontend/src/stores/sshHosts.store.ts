@@ -3,7 +3,7 @@ import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { SshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { equals } from '@bufbuild/protobuf'
 import { createMemo, createRoot, createSignal } from 'solid-js'
-import { SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshHostConfigSchema, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { getOrCreate } from '~/lib/getOrCreate'
 import { createIdentityCache } from '~/lib/identityCache'
 import { sshKeyLifecycle as defaultSshKeyLifecycle } from '~/lib/sshKeyLifecycle'
@@ -76,38 +76,65 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
       lifecycle.observeHostUpdate(gatewayWorkerId, entry.host)
   }
 
+  // Capture both the saved fields and stream position before the RPC.
+  // Even an identical private snapshot advances the stream position.
+  function captureHostReply(gateway: string, id?: string) {
+    const baseline = {
+      revision: gatewaySnapshots.get(gateway)?.revision,
+      host: id
+        ? hostById(gateway, id)
+        : undefined,
+    }
+    return (host: SshHost) => upsertHost(gateway, host, baseline)
+  }
+
   function upsertHost(
     gatewayWorkerId: string,
     incoming: SshHost,
+    baseline?: { revision: symbol | undefined, host: SshHost | undefined },
   ): void {
     const currentList = hostsByGateway().get(gatewayWorkerId) ?? []
     const existingIndex = currentList.findIndex(entry => entry.host.id === incoming.id)
-    const existing = existingIndex >= 0
-      ? currentList[existingIndex]
-      : undefined
-
+    const existing = currentList[existingIndex]?.host
     if (existing) {
+      const snapshot = gatewaySnapshots.get(gatewayWorkerId)
       const incomingRuntime = incoming.status?.runtimeId
-      if (incomingRuntime && !existing.host.status?.runtimeId
-        && gatewaySnapshots.get(gatewayWorkerId)?.lastRuntimeIds.get(incoming.id) === incomingRuntime) {
+      const currentRuntime = existing.status?.runtimeId
+      if (incomingRuntime && !currentRuntime && snapshot?.lastRuntimeIds.get(incoming.id) === incomingRuntime)
         return
+      const replacing = currentRuntime && currentRuntime !== incomingRuntime
+      if (replacing) {
+        // The first RPC after a restart can beat the private bootstrap.
+        // Only replace the runtime that was already present at dispatch.
+        if (!incomingRuntime || baseline?.host?.status?.runtimeId !== currentRuntime || snapshot?.revision !== baseline.revision)
+          return
+        lifecycle.retireHostRuntime(gatewayWorkerId, incoming.id, currentRuntime)
       }
       const incomingGen = incoming.status?.generation ?? 0n
-      const existingGen = existing.host.status?.generation ?? 0n
-      if (existing.host.status?.runtimeId && existing.host.status.runtimeId !== incoming.status?.runtimeId)
+      const existingGen = existing.status?.generation ?? 0n
+      if (!replacing && incomingGen < existingGen)
         return
-      if (incomingGen < existingGen)
-        return
-      if (incomingGen === existingGen) {
-        const incomingState = incoming.status?.state ?? SshHostState.UNSPECIFIED
-        const existingState = existing.host.status?.state ?? SshHostState.UNSPECIFIED
-        if (
-          incomingState === SshHostState.CONNECTING
-          && existingState !== SshHostState.CONNECTING
-          && existingState !== SshHostState.UNSPECIFIED
-        ) {
-          return
+      const sameGeneration = !replacing && incomingGen === existingGen
+      const connecting = incoming.status?.state === SshHostState.CONNECTING
+      if (baseline) {
+        const before = baseline.host?.config
+        const configChanged = existing.config !== before
+          && (!existing.config || !before || !equals(SshHostConfigSchema, existing.config, before))
+        const keepSaved = existing.updatedAtMs > incoming.updatedAtMs
+          || (existing.updatedAtMs === incoming.updatedAtMs && configChanged)
+        const keepLive = existing.status && sameGeneration && (connecting || snapshot?.revision !== baseline.revision)
+        incoming = {
+          ...incoming,
+          ...(keepSaved
+            ? { config: existing.config, updatedAtMs: existing.updatedAtMs }
+            : {}),
+          ...(keepLive
+            ? { status: existing.status, workerId: existing.workerId, lastConnectedAtMs: existing.lastConnectedAtMs }
+            : {}),
         }
+      }
+      else if (sameGeneration && connecting && existing.status?.state && existing.status.state !== SshHostState.CONNECTING) {
+        return
       }
     }
 
@@ -172,7 +199,7 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
   }
 
   return {
-    snapshotRevision: (gatewayWorkerId: string) => gatewaySnapshots.get(gatewayWorkerId)?.revision,
+    captureHostReply,
     hosts,
     hostsByGateway,
     setGatewayHosts,

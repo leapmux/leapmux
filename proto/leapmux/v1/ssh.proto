@@ -49,8 +49,8 @@ message ListSshHostsResponse {
   repeated SshHost hosts = 1;
 }
 
-// SshConnectOptions carries optional connect directives shared by
-// CreateSshHost (when connect_now is true), ConnectSshHost, and EnsureSshHost.
+// SshConnectOptions holds directives for ConnectSshHost and EnsureSshHost.
+// CreateSshHost and UpdateSshHost accept them when connect_now is true.
 message SshConnectOptions {
   bool trust_host_key = 1;
   // Required whenever trust_host_key is true (from UI or interactive confirm);
@@ -116,8 +116,9 @@ message SshRegistrationResetTarget {
 message ConnectSshHostRequest {
   string id = 1;
   SshConnectOptions options = 2;
-  // When true, atomically tear down any existing bridge or in-flight connect
-  // attempt (without stopping the remote Worker) and start a fresh connection.
+  // Replace the current bridge or ordinary attempt with a fresh connection.
+  // An active confirmed reset rejects replacement. A forced reconnect alone
+  // leaves the remote Worker running.
   bool force_reconnect = 3;
   SshRegistrationResetTarget expected_reset_target = 4;
 }

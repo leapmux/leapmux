@@ -10,7 +10,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabStatusStore } from '~/stores/tabStatus.store'
 import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { createEffect, createMemo, onCleanup, untrack } from 'solid-js'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -21,6 +21,7 @@ import { deliverTabCloseOutcome, pendingTabCloseWorkers } from '~/lib/tabCloseOu
 import { tabPayloadTypeForView } from '~/lib/tabPayload'
 import { showUserNotification } from '~/lib/userNotification'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
+import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { tabPayloadMetadata } from '~/stores/tabMetadata.store'
 
@@ -115,19 +116,7 @@ interface PrivateStreamEntry {
 }
 
 export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
-  const [waitingWorkerIds, setWaitingWorkerIds] = createSignal<ReadonlySet<string>>(new Set())
-  function setWaiting(id: string, waiting: boolean): void {
-    setWaitingWorkerIds((ids) => {
-      if (ids.has(id) === waiting)
-        return ids
-      const next = new Set(ids)
-      if (waiting)
-        next.add(id)
-      else
-        next.delete(id)
-      return next
-    })
-  }
+  const { isWaiting, setWaiting } = createWorkerRetryWaits()
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
 
@@ -283,7 +272,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       let subscription: ReturnType<typeof openWorkerPrivateEventStream>
       const streamEntry: PrivateStreamEntry = {
         reconnectNow: () => {
-          if (isCurrent() && untrack(waitingWorkerIds).has(workerId))
+          if (isCurrent() && untrack(() => isWaiting(workerId)))
             subscription.reconnectNow()
         },
         close: () => {
@@ -506,6 +495,6 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
 
   return {
     reconnectNow: (workerId: string) => privateStreams.get(workerId)?.reconnectNow(),
-    isWaiting: (workerId: string) => waitingWorkerIds().has(workerId),
+    isWaiting,
   }
 }

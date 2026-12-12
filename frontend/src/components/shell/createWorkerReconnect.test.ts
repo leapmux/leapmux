@@ -6,6 +6,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SshErrorCode, SshHostSchema, SshHostState, SshTransportMode } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { deferred } from '~/test-support/async'
 import { createWorkerReconnect } from './createWorkerReconnect'
 
@@ -133,6 +134,29 @@ function mount(initiallyRefused = false) {
 afterEach(() => vi.resetAllMocks())
 
 describe('createWorkerReconnect', () => {
+  it('blocks captured and current reconnects until the confirmed reset settles', async () => {
+    const s = mount()
+    const entry = host(SshHostState.CONNECTING)
+    s.setHosts([entry])
+    const saved = s.controller.sshAction(entry)!
+    const reset = sshKeyLifecycle.trackAttempt('gw', entry.host.id, undefined, undefined, { registrationRecovery: 'confirmed' })
+    try {
+      await saved.run()
+      expect(s.force).not.toHaveBeenCalled()
+      reset.commit(entry.host)
+      const current = s.controller.sshAction(entry)!
+      expect(current.busy).toBe(true)
+      await current.run()
+      expect(s.force).not.toHaveBeenCalled()
+      sshKeyLifecycle.cancelHost('gw', entry.host.id)
+      expect(s.controller.sshAction(entry)?.busy).toBe(false)
+    }
+    finally {
+      sshKeyLifecycle.resetAll()
+      s.dispose()
+    }
+  })
+
   it.each([SshTransportMode.BRIDGE, SshTransportMode.DIRECT])('dispatches exact SSH targets with transport %s', async (mode) => {
     const s = mount()
     const c = s.controller
@@ -145,7 +169,7 @@ describe('createWorkerReconnect', () => {
     await c.reconnectWorker('w')
     expect(s.force).toHaveBeenCalledExactlyOnceWith(one)
     expect(s.wake.mock.calls.flat()).toEqual(['w', 'gw'])
-    expect(s.refresh).toHaveBeenCalledOnce()
+    expect(s.refresh).not.toHaveBeenCalled()
     for (const nextRetryAtMs of [0n, -1n, 500n, 2n ** 62n]) {
       two.host.status!.nextRetryAtMs = nextRetryAtMs
       expect(c.sshAction(two)?.inlineLabel).toBe('Retry now')
@@ -192,7 +216,7 @@ describe('createWorkerReconnect', () => {
     await c.reconnectWorker('w')
     expect(s.force).toHaveBeenCalledExactlyOnceWith(live)
     expect(s.wake.mock.calls.flat()).toEqual(['w', 'other'])
-    expect(s.refresh).toHaveBeenCalledOnce()
+    expect(s.refresh).not.toHaveBeenCalled()
 
     s.setWorkers([
       row('gw', false),
@@ -203,7 +227,7 @@ describe('createWorkerReconnect', () => {
     expect(c.inlineAction('w')?.statusText).toBe('Gateway gw is offline')
     await c.reconnectWorker('w')
     expect(s.force).toHaveBeenCalledOnce()
-    expect(s.refresh).toHaveBeenCalledTimes(2)
+    expect(s.refresh).toHaveBeenCalledOnce()
     s.dispose()
   })
 

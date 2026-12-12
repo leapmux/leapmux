@@ -1765,7 +1765,8 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				c := newTestClient(t, "http://localhost:0")
+				signal := make(chan struct{}, 1)
+				c := newTestClient(t, "http://localhost:0", WithReconnectSignal(signal))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				bo := &trackingBackoff{next: time.Minute}
@@ -1775,7 +1776,7 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 					if !connected && dials == 1 {
 						disconnected = time.Now()
 						if !tc.beforeDisconnect {
-							c.WakeReconnect()
+							signal <- struct{}{}
 						}
 					}
 				}
@@ -1783,7 +1784,7 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 					dials++
 					if dials == 1 {
 						if tc.beforeDisconnect {
-							c.WakeReconnect()
+							signal <- struct{}{}
 						}
 						c.hubRetryDelay.Store(tc.hubDelay)
 						return errors.New("hub stream ended")
@@ -1803,7 +1804,8 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 func TestConnectWithReconnect_IgnoresWakeDuringDial(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		c := newTestClient(t, "http://localhost:0")
+		signal := make(chan struct{}, 1)
+		c := newTestClient(t, "http://localhost:0", WithReconnectSignal(signal))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		const interval = time.Minute
@@ -1831,7 +1833,7 @@ func TestConnectWithReconnect_IgnoresWakeDuringDial(t *testing.T) {
 			}, bo, time.Hour)
 		}()
 		<-dialStarted
-		c.WakeReconnect()
+		signal <- struct{}{}
 		close(releaseDial)
 		nextDial := <-dialStarted
 		require.NoError(t, <-done)
@@ -1848,13 +1850,17 @@ func TestConnectWithReconnect_LauncherSignalBelongsToTheCurrentWait(t *testing.T
 		want time.Duration
 	}{
 		{"ignores a buffered pulse during the dial", func(ch chan struct{}) { ch <- struct{}{} }, time.Minute},
+		{"ignores all pulses during the dial", func(ch chan struct{}) {
+			ch <- struct{}{}
+			ch <- struct{}{}
+		}, time.Minute},
 		{"ignores a closed input", func(ch chan struct{}) { close(ch) }, time.Minute},
 		{"consumes a pulse from the disconnect callback", nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				signal := make(chan struct{}, 1)
+				signal := make(chan struct{}, 2)
 				c := newTestClient(t, "http://localhost:0", WithReconnectSignal(signal))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
@@ -1899,7 +1905,8 @@ func TestConnectWithReconnect_LauncherSignalBelongsToTheCurrentWait(t *testing.T
 func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
-	c := newTestClient(t, "http://localhost:0", WithClock(clock))
+	signal := make(chan struct{}, 1)
+	c := newTestClient(t, "http://localhost:0", WithClock(clock), WithReconnectSignal(signal))
 	testCtx := testutil.DeadlineContext(t)
 
 	reqNew, reqStop := testutil.NewTimerTraps(t, clock, hubRequestedRetryTimerTag)
@@ -1934,7 +1941,7 @@ func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
 	// Attempt 1 parks on hubRequestedRetryTimerTag (10s).
 	assert.Equal(t, 1, requireReceive(t, attempts, "attempt 1 did not run"))
 	assert.Equal(t, 10*time.Second, testutil.WaitForTimer(t, testCtx, reqNew))
-	c.WakeReconnect()
+	signal <- struct{}{}
 	reqStop.MustWait(testCtx).MustRelease(testCtx)
 
 	// Attempt 2 fires immediately without advancing clock and resets bo.
@@ -1943,7 +1950,7 @@ func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
 
 	// Attempt 2 parks on hubReconnectTimerTag (60s).
 	assert.Equal(t, 60*time.Second, testutil.WaitForTimer(t, testCtx, boNew))
-	c.WakeReconnect()
+	signal <- struct{}{}
 	boStop.MustWait(testCtx).MustRelease(testCtx)
 
 	// Attempt 3 fires immediately without advancing clock and resets bo again.
@@ -1955,7 +1962,8 @@ func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
 func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
-	c := newTestClient(t, "http://localhost:0", WithClock(clock))
+	signal := make(chan struct{}, 1)
+	c := newTestClient(t, "http://localhost:0", WithClock(clock), WithReconnectSignal(signal))
 	testCtx := testutil.DeadlineContext(t)
 
 	reqNew, reqStop := testutil.NewTimerTraps(t, clock, hubRequestedRetryTimerTag)
@@ -1971,11 +1979,9 @@ func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *test
 			n := int(count.Add(1))
 			attempts <- n
 			if n == 1 {
-				// Simulate a live connected stream receiving a stale WakeReconnect,
+				// Simulate a live connected stream receiving a stale wake,
 				// followed by a Hub shutdown with a 10s retry delay.
-				c.streamAdmitted.Store(true)
-				c.WakeReconnect()
-				c.streamAdmitted.Store(false)
+				signal <- struct{}{}
 				c.hubRetryDelay.Store(10)
 				return errors.New("hub shutting down")
 			}
@@ -1995,7 +2001,8 @@ func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *test
 func TestConnectWithReconnect_WakeReconnectWorksAfterAdmittedStreamDisconnect(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)
-	c := newTestClient(t, "http://127.0.0.1:1", WithClock(clock))
+	signal := make(chan struct{}, 1)
+	c := newTestClient(t, "http://127.0.0.1:1", WithClock(clock), WithReconnectSignal(signal))
 	testCtx := testutil.DeadlineContext(t)
 
 	boNew, boStop := testutil.NewTimerTraps(t, clock, hubReconnectTimerTag)
@@ -2035,16 +2042,15 @@ func TestConnectWithReconnect_WakeReconnectWorksAfterAdmittedStreamDisconnect(t 
 	// First dial connects, receives WorkerIdentity, then disconnects into backoff.
 	assert.Equal(t, 1, requireReceive(t, dials, "dial 1 did not run"))
 	testutil.WaitForTimer(t, testCtx, boNew)
-	assert.False(t, c.streamAdmitted.Load(), "streamAdmitted must be cleared when Connect exits")
 
-	// WakeReconnect must interrupt backoff immediately after an admitted stream drops.
-	c.WakeReconnect()
+	// A launcher signal must interrupt backoff immediately after an admitted stream drops.
+	signal <- struct{}{}
 	boStop.MustWait(testCtx).MustRelease(testCtx)
 
 	// Dial 2 fails before reaching stream setup and enters backoff again.
 	assert.Equal(t, 2, requireReceive(t, dials, "dial 2 did not wake from backoff"))
 	testutil.WaitForTimer(t, testCtx, boNew)
-	c.WakeReconnect()
+	signal <- struct{}{}
 	boStop.MustWait(testCtx).MustRelease(testCtx)
 
 	assert.Equal(t, 3, requireReceive(t, dials, "dial 3 did not wake from backoff after failed dial"))

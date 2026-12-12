@@ -219,7 +219,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     }
   })
 
-  it('withdraws a pending manual retry on relay refusal and keeps its automatic delay', async () => {
+  it('withdraws a pending manual retry on relay refusal and cancels its timer', async () => {
     const waiting = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
@@ -242,7 +242,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       await tick(249)
       expect(getOrOpenChannel).toHaveBeenCalledOnce()
       await tick(1)
-      expect(getOrOpenChannel).toHaveBeenCalledTimes(2)
+      expect(getOrOpenChannel).toHaveBeenCalledTimes(1)
       expect(waiting.mock.calls.flat()).toEqual([true, false])
     }
     finally {
@@ -251,7 +251,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     expect(fatalCloseListeners.size).toBe(0)
   })
 
-  it('leaves automatic backoff intact on fatal refusal', async () => {
+  it('stops automatic retries on fatal refusal', async () => {
     const waiting = vi.fn()
     const sub = openWorkerPrivateEventStream({
       workerId: 'w',
@@ -268,7 +268,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
       expect(streams).toHaveLength(1)
       expect(waiting).not.toHaveBeenCalled()
       await tick(1)
-      expect(streams).toHaveLength(2)
+      expect(streams).toHaveLength(1)
     }
     finally {
       sub.close()

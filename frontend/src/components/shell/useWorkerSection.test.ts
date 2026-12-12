@@ -571,22 +571,26 @@ describe('useWorkerSection', () => {
         await flush()
         expect(mockListWorkers).toHaveBeenCalledTimes(1)
 
+        const first = scope()
         setScope({
           ...trustScope('u1'),
           generation: 2,
         })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(2)
+        expect(mockListWorkers.mock.calls[0]![1].signal).toBe(first.signal)
+        setScope({
+          ...trustScope('u1'),
+          generation: 3,
+        })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(3)
+        expect(section.workers().map(w => w.id)).toEqual(['current'])
+        expect(section.workersRefreshing()).toBe(false)
         outgoing.resolve({
           workers: [
             worker('outgoing'),
           ],
-        })
-        await flush()
-        expect(mockListWorkers).toHaveBeenCalledTimes(2)
-        expect(section.workers()).toEqual([])
-
-        setScope({
-          ...trustScope('u1'),
-          generation: 3,
         })
         intermediate.resolve({
           workers: [
@@ -594,8 +598,7 @@ describe('useWorkerSection', () => {
           ],
         })
         await flush()
-        expect(mockListWorkers).toHaveBeenCalledTimes(3)
-        expect(section.workers().map(currentWorker => currentWorker.id)).toEqual(['current'])
+        expect(section.workers().map(w => w.id)).toEqual(['current'])
       }
       finally {
         dispose()
@@ -730,8 +733,7 @@ describe('useWorkerSection', () => {
     })
   })
 
-  // A sign-in that lands while the previous user's fetch runs joins the
-  // queue rather than racing it, so the list that stays is the new user's.
+  // A new account can load immediately even if the old request ignores cancellation.
   it('fetches again for a user who signs in while a fetch runs', async () => {
     await createRoot(async (dispose) => {
       const [userId, setUserId] = createSignal('u1')
@@ -754,7 +756,8 @@ describe('useWorkerSection', () => {
 
       setUserId('u2')
       await flush()
-      expect(mockListWorkers, 'nothing starts while the first fetch runs').toHaveBeenCalledTimes(1)
+      expect(mockListWorkers).toHaveBeenCalledTimes(2)
+      expect(s.workers().map(w => w.id)).toEqual(['w-new'])
 
       release()
       await flush()

@@ -365,14 +365,13 @@ describe('applyTerminalData delta overlap', () => {
     await new Promise<void>(resolve => instance.terminal.write('', resolve))
     expect(instance.lastParsedOffset).toBe(13)
 
-    // A snapshot resets the buffer, so the marker is unsettled again until
-    // the snapshot's own write parses.
+    // Until the queued reset runs, disposal can still save the previous screen.
     applyTerminalData(instance, {
       kind: 'snapshot',
       data: new TextEncoder().encode('rebuilt'),
       endOffset: 7,
     })
-    expect(instance.lastParsedOffset).toBeUndefined()
+    expect(instance.lastParsedOffset).toBe(13)
     await new Promise<void>(resolve => instance.terminal.write('', resolve))
     expect(instance.lastParsedOffset).toBe(7)
 

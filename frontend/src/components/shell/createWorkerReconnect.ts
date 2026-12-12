@@ -11,6 +11,7 @@ import { isSshAuthRequired, isSshHostKeyError } from '~/components/workers/sshHo
 import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { buildSshHostByWorkerId, managedSshHostKey, resolveGatewayName } from '~/lib/sshGateways'
+import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 
 interface StreamRetries {
   isWaiting: (id: string) => boolean
@@ -59,13 +60,15 @@ const retryableErrors = new Set([
   SshErrorCode.REGISTRATION_FAILED,
 ])
 
-type Decision = Omit<WorkerRetryAction, 'busy' | 'run'> & {
+type Decision = Omit<WorkerRetryAction, 'busy' | 'run' | 'kind'> & {
   key: string
   workerId: string
-  entry?: ManagedSshHost
-  epoch?: number
-  instanceId?: string
-}
+} & (
+  | { kind: 'ssh', entry: ManagedSshHost }
+  | { kind: 'wake', epoch: number, instanceId: string }
+  | { kind: 'reconcile', epoch: number }
+  | { kind: 'streams' | 'refresh' }
+)
 
 interface PendingRetry {
   kind: Decision['kind']
@@ -78,10 +81,12 @@ function hostKey(entry: ManagedSshHost): string {
 }
 
 function sameTarget(a: Decision, b: Decision): boolean {
-  if (a.kind !== b.kind || a.key !== b.key || a.workerId !== b.workerId || a.epoch !== b.epoch)
+  if (a.kind !== b.kind || a.key !== b.key || a.workerId !== b.workerId)
     return false
-  if (!a.entry || !b.entry)
-    return a.entry === b.entry
+  if ('epoch' in a)
+    return 'epoch' in b && a.epoch === b.epoch
+  if (a.kind !== 'ssh' || b.kind !== 'ssh')
+    return true
   const old = a.entry.host
   const current = b.entry.host
   return old.status?.runtimeId === current.status?.runtimeId && old.status?.generation === current.status?.generation
@@ -229,39 +234,25 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
     return undefined
   }
 
-  function inlineDecision(id: string): Decision | undefined {
-    const linked = linkedHost(id)
-    const client = workerDecision(id)
-    if (!linked || gatewayUnavailableReason(linked.gatewayWorkerId))
-      return client
-    const ssh = sshDecision(hostKey(linked))
-    if (ssh?.inlineLabel)
-      return ssh
-    if (linked.host.status?.state === SshHostState.CONNECTED)
-      return client
-    return undefined
-  }
-
   function live(scope: WorkerTrustScope): boolean {
     return !disposed && !!scope.userId && !scope.signal.aborted && opts.workerTrustScope() === scope
   }
 
   async function dispatch(target: Decision, scope: WorkerTrustScope): Promise<void> {
-    const { workerId, entry, kind } = target
-    const refresh = section.refreshWorkerList()
-    if (!refused()) {
-      if (workerId)
-        opts.wakeWorkerStreams(workerId)
-      if (entry && entry.gatewayWorkerId !== workerId)
-        opts.wakeWorkerStreams(entry.gatewayWorkerId)
-    }
-    if (entry) {
-      await section.sshHostActions.onReconnect(entry)
-      return
-    }
+    const { workerId, kind } = target
     try {
+      if (!refused() && workerId)
+        opts.wakeWorkerStreams(workerId)
+      if (kind === 'ssh') {
+        if (!refused() && target.entry.gatewayWorkerId !== workerId)
+          opts.wakeWorkerStreams(target.entry.gatewayWorkerId)
+        // The connection controller refreshes presence after Hub verification.
+        await section.sshHostActions.onReconnect(target.entry)
+        return
+      }
+      const refresh = section.refreshWorkerList()
       if (kind === 'wake') {
-        await platformBridge.wakeLocalWorkerReconnect(scope, workerId, target.instanceId!)
+        await platformBridge.wakeLocalWorkerReconnect(scope, workerId, target.instanceId)
       }
       else if (kind === 'reconcile') {
         await platformBridge.reconcileLocalWorker(scope)
@@ -301,6 +292,15 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
     return result
   }
 
+  function resetInProgress(target: Decision): boolean {
+    if (target.kind !== 'ssh')
+      return false
+    const { gatewayWorkerId, host } = target.entry
+    const state = sshKeyLifecycle.stateOf(gatewayWorkerId, host.id)
+    return typeof state === 'string' && state !== 'idle'
+      && sshKeyLifecycle.attemptIdentityOf(gatewayWorkerId, host.id)?.registrationRecovery === 'confirmed'
+  }
+
   function action(resolve: () => Decision | undefined): WorkerRetryAction | undefined {
     const scope = opts.workerTrustScope()
     const target = resolve()
@@ -315,17 +315,28 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
       ...(target.statusText
         ? { statusText: target.statusText }
         : {}),
-      busy: !!pendingRetry(target.key, scope),
+      busy: !!pendingRetry(target.key, scope) || resetInProgress(target),
       run: () => {
         const current = untrack(resolve)
-        if (!current || !live(scope) || !sameTarget(target, current))
+        if (!current || !live(scope) || !sameTarget(target, current) || untrack(() => resetInProgress(current)))
           return Promise.resolve()
         return runRetry(current, scope)
       },
     }
   }
 
-  const inlineAction = (id: string) => action(() => inlineDecision(id))
+  const inlineAction = (id: string) => action(() => {
+    const linked = linkedHost(id)
+    const client = workerDecision(id)
+    if (!linked || gatewayUnavailableReason(linked.gatewayWorkerId))
+      return client
+    const ssh = sshDecision(hostKey(linked))
+    if (ssh?.inlineLabel)
+      return ssh
+    if (linked.host.status?.state === SshHostState.CONNECTED)
+      return client
+    return undefined
+  })
   return {
     linkedHost,
     gatewayUnavailableReason,

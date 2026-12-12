@@ -49,6 +49,7 @@ const (
 )
 
 var (
+	ErrHostChanged         = errors.New("the saved SSH host changed during connection")
 	ErrResetTargetChanged  = errors.New("the SSH connection changed. Reconnect and review the current host")
 	ErrResetPolicyConflict = errors.New("another SSH connection is in progress with different registration permissions")
 )
@@ -151,6 +152,8 @@ type SupervisorConfig struct {
 
 // ConnectOptions controls one Connect or Reconnect call.
 type ConnectOptions struct {
+	// HostInvalidated closes when a mutation invalidates the saved row.
+	HostInvalidated            <-chan struct{}
 	TrustHostKey               bool
 	ExpectedHostKeyFingerprint string
 	WaitOnline                 bool
@@ -162,9 +165,9 @@ type ConnectOptions struct {
 	ResetStaleRegistration   bool
 	RequireResetConfirmation bool
 	ExpectedResetTarget      *leapmuxv1.SshRegistrationResetTarget
-	// ForceReconnect atomically tears down any existing bridge or in-flight
-	// connect attempt (without stopping the remote Worker) and starts a fresh
-	// connection without emitting an intermediate DISCONNECTED state.
+	// ForceReconnect replaces a bridge or ordinary attempt without an
+	// intermediate DISCONNECTED state. Only a separate registration reset
+	// stops the remote Worker. An active confirmed reset rejects replacement.
 	ForceReconnect bool
 	// Async schedules the connect attempt on the supervisor's background
 	// lifecycle context and returns immediately with CONNECTING state.
@@ -367,7 +370,7 @@ func snapshotStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
 // unless an incoming caller supplies stronger credentials or directives
 // (RegistrationKey over a keyless attempt, ResetStaleRegistration,
 // TrustHostKey, or ForceReconnect), in which case the active attempt is
-// superseded cleanly.
+// superseded cleanly. An admitted confirmed reset rejects competing attempts.
 func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOptions) (ConnectResult, error) {
 	if spec.ID == "" {
 		return ConnectResult{}, errors.New("ssh supervisor: host ID is required")
@@ -452,6 +455,12 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			wID, st, lastMs := s.Snapshot(spec.ID)
 			return ConnectResult{WorkerID: wID, Status: st, LastConnectedAtMs: lastMs}, ctxErr
 		}
+		select {
+		case <-opts.HostInvalidated:
+			abortAfterSupersedeLocked(ErrHostChanged)
+			return ConnectResult{}, ErrHostChanged
+		default:
+		}
 		if waitedHost != nil {
 			cur, ok := s.hosts[spec.ID]
 			if !ok || cur != waitedHost || cur.explicitDisconnect {
@@ -533,6 +542,13 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 				}
 				s.mu.Lock()
 				continue
+			}
+
+			// Cancelling an admitted reset can leave the remote Worker
+			// stopped with no credentials. Do not replace it with another dial.
+			if existing.opts.ExpectedResetTarget != nil {
+				s.mu.Unlock()
+				return ConnectResult{}, ErrResetPolicyConflict
 			}
 
 			hasValidGrant := trimmedGrantID != "" && s.authBroker != nil &&

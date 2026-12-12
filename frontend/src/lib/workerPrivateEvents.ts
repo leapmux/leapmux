@@ -175,18 +175,20 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
     setRetryWaitVisible(false)
   }
 
-  // A refusal on another channel withdraws this control without advancing
-  // the private stream's automatic retry timer.
-  const unsubscribeFatalClose = opts.onRetryWaitChange
-    && channelManager.onFatalClose(() => setRetryWaitVisible(false))
-
   // Shared jittered backoff (matching useUserEvents / useWorkspaceConnection)
   // in place of the previous hand-rolled, jitter-free doubling closure.
   const reconnectBackoff = createExponentialBackoff<string>({ ...WORKER_STREAM_RECONNECT_BACKOFF })
 
+  // Login creates new subscriptions. Until then the relay rejects every
+  // open, even for a stream already waiting when another channel closed.
+  const unsubscribeFatalClose = channelManager.onFatalClose(() => {
+    reconnectBackoff.cancelAll()
+    finishReconnectWait()
+  })
+
   const start = async () => {
     // eslint-disable-next-line no-unmodified-loop-condition
-    while (!stopped) {
+    while (!stopped && !channelManager.fatalCloseInfo()) {
       // Set once this attempt holds a stream. See `streamProvedHealthy`.
       let openedAt: number | undefined
       try {
@@ -335,15 +337,14 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
       }
       wakeStream = null
       currentClose = null
-      if (stopped)
+      if (stopped || channelManager.fatalCloseInfo())
         return
       if (streamProvedHealthy(openedAt))
         reconnectBackoff.reset(RECONNECT_KEY)
       await new Promise<void>((resolve) => {
         wakeReconnect = resolve
         reconnectBackoff.schedule(RECONNECT_KEY, finishReconnectWait)
-        if (!channelManager.fatalCloseInfo())
-          setRetryWaitVisible(true)
+        setRetryWaitVisible(true)
       })
     }
   }
@@ -361,7 +362,7 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
       if (stopped)
         return
       stopped = true
-      unsubscribeFatalClose?.()
+      unsubscribeFatalClose()
       reconnectBackoff.cancelAll()
       wakeStream?.()
       wakeStream = null

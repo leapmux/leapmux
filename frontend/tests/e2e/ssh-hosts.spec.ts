@@ -255,6 +255,14 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await recovered(healthy.generation)
     await expect(row.locator('button[aria-expanded]')).toBeFocused()
     await verifyOriginalShell(page, terminalId, 'RESUMED')
+
+    // The saved SSH host outlives its linked Worker and keeps keyboard focus.
+    const hostId = await row.getAttribute('data-ssh-host-id')
+    expect(hostId).toBeTruthy()
+    await row.locator('button[aria-expanded]').focus()
+    await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, initial.workerId)
+    const saved = section.locator(`[data-testid="ssh-host-row"][data-ssh-host-id="${hostId}"]:visible`)
+    await expect(saved.locator('button[aria-expanded]')).toBeFocused()
   })
 
   test('wraps a long SSH retry error without clipping the action in the narrow sidebar', async ({ page, server }, testInfo) => {
@@ -280,8 +288,9 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const row = await openSshRowMenu(section, name)
     await row.getByRole('menuitem', { name: 'Reconnect SSH', exact: true }).click()
 
-    const retry = page.getByRole('button', { name: `Retry now for ${name}`, exact: true })
-    const subtitle = section.getByTestId('ssh-host-subtitle').filter({ has: retry })
+    const retryByRole = page.getByRole('button', { name: `Retry now for ${name}`, exact: true })
+    const subtitle = section.getByTestId('ssh-host-subtitle').filter({ has: retryByRole })
+    const retry = subtitle.locator('button:visible').and(retryByRole)
     const stage = subtitle.getByTestId('ssh-host-stage')
     await expect(stage).toContainText(missingProxy)
     await expect(retry).toHaveText('Retry now')

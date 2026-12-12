@@ -2696,6 +2696,47 @@ describe('desktop local worker', () => {
     }
   })
 
+  it('wakes after a newer disconnect overtakes a connected listing', async () => {
+    const scope = makeScope('usr-1')
+    const dispose = platformBridge.setWorkerTrustScope(() => scope)
+    const read = deferred<LocalWorkerStatus>()
+    const wake = vi.fn(live)
+    let hold = false
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status') {
+        return hold
+          ? read.promise
+          : live()
+      }
+      if (cmd === 'wake_local_worker_reconnect')
+        return wake()
+      return undefined
+    }, { shouldMockEvents: true })
+    try {
+      await platformBridge.getLocalWorkerStatus(scope)
+      hold = true
+      const pending = platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
+      await settle()
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, {
+        ...live(),
+        state: 'connected',
+      })
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, live())
+      read.resolve({
+        ...live(),
+        state: 'connected',
+      })
+      await pending
+      expect(wake).toHaveBeenCalledOnce()
+      expect(localWorkerStatus()).toEqual(live())
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('rejects stale wake listings and invalid replies without adopting another instance', async () => {
     const scope = makeScope('usr-1')
     const dispose = platformBridge.setWorkerTrustScope(() => scope)

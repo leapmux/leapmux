@@ -2035,10 +2035,12 @@ async function mutateLocalWorker(
       const current = localWorkerStatus()
       if (current || versionBefore !== localWorkerStatusVersion)
         checkIdentity(current)
-      if (listing.state === 'connected')
-        return listing
-      if (current?.state === 'connected')
-        return current
+      // A status event can overtake the listing even within one instance.
+      const latest = versionBefore === localWorkerStatusVersion
+        ? listing
+        : current
+      if (latest?.state === 'connected')
+        return latest
     }
     const raw = await invokeSidecar<unknown>(invoke, command, {
       expectedUserId,

@@ -877,7 +877,7 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 
 	// Snapshot proxy.jar once into an isolated HTTP client and verify
 	// GetCurrentUser == userID before EVERY start (including warm restarts
-	// reusing state.json).
+	// reusing credentials.json).
 	snapshotClient, err := m.snapshotClientFor(proxy)
 	if err != nil {
 		return nil, err

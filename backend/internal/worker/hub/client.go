@@ -114,11 +114,6 @@ type Client struct {
 	// nothing consumes the owner, so any delivery sets it.
 	identityReceived atomic.Bool
 
-	// streamAdmitted follows an accepted WorkerIdentity through Connect
-	// teardown. WakeReconnect checks admission separately from
-	// identityReceived, which stays true after Connect returns.
-	streamAdmitted atomic.Bool
-
 	// hubRetryDelay stores the retry delay (in seconds) requested by the Hub
 	// when it sends a HubShuttingDownNotification. Consumed once by
 	// connectWithReconnect after the connection drops.
@@ -129,9 +124,6 @@ type Client struct {
 	// race. New installs the real clock; WithClock replaces it.
 	clock quartz.Clock
 
-	// reconnectWait holds the current wait's wake channel. A caller that
-	// obtained an old channel can only wake that wait.
-	reconnectWait atomic.Pointer[chan struct{}]
 	// reconnectSignal supplies launcher wakes directly to the retry loop.
 	reconnectSignal <-chan struct{}
 }
@@ -226,20 +218,6 @@ func (c *Client) SetChannelMgr(mgr *channel.Manager) {
 // Clock returns the clock this client and its terminal manager share, so
 // anything wired behind the client runs on the same one.
 func (c *Client) Clock() quartz.Clock { return c.clock }
-
-// WakeReconnect interrupts any in-progress reconnect backoff or Hub-requested
-// retry delay so the Worker immediately attempts a fresh connection.
-// A wake during a dial or an active stream cannot skip a later wait.
-func (c *Client) WakeReconnect() {
-	wake := c.reconnectWait.Load()
-	if wake == nil || c.streamAdmitted.Load() {
-		return
-	}
-	select {
-	case *wake <- struct{}{}:
-	default:
-	}
-}
 
 // TerminalManager returns the terminal manager.
 func (c *Client) TerminalManager() *terminal.Manager {
@@ -512,7 +490,6 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 		defer openExecutor.stop()
 	}
 	defer func() {
-		c.streamAdmitted.Store(false)
 		c.mu.Lock()
 		w := c.writer
 		c.writer = nil
@@ -614,7 +591,6 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 		c.registrationMu.Unlock()
 		if hasOwner {
 			c.identityReceived.Store(true)
-			c.streamAdmitted.Store(true)
 			// The accepted identity is the connection transition: the
 			// Hub admitted this worker's hello, keys and all.
 			if c.OnConnectionState != nil {
@@ -714,14 +690,15 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 		// wait before reporting disconnect so the callback can wake it.
 		delay := c.hubRetryDelay.Swap(0)
 		refusal := classifyStreamRefusal(err)
-		var wake chan struct{}
 		if refusal == refusalRetry && ctx.Err() == nil {
-			select {
-			case <-c.reconnectSignal:
-			default:
+			// Drain the backlog at the transition. A producer that continues
+			// sending cannot delay publication of the disconnect indefinitely.
+			for range max(1, len(c.reconnectSignal)) {
+				select {
+				case <-c.reconnectSignal:
+				default:
+				}
 			}
-			wake = make(chan struct{}, 1)
-			c.reconnectWait.Store(&wake)
 		}
 
 		// The stream ended, whatever the cause: report the
@@ -731,7 +708,6 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 			c.OnConnectionState(false, connectionErr)
 		}
 		if ctx.Err() != nil {
-			c.reconnectWait.Store(nil)
 			return nil
 		}
 
@@ -782,8 +758,7 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 			slog.Warn("disconnected from hub, reconnecting...", "error", err, "backoff", interval)
 		}
 
-		ok, woken := waitOrWake(ctx, c.clock, interval, timerTag, wake, c.reconnectSignal)
-		c.reconnectWait.Store(nil)
+		ok, woken := waitOrWake(ctx, c.clock, interval, timerTag, c.reconnectSignal)
 		if !ok {
 			return nil
 		}

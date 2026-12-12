@@ -18,7 +18,7 @@ import {
 import { ChannelError } from '~/lib/channelError'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { deferred, flush } from '~/test-support/async'
+import { deferred, flush, settle } from '~/test-support/async'
 import * as platformBridgeModule from './platformBridge'
 import {
   connectSshHost,
@@ -136,7 +136,7 @@ function mockDesktopSshAuthBridge() {
 
 describe('sshHosts gateway-Worker API', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     mocks.fatalCloseInfo.mockReturnValue(null)
     sshHostsStore.reset()
     let keySeq = 0
@@ -301,7 +301,9 @@ describe('sshHosts gateway-Worker API', () => {
           resetStaleRegistration: false,
         }),
       }),
-      undefined,
+      {
+        assertBeforeSend: expect.any(Function),
+      },
     )
   })
 
@@ -784,6 +786,173 @@ describe('sshHosts gateway-Worker API', () => {
     }
   })
 
+  it.each([
+    SshErrorCode.HOST_KEY_CHANGED,
+    SshErrorCode.HOST_KEY_UNKNOWN,
+    SshErrorCode.AUTH_REQUIRED,
+    SshErrorCode.AUTH_FAILED,
+    SshErrorCode.BRIDGE_DISCONNECTED,
+  ])('retires a reset key only for a definitive SSH refusal %s', async (errorCode) => {
+    const host = makeHost('h1', { workerId: 'old', state: SshHostState.CONNECTED })
+    host.status!.runtimeId = 'current'
+    const admitted = makeHost('h1', { generation: 2n })
+    admitted.status!.runtimeId = 'current'
+    sshHostsStore.setGatewayHosts('gw', [host])
+    mocks.workerConnect.mockImplementationOnce(async (_, __, opts) => {
+      opts.assertBeforeSend()
+      return { host: admitted }
+    })
+    await connectSshHost({
+      gatewayWorkerId: 'gw',
+      id: host.id,
+      host,
+      isLocalGateway: false,
+      forceReconnect: true,
+      registrationRecovery: 'confirmed',
+      resetStaleRegistration: true,
+      validateResetTarget: () => true,
+    })
+    const failure = makeHost('h1', { state: SshHostState.ERROR, generation: 2n, errorCode })
+    failure.status!.runtimeId = 'current'
+    sshHostsStore.setGatewayHosts('gw', [failure])
+    if (errorCode === SshErrorCode.BRIDGE_DISCONNECTED)
+      expect(mocks.revokeRegistrationKey).not.toHaveBeenCalled()
+    else
+      expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-1' })
+  })
+
+  it('stops a canceled forced reconnect after the channel handshake', async () => {
+    const handshake = deferred<void>()
+    const started = deferred<void>()
+    const sent = vi.fn()
+    mocks.workerConnect.mockImplementationOnce(async (_, __, opts) => {
+      started.resolve()
+      await handshake.promise
+      opts?.assertBeforeSend?.()
+      sent()
+      return {
+        host: makeHost(),
+      }
+    })
+    const pending = connectSshHost({
+      gatewayWorkerId: 'gw',
+      id: 'h1',
+      forceReconnect: true,
+      isLocalGateway: false,
+    })
+    await started.promise
+    mocks.workerDisconnect.mockResolvedValueOnce({
+      host: makeHost('h1', { state: SshHostState.DISCONNECTED }),
+    })
+    await disconnectSshHost({ gatewayWorkerId: 'gw', id: 'h1' })
+    handshake.resolve()
+    await expect(pending).rejects.toThrow(/canceled/)
+    expect(sent).not.toHaveBeenCalled()
+  })
+
+  it.each(['rollback', 'commit', 'cancel'])('handles an internal key mint displaced until replacement %s', async (outcome) => {
+    const host = makeHost('h1', { workerId: 'old' })
+    const opts = {
+      gatewayWorkerId: 'gw',
+      id: host.id,
+      host,
+      isLocalGateway: false,
+    }
+    const key = deferred<{ registrationKey: string }>()
+    const reply = deferred<{ host: SshHost }>()
+    mocks.workerConnect.mockResolvedValueOnce({ host })
+    await connectSshHost(opts)
+    mocks.createRegistrationKey.mockReturnValueOnce(key.promise)
+    sshHostsStore.setGatewayHosts('gw', [
+      makeHost('h1', { state: SshHostState.ERROR, errorCode: SshErrorCode.REGISTRATION_REQUIRED }),
+    ])
+    expect(mocks.createRegistrationKey).toHaveBeenCalledOnce()
+    mocks.workerConnect.mockReturnValueOnce(reply.promise)
+    const replacing = connectSshHost({ ...opts, forceReconnect: true })
+    await settle()
+    key.resolve({ registrationKey: 'internal' })
+    await settle()
+    expect(mocks.workerConnect).toHaveBeenCalledTimes(2)
+    if (outcome === 'rollback') {
+      mocks.workerConnect.mockResolvedValueOnce({
+        host: makeHost('h1', { generation: 2n }),
+      })
+      reply.reject(new Error('force failed'))
+      await expect(replacing).rejects.toThrow('force failed')
+      await settle()
+      expect(mocks.workerConnect).toHaveBeenCalledTimes(3)
+      expect(mocks.workerConnect.mock.calls[2]![1].options.registrationKey).toBe('internal')
+      expect(sshKeyLifecycle.stateOf('gw', 'h1')).toBe('connecting')
+      expect(mocks.revokeRegistrationKey).not.toHaveBeenCalled()
+    }
+    else {
+      if (outcome === 'cancel')
+        sshKeyLifecycle.cancelHost('gw', host.id)
+      reply.resolve({
+        host: makeHost('h1', { generation: 3n }),
+      })
+      await replacing
+      await settle()
+      expect(mocks.workerConnect).toHaveBeenCalledTimes(2)
+      expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'internal' })
+    }
+  })
+
+  it('accepts the first acknowledgment from a replacement before its private snapshot', async () => {
+    const old = makeHost('h1', { generation: 20n })
+    old.status!.runtimeId = 'old'
+    const fresh = makeHost('h1', { generation: 1n })
+    fresh.status!.runtimeId = 'new'
+    sshHostsStore.setGatewayHosts('gw', [old])
+    mocks.workerConnect.mockResolvedValueOnce({ host: fresh })
+    await connectSshHost({
+      gatewayWorkerId: 'gw',
+      id: 'h1',
+      forceReconnect: true,
+      isLocalGateway: false,
+    })
+    expect(sshHostsStore.hostById('gw', 'h1')).toEqual(fresh)
+    expect(sshKeyLifecycle.stateOf('gw', 'h1')).toBe('connecting')
+    expect(mocks.revokeRegistrationKey).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('ignores a create acknowledgment after observed deletion with connect %s', async (connectNow) => {
+    const host = makeHost()
+    const reply = deferred<{ host: SshHost }>()
+    mocks.workerCreate.mockReturnValueOnce(reply.promise)
+    const pending = createSshHost({
+      gatewayWorkerId: 'gw',
+      config: { target: 'box' },
+      connectNow,
+      isLocalGateway: false,
+    })
+    await settle()
+    sshHostsStore.setGatewayHosts('gw', [host])
+    sshHostsStore.setGatewayHosts('gw', [])
+    reply.resolve({ host })
+    await pending
+    expect(sshHostsStore.hostById('gw', host.id)).toBeUndefined()
+    expect(sshKeyLifecycle.activeAttemptOf('gw', host.id)).toBeUndefined()
+    expect(mocks.revokeRegistrationKey).toHaveBeenCalledTimes(Number(connectNow))
+  })
+
+  it.each([false, true])('preserves the newer saved edit during disconnect with stop %s', async (stopRemoteWorker) => {
+    const old = makeHost()
+    sshHostsStore.setGatewayHosts('gw', [old])
+    const reply = deferred<{ host: SshHost }>()
+    mocks.workerDisconnect.mockReturnValueOnce(reply.promise)
+    const pending = disconnectSshHost({ gatewayWorkerId: 'gw', id: old.id, stopRemoteWorker })
+    const edited = makeHost('h1', { generation: 2n, state: SshHostState.DISCONNECTED })
+    edited.config!.displayName = 'Renamed'
+    edited.config!.autoConnect = true
+    sshHostsStore.setGatewayHosts('gw', [edited])
+    reply.resolve({
+      host: makeHost('h1', { generation: 2n, state: SshHostState.DISCONNECTED }),
+    })
+    await pending
+    expect(sshHostsStore.hostById('gw', old.id)).toEqual(edited)
+  })
+
   it('revokes a fresh key when the gateway definitively refuses reset admission', async () => {
     const host = makeHost('h1', { state: SshHostState.CONNECTED, workerId: 'old' })
     host.status!.runtimeId = 'current'
@@ -830,7 +999,9 @@ describe('sshHosts gateway-Worker API', () => {
           resetStaleRegistration: true,
         }),
       }),
-      undefined,
+      {
+        assertBeforeSend: expect.any(Function),
+      },
     )
   })
 
@@ -880,7 +1051,10 @@ describe('sshHosts gateway-Worker API', () => {
       id: 'h1',
       forceReconnect: true,
       options: expect.objectContaining({ registrationKey: '', waitBootstrapped: false }),
-    }), { retryUnavailable: false })
+    }), {
+      assertBeforeSend: expect.any(Function),
+      retryUnavailable: false,
+    })
     await forced
     expect(started).toHaveBeenCalledTimes(2)
     expect(started.mock.calls[0]![0]).not.toBe(started.mock.calls[1]![0])
@@ -910,7 +1084,10 @@ describe('sshHosts gateway-Worker API', () => {
         isLocalGateway: true,
         forceReconnect: true,
       })).rejects.toBe(err)
-      expect(mocks.workerConnect.mock.calls[0]![2]).toEqual({ retryUnavailable: false })
+      expect(mocks.workerConnect.mock.calls[0]![2]).toEqual({
+        assertBeforeSend: expect.any(Function),
+        retryUnavailable: false,
+      })
       expect(bridge.cancelSpy).toHaveBeenCalledOnce()
     }
     finally {
@@ -1621,7 +1798,9 @@ describe('sshHosts gateway-Worker API', () => {
             desktopAuthGrantId: 'grant-1',
           }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
       expect(mocks.workerConnect).not.toHaveBeenCalled()
       expect(mocks.revokeRegistrationKey).toHaveBeenCalledWith({ registrationKey: 'live-reg-key' })
@@ -1673,7 +1852,9 @@ describe('sshHosts gateway-Worker API', () => {
             desktopAuthGrantId: 'grant-1',
           }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
       expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', false)
       const activeBeforeFail = sshKeyLifecycle.activeAttemptOf('gw-local', 'h-upd-conn')?.attemptId
@@ -1704,7 +1885,10 @@ describe('sshHosts gateway-Worker API', () => {
             desktopAuthGrantId: 'grant-2',
           }),
         }),
-        { timeoutMs: 90_000 },
+        {
+          assertBeforeSend: expect.any(Function),
+          timeoutMs: 90_000,
+        },
       )
       expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-1' })
       expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-2', true)
@@ -1868,7 +2052,9 @@ describe('sshHosts gateway-Worker API', () => {
           id: 'h-conn',
           options: expect.objectContaining({ desktopAuthGrantId: 'grant-1' }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
       expect(bridge.cancelSpy).toHaveBeenLastCalledWith('grant-1', false)
 
@@ -1933,7 +2119,9 @@ describe('sshHosts gateway-Worker API', () => {
           id: 'h-conn-remote',
           options: expect.objectContaining({ desktopAuthGrantId: '' }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
     }
     finally {
@@ -2086,7 +2274,9 @@ describe('sshHosts gateway-Worker API', () => {
             registrationKey: 'reg-key-1',
           }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
       expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-2', false)
 
@@ -2205,7 +2395,9 @@ describe('sshHosts gateway-Worker API', () => {
           id: 'h-retry-remote',
           options: expect.objectContaining({ desktopAuthGrantId: '' }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
     }
     finally {
@@ -2284,7 +2476,9 @@ describe('sshHosts gateway-Worker API', () => {
           id: 'h-active',
           options: expect.objectContaining({ desktopAuthGrantId: 'grant-2' }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
       expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-2', true)
 
@@ -2344,7 +2538,9 @@ describe('sshHosts gateway-Worker API', () => {
           id: 'h-dispatch',
           options: expect.objectContaining({ desktopAuthGrantId: 'grant-4' }),
         }),
-        undefined,
+        {
+          assertBeforeSend: expect.any(Function),
+        },
       )
       expect(bridge.cancelSpy).toHaveBeenCalledExactlyOnceWith('grant-4', true)
 

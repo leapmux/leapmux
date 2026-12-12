@@ -367,17 +367,28 @@ func (svc *Service) runSshAutoConnect(ctx context.Context, owner userid.UserID, 
 		if ctx.Err() != nil || svc.shuttingDown.Load() {
 			return
 		}
-		row := rows[i]
-		if _, err := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &row), sshworker.ConnectOptions{
-			Async:                 true,
-			AllowSilentVaultReuse: true,
-		}); err != nil {
-			if !errors.Is(err, sshworker.ErrSupervisorDraining) && ctx.Err() == nil {
-				slog.Warn("failed to start auto-connect ssh host",
-					"ssh_host_id", row.ID, "error", err)
-			}
+		if err := svc.autoConnectSshHost(ctx, owner, rows[i].ID); err != nil && !errors.Is(err, sshworker.ErrSupervisorDraining) && ctx.Err() == nil {
+			slog.Warn("failed to start auto-connect ssh host", "ssh_host_id", rows[i].ID, "error", err)
 		}
 	}
+}
+
+func (svc *Service) autoConnectSshHost(ctx context.Context, owner userid.UserID, hostID string) error {
+	opts := sshworker.ConnectOptions{Async: true, AllowSilentVaultReuse: true}
+	release := svc.sshHostAccess.begin(hostID, &opts)
+	if release == nil {
+		return nil
+	}
+	defer release()
+	row, err := svc.getOwnedSshHost(ctx, owner, hostID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || !row.AutoConnect {
+		return err
+	}
+	_, err = svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &row), opts)
+	return err
 }
 
 func (svc *Service) beginSshPublishBatch(owner userid.UserID, hostIDs ...string) func(ctx context.Context, forcePublish bool) {
@@ -496,9 +507,13 @@ func hasAnySshConnectOption(opts *leapmuxv1.SshConnectOptions) bool {
 		strings.TrimSpace(opts.GetDesktopAuthGrantId()) != ""
 }
 
-func parseSshConnectOptions(opts *leapmuxv1.SshConnectOptions, sender channel.ResponseWriter) (sshworker.ConnectOptions, bool) {
+func parseSshConnectOptions(opts *leapmuxv1.SshConnectOptions, target *leapmuxv1.SshRegistrationResetTarget, sender channel.ResponseWriter) (sshworker.ConnectOptions, bool) {
 	if err := sshworker.ValidateTrustHostKey(opts.GetTrustHostKey(), opts.GetExpectedHostKeyFingerprint()); err != nil {
 		sendInvalidArgument(sender, err.Error())
+		return sshworker.ConnectOptions{}, false
+	}
+	if opts.GetResetStaleRegistration() && opts.GetRequireResetConfirmation() && target == nil {
+		sendInvalidArgument(sender, "a confirmed reset requires an exact SSH target")
 		return sshworker.ConnectOptions{}, false
 	}
 	regKey := strings.TrimSpace(opts.GetRegistrationKey())
@@ -525,7 +540,7 @@ func (svc *Service) handleCreateSshHost(ctx context.Context, caller channel.Call
 	var connectOpts sshworker.ConnectOptions
 	if req.GetConnectNow() {
 		var ok bool
-		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), sender)
+		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), nil, sender)
 		if !ok {
 			return
 		}
@@ -553,8 +568,14 @@ func (svc *Service) handleCreateSshHost(ctx context.Context, caller channel.Call
 		return
 	}
 
+	hostID := id.Generate()
+	release, ok := svc.beginSshHostAccess(hostID, &connectOpts, sender)
+	if !ok {
+		return
+	}
+	defer release()
 	row, err := svc.Queries.CreateSshHost(ctx, db.CreateSshHostParams{
-		ID:            id.Generate(),
+		ID:            hostID,
 		OwnerUserID:   ownerFilter,
 		HubUrl:        hubScope,
 		TargetHash:    sshTargetHash(canonicalTarget),
@@ -599,15 +620,63 @@ func (svc *Service) handleCreateSshHost(ctx context.Context, caller channel.Call
 	sendProtoResponse(sender, &leapmuxv1.CreateSshHostResponse{Host: svc.sshHostConnectResponse(&row, admitted)})
 }
 
-// The owner guard runs before these handlers. Claim the ID before reading
-// the saved row. Status callbacks publish synchronously during admission,
-// so the publication mutex cannot serialize these mutations.
-func (svc *Service) beginSshHostMutation(id string, sender channel.ResponseWriter) (func(), bool) {
-	if _, busy := svc.sshHostMutations.LoadOrStore(id, struct{}{}); busy {
-		sendFailedPrecondition(sender, "another change to this SSH host is in progress")
-		return nil, false
+// Connects may join or supersede each other. A mutation invalidates all
+// pending reads before touching the row, without waiting for bootstrap.
+// The supervisor checks invalidation under its admission lock. An attempt
+// admitted before that check is visible to the mutation's teardown.
+type sshHostAccess struct {
+	mu    sync.Mutex
+	hosts map[string]*sshHostReaders // nil while a mutation owns the host
+}
+
+type sshHostReaders struct {
+	invalidated chan struct{}
+	count       int
+}
+
+func (a *sshHostAccess) begin(id string, connect *sshworker.ConnectOptions) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.hosts == nil {
+		a.hosts = make(map[string]*sshHostReaders)
 	}
-	return func() { svc.sshHostMutations.Delete(id) }, true
+	readers, exists := a.hosts[id]
+	if exists && readers == nil {
+		return nil
+	}
+	if connect == nil {
+		if readers != nil {
+			close(readers.invalidated)
+		}
+		a.hosts[id] = nil
+		return func() {
+			a.mu.Lock()
+			delete(a.hosts, id)
+			a.mu.Unlock()
+		}
+	}
+	if readers == nil {
+		readers = &sshHostReaders{invalidated: make(chan struct{})}
+		a.hosts[id] = readers
+	}
+	readers.count++
+	connect.HostInvalidated = readers.invalidated
+	return func() {
+		a.mu.Lock()
+		readers.count--
+		if readers.count == 0 && a.hosts[id] == readers {
+			delete(a.hosts, id)
+		}
+		a.mu.Unlock()
+	}
+}
+
+func (svc *Service) beginSshHostAccess(id string, connect *sshworker.ConnectOptions, sender channel.ResponseWriter) (func(), bool) {
+	release := svc.sshHostAccess.begin(id, connect)
+	if release == nil {
+		sendFailedPrecondition(sender, "another change to this SSH host is in progress")
+	}
+	return release, release != nil
 }
 
 func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Caller, req *leapmuxv1.UpdateSshHostRequest, sender channel.ResponseWriter) {
@@ -618,7 +687,7 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 	var connectOpts sshworker.ConnectOptions
 	if req.GetConnectNow() {
 		var ok bool
-		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), sender)
+		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), nil, sender)
 		if !ok {
 			return
 		}
@@ -626,7 +695,7 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		sendInvalidArgument(sender, "connect options require connect_now to be true")
 		return
 	}
-	release, ok := svc.beginSshHostMutation(req.GetId(), sender)
+	release, ok := svc.beginSshHostAccess(req.GetId(), nil, sender)
 	if !ok {
 		return
 	}
@@ -773,7 +842,7 @@ func (svc *Service) handleDeleteSshHost(ctx context.Context, caller channel.Call
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
-	release, ok := svc.beginSshHostMutation(req.GetId(), sender)
+	release, ok := svc.beginSshHostAccess(req.GetId(), nil, sender)
 	if !ok {
 		return
 	}
@@ -835,7 +904,7 @@ func (svc *Service) handleConnectSshHost(ctx context.Context, caller channel.Cal
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
-	opts, ok := parseSshConnectOptions(req.GetOptions(), sender)
+	opts, ok := parseSshConnectOptions(req.GetOptions(), req.GetExpectedResetTarget(), sender)
 	if !ok {
 		return
 	}
@@ -849,12 +918,16 @@ func (svc *Service) handleConnectSshHost(ctx context.Context, caller channel.Cal
 			return
 		}
 		opts.ExpectedResetTarget = target
-		release, ok := svc.beginSshHostMutation(req.GetId(), sender)
-		if !ok {
-			return
-		}
-		defer release()
 	}
+	access := &opts
+	if target != nil {
+		access = nil
+	}
+	release, ok := svc.beginSshHostAccess(req.GetId(), access, sender)
+	if !ok {
+		return
+	}
+	defer release()
 	host, ok := svc.loadOwnedSshHost(ctx, caller.UserID, req.GetId(), sender)
 	if !ok {
 		return
@@ -880,6 +953,11 @@ func (svc *Service) handleDisconnectSshHost(ctx context.Context, caller channel.
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
+	release, ok := svc.beginSshHostAccess(req.GetId(), nil, sender)
+	if !ok {
+		return
+	}
+	defer release()
 	host, ok := svc.loadOwnedSshHost(ctx, caller.UserID, req.GetId(), sender)
 	if !ok {
 		return
@@ -987,7 +1065,7 @@ func (svc *Service) handleEnsureSshHost(ctx context.Context, caller channel.Call
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
-	opts, ok := parseSshConnectOptions(req.GetOptions(), sender)
+	opts, ok := parseSshConnectOptions(req.GetOptions(), nil, sender)
 	if !ok {
 		return
 	}
@@ -1061,6 +1139,21 @@ func (svc *Service) handleEnsureSshHost(ctx context.Context, caller channel.Call
 		}
 	}
 
+	// The target lookup and a concurrent creator can both return a row
+	// that another request changes before this admission.
+	release, ok := svc.beginSshHostAccess(host.ID, &opts, sender)
+	if !ok {
+		return
+	}
+	defer release()
+	host, ok = svc.loadOwnedSshHost(ctx, caller.UserID, host.ID, sender)
+	if !ok {
+		return
+	}
+	if host.TargetHash != targetHash {
+		sendFailedPrecondition(sender, "the saved SSH target changed")
+		return
+	}
 	if !svc.requireDirectTransportAvailable(ctx, host.TransportMode, sender) {
 		if created {
 			svc.publishSshHosts(bgCtx(), caller.UserID)
@@ -1303,7 +1396,7 @@ func sendSshError(sender channel.ResponseWriter, err error) {
 		_ = sender.SendError(int32(codes.Canceled), err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		_ = sender.SendError(int32(codes.DeadlineExceeded), err.Error())
-	case errors.Is(err, sshworker.ErrSupervisorDraining), errors.Is(err, sshworker.ErrResetTargetChanged), errors.Is(err, sshworker.ErrResetPolicyConflict):
+	case errors.Is(err, sshworker.ErrHostChanged), errors.Is(err, sshworker.ErrSupervisorDraining), errors.Is(err, sshworker.ErrResetTargetChanged), errors.Is(err, sshworker.ErrResetPolicyConflict):
 		sendFailedPrecondition(sender, err.Error())
 	default:
 		sendInternalError(sender, err.Error())

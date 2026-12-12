@@ -429,6 +429,14 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     })
   }
 
+  function preserveRowFocus(row: () => Element | null | undefined, destination: () => HTMLButtonElement | null) {
+    onCleanup(() => {
+      const focused = document.activeElement
+      if (focused && row()?.contains(focused))
+        restoreFocusAfterRemoval(focused, destination)
+    })
+  }
+
   function renderRetryAction(action: () => WorkerRetryAction, name: () => string, menuTrigger?: () => HTMLButtonElement | null) {
     let button!: HTMLButtonElement
     onCleanup(() => restoreFocusAfterRemoval(button, menuTrigger ?? registerWorkerButton))
@@ -622,11 +630,16 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
           {(workerId) => {
             const worker = createMemo<Worker>(previous => workersById().get(workerId) ?? previous, untrack(workersById).get(workerId)!)
             const workerTunnels = () => tunnel.tunnelsForWorker(workerId)
-            const menuTrigger = () => rowMenuTrigger('data-worker-id', workerId)
             const linkedSsh = () => reconnect.linkedHost(workerId)
             const linkedHostKey = () => {
               const linked = linkedSsh()
               return linked && managedSshHostKey(linked.gatewayWorkerId, linked.host.id)
+            }
+            const menuTrigger = () => {
+              const key = linkedHostKey()
+              return rowMenuTrigger('data-worker-id', workerId) ?? (key
+                ? rowMenuTrigger('data-ssh-host-key', key)
+                : null)
             }
             const workerAction = createMemo(() => reconnect.workerAction(workerId))
             const sshAction = createMemo(() => {
@@ -654,6 +667,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             }
             // The row element, for its right-click / long-press menu.
             const [rowEl, setRowEl] = createContextMenuAnchor()
+            preserveRowFocus(rowEl, menuTrigger)
             return (
               <>
                 <div
@@ -834,12 +848,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const inProgress = () => isSshInProgress(entry().host)
             const dot = createMemo(() => sshHostDotState(entry().host.status?.state))
             const [rowEl, setRowEl] = createContextMenuAnchor()
-            onCleanup(() => {
-              // The open menu and its items belong to the row too.
-              const focused = document.activeElement
-              if (focused && rowEl()?.contains(focused))
-                restoreFocusAfterRemoval(focused, menuTrigger)
-            })
+            preserveRowFocus(rowEl, menuTrigger)
 
             const handleRowClick = () => {
               const current = entry()

@@ -1680,6 +1680,28 @@ func TestSupervisorResetPolicy(t *testing.T) {
 	}
 }
 
+func TestSupervisorPreservesActiveConfirmedReset(t *testing.T) {
+	t.Parallel()
+	sup, err := NewSupervisor(SupervisorConfig{Runner: &Runner{}})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	spec := HostSpec{ID: "host", Config: &leapmuxv1.SshHostConfig{Target: "box"}}
+	active := &connectAttempt{opts: ConnectOptions{ExpectedResetTarget: &leapmuxv1.SshRegistrationResetTarget{WorkerId: "old"}}, done: make(chan struct{}), cancel: cancel}
+	sup.mu.Lock()
+	h := sup.getOrCreateHostWithoutMutatingLocked(spec)
+	h.activeAttempt = active
+	h.generation = 2
+	sup.mu.Unlock()
+	_, err = sup.Connect(ctx, spec, ConnectOptions{ForceReconnect: true, Async: true})
+	assert.ErrorIs(t, err, ErrResetPolicyConflict)
+	assert.False(t, active.superseded)
+	assert.NoError(t, ctx.Err())
+	assert.EqualValues(t, 2, h.generation)
+	h.activeAttempt = nil
+	require.NoError(t, sup.Shutdown(t.Context()))
+}
+
 func TestSupervisorResetRuntime(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("OpenSSH shell helper test runs on Unix")
