@@ -176,18 +176,40 @@ function terminalReply(terminals: { id: string, status: TerminalStatus }[]) {
 }
 
 describe('useWorkspaceConnection worker liveness', () => {
-  it('reports a worker that comes back once, with its id', () => {
-    const s = mount([])
-    testWatchStreams.getOptions().onWorkerOnline(WORKER, false)
-    s.connection.reconnectNow(WORKER)
-    expect(testWatchStreams.reconnectNow).toHaveBeenCalledExactlyOnceWith(WORKER)
-    expect(s.workerOnline.isOnline(WORKER)).toBe(false)
-    expect(s.onWorkerReconnected).not.toHaveBeenCalled()
-    testWatchStreams.getOptions().onWorkerOnline(WORKER, true)
-    testWatchStreams.getOptions().onWorkerOnline(WORKER, true)
+  it('hydrates a terminal once actual recovery follows a manual retry', async () => {
+    const s = mount([
+      {
+        type: TabType.TERMINAL,
+        id: 't-exited',
+        workerId: WORKER,
+        meta: { hydrated: true, terminalStatus: TerminalStatus.EXITED },
+      },
+    ])
+    try {
+      await flush()
+      testWatchStreams.getOptions().onWorkerOnline(WORKER, false)
+      listTerminals.mockResolvedValue(terminalReply([
+        { id: 't-exited', status: TerminalStatus.READY },
+      ]))
+      s.connection.reconnectNow(WORKER)
+      await flush()
+      expect(testWatchStreams.reconnectNow).toHaveBeenCalledExactlyOnceWith(WORKER)
+      expect(s.workerOnline.isOnline(WORKER)).toBe(false)
+      expect(s.onWorkerReconnected).not.toHaveBeenCalled()
+      expect(listTerminals).not.toHaveBeenCalled()
+      expect(s.shown('t-exited')).toBe(TerminalStatus.EXITED)
 
-    expect(s.onWorkerReconnected).toHaveBeenCalledExactlyOnceWith(WORKER)
-    s.dispose()
+      testWatchStreams.getOptions().onWorkerOnline(WORKER, true)
+      testWatchStreams.getOptions().onWorkerOnline(WORKER, true)
+      await flush()
+      expect(s.onWorkerReconnected).toHaveBeenCalledExactlyOnceWith(WORKER)
+      expect(listTerminals).toHaveBeenCalledOnce()
+      expect(listTerminals.mock.calls[0]?.[0]).toBe(WORKER)
+      expect(s.shown('t-exited')).toBe(TerminalStatus.READY)
+    }
+    finally {
+      s.dispose()
+    }
   })
 
   it('reports no reconnect for a worker that was never offline', () => {

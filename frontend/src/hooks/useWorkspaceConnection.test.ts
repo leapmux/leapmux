@@ -61,7 +61,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
       listAgentMessages: vi.fn(),
       reconcileAgentMessages: vi.fn(),
     },
-    // This module calls only getOrOpenChannel. Its fake must not attempt a real handshake.
+    // Keep handshake and relay refusal under test control.
     channelManager: {
       getOrOpenChannel: vi.fn().mockResolvedValue('ch-1'),
       hasOpenChannelForWorker: vi.fn().mockReturnValue(true),
@@ -69,6 +69,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
       // test supplies a fatal refusal.
 
       fatalCloseInfo: vi.fn(() => null),
+      onFatalClose: vi.fn(() => () => {}),
     },
   }
 })

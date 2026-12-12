@@ -63,7 +63,10 @@ describe('createTerminalInstance', () => {
     document.body.appendChild(container)
     instance.terminal.open(container)
     const sent: string[] = []
-    instance.terminal.onData(data => sent.push(data))
+    instance.terminal.onData((data) => {
+      if (!instance.suppressInput)
+        sent.push(data)
+    })
     const write = (data: string) => new Promise<void>(resolve => instance.terminal.write(data, resolve))
     const dispatchKey = (type: 'keydown' | 'keyup', init: KeyboardEventInit & { keyCode?: number }) => instance.terminal.textarea!.dispatchEvent(
       new KeyboardEvent(type, { ...init, bubbles: true, cancelable: true }),
@@ -72,7 +75,13 @@ describe('createTerminalInstance', () => {
       instance.dispose()
       container.remove()
     }
-    return { dispatchKey, dispose, sent, write }
+    return {
+      instance,
+      dispatchKey,
+      dispose,
+      sent,
+      write,
+    }
   }
 
   it('initializes suppressInput to false', () => {
@@ -232,60 +241,41 @@ describe('createTerminalInstance', () => {
     }
   })
 
-  it('suppresses onData forwarding during snapshot replay', async () => {
-    const instance = createTerminalInstance()
-    const forwarded: string[] = []
-
-    instance.terminal.onData((data) => {
-      if (!instance.suppressInput) {
-        forwarded.push(data)
-      }
-    })
-
-    // Simulate snapshot replay: set flag, write data containing a
-    // DA query (CSI c), then clear the flag in the write callback.
-    instance.suppressInput = true
-    await new Promise<void>((resolve) => {
-      instance.terminal.write('\x1B[c', () => {
-        instance.suppressInput = false
-        resolve()
+  it('suppresses keyboard input until the last queued snapshot parses', async () => {
+    const { instance, dispatchKey, dispose, sent } = openedKeyboardTerminal()
+    const pressEnter = () => dispatchKey('keydown', { key: 'Enter', code: 'Enter', keyCode: 13 })
+    try {
+      const inputDuringReplay: Record<string, string[]> = {}
+      const data = new TextEncoder().encode('\x1B[c')
+      await new Promise<void>((resolve) => {
+        applyTerminalData(instance, {
+          kind: 'snapshot',
+          data,
+          endOffset: 30,
+          onParsed: () => {
+            pressEnter()
+            inputDuringReplay.betweenSnapshots = sent.splice(0)
+          },
+        })
+        applyTerminalData(instance, {
+          kind: 'snapshot',
+          data,
+          endOffset: 10,
+          onParsed: resolve,
+        })
+        pressEnter()
+        inputDuringReplay.beforeFirstParse = sent.splice(0)
       })
-    })
 
-    // Any onData responses generated during the write should have
-    // been suppressed by the flag.
-    expect(forwarded).toEqual([])
-
-    instance.dispose()
-  })
-
-  it('forwards onData after snapshot replay completes', async () => {
-    const instance = createTerminalInstance()
-    const forwarded: string[] = []
-
-    instance.terminal.onData((data) => {
-      if (!instance.suppressInput) {
-        forwarded.push(data)
-      }
-    })
-
-    // Simulate snapshot replay
-    instance.suppressInput = true
-    await new Promise<void>((resolve) => {
-      instance.terminal.write('hello', () => {
-        instance.suppressInput = false
-        resolve()
-      })
-    })
-
-    expect(instance.suppressInput).toBe(false)
-
-    // After replay, user input should be forwarded.
-    // We can't easily simulate real user input in jsdom, but we can
-    // verify the flag state allows forwarding.
-    expect(instance.suppressInput).toBe(false)
-
-    instance.dispose()
+      expect(inputDuringReplay).toEqual({ beforeFirstParse: [], betweenSnapshots: [] })
+      expect(sent).toEqual([])
+      expect(instance.lastParsedOffset).toBe(10)
+      pressEnter()
+      expect(sent).toEqual(['\r'])
+    }
+    finally {
+      dispose()
+    }
   })
 })
 

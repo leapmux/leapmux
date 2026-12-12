@@ -48,6 +48,7 @@ export interface ActiveSshAttempt {
 }
 
 export interface TrackAttemptHandle {
+  acceptsReply: (host: SshHost) => boolean
   markResetSubmitted: () => void
   attemptId: number
   setDispatchPromise: (promise: Promise<SshHost>) => void
@@ -56,7 +57,7 @@ export interface TrackAttemptHandle {
   rollback: (latestHost?: SshHost) => void
 }
 
-export type InternalRetryHandle = Omit<TrackAttemptHandle, 'attachKeyLease' | 'markResetSubmitted'>
+export type InternalRetryHandle = Omit<TrackAttemptHandle, 'acceptsReply' | 'attachKeyLease' | 'markResetSubmitted'>
 
 export interface InternalConnectRetryRequest {
   registrationRecovery?: RegistrationRecovery
@@ -185,6 +186,7 @@ function entryKey(gatewayWorkerId: string, hostId: string): string {
 }
 
 interface AttemptIdentity {
+  registrationRecovery: RegistrationRecovery
   runtimeId: string
   attemptId: number
   generation: bigint
@@ -209,6 +211,7 @@ function isAbortedState(
 
 interface AttemptEntry {
   runtimeId: string
+  retiredRuntimeIds?: Set<string>
   registrationRecovery: RegistrationRecovery
   resetSubmitted: boolean
   key: string
@@ -303,6 +306,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       // Keep the last dispatch ID until the final observer releases the idle slot.
       if (owner) {
         slot.setIdentity({
+          registrationRecovery: owner.registrationRecovery,
           attemptId: owner.attemptId,
           generation: owner.generation,
           runtimeId: owner.runtimeId,
@@ -503,8 +507,9 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     restored.deferredOutcome = undefined
     // A lookup may already have finished while this entry was displaced.
     // Invalidate it against the current snapshot before consuming its result.
-    if (latestHost && (restored.phase === 'verifying' || restored.phase === 'connecting'))
-      observeHostUpdate(restored.gatewayWorkerId, latestHost)
+    const observed = latestHost ?? restored.lastHost
+    if (observed && (restored.phase === 'verifying' || restored.phase === 'connecting'))
+      observeHostUpdate(restored.gatewayWorkerId, observed)
     if (entries.get(key) !== restored)
       return
     if (outcome)
@@ -595,10 +600,26 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     const entry = entries.get(key)
     if (!entry || entry.settled)
       return
+    const runtimeId = host.status?.runtimeId ?? ''
+    const hostGen = host.status?.generation ?? 0n
+    const state = host.status?.state ?? SshHostState.UNSPECIFIED
+
+    // Invalidate displaced lookups at the first contradictory snapshot. A
+    // reconnect can return to the same Worker and generation before rollback.
+    for (let prior = entry.prior; prior; prior = prior.prior) {
+      if (prior.settled || prior.phase !== 'verifying')
+        continue
+      if (prior.runtimeId === runtimeId && hostGen < prior.generation)
+        continue
+      if (prior.runtimeId !== runtimeId || hostGen > prior.generation
+        || state !== SshHostState.CONNECTED || host.workerId !== prior.lastHost?.workerId) {
+        prior.verificationToken = undefined
+      }
+      prior.lastHost = host
+    }
     if (entry.phase === 'dispatching' || entry.phase === 'retrying')
       return
-    const hostGen = host.status?.generation ?? 0n
-    if (entry.runtimeId !== (host.status?.runtimeId ?? '')) {
+    if (entry.runtimeId !== runtimeId) {
       settleIdle(entry)
       return
     }
@@ -611,7 +632,6 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     const previous = entry.lastHost
     entry.lastHost = host
 
-    const state = host.status?.state ?? SshHostState.UNSPECIFIED
     const errorCode = host.status?.errorCode ?? SshErrorCode.UNSPECIFIED
 
     if (state === SshHostState.CONNECTED && host.workerId) {
@@ -802,8 +822,37 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     opts?.onAttempt?.(attemptId)
     setState(key, 'dispatching')
 
+    function acceptsReply(host: SshHost): boolean {
+      return !entry.settled && !entry.retiredRuntimeIds?.has(host.status?.runtimeId ?? '')
+    }
+
+    function rollback(latestHost?: SshHost): void {
+      if (entries.get(key) !== entry || entry.settled) {
+        if (!entry.settled) {
+          const activeKeys = collectActiveKeys(key, entry)
+          teardownSingle(entry, activeKeys)
+        }
+        return
+      }
+      let restored: AttemptEntry | undefined = entry.prior
+      while (restored && restored.settled)
+        restored = restored.prior
+      entry.prior = undefined
+
+      teardownSingle(entry, collectKeysFromChain(restored))
+
+      if (restored) {
+        restoreEntry(key, restored, latestHost)
+      }
+      else {
+        entries.delete(key)
+        setState(key, 'idle')
+      }
+    }
+
     return {
       attemptId,
+      acceptsReply,
       setDispatchPromise(promise: Promise<SshHost>) {
         if (entries.get(key) === entry && !entry.settled)
           entry.dispatchPromise = promise
@@ -822,8 +871,10 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
         return true
       },
       commit(respHost: SshHost, mergedStoreHost?: SshHost) {
-        if (entry.settled)
+        if (!acceptsReply(respHost)) {
+          rollback(mergedStoreHost)
           return
+        }
         const respGen = respHost.status?.generation ?? 0n
         entry.runtimeId = respHost.status?.runtimeId ?? ''
         entry.generation = respGen
@@ -877,29 +928,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
         else
           entry.deferredOutcome = finishCommit
       },
-      rollback(latestHost) {
-        if (entries.get(key) !== entry || entry.settled) {
-          if (!entry.settled) {
-            const activeKeys = collectActiveKeys(key, entry)
-            teardownSingle(entry, activeKeys)
-          }
-          return
-        }
-        let restored: AttemptEntry | undefined = entry.prior
-        while (restored && restored.settled)
-          restored = restored.prior
-        entry.prior = undefined
-
-        teardownSingle(entry, collectKeysFromChain(restored))
-
-        if (restored) {
-          restoreEntry(key, restored, latestHost)
-        }
-        else {
-          entries.delete(key)
-          setState(key, 'idle')
-        }
-      },
+      rollback,
     }
   }
 
@@ -986,6 +1015,31 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     settleAborted(key, reason, entry !== undefined)
   }
 
+  function retireHostRuntime(gatewayWorkerId: string, hostId: string, runtimeId: string): void {
+    const key = entryKey(gatewayWorkerId, hostId)
+    const entry = entries.get(key)
+    if (!entry || entry.runtimeId === runtimeId) {
+      cancelHost(gatewayWorkerId, hostId)
+      return
+    }
+
+    // The new runtime can publish progress before it acknowledges a dispatch.
+    // Keep requests awaiting admission and reject any reply from the old runtime.
+    let retained = entry
+    for (let pending: AttemptEntry | undefined = entry; pending; pending = retained.prior) {
+      if (pending.runtimeId === runtimeId) {
+        retained.prior = pending.prior
+        pending.prior = undefined
+        teardownSingle(pending, collectActiveKeys(key))
+      }
+      else {
+        if (!pending.runtimeId && pending.phase === 'dispatching')
+          (pending.retiredRuntimeIds ??= new Set()).add(runtimeId)
+        retained = pending
+      }
+    }
+  }
+
   function clearGateway(gatewayWorkerId: string): void {
     gatewayGenerations.set(gatewayWorkerId, (gatewayGenerations.get(gatewayWorkerId) ?? 0) + 1)
     const prefix = `${gatewayWorkerId}\0`
@@ -1005,11 +1059,15 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
         teardownChain(entry)
       }
     }
-    for (const key of [
-      ...stateSignals.keys(),
-    ]) {
-      if (key.startsWith(prefix))
-        settleAborted(key, 'gateway_offline', abortedKeys.has(key))
+    for (const [key, slot] of [...stateSignals]) {
+      if (!key.startsWith(prefix))
+        continue
+      // Verification releases the key lease before the sidebar finishes
+      // waiting for the replacement Worker to come online.
+      const state = untrack(slot.read)
+      const waitingForReset = typeof state === 'object' && state.kind === 'verified'
+        && !state.online && untrack(slot.identity)?.registrationRecovery === 'confirmed'
+      settleAborted(key, 'gateway_offline', abortedKeys.has(key) || waitingForReset)
     }
   }
 
@@ -1043,6 +1101,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     stateOf,
     observeHostUpdate,
     cancelHost,
+    retireHostRuntime,
     clearGateway,
     resetAll,
   }

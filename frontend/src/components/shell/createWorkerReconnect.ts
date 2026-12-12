@@ -67,6 +67,12 @@ type Decision = Omit<WorkerRetryAction, 'busy' | 'run'> & {
   instanceId?: string
 }
 
+interface PendingRetry {
+  kind: Decision['kind']
+  scope: WorkerTrustScope
+  result: Promise<void>
+}
+
 function hostKey(entry: ManagedSshHost): string {
   return managedSshHostKey(entry.gatewayWorkerId, entry.host.id)
 }
@@ -90,10 +96,14 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
     hostKey(entry),
     entry,
   ])))
-  const winners = createMemo(() => buildSshHostByWorkerId(section.sshHosts()))
-  const linkedHost = (id: string) => winners().get(id)
+  const onlineGateway = (id: string) => presence().get(id) === true && gateways().has(id)
+  const liveHostsByWorker = createMemo(() => buildSshHostByWorkerId(
+    section.sshHosts().filter(entry => onlineGateway(entry.gatewayWorkerId)),
+  ))
+  const savedHostsByWorker = createMemo(() => buildSshHostByWorkerId(section.sshHosts()))
+  const linkedHost = (id: string) => liveHostsByWorker().get(id) ?? savedHostsByWorker().get(id)
   const refused = () => section.relayRefused() || !!channelManager.fatalCloseInfo()
-  const [pendingRetries, setPendingRetries] = createSignal(new Map<string, Promise<void>>())
+  const [pendingRetries, setPendingRetries] = createSignal(new Map<string, PendingRetry>())
   let disposed = false
   createEffect(on(opts.workerTrustScope, () => setPendingRetries(new Map()), { defer: true }))
   onCleanup(() => {
@@ -106,9 +116,16 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
       return 'refused'
     if (presence().get(id) === false)
       return 'offline'
-    if (!presence().get(id) || !gateways().has(id))
+    if (!onlineGateway(id))
       return 'unavailable'
     return undefined
+  }
+
+  function pendingRetry(key: string, scope: WorkerTrustScope): PendingRetry | undefined {
+    const pending = pendingRetries().get(key)
+    return pending?.scope === scope
+      ? pending
+      : undefined
   }
 
   function sshDecision(key: string): Decision | undefined {
@@ -195,7 +212,11 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
         inlineLabel: 'Refresh status',
       }
     }
-    if (!refused() && (opts.workspaceConnection.isWaiting(workerId) || opts.privateStreams.isWaiting(workerId))) {
+    if (!refused() && (
+      pendingRetry(key, opts.workerTrustScope())?.kind === 'streams'
+      || opts.workspaceConnection.isWaiting(workerId)
+      || opts.privateStreams.isWaiting(workerId)
+    )) {
       return {
         kind: 'streams',
         workerId,
@@ -258,20 +279,26 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
   }
 
   function runRetry(target: Decision, scope: WorkerTrustScope): Promise<void> {
-    const pending = untrack(pendingRetries).get(target.key)
+    const pending = untrack(() => pendingRetry(target.key, scope))
     if (pending)
-      return pending
-    const operation = dispatch(target, scope).finally(() => {
+      return pending.result
+    let settle!: (result: Promise<void>) => void
+    const result = new Promise<void>((resolve) => {
+      settle = resolve
+    }).finally(() => {
       setPendingRetries((current) => {
-        if (current.get(target.key) !== operation)
+        if (current.get(target.key)?.result !== result)
           return current
         const next = new Map(current)
         next.delete(target.key)
         return next
       })
     })
-    setPendingRetries(current => new Map(current).set(target.key, operation))
-    return operation
+    // A wake can clear the stream wait synchronously. Publish the pending
+    // operation first so the focused retry survives until the list read ends.
+    setPendingRetries(current => new Map(current).set(target.key, { kind: target.kind, scope, result }))
+    settle(dispatch(target, scope))
+    return result
   }
 
   function action(resolve: () => Decision | undefined): WorkerRetryAction | undefined {
@@ -288,7 +315,7 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
       ...(target.statusText
         ? { statusText: target.statusText }
         : {}),
-      busy: pendingRetries().has(target.key),
+      busy: !!pendingRetry(target.key, scope),
       run: () => {
         const current = untrack(resolve)
         if (!current || !live(scope) || !sameTarget(target, current))

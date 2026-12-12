@@ -426,6 +426,25 @@ func TestDesktopLocalWorker_WakeReconnect(t *testing.T) {
 		_, err = wake(next)
 		require.NoError(t, err)
 
+		// Unexpected exit retires the instance while the account remains opted in.
+		second := handles[1]
+		watcherDone := m.activeInstance.watcherDone
+		second.exitWith(errors.New("worker exited"))
+		<-watcherDone
+		status, err = m.GetStatus(proxy, "usr")
+		require.NoError(t, err)
+		assert.True(t, status.GetEnabled())
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, status.GetState())
+		assert.Empty(t, status.GetInstanceId())
+		assert.Nil(t, m.activeInstance)
+		_, err = wake(next)
+		require.ErrorContains(t, err, "no longer active")
+		assert.EqualValues(t, 1, second.wakeCount.Load())
+
+		m.startManaged = originalStart
+		next = start()
+		_, err = wake(next)
+		require.NoError(t, err)
 		require.NoError(t, m.opMu.Lock(ctx))
 		queued = queue(next)
 		_, err = m.ResetLocalWorker(epoch)
@@ -434,7 +453,7 @@ func TestDesktopLocalWorker_WakeReconnect(t *testing.T) {
 		require.Error(t, <-queued)
 		_, err = wake(next)
 		require.Error(t, err)
-		assert.EqualValues(t, 1, handles[1].wakeCount.Load())
+		assert.EqualValues(t, 1, handles[2].wakeCount.Load())
 	})
 }
 

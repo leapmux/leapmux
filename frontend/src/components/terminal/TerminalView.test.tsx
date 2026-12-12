@@ -134,7 +134,9 @@ function makeMockTerminalInstance(): TerminalInstance {
     serializeAddon: {
       serialize: vi.fn(),
     } as any,
-    suppressInput: false,
+    get suppressInput() {
+      return this.pendingSnapshotReplay !== undefined
+    },
     // WebGL-ineligible so the shared pool never tries to attach a real context
     // to this mock during the on-screen effect; the acquire/release wiring is
     // still exercised and spyable.
@@ -1272,7 +1274,7 @@ describe('TerminalView IME wiring', () => {
 
     // A write mid-replay is swallowed by the gate and must stay out of the
     // log — the log is the send-side truth, not the attempt-side.
-    instance.suppressInput = true
+    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
     commit('\uB155')
     expect((window as any).__getActiveTerminalInputLog()).toBe('\uC548!!')
 
@@ -1356,7 +1358,7 @@ describe('TerminalView IME wiring', () => {
     // Snapshot replay must swallow composed input exactly as it swallows
     // ordinary keystrokes, or a reconnect replays the user's typing at the PTY.
     onInput.mockClear()
-    instance.suppressInput = true
+    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
     commit()
     expect(onInput).not.toHaveBeenCalled()
 
@@ -1374,7 +1376,7 @@ describe('TerminalView IME wiring', () => {
     expect(onInput).toHaveBeenCalledTimes(1)
     expect(onInput.mock.calls[0]?.[0]).toBe('term-ime-sendgate')
 
-    instance.suppressInput = true
+    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
     instance.sendInput!(new TextEncoder().encode('\x05'))
     expect(onInput).toHaveBeenCalledTimes(1)
 

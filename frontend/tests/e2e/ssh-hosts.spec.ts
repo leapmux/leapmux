@@ -257,6 +257,75 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await verifyOriginalShell(page, terminalId, 'RESUMED')
   })
 
+  test('wraps a long SSH retry error without clipping the action in the narrow sidebar', async ({ page, server }, testInfo) => {
+    const alias = 'unreachable-build-box'
+    const name = 'Unreachable build box'
+    const missingProxy = '/leapmux-e2e/missing-proxy-command-for-a-remote-build-worker-behind-an-ssh-gateway'
+    expect(existsSync(missingProxy)).toBe(false)
+    appendFileSync(server.sshConfigPath, [
+      '',
+      `Host ${alias}`,
+      '  HostName 127.0.0.1',
+      `  ProxyCommand exec ${missingProxy}`,
+      '',
+    ].join('\n'))
+
+    const section = await openWorkersSidebar(page, server.adminToken)
+    const channel = await getTestChannel(server.hubUrl, server.adminToken)
+    const { host } = await channel.callWorker(server.workerId, SshHostService.method.createSshHost, {
+      config: { target: alias, displayName: name },
+    })
+    if (!host?.id)
+      throw new Error('The unreachable SSH host was not saved.')
+    const row = await openSshRowMenu(section, name)
+    await row.getByRole('menuitem', { name: 'Reconnect SSH', exact: true }).click()
+
+    const retry = page.getByRole('button', { name: `Retry now for ${name}`, exact: true })
+    const subtitle = section.getByTestId('ssh-host-subtitle').filter({ has: retry })
+    const stage = subtitle.getByTestId('ssh-host-stage')
+    await expect(stage).toContainText(missingProxy)
+    await expect(retry).toHaveText('Retry now')
+    await retry.scrollIntoViewIfNeeded()
+    await expect(retry).toBeInViewport({ ratio: 1 })
+    const list = section.getByTestId('worker-list')
+    const listSize = await list.evaluate(el => ({ available: el.clientWidth, content: el.scrollWidth }))
+    expect(listSize.available).toBeLessThanOrEqual(250)
+    expect(listSize.content).toBe(listSize.available)
+    const layout = await stage.evaluate((text) => {
+      const subtitle = text.parentElement!
+      const button = subtitle.querySelector('button')!
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const lines = new Set(Array.from(range.getClientRects(), rect => rect.top))
+      const end = subtitle.getBoundingClientRect().right
+      return {
+        lines: lines.size,
+        textFits: text.scrollWidth === text.clientWidth,
+        buttonFits: button.scrollWidth === button.clientWidth && button.getBoundingClientRect().right <= end,
+      }
+    })
+    expect(layout.lines).toBeGreaterThan(1)
+    expect(layout.textFits).toBe(true)
+    expect(layout.buttonFits).toBe(true)
+    await testInfo.attach('long-ssh-retry-error', { body: await subtitle.screenshot(), contentType: 'image/png' })
+
+    const readHost = async () => {
+      const { hosts } = await channel.callWorker(server.workerId, SshHostService.method.listSshHosts, {})
+      return hosts.find(entry => entry.id === host.id)
+    }
+    const before = (await readHost())?.status
+    expect(before?.state).toBe(SshHostState.ERROR)
+    if (!before)
+      throw new Error('The unreachable SSH host has no connection status.')
+    await retry.focus()
+    await page.keyboard.press('Enter')
+    await expect.poll(async () => {
+      const after = await readHost()
+      return after?.status?.state === SshHostState.ERROR
+        && after.status.generation > before.generation
+    }).toBe(true)
+  })
+
   test('asks before resetting only a disposable SSH registration and rechecks before sending', async ({ page, server }, testInfo) => {
     const name = 'Disposable SSH host'
     const { snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
@@ -877,12 +946,12 @@ test.describe('SSH hosts (UI and CLI)', () => {
 
       const workersSection = await openWorkersSidebar(page, server.adminToken)
       await expect(workersSection.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'Second Gateway' }).first()).toBeVisible()
-      const primaryWorkerName = (await workersSection
-        .locator('[data-testid="worker-row"]:visible')
-        .filter({ hasNotText: 'Second Gateway' })
-        .first()
+      const primaryName = workersSection
+        .locator(`[data-testid="worker-row"][data-worker-id="${server.workerId}"]:visible`)
         .getByTestId('worker-name')
-        .textContent())?.trim() ?? ''
+      // The row shows an em dash until the primary gateway reports its name.
+      await expect(primaryName).toHaveText(/[^\s—]/)
+      const primaryWorkerName = (await primaryName.textContent())?.trim() ?? ''
       expect(primaryWorkerName).toBeTruthy()
 
       await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()

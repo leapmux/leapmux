@@ -667,6 +667,17 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     return plans
   })
 
+  onCleanup(channelManager.onFatalClose(() => {
+    // The refusal is relay-wide. A stream can already be waiting with no
+    // channel left to deliver its own close callback.
+    const waiting = untrack(waitingWorkerIds)
+    if (waiting.size === 0)
+      return
+    for (const workerId of waiting)
+      reconnectBackoff.reset(workerId)
+    setWaitingWorkerIds(new Set<string>())
+  }))
+
   onCleanup(() => {
     reconnectBackoff.cancelAll()
     for (const workerId of [

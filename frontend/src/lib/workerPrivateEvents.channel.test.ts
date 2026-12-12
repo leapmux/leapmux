@@ -21,6 +21,7 @@ function manager(): ChannelManager {
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
     fatalCloseInfo: () => manager().fatalCloseInfo(),
+    onFatalClose: (listener: Parameters<ChannelManager['onFatalClose']>[0]) => manager().onFatalClose(listener),
     getOrOpenChannel: (workerId: string) => manager().getOrOpenChannel(workerId),
     stream: (...args: Parameters<ChannelManager['stream']>) => manager().stream(...args),
   },

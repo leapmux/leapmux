@@ -1859,12 +1859,13 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
   async function withScopedListing<T>(
     scope: WorkerTrustScope,
     action: (invoke: TauriInvoke, listing: TList, expectedUserId: string) => Promise<T>,
+    { retryFailedReset = true } = {},
   ): Promise<T> {
     if (!cfg.isAvailable())
       throw new Error(cfg.unavailableMessage)
     requireAccount(scope)
     try {
-      await waitForReset(true)
+      await waitForReset(retryFailedReset)
       if (cfg.resolveAvailable && !(await cfg.resolveAvailable()))
         throw new Error(cfg.unavailableMessage)
       requireAccount(scope)
@@ -2049,7 +2050,7 @@ async function mutateLocalWorker(
       throw new Error('Could not read the desktop local Worker session. Try again.')
     checkIdentity(parsed)
     return parsed
-  })
+  }, { retryFailedReset: mutation.command !== 'wake_local_worker_reconnect' })
   if (localWorkerStatusVersion === versionBefore)
     applyLocalWorkerStatus(status)
   return status

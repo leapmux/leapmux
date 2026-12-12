@@ -1,6 +1,8 @@
 /// <reference types="vitest/globals" />
+import type { GatewayUnavailableReason } from '~/components/shell/createWorkerReconnect'
 import { create } from '@bufbuild/protobuf'
-import { render, screen, waitFor } from '@solidjs/testing-library'
+import { render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as platformBridgeModule from '~/api/platformBridge'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
@@ -430,9 +432,11 @@ describe('WorkerContextMenu', () => {
       ['connected', SshHostState.CONNECTED, 'Reconnect SSH'],
       ['connecting', SshHostState.CONNECTING, 'Reconnect SSH'],
       ['reconnecting', SshHostState.RECONNECTING, 'Reconnect SSH'],
-    ])('shows connect action for %s ssh host', (_label, state, expectedLabel) => {
+    ])('dispatches reconnect and any independent disconnect for a %s SSH host', (_label, state, expectedLabel) => {
       const entry = makeSshHost(state)
       const onConnect = vi.fn()
+      const onDisconnect = vi.fn()
+      const onVerifyKey = vi.fn()
       const run = vi.fn()
       render(() => (
         <WorkerContextMenu
@@ -444,22 +448,32 @@ describe('WorkerContextMenu', () => {
             run,
           }}
           sshActions={{
-            onVerifyKey: vi.fn(),
+            onVerifyKey,
             onConnect,
-            onDisconnect: vi.fn(),
+            onDisconnect,
             onEdit: vi.fn(),
             onRemove: vi.fn(),
           }}
         />
       ))
-      screen.getByRole('button').click()
+      const trigger = screen.getByRole('button')
+      trigger.click()
 
       expect(screen.getByText(expectedLabel)).toBeInTheDocument()
       screen.getByText(expectedLabel).click()
       expect(run).toHaveBeenCalledOnce()
+      expect(onDisconnect).not.toHaveBeenCalled()
+      trigger.click()
+      if (state === SshHostState.ERROR || state === SshHostState.DISCONNECTED) {
+        expect(screen.queryByRole('menuitem', { name: 'Disconnect SSH' })).not.toBeInTheDocument()
+      }
+      else {
+        screen.getByRole('menuitem', { name: 'Disconnect SSH' }).click()
+        expect(onDisconnect).toHaveBeenCalledExactlyOnceWith(entry)
+        expect(run).toHaveBeenCalledOnce()
+      }
       expect(onConnect).not.toHaveBeenCalled()
-      if (state !== SshHostState.ERROR && state !== SshHostState.DISCONNECTED)
-        expect(screen.getByTestId('worker-menu-disconnect-ssh')).toBeEnabled()
+      expect(onVerifyKey).not.toHaveBeenCalled()
     })
 
     it.each(['offline', 'refused', 'unavailable'] as const)('disables only connection actions when the gateway is %s', (reason) => {
@@ -494,6 +508,56 @@ describe('WorkerContextMenu', () => {
       expect(onDisconnect).not.toHaveBeenCalled()
       expect(Boolean(screen.queryByText('Gateway offline'))).toBe(reason === 'offline')
       expect(screen.getByText('Edit SSH host...')).toBeEnabled()
+    })
+
+    it('keeps management available when an open SSH menu loses the relay', () => {
+      const entry = makeSshHost(SshHostState.CONNECTED)
+      const [reason, setReason] = createSignal<GatewayUnavailableReason>()
+      const run = vi.fn()
+      const onDisconnect = vi.fn()
+      const onEdit = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          sshHost={entry}
+          gatewayUnavailableReason={reason()}
+          sshActions={{
+            onConnect: vi.fn(),
+            onVerifyKey: vi.fn(),
+            onDisconnect,
+            onEdit,
+            onRemove: vi.fn(),
+          }}
+          sshAction={{
+            kind: 'ssh',
+            menuLabel: 'Reconnect SSH',
+            busy: false,
+            run,
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const menu = screen.getByRole('list')
+      const connect = within(menu).getByRole('menuitem', { name: 'Reconnect SSH' })
+      const disconnect = within(menu).getByRole('menuitem', { name: 'Disconnect SSH' })
+      expect(connect).toBeEnabled()
+      expect(disconnect).toBeEnabled()
+
+      setReason('offline')
+      expect(within(menu).getByText('Gateway offline')).toBeVisible()
+      setReason('refused')
+      expect(menu).toBeVisible()
+      expect(within(menu).queryByText('Gateway offline')).not.toBeInTheDocument()
+      expect(connect).toBeDisabled()
+      expect(disconnect).toBeDisabled()
+      connect.click()
+      disconnect.click()
+      expect(run).not.toHaveBeenCalled()
+      expect(onDisconnect).not.toHaveBeenCalled()
+
+      const edit = within(menu).getByRole('menuitem', { name: 'Edit SSH host...' })
+      expect(edit).toBeEnabled()
+      edit.click()
+      expect(onEdit).toHaveBeenCalledExactlyOnceWith(entry)
     })
 
     it.each(['refresh', 'streams', 'wake'] as const)('activates the distinct %s item once and separates groups', (kind) => {

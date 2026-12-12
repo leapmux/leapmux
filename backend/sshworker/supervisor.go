@@ -377,7 +377,11 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 	}
 	trimmedRegKey := strings.TrimSpace(opts.RegistrationKey)
 	trimmedGrantID := strings.TrimSpace(opts.DesktopAuthGrantID)
-	connectAllowedActions := []SignInAction{SignInActionConnect, SignInActionAdoptTest}
+	connectAllowedActions := []SignInAction{SignInActionConnect}
+	// A confirmed reset must open a fresh SSH session.
+	if opts.ExpectedResetTarget == nil {
+		connectAllowedActions = append(connectAllowedActions, SignInActionAdoptTest)
+	}
 	if opts.ResetStaleRegistration && trimmedRegKey == "" && s.callbacks == nil {
 		return ConnectResult{}, errors.New("ssh supervisor: reset_stale_registration requires a non-empty registration_key")
 	}

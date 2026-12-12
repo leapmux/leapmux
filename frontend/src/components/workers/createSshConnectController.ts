@@ -73,6 +73,7 @@ interface ConnectingObservation {
   fallbackHost: SshHost
   attemptId?: number
   resetting?: boolean
+  gatewayLost?: boolean
   restored?: { workerId: string, generation: bigint, runtimeId: string, dispatchId: number }
   seq: number
 }
@@ -108,6 +109,19 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     }
     catch (err) {
       log.warn('Failed to report SSH connection error', err)
+    }
+  }
+
+  function reportAborted(entry: ManagedSshHost, reason: SshKeyLifecycleAbortReason, resetting?: boolean): void {
+    if (opts.onAborted) {
+      opts.onAborted({ entry, reason })
+    }
+    else if (reason === 'gateway_offline') {
+      const detail = 'Gateway Worker went offline while connecting.'
+      if (resetting)
+        reportConnectError(entry, resetFailure(detail))
+      else
+        opts.onConnectError?.(entry, detail)
     }
   }
 
@@ -157,7 +171,12 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     const starting = startingHost()
     const obs = observation()
     if (starting) {
-      sshKeyLifecycle.stateOf(starting.gatewayWorkerId, starting.hostId)
+      const state = sshKeyLifecycle.stateOf(starting.gatewayWorkerId, starting.hostId)
+      if (startingAttempt?.resetting && typeof state === 'object'
+        && state.kind === 'aborted' && state.reason === 'gateway_offline'
+        && sshKeyLifecycle.attemptIdentityOf(starting.gatewayWorkerId, starting.hostId)?.attemptId === startingAttempt.attemptId) {
+        startingAttempt.gatewayLost = true
+      }
       return
     }
     if (!obs || obs.seq !== attemptSeq)
@@ -189,16 +208,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       abortHubWait()
       setObservation(null)
       const host = resolveHost(obs.gatewayWorkerId, obs.hostId) ?? obs.fallbackHost
-      const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host }
-      if (opts.onAborted) {
-        untrack(() => opts.onAborted!({ entry, reason: state.reason }))
-      }
-      else if (state.reason === 'gateway_offline') {
-        untrack(() => opts.onConnectError?.(
-          entry,
-          'Gateway Worker went offline while connecting.',
-        ))
-      }
+      untrack(() => reportAborted({ gatewayWorkerId, host }, state.reason, obs.resetting))
       return
     }
 
@@ -292,7 +302,10 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
         return
       const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host }
       if (!online) {
-        reportConnectError(entry, 'Remote Worker did not come online on the Hub in time.')
+        const message = 'Remote Worker did not come online on the Hub in time.'
+        reportConnectError(entry, obs.resetting
+          ? resetFailure(message)
+          : message)
         return
       }
       try {
@@ -400,14 +413,26 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
                 : {}),
             }),
       })
-      if (disposed || seq !== attemptSeq || cancellation !== sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id))
+      if (disposed || seq !== attemptSeq)
         return
+      if (cancellation !== sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id)) {
+        // The gateway acknowledged the reset, but it went offline while the
+        // API was still cleaning up the Desktop grant.
+        if (attempt.gatewayLost)
+          reportAborted({ gatewayWorkerId, host: updated }, 'gateway_offline', true)
+        return
+      }
       extra.onSuccess?.()
       setObservation({ ...attempt, fallbackHost: updated })
     }
     catch (err) {
-      if (disposed || seq !== attemptSeq || cancellation !== sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id))
+      if (disposed || seq !== attemptSeq)
         return
+      if (cancellation !== sshKeyLifecycle.hostGenerationOf(gatewayWorkerId, host.id)) {
+        if (attempt.gatewayLost)
+          reportAborted(entry, 'gateway_offline', true)
+        return
+      }
       extra.onError(err)
       if (!prior || prior.attemptId === undefined)
         return

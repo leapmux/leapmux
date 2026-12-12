@@ -7,6 +7,7 @@ import type {
   WatchEventsRequest,
   WatchEventsResponse,
 } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { batch, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -23,6 +24,8 @@ vi.mock('~/components/common/Toast', () => ({
   showWarnToastWithLoggedCause: vi.fn(),
 }))
 
+const fatalCloseListeners = vi.hoisted(() => new Set<(info: FatalCloseInfo) => void>())
+
 vi.mock('~/api/workerRpc', () => ({
   watchEventsViaChannel: vi.fn(),
   // Return no fatal relay refusal by default. A fatal-latch test supplies the refusal
@@ -30,6 +33,10 @@ vi.mock('~/api/workerRpc', () => ({
 
   channelManager: {
     fatalCloseInfo: vi.fn(() => null),
+    onFatalClose: (listener: (info: FatalCloseInfo) => void) => {
+      fatalCloseListeners.add(listener)
+      return () => fatalCloseListeners.delete(listener)
+    },
   },
 }))
 
@@ -137,6 +144,8 @@ describe('useWatchEventsStreams', () => {
   afterEach(() => {
     disposeRoot?.()
     disposeRoot = undefined
+    vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
+    fatalCloseListeners.clear()
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
@@ -2631,8 +2640,8 @@ describe('useWatchEventsStreams', () => {
     expect(handles[0]!.update).not.toHaveBeenCalled()
   })
 
-  it('stops retrying LOOKUP_FAILED after the retry budget is exhausted', async () => {
-    const { harness } = mount(
+  it('keeps the remaining LOOKUP_FAILED budget across a manual reconnect', async () => {
+    const { harness, hook } = mount(
       () => new Map([
         [
           'w1',
@@ -2654,27 +2663,40 @@ describe('useWatchEventsStreams', () => {
       workerId: 'w1',
     })
     await flush()
-    handles[0]!.update.mockClear()
-    // Each acknowledgement schedules one retry. Wait for that retry before sending the next acknowledgement.
-    // Otherwise, the pending timer merges those retries.
-    for (let i = 0; i < 12; i++) {
-      handles[0]!._emit({
-        event: {
-          case: 'updateAck',
-          value: {
-            updateId: handles[0]!._requestId(),
-            rejectedAgents: [
-              { entityId: 'a1', reason: WatchRejectionReason.LOOKUP_FAILED },
-            ],
-            rejectedTerminals: [],
-          },
+    const reject = (handle: FakeHandle) => handle._emit({
+      event: {
+        case: 'updateAck',
+        value: {
+          updateId: handle._requestId(),
+          rejectedAgents: [
+            { entityId: 'a1', reason: WatchRejectionReason.LOOKUP_FAILED },
+          ],
+          rejectedTerminals: [],
         },
-      } as unknown as WatchEventsResponse)
+      },
+    } as unknown as WatchEventsResponse)
+    const first = handles[0]!
+    for (let i = 0; i < 3; i++) {
+      reject(first)
       await vi.advanceTimersByTimeAsync(20_000)
-      await flush()
     }
-    // EVENTS_REJECTION_RETRY.maxAttempts is 8.
-    expect(handles[0]!.update.mock.calls.length).toBe(8)
+    expect(first.update).toHaveBeenCalledTimes(3)
+
+    first._end()
+    expect(hook.isWaiting('w1')).toBe(true)
+    hook.reconnectNow('w1')
+    await flush()
+    expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+    const reopened = handles[1]!
+    // A rejection after the new open still counts against the same budget.
+    for (let i = 0; i < 5; i++) {
+      reject(reopened)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(reopened.update).toHaveBeenCalledTimes(i + 1)
+    }
+    reject(reopened)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(reopened.update).toHaveBeenCalledTimes(5)
   })
 
   it('calls onPromoted when an agent transitions into FULL', async () => {
@@ -2775,6 +2797,33 @@ describe('useWatchEventsStreams', () => {
 
   // onEnd supplies no error argument. Read fatalCloseInfo also so an existing relay refusal
   // prevents another reconnect timer.
+
+  it('withdraws a scheduled retry from reactive readers on relay refusal', async () => {
+    const { hook, dispose } = mount(() => identityPlans('root'))
+    const waiting = createRoot((disposeWaiting) => {
+      const read = createMemo(() => hook.isWaiting('w1'))
+      return { read, dispose: disposeWaiting }
+    })
+    try {
+      await flush()
+      handles[0]!._end()
+      expect(waiting.read()).toBe(true)
+      const refusal = { code: 1008, reason: 'too_many_connections' }
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(refusal)
+      for (const listener of fatalCloseListeners)
+        listener(refusal)
+
+      expect(waiting.read()).toBe(false)
+      hook.reconnectNow('w1')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(watchEventsViaChannel).toHaveBeenCalledOnce()
+      dispose()
+      expect(fatalCloseListeners.size).toBe(0)
+    }
+    finally {
+      waiting.dispose()
+    }
+  })
 
   it('does not arm a reconnect when the relay has latched, even with no error to pass', async () => {
     const { harness } = mount(

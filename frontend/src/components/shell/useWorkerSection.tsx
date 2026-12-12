@@ -289,13 +289,24 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   })
 
   type SshController = ReturnType<typeof createSshConnectController>
+  interface SidebarSshKeyPrompt {
+    kind: 'key'
+    controller: SshController
+  }
+  interface SidebarSshResetPrompt {
+    kind: 'reset'
+    target: ManagedSshHost
+    busy: () => boolean
+    confirm: () => void
+    dismiss: () => void
+  }
+  type SidebarSshPrompt = SidebarSshKeyPrompt | SidebarSshResetPrompt
   interface SidebarSshController {
     controller: SshController
     dispose: () => void
-    registrationResetTarget: () => ManagedSshHost | undefined
     dismissReset: () => void
-    resetBusy: () => boolean
-    confirmRegistrationReset: (target: ManagedSshHost) => Promise<void>
+    keyPrompt: () => SidebarSshKeyPrompt | undefined
+    resetPrompt: () => SidebarSshResetPrompt | undefined
   }
   const [sshControllers, setSshControllers] = createSignal(new Map<string, SidebarSshController>())
   function canConnect(entry: ManagedSshHost): boolean {
@@ -395,13 +406,29 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
           setResetBusy(false)
         }
       }
+      const keyPrompt = createMemo<SidebarSshKeyPrompt | undefined>(() => {
+        if (!controller.keyDialogHost())
+          return undefined
+        return { kind: 'key', controller }
+      })
+      const resetPrompt = createMemo<SidebarSshResetPrompt | undefined>(() => {
+        const initialTarget = registrationResetTarget()
+        if (!initialTarget)
+          return undefined
+        return {
+          kind: 'reset',
+          target: initialTarget,
+          busy: resetBusy,
+          confirm: () => void confirmRegistrationReset(initialTarget),
+          dismiss: dismissReset,
+        }
+      })
       setSshControllers(prev => new Map(prev).set(key, {
         controller,
         dispose,
-        registrationResetTarget,
-        resetBusy,
-        confirmRegistrationReset,
         dismissReset,
+        keyPrompt,
+        resetPrompt,
       }))
       const busy = () => controller.startingHost() || controller.connectingHost() || controller.waitingHubOnline()
         || controller.keyDialogHost() || controller.keyDialogBusy() || registrationResetTarget() || resetBusy()
@@ -421,7 +448,22 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       return controller
     })
   }
-  const pendingDialog = createMemo(() => Array.from(sshControllers().values()).find(item => item.controller.keyDialogHost() || item.registrationResetTarget()))
+  const pendingDialogs = createMemo<SidebarSshPrompt[]>((previous) => {
+    const pending = new Set<SidebarSshPrompt>()
+    for (const item of sshControllers().values()) {
+      const keyPrompt = item.keyPrompt()
+      const resetPrompt = item.resetPrompt()
+      if (keyPrompt)
+        pending.add(keyPrompt)
+      if (resetPrompt)
+        pending.add(resetPrompt)
+    }
+    // Keep the current dialog mounted when another host's lookup finishes.
+    return [
+      ...previous.filter(prompt => pending.delete(prompt)),
+      ...pending,
+    ]
+  }, [])
 
   if (isTunnelAvailable()) {
     const [registered, setRegistered] = createSignal(false)
@@ -717,46 +759,43 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         )}
       </Show>
 
-      <Show when={pendingDialog()} keyed>
-        {item => (
-          <>
-            <SshConnectKeyDialog
-              controller={item.controller}
-              gatewayNameOf={id => sshGatewayWorkers().find(gw => gw.id === id)?.name}
-            />
-            <Show when={item.registrationResetTarget()} keyed>
-              {target => (
-                <ConfirmDialog
-                  title="Reset SSH Worker registration?"
-                  danger
-                  busy={item.resetBusy()}
-                  confirmLabel="Reset registration"
-                  data-testid="reset-ssh-registration-dialog"
-                  confirmTestId="confirm-ssh-registration-reset"
-                  cancelTestId="cancel-ssh-registration-reset"
-                  onConfirm={() => void item.confirmRegistrationReset(target)}
-                  onCancel={item.dismissReset}
-                >
-                  <p>
-                    <strong>{sshHostDisplayName(target.host)}</strong>
-                    {' '}
-                    <code>{`(${formatSshTargetSummary(target.host)})`}</code>
-                    {' via '}
-                    <strong>{resolveGatewayName(target.gatewayWorkerId, workerInfoStore.workerInfo)}</strong>
-                  </p>
-                  <p>The Hub cannot find this Worker’s registration.</p>
-                  <p role="alert" data-variant="danger">
-                    <span>
-                      <strong>Reset stops the remote Worker and ends its running agents and shells.</strong>
-                      {' It clears the old Worker registration and its credentials. If the new registration fails, the Worker may stay stopped.'}
-                    </span>
-                  </p>
-                  <p>A fresh SSH connection can prompt for SSH credentials and interrupt the existing bridge before registration starts.</p>
-                </ConfirmDialog>
-              )}
-            </Show>
-          </>
-        )}
+      <Show when={pendingDialogs()[0]} keyed>
+        {prompt => (prompt.kind === 'key'
+          ? (
+              <SshConnectKeyDialog
+                controller={prompt.controller}
+                gatewayNameOf={id => sshGatewayWorkers().find(gw => gw.id === id)?.name}
+              />
+            )
+          : (
+              <ConfirmDialog
+                title="Reset SSH Worker registration?"
+                danger
+                busy={prompt.busy()}
+                confirmLabel="Reset registration"
+                data-testid="reset-ssh-registration-dialog"
+                confirmTestId="confirm-ssh-registration-reset"
+                cancelTestId="cancel-ssh-registration-reset"
+                onConfirm={prompt.confirm}
+                onCancel={prompt.dismiss}
+              >
+                <p>
+                  <strong>{sshHostDisplayName(prompt.target.host)}</strong>
+                  {' '}
+                  <code>{`(${formatSshTargetSummary(prompt.target.host)})`}</code>
+                  {' via '}
+                  <strong>{resolveGatewayName(prompt.target.gatewayWorkerId, workerInfoStore.workerInfo)}</strong>
+                </p>
+                <p>The Hub cannot find this Worker’s registration.</p>
+                <p role="alert" data-variant="danger">
+                  <span>
+                    <strong>Reset stops the remote Worker and ends its running agents and shells.</strong>
+                    {' It clears the old Worker registration and its credentials. If the new registration fails, the Worker may stay stopped.'}
+                  </span>
+                </p>
+                <p>A fresh SSH connection can prompt for SSH credentials and interrupt the existing bridge before registration starts.</p>
+              </ConfirmDialog>
+            ))}
       </Show>
 
       <Show when={removeSshTarget()} keyed>

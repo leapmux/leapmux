@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { FatalCloseInfo } from './wsCloseCodes'
 import type { WorkerPrivateEvent } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,9 +12,15 @@ import { STREAM_HEALTHY_AFTER_MS } from './retry'
 
 // Mock the E2EE channel transport so we can drive connect / message / error
 // entirely from the test.
+const fatalCloseListeners = vi.hoisted(() => new Set<(info: FatalCloseInfo) => void>())
+
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
     fatalCloseInfo: vi.fn(() => null),
+    onFatalClose: (listener: (info: FatalCloseInfo) => void) => {
+      fatalCloseListeners.add(listener)
+      return () => fatalCloseListeners.delete(listener)
+    },
     getOrOpenChannel: vi.fn(),
     stream: vi.fn(),
     removeStreamListener: vi.fn(),
@@ -97,6 +104,8 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   })
 
   afterEach(() => {
+    vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
+    fatalCloseListeners.clear()
     vi.restoreAllMocks()
     vi.useRealTimers()
   })
@@ -183,6 +192,63 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     await tick(250)
     expect(stream).not.toHaveBeenCalled()
     expect(waiting.mock.calls.flat()).toEqual([true, false])
+  })
+
+  it('reopens immediately when an open rejects before the wake', async () => {
+    const opening = deferred<string>()
+    getOrOpenChannel.mockReturnValueOnce(opening.promise)
+    const waiting = vi.fn()
+    const sub = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: vi.fn(),
+      onRetryWaitChange: waiting,
+    })
+    try {
+      opening.reject(new Error('lost'))
+      await tick(0)
+      expect(waiting).toHaveBeenCalledExactlyOnceWith(true)
+      expect(getOrOpenChannel).toHaveBeenCalledOnce()
+      sub.reconnectNow()
+      await tick(0)
+      expect(getOrOpenChannel).toHaveBeenCalledTimes(2)
+      expect(stream).toHaveBeenCalledOnce()
+      expect(waiting.mock.calls.flat()).toEqual([true, false])
+    }
+    finally {
+      sub.close()
+    }
+  })
+
+  it('withdraws a pending manual retry on relay refusal and keeps its automatic delay', async () => {
+    const waiting = vi.fn()
+    const sub = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: vi.fn(),
+      onRetryWaitChange: waiting,
+    })
+    try {
+      await tick(0)
+      streamAt(0).emitEnd()
+      await tick(0)
+      expect(waiting).toHaveBeenCalledExactlyOnceWith(true)
+
+      const refusal = { code: 1008, reason: 'too_many_connections' }
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(refusal)
+      for (const listener of fatalCloseListeners)
+        listener(refusal)
+      expect(waiting.mock.calls.flat()).toEqual([true, false])
+
+      sub.reconnectNow()
+      await tick(249)
+      expect(getOrOpenChannel).toHaveBeenCalledOnce()
+      await tick(1)
+      expect(getOrOpenChannel).toHaveBeenCalledTimes(2)
+      expect(waiting.mock.calls.flat()).toEqual([true, false])
+    }
+    finally {
+      sub.close()
+    }
+    expect(fatalCloseListeners.size).toBe(0)
   })
 
   it('leaves automatic backoff intact on fatal refusal', async () => {

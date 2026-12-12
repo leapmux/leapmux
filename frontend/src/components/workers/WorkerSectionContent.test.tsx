@@ -8,9 +8,9 @@ import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { createWorkerReconnect } from '~/components/shell/createWorkerReconnect'
@@ -107,6 +107,12 @@ function makeWorker(id: string, registeredBy = 'user-1'): Worker {
   return create(WorkerSchema, { id, registeredBy, online: true })
 }
 
+function giveMenuTriggerLayout(trigger: HTMLElement, left = 0) {
+  vi.spyOn(trigger, 'getClientRects').mockReturnValue([
+    new DOMRect(left, 0, 24, 24),
+  ] as unknown as DOMRectList)
+}
+
 const defaultWorkerInfo: WorkerInfo = {
   name: 'test-worker',
   os: 'linux',
@@ -128,6 +134,7 @@ const NO_TAB_TUNNELS: TabTunnelActions = {
 type TestSectionProps = Omit<WorkerSectionContentProps, 'workerReconnect'> & {
   refresh?: () => Promise<string | null>
   waiting?: () => boolean
+  wakeWorkerStreams?: (workerId: string) => void
   refused?: () => boolean
   lost?: string
 }
@@ -158,7 +165,7 @@ function makeWorkerReconnect(props: TestSectionProps) {
     workerTrustScope: authState.scope!,
     workspaceConnection: streams,
     privateStreams: streams,
-    wakeWorkerStreams: vi.fn(),
+    wakeWorkerStreams: id => props.wakeWorkerStreams?.(id),
   })
 }
 
@@ -229,13 +236,6 @@ function renderSection(opts?: {
 
 describe('WorkerSectionContent', () => {
   describe('the deregister item of a bundled worker', () => {
-    // The menu is a popover, and jsdom has no Popover API.
-    beforeAll(() => {
-      HTMLElement.prototype.showPopover = vi.fn()
-      HTMLElement.prototype.hidePopover = vi.fn()
-      HTMLElement.prototype.togglePopover = vi.fn()
-    })
-
     function openMenuOf(worker: Worker) {
       const { container } = renderSection({
         workers: [worker],
@@ -1055,6 +1055,269 @@ describe('WorkerSectionContent tab tunnel rows', () => {
 })
 
 describe('WorkerSectionContent ssh hosts unification', () => {
+  function renderSshMenuRow(linked: boolean) {
+    const [gatewayOnline, setGatewayOnline] = createSignal(true)
+    const [refused, setRefused] = createSignal(false)
+    const [hostState, setHostState] = createSignal(SshHostState.CONNECTED)
+    const hosts = () => [
+      {
+        gatewayWorkerId: 'gateway',
+        host: create(SshHostSchema, {
+          id: 'ssh-host',
+          workerId: linked ? 'worker' : '',
+          config: { target: 'server', displayName: 'Build host' },
+          status: {
+            state: hostState(),
+          },
+        }),
+      },
+    ]
+    const pending = deferred<void>()
+    const sshHostActions = {
+      onConnect: vi.fn(),
+      onReconnect: vi.fn(() => pending.promise),
+      onDisconnect: vi.fn(),
+      onEdit: vi.fn(),
+      onRemove: vi.fn(),
+      onOpenConnect: vi.fn(),
+      onVerifyKey: vi.fn(),
+    }
+    render(() => (
+      <TunnelProvider store={createTunnelStore(authState.scope!)}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <TestSection
+            workers={[
+              create(WorkerSchema, {
+                id: 'gateway',
+                online: gatewayOnline(),
+              }),
+              ...(linked
+                ? [
+                    makeWorker('worker'),
+                  ]
+                : []),
+            ]}
+            workerInfo={id => ({ ...defaultWorkerInfo, name: id })}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            sshHosts={hosts()}
+            refused={refused}
+            sshHostActions={sshHostActions}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    const title = screen.getAllByTestId(linked ? 'worker-name' : 'ssh-host-name')
+      .find(node => node.textContent === 'Build host')!
+    const row = title.closest<HTMLElement>('[data-ssh-host-id]')!
+    within(row).getByRole('button').click()
+    const menu = within(row).getByRole('list')
+    return {
+      menu,
+      row,
+      pending,
+      setGatewayOnline,
+      setHostState,
+      setRefused,
+      sshHostActions,
+    }
+  }
+
+  it.each([true, false])('announces a pending menu-only SSH reconnect on the row (linked: %s)', async (linked) => {
+    const { menu, pending, row, setHostState, sshHostActions } = renderSshMenuRow(linked)
+    expect(screen.queryByTestId('worker-retry')).not.toBeInTheDocument()
+    within(menu).getByRole('menuitem', { name: 'Reconnect SSH' }).click()
+    expect(menu).not.toBeVisible()
+    expect(sshHostActions.onReconnect).toHaveBeenCalledOnce()
+
+    const pendingStatus = screen.getByRole('status')
+    expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
+    expect(row.parentElement).toContainElement(pendingStatus)
+    setHostState(SshHostState.CONNECTING)
+    expect(screen.getByRole('status')).toBe(pendingStatus)
+    expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
+    setHostState(SshHostState.RECONNECTING)
+    expect(screen.getByRole('button', { name: 'Retry now for Build host' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('status')).toBe(pendingStatus)
+    expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
+
+    setHostState(SshHostState.CONNECTED)
+    pending.resolve()
+    await settle()
+    expect(pendingStatus.textContent).toBe('')
+    expect(within(row).getByRole('img', { name: 'Connected' })).toBeInTheDocument()
+  })
+
+  it.each([true, false])('updates an open SSH menu when its gateway goes offline or is refused (linked: %s)', (linked) => {
+    const { menu, row, setGatewayOnline, setRefused, sshHostActions } = renderSshMenuRow(linked)
+    const connect = within(menu).getByRole('menuitem', { name: 'Reconnect SSH' })
+    const disconnect = within(menu).getByRole('menuitem', { name: 'Disconnect SSH' })
+    const edit = within(menu).getByRole('menuitem', { name: 'Edit SSH host...' })
+    expect(connect).toBeEnabled()
+    expect(disconnect).toBeEnabled()
+
+    setGatewayOnline(false)
+    expect(menu).toBeVisible()
+    expect(within(menu).getByText('Gateway offline')).toBeVisible()
+    expect(connect).toBeDisabled()
+    expect(disconnect).toBeDisabled()
+
+    setRefused(true)
+    setGatewayOnline(true)
+    expect(menu).toBeVisible()
+    expect(within(menu).queryByText('Gateway offline')).not.toBeInTheDocument()
+    expect(connect).toBeDisabled()
+    expect(disconnect).toBeDisabled()
+    connect.click()
+    disconnect.click()
+    row.click()
+    expect(sshHostActions.onConnect).not.toHaveBeenCalled()
+    expect(sshHostActions.onReconnect).not.toHaveBeenCalled()
+    expect(sshHostActions.onDisconnect).not.toHaveBeenCalled()
+
+    expect(edit).toBeEnabled()
+    edit.click()
+    expect(sshHostActions.onEdit).toHaveBeenCalledOnce()
+  })
+
+  it.each(['complete', 'refuse'] as const)('retains the focused stream retry until the refresh can %s', async (end) => {
+    const [waiting, setWaiting] = createSignal(true)
+    const [refused, setRefused] = createSignal(false)
+    const response = deferred<string | null>()
+    const refresh = vi.fn(() => response.promise)
+    const workers = [
+      makeWorker('build'),
+    ]
+    const wakeWorkerStreams = vi.fn(() => setWaiting(false))
+    render(() => (
+      <TunnelProvider store={createTunnelStore(authState.scope!)}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <TestSection
+            workers={workers}
+            workerInfo={id => ({ ...defaultWorkerInfo, name: id })}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            waiting={waiting}
+            wakeWorkerStreams={wakeWorkerStreams}
+            refused={refused}
+            refresh={refresh}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    const retry = screen.getByRole('button', { name: 'Retry connection for build' })
+    const menuTrigger = within(screen.getByTestId('worker-row')).getByRole('button')
+    giveMenuTriggerLayout(menuTrigger)
+    retry.focus()
+    retry.click()
+
+    expect(wakeWorkerStreams).toHaveBeenCalledExactlyOnceWith('build')
+    expect(untrack(waiting)).toBe(false)
+    expect(retry).toBeInTheDocument()
+    expect(retry).toHaveFocus()
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    const status = screen.getByRole('status')
+    expect(status).toHaveAttribute('aria-live', 'polite')
+    expect(status).toHaveTextContent('Retrying build')
+    retry.click()
+    expect(refresh).toHaveBeenCalledOnce()
+
+    if (end === 'refuse') {
+      setRefused(true)
+      expect(retry).not.toBeInTheDocument()
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      await settle()
+      expect(menuTrigger).toHaveFocus()
+    }
+    response.resolve(null)
+    await settle()
+    expect(retry).not.toBeInTheDocument()
+    expect(menuTrigger).toHaveFocus()
+  })
+
+  it.each([
+    'retry',
+    'menu',
+    'popover',
+    'menu item',
+    'elsewhere',
+    'offscreen',
+  ] as const)('handles focus when an SSH host gets a Worker row (%s)', async (focused) => {
+    const existingWorker = makeWorker('existing')
+    const newWorker = makeWorker('new')
+    const [workers, setWorkers] = createSignal([existingWorker])
+    const hosts = [existingWorker, newWorker].map(worker => ({
+      gatewayWorkerId: `gateway-${worker.id}`,
+      host: create(SshHostSchema, {
+        id: 'shared',
+        workerId: worker.id,
+        config: { displayName: worker.id },
+        status: { state: SshHostState.RECONNECTING },
+      }),
+    }))
+    const sshHostActions = {
+      onConnect: vi.fn(),
+      onReconnect: vi.fn(),
+      onDisconnect: vi.fn(),
+      onEdit: vi.fn(),
+      onRemove: vi.fn(),
+      onOpenConnect: vi.fn(),
+      onVerifyKey: vi.fn(),
+    }
+    render(() => (
+      <TunnelProvider store={createTunnelStore(authState.scope!)}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <button type="button">Outside the Workers section</button>
+          <TestSection
+            workers={workers()}
+            workerInfo={id => ({ ...defaultWorkerInfo, name: id })}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            sshHosts={hosts}
+            sshHostActions={sshHostActions}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    const outside = screen.getByRole('button', { name: 'Outside the Workers section' })
+    const before = focused === 'retry'
+      ? screen.getByRole('button', { name: 'Retry now for new' })
+      : within(screen.getByTestId('ssh-host-row')).getByRole('button')
+    if (focused === 'popover' || focused === 'menu item') {
+      before.click()
+      const menu = within(screen.getByTestId('ssh-host-row')).getByRole('list')
+      const control = focused === 'popover'
+        ? menu
+        : within(menu).getByRole('menuitem', { name: 'Reconnect SSH' })
+      control.focus()
+      expect(control).toHaveFocus()
+    }
+    else {
+      before.focus()
+      expect(before).toHaveFocus()
+    }
+
+    setWorkers([existingWorker, newWorker])
+    expect(before).not.toBeInTheDocument()
+    const [existingMenu, linkedMenu] = screen.getAllByTestId('worker-row').map(
+      row => within(row).getByRole('button'),
+    )
+    giveMenuTriggerLayout(existingMenu!)
+    giveMenuTriggerLayout(linkedMenu!, focused === 'offscreen'
+      ? -240
+      : 0)
+    if (focused === 'elsewhere')
+      outside.focus()
+    await settle()
+    if (focused === 'offscreen')
+      expect(document.body).toHaveFocus()
+    else if (focused === 'elsewhere')
+      expect(outside).toHaveFocus()
+    else
+      expect(linkedMenu).toHaveFocus()
+    expect(existingMenu).not.toHaveFocus()
+  })
+
   it('shows distinct retries for interrupted, offline and SSH rows without toggling the row', async () => {
     const [waiting, setWaiting] = createSignal(true)
     const [refused, setRefused] = createSignal(false)
@@ -1110,6 +1373,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     screen.getByRole('button', { name: 'Retry connection for live' }).click()
     expect(refresh).toHaveBeenCalledOnce()
     setWaiting(false)
+    await settle()
     expect(screen.queryByText('Connection interrupted')).toBeNull()
     screen.getByTestId('ssh-host-row').click()
     expect(onConnect).not.toHaveBeenCalled()

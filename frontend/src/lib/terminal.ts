@@ -97,8 +97,10 @@ export interface TerminalInstance {
    * is otherwise never refreshed with live data.
    */
   serializeAddon: SerializeAddon
-  /** When true, onData responses are suppressed (e.g. during snapshot replay). */
-  suppressInput: boolean
+  /** The latest snapshot that xterm still needs to parse. */
+  pendingSnapshotReplay?: symbol
+  /** When true, the view suppresses keyboard input and automatic xterm replies. */
+  readonly suppressInput: boolean
   /**
    * Whether this terminal is allowed to use the WebGL renderer at all
    * (renderer preference resolves to 'webgl'). When false the terminal stays
@@ -166,8 +168,7 @@ export interface TerminalInstance {
 /**
  * Serialize the current xterm buffer (active viewport + full scrollback)
  * into a UTF-8 byte stream of ANSI escape sequences. Writing the result
- * into a freshly `terminal.reset()`-ed instance via `applyTerminalData`
- * with `isSnapshot=true` reproduces the same visible state — that's the
+ * as a snapshot via `applyTerminalData` restores the same visible state — that's the
  * exact path used when a terminal's pane is re-created, so the bytes can be
  * stored straight into the tab's `screen` metadata and replayed from there.
  */
@@ -397,15 +398,17 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
     // xterm resets synchronously but parses writes asynchronously. Queue the
     // reset behind earlier writes, or they can append a second copy of the
     // saved screen. Queue the snapshot now so later deltas cannot pass it.
+    const replay = Symbol('terminal snapshot replay')
+    instance.pendingSnapshotReplay = replay
     delete instance.lastParsedOffset
     instance.terminal.write(new Uint8Array(), () => {
       instance.terminal.reset()
-      instance.suppressInput = true
       delete instance.lastParsedOffset
     })
     instance.terminal.write(payload.data, () => {
       instance.lastParsedOffset = payload.endOffset
-      instance.suppressInput = false
+      if (instance.pendingSnapshotReplay === replay)
+        delete instance.pendingSnapshotReplay
       payload.onParsed?.()
     })
     return payload.endOffset
@@ -583,7 +586,9 @@ export function createTerminalInstance(
     terminal,
     fitAddon,
     serializeAddon,
-    suppressInput: false,
+    get suppressInput() {
+      return this.pendingSnapshotReplay !== undefined
+    },
     webglAllowed,
     transparentBackground,
     fontsReady,

@@ -1755,10 +1755,12 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 	for _, tc := range []struct {
 		name             string
 		beforeDisconnect bool
+		hubDelay         int64
 		want             time.Duration
 	}{
-		{"wake from callback", false, 0},
-		{"stale wake during dial", true, 10 * time.Second},
+		{"wake ordinary backoff from callback", false, 0, 0},
+		{"wake Hub delay from callback", false, 10, 0},
+		{"ignore dial wake before Hub delay", true, 10, 10 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1783,8 +1785,8 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 						if tc.beforeDisconnect {
 							c.WakeReconnect()
 						}
-						c.hubRetryDelay.Store(10)
-						return errors.New("hub shutting down")
+						c.hubRetryDelay.Store(tc.hubDelay)
+						return errors.New("hub stream ended")
 					}
 					assert.Equal(t, tc.want, time.Since(disconnected))
 					cancel()
@@ -1793,6 +1795,102 @@ func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) 
 				require.NoError(t, err)
 				assert.Equal(t, 2, dials)
 				assert.EqualValues(t, 1, bo.resets.Load())
+			})
+		})
+	}
+}
+
+func TestConnectWithReconnect_IgnoresWakeDuringDial(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := newTestClient(t, "http://localhost:0")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		const interval = time.Minute
+		bo := &trackingBackoff{next: interval}
+		dialStarted := make(chan time.Time, 2)
+		releaseDial := make(chan struct{})
+		var dials int
+		var disconnected time.Time
+		c.OnConnectionState = func(connected bool, _ error) {
+			if !connected && dials == 1 {
+				disconnected = time.Now()
+			}
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- c.connectWithReconnect(ctx, "token", func(context.Context, string) error {
+				dials++
+				dialStarted <- time.Now()
+				if dials == 1 {
+					<-releaseDial
+					return errors.New("temporary dial failure")
+				}
+				cancel()
+				return context.Canceled
+			}, bo, time.Hour)
+		}()
+		<-dialStarted
+		c.WakeReconnect()
+		close(releaseDial)
+		nextDial := <-dialStarted
+		require.NoError(t, <-done)
+		assert.Equal(t, interval, nextDial.Sub(disconnected))
+		assert.Zero(t, bo.resets.Load())
+	})
+}
+
+func TestConnectWithReconnect_LauncherSignalBelongsToTheCurrentWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		send func(chan struct{})
+		want time.Duration
+	}{
+		{"ignores a buffered pulse during the dial", func(ch chan struct{}) { ch <- struct{}{} }, time.Minute},
+		{"ignores a closed input", func(ch chan struct{}) { close(ch) }, time.Minute},
+		{"consumes a pulse from the disconnect callback", nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				signal := make(chan struct{}, 1)
+				c := newTestClient(t, "http://localhost:0", WithReconnectSignal(signal))
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				bo := &trackingBackoff{next: time.Minute}
+				dialStarted, releaseDial := make(chan struct{}), make(chan struct{})
+				var disconnected time.Time
+				var attempts int
+				c.OnConnectionState = func(connected bool, _ error) {
+					if !connected && attempts == 1 {
+						disconnected = time.Now()
+						if tc.send == nil {
+							signal <- struct{}{}
+						}
+					}
+				}
+				done := make(chan error, 1)
+				go func() {
+					done <- c.connectWithReconnect(ctx, "token", func(context.Context, string) error {
+						attempts++
+						if attempts == 1 {
+							close(dialStarted)
+							<-releaseDial
+							return errors.New("temporary dial failure")
+						}
+						assert.Equal(t, tc.want, time.Since(disconnected))
+						cancel()
+						return context.Canceled
+					}, bo, time.Hour)
+				}()
+				<-dialStarted
+				if tc.send != nil {
+					tc.send(signal)
+				}
+				close(releaseDial)
+				require.NoError(t, <-done)
+				assert.Equal(t, 2, attempts)
 			})
 		})
 	}
