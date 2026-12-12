@@ -92,6 +92,7 @@
     },
   },
   "patchedDependencies": {
+    "@xterm/xterm@6.1.0-beta.340": "patches/@xterm%2Fxterm@6.1.0-beta.340.patch",
     "jsdom@31.0.1": "patches/jsdom@31.0.1.patch",
   },
   "overrides": {

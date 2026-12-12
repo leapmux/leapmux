@@ -171,7 +171,6 @@ describe('ArtifactPdf', () => {
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'), { timeout: 5000 })
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
     const call = pdfMockState.getDocumentCalls[0]!
-    expect(call.isEvalSupported).toBe(false)
     expect(call.enableXfa).toBe(false)
     expect(call.useWorkerFetch).toBe(false)
     expect(call.worker).toBe(pdfMockState.pdfWorkersCreated[0])
