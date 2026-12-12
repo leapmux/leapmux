@@ -7,6 +7,7 @@ import type {
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, Show } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -301,7 +302,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                       {badge => <span class={styles.sectionRowOpenBadge}>{badge()}</span>}
                     </Show>
                     <Show when={multiWorker()}>
-                      <span class={styles.sectionRowWorkerBadge}>{entry.workerName || entry.workerId}</span>
+                      <ClippedText class={styles.sectionRowWorkerBadge} text={entry.workerName || entry.workerId} />
                     </Show>
                   </span>
                   <span class={styles.sectionRowMeta}>{meta()}</span>

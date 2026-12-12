@@ -8,6 +8,7 @@ import type { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux
 import type { SettingsLabelRead } from '~/lib/settingsLabelCache'
 import { refreshSettingsLabelRead } from '~/lib/settingsLabelCache'
 import { fixedCacheKey } from './messageRenderCache'
+import { prepareRowAnimations } from './results/rowImages'
 import { extractChatRow, extractedRow } from './rowExtraction'
 import { prepareMessage } from './rowPreparation'
 
@@ -118,18 +119,23 @@ export function cachedChatRow(
   const own = cached !== undefined && sameDependencies(cached.dependencies, dependencies)
     ? cached.extraction
     : undefined
-  const extract = (): ChatRowExtraction => extractChatRow(agentProvider, resolved, category, {
-    span,
-    ...(completion !== undefined
-      ? { completion }
-      : {}),
-    ...(context?.spanType !== undefined
-      ? { spanType: context.spanType }
-      : {}),
-    ...(context?.spanId !== undefined
-      ? { spanId: context.spanId }
-      : {}),
-  })
+  const extract = (): ChatRowExtraction => {
+    const result = extractChatRow(agentProvider, resolved, category, {
+      span,
+      ...(completion !== undefined
+        ? { completion }
+        : {}),
+      ...(context?.spanType !== undefined
+        ? { spanType: context.spanType }
+        : {}),
+      ...(context?.spanId !== undefined
+        ? { spanId: context.spanId }
+        : {}),
+    })
+    if (result.kind === 'row')
+      prepareRowAnimations(result.row)
+    return result
+  }
   const extraction = refreshSettingsLabelRead(own, () => {
     if (span.role !== 'result' || (category.kind !== 'tool_use' && category.kind !== 'tool_result'))
       return extract()

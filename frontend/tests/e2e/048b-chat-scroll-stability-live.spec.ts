@@ -349,6 +349,42 @@ test.describe('chat scroll stability while the agent works', () => {
     })
   })
 
+  test('finishes the bottom animation when a paired touch start arrives late', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await seedEarlierAnswer(page, modelScript)
+    await wheelChatUp(page, VIEWPORT.height)
+    const button = scrollToBottomButton(page)
+    await expect(button).toBeVisible()
+    const list = chatScrollContainer(page)
+    const handle = await list.elementHandle()
+    try {
+      await button.evaluate((button, list) => {
+        const pointer = {
+          pointerType: 'touch',
+          pointerId: 42,
+          buttons: 1,
+          isPrimary: true,
+          bubbles: true,
+        }
+        list.dispatchEvent(new PointerEvent('pointerdown', pointer))
+        if (!(button instanceof HTMLButtonElement))
+          throw new TypeError('The scroll control must be a button.')
+        button.click()
+        const touch = new Touch({ identifier: 42, target: list })
+        list.dispatchEvent(new TouchEvent('touchstart', {
+          touches: [touch],
+          bubbles: true,
+        }))
+        list.dispatchEvent(new TouchEvent('touchend', { bubbles: true }))
+        list.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0 }))
+      }, handle)
+      await expectAtBottom(page, 'after the delayed touch start')
+      await expect(button).toBeHidden()
+    }
+    finally {
+      await handle.dispose()
+    }
+  })
+
   test('follows the tail again when the reader returns to the bottom before the answer arrives', async ({ page, authenticatedWorkspace, modelScript }) => {
     await seedEarlierAnswer(page, modelScript)
     const step = await sendHeldTurn(page, modelScript, 'Reply with forty paragraphs.', TALL_ANSWER)

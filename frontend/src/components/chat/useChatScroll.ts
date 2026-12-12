@@ -15,15 +15,14 @@ import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { firstMessageSeq, lastMessageSeq } from '~/stores/chatMessageOrder'
 import { messageIdOfRow } from './chatPendingRows'
 import { createScrollBufferFiller } from './chatScrollBufferFiller'
-import { cannotScroll, clampScrollTop, distFromBottom, EDGE_INTENT_TOLERANCE_PX, FOLLOW_TOLERANCE_PX, inferScrollDirection, readLogicalScrollTop, warnSlowScrollPhase } from './chatScrollGeometry'
+import { cannotScroll, clampScrollTop, distFromBottom, EDGE_INTENT_TOLERANCE_PX, FOLLOW_TOLERANCE_PX, inferScrollDirection, maxScrollTopOf, readLogicalScrollTop, warnSlowScrollPhase } from './chatScrollGeometry'
 import { createHmrSettleWindow } from './chatScrollHmrSettleWindow'
 import { createScrollInput, innerScrollerTakes, isListScrollKey } from './chatScrollInput'
 import { createScrollInputActivity } from './chatScrollInputActivity'
-import { createOverscrollDrag } from './chatScrollOverscrollDrag'
 import { createChatPaginationPolicy } from './chatScrollPaginationPolicy'
 import { registerChatScrollController } from './chatScrollPreserve'
 import { createScrollRest } from './chatScrollRest'
-import { createSeenScrollPosition, currentDelta, directDelta, isElastic } from './chatScrollSeenPosition'
+import { createSeenScrollPosition, currentDelta, directDelta, isElastic, outsideBottomTolerance } from './chatScrollSeenPosition'
 import { createStaleNativeScrollTranslator } from './chatScrollStaleNative'
 import { createStickyBottom } from './chatScrollSticky'
 import { createChatTailFollower } from './chatScrollTailFollower'
@@ -169,6 +168,8 @@ export interface ScrollContext {
    * While loaded rows exist and none is in the list, it only publishes atBottom.
    */
   checkPosition: () => void
+  /** Accept earlier motion once, when a navigation command starts. */
+  beginScrollCommand: () => void
   /** Stop the running scroll animation, if one runs. */
   cancelScrollAnimation: () => void
   /**
@@ -783,6 +784,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   const followRequested = () => untrack(followRequestedTracked)
   // Whether loaded rows exist and none is in the list: no row shows a position then.
   const awaitingFirstView = (): boolean => untrack(opts.admission.awaitingFirstView)
+  // The first-view effect maintains this for the unmount save. Cleanup must
+  // not read an admission accessor whose owner has already been disposed.
+  let awaitingFirstViewSnapshot = false
   // Set by the cleanup of the hook: a microtask that a write of the reader place queued
   // must do nothing after it.
   let disposed = false
@@ -847,11 +851,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // assigned where the tail follower is created. No jump is pending before that.
   let pendingLatestJump: () => AbortSignal | null = () => null
 
-  const overscroll = createOverscrollDrag({
-    onDragAtTop: target => loadAtDraggedEdge(target, -1),
-    onDragAtBottom: target => loadAtDraggedEdge(target, 1),
-  })
-
   // The pointers and the fingers that are down on the list (see createScrollInputActivity).
   // When the last one goes up, the scroller can enter rest (see noteInputEnded).
   const inputActivity = createScrollInputActivity({
@@ -860,7 +859,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       if (el)
         seen.beginInput(el)
     },
-    onPointerEnded: id => overscroll.onPointerEnd(id),
+    getList: () => messageListRef,
+    loadAtEdge: loadAtDraggedEdge,
     onInputEnded: noteInputEnded,
   })
 
@@ -909,13 +909,17 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
 
   /** Fresh DOM measurement — true when the view is within FOLLOW_TOLERANCE_PX of the bottom. */
   const isAtBottom = () =>
-    !!messageListRef && distFromBottom(messageListRef) <= FOLLOW_TOLERANCE_PX
+    !!messageListRef && maxScrollTopOf(messageListRef) - Math.max(0, messageListRef.scrollTop) <= FOLLOW_TOLERANCE_PX
+
+  function directDisplacement(observation: ScrollObservation): number {
+    return directDelta(observation) || observation.priorDirectDelta
+  }
 
   /** Direct displacement since the last press, command or delivery, in CSS pixels. */
   function pendingDirectDrag(observation: ScrollObservation, inputActive: boolean): number {
     if (!inputActive || awaitingFirstView() || paneHidden())
       return 0
-    return directDelta(observation) || observation.priorDirectDelta
+    return directDisplacement(observation)
   }
 
   function hasDirectDrag(): boolean {
@@ -924,9 +928,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   }
 
   function blocksLiveFollow(observation: ScrollObservation, drag: number): boolean {
-    const { sample } = observation
     return seen.hasUnseenUpwardMove(observation)
-      || (drag !== 0 && sample.maxTop - sample.rawTop > FOLLOW_TOLERANCE_PX)
+      || (drag !== 0 && outsideBottomTolerance(observation))
   }
 
   function pendingMoveBlocksFollow(el: HTMLElement): boolean {
@@ -935,12 +938,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     return blocksLiveFollow(observation, pendingDirectDrag(observation, active))
   }
 
-  function hasPendingMotion(el: HTMLElement): boolean {
+  function hasPendingMotion(el: HTMLElement, sampled?: ScrollObservation): boolean {
     if (seen.hasUnseenRawMove(el))
       return true
     // A contraction can return the view to the delivered raw position after a drag.
     const active = inputActivity.isActive()
-    const observation = seen.preview(el, active)
+    const observation = sampled ?? seen.preview(el, active)
     return currentDelta(observation) !== 0 || observation.priorDelta !== 0 || pendingDirectDrag(observation, active) !== 0
   }
 
@@ -1000,7 +1003,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // Stale-native-scroll translator: recognizes a compositor-delayed OLD-COORDINATE
   // momentum event after a large rebase during a scroll and rewrites it into the current
   // coordinate space (see createStaleNativeScrollTranslator). Every own write reports to
-  // it (rebase and notePosition); the scroll handler consults it first.
+  // it (rebase and notePosition). A recorded clamp invalidates the translation.
   const staleNativeTranslator = createStaleNativeScrollTranslator({
     getEl: () => messageListRef,
     isScrollInputActive: inputActivity.isActive,
@@ -1044,13 +1047,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   }
 
   /** See ScrollContext.checkPosition. */
-  function checkPosition(): void {
+  function checkPosition(sampled?: ScrollObservation): void {
     const el = visibleListEl()
     if (!el)
       return
     // The check can enter follow mode at a bottom that a shrink clamped. Record that clamp,
     // or isFollowing() reads it as an unseen move of the reader once the content grows again.
-    seen.noteRange(el, inputActivity.isActive())
+    const observation = sampled ?? seen.noteRange(el, inputActivity.isActive())
     untrack(() => {
       const atBottomNow = isAtBottom()
       // No row shows a position while loaded rows exist and none is in the list: the empty
@@ -1065,7 +1068,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       // The second condition keeps the anchor of the reader while the browser moved
       // scrollTop and the handler did not see that move yet, as after a pane was hidden
       // and shown. While a place waits, the anchor is the position that the view shows.
-      if (!isFollowing() && !hasPendingMotion(el))
+      if (!hasPendingMotion(el, observation) && !isFollowing())
         recordViewAnchor()
     })
   }
@@ -1095,9 +1098,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     const el = visibleListEl()
     if (!el)
       return
-    seen.note(el)
+    const observation = seen.note(el)
     velocity.noteWrite()
-    checkPosition()
+    checkPosition(observation)
     bumpGeomTick()
   }
 
@@ -1143,10 +1146,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     if (!el)
       return
     if (paneHidden() || !hasPendingMotion(el)) {
-      heldAnchor = null
-      seen.note(el)
+      // A visible resize can precede the first measurement of a restored row.
+      if (paneHidden())
+        heldAnchor = null
+      const observation = seen.note(el)
       staleNativeTranslator.invalidate()
-      checkPosition()
+      checkPosition(observation)
       bumpGeomTick()
     }
     refreshViewport()
@@ -1277,7 +1282,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     if (place.kind !== 'waiting')
       return 'none'
     const { wait } = place
-    if (wait.place.kind === 'tail' && hasDirectDrag()) {
+    if (hasDirectDrag()) {
       takeReaderInput()
       return 'none'
     }
@@ -1615,6 +1620,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     hasNewerMessages,
     noteScrollRange,
     isAnimating: () => scrollAnimationId !== null,
+    beginScrollCommand,
     followTail,
     leaveFollow,
     checkPosition,
@@ -1702,6 +1708,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       if (remaining < 1 || framesLeft <= 0) {
         scrollAnimationId = null
         stickToBottom()
+        fillScrollBuffer()
         return
       }
       framesLeft--
@@ -1721,9 +1728,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   })
   // Start from the current position and range. A delayed scroll event for
   // earlier movement must neither cancel the request nor prefetch at the old position.
-  const runTailCommand = (command: () => void) => batch(() => {
+  function beginScrollCommand(): void {
     inputActivity.resetOrigin()
-    overscroll.resetOrigin()
     const el = visibleListEl()
     if (el && !awaitingFirstView() && !paneHidden()) {
       if (hasPendingMotion(el)) {
@@ -1732,6 +1738,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       }
       seen.note(el)
     }
+  }
+  const runTailCommand = (command: () => void) => batch(() => {
+    beginScrollCommand()
     command()
   })
   const forceScrollToBottom = () => runTailCommand(tailFollower.forceScrollToBottom)
@@ -1794,9 +1803,14 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     const el = visibleListEl()
     if (!el)
       return
-    staleNativeTranslator.translate()
     const active = inputActivity.isActive()
-    const observation = seen.preview(el, active)
+    let observation = seen.preview(el, active)
+    // A recorded contraction can land at the old coordinate of a rebase.
+    // Translating that contact would turn the clamp into reader movement.
+    if (observation.contactTop !== undefined)
+      staleNativeTranslator.invalidate()
+    else if (staleNativeTranslator.translate())
+      observation = seen.preview(el, active)
     deliverScroll(el, observation, pendingDirectDrag(observation, active))
   }
 
@@ -1805,7 +1819,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     const delta = drag || currentDelta(observation) || observation.priorDelta
     const clampOnly = pureClamp(observation, drag)
     if (readerPlace().kind === 'tail' && (blocksLiveFollow(observation, drag)
-      || (delta !== 0 && hasNewerMessages() && !isAtBottom()))) {
+      || (delta !== 0 && hasNewerMessages() && outsideBottomTolerance(observation)))) {
       readerLeftBottom()
     }
     if (clampOnly) {
@@ -1850,8 +1864,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
         opts.onMomentumScroll?.()
     }
     // The position check can now record the anchor of the delivered position.
-    seen.note(el)
-    checkPosition()
+    checkPosition(seen.note(el))
     // Refreshing the slice mounts visible rows and runs hidden premeasurement
     // in the same flush. Log slow passes that can stall scrolling.
     const refreshStart = monotonicNow()
@@ -1944,14 +1957,19 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // would resolve to the wrong place. The at-bottom value is the reader's request for
   // the tail, not the position: a request that waits for its page is saved as at-bottom,
   // and a reader at the loaded bottom of a paged-away window is saved with an anchor.
-  const captureScrollState = (hasMoreNewer: boolean): ChatScrollState | undefined => {
+  const captureScrollState = (hasMoreNewer: boolean, firstViewPending: boolean): ChatScrollState | undefined => {
     const el = visibleListEl()
     if (!el)
       return undefined
-    // A row or the top that waits: the save records the place that the reader asked for,
-    // not the position that the view still shows, so an unmount keeps the place.
+    // Save a new drag even if the pane disappears before its scroll or release
+    // event. Passive travel leaves the requested destination intact.
     const place = readerPlace()
-    if (place.kind === 'waiting' && place.wait.place.kind !== 'tail') {
+    const observation = inputActivity.isActive() && !firstViewPending && !paneHidden()
+      ? seen.preview(el, true)
+      : undefined
+    const dragged = observation !== undefined && directDisplacement(observation) !== 0
+      && (place.kind === 'waiting' || pendingLatestJump() !== null || outsideBottomTolerance(observation))
+    if (!dragged && place.kind === 'waiting' && place.wait.place.kind !== 'tail') {
       return {
         ...(place.wait.anchor !== undefined
           ? { anchor: place.wait.anchor }
@@ -1960,7 +1978,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
         hasMoreNewer,
       }
     }
-    const requested = followRequested()
+    const requested = !dragged && followRequested()
     const scrollTop = readLogicalScrollTop(el)
     const a = requested
       ? null
@@ -1986,7 +2004,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     }
   }
   const getScrollState = (): ChatScrollState | undefined =>
-    captureScrollState(hasNewerMessages())
+    captureScrollState(hasNewerMessages(), awaitingFirstView())
 
   // Mount placement, part 1 of 3: restore a SAVED viewport on a visible (re)mount --
   // a tile split/merge or workspace switch saved the reading position at unmount (see
@@ -2060,6 +2078,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // the first view.
   createEffect(() => {
     const awaiting = opts.admission.awaitingFirstView()
+    awaitingFirstViewSnapshot = awaiting
     const place = readerPlaceSignal()
     const jumpPending = historyJump() !== null
     if (!awaiting || place.kind === 'waiting' || jumpPending)
@@ -2213,7 +2232,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     onLoadOlder: () => loadBufferedPage(loadOlderMessages),
     onLoadNewer: () => loadBufferedPage(loadNewerMessages),
     lastScrollDir: () => lastScrollDir,
-    paused: () => bufferFillPaused || hmrSettle.isSettling() || landingPrefetchPaused(),
+    paused: () => scrollAnimationId !== null || bufferFillPaused || hmrSettle.isSettling() || landingPrefetchPaused(),
     suppressOlder: paginationPolicy.suppressOlderPrefetchAtLiveTail,
     atCeiling: () => !!opts.atWindowCeiling?.(),
     stagedOlder,
@@ -2271,7 +2290,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     // restoreOnMount). Owner cleanups run before the DOM detaches, so the geometry
     // is still readable. An unmeasurable pane (no layout box, clientHeight 0) yields
     // undefined and is skipped -- its tab-switch save must not be clobbered.
-    const finalScrollState = captureScrollState(hasNewerMessagesSnapshot)
+    const finalScrollState = captureScrollState(hasNewerMessagesSnapshot, awaitingFirstViewSnapshot)
     if (finalScrollState)
       opts.onSaveViewportScroll?.(finalScrollState)
     // After the save: no page of a jump may arrive and replace the window of a hook that
@@ -2441,9 +2460,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       }),
       onTouchStart: (event) => {
         // The user grabbed the surface -- stop any coasting programmatic scroll now.
-        cancelPendingScroll()
-        inputActivity.onTouchStart(event)
-        overscroll.onTouchStart(event)
+        if (inputActivity.onTouchStart(event))
+          cancelPendingScroll()
       },
       onTouchMove: event => batch(() => {
         // One finger that drags vertically past the touch slop moves the content: the
@@ -2454,30 +2472,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
         const el = visibleListEl()
         if (direction && el && !innerScrollerTakes(event.target, el, direction))
           takeReaderInput()
-        overscroll.onTouchMove(event)
       }),
-      onTouchEnd: (event) => {
-        inputActivity.onTouchEnd(event)
-        overscroll.onTouchEnd(event)
-      },
-      onTouchCancel: (event) => {
-        inputActivity.onTouchEnd(event)
-        overscroll.onTouchEnd(event)
-      },
+      onTouchEnd: inputActivity.onTouchEnd,
+      onTouchCancel: inputActivity.onTouchEnd,
       onPointerDown: (event) => {
-        // A tap/press to stop a fling -- halt the animation and the pre-fetch now.
-        cancelPendingScroll()
-        inputActivity.onPointerDown(event)
-        overscroll.onPointerDown(event)
+        if (inputActivity.onPointerDown(event))
+          cancelPendingScroll()
       },
-      onPointerMove: event => batch(() => {
-        inputActivity.onPointerMove(event)
-        overscroll.onPointerMove(event)
-      }),
-      // Window capture also ends the drag on an outside release. Both paths
-      // can report the same pointer without disturbing another contact.
-      onPointerUp: event => overscroll.onPointerEnd(event.pointerId),
-      onPointerCancel: event => overscroll.onPointerEnd(event.pointerId),
+      onPointerMove: event => batch(() => inputActivity.onPointerMove(event)),
+      onPointerUp: inputActivity.onPointerEnd,
+      onPointerCancel: inputActivity.onPointerEnd,
     },
   }
 }

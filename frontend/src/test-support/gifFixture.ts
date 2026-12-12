@@ -1,0 +1,4 @@
+// Both 1×1 GIFs have the same header and length. The still image carries
+// a comment in the space that the animation uses for its second frame.
+export const stillGif = 'R0lGODlhAQABAIAAAAAAAP///yH+UHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4ACH5BAAKAAAALAAAAAABAAEAAAICRAEAIf4TeHh4eHh4eHh4eHh4eHh4eHh4eAA7'
+export const animatedGif = 'R0lGODlhAQABAIAAAAAAAP///yH+UHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4ACH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7'

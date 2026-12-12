@@ -673,7 +673,7 @@ describe('chatRowHeightPersistence', () => {
     h.dispose()
   })
 
-  it.each([8, 10])('discards a payload written by an older layout version %i', async (version) => {
+  it.each([8, 10, 11])('discards a payload written by an older layout version %i', async (version) => {
     // A heightKey never encodes the stylesheet, so an older payload's digests
     // still match while every height in it is wrong. The version guard is the
     // only thing that stops those heights from jumping the offset map.

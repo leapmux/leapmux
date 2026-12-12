@@ -57,12 +57,14 @@ function summary(opts: {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
 describe('ArtifactsLibraryTabView', () => {
   for (const mobile of [true, false]) {
     it.each([true, false])(`refreshes Library metadata in the ${mobile ? 'card' : 'table'} with multiple Workers %s`, async (multiple) => {
+      expect(vi.isFakeTimers()).toBe(false)
       vi.useFakeTimers()
       vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => mobile)
       const host = 'trustin-macbook.local'
@@ -160,7 +162,6 @@ describe('ArtifactsLibraryTabView', () => {
       }
       finally {
         unmount()
-        vi.useRealTimers()
       }
     })
   }

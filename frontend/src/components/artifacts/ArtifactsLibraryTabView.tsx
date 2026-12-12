@@ -593,7 +593,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                         <Show when={multiWorker()}>
                           <td class={styles.libraryWorkerCell}>
                             <span class={styles.libraryWorkerBadge}>
-                              <ClippedText text={entry.workerName || entry.workerId} />
+                              <ClippedText text={entry.workerName || entry.workerId} focusWhenClipped class={styles.libraryWorkerLabel} />
                             </span>
                           </td>
                         </Show>

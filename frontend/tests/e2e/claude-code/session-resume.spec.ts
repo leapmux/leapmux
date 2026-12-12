@@ -460,7 +460,7 @@ claudeTest.describe('session picker in the New Agent dialog', () => {
     const original = await modelScript.queue({ text: ARITHMETIC_ANSWER_TEXT })
     await sendMessage(page, modelScript.prompt(ARITHMETIC_PROMPT))
     await modelScript.waitForSteps(original + 1)
-    await expectAssistantAnswer(page)
+    await expectAnswerAndTurnEnd(page)
 
     // While the subject tab is OPEN its session must not be offered: a live
     // process is attached to that handle, and a second one against the same

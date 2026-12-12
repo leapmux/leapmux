@@ -131,7 +131,102 @@ describe('useChatScroll overscroll-at-top drag', () => {
     }
   }
 
+  it.each([
+    'pointer first',
+    'touch first',
+    'fresh touch',
+    'fresh pointer',
+  ])('recognizes a fresh press during an animation with %s', async (order) => {
+    const h = mountScrollHarness()
+    await h.anchoredAt(2000)
+    const events = h.hook.handlers
+    if (order === 'pointer first')
+      events.onPointerDown(pointer(0))
+    if (order === 'touch first')
+      events.onTouchStart(touch(0))
+    h.hook.scrollToBottom()
+    await h.frame()
+    const midway = h.div.getScrollTop()
+    expect(midway).toBeGreaterThan(2000)
+    expect(midway).toBeLessThan(h.maxScrollTop())
+    if (order === 'pointer first' || order === 'fresh touch')
+      events.onTouchStart(touch(0))
+    else
+      events.onPointerDown(pointer(0))
+    for (let frame = 0; frame < 25; frame++)
+      await h.frame()
+    expect(h.div.getScrollTop()).toBe(order.startsWith('fresh')
+      ? midway
+      : h.maxScrollTop())
+    events.onTouchEnd(touch(0, 0, 0))
+    endPointer()
+    h.dispose()
+  })
+
+  it('ends the chat touch while another finger remains outside the list', () => {
+    const { h, events, wait, load } = edgeHarness()
+    const first = {
+      clientX: 0,
+      clientY: 0,
+      target: h.div.el,
+      identifier: 1,
+    }
+    const outside = { ...first, target: document.body, identifier: 2 }
+    events.onTouchStart({
+      touches: [first, outside],
+    } as unknown as TouchEvent)
+    events.onTouchEnd({
+      touches: [outside],
+    } as unknown as TouchEvent)
+    wait()
+    events.onPointerDown(pointer(0))
+    events.onPointerMove(pointer(15))
+    expect(load).toHaveBeenCalledOnce()
+    endPointer()
+    h.dispose()
+  })
+
   for (const command of ['send', 'End']) {
+    it.each(['touch', 'paired', 'pen'])(`respects a nested reversal after ${command} with %s`, (device) => {
+      const { h, events, load, wait } = edgeHarness()
+      const target = innerScrollerTarget(h.div.el, { scrollTop: 40 })
+      const point = (y: number) => {
+        const event = pointer(y, device === 'pen'
+          ? 'pen'
+          : 'touch')
+        Object.defineProperty(event, 'target', { value: target })
+        return event
+      }
+      const move = (y: number) => {
+        if (device !== 'touch')
+          events.onPointerMove(point(y))
+        if (device !== 'pen')
+          events.onTouchMove(touch(y, 0, 1, target))
+      }
+      try {
+        if (device !== 'touch')
+          events.onPointerDown(point(100))
+        if (device !== 'pen')
+          events.onTouchStart(touch(100, 0, 1, target))
+        wait(command)
+        move(140)
+        target.parentElement!.scrollTop = 0
+        move(125)
+        move(125)
+        expect(h.currentTargetState()).toBe('waiting')
+        expect(load).not.toHaveBeenCalled()
+        move(145)
+        expect(h.currentTargetState()).toBeUndefined()
+        expect(load).toHaveBeenCalledOnce()
+      }
+      finally {
+        events.onTouchEnd(touch(0, 0, 0))
+        endPointer()
+        h.div.el.remove()
+        h.dispose()
+      }
+    })
+
     it.each(['touch', 'pen'])(`keeps a consumed %s pointer drag inactive after ${command}`, (device) => {
       const { h, events, load, wait } = edgeHarness()
       wait()
@@ -319,7 +414,6 @@ describe('useChatScroll overscroll-at-top drag', () => {
     events.onPointerMove(pointer(20, 'pen', 0, 2))
     endPointer(2)
     endPointer(1, 'lostpointercapture', 1)
-    events.onPointerMove(pointer(20, 'pen', 0, 1, 0))
     expect(load).not.toHaveBeenCalled()
     events.onPointerMove(pointer(12, 'pen'))
     expect(load).toHaveBeenCalledOnce()

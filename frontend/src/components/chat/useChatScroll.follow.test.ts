@@ -49,6 +49,26 @@ function waitingAt(top = 2000) {
 }
 
 describe('useChatScroll follow mode', () => {
+  it.each([1, 2, 3])('applies the logical bottom tolerance during a bounce on a %i px range', (range) => {
+    const h = mountScrollHarness({
+      heights: [500 + range],
+    })
+    h.hook.forceScrollToBottom()
+    expect(h.div.getScrollTop()).toBe(range)
+    const release = pressList(h, 'touch')
+    h.div.setRawScrollTop(-5)
+    expect.soft(h.hook.isFollowing()).toBe(range <= 2)
+    h.hook.handlers.onScroll()
+    expect.soft(h.hook.isFollowing()).toBe(range <= 2)
+    release()
+    h.div.setScrollHeight(700)
+    h.hook.restickIfAtBottom()
+    expect(h.div.getScrollTop()).toBe(range <= 2
+      ? 200
+      : 0)
+    h.dispose()
+  })
+
   it('follows at mount', () => {
     const h = mountScrollHarness()
     expect(h.div.getScrollTop()).toBe(4500)

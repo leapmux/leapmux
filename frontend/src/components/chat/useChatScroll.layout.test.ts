@@ -191,6 +191,39 @@ describe('useChatScroll unseen upward move', () => {
     h.dispose()
   })
 
+  it('shares a committed scroll sample with the position check', () => {
+    const h = mountScrollHarness()
+    h.scrollTo(2000)
+    const rect = vi.spyOn(h.div.el, 'getBoundingClientRect')
+    let reads = 0
+    h.updateViewport.mockImplementationOnce(() => {
+      reads = rect.mock.calls.length
+    })
+    h.scrollTo(1800)
+    // Read once before callbacks and once after they can change the list.
+    expect(reads).toBe(2)
+    expect(h.hook.viewAnchor()).toEqual({ kind: 'row', id: 'r18' })
+    h.dispose()
+  })
+
+  it('keeps a recorded clamp separate from old-coordinate momentum', () => {
+    const h = mountScrollHarness()
+    h.scrollTo(600)
+    h.scrollTo(400)
+    h.changeAbove(600)
+    expect(h.div.getScrollTop()).toBe(1000)
+    h.div.setScrollHeight(900)
+    h.hook.noteScrollRange()
+    h.div.setScrollHeight(5600)
+    const writes = h.div.scrollTopWrites()
+    h.onMomentumScroll.mockClear()
+    h.hook.handlers.onScroll()
+    expect(h.div.getScrollTop()).toBe(400)
+    expect(h.div.scrollTopWrites()).toBe(writes)
+    expect(h.onMomentumScroll).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
   it('keeps the view when the content grows below', () => {
     const h = mountScrollHarness()
     h.div.setScrollTop(100)

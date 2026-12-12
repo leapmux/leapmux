@@ -568,7 +568,12 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         editorInstance.action(replaceAll(''))
         // The padding transition can reverse some of the height change before
         // ResizeObserver runs. Let the transcript record the clamp immediately.
-        props.onSubmittedDraftCleared?.()
+        try {
+          props.onSubmittedDraftCleared?.()
+        }
+        catch (error) {
+          logger.warn('Failed to observe the cleared draft', error)
+        }
         emitDocument('')
       }
       if (initialDraftKey && (!sentDraftIsCurrent() || clearSubmittedContent))

@@ -1,4 +1,5 @@
 import type { StructuralClose } from './useTabOperations'
+import type { ChatScrollApi } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
@@ -100,7 +101,7 @@ vi.mock('~/context/PreferencesContext', () => ({
 const chatViewState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/chat/ChatView').ChatView>[0],
   suppressScrollApi: false,
-  onScrollApiReady: undefined as undefined | Parameters<typeof import('~/components/chat/ChatView').ChatView>[0]['onScrollApiReady'],
+  onScrollApiReady: undefined as undefined | ((api: ChatScrollApi, props: Parameters<typeof import('~/components/chat/ChatView').ChatView>[0]) => void),
 }))
 const localLinkCaptures = vi.hoisted(() => ({
   chat: undefined as MarkdownLocalLinkContextValue | undefined,
@@ -148,7 +149,9 @@ vi.mock('~/components/chat/ChatView', async (importOriginal) => {
           {actual.ChatView(mergeProps(props, {
             get onScrollApiReady() {
               return (api: Parameters<NonNullable<typeof props.onScrollApiReady>>[0]) =>
-                (chatViewState.onScrollApiReady ?? props.onScrollApiReady)?.(api)
+                chatViewState.onScrollApiReady
+                  ? chatViewState.onScrollApiReady(api, props)
+                  : props.onScrollApiReady?.(api)
             },
           }))}
         </Show>
@@ -341,6 +344,7 @@ interface RenderRendererOptions {
   onRenderer?: (renderer: ReturnType<typeof createTileRenderer>) => void
   /** The shell's "scroll the transcript to the tail" ref, so a test can spy on it. */
   forceScrollToBottomRef?: ImperativeRef<() => void>
+  getScrollStateRef?: ImperativeRef<ChatScrollApi['getScrollState']>
   /**
    * Also render the focused agent's composer. `renderTile` does not own it --
    * the shell renders `FocusedAgentEditorPanel` beside the tiles -- so a test
@@ -484,7 +488,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       },
       refs: {
         focusEditorRef: createImperativeRef(),
-        getScrollStateRef: createImperativeRef(),
+        getScrollStateRef: options.getScrollStateRef ?? createImperativeRef(),
         forceScrollToBottomRef,
       },
       floatingWindow: {
@@ -1475,6 +1479,43 @@ describe('createTileRenderer recovery dialog', () => {
 })
 
 describe('TileRenderer composer send', () => {
+  it('keeps both scroll callbacks on the focused tile when another chat mounts', () => {
+    const s = createSetup()
+    const initial = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', initial)
+    const second = s.layoutStore.splitTile(initial, 'horizontal')!
+    const first = s.view.getAgentTab('a1')!.tileId!
+    s.addAgent('a2', second)
+    s.layoutStore.setFocusedTile(first, s.workspaceId)
+    const getScrollStateRef = createImperativeRef<ChatScrollApi['getScrollState']>()
+    const forceScrollToBottomRef = createImperativeRef<() => void>()
+    const views = new Map<string, ChatScrollApi>()
+    chatViewState.onScrollApiReady = (api, props) => {
+      views.set(props.agentId!, api)
+      props.onScrollApiReady?.(api)
+    }
+    onTestFinished(() => {
+      chatViewState.onScrollApiReady = undefined
+    })
+    renderRenderer(s, first, {
+      extraTileIds: [second],
+      getScrollStateRef,
+      forceScrollToBottomRef,
+    })
+    expect([
+      ...views.keys(),
+    ]).toEqual(['a1', 'a2'])
+    const expectFocused = (id: string) => {
+      expect(getScrollStateRef()).toBe(views.get(id)!.getScrollState)
+      expect(forceScrollToBottomRef()).toBe(views.get(id)!.forceScrollToBottom)
+    }
+    expectFocused('a1')
+    s.layoutStore.setFocusedTile(second, s.workspaceId)
+    expectFocused('a2')
+    s.layoutStore.setFocusedTile(first, s.workspaceId)
+    expectFocused('a1')
+  })
+
   it('scrolls the transcript to the live tail on a composer send', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

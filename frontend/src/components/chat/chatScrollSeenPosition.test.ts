@@ -162,6 +162,16 @@ describe('createSeenScrollPosition', () => {
       expect(seen.hasUnseenUpwardMove(observation)).toBe(true)
     })
 
+    it('keeps half a pixel of direct travel past a measured contraction', () => {
+      const { div, seen } = atBottom()
+      seen.beginInput(div.el)
+      div.setClientHeight(600)
+      div.setRawScrollTop(4399.5)
+      seen.noteRange(div.el, true)
+      div.setScrollHeight(5040)
+      expect(directDelta(seen.preview(div.el, true))).toBe(-0.5)
+    })
+
     it('measures fractional growth between equal client heights', () => {
       const { div, seen } = atBottom()
       vi.spyOn(div.el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 500.4))

@@ -30,12 +30,11 @@ describe('artifacts.css', () => {
     expect(badge).toContain('whiteSpace: \'normal\'')
   })
 
-  it('keeps the sidebar Worker badge on one line', () => {
+  it('limits the sidebar Worker badge while leaving clipping to ClippedText', () => {
     const badge = extractStyleCallBlock(librarySource, 'sectionRowWorkerBadge')
-    expect(badge).toContain('whiteSpace: \'nowrap\'')
     expect(badge).toContain('maxWidth: \'40%\'')
-    expect(badge).toContain('overflow: \'hidden\'')
-    expect(badge).toContain('textOverflow: \'ellipsis\'')
+    expect(badge).toContain('flexShrink: 1')
+    expect(badge).not.toContain('textOverflow')
   })
 
   it('keeps numeric metadata together with tabular digits', () => {

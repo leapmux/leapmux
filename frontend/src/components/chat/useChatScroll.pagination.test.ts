@@ -1206,6 +1206,33 @@ describe('useChatScroll buffer fill under a layout shift', () => {
     h.dispose()
   })
 
+  it.each([true, false])('skips prefetch from the abandoned position during animation with cancellation %s', async (cancel) => {
+    const load = vi.fn()
+    const h = mountScrollHarness({
+      hookOptions: {
+        hasOlderMessages: () => true,
+        onLoadOlderMessages: load,
+      },
+    })
+    await h.anchoredAt(2000)
+    h.div.setScrollTop(100)
+    h.hook.scrollToBottom()
+    h.hook.handlers.onScroll()
+    expect(load).not.toHaveBeenCalled()
+    if (cancel) {
+      h.press('ArrowUp')
+      h.scrollTo(50)
+      expect(load).toHaveBeenCalledOnce()
+    }
+    else {
+      for (let frame = 0; frame < 25; frame++)
+        await h.frame()
+      expect(h.div.getScrollTop()).toBe(h.maxScrollTop())
+      expect(load).not.toHaveBeenCalled()
+    }
+    h.dispose()
+  })
+
   it('resumes the fill after a page key', async () => {
     const onLoadOlderMessages = vi.fn()
     const h = mountScrollHarness({

@@ -197,6 +197,34 @@ describe('MarkdownEditor send', () => {
     }
   })
 
+  it('finishes the accepted send when observing the cleared draft fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = new Error('Observation failed')
+    const after = vi.fn()
+    let send: (() => void | Promise<void>) | undefined
+    saveDraft(DRAFT_KEY, 'first message', -1)
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={{ key: DRAFT_KEY }}
+          onSend={() => {}}
+          onSubmittedDraftCleared={() => { throw failure }}
+          onAfterSend={after}
+          imperative={{
+            sendRef: fn => send = fn,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(send).toBeTypeOf('function'))
+    await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('first message'))
+    await send?.()
+    expect(after).toHaveBeenCalledOnce()
+    expect((await loadDraft(DRAFT_KEY)).content).toBe('')
+    expect(warn).toHaveBeenCalledWith('[MarkdownEditor]', expect.any(String), failure)
+  })
+
   it('reports a failure of the post-send reset rather than rejecting', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const resetFailure = new Error('reset failed')

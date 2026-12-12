@@ -1,18 +1,23 @@
 import type { Locator, Page } from '@playwright/test'
 import type { ModelScript } from './helpers/modelScriptFixture'
+import { rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { ROW_ALIGN_OFFSET_PX } from '~/components/chat/chatLayoutShift'
 import { MESSAGE_PAGE_LIMIT } from '../../src/generated/contracts/chat-history'
-import { WorkerAgentService } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, WorkerAgentService } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { procedureOf } from '../../src/lib/rpcProcedure'
 import { test } from './fixtures'
 import { RAIL, RAIL_MARK } from './helpers/chatScrollRail'
 import { clearStoredChatHeightsAndRenders, expectNoVisibleHeightChange, expectRowMoved, expectStoredRowHeight, markedParagraphs, pointAtChat, readRowBox, readRowSeqWithText, recordPremeasureCommits, recordRowHeightChanges, requireTopRow, sendLongTurn, waitForScrollRest, watchFrames, watchRow, wheelChatUp } from './helpers/chatScrollStability'
+import { withCleanup } from './helpers/cleanup'
 import { sentRpcMethods } from './helpers/notificationCopy'
+import { readToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { installRpcListeners } from './helpers/timingFixture'
 import { touchSwipe } from './helpers/touch'
-import { assistantBubbles, chatScrollContainer, chatScrollTop, userBubbles, waitForAgentStarted } from './helpers/ui'
+import { assistantBubbles, chatScrollContainer, chatScrollTop, sendMessage, userBubbles, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
 
 /**
  * The chat view keeps the content under the reader in place while older pages load above the reader. A wheel of N
@@ -60,13 +65,35 @@ function newestMountedSeq(page: Page): Promise<number> {
     Math.max(0, ...Array.from(container.querySelectorAll<HTMLElement>('[data-seq]')).map(row => Number(row.dataset.seq))))
 }
 
-/**
- * Send short turns, from turn `sent + 1` on, until the newest rows lie more than one page after the row of `seq`.
- * After the chat opens again it loads the newest page alone, so the row of `seq` then loads only when the reader asks
- * for it. Resolves the number of the last turn.
- */
-async function sendTurnsUntilPastOnePage(page: Page, modelScript: ModelScript, seq: number, sent: number): Promise<number> {
-  const result = await sendShortTurnsPastSeq(page, modelScript, seq + MESSAGE_PAGE_LIMIT + 1, sent, () => newestMountedSeq(page))
+// Each Read adds a request and a result without another full provider turn.
+// Use distinct files so the provider can read them together. Leave room for
+// several ordinary prompts in the newest page and check its actual extent.
+const HISTORY_FILES = Array.from({
+  length: Math.floor(MESSAGE_PAGE_LIMIT / 3),
+}, (_, index) => `entry-${index}.txt`)
+
+test.use({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument.
+  agentWorkingDir: async ({}, use) => {
+    const directory = createTestDirectory('chat-history-')
+    await withCleanup(async () => {
+      await Promise.all(HISTORY_FILES.map(file => writeFile(join(directory, file), file)))
+      await use(directory)
+    }, () => rm(directory, { recursive: true, force: true }))
+  },
+})
+
+/** Put the target before the newest page so a reload must fetch it on demand. */
+async function sendTurnsUntilPastOnePage(page: Page, modelScript: ModelScript, directory: string, seq: number, sent: number): Promise<number> {
+  const step = await modelScript.queue({
+    toolCalls: HISTORY_FILES.map((file, index) => readToolCall(AgentProvider.CLAUDE_CODE, `history-${index}`, join(directory, file))),
+  }, { text: 'The history files were read.' })
+  await sendMessage(page, modelScript.prompt('Read the history files.'), 'insert')
+  await modelScript.waitForSteps(step + 2)
+  await expect(assistantBubbles(page).filter({ hasText: 'The history files were read.' })).toHaveCount(1)
+  await waitForAgentIdle(page)
+  await sendScriptedTurn(page, modelScript, shortTurn(sent + 1))
+  const result = await sendShortTurnsPastSeq(page, modelScript, seq + MESSAGE_PAGE_LIMIT + 1, sent + 1, () => newestMountedSeq(page))
   return result.turn
 }
 
@@ -82,7 +109,12 @@ async function sendShortTurnsPastSeq(
   while (seq <= target) {
     turns++
     expect(turns, 'the history grows past one page within the expected number of turns').toBeLessThanOrEqual(MAX_SEED_TURNS)
-    await sendScriptedTurn(page, modelScript, shortTurn(turns))
+    // A separate reasoning row fills history with fewer complete provider
+    // turns. Still measure the actual sequence before deciding to stop.
+    await sendScriptedTurn(page, modelScript, {
+      ...shortTurn(turns),
+      reasoning: `Checking the number of turn ${turns}.`,
+    })
     seq = await readSeq(turns)
   }
   return { turn: turns, seq }
@@ -123,7 +155,7 @@ test.describe('chat scroll stability while the history above the reader changes'
     const firstSeqText = await readRowSeqWithText(page, 'Turn 1:')
     expect(firstSeqText, 'the row of the first prompt is mounted').not.toBeNull()
     // After a reload the first prompt loads only when the reader scrolls up to it.
-    const turns = await sendTurnsUntilPastOnePage(page, modelScript, Number(firstSeqText), 1)
+    const turns = await sendTurnsUntilPastOnePage(page, modelScript, authenticatedWorkspace.workingDir!, Number(firstSeqText), 1)
 
     await page.reload()
     await expect(assistantBubbles(page).filter({ hasText: `Answer ${turns}.` })).toHaveCount(1)
@@ -157,7 +189,7 @@ test.describe('chat scroll stability while the history above the reader changes'
       return Number(seq)
     })
     const skippedSeq = String(distant.seq)
-    const turns = await sendTurnsUntilPastOnePage(page, modelScript, distant.seq, distant.turn)
+    const turns = await sendTurnsUntilPastOnePage(page, modelScript, authenticatedWorkspace.workingDir!, distant.seq, distant.turn)
 
     // Open the chat again as a browser does that never showed it. No row has a stored height then, so the rows of the
     // page of the seek measure for the first time.
@@ -216,7 +248,7 @@ test.describe('chat scroll stability while the history above the reader changes'
   test('keeps every row in view mounted while an older page with stored heights arrives', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 1024, height: 600 })
     await waitForAgentStarted(page)
-    // The long turns open the history, and the short turns push them out of the newest page.
+    // The long turns open the history. The filler pushes them out of the newest page.
     for (let turn = 1; turn <= LONG_TURNS; turn++) {
       const label = `Long${turn}P`
       await sendLongTurn(page, modelScript, `Long ${turn}: write the report.`, markedParagraphs(label, LONG_ANSWER_PARAGRAPHS, 'every word of this paragraph makes the report a little taller.'), `${label}${LONG_ANSWER_PARAGRAPHS - 1}:`)
@@ -225,7 +257,7 @@ test.describe('chat scroll stability while the history above the reader changes'
     expect(lastLongSeq, 'the row of the last long answer is mounted').not.toBeNull()
     const lastLongId = await chatScrollContainer(page).locator(`[data-seq="${lastLongSeq}"]`).getAttribute('data-chat-row-id')
     expect(lastLongId).not.toBeNull()
-    const turns = await sendTurnsUntilPastOnePage(page, modelScript, Number(lastLongSeq), 0)
+    const turns = await sendTurnsUntilPastOnePage(page, modelScript, authenticatedWorkspace.workingDir!, Number(lastLongSeq), 0)
     await expectStoredRowHeight(page, lastLongId!)
 
     // The reload keeps the row heights that the app stored. The chat opens with the newest page alone, so the page of the

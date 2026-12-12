@@ -369,6 +369,16 @@ describe('useChatScroll restore onto a row that does not show its height yet', (
     return h
   }
 
+  it('keeps a restored row fraction across a stationary visible resize', async () => {
+    const h = await restoredHalfwayIntoRow0()
+    h.div.setClientHeight(600)
+    await h.resizeFlush()
+    expect(h.div.getScrollTop()).toBe(500)
+    h.changeAbove(-400)
+    expect(h.div.getScrollTop()).toBe(300)
+    h.dispose()
+  })
+
   it('lands again on the anchor at the first read of its row after a show', async () => {
     const h = await restoredHalfwayIntoRow0()
 
@@ -995,6 +1005,123 @@ describe('useChatScroll a place that waits for its rows', () => {
   })
 
   describe('an unmount during the wait of a command', () => {
+    it.each([
+      'live',
+      'staged',
+      'fetching',
+      'Home',
+      'seek',
+    ])('saves the dragged row before delivery during %s', (command) => {
+      const jump = deferredJump()
+      const { h, savedAtUnmount } = mountWaiting({
+        messages: rowMessages(1),
+        hasNewer: command === 'fetching',
+        hookOptions: { onJumpToLatest: jump.onJumpToLatest },
+      })
+      if (command === 'Home') {
+        h.press('Home')
+      }
+      else if (command === 'seek') {
+        void h.hook.jumpToSeq(31n)
+      }
+      else if (command !== 'live') {
+        h.scrollTo(3000)
+        h.setStagedNewer(true)
+        h.press('End')
+      }
+      h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
+      h.div.setScrollTop(2000)
+      const state = h.hook.getScrollState()
+      expect.soft(state).toMatchObject({
+        atBottom: false,
+        anchor: { id: 'r20' },
+      })
+      h.dispose()
+      const saved = savedAtUnmount()
+      expect(saved).toEqual(state)
+      const restored = mountScrollHarness({
+        hookOptions: {
+          savedViewportScroll: () => saved,
+        },
+      })
+      expect(restored.div.getScrollTop()).toBe(2000)
+      restored.dispose()
+    })
+
+    it('saves live follow for a held movement inside bottom tolerance', () => {
+      const { h, savedAtUnmount } = mountWaiting()
+      h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
+      h.div.setScrollTop(4498)
+      h.dispose()
+      expect(savedAtUnmount().atBottom).toBe(true)
+    })
+
+    for (const command of ['Home', 'seek']) {
+      it.each([
+        'before',
+        'after',
+        'stationary',
+        'passive',
+      ])(`orders a ${command} placement with %s movement`, async (timing) => {
+        const { h } = mountWaiting({
+          messages: rowMessages(1),
+        })
+        h.scrollTo(3000)
+        if (timing !== 'passive')
+          h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
+        if (timing === 'before')
+          h.div.setScrollTop(2000)
+        const seek = command === 'seek'
+          ? h.hook.jumpToSeq(11n, 0)
+          : undefined
+        if (!seek)
+          h.press('Home')
+        expect(h.currentTargetState()).toBe('waiting')
+        if (timing === 'after' || timing === 'passive')
+          h.div.setScrollTop(2000)
+        h.reachTarget()
+        h.hook.handlers.onScroll()
+        if (seek) {
+          expect(await seek).toBe(timing === 'after'
+            ? 'failed'
+            : 'moved')
+        }
+        const destination = command === 'Home'
+          ? 0
+          : 1000
+        expect(h.div.getScrollTop()).toBe(timing === 'after'
+          ? 2000
+          : destination)
+        h.dispose()
+      })
+
+      it(`keeps a new drag when the ${command} fetch settles before dispatch`, async () => {
+        const jump = deferredJump()
+        const h = mountScrollHarness({
+          messages: rowMessages(1),
+          hookOptions: {
+            hasOlderMessages: () => true,
+            onJumpToOldest: jump.onJumpToOldest,
+            onJumpToSeq: () => jump.promise,
+          },
+        })
+        h.scrollTo(3000)
+        const seek = command === 'seek'
+          ? h.hook.jumpToSeq(60n)
+          : undefined
+        if (!seek)
+          h.press('Home')
+        h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
+        h.div.setScrollTop(2000)
+        jump.resolve(true)
+        await settleJump(jump.promise)
+        if (seek)
+          expect(await seek).toBe('failed')
+        expect(h.div.getScrollTop()).toBe(2000)
+        h.dispose()
+      })
+    }
+
     it('saves the row of a seek', () => {
       const { h, savedAtUnmount } = mountWaiting({
         messages: rowMessages(1),

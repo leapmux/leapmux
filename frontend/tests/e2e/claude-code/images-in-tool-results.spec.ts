@@ -1,6 +1,14 @@
+import { Buffer } from 'node:buffer'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { animatedGif, stillGif } from '../../../src/test-support/gifFixture'
 import { claudeTest } from '../claude-fixtures'
+import { markedParagraphs, readRowBox, recordPremeasureCommits, recordRowHeightChanges, sendLongTurn, waitForScrollRest } from '../helpers/chatScrollStability'
+import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { readToolCall } from '../helpers/providerToolCalls'
 import { expectPngInRequest, expectToolRowImage, runToolImageTurn } from '../helpers/toolImages'
+import { chatScrollContainer, visibleOnly } from '../helpers/ui'
 
 claudeTest.describe('Claude Code images in tool results', () => {
   // The mock scripts the Read call. The picture in the tool row is produced by
@@ -16,4 +24,55 @@ claudeTest.describe('Claude Code images in tool results', () => {
     expectPngInRequest(resultRequest)
     await expectToolRowImage(native.page, 'tool-image-claude-42')
   })
+})
+
+claudeTest.describe('embedded GIF row heights', () => {
+  claudeTest.use({ reducedMotion: 'no-preference' })
+
+  for (const [name, data] of [
+    ['animated', animatedGif],
+    ['still', stillGif],
+  ] as const) {
+    claudeTest(`preserves the hidden measurement of the ${name} GIF when it appears`, async ({ native, authenticatedClaudeWorkspace }) => {
+      const { page } = native
+      const filename = `${name}.gif`
+      writeFileSync(join(authenticatedClaudeWorkspace.workingDir!, filename), Buffer.from(data, 'base64'))
+      const measured = await recordPremeasureCommits(page)
+      await runNativeToolTurn(native, {
+        toolCalls: [
+          readToolCall(native.provider, 'read-gif', filename),
+        ],
+        prompt: `Read ${filename} and describe it.`,
+        answer: 'I inspected the image.',
+      })
+      const list = chatScrollContainer(page)
+      const image = visibleOnly(list.locator('[data-seq] img')).first()
+      await expect(image).toBeVisible()
+      const play = list.getByRole('button', { name: 'Play', exact: true })
+      if (name === 'animated')
+        await expect(play).toBeEnabled()
+      else
+        await expect(play).toHaveCount(0)
+      const seq = await image.evaluate(el => el.closest<HTMLElement>('[data-seq]')!.dataset.seq!)
+      await waitForScrollRest(page)
+      const hidden = await measured.commitOf(seq)
+      expect(hidden).not.toBeNull()
+      const mounted = await readRowBox(page, seq)
+      expect(Math.abs(mounted!.height - hidden!.height)).toBeLessThanOrEqual(1)
+      const changes = await recordRowHeightChanges(page)
+      const answer = markedParagraphs('G', 28, 'The image row moves above the reader while this answer grows.')
+      await sendLongTurn(page, native.modelScript, 'Write a long answer.', answer, 'G27:')
+      await expect(image).toHaveCount(0)
+      await list.evaluate(el => el.scrollTop = 0)
+      await expect(image).toBeVisible()
+      await waitForScrollRest(page)
+      const restored = await readRowBox(page, seq)
+      expect(Math.abs(restored!.height - hidden!.height)).toBeLessThanOrEqual(1)
+      expect((await changes.all()).filter(change => change.seq === seq && change.source === 'visible')).toEqual([])
+      await claudeTest.info().attach('image-heights', {
+        body: JSON.stringify({ hidden: hidden!.height, mounted: mounted!.height, restored: restored!.height }),
+        contentType: 'application/json',
+      })
+    })
+  }
 })

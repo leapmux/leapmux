@@ -201,6 +201,13 @@ export const libraryOpenBadge = style([
   },
 ])
 
+export const libraryWorkerLabel = style({
+  ':focus-visible': {
+    outline: '2px solid var(--ring)',
+    outlineOffset: '1px',
+  },
+})
+
 export const libraryWorkerBadge = style([
   catalogPillBadgeBase,
   {
@@ -441,9 +448,6 @@ export const sectionRowWorkerBadge = style([
     flexShrink: 1,
     minWidth: 0,
     maxWidth: '40%',
-    overflow: 'hidden',
-    whiteSpace: 'nowrap',
-    textOverflow: 'ellipsis',
     lineHeight: '16px',
     height: '16px',
     padding: '0 5px',

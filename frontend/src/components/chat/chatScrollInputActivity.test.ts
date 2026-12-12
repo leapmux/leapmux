@@ -9,18 +9,23 @@ const disposers: (() => void)[] = []
 /** A tracker inside a reactive root, which adds its window listeners at the mount. */
 function mountActivity() {
   const onInputStarted = vi.fn()
-  const onPointerEnded = vi.fn()
+  const loadAtEdge = vi.fn(() => false)
   const onInputEnded = vi.fn()
   let dispose!: () => void
   const activity = createRoot((d) => {
     dispose = d
-    return createScrollInputActivity({ onInputStarted, onPointerEnded, onInputEnded })
+    return createScrollInputActivity({
+      onInputStarted,
+      loadAtEdge,
+      getList: () => document.body,
+      onInputEnded,
+    })
   })
   disposers.push(dispose)
   return {
     activity,
     onInputStarted,
-    onPointerEnded,
+    loadAtEdge,
     onInputEnded,
     dispose,
   }
@@ -35,6 +40,7 @@ afterEach(() => {
 function pointerDown(pointerId: number, init: { isPrimary?: boolean, pointerType?: string } = {}): PointerEvent {
   return new PointerEvent('pointerdown', {
     pointerId,
+    buttons: 1,
     isPrimary: init.isPrimary ?? true,
     pointerType: init.pointerType ?? 'mouse',
   })
@@ -64,48 +70,52 @@ describe('createScrollInputActivity', () => {
       'pointercancel',
       'lostpointercapture',
       'blur',
-    ])('reports each pointer once after %s', (end) => {
-      const { activity, onInputStarted, onPointerEnded } = mountActivity()
-      activity.onPointerDown(pointerDown(1))
-      activity.onPointerDown(pointerDown(2, { isPrimary: false }))
+    ])('retires the right drag once after %s', (end) => {
+      const { activity, onInputStarted, loadAtEdge, onInputEnded } = mountActivity()
+      activity.onPointerDown(pointerDown(1, { pointerType: 'pen' }))
+      activity.onPointerDown(pointerDown(2))
       expect(onInputStarted).toHaveBeenCalledOnce()
       fromBody(new PointerEvent('pointerup', { pointerId: 3, bubbles: true }))
       fromBody(new PointerEvent('lostpointercapture', { pointerId: 1, buttons: 1, bubbles: true }))
-      expect(onPointerEnded).not.toHaveBeenCalled()
+      const move = (clientY: number) => activity.onPointerMove(new PointerEvent('pointermove', {
+        pointerId: 1,
+        pointerType: 'pen',
+        buttons: 1,
+        clientY,
+      }))
+      move(20)
+      expect(loadAtEdge).toHaveBeenCalledOnce()
       if (end !== 'blur') {
         fromBody(new PointerEvent(end, { pointerId: 1, buttons: 0, bubbles: true }))
-        expect(onPointerEnded).toHaveBeenCalledExactlyOnceWith(1)
-        expect(activity.isActive()).toBe(true)
+        move(40)
+        expect(loadAtEdge).toHaveBeenCalledOnce()
         fromBody(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+        expect(activity.isActive()).toBe(true)
+        expect(onInputEnded).not.toHaveBeenCalled()
       }
       window.dispatchEvent(new FocusEvent('blur'))
-      expect(onPointerEnded.mock.calls).toEqual([
-        [1],
-        [2],
-      ])
+      move(60)
+      expect(loadAtEdge).toHaveBeenCalledOnce()
+      expect(onInputEnded).toHaveBeenCalledOnce()
     })
 
     it('replaces a stale primary without a synthetic release', () => {
-      const { activity, onInputStarted, onPointerEnded, onInputEnded } = mountActivity()
+      const { activity, onInputStarted, onInputEnded } = mountActivity()
       activity.onPointerDown(pointerDown(1))
       activity.onPointerDown(pointerDown(2, { isPrimary: false }))
       activity.onPointerDown(pointerDown(3))
       expect(onInputStarted).toHaveBeenCalledTimes(2)
-      expect(onPointerEnded.mock.calls).toEqual([
-        [1],
-        [2],
-      ])
       expect(onInputEnded).not.toHaveBeenCalled()
+      fromBody(new PointerEvent('pointerup', { pointerId: 3 }))
+      expect(onInputEnded).toHaveBeenCalledOnce()
     })
 
     it('replaces only pointers of the same type as the new primary', () => {
-      const { activity, onInputStarted, onPointerEnded, onInputEnded } = mountActivity()
+      const { activity, onInputStarted, onInputEnded } = mountActivity()
       activity.onPointerDown(pointerDown(1, { pointerType: 'pen' }))
       activity.onPointerDown(pointerDown(2))
       activity.onPointerDown(pointerDown(3, { pointerType: 'touch' }))
-      expect(onPointerEnded).not.toHaveBeenCalled()
       activity.onPointerDown(pointerDown(4, { pointerType: 'pen' }))
-      expect(onPointerEnded).toHaveBeenCalledExactlyOnceWith(1)
       expect(onInputStarted).toHaveBeenCalledOnce()
       fromBody(new PointerEvent('pointerup', { pointerId: 4 }))
       fromBody(new MouseEvent('contextmenu'))
@@ -184,6 +194,21 @@ describe('createScrollInputActivity', () => {
       fromBody(new PointerEvent('pointerup', { pointerId: 3, bubbles: true }))
 
       expect(activity.isActive()).toBe(false)
+    })
+
+    it('ends a missed pen release only on hover of that pen', () => {
+      const { activity, onInputEnded } = mountActivity()
+      activity.onPointerDown(pointerDown(1, { pointerType: 'pen' }))
+      const hover = (pointerId: number) => activity.onPointerMove(new PointerEvent('pointermove', {
+        pointerId,
+        pointerType: 'pen',
+        buttons: 0,
+      }))
+      hover(2)
+      expect(activity.isActive()).toBe(true)
+      hover(1)
+      expect(activity.isActive()).toBe(false)
+      expect(onInputEnded).toHaveBeenCalledOnce()
     })
 
     it('ends a mouse at contextmenu', () => {
@@ -294,6 +319,30 @@ describe('createScrollInputActivity', () => {
         start()
       activity.onTouchStart(touchesAt([0, 0], [5, 10]))
       expect(onInputStarted).toHaveBeenCalledOnce()
+    })
+
+    it('tracks touches on different children until the last list finger lifts', () => {
+      const { activity, onInputEnded } = mountActivity()
+      const first = document.createElement('div')
+      const second = document.createElement('div')
+      document.body.append(first, second)
+      const touches = (...targets: Element[]) => ({
+        touches: targets.map(target => ({ target, clientX: 0, clientY: 0 })),
+      }) as unknown as TouchEvent
+      try {
+        activity.onTouchStart(touches(first))
+        activity.onTouchStart(touches(first, second))
+        activity.onTouchEnd(touches(second))
+        expect(activity.isActive()).toBe(true)
+        expect(onInputEnded).not.toHaveBeenCalled()
+        activity.onTouchEnd(touches(document.documentElement))
+        expect(activity.isActive()).toBe(false)
+        expect(onInputEnded).toHaveBeenCalledOnce()
+      }
+      finally {
+        first.remove()
+        second.remove()
+      }
     })
 
     it('stays active until the last finger lifts', () => {

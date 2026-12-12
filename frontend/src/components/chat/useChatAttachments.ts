@@ -99,7 +99,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
   const readFiles = async (
     files: FileList | File[] | PendingAttachmentFile[],
     draft: ReturnType<typeof captureDraft>,
-    isPastedImage?: boolean,
+    options: { isPastedImage?: boolean | undefined, sizeLimitHit?: boolean },
   ): Promise<number> => {
     if (!ownsDraft(draft))
       return 0
@@ -107,7 +107,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
 
     const accepted: FileAttachment[] = []
     const rejectionReasons = new Map<string, number>()
-    let sizeLimitHit = false
+    let sizeLimitHit = options.sizeLimitHit ?? false
     // Read files in sequence to avoid a burst of I/O under the 10 MiB cap.
     for (const item of [...files]) {
       if (!ownsDraft(draft))
@@ -119,7 +119,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         sizeLimitHit = true
         break
       }
-      const filename = isPastedImage
+      const filename = options.isPastedImage
         ? `${nextPastedImageName(draft.key)}.${file.type.split('/')[1] || 'png'}`
         : (item instanceof File
             ? undefined
@@ -180,7 +180,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
     return additions.length
   }
 
-  const addFiles = (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => readFiles(files, captureDraft(), isPastedImage)
+  const addFiles = (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => readFiles(files, captureDraft(), { isPastedImage })
 
   const removeAttachment = (id: string) => {
     const updated = attachments().filter(a => a.id !== id)
@@ -233,9 +233,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         ? `: ${paths.join(', ')}`
         : ''}`)
     }
-    if (sizeLimitHit)
-      showWarnToast(ATTACHMENT_SIZE_WARNING)
-    return readFiles(files, draft)
+    return readFiles(files, draft, { sizeLimitHit })
   }
 
   return {

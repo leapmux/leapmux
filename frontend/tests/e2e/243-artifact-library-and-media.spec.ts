@@ -214,8 +214,23 @@ test.describe('Library metadata', () => {
     expect(measurements.width).toBeGreaterThan(0)
     expect(measurements.contentWidth > measurements.width).toBe(clipped)
     await expectClipsToOneLine(label)
-    await label.hover()
     const tooltip = visibleOnly(page.getByRole('tooltip'))
+    const titleButton = row.getByRole('button', {
+      name: clipped ? title : 'notes.md',
+      exact: true,
+    })
+    await titleButton.focus()
+    await page.keyboard.press('Tab')
+    if (clipped) {
+      await expect(label).toBeFocused()
+      await expect(tooltip).toHaveText(name)
+    }
+    else {
+      await expect(label).not.toBeFocused()
+    }
+    await titleButton.focus()
+    await expect(tooltip).toBeHidden()
+    await label.hover()
     if (clipped) {
       await expect(tooltip).toHaveText(name)
       await capture(page, 'worker-hover')
@@ -228,14 +243,6 @@ test.describe('Library metadata', () => {
     await page.mouse.move(0, 0)
     await expect(tooltip).toBeHidden()
     return measurements
-  }
-
-  async function expectDesktopWorkers(page: Page, library: Locator, row: Locator) {
-    const local = library.locator('[data-artifact-row]').filter({ hasText: 'notes.md' })
-    const long = await expectDesktopWorker(page, row, workerName, true)
-    const short = await expectDesktopWorker(page, local, 'Local', false)
-    expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
-    return { long, short }
   }
 
   async function expectMobileWorker(chip: Locator) {
@@ -270,12 +277,18 @@ test.describe('Library metadata', () => {
     const row = library.locator(`[${attr}][data-artifact-worker="${workerId}"]`)
     const chip = row.getByText(workerName, { exact: true })
     await expect(chip).toBeVisible()
-    const geometry = mobile
-      ? await expectMobileWorker(chip)
-      : await expectDesktopWorkers(page, library, row)
+    let geometry
     if (mobile) {
+      geometry = await expectMobileWorker(chip)
       expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
       expect(await library.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    else {
+      const local = library.locator('[data-artifact-row]').filter({ hasText: 'notes.md' })
+      const long = await expectDesktopWorker(page, row, workerName, true)
+      const short = await expectDesktopWorker(page, local, 'Local', false)
+      expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
+      geometry = { long, short }
     }
     const size = row.getByText('1.5 KiB', { exact: true })
     const age = row.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
@@ -381,10 +394,16 @@ test.describe('Library metadata', () => {
         await expect(row.getByText('Open', { exact: true })).toBeVisible()
         await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
         await capture(page, 'sidebar')
+        await chip.hover()
+        await page.clock.fastForward(1000)
+        const tooltip = visibleOnly(page.getByRole('tooltip'))
+        await expect(tooltip).toHaveText(workerName)
+        await page.mouse.move(0, 0)
+        await expect(tooltip).toBeHidden()
         await expect(chip).toHaveCSS('white-space', 'nowrap')
         expect(await chip.evaluate((el) => {
           const box = el.getBoundingClientRect()
-          const parent = el.parentElement!.getBoundingClientRect()
+          const parent = el.closest('button')!.getBoundingClientRect()
           return box.left >= parent.left && box.right <= parent.right + 1 && el.scrollHeight <= el.clientHeight + 1
         })).toBe(true)
         await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()

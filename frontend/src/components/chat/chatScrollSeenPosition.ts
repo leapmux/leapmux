@@ -55,10 +55,8 @@ function stationary(sample: ScrollSample): ScrollObservation {
   }
 }
 
-interface ScrollInterval {
-  /** A new contraction changes the coordinates for subsequent travel. */
-  contactTop?: number
-  delta: number
+export function outsideBottomTolerance({ sample }: ScrollObservation): boolean {
+  return sample.maxTop - logicalTop(sample) > FOLLOW_TOLERANCE_PX
 }
 
 export function isElastic(sample: ScrollSample): boolean {
@@ -66,7 +64,11 @@ export function isElastic(sample: ScrollSample): boolean {
 }
 
 /** Compare adjacent positions. A range read alone supplies no evidence of movement. */
-function compareScrollSamples(previous: ScrollObservation, sample: ScrollSample, inputActive: boolean): ScrollInterval {
+function compareScrollSamples(previous: ScrollObservation, sample: ScrollSample, inputActive: boolean): {
+  /** A new contraction changes the coordinates for subsequent travel. */
+  contactTop?: number
+  delta: number
+} {
   const last = previous.sample
   if (last.rawTop === sample.rawTop)
     return { delta: 0 }
@@ -159,10 +161,10 @@ function observeScroll(previous: ScrollObservation | undefined, sample: ScrollSa
 
 export interface SeenScrollPosition {
   /** Accept a delivered position, an own write or the start of a command. */
-  note: (el: HTMLElement) => void
+  note: (el: HTMLElement) => ScrollObservation
   hasUnseenRawMove: (el: HTMLElement) => boolean
   /** Commit geometry without consuming movement or changing the delivered raw position. */
-  noteRange: (el: HTMLElement, inputActive?: boolean) => void
+  noteRange: (el: HTMLElement, inputActive?: boolean) => ScrollObservation
   beginInput: (el: HTMLElement) => void
   preview: (el: HTMLElement, inputActive?: boolean) => ScrollObservation
   hasUnseenUpwardMove: (observation: ScrollObservation) => boolean
@@ -176,10 +178,12 @@ export function createSeenScrollPosition(): SeenScrollPosition {
     note(el) {
       observed = stationary(readSample(el))
       deliveredRawTop = observed.sample.rawTop
+      return observed
     },
     hasUnseenRawMove: el => el.scrollTop !== deliveredRawTop,
     noteRange(el, inputActive = false) {
       observed = preview(el, inputActive)
+      return observed
     },
     beginInput(el) {
       const passive = preview(el)
@@ -191,7 +195,7 @@ export function createSeenScrollPosition(): SeenScrollPosition {
     },
     preview,
     hasUnseenUpwardMove: observation =>
-      observation.sample.maxTop - logicalTop(observation.sample) > FOLLOW_TOLERANCE_PX
+      outsideBottomTolerance(observation)
       && (currentDelta(observation) < 0 || observation.priorDelta < 0),
   }
 }

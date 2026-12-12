@@ -364,7 +364,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
 
-  const chatHandlers = new Map<string, ChatScrollApi>()
+  const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi }>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
   const focusedTab = () => {
     const tileId = layoutStore.focusedTileId()
@@ -372,6 +372,20 @@ export function createTileRenderer(opts: TileRendererOpts) {
       ? selection.activeTabForTile(tileId)
       : undefined
   }
+  // Only the focused tile owns the shell callbacks. A background chat can
+  // finish mounting after the focused chat registers.
+  createEffect(() => {
+    scrollApiVersion()
+    const tab = focusedTab()
+    const registered = tab?.type === TabType.AGENT
+      ? chatHandlers.get(tab.id)
+      : undefined
+    const api = registered?.tileId === layoutStore.focusedTileId()
+      ? registered?.api
+      : undefined
+    getScrollStateRef.set(api?.getScrollState)
+    forceScrollToBottomRef.set(api?.forceScrollToBottom)
+  })
   const navigation = createMemo(() => {
     const tab = focusedTab()
     return JSON.stringify([
@@ -416,7 +430,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return
     }
     scrollApiVersion()
-    const jump = chatHandlers.get(seek.agentId)?.jumpToMessage
+    const jump = chatHandlers.get(seek.agentId)?.api.jumpToMessage
     if (!jump || seek.started)
       return
     seek.started = true
@@ -1297,31 +1311,24 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileArtifactsTabIds = createStableKeys(() => tabsByType().artifacts, t => t.id)
     const tileBrowserTabIds = createStableKeys(() => tabsByType().browser, t => t.id)
     const tileTerminals = () => tabsByType().terminal
-    const agentScrollStates = new Map<string, () => SavedViewportScroll | undefined>()
-    const agentScrollToBottoms = new Map<string, () => void>()
-    createEffect(() => {
-      const activeId = agentTab()?.id
-      if (layoutStore.focusedTileId() !== tileId)
-        return
-      getScrollStateRef.set(activeId
-        ? agentScrollStates.get(activeId)
-        : undefined)
-      forceScrollToBottomRef.set(activeId
-        ? agentScrollToBottoms.get(activeId)
-        : undefined)
-    })
     const hasTerminals = () => tileTerminals().length > 0
 
     return (
       <>
         <For each={tileAgentTabIds()}>
           {(agentId) => {
-            const agent = createMemo(() => view.getAgentTab(agentId))
-            const requireWorkerId = (): string => {
-              const wid = agent()?.workerId ?? ''
-              if (!wid)
+            // A trailing read report can run while Solid disposes the tab.
+            // Reading the stale agent memo then can re-enter that disposal.
+            let readPositionWorkerId: string | undefined
+            const agent = createMemo(() => {
+              const tab = view.getAgentTab(agentId)
+              readPositionWorkerId = tab?.workerId
+              return tab
+            })
+            const requireWorkerId = (id: string | undefined): string => {
+              if (!id)
                 throw new Error('The worker is unavailable')
-              return wid
+              return id
             }
             const messages = () => messageContext(agent()?.workerId ?? '', agentId)
             const timelineLabelFor = (seq: bigint) =>
@@ -1341,7 +1348,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 peek: seq => resolver.peek(seq),
                 loadedEndingAt: (seq, count) => chatStore.getLoadedMessagesEndingAt(agentId, seq, count),
                 fetchMessages: async (lookups) => {
-                  const resp = await workerAgent.getAgentMessages(requireWorkerId(), { agentId, lookups })
+                  const resp = await workerAgent.getAgentMessages(requireWorkerId(agent()?.workerId), { agentId, lookups })
                   return { messages: resp.messages, servedLookups: resp.servedLookups }
                 },
               })
@@ -1475,7 +1482,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             }
 
             const readPositionGet = async () => {
-              const resp = await workerAgent.getAgentReadPosition(requireWorkerId(), { agentId })
+              const resp = await workerAgent.getAgentReadPosition(requireWorkerId(agent()?.workerId), { agentId })
               const parsed = resp.readAt
                 ? Date.parse(resp.readAt)
                 : Number.NaN
@@ -1487,7 +1494,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
               }
             }
             const readPositionAdvance = async (seq: bigint) => {
-              await workerAgent.advanceAgentReadPosition(requireWorkerId(), { agentId, seq })
+              await workerAgent.advanceAgentReadPosition(requireWorkerId(readPositionWorkerId), { agentId, seq })
             }
             const timelineReadPosition = createMemo(() => ({
               get: readPositionGet,
@@ -1512,11 +1519,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
               activateSource: () => activateTabSource(agent()),
             })
             let releaseViewportReader: (() => void) | undefined
+            let registeredApi: ChatScrollApi | undefined
             onCleanup(() => {
               releaseViewportReader?.()
-              agentScrollStates.delete(agentId)
-              agentScrollToBottoms.delete(agentId)
-              chatHandlers.delete(agentId)
+              if (registeredApi && chatHandlers.get(agentId)?.api === registeredApi) {
+                chatHandlers.delete(agentId)
+                setScrollApiVersion(value => value + 1)
+              }
             })
             return (
               <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: agentTab()?.id !== agentId }}>
@@ -1577,15 +1586,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       onScrollApiReady={(api) => {
                         releaseViewportReader?.()
                         releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
-                        agentScrollStates.set(agentId, api.getScrollState)
-                        agentScrollToBottoms.set(agentId, api.forceScrollToBottom)
-                        chatHandlers.set(agentId, api)
-                        if (artifactOriginSeek()?.agentId === agentId)
-                          setScrollApiVersion(value => value + 1)
-                        if (agentTab()?.id === agentId) {
-                          getScrollStateRef.set(api.getScrollState)
-                          forceScrollToBottomRef.set(api.forceScrollToBottom)
-                        }
+                        registeredApi = api
+                        chatHandlers.set(agentId, { tileId, api })
+                        setScrollApiVersion(value => value + 1)
                       }}
                       {...optionalProp('messageContext', messages())}
                       tabTitle={agentTabTitle}
@@ -2225,14 +2228,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const withReaderInput = <Args extends unknown[], Result>(
       handler: (...args: Args) => Result,
     ): ((...args: Args) => Result) => (...args: Args) => {
-      chatHandlers.get(agentId())?.noteReaderInput()
+      chatHandlers.get(agentId())?.api.noteReaderInput()
       return handler(...args)
     }
     return (
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
-          suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.isOutlineOpen() === true}
-          onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.noteScrollRange()}
+          suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
+          onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.api.noteScrollRange()}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}
@@ -2337,13 +2340,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // steerable QUESTION_ANSWER) can run first, open the approval dialog
     // directly with no Worker round trip.
     if (!offered && snapshot.processRecovery) {
-      chatHandlers.get(agentId)?.noteReaderInput()
+      chatHandlers.get(agentId)?.api.noteReaderInput()
       requestInputRecovery(agentId, snapshot.processRecovery)
       return
     }
     if (!offered && snapshot.pauseReason === AgentInputQueuePauseReason.UNSPECIFIED)
       return
-    chatHandlers.get(agentId)?.noteReaderInput()
+    chatHandlers.get(agentId)?.api.noteReaderInput()
     state.setAdvanceInFlight(true)
     try {
       const updated = await queueOps.advanceInputQueue(agentId)
@@ -2363,7 +2366,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const focusedChatHandler = () => {
     const tab = resolveFocusedTab()
     return tab?.type === TabType.AGENT
-      ? chatHandlers.get(tab.id)
+      ? chatHandlers.get(tab.id)?.api
       : undefined
   }
 

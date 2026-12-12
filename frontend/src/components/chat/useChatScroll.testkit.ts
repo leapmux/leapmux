@@ -156,6 +156,7 @@ export function makeScrollContext(overrides: Partial<ScrollContext> = {}): Scrol
     followTail: () => {},
     leaveFollow: () => {},
     checkPosition: () => {},
+    beginScrollCommand: () => {},
     cancelScrollAnimation: () => {},
     retakeScrollControl: () => {},
     rebase: () => {},
