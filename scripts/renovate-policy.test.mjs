@@ -7,7 +7,7 @@ import { describe, expect, it, setSystemTime } from 'bun:test'
 import { SECURITY_BRANCHES } from './check-dependency-age.mjs'
 import { renovateModule as engine } from './renovate-engine.mjs'
 import { postUpgrade } from './renovate-post-upgrade.mjs'
-import { prepareTauriSecurity, securityCompanions } from './renovate-prepare.mjs'
+import { prepareTauriAlignedRules, prepareTauriSecurity, securityCompanions } from './renovate-prepare.mjs'
 import { securityReleaseAgeMs } from './renovate-release-age.mjs'
 import { TEST_IMAGE_KEYS } from './reverse-proxy-examples.mjs'
 import { crateIndexResponse, isCrateIndexRead } from './test-support.mjs'
@@ -684,5 +684,179 @@ describe('renovate policy with the pinned engine', () => {
     }, false)
     expect(body).toBe(table)
     expect(smartTruncate(body, 58000)).toBe(table)
+  })
+  it('groups prepared gtk updates into renovate/tauri for routine bumps and renovate/security for security bumps', async () => {
+    const cargoManifestText = '[dependencies]\ntauri = "=2.12.7"\n\n[target.\'cfg(target_os = "linux")\'.dependencies]\ngtk = "0.18"\n'
+    const baseline = {
+      npm: { '@tauri-apps/api': '2.12.5' },
+      cargo: { tauri: '2.12.7' },
+    }
+    const request = async url => isCrateIndexRead(url)
+      ? crateIndexResponse([
+          { vers: '2.12.7', pubtime: '2026-01-01T00:00:00Z' },
+          { vers: '2.13.0', pubtime: '2026-01-01T00:00:00Z' },
+        ])
+      : Response.json({
+          dependencies: [
+            {
+              crate_id: 'gtk',
+              req: '^0.19',
+              kind: 'normal',
+              optional: false,
+              target: 'cfg(target_os = "linux")',
+            },
+          ],
+        })
+    const routineRules = await prepareTauriAlignedRules({
+      baseline,
+      cargoManifestText,
+      policy,
+      now: Date.parse('2026-02-01T00:00:00Z'),
+      request,
+    })
+    const routineConfig = mergeChildConfig(getConfig(), {
+      ...policy,
+      packageRules: [
+        ...policy.packageRules,
+        ...routineRules,
+      ],
+    })
+    const routine = await branchifyUpgrades({
+      ...routineConfig,
+      errors: [],
+      warnings: [],
+      repoIsOnboarded: true,
+    }, {
+      bun: [
+        {
+          packageFile: 'frontend/package.json',
+          deps: [
+            {
+              depName: '@tauri-apps/api',
+              packageName: '@tauri-apps/api',
+              datasource: 'npm',
+              currentValue: '2.12.5',
+              updates: [
+                { updateType: 'minor', newValue: '2.13.0', newVersion: '2.13.0' },
+              ],
+            },
+          ],
+        },
+      ],
+      cargo: [
+        {
+          packageFile: 'desktop/rust/Cargo.toml',
+          deps: [
+            {
+              depName: 'tauri',
+              packageName: 'tauri',
+              datasource: 'crate',
+              currentValue: '=2.12.7',
+              updates: [
+                { updateType: 'minor', newValue: '=2.13.0', newVersion: '2.13.0' },
+              ],
+            },
+            {
+              depName: 'gtk',
+              packageName: 'gtk',
+              datasource: 'crate',
+              currentValue: '0.18',
+              currentVersion: '0.18.2',
+              isSingleVersion: true,
+              updates: [
+                { updateType: 'minor', newValue: '0.19', newVersion: '0.19.0' },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const routineBranches = routine.branches.filter(branch => !branch.isLockFileMaintenance)
+    expect(routineBranches).toHaveLength(1)
+    expect(routineBranches[0].branchName).toBe('renovate/tauri')
+    expect(routineBranches[0].prTitle).toBe('chore(deps): Update Tauri')
+    expect(routineBranches[0].upgrades.map(upgrade => upgrade.depName).sort()).toEqual([
+      '@tauri-apps/api',
+      'gtk',
+      'tauri',
+    ])
+
+    const securityTargets = { '@tauri-apps/api': '2.13.0', 'tauri': '2.13.0' }
+    const securityRules = [
+      ...securityCompanions(securityTargets, policy.vulnerabilityAlerts),
+      ...(await prepareTauriAlignedRules({
+        baseline,
+        cargoManifestText,
+        securityTargets,
+        policy,
+        now: Date.parse('2026-02-01T00:00:00Z'),
+        request,
+      })),
+    ]
+    const securityConfig = mergeChildConfig(getConfig(), {
+      ...policy,
+      packageRules: [
+        ...policy.packageRules,
+        ...securityRules,
+      ],
+    })
+    const security = await branchifyUpgrades({
+      ...securityConfig,
+      errors: [],
+      warnings: [],
+      repoIsOnboarded: true,
+    }, {
+      bun: [
+        {
+          packageFile: 'frontend/package.json',
+          deps: [
+            {
+              depName: '@tauri-apps/api',
+              packageName: '@tauri-apps/api',
+              datasource: 'npm',
+              currentValue: '2.12.5',
+              updates: [
+                { updateType: 'minor', newValue: '2.13.0', newVersion: '2.13.0' },
+              ],
+            },
+          ],
+        },
+      ],
+      cargo: [
+        {
+          packageFile: 'desktop/rust/Cargo.toml',
+          deps: [
+            {
+              depName: 'tauri',
+              packageName: 'tauri',
+              datasource: 'crate',
+              currentValue: '=2.12.7',
+              updates: [
+                { updateType: 'minor', newValue: '=2.13.0', newVersion: '2.13.0' },
+              ],
+            },
+            {
+              depName: 'gtk',
+              packageName: 'gtk',
+              datasource: 'crate',
+              currentValue: '0.18',
+              currentVersion: '0.18.2',
+              isSingleVersion: true,
+              updates: [
+                { updateType: 'minor', newValue: '0.19', newVersion: '0.19.0' },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const securityBranches = security.branches.filter(branch => !branch.isLockFileMaintenance)
+    expect(securityBranches).toHaveLength(1)
+    expect(securityBranches[0].branchName).toBe('renovate/security')
+    expect(securityBranches[0].upgrades.map(upgrade => upgrade.depName).sort()).toEqual([
+      '@tauri-apps/api',
+      'gtk',
+      'tauri',
+    ])
   })
 })

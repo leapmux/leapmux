@@ -56,6 +56,18 @@ describe('readTauriVersions', () => {
     expect(versions.npm).toEqual({ '@tauri-apps/api': '2.11.1' })
     expect(versions.occurrences.npm['@tauri-apps/api']).toEqual(['2.10.1', '2.11.1'])
   })
+  it('still rejects a lockfile that matches neither the proposed nor the fallback manifest', () => {
+    expect(() => tauriVersions(
+      JSON.stringify({
+        packages: {
+          '@tauri-apps/api': ['@tauri-apps/api@2.12.0'],
+        },
+      }),
+      '[[package]]\nname = "tauri"\nversion = "2.10.0"\n',
+      '[dependencies]\ntauri = "=2.12.0"\n',
+      { fallbackCargoManifestText: '[dependencies]\ntauri = "=2.11.0"\n' },
+    )).toThrow('Cannot identify the direct locked Tauri version for tauri.')
+  })
 })
 
 function tauriFixture({ core = false, proposedCore = '2.11.0', gtk = null } = {}) {
@@ -312,6 +324,80 @@ describe('reconcileTauri', () => {
     expect(linuxDependencies(resolvedManifests[0])).toEqual({ gtk: '0.19' })
     const cargo = readFileSync(resolve(proposed, 'desktop/rust/Cargo.toml'), 'utf8')
     expect(cargo).toBe('[dependencies]\ntauri = "=2.12.0"\ntauri-plugin-opener = "=2.7.0"\n\n[target.\'cfg(target_os = "linux")\'.dependencies]\n# Follows Tauri.\ngtk = "0.19"\n')
+  })
+  it('recovers and aligns gtk when Cargo.toml moved ahead of a stale Cargo.lock', async () => {
+    const { proposed, trusted, lock } = tauriFixture({ core: true, proposedCore: '2.11.0', gtk: '0.18' })
+    // Simulate Renovate bumping tauri to =2.12.0 while Cargo.lock stays on 2.11.0
+    // because cargo update failed on the gtk 0.18 vs 0.19 conflict.
+    writeFileSync(
+      resolve(trusted, 'desktop/rust/Cargo.toml'),
+      '[dependencies]\ntauri = "=2.11.0"\ntauri-plugin-opener = "=2.5.0"\n\n[target.\'cfg(target_os = "linux")\'.dependencies]\n# Follows Tauri.\ngtk = "0.18"\n',
+    )
+    writeFileSync(
+      resolve(proposed, 'desktop/rust/Cargo.toml'),
+      '[dependencies]\ntauri = "=2.12.0"\ntauri-plugin-opener = "=2.5.0"\n\n[target.\'cfg(target_os = "linux")\'.dependencies]\n# Follows Tauri.\ngtk = "0.18"\n',
+    )
+    writeFileSync(
+      resolve(proposed, 'desktop/rust/Cargo.lock'),
+      '[[package]]\nname = "tauri"\nversion = "2.11.0"\n[[package]]\nname = "tauri-plugin-opener"\nversion = "2.5.0"\n',
+    )
+    writeFileSync(resolve(proposed, 'frontend/package.json'), JSON.stringify({
+      dependencies: {
+        '@tauri-apps/api': '2.12.0',
+        '@tauri-apps/plugin-opener': '2.5.0',
+      },
+    }))
+    writeFileSync(resolve(proposed, 'frontend/bun.lock'), lock('2.5.0', '2.12.0'))
+    const calls = []
+    const resolvedManifests = []
+    await reconcileTauri({
+      root: proposed,
+      trusted,
+      upgrades: [
+        { depName: '@tauri-apps/api', newVersion: '2.12.0' },
+        { depName: 'tauri', newVersion: '2.12.0' },
+      ],
+      request: async (url) => {
+        if (isCrateIndexRead(url)) {
+          return crateIndexResponse((url.includes('plugin-opener')
+            ? ['2.5.0']
+            : ['2.11.0', '2.12.0']).map(vers => ({ vers, pubtime: publishedAt })))
+        }
+        if (!url.includes('/dependencies')) {
+          return Response.json({
+            time: Object.fromEntries((url.includes('plugin-opener')
+              ? ['2.5.0']
+              : ['2.11.0', '2.12.0']).map(version => [version, publishedAt])),
+          })
+        }
+        const core = /\/crates\/tauri\/([^/]+)\/dependencies$/.exec(url)?.[1]
+        return Response.json({
+          dependencies: core
+            ? [
+                {
+                  crate_id: 'gtk',
+                  req: core === '2.12.0'
+                    ? '^0.19'
+                    : '^0.18',
+                  kind: 'normal',
+                  optional: false,
+                  target: 'cfg(target_os = "linux")',
+                },
+              ]
+            : [],
+        })
+      },
+      run: (command) => {
+        calls.push(command)
+        if (command === 'cargo') {
+          resolvedManifests.push(readFileSync(resolve(proposed, 'desktop/rust/Cargo.toml'), 'utf8'))
+          writeFileSync(resolve(proposed, 'desktop/rust/Cargo.lock'), '[[package]]\nname = "tauri"\nversion = "2.12.0"\n[[package]]\nname = "tauri-plugin-opener"\nversion = "2.5.0"\n')
+        }
+      },
+    })
+    expect(calls).toEqual(['cargo'])
+    expect(linuxDependencies(resolvedManifests[0])).toEqual({ gtk: '0.19' })
+    expect(readFileSync(resolve(proposed, 'desktop/rust/Cargo.toml'), 'utf8')).toContain('gtk = "0.19"')
   })
   it('keeps the gtk requirement when the planned tauri crate gives the same one', async () => {
     const { proposed, result, resolvedManifests } = moveCore(() => '^0.18')

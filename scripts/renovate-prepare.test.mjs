@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { prepareAuthorized, prepareTauriSecurity, securityCompanions, solidRefreshCompatibilityRule } from './renovate-prepare.mjs'
+import { prepareAuthorized, prepareTauriAlignedRules, prepareTauriSecurity, securityCompanions, solidRefreshCompatibilityRule } from './renovate-prepare.mjs'
 import { matchesCargoRequirement } from './renovate-tauri-releases.mjs'
 import { crateIndexResponse, isCrateIndexRead } from './test-support.mjs'
 
@@ -432,5 +432,167 @@ describe('prepareAuthorized', () => {
       readers: injected,
     })).toEqual(empty)
     expect(injected.calls).toEqual([])
+  })
+})
+
+describe('prepareTauriAlignedRules', () => {
+  const cargoManifest = (gtk = '0.18') => `[dependencies]\ntauri = "=2.12.7"\n${gtk === null
+    ? ''
+    : `\n[target.'cfg(target_os = "linux")'.dependencies]\ngtk = "${gtk}"\n`}`
+  const tauriBaseline = {
+    npm: { '@tauri-apps/api': '2.12.5' },
+    cargo: { tauri: '2.12.7' },
+  }
+  const crateRequest = (releases, gtkByVersion) => async (url) => {
+    if (isCrateIndexRead(url)) {
+      return crateIndexResponse(releases.map(release => ({
+        vers: release.version,
+        yanked: release.yanked === true,
+        pubtime: release.publishedAt ?? old,
+      })))
+    }
+    const version = /\/crates\/tauri\/([^/]+)\/dependencies$/.exec(url)?.[1]
+    const req = version && gtkByVersion[version]
+    return Response.json({
+      dependencies: req
+        ? [
+            {
+              crate_id: 'gtk',
+              req,
+              kind: 'normal',
+              optional: false,
+              target: 'cfg(target_os = "linux")',
+            },
+          ]
+        : [],
+    })
+  }
+
+  it('emits a Tauri-grouped gtk rule when the eligible same-major tauri release bumps gtk', async () => {
+    const rules = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest('0.18'),
+      policy: config,
+      now,
+      request: crateRequest([
+        { version: '2.12.7' },
+        { version: '2.13.0' },
+        { version: '3.0.0' },
+      ], {
+        '2.12.7': '^0.18',
+        '2.13.0': '^0.19',
+        '3.0.0': '^0.20',
+      }),
+    })
+    expect(rules).toEqual([
+      {
+        matchManagers: ['cargo'],
+        matchFileNames: ['desktop/rust/Cargo.toml'],
+        matchPackageNames: ['gtk'],
+        enabled: true,
+        groupName: 'Tauri',
+        groupSlug: 'tauri',
+        groupSingleUpdates: true,
+        separateMajorMinor: false,
+        dependencyDashboardApproval: false,
+        allowedVersions: '^0.19',
+      },
+    ])
+  })
+
+  it('emits nothing when gtk already matches, when tauri is too young, or when only a new major exists', async () => {
+    const sameGtk = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest('0.18'),
+      policy: config,
+      now,
+      request: crateRequest([
+        { version: '2.12.7' },
+        { version: '2.12.8' },
+      ], {
+        '2.12.8': '^0.18',
+      }),
+    })
+    expect(sameGtk).toEqual([])
+
+    const tooYoung = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest('0.18'),
+      policy: config,
+      now,
+      request: crateRequest([
+        { version: '2.12.7' },
+        { version: '2.13.0', publishedAt: '2026-10-25T00:00:00Z' },
+      ], {
+        '2.13.0': '^0.19',
+      }),
+    })
+    expect(tooYoung).toEqual([])
+
+    const majorOnly = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest('0.18'),
+      policy: config,
+      now,
+      request: crateRequest([
+        { version: '2.12.7' },
+        { version: '3.0.0' },
+      ], {
+        '3.0.0': '^0.20',
+      }),
+    })
+    expect(majorOnly).toEqual([])
+  })
+
+  it('emits nothing when Cargo.toml declares no gtk or the target tauri release drops gtk', async () => {
+    let called = false
+    const noDecl = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest(null),
+      policy: config,
+      now,
+      request: async () => {
+        called = true
+        throw new Error('unexpected network read')
+      },
+    })
+    expect(noDecl).toEqual([])
+    expect(called).toBe(false)
+
+    const dropped = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest('0.18'),
+      policy: config,
+      now,
+      request: crateRequest([
+        { version: '2.12.7' },
+        { version: '2.13.0' },
+      ], {}),
+    })
+    expect(dropped).toEqual([])
+  })
+
+  it('emits a security rule for gtk when securityTargets moves tauri to a new gtk requirement', async () => {
+    const rules = await prepareTauriAlignedRules({
+      baseline: tauriBaseline,
+      cargoManifestText: cargoManifest('0.18'),
+      securityTargets: { '@tauri-apps/api': '2.13.0', 'tauri': '2.13.0' },
+      policy: config,
+      now,
+      request: crateRequest([], {
+        '2.13.0': '^0.19',
+      }),
+    })
+    expect(rules).toEqual([
+      {
+        matchManagers: ['cargo'],
+        matchFileNames: ['desktop/rust/Cargo.toml'],
+        matchPackageNames: ['gtk'],
+        enabled: true,
+        allowedVersions: '^0.19',
+        isVulnerabilityAlert: true,
+        force: policy,
+      },
+    ])
   })
 })
