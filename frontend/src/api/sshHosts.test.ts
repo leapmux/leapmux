@@ -769,14 +769,25 @@ describe('sshHosts gateway-Worker API', () => {
       }
       else if (change === 'edit') {
         sshHostsStore.setGatewayHosts('gw', [
-          makeHost('h1', { target: 'changed' }),
+          {
+            ...host,
+            config: { ...host.config!, target: 'changed' },
+          },
         ])
+      }
+      else if (change === 'refusal') {
+        mocks.fatalCloseInfo.mockReturnValue({ code: 4003, reason: 'refused' })
       }
       else {
         valid = false
       }
       guard.resolve()
-      await expect(pending).rejects.toThrow()
+      if (change === 'refusal')
+        await expect(pending).rejects.toMatchObject({ source: 'transport', fatal: true })
+      else if (change === 'edit' || change === 'scope')
+        await expect(pending).rejects.toThrow('The SSH connection changed')
+      else
+        await expect(pending).rejects.toThrow('SSH connect attempt was canceled or superseded')
       expect(send).not.toHaveBeenCalled()
       expect(bridge.cancelSpy).toHaveBeenCalledOnce()
       expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-1' })

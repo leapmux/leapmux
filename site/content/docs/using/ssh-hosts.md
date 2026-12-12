@@ -115,13 +115,33 @@ In the **Workers** sidebar, choose the action for the connection that failed.
 
 A manual SSH attempt replaces automatic retry. If the machine is still starting or the attempt fails, check the error and try again when the host is ready. Use **Verify key** to review an unknown or changed host key before connecting.
 
+### When to reset an SSH Worker’s registration
+
+After a reboot or a network outage, use **Reconnect SSH**. An offline Worker can still have a valid registration. Reconnecting lets you return to agents and shells that are still running.
+
+A reset helps when the remote Worker still has its credentials but the Hub no longer has the matching record. For example, restoring the Hub from a backup taken before you registered the Worker can leave the two out of sync. The gateway can reach the machine over SSH, but the Hub no longer recognizes the Worker.
+
+When you connect from the **Workers** sidebar and the Hub reports that the registration is missing, LeapMux asks **Reset SSH Worker registration?**
+
 {{< callout type="warning" >}}
-**Resetting registration stops the remote Worker and ends its running agents and shells.** If the Hub cannot find the registration during a sidebar connection, check the host, endpoint and gateway in the warning. Choose **Cancel** to leave the registration alone. To replace it, choose **Reset registration** and then **Confirm?**. LeapMux checks the Hub again. If the registration is still missing, a fresh SSH connection can prompt for credentials and interrupt the bridge. The reset clears the old credentials. If registration fails, the Worker may stay stopped. If the reply is lost, check the Worker before trying again.
+**A reset stops the remote Worker and ends its running agents and shells.** It clears the Worker’s old credentials and tries to register the Worker again. If registration fails, the Worker may stay stopped.
 {{< /callout >}}
+
+1. Check that you’re connected to the intended Hub. Verify the host, SSH target and gateway shown in the dialog.
+2. Choose **Cancel** if you need to keep work running or you’re unsure why the registration is missing. Cancel leaves the registration unchanged.
+3. If you’re ready to stop the Worker and replace its registration, select **Reset registration**, then **Confirm?**.
+
+LeapMux checks the Hub again. If the Hub finds the registration or the check fails, LeapMux skips the reset. If the registration is still missing, the gateway opens a fresh SSH connection. This can interrupt the existing bridge and prompt for SSH credentials before registration starts.
+
+If you lose the connection before you see the result, check the **Workers** list and the remote Worker’s status before trying again. The reset may already have succeeded.
+
+### Removing an SSH host
 
 {{< callout type="warning" >}}
 **Removing an SSH host deregisters its linked Worker by default.** When the remote Worker is connected, deregistration tells it to exit and ends its running remote agents and terminals — even if **Stop remote Worker daemon** is unchecked. Clear **Deregister linked LeapMux Worker** in the UI (or pass `--keep-worker` in the CLI) if you want to remove only the saved SSH entry.
 {{< /callout >}}
+
+### What each action does
 
 | Action | UI | CLI | SSH bridge | Remote agents & shells | Hub Worker record |
 | --- | --- | --- | --- | --- | --- |

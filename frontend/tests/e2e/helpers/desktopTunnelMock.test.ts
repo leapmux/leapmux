@@ -315,13 +315,19 @@ describe('installDesktopTunnelBackend', () => {
     await expect(invoke('reset_local_worker', { resetEpoch: 1 })).resolves.toEqual({ resetEpoch: 2 })
     await expect(invoke('get_runtime_state')).resolves.toMatchObject({ localWorkerRunning: false, localWorkerId: '' })
     expect(initial.instanceId).toBeTruthy()
-    for (const args of [
-      {},
-      account,
-      { ...account, resetEpoch: 1 },
-      { expectedUserId: 'other', resetEpoch: 2 },
-    ]) {
-      await expect(invoke('reconcile_local_worker', args)).rejects.toThrow()
+    for (const [args, reason] of [
+      [{}, 'missing local worker account'],
+      [account, 'stale local worker reset epoch'],
+      [
+        { ...account, resetEpoch: 1 },
+        'stale local worker reset epoch',
+      ],
+      [
+        { expectedUserId: 'other', resetEpoch: 2 },
+        'local worker account mismatch',
+      ],
+    ] as const) {
+      await expect(invoke('reconcile_local_worker', args)).rejects.toThrow(reason)
       await expect(invoke('get_local_worker_status', account)).resolves.toMatchObject({ enabled: true, workerId: '', instanceId: '' })
     }
     const next = await invoke('reconcile_local_worker', { ...account, resetEpoch: 2 }) as { instanceId: string }

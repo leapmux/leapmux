@@ -2531,6 +2531,8 @@ describe('desktop local worker', () => {
     workerId: 'wrk-live',
     instanceId: 'run-1',
   })
+  const instanceChanged = 'The local Worker instance changed'
+  const invalidSession = 'Could not read the desktop local Worker session'
 
   it('blocks wake on web, mobile and retired scopes, including during reset', async () => {
     const scope = makeScope('usr-1')
@@ -2562,11 +2564,11 @@ describe('desktop local worker', () => {
       expect(wake).not.toHaveBeenCalled()
       reset.resolve({ resetEpoch: 2 })
       await resetting
-      await expect(pending).rejects.toThrow()
+      await expect(pending).rejects.toThrow(instanceChanged)
       await expect(platformBridge.wakeLocalWorkerReconnect({
         ...scope,
         signal: AbortSignal.abort(),
-      }, 'wrk-live', 'run-1')).rejects.toThrow()
+      }, 'wrk-live', 'run-1')).rejects.toMatchObject({ name: 'AbortError' })
       expect(wake).not.toHaveBeenCalled()
     }
     finally {
@@ -2595,30 +2597,28 @@ describe('desktop local worker', () => {
     try {
       const wake = () => platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
       await platformBridge.getLocalWorkerStatus(scope)
-      await expect(platformBridge.wakeLocalWorkerReconnect(scope, ' ', 'run-1')).rejects.toThrow()
-      await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', '')).rejects.toThrow()
-      await expect(platformBridge.wakeLocalWorkerReconnect(makeScope('usr-1'), 'wrk-live', 'run-1')).rejects.toThrow()
-      for (const invalid of [
-        { enabled: false },
-        { state: 'starting' },
-        { state: 'error' },
-        { workerId: 'other' },
-        { instanceId: 'run-2' },
-        { instanceId: undefined },
-        { instanceId: 1 },
-        { resetEpoch: 2 },
-        ...[
-          0,
-          -1,
-          1.5,
-          Number.MAX_SAFE_INTEGER + 1,
-        ].map(resetEpoch => ({ resetEpoch })),
-      ]) {
+      await expect(platformBridge.wakeLocalWorkerReconnect(scope, ' ', 'run-1')).rejects.toThrow(instanceChanged)
+      await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', '')).rejects.toThrow(instanceChanged)
+      await expect(platformBridge.wakeLocalWorkerReconnect(makeScope('usr-1'), 'wrk-live', 'run-1')).rejects.toThrow('The account changed')
+      for (const [field, value, reason] of [
+        ['enabled', false, instanceChanged],
+        ['state', 'starting', instanceChanged],
+        ['state', 'error', instanceChanged],
+        ['workerId', 'other', instanceChanged],
+        ['instanceId', 'run-2', instanceChanged],
+        ['resetEpoch', 2, instanceChanged],
+        ['instanceId', undefined, invalidSession],
+        ['instanceId', 1, invalidSession],
+        ['resetEpoch', 0, invalidSession],
+        ['resetEpoch', -1, invalidSession],
+        ['resetEpoch', 1.5, invalidSession],
+        ['resetEpoch', Number.MAX_SAFE_INTEGER + 1, invalidSession],
+      ] as const) {
         listing = {
           ...live(),
-          ...invalid,
+          [field]: value,
         }
-        await expect(wake()).rejects.toThrow()
+        await expect(wake()).rejects.toThrow(reason)
         expect(localWorkerStatus()).toEqual(live())
       }
       listing = {
@@ -2763,18 +2763,18 @@ describe('desktop local worker', () => {
     try {
       await platformBridge.getLocalWorkerStatus(scope)
       const run = () => platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
-      for (const invalid of [
-        { instanceId: 'run-2' },
-        { instanceId: '' },
-        { workerId: '' },
-        { resetEpoch: 2 },
-        { state: 'unknown' },
-      ]) {
+      for (const [field, value, reason] of [
+        ['instanceId', 'run-2', instanceChanged],
+        ['instanceId', '', instanceChanged],
+        ['workerId', '', instanceChanged],
+        ['resetEpoch', 2, instanceChanged],
+        ['state', 'unknown', invalidSession],
+      ] as const) {
         response = {
           ...live(),
-          ...invalid,
+          [field]: value,
         }
-        await expect(run()).rejects.toThrow()
+        await expect(run()).rejects.toThrow(reason)
       }
       response = new Error('sidecar closed')
       await expect(run()).rejects.toThrow(/sidecar closed/)
@@ -2788,8 +2788,8 @@ describe('desktop local worker', () => {
         instanceId: 'run-2',
       })
       read.resolve(live())
-      await expect(pending).rejects.toThrow()
-      await expect(run()).rejects.toThrow()
+      await expect(pending).rejects.toThrow(instanceChanged)
+      await expect(run()).rejects.toThrow(instanceChanged)
       expect(wake).not.toHaveBeenCalled()
     }
     finally {

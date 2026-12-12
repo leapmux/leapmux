@@ -25,6 +25,7 @@ import {
 } from './helpers/api'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import {
   startDesktopSidecarFixture,
@@ -34,6 +35,7 @@ import { settleTransitions } from './helpers/frames'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
@@ -194,7 +196,8 @@ async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: 
   const section = await openWorkersSidebar(page, server.adminToken)
   const row = await connectSshHostViaDialog(page, section, server.alias, name, { expectHostKeyPrompt: true })
   const id = await row.getAttribute('data-ssh-host-id')
-  expect(id).toBeTruthy()
+  if (!id)
+    throw new Error('The connected Worker row has no SSH host ID.')
   const channel = await getTestChannel(server.hubUrl, server.adminToken)
   const snapshot = async () => {
     const list = await channel.callWorker(server.workerId, SshHostService.method.listSshHosts, {})
@@ -217,6 +220,7 @@ async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: 
   return {
     section,
     row,
+    hostId: id,
     snapshot,
     initial,
     terminalId,
@@ -242,18 +246,21 @@ async function expectConfirmationContrast(button: Locator, state: string) {
 test.describe('SSH hosts (UI and CLI)', () => {
   test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
     const name = 'Build box with a long name on a remote network'
-    const { section, row, snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
+    const { section, row, hostId, snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
     await force()
-    const recovered = async (previous: bigint) => {
-      await expect.poll(async () => {
+    const waitForRecovery = async (previous: bigint) => {
+      const generation = await retryUntilPass(async () => {
         const current = await snapshot()
-        return current.workerId === initial.workerId && current.generation > previous && current.state === SshHostState.CONNECTED
-      }).toBe(true)
+        expect(current.workerId).toBe(initial.workerId)
+        expect(current.generation).toBeGreaterThan(previous)
+        expect(current.state).toBe(SshHostState.CONNECTED)
+        return current.generation
+      })
       await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      return generation
     }
-    await recovered(initial.generation)
+    const healthyGeneration = await waitForRecovery(initial.generation)
     await verifyOriginalShell(page, terminalId, 'HEALTHY')
-    const healthy = await snapshot()
     await openSshRowMenu(section, name)
     await page.keyboard.press('Escape')
     await expect(row.getByRole('menuitem', { name: 'Disconnect SSH' })).toBeHidden()
@@ -269,16 +276,15 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await page.keyboard.press('Tab')
     await expect(retry).toBeFocused()
     await page.keyboard.press('Space')
-    await recovered(healthy.generation)
+    await waitForRecovery(healthyGeneration)
     await expect(row.locator('button[aria-expanded]')).toBeFocused()
     await verifyOriginalShell(page, terminalId, 'RESUMED')
 
     // The saved SSH host outlives its linked Worker and keeps keyboard focus.
-    const hostId = await row.getAttribute('data-ssh-host-id')
-    expect(hostId).toBeTruthy()
+    await expect(row).toHaveAttribute('data-ssh-host-id', hostId)
     await row.locator('button[aria-expanded]').focus()
     await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, initial.workerId)
-    const saved = section.locator(`[data-testid="ssh-host-row"][data-ssh-host-id="${hostId}"]:visible`)
+    const saved = section.locator(`[data-testid="ssh-host-row"][data-ssh-host-id="${cssAttributeValue(hostId)}"]:visible`)
     await expect(saved.locator('button[aria-expanded]')).toBeFocused()
   })
 
@@ -345,11 +351,11 @@ test.describe('SSH hosts (UI and CLI)', () => {
       throw new Error('The unreachable SSH host has no connection status.')
     await retry.focus()
     await page.keyboard.press('Enter')
-    await expect.poll(async () => {
-      const after = await readHost()
-      return after?.status?.state === SshHostState.ERROR
-        && after.status.generation > before.generation
-    }).toBe(true)
+    await retryUntilPass(async () => {
+      const after = (await readHost())?.status
+      expect(after?.state).toBe(SshHostState.ERROR)
+      expect(after?.generation).toBeGreaterThan(before.generation)
+    })
   })
 
   test('asks before resetting only a disposable SSH registration and rechecks before sending', async ({ page, server }, testInfo) => {
@@ -415,15 +421,19 @@ test.describe('SSH hosts (UI and CLI)', () => {
     expect(confirmed.generation).toBe(canceled.generation + 1n)
     await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
     await expect(dialog).toBeHidden()
-    await expect.poll(async () => {
+    const next = await retryUntilPass(async () => {
       const current = await snapshot()
-      return current.workerId !== initial.workerId && current.state === SshHostState.CONNECTED
-    }).toBe(true)
-    const next = await snapshot()
+      expect(current.workerId).not.toBe(initial.workerId)
+      expect(current.state).toBe(SshHostState.CONNECTED)
+      return current
+    })
     expect(next.generation).toBe(confirmed.generation + 1n)
     expect(checks).toBe(3)
-    await expect.poll(async () => (await listWorkersViaAPI(server.hubUrl, server.adminToken)).some(w => w.id === next.workerId && w.online)).toBe(true)
-    await expect(page.locator(`[data-worker-id="${next.workerId}"]:visible [data-status="connected"]`)).toBeVisible()
+    await retryUntilPass(async () => {
+      const workers = await listWorkersViaAPI(server.hubUrl, server.adminToken)
+      expect(workers.find(w => w.id === next.workerId)?.online).toBe(true)
+    })
+    await expect(page.locator(`[data-worker-id="${cssAttributeValue(next.workerId)}"]:visible [data-status="connected"]`)).toBeVisible()
   })
 
   test('connects a zero-install SSH host via config discovery, Test connection, and TOFU verification', async ({ page, server }) => {
@@ -990,7 +1000,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
       const workersSection = await openWorkersSidebar(page, server.adminToken)
       await expect(workersSection.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'Second Gateway' }).first()).toBeVisible()
       const primaryName = workersSection
-        .locator(`[data-testid="worker-row"][data-worker-id="${server.workerId}"]:visible`)
+        .locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(server.workerId)}"]:visible`)
         .getByTestId('worker-name')
       // The row shows an em dash until the primary gateway reports its name.
       await expect(primaryName).toHaveText(/[^\s—]/)

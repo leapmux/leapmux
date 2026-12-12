@@ -5,6 +5,7 @@ import { expect } from '@playwright/test'
 import { escapeRegExp } from '../../src/lib/regexp'
 import { deregisterWorkerViaAPI, listWorkersViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { PHONE_METRICS, touchDown } from './helpers/touch'
@@ -212,7 +213,7 @@ test.describe('Worker Status Indicator', () => {
     const section = sidebarSectionHeader(page, 'workers')
     await expandSidebarSection(section)
     const id = separateHubWorker.workerId
-    const row = section.locator(`[data-worker-id="${id}"]:visible`)
+    const row = section.locator(`[data-worker-id="${cssAttributeValue(id)}"]:visible`)
     await expect(row.locator('[data-status="connected"]')).toBeVisible()
     const counts = await page.evaluateHandle((workerId) => {
       const events = { redial: 0, open: 0 }
@@ -267,7 +268,7 @@ test.describe('Worker Status Indicator', () => {
       await page.getByRole('button', { name: 'Toggle workspaces' }).click()
       const section = sidebarSectionHeader(page, 'workers')
       await expandSidebarSection(section)
-      const row = section.locator(`[data-worker-id="${separateHubWorker.workerId}"]:visible`)
+      const row = section.locator(`[data-worker-id="${cssAttributeValue(separateHubWorker.workerId)}"]:visible`)
       await expect(row.locator('[data-status="connected"]')).toBeVisible()
       await stopWorker(separateHubWorker)
       try {

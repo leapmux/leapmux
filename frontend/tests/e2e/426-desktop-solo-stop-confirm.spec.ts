@@ -17,6 +17,7 @@ import { EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema } from 
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, getUserId, hubRequest, logoutViaAPI, openAgentViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
@@ -843,7 +844,7 @@ test.describe('desktop Distributed local worker', () => {
     await emitDistributedLocalWorkerStatus(page, reconnecting)
     const retry = section.getByRole('button', { name: /^Reconnect for / })
     await expect(retry).toBeVisible()
-    const row = section.locator(`[data-worker-id="${workerId}"]:visible`)
+    const row = section.locator(`[data-worker-id="${cssAttributeValue(workerId)}"]:visible`)
     await row.hover()
     await row.locator('button[aria-expanded]').click()
     await row.getByRole('menuitem', { name: 'Reconnect', exact: true }).click()
