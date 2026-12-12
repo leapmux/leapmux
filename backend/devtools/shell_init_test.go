@@ -779,14 +779,15 @@ func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
 	t.Run("interactive shell without prior compinit preserves existing zcompdump and registers completions", func(t *testing.T) {
 		t.Parallel()
 		zdotdir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
 		dumpPath := filepath.Join(zdotdir, ".zcompdump")
 		sentinelDump := "# sentinel zcompdump content\n"
 		require.NoError(t, os.WriteFile(dumpPath, []byte(sentinelDump), 0o644))
 
+		// Pass -f (NO_RCS) alongside -i so host /etc/zsh/zshrc cannot run its
+		// own compinit before init.zsh is sourced.
 		cmd := exec.CommandContext(
 			testutil.WallClockContext(t),
-			zshPath, "-i", "-c",
+			zshPath, "-f", "-i", "-c",
 			`source "$1" || exit 1
 			 print -r -- "comps=${_comps[leapmux]}:${_comps[lmx]}"
 			 print -r -- "whence=$(whence -w _leapmux)"
@@ -808,11 +809,10 @@ func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
 	t.Run("fresh shell without any zcompdump registers completions without creating zcompdump", func(t *testing.T) {
 		t.Parallel()
 		zdotdir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
 
 		cmd := exec.CommandContext(
 			testutil.WallClockContext(t),
-			zshPath, "-i", "-c",
+			zshPath, "-f", "-i", "-c",
 			`setopt NO_UNSET ERR_EXIT
 			 source "$1"
 			 print -r -- "comps=${_comps[leapmux]}:${_comps[lmx]}"
@@ -830,11 +830,10 @@ func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
 	t.Run("shell with compdef already loaded does not call compinit again and replaces stale autoload stub", func(t *testing.T) {
 		t.Parallel()
 		zdotdir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
 
 		cmd := exec.CommandContext(
 			testutil.WallClockContext(t),
-			zshPath, "-i", "-c",
+			zshPath, "-f", "-i", "-c",
 			`setopt NO_UNSET ERR_EXIT
 			 typeset -A _comps
 			 compdef() { _comps[$2]=$1; _comps[$3]=$1; }
@@ -879,11 +878,10 @@ func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
 		rendered := renderShellInit(pb.SetupShell_SETUP_SHELL_ZSH, userCommandDir(a), missingCompDir, []byte("#compdef leapmux\n"))
 		missingInit := filepath.Join(zdotdir, "init.zsh")
 		require.NoError(t, os.WriteFile(missingInit, rendered, 0o644))
-		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
 
 		cmd := exec.CommandContext(
 			testutil.WallClockContext(t),
-			zshPath, "-i", "-c",
+			zshPath, "-f", "-i", "-c",
 			`compdef() { :; }; source "$1"`,
 			"zsh-test", missingInit,
 		)
