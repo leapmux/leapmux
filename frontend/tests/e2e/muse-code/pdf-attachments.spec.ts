@@ -1,29 +1,87 @@
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
-import { isObject } from '../../../src/lib/jsonPick'
+import { MUSE_WORKFLOW_RECONCILIATION } from '../../../src/components/chat/providers/muse/protocol'
+import { isObject, pickObject } from '../../../src/lib/jsonPick'
 import { withCleanup } from '../helpers/cleanup'
+import { stepRequest } from '../helpers/mockModelScript'
+import { requestRows } from '../helpers/modelRequestBody'
 import { expectNativeOptionValue, nativeModelLastUserText, selectedAgentTabId } from '../helpers/nativeScenario'
+import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { decodeNativeXmlText } from '../helpers/nativeXml'
-import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
+import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
 import { museSubmitResultToolCall } from '../helpers/providerToolCalls'
-import { controlBanner } from '../helpers/ui'
+import { selectRunningChildTask } from '../helpers/runningChildProof'
 import { museTest } from '../muse-fixtures'
+import { readMusePDFToolResult } from './pdfToolResult'
 import { nativeContext } from './scenarios'
-import { MUSE_CHILD_GATE, openMuseChild } from './subagent-common.muse'
+import { MUSE_CHILD_GATE, MUSE_CHILD_TASK, openMuseChild } from './subagent-common.muse'
+
+const PDF_CHILD_SUBMIT_ID = 'child-finished'
+const PDF_CHILD_SUMMARY = 'The PDF read completed.'
+
+async function expectMusePDFChildCompletion(modelScript: ManagedNativeScenarioContext['modelScript'], workflowStep: number) {
+  const status = await modelScript.status()
+  const launch = stepRequest(status, workflowStep)
+  const workflowCalls = launch.response?.toolCalls?.filter(call => call.namespace === 'muse' && call.name === 'workflow') ?? []
+  expect(workflowCalls).toHaveLength(1)
+  const workflowCallId = workflowCalls[0]!.id
+
+  const parent = stepRequest(status, workflowStep + 1)
+  const submissions = status.requests.filter(request => request.response?.toolCalls?.some(call =>
+    call.id === PDF_CHILD_SUBMIT_ID && call.namespace === 'muse' && call.name === 'submit_result'))
+  expect(submissions).toHaveLength(1)
+  expect(status.requests.indexOf(parent)).toBeGreaterThan(status.requests.indexOf(submissions[0]!))
+
+  const input = requestRows(parent.protocol, parent.body)
+  if (!Array.isArray(input))
+    throw new TypeError('The Muse parent request must contain conversation rows.')
+  const receipts = input.filter(isObject).filter(row => row.role === 'user').map(row => row.content).filter(
+    (content): content is string => typeof content === 'string'
+      && content.startsWith(MUSE_WORKFLOW_RECONCILIATION.Open)
+      && content.endsWith(MUSE_WORKFLOW_RECONCILIATION.Close),
+  )
+  expect(receipts).toHaveLength(1)
+  const receipt: unknown = JSON.parse(receipts[0]!.slice(MUSE_WORKFLOW_RECONCILIATION.Open.length, -MUSE_WORKFLOW_RECONCILIATION.Close.length))
+  if (!isObject(receipt))
+    throw new TypeError('The Muse workflow receipt must contain a JSON object.')
+  expect(receipt).toMatchObject({
+    type: MUSE_WORKFLOW_RECONCILIATION.Type,
+    call_id: workflowCallId,
+    latest_failure: null,
+  })
+  const outcome = pickObject(receipt, 'final_summary')
+  if (outcome?.status !== 'completed' || typeof outcome.summary !== 'string')
+    throw new Error('The Muse parent did not receive a completed workflow summary.')
+  const summary: unknown = JSON.parse(outcome.summary)
+  expect(summary).toMatchObject({ summary: PDF_CHILD_SUMMARY, text: PDF_CHILD_SUMMARY })
+}
 
 async function readChildPDF(context: ManagedNativeScenarioContext, directory: string, active: boolean) {
   const { page, modelScript } = context
   const parent = await selectedAgentTabId(page)
+  const workflowStep = active
+    ? (await modelScript.status()).nextStep
+    : undefined
   const release = async () => {
     await modelScript.releaseGateIfHeld(MUSE_CHILD_GATE)
   }
   await withCleanup(async () => {
-    const child = await withPDFChildApprovals(context, () => openMuseChild(context, active), async (id) => {
-      const command = id === parent
-        ? /workflow|host\.agent/i
-        : /MUSE_CHILD_(?:OUTPUT|LATER)/
-      return controlBanner(page).filter({ hasText: command }).isVisible()
+    const spawn = pdfApprovalButton(page, parent, 'host.agent({ input:')
+    const child = await withPDFChildApprovals(context, () => openMuseChild(context, active), async () => {
+      const selected = await selectedAgentTabId(page)
+      if (selected === parent)
+        return spawn
+      const { backgroundTasks } = await readNativeSidebarSnapshot(context, parent)
+      const running = selectRunningChildTask(backgroundTasks, {
+        parentId: parent,
+        rootAgentId: parent,
+        previousChildIds: new Set(),
+        rowText: MUSE_CHILD_TASK,
+      })
+      return running?.childAgentId === selected
+        ? pdfApprovalButton(page, selected, /MUSE_CHILD_(?:OUTPUT|LATER)_%s/)
+        : undefined
     }, release)
     const protocol = 'Workflow child completion protocol'
     await exercisePDFChild(context, {
@@ -56,7 +114,7 @@ async function readChildPDF(context: ManagedNativeScenarioContext, directory: st
       active,
       release,
       ...(active
-        ? { finish: child.finish }
+        ? { finish: child.finish, beforeReadApproval: 'MUSE_CHILD_LATER_%s' }
         : {}),
       matches: marker => ({
         body: [protocol, marker],
@@ -64,10 +122,12 @@ async function readChildPDF(context: ManagedNativeScenarioContext, directory: st
       complete: text => ({
         text,
         toolCalls: [
-          museSubmitResultToolCall('child-finished', 'The PDF read completed.'),
+          museSubmitResultToolCall(PDF_CHILD_SUBMIT_ID, PDF_CHILD_SUMMARY),
         ],
       }),
     })
+    if (workflowStep !== undefined)
+      await expectMusePDFChildCompletion(modelScript, workflowStep)
   }, release)
 }
 
@@ -91,6 +151,7 @@ for (const route of [
         workspaceId: authenticatedEmptyWorkspace.workspaceId,
       })
       const idle = route === 'idle child send'
+      context.readToolResult = readMusePDFToolResult
       const directory = await openPDFWorkspace(context, route === 'nested', {
         optionValues: {
           permissionMode: 'onRequest',

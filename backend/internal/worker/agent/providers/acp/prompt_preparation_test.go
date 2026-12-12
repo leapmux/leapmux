@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -217,16 +218,39 @@ func TestPDFPromptPreparation(t *testing.T) {
 		t.Run(fmt.Sprintf("session=%t", session), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			out := &agenttest.Stdin{}
+			out := &pdfPromptTestStdin{onPrompt: func(blocks []map[string]any) {
+				if assert.Len(t, blocks, 3) {
+					text, _ := blocks[0]["text"].(string)
+					assert.True(t, strings.HasPrefix(text, "Read.\n\n"))
+					assert.NoError(t, agenttest.CheckPDFPrompt(dir, text))
+					assert.Equal(t, "image", blocks[1]["type"])
+					assert.Equal(t, "AQ==", blocks[1]["data"])
+					resource, _ := blocks[2]["resource"].(map[string]any)
+					assert.Equal(t, "body", resource["text"])
+					assert.NotContains(t, resource, "blob")
+				}
+			}}
 			b, _ := newACPTurnBase(t, out)
 			b.SetWorkingDirForTest(dir)
 			pdf := agenttest.PDFAttachment()
 			send := func(files ...*leapmuxv1.Attachment) error {
+				t.Helper()
+				var receipt agent.NativeInputReceipt
+				var err error
 				if session {
-					_, err := b.SendInputForSession("session-1", "Read.", files)
-					return err
+					receipt, err = b.SendInputForSession("session-1", "Read.", files)
+				} else {
+					receipt, err = b.SendInput("Read.", files)
 				}
-				return agenttest.SendInput(b, "Read.", files)
+				if err != nil {
+					assert.Empty(t, receipt)
+					assert.False(t, b.PromptActive())
+					assert.Empty(t, out.String())
+				} else {
+					assert.Equal(t, "session-1", receipt.SessionID)
+					assert.NotEmpty(t, receipt.InputID)
+				}
+				return err
 			}
 			files := []*leapmuxv1.Attachment{pdf, {Filename: "img.png", Data: []byte{1}}, {Filename: "a.txt", Data: []byte("body")}}
 			original, err := b.preparePromptBlocks("session-1", "Read.", files)
@@ -239,8 +263,9 @@ func TestPDFPromptPreparation(t *testing.T) {
 				}
 				return providerkit.ValidateTextAndImageAttachment("test", att)
 			}
-			_, err = b.SendInputForSession("stale", "Read.", files)
-			require.Error(t, err)
+			staleReceipt, err := b.SendInputForSession("stale", "Read.", files)
+			require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+			assert.Empty(t, staleReceipt)
 			require.ErrorContains(t, send(pdf, agenttest.BinaryAttachment()), "archive.bin")
 			require.ErrorContains(t, send(&leapmuxv1.Attachment{Filename: "empty.pdf"}), "empty.pdf")
 			root := filepath.Join(dir, ".leapmux")
@@ -259,17 +284,29 @@ func TestPDFPromptPreparation(t *testing.T) {
 			assert.Empty(t, out.String())
 			require.NoError(t, os.Remove(root))
 			require.NoError(t, send(files...))
-			var frame struct {
-				Params struct {
-					Prompt []map[string]any `json:"prompt"`
-				} `json:"params"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(out.String()), &frame))
-			blocks := frame.Params.Prompt
-			require.Len(t, blocks, 3)
-			require.NoError(t, agenttest.CheckPDFPrompt(dir, blocks[0]["text"].(string)))
-			assert.Equal(t, "image", blocks[1]["type"])
-			assert.Equal(t, "body", blocks[2]["resource"].(map[string]any)["text"])
+			assert.Equal(t, 1, strings.Count(out.String(), "\n"))
 		})
 	}
+}
+
+type pdfPromptTestStdin struct {
+	agenttest.Stdin
+	onPrompt func([]map[string]any)
+}
+
+func (s *pdfPromptTestStdin) Write(data []byte) (int, error) {
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Prompt []map[string]any `json:"prompt"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(data, &frame); err != nil {
+		return 0, err
+	}
+	if frame.Method != MethodSessionPrompt {
+		return 0, fmt.Errorf("unexpected method %q", frame.Method)
+	}
+	s.onPrompt(frame.Params.Prompt)
+	return s.Stdin.Write(data)
 }

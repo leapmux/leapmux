@@ -1,7 +1,6 @@
 package providerkit
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/util/repopaths"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -38,11 +38,8 @@ func pdfEntries(t *testing.T, text, prefix string, names ...string) []string {
 	require.Equal(t, "Attached PDF files. Read the files with your tools if needed.", lines[0])
 	var paths []string
 	for i, name := range names {
-		var entry map[string]string
-		require.NoError(t, json.Unmarshal([]byte(lines[i+1]), &entry))
-		require.Len(t, entry, 2)
-		assert.Equal(t, name, entry["name"])
-		path := entry["path"]
+		path, err := agenttest.PDFMappingPath(lines[i+1], name)
+		require.NoError(t, err)
 		require.True(t, filepath.IsAbs(path))
 		require.Equal(t, fmt.Sprintf("%03d.pdf", i+1), filepath.Base(path))
 		require.Regexp(t, "^[a-z0-9]{13}$", filepath.Base(filepath.Dir(path)))

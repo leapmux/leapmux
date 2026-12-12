@@ -194,10 +194,11 @@ func TestHubClientSendRunsPrepareBeforeTheFrameLeaves(t *testing.T) {
 		assert.Equal(t, command.RequestID, prepared)
 		return fakeReply{}
 	})
-	requestID, replies, err := client.send(context.Background(), "probe", "", nil, func(id string) {
+	requestID, replies, err := client.send(context.Background(), "probe", "", nil, func(id string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		prepared = id
+		return nil
 	})
 	require.NoError(t, err)
 	mu.Lock()
@@ -205,6 +206,25 @@ func TestHubClientSendRunsPrepareBeforeTheFrameLeaves(t *testing.T) {
 	mu.Unlock()
 	_, err = client.await(context.Background(), "probe", replies)
 	require.NoError(t, err)
+}
+
+func TestHubClientSendRejectsTheFrameWhenPrepareRefuses(t *testing.T) {
+	t.Parallel()
+	client, hub, _ := newTestHubClient(t)
+	refused := errors.New("the input route changed")
+	var prepared string
+	requestID, replies, err := client.send(context.Background(), "probe", "", nil, func(id string) error {
+		prepared = id
+		return refused
+	})
+	require.ErrorIs(t, err, refused)
+	require.NotEmpty(t, prepared)
+	assert.Empty(t, requestID)
+	assert.Nil(t, replies)
+	assert.Empty(t, hub.commandsNamed("probe"))
+	client.mu.Lock()
+	assert.NotContains(t, client.pending, prepared)
+	client.mu.Unlock()
 }
 
 func TestHubClientRefusesCommandsAfterClose(t *testing.T) {

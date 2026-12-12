@@ -18,35 +18,31 @@ import { assertPrivateNativePath } from '../helpers/nativePrivatePath'
 import { currentNativeAgent, expectNativeOptionValue, nativeModelConversationTurns, nativeModelLastUserText, nativeTextStep } from '../helpers/nativeScenario'
 import { runNativeToolTurn, waitForNativeToolSteps } from '../helpers/nativeToolExecution'
 import { waitForWorkerConnection } from '../helpers/nativeWorkerRestart'
-import { expectPDFBytes, nextPDFRequest, readPDFPath } from '../helpers/pdfPathProof'
-import { exercisePDFPathSend, exercisePDFPathSteer, expectPDFHistory, openPDFWorkspace, pdfReadStep, pdfRouteTitle, verifyPDFRead } from '../helpers/pdfPathScenario'
+import { containsPDFPath, expectPDFBytes, nextPDFRequest, readPDFPath } from '../helpers/pdfPathProof'
+import { exercisePDFPathSend, exercisePDFPathSteer, expectNoPDFSourceData, expectPDFHistory, openPDFWorkspace, pdfReadStep, pdfRouteTitle, verifyPDFRead } from '../helpers/pdfPathScenario'
 import { queuedInputRow, steerButton } from '../helpers/steer'
 import { expectToastRecorded } from '../helpers/toast'
 import { assistantBubbles, composerEditor, fillComposer, inputQueue, sendMessage, userBubbles, waitForAgentIdle, waitForNativeSettingsHydrated } from '../helpers/ui'
 import { ensureWorkerOnline, restartWorker, stopWorker, waitForWorkerOffline } from '../process-control-fixtures'
-import { readCodexExecResult } from './execResult'
-import { codexExecContext, nativeContext } from './scenarios'
+import { readCodexPDFToolResult } from './execResult'
+import { waitForCodexPDFCheckpoint } from './resumeCheckpoint'
+import { nativeContext } from './scenarios'
 
 for (const profile of [':workspace', ':read-only']) {
   for (const route of ['ordinary', 'nested', 'preempt']) {
     codexTest(`${pdfRouteTitle(route)} under ${profile}`, async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
-      const context = codexExecContext(await nativeContext({
+      const context = await nativeContext({
         page,
         modelScript,
         leapmuxServer,
         workspaceId: authenticatedEmptyWorkspace.workspaceId,
-      }))
+      })
       const directory = await openPDFWorkspace(context, route === 'nested', {
         optionValues: { permissionMode: 'on-request', [CODEX_OPTION.PermissionProfile]: profile },
       })
       await expectNativeOptionValue(context, CODEX_OPTION.PermissionProfile, profile)
       await expectNativeOptionValue(context, 'permissionMode', 'on-request')
-      const reader = context.readToolResult!
-      context.readToolResult = async (request, id) => {
-        const result = await reader(request, id)
-        expect(result.exitCode).toBe(0)
-        return result
-      }
+      context.readToolResult = readCodexPDFToolResult
       const options: PDFScenario = { directory }
       if (route === 'preempt')
         await exercisePDFPathSteer(context, options, 'preempt')
@@ -70,7 +66,9 @@ codexTest('reads two PDFs with the same name', async ({ native }) => {
   await sendWithAttachment(page, first.prompt)
   await waitForNativeToolSteps(native, start + 3)
   const status = await modelScript.status()
-  const text = nativeModelLastUserText(stepRequest(status, start))
+  const request = stepRequest(status, start)
+  expectNoPDFSourceData(request, files)
+  const text = nativeModelLastUserText(request)
   const paths = new Set<string>()
   for (const [i, read] of files.entries()) {
     const path = readPDFPath(text, {
@@ -87,8 +85,7 @@ codexTest('reads two PDFs with the same name', async ({ native }) => {
       read.call(path),
     ])
     const next = nextPDFRequest(status, start + i, read.callId)
-    const result = readCodexExecResult(next, read.callId)
-    expect(result.exitCode).toBe(0)
+    const result = readCodexPDFToolResult(next, read.callId)
     expectPDFBytes(read, { callId: read.callId, ...result })
   }
   expect(paths.size).toBe(2)
@@ -111,7 +108,7 @@ codexTest('sends a PDF without typed text', async ({ native }) => {
   await page.getByTestId('send-button').filter({ visible: true }).click()
   await expect(attachmentPills(page)).toHaveCount(0)
   await waitForNativeToolSteps(native, start + 2)
-  await verifyPDFRead(codexExecContext(native), read, start)
+  await verifyPDFRead({ ...native, readToolResult: readCodexPDFToolResult }, read, start)
   await page.reload()
   await expect(userBubbles(page).filter({ hasText: read.name })).toHaveCount(1)
   await expect(assistantBubbles(page).filter({ hasText: read.answer })).toHaveCount(1)
@@ -141,14 +138,24 @@ codexTest('refuses an empty PDF by filename before a tool turn', async ({ native
 })
 
 codexProcessTest('reads the earlier PDF after a Worker restart', async ({ native, separateHubWorker }) => {
-  const context = codexExecContext(native)
+  const context = { ...native, readToolResult: readCodexPDFToolResult }
   const { page, modelScript } = native
   const directory = (await currentNativeAgent(native)).workingDir
   const { read, path } = await exercisePDFPathSend(context, { directory })
   await waitForAgentIdle(page)
   const before = await currentNativeAgent(native)
-  expect(before.agentSessionId).not.toBe('')
-  await native.waitForNativeCheckpoint?.(before.agentSessionId)
+  const pdfInput = {
+    marker: read.marker,
+    root: read.root,
+    names: [read.name],
+    ordinal: 1,
+  }
+  await waitForCodexPDFCheckpoint(native.leapmuxServer.agentEnv?.CODEX_HOME ?? '', {
+    sessionId: before.agentSessionId,
+    pdfInput,
+    pdfPath: path,
+    answer: read.answer,
+  })
   const batches = readdirSync(read.root)
   expect(batches).toHaveLength(1)
   await withCleanup(async () => {
@@ -166,16 +173,15 @@ codexProcessTest('reads the earlier PDF after a Worker restart', async ({ native
       prompt: 'Read the earlier attachment again.',
       answer: fresh.answer,
     })
-    expect(nativeModelLastUserText(toolRequest)).not.toContain(path)
+    expect(containsPDFPath(nativeModelLastUserText(toolRequest), path)).toBe(false)
     const original = nativeModelConversationTurns(toolRequest).filter(turn => turn.role === 'user' && turn.text.includes(read.marker))
     expect(original).toHaveLength(1)
-    expect(original[0]?.text).toContain(path)
+    expect(readPDFPath(original[0]!.text, pdfInput)).toBe(path)
     const status = await modelScript.status()
     expect(stepRequest(status, start).response?.toolCalls).toEqual([
       fresh.call(path),
     ])
-    const result = readCodexExecResult(nextPDFRequest(status, start, fresh.callId), fresh.callId)
-    expect(result.exitCode).toBe(0)
+    const result = readCodexPDFToolResult(nextPDFRequest(status, start, fresh.callId), fresh.callId)
     expectPDFBytes(fresh, { callId: fresh.callId, ...result })
     expect(readFileSync(path).equals(read.bytes)).toBe(true)
     expect(readdirSync(read.root)).toEqual(batches)
@@ -184,7 +190,7 @@ codexProcessTest('reads the earlier PDF after a Worker restart', async ({ native
 
 for (const steer of [false, true]) {
   codexTest(steer ? 'keeps a failed PDF steer for explicit retry' : 'retries a failed PDF upload', async ({ native }) => {
-    const context = codexExecContext(native)
+    const context = { ...native, readToolResult: readCodexPDFToolResult }
     const { page, leapmuxServer: server, modelScript } = native
     const agent = await currentNativeAgent(native)
     const agentId = agent.id

@@ -165,10 +165,27 @@ describe('codewhaleToolCall', () => {
     })
 
     it('reads a failed command that printed nothing', () => {
-      const failing = call(toolFailed(CODEWHALE_TOOL.Bash, { command: 'exit 3' }, 'Failed to execute tool: \n\n\nCommand exited with code 3'), { spanType: CODEWHALE_TOOL.Bash })
+      const failing = call(toolFailed(CODEWHALE_TOOL.Bash, { command: 'exit 3' }, 'Failed to execute tool: Command exited with code 3'), { spanType: CODEWHALE_TOOL.Bash })
       expect(failing.result).toStrictEqual({
         commands: [
           { output: '', exitCode: 3 },
+        ],
+        unresolvedTerminals: [],
+      })
+    })
+
+    it.each([
+      'diagnostic: Command exited with code 7',
+      'diagnostic\nCommand exited with code 7',
+    ])('keeps a diagnostic suffix without the native separator (%s)', (diagnostic) => {
+      const detail = `Failed to execute tool: ${diagnostic}`
+      const failure = call(toolFailed(CODEWHALE_TOOL.Bash, { command: 'false' }, detail), { spanType: CODEWHALE_TOOL.Bash })
+      expect(failure.result).toStrictEqual({ failure: true, text: detail })
+
+      const reported = call(toolFinished(CODEWHALE_EVENT.ItemFailed, CODEWHALE_TOOL.Bash, { command: 'false' }, detail, { exit_code: 7 }), { spanType: CODEWHALE_TOOL.Bash })
+      expect(reported.result).toStrictEqual({
+        commands: [
+          { output: detail, exitCode: 7 },
         ],
         unresolvedTerminals: [],
       })

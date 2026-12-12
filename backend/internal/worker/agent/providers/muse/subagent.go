@@ -291,6 +291,10 @@ func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steer
 	a.stateMu.Lock()
 	id, child := a.ownedChildRoute(key)
 	err := child.checkChildInput(steer)
+	var turnID string
+	if err == nil {
+		turnID = child.childTurnID()
+	}
 	a.stateMu.Unlock()
 	if child == nil || a.IsStopped() {
 		return agent.NativeInputReceipt{}, agent.ErrChildRouteNotReady
@@ -350,6 +354,9 @@ func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steer
 		if err := child.checkChildInput(steer); err != nil {
 			return err
 		}
+		if steer && child.childTurnID() != turnID {
+			return agent.ErrNoActiveTurn
+		}
 		if !steer || steerAttemptID != "" {
 			if child.childInputCommands == nil {
 				child.childInputCommands = make(map[string]*museChildInputCommand)
@@ -391,13 +398,6 @@ func (a *Agent) childInput(key string, input agent.ChildInput, steer bool, steer
 type childCommand struct {
 	pdfDigest, pdfContent                   string
 	key, method, inputID, sessionID, turnID string
-}
-
-func (state *sessionState) interruptTurnID() string {
-	if state.nativeTurn.known {
-		return state.nativeTurn.turnID
-	}
-	return state.turnID
 }
 
 // The caller holds sendMu. A retry with the same target, method and body keeps
@@ -455,7 +455,7 @@ func (a *Agent) InterruptChild(key string, stop agent.StopContext) error {
 			a.stateMu.Unlock()
 			return agent.ErrChildRouteNotReady
 		}
-		command := childCommand{key: key, method: methodChildInterrupt, sessionID: id, turnID: child.interruptTurnID()}
+		command := childCommand{key: key, method: methodChildInterrupt, sessionID: id, turnID: child.childTurnID()}
 		params := map[string]any{"sessionId": child.parentSessionID, "subagentId": child.subagentID}
 		a.stateMu.Unlock()
 		if a.IsStopped() {
@@ -466,7 +466,7 @@ func (a *Agent) InterruptChild(key string, stop agent.StopContext) error {
 			a.stateMu.Lock()
 			defer a.stateMu.Unlock()
 			currentID, current := a.ownedChildRoute(key)
-			if currentID != id || current != child || current.interruptTurnID() != command.turnID {
+			if currentID != id || current != child || current.childTurnID() != command.turnID {
 				return agent.ErrChildRouteNotReady
 			}
 			return nil

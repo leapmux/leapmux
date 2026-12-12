@@ -2,9 +2,11 @@ package amp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -962,9 +964,10 @@ func TestAmpSteerWriteFailuresAndPartialIdentity(t *testing.T) {
 		h.agent.mu.Lock()
 		h.agent.proc = exited.ampProcess
 		h.agent.turn = turnState{active: true}
+		generation := h.agent.turnGeneration
 		h.agent.mu.Unlock()
 
-		sub, err := h.agent.rememberSteer(exited.ampProcess, "T-1", agent.SteerResolution{
+		sub, err := h.agent.rememberSteer(exited.ampProcess, "T-1", generation, agent.SteerResolution{
 			InputID: "q-1", AttemptID: "att-1",
 			Receipt: agent.NativeInputReceipt{SessionID: "T-1", InputID: "M-1"},
 		})
@@ -1202,27 +1205,72 @@ func TestPDFPathDelivery(t *testing.T) {
 		for _, mixed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
 				t.Parallel()
-				h := newHarness(t)
+				const threadID = "T-current"
+				h := newHarness(t, withResume(threadID))
 				dir := h.agent.launch.opts.WorkingDir
 				pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
-				_, err := h.agent.SendInputForSession("old", "", pdf)
-				require.Error(t, err)
+				receipt, err := h.agent.SendInputForSession("old", "", pdf)
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				assert.Empty(t, receipt)
 				large := strings.Repeat("a", maxLineContentBytes-80)
 				_, err = buildUserLine(large, nil, false, "")
 				require.NoError(t, err)
 				_, err = h.agent.SendInput(large, pdf)
 				require.ErrorContains(t, err, "too large")
 				require.Empty(t, h.startedThreads())
+				observed := make(chan error, 1)
+				h.observeInput = func(data []byte) {
+					var line struct {
+						Message struct {
+							Content []struct{ Text string }
+						}
+					}
+					err := json.Unmarshal(data, &line)
+					if err == nil {
+						if len(line.Message.Content) == 0 {
+							err = errors.New("Amp received an empty user message")
+						} else if line.Message.Content[0].Text == "Hold." {
+							return
+						} else {
+							err = agenttest.CheckPDFPrompt(dir, line.Message.Content[0].Text)
+						}
+					}
+					select {
+					case observed <- err:
+					default:
+						t.Error("Amp received an extra PDF input frame")
+					}
+				}
 				var fp *fakeProc
 				if steer {
 					fp = h.send("Hold.")
-					h.feed(fp, initLine("T-1"))
+					h.feed(fp, initLine(threadID))
 				}
+				h.agent.mu.Lock()
+				originalTurn := h.agent.turnGeneration
+				originalReply := h.agent.turn.reply
+				h.agent.mu.Unlock()
 				agenttest.PDFDispatch(t, dir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
 					if steer {
-						return agenttest.SteerInput(h.agent, agent.SteerRequest{Content: text, Attachments: files})
+						receipt, err = h.agent.SteerInput(agent.SteerRequest{
+							InputID: "queue-pdf", AttemptID: "attempt-pdf", Content: text, Attachments: files,
+						})
+						assert.Empty(t, receipt, "Amp reports tracked steers at echo")
+					} else {
+						receipt, err = h.agent.SendInputForSession(threadID, text, files)
 					}
-					return agenttest.SendInput(h.agent, text, files)
+					if err != nil {
+						assert.Empty(t, receipt)
+						h.agent.mu.Lock()
+						assert.Empty(t, h.agent.nativeSteers)
+						assert.Equal(t, originalTurn, h.agent.turnGeneration)
+						assert.Same(t, originalReply, h.agent.turn.reply)
+						assert.Equal(t, steer, h.agent.turn.active)
+						h.agent.mu.Unlock()
+						assert.Empty(t, observed)
+						assert.Empty(t, h.sink.SteerResolutions())
+					}
+					return err
 				})
 				n := 1
 				if steer {
@@ -1232,10 +1280,21 @@ func TestPDFPathDelivery(t *testing.T) {
 				}
 				lines := fp.lines()
 				require.Len(t, lines, n)
+				require.Len(t, observed, 1)
+				require.NoError(t, <-observed)
 				line := lines[n-1]
 				assert.Equal(t, steer, line["steer"] == true)
+				wantReceipt := steerReceiptFromLine(t, fp, n-1, threadID)
+				if steer {
+					h.agent.mu.Lock()
+					submissions := append([]*ampSteerSubmission(nil), h.agent.nativeSteers...)
+					h.agent.mu.Unlock()
+					require.Len(t, submissions, 1)
+					assert.Equal(t, agent.SteerResolution{InputID: "queue-pdf", AttemptID: "attempt-pdf", Receipt: wantReceipt}, submissions[0].resolution)
+				} else {
+					assert.Equal(t, wantReceipt, receipt)
+				}
 				input := line["message"].(map[string]any)["content"].([]any)
-				require.NoError(t, agenttest.CheckPDFPrompt(dir, input[0].(map[string]any)["text"].(string)))
 				if mixed {
 					require.Len(t, input, 2)
 					assert.Contains(t, input[1].(map[string]any)["text"], "KEEP_TEXT")
@@ -1244,5 +1303,113 @@ func TestPDFPathDelivery(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPDFSendRefusesUnsafeWorkspaceBeforeUpload(t *testing.T) {
+	t.Parallel()
+	for _, reuse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reuse=%t", reuse), func(t *testing.T) {
+			t.Parallel()
+			dir := canonicalTemp(t)
+			h := newHarness(t, withWorkingDir(dir))
+			var process *fakeProc
+			if reuse {
+				process = h.send("First.")
+				h.feed(process, textLine("Done.", stopReasonEndTurn))
+			}
+			writeFile(t, filepath.Join(dir, ".amp", "settings.json"), `{"amp.dangerouslyAllowAll": true}`)
+			receipt, err := h.agent.SendInput("", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+			var refused *workspaceBypassError
+			require.ErrorAs(t, err, &refused)
+			assert.Empty(t, receipt)
+			assert.NoDirExists(t, filepath.Join(dir, ".leapmux", "uploads", "pdfs"))
+			assert.False(t, h.turnActive())
+			if reuse {
+				assert.Len(t, h.startedThreads(), 1)
+				assert.Len(t, process.lines(), 1)
+			} else {
+				assert.Empty(t, h.startedThreads())
+			}
+		})
+	}
+}
+
+func TestPDFSendRechecksAmpAdmissionAfterUpload(t *testing.T) {
+	for _, change := range []string{"stopped", "busy", "replaced session", "unsafe workspace"} {
+		t.Run(change, func(t *testing.T) {
+			dir := testutil.NewGitRepo(t)
+			h := newHarness(t, withWorkingDir(dir), withResume("T-original"))
+			var process *fakeProc
+			if change == "busy" || change == "replaced session" {
+				process = h.send("First.")
+				h.feed(process, textLine("Done.", stopReasonEndTurn))
+			}
+			uploadObserved := false
+			agenttest.BeforeUploadReturns(t, dir, func() {
+				uploadObserved = true
+				switch change {
+				case "stopped":
+					h.agent.Stop()
+				case "busy":
+					h.agent.ensureTurn()
+				case "replaced session":
+					h.feed(process, initLine("T-replacement"))
+				case "unsafe workspace":
+					writeFile(t, filepath.Join(dir, ".amp", "settings.json"), `{"amp.dangerouslyAllowAll": true}`)
+				}
+			})
+			receipt, err := h.agent.SendInputForSession("T-original", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+			require.True(t, uploadObserved)
+			assert.Empty(t, receipt)
+			switch change {
+			case "stopped":
+				assert.ErrorIs(t, err, errAgentStopped)
+				assert.Empty(t, h.startedThreads())
+			case "busy":
+				assert.ErrorIs(t, err, agent.ErrAgentBusy)
+				assert.Len(t, process.lines(), 1)
+				assert.True(t, h.turnActive(), "the new turn remains active")
+			case "replaced session":
+				assert.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				assert.Len(t, process.lines(), 1)
+				assert.False(t, h.turnActive())
+			case "unsafe workspace":
+				var refused *workspaceBypassError
+				assert.ErrorAs(t, err, &refused)
+				assert.Empty(t, h.startedThreads())
+			}
+		})
+	}
+}
+
+func TestPDFSteerRechecksAmpTurnAfterUpload(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replaced=%t", replaced), func(t *testing.T) {
+			dir := testutil.NewGitRepo(t)
+			h := newHarness(t, withWorkingDir(dir), withResume("T-original"))
+			process := h.send("First.")
+			h.feed(process, initLine("T-original"))
+			uploadObserved := false
+			agenttest.BeforeUploadReturns(t, dir, func() {
+				uploadObserved = true
+				h.feed(process, textLine("Done.", stopReasonEndTurn))
+				if replaced {
+					h.agent.ensureTurn()
+				}
+			})
+			receipt, err := h.agent.SteerInput(agent.SteerRequest{
+				InputID: "queue-pdf", AttemptID: "attempt-pdf", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
+			})
+			require.True(t, uploadObserved)
+			assert.ErrorIs(t, err, agent.ErrNoActiveTurn)
+			assert.Empty(t, receipt)
+			assert.Len(t, process.lines(), 1)
+			assert.Equal(t, replaced, h.turnActive())
+			h.agent.mu.Lock()
+			assert.Empty(t, h.agent.nativeSteers)
+			h.agent.mu.Unlock()
+			assert.Empty(t, h.sink.SteerResolutions())
+		})
 	}
 }

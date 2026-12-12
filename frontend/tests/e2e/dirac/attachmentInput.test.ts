@@ -1,7 +1,7 @@
 import type { MockModelRequestRecord } from '../helpers/mockModelScript'
 import { describe, expect, it } from 'vitest'
 import { diracRespondToolCall } from '../helpers/providerToolCalls'
-import { diracAttachmentRequest } from './attachmentInput'
+import { diracAttachmentRequest, diracPDFFeedbackInput } from './attachmentInput'
 
 function request(operation: 'complete' | 'progress' = 'complete', feedback = '<feedback>\n\n</feedback>', tool = 'respond') {
   const call = diracRespondToolCall('answer', operation, 'The prior turn ended.')
@@ -155,5 +155,24 @@ describe('diracAttachmentRequest', () => {
     { messages: 'invalid' },
   ])('rejects an invalid native request: %j', (body) => {
     expect(() => diracAttachmentRequest({ protocol: 'openai-chat-completions', path: '/', body })).toThrow('native message array')
+  })
+})
+
+describe('diracPDFFeedbackInput', () => {
+  it('reads the current feedback after respond completes the previous turn', () => {
+    expect(diracPDFFeedbackInput(request('complete', '<feedback>\nCurrent PDF &amp; notes\n</feedback>')))
+      .toBe('\nCurrent PDF & notes\n')
+  })
+
+  it('rejects a feedback-like message without a preceding completion result', () => {
+    const input = request('complete', '<feedback>\nCurrent PDF\n</feedback>')
+    const onlyUser = {
+      ...input,
+      body: {
+        messages: input.body.messages.slice(-1),
+      },
+    }
+    expect(() => diracPDFFeedbackInput(onlyUser)).toThrow('after a completed response')
+    expect(() => diracPDFFeedbackInput(request('progress'))).toThrow('did not complete the prior turn')
   })
 })

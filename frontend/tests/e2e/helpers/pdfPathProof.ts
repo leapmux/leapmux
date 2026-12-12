@@ -5,11 +5,19 @@ import { posix, win32 } from 'node:path'
 import { isObject } from '../../../src/lib/jsonPick'
 import { escapeRegExp } from '../../../src/lib/regexp'
 import { ruleRequest, stepRequest } from './mockModelScript'
+import { nativeToolResultContent, nativeToolResultEntry } from './nativeToolResult'
 
 export const PDF_PARAGRAPH = 'Attached PDF files. Read the files with your tools if needed.'
 
-function jsonPath(value: string) {
-  return JSON.stringify(value).replaceAll('&', '\\u0026').replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')
+function encodedPDFPaths(path: string): string[] {
+  const json = JSON.stringify(path)
+  const goJSON = json.replaceAll('&', '\\u0026').replaceAll('<', '\\u003c').replaceAll('>', '\\u003e').replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029')
+  return Array.from(new Set([json, goJSON]))
+}
+
+/** Check both a literal path and the encodings used in PDF mappings. */
+export function containsPDFPath(text: string, path: string): boolean {
+  return text.includes(path) || encodedPDFPaths(path).some(encoded => text.includes(encoded.slice(1, -1)))
 }
 
 /** Only the token can enter the command from the request. */
@@ -20,22 +28,23 @@ export function pdfPathCapture(root: string, ordinal: number) {
   if (!paths.isAbsolute(root) || !Number.isInteger(ordinal) || ordinal < 1 || ordinal > 100)
     throw new Error('The PDF capture needs an absolute directory and an ordinal between 1 and 100.')
   const path = paths.join(root, '{{batch}}', `${String(ordinal).padStart(3, '0')}.pdf`)
-  const patterns = new Set([
-    JSON.stringify(path),
-    jsonPath(path),
-  ])
-  const split = [...patterns].map(pattern => pattern.split('{{batch}}'))
+  const split = encodedPDFPaths(path).map(pattern => pattern.split('{{batch}}'))
   const prefixes = split.map(([prefix]) => escapeRegExp(prefix!))
   return { path, pattern: `(?:${prefixes.join('|')})([a-z0-9]{13})${escapeRegExp(split[0]![1]!)}` }
 }
 
-interface PDFInput {
+export interface PDFInput {
   root: string
   marker: string
   names: readonly string[]
   ordinal: number
   nativePath?: (text: string) => string
 }
+
+// JSON.parse discards repeated keys. Match exactly two string members before decoding them.
+const JSON_STRING = String.raw`"(?:[^"\\]|\\.)*"`
+const JSON_MEMBER = String.raw`\s*${JSON_STRING}\s*:\s*${JSON_STRING}\s*`
+const PDF_MAPPING = new RegExp(String.raw`^\{${JSON_MEMBER},${JSON_MEMBER}\}$`)
 
 /** The caller isolates the current user input or the exact injected segment. */
 export function readPDFPath(text: string, input: PDFInput): string {
@@ -51,17 +60,34 @@ export function readPDFPath(text: string, input: PDFInput): string {
     throw new Error('The PDF mapping count or ordinal differs from the upload.')
   let batch: string | undefined
   const paths = lines.map((line, index) => {
+    if (!PDF_MAPPING.test(line.trim()))
+      throw new Error('The PDF mapping must contain only the expected name and path.')
     const entry: unknown = JSON.parse(line)
     if (!isObject(entry) || Object.keys(entry).length !== 2 || entry.name !== input.names[index] || typeof entry.path !== 'string')
       throw new Error('The PDF mapping must contain only the expected name and path.')
     const capture = pdfPathCapture(input.root, index + 1)
-    const token = new RegExp(capture.pattern).exec(line)?.[1]
+    const token = new RegExp(capture.pattern).exec(JSON.stringify(entry.path))?.[1]
     if (!token || entry.path !== capture.path.replace('{{batch}}', token) || (batch && batch !== token))
       throw new Error('The PDF path differs from the expected directory, batch or ordinal.')
     batch = token
     return entry.path
   })
   return paths[input.ordinal - 1]!
+}
+
+/** Read the result envelope for one exact call before interpreting its provider-specific content. */
+export function pdfToolResultContent(request: MockModelRequestRecord, callId: string): unknown {
+  const entry = nativeToolResultEntry(request, callId)
+  if (entry.is_error || entry.truncated || (entry.status !== undefined && entry.status !== 'completed'))
+    throw new Error('The native PDF tool returned a failure or truncated result.')
+  return nativeToolResultContent(request, callId)
+}
+
+export function readPlainPDFToolResult(request: MockModelRequestRecord, callId: string): NativeToolOutcome {
+  const text = pdfToolResultContent(request, callId)
+  if (typeof text !== 'string')
+    throw new TypeError('The native PDF tool must return text.')
+  return { text }
 }
 
 export function expectPDFBytes(
@@ -71,13 +97,16 @@ export function expectPDFBytes(
 ): Buffer {
   if (!read.callId || read.callId !== result.callId || result.failed || result.truncated || (result.exitCode ?? 0) !== 0)
     throw new Error('The PDF tool call failed, returned partial output or has a different ID.')
-  const parts = result.text.split(read.delimiter)
-  const encoded = parts[1]
+  const output = result.text.endsWith('\n')
+    ? result.text.slice(0, -1)
+    : result.text
+  const parts = output.split(read.delimiter)
+  const [prefix, encoded, suffix] = parts
   const canonical = read.bytes.toString('base64')
   const expected = wrapOutput
     ? canonical.match(/.{1,512}/g)?.join('\n')
     : canonical
-  if (!read.delimiter || parts.length !== 3 || !encoded || encoded !== expected)
+  if (!read.delimiter || parts.length !== 3 || prefix !== '' || suffix !== '' || !encoded || encoded !== expected)
     throw new Error('The tool must return exactly one complete canonical PDF payload.')
   const decoded = Buffer.from(encoded, 'base64')
   if (!decoded.equals(read.bytes))

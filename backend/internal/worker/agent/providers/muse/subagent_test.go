@@ -3,8 +3,6 @@ package muse
 import (
 	"encoding/json"
 	"fmt"
-	"log"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -936,17 +934,20 @@ func TestPDFChildDelivery(t *testing.T) {
 	for _, steer := range []bool{false, true} {
 		t.Run(fmt.Sprint(steer), func(t *testing.T) {
 			t.Parallel()
-			a, _ := testAgent(t)
+			a, root := testAgent(t)
 			a.opts.WorkingDir = t.TempDir()
-			child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
+			childSink := root.Child("child-agent")
+			child := &sessionState{sink: a.sink.ChildSink("child-agent"), childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
 			if steer {
 				child.turnID = "active"
 			}
 			a.sessions["child"] = child
 			a.viewWork.CloseAndWait()
+			var calls int
 			var ids, bodies []string
 			var uncertain bool
 			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+				calls++
 				var p struct{ Body, CommandID, SubagentID string }
 				require.NoError(t, json.Unmarshal(raw, &p))
 				assert.Equal(t, "native-child", p.SubagentID)
@@ -961,15 +962,34 @@ func TestPDFChildDelivery(t *testing.T) {
 				return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted"}`)}
 			}})
 			inputID := "input"
-			send := func(text string, files []*leapmuxv1.Attachment) error {
+			dispatch := func(text string, files []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
 				if steer {
-					_, err := a.SteerChildInput("key", agent.SteerRequest{InputID: inputID, AttemptID: "try", Content: text, Attachments: files})
-					return err
+					return a.SteerChildInput("key", agent.SteerRequest{InputID: inputID, AttemptID: "try", Content: text, Attachments: files})
 				}
-				return agenttest.SendChildInput(a, "key", agent.ChildInput{InputID: inputID, Content: text, Attachments: files})
+				result, err := a.SendChildInput("key", agent.ChildInput{InputID: inputID, Content: text, Attachments: files})
+				return result.NativeReceipt, err
 			}
-			require.ErrorContains(t, send("", []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "shot.png", Data: []byte{1}}}), "text attachments only")
-			agenttest.PDFDispatch(t, a.opts.WorkingDir, true, send)
+			send := func(text string, files []*leapmuxv1.Attachment) error {
+				_, err := dispatch(text, files)
+				return err
+			}
+			sendInitial := func(text string, files []*leapmuxv1.Attachment) error {
+				receipt, err := dispatch(text, files)
+				if err != nil {
+					require.Empty(t, receipt)
+					require.Zero(t, calls)
+					require.Empty(t, child.childInputCommands)
+					require.Empty(t, a.uncertainChildCommands)
+					require.Empty(t, a.uncertainChildInterrupts)
+					require.Empty(t, childSink.TurnStates())
+					require.Empty(t, childSink.NativeReplyRetirements())
+					require.Empty(t, childSink.SteerResolutions())
+				}
+				return err
+			}
+			require.ErrorContains(t, sendInitial("", []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "shot.png", Data: []byte{1}}}), "text attachments only")
+			agenttest.PDFDispatch(t, a.opts.WorkingDir, true, sendInitial)
+			require.Equal(t, 1, calls)
 			require.Len(t, ids, 1)
 			assert.Contains(t, bodies[0], "KEEP_TEXT")
 			uncertain = true
@@ -998,31 +1018,22 @@ func TestPDFChildDelivery(t *testing.T) {
 // This test changes the process logger to let an event arrive after the write
 // and before admission. A parallel test cannot own the same logger.
 func TestPDFInputRechecksMuseRoute(t *testing.T) {
-	for _, change := range []string{"child busy", "child idle", "child projection", "root busy", "root replaced"} {
+	for _, change := range []string{"child busy", "child idle", "child turn replaced", "child projection", "root busy", "root replaced"} {
 		t.Run(change, func(t *testing.T) {
 			a, _ := testAgent(t)
 			a.viewWork.CloseAndWait()
 			a.opts.WorkingDir = testutil.NewGitRepo(t)
-			exclude := filepath.Join(a.opts.WorkingDir, ".git", "info", "exclude")
-			require.NoError(t, os.RemoveAll(exclude))
-			require.NoError(t, os.MkdirAll(exclude, 0o700))
 			child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child", childViewPrefix: childViewPrefixReady}
 			if change == "child idle" {
 				child.turnID = "active"
 			}
+			if change == "child turn replaced" {
+				child.turnID = "active"
+				child.nativeTurn = childNativeTurnState{known: true, turnID: "active"}
+			}
 			a.sessions["child"] = child
-			previous := slog.Default()
-			writer, flags := log.Writer(), log.Flags()
-			t.Cleanup(func() {
-				slog.SetDefault(previous)
-				log.SetOutput(writer)
-				log.SetFlags(flags)
-			})
 			var expected error
-			slog.SetDefault(slog.New(&museControlLogHandler{handle: func(record slog.Record) {
-				if !strings.Contains(record.Message, "Git exclude file") {
-					return
-				}
+			agenttest.BeforeUploadReturns(t, a.opts.WorkingDir, func() {
 				a.stateMu.Lock()
 				defer a.stateMu.Unlock()
 				switch change {
@@ -1031,6 +1042,9 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 					expected = agent.ErrAgentBusy
 				case "child idle":
 					child.nativeTurn = childNativeTurnState{known: true}
+					expected = agent.ErrNoActiveTurn
+				case "child turn replaced":
+					child.nativeTurn = childNativeTurnState{known: true, turnID: "next"}
 					expected = agent.ErrNoActiveTurn
 				case "child projection":
 					child.childViewPrefix = childViewPrefixPending
@@ -1042,7 +1056,7 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 					a.sessionID = "replaced"
 					expected = agent.ErrInputSessionChanged
 				}
-			}}))
+			})
 			requests := 0
 			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(string, json.RawMessage) agenttest.RPCReply {
 				requests++
@@ -1053,8 +1067,8 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 			switch {
 			case strings.HasPrefix(change, "root"):
 				_, err = a.SendInputForSession("session", "", files)
-			case change == "child idle":
-				_, err = a.SteerChildInput("key", agent.SteerRequest{Attachments: files})
+			case change == "child idle" || change == "child turn replaced":
+				_, err = a.SteerChildInput("key", agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
 			default:
 				_, err = a.SendChildInput("key", agent.ChildInput{Attachments: files})
 			}

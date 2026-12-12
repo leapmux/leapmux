@@ -75,30 +75,31 @@ export function codewhaleCommandResult(text: string, metadata: Record<string, un
 
 /**
  * The tool-failure prefix and the exit trailer of a command that ran and exited
- * nonzero, as the Codewhale 0.10.0 runtime words the `detail` of its failed item. The
- * item can also report the code in metadata. Only remove a matching wrapper.
+ * nonzero. Codewhale adds the exit trailer to the failed item and can report
+ * the code in metadata too.
  */
 const CODEWHALE_FAILURE_PREFIX = 'Failed to execute tool: '
-const CODEWHALE_EXIT_TRAILER = /Command exited with code (-?\d+)$/
+const CODEWHALE_EXIT_TRAILER = /(?:^|\n\n)Command exited with code (-?\d+)$/
 
 /**
  * The command that ran and exited nonzero, read from the words of its failed item, or
  * undefined when the words state no exit trailer: a refusal, a timeout, or a sandbox
- * denial, whose words are the reason. The runtime puts blank lines between the output
- * and the trailer, and the output loses its own final newlines with them.
+ * denial. Codewhale separates the trailer from nonempty output with a blank line.
+ * With no output, the trailer follows the failure prefix directly.
  */
 export function codewhaleFailedCommand(text: string, metadata: Record<string, unknown>): CommandResult | undefined {
   if (!text.startsWith(CODEWHALE_FAILURE_PREFIX))
     return undefined
-  const trailer = CODEWHALE_EXIT_TRAILER.exec(text)
-  const exitCode = trailer
-    ? Number(trailer[1])
-    : Number.NaN
-  if (!trailer || trailer.index < CODEWHALE_FAILURE_PREFIX.length || !Number.isSafeInteger(exitCode))
+  const detail = text.slice(CODEWHALE_FAILURE_PREFIX.length)
+  const trailer = CODEWHALE_EXIT_TRAILER.exec(detail)
+  if (!trailer)
+    return undefined
+  const exitCode = Number(trailer[1])
+  if (!Number.isSafeInteger(exitCode))
     return undefined
   const reported = pickNumber(metadata, CODEWHALE_RESULT_METADATA.ExitCode)
   if (reported !== null && reported !== exitCode)
     return undefined
-  const output = text.slice(CODEWHALE_FAILURE_PREFIX.length, trailer.index).replace(/\n+$/, '')
+  const output = detail.slice(0, trailer.index).replace(/\n+$/, '')
   return withCommandExit(codewhaleCommandResult(output, metadata), { exitCode })
 }

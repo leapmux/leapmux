@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -480,6 +481,165 @@ func TestQoderSendInputFailedSendDoesNotRetireUnreturnedReceipt(t *testing.T) {
 	})
 }
 
+type qoderActivePublicationSink struct {
+	agent.ProviderServices
+	onActive func()
+}
+
+func (s qoderActivePublicationSink) SetTurnState(state agent.TurnState, seq uint64) {
+	s.ProviderServices.SetTurnState(state, seq)
+	if state.Active {
+		s.onActive()
+	}
+}
+
+func TestQoderExitDuringActivePublicationDoesNotRetireUnsentInput(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGoalAgent(t)
+	a.opts.WorkingDir = t.TempDir()
+	a.SetStdinForTest(agenttest.FailingStdin{})
+	a.sink = qoderActivePublicationSink{ProviderServices: a.sink, onActive: a.finishStream}
+
+	receipt, err := a.SendInputForSession("session-1", "", []*leapmuxv1.Attachment{testPDFAttachment()})
+	require.ErrorIs(t, err, assert.AnError)
+	require.True(t, a.streamFinished, "active publication must end the stream in this test")
+	assert.Equal(t, agent.NativeInputReceipt{}, receipt)
+	assert.Empty(t, sink.NativeReplyRetirements())
+	assert.False(t, a.PublishTurnActive().Active)
+}
+
+func TestQoderExitDuringInputWriteUsesTheTransportOutcome(t *testing.T) {
+	t.Parallel()
+	writeFailure := errors.New("broken pipe")
+	for _, steer := range []bool{false, true} {
+		for _, tc := range []struct {
+			name     string
+			written  int
+			writeErr error
+			echo     bool
+		}{
+			{name: "complete write", written: -1},
+			{name: "definite failure", writeErr: writeFailure},
+			{name: "partial write", written: 3, writeErr: writeFailure},
+			{name: "native output", written: -1, echo: true},
+		} {
+			t.Run(fmt.Sprintf("steer=%t/%s", steer, tc.name), func(t *testing.T) {
+				t.Parallel()
+				a, sink, _ := newGoalAgent(t)
+				a.opts.WorkingDir = t.TempDir()
+				a.setTurnActive(steer)
+				var native agent.NativeInputReceipt
+				a.SetStdinForTest(agenttest.NopStdin(qoderInputWriter(func(data []byte) (int, error) {
+					var sent struct {
+						SessionID string `json:"session_id"`
+						UUID      string `json:"uuid"`
+					}
+					if assert.NoError(t, json.Unmarshal(data, &sent)) {
+						native = agent.NativeInputReceipt{SessionID: sent.SessionID, InputID: sent.UUID, TurnID: sent.UUID}
+					}
+					if tc.echo {
+						a.HandleOutput(commandFrame(native.SessionID, native.InputID, commandStarted))
+						a.HandleOutput(userEchoFrame(native))
+						a.HandleOutput([]byte(qoderSuccessResult))
+						a.HandleOutput(commandFrame(native.SessionID, native.InputID, commandCompleted))
+					}
+					a.finishStream()
+					assert.Empty(t, sink.NativeReplyRetirements(), "exit cannot retire an input while its write is pending")
+					if !tc.echo {
+						assert.Empty(t, sink.SteerResolutions(), "exit cannot resolve a steer while its write is pending")
+					}
+					if tc.written < 0 {
+						return len(data), nil
+					}
+					return tc.written, tc.writeErr
+				})))
+
+				files := []*leapmuxv1.Attachment{testPDFAttachment()}
+				var receipt agent.NativeInputReceipt
+				var err error
+				if steer {
+					receipt, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
+				} else {
+					receipt, err = a.SendInputForSession("session-1", "", files)
+				}
+				require.NotEmpty(t, native.InputID)
+				if tc.writeErr == nil {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, tc.writeErr)
+					if tc.written > 0 {
+						require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
+					} else {
+						require.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+					}
+				}
+
+				switch {
+				case tc.echo:
+					end := onlyTurnEnd(t, sink)
+					assert.Equal(t, native.TurnID, end.NativeTurnID)
+					assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, end.InputTurnOutcome)
+					if steer {
+						assert.Equal(t, []agent.SteerResolution{{
+							InputID: "input", AttemptID: "attempt", Outcome: agent.SteerOutcomeEchoed, Receipt: native,
+						}}, sink.SteerResolutions())
+					}
+					assert.Empty(t, sink.NativeReplyRetirements())
+				case steer && (tc.writeErr == nil || tc.written > 0):
+					assert.Equal(t, []agent.SteerResolution{{
+						InputID: "input", AttemptID: "attempt", Outcome: agent.SteerOutcomeUncertain,
+					}}, sink.SteerResolutions())
+				case !steer && tc.writeErr == nil:
+					assert.Equal(t, native, receipt)
+					assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+				default:
+					assert.Equal(t, agent.NativeInputReceipt{}, receipt)
+					assert.Empty(t, sink.NativeReplyRetirements())
+					assert.Empty(t, sink.SteerResolutions())
+				}
+				assert.False(t, a.PublishTurnActive().Active)
+				assert.Nil(t, a.inputReply)
+				assert.Empty(t, a.queuedSteers)
+			})
+		}
+	}
+}
+
+type qoderInputWriter func([]byte) (int, error)
+
+func (write qoderInputWriter) Write(p []byte) (int, error) { return write(p) }
+
+// The log handler ends the stream after the upload and before native dispatch.
+func TestQoderExitDuringPDFUploadDoesNotRetireUnsentInput(t *testing.T) {
+	for _, route := range []string{"send", "steer"} {
+		t.Run(route, func(t *testing.T) {
+			a, sink, stdin := newGoalAgent(t)
+			a.opts.WorkingDir = testutil.NewGitRepo(t)
+
+			exited := false
+			agenttest.BeforeUploadReturns(t, a.opts.WorkingDir, func() {
+				exited = true
+				a.finishStream()
+			})
+			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+			var err error
+			if route == "steer" {
+				a.setTurnActive(true)
+				_, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
+			} else {
+				_, err = a.SendInputForSession("session-1", "", files)
+			}
+			require.True(t, exited)
+			assert.Error(t, err)
+			assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+			assert.Empty(t, stdin.String(), "the ended stream cannot accept a user frame")
+			assert.Empty(t, sink.NativeReplyRetirements(), "an unsent input has no receipt to retire")
+			assert.Empty(t, sink.SteerResolutions(), "an unsent steer has no native disposition")
+			assert.False(t, a.PublishTurnActive().Active)
+		})
+	}
+}
+
 func TestQoderRetireQueuedSteersUsesDeterministicSortedOrder(t *testing.T) {
 	t.Parallel()
 	want := []string{"in-a", "in-b", "in-c", "in-d", "in-e"}
@@ -505,6 +665,21 @@ func TestQoderRetireQueuedSteersUsesDeterministicSortedOrder(t *testing.T) {
 
 func TestQoderSendAndSteerEdgeCases(t *testing.T) {
 	t.Parallel()
+
+	t.Run("untracked input can reach stdin before the session ID arrives", func(t *testing.T) {
+		t.Parallel()
+		a, _, stdin := newGoalAgent(t)
+		a.sessionID = ""
+
+		receipt, err := a.SendInput("Hello.", nil)
+		require.NoError(t, err)
+		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
+		receipt, err = a.SteerInput(agent.SteerRequest{Content: "Follow up."})
+		require.NoError(t, err)
+		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
+		assert.Contains(t, stdin.String(), "Hello.")
+		assert.Contains(t, stdin.String(), "Follow up.")
+	})
 
 	t.Run("SendInput without sessionID resets active on definite failure without panicking", func(t *testing.T) {
 		t.Parallel()

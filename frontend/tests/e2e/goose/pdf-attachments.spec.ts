@@ -20,6 +20,7 @@ for (const route of ['ordinary', 'nested', 'during']) {
     await askBeforeEachTool(context)
     const options: PDFScenario = {
       directory,
+      requireReadApproval: true,
       currentInput: request => nativeModelLastUserText(request).replace(/\n<turn-context>\n[\s\S]*<\/turn-context>$/u, ''),
       owner: request => request.rule?.startsWith('goose-native-tool-judge-')
         ? 'housekeeping'

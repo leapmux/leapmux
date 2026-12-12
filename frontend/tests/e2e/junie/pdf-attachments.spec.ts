@@ -3,6 +3,7 @@ import { exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfRouteTi
 import { junieTest } from '../junie-fixtures'
 import { JUNIE_HOUSEKEEPING_RULES } from './housekeeping'
 import { junieModelTurns } from './modelTurns'
+import { readJuniePDFToolResult } from './pdfToolResult'
 import { nativeContext } from './scenarios'
 
 for (const route of ['ordinary', 'nested', 'during']) {
@@ -13,6 +14,7 @@ for (const route of ['ordinary', 'nested', 'during']) {
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
+    context.readToolResult = readJuniePDFToolResult
     const directory = await openPDFWorkspace(context, route === 'nested')
     const options: PDFScenario = {
       directory,

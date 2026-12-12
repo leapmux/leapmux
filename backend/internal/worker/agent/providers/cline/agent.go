@@ -227,36 +227,47 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	defer a.sendMu.Unlock()
 
 	a.Mu.Lock()
-	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
-		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, err
-	}
-	if a.StoppedLocked() {
-		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, errAgentStopped
-	}
-	sessionID, busy, steerable, mode := a.sessionID, a.turn.active, a.turn.steerable, a.settings.sessionMode()
+	sessionID := a.sessionID
+	err := a.checkSendInputLocked(expected)
 	a.Mu.Unlock()
-	if sessionID == "" {
-		return agent.NativeInputReceipt{}, errNoSession
-	}
-	if busy {
-		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: steerable}
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 	input, err := a.buildInput(content, attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
+	a.Mu.Lock()
+	err = a.checkSendInputLocked(&sessionID)
+	a.Mu.Unlock()
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
 	reply := &inputReply{}
-	a.beginInputTurn()
-	if err := a.deliver(sessionID, input.payload(sessionID, mode, ""), reply); err != nil {
+	if err := a.deliver(sessionID, input.payload(sessionID, "", ""), reply); err != nil {
 		if !errors.Is(err, agent.ErrDeliveryUncertain) {
-			a.releaseInputTurn()
+			a.releaseUnsentInputTurn(reply.receipt)
 			return agent.NativeInputReceipt{}, err
 		}
 		return reply.receipt, err
 	}
 	return reply.receipt, nil
+}
+
+func (a *Agent) checkSendInputLocked(expected *string) error {
+	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
+		return err
+	}
+	if a.StoppedLocked() {
+		return errAgentStopped
+	}
+	if a.sessionID == "" {
+		return errNoSession
+	}
+	if a.turn.active {
+		return &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: a.turn.steerable}
+	}
+	return nil
 }
 
 // deliver sends one session.send_input and waits for its run.started. The turn
@@ -267,21 +278,32 @@ func (a *Agent) deliver(sessionID string, payload map[string]any, reply *inputRe
 	defer cancel()
 	started := make(chan error, 1)
 	var prepared string
-	requestID, replies, err := a.hub.send(ctx, commandSessionSendInput, sessionID, payload, func(requestID string) {
-		prepared = requestID
+	requestID, replies, err := a.hub.send(ctx, commandSessionSendInput, sessionID, payload, func(requestID string) error {
 		a.Mu.Lock()
+		if reply != nil {
+			if err := a.checkSendInputLocked(&sessionID); err != nil {
+				a.Mu.Unlock()
+				return err
+			}
+			a.startInputTurnLocked()
+			payload["mode"] = a.settings.sessionMode()
+			reply.receipt = agent.NativeInputReceipt{SessionID: sessionID, InputID: requestID, TurnID: requestID}
+			a.turn.inputReply = reply
+		}
 		if a.turn.active && a.turn.requestID == "" {
 			a.turn.requestID = requestID
-			if reply != nil {
-				reply.receipt = agent.NativeInputReceipt{SessionID: sessionID, InputID: requestID, TurnID: requestID}
-				a.turn.inputReply = reply
-			}
 		}
 		if a.deliveries == nil {
 			a.deliveries = make(map[string]chan error)
 		}
 		a.deliveries[requestID] = started
 		a.Mu.Unlock()
+		prepared = requestID
+		if reply != nil {
+			a.sink.ReportProgress(agent.ResetModelProgress())
+			a.PublishTurnActive()
+		}
+		return nil
 	})
 	if err != nil {
 		if prepared != "" {
@@ -387,29 +409,40 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
 	a.Mu.Lock()
-	sessionID, active, steerable, stopped, mode := a.sessionID, a.turn.active, a.turn.steerable, a.StoppedLocked(), a.settings.sessionMode()
-	sequence, reports := a.turn.sequence, a.turn.steerReports
+	sessionID, sequence := a.sessionID, a.turn.sequence
+	err := a.checkSteerTurnLocked(sessionID, sequence)
 	a.Mu.Unlock()
-	if stopped {
-		return agent.NativeInputReceipt{}, errAgentStopped
-	}
-	if !active {
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
-	}
-	if !steerable {
-		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 	input, err := a.buildInput(request.Content, request.Attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	a.Mu.Lock()
+	err = a.checkSteerTurnLocked(sessionID, sequence)
+	a.Mu.Unlock()
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, a.sendWait)
 	defer cancel()
 	var tracked *steerDispatch
+	var reports uint64
+	var admissionErr error
 	admissionDone := make(chan struct{})
-	requestID, replies, err := a.hub.send(ctx, commandSessionSendInput, sessionID, input.payload(sessionID, mode, deliverySteer), func(requestID string) {
+	payload := input.payload(sessionID, "", deliverySteer)
+	requestID, replies, err := a.hub.send(ctx, commandSessionSendInput, sessionID, payload, func(requestID string) error {
+		a.Mu.Lock()
+		defer a.Mu.Unlock()
+		admissionErr = a.checkSteerTurnLocked(sessionID, sequence)
+		if admissionErr != nil {
+			return admissionErr
+		}
+		payload["mode"] = a.settings.sessionMode()
+		reports = a.turn.steerReports
 		if request.InputID == "" || request.AttemptID == "" {
-			return
+			return nil
 		}
 		tracked = &steerDispatch{
 			input: input, admissionDone: admissionDone,
@@ -418,10 +451,12 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 				Receipt: agent.NativeInputReceipt{SessionID: sessionID, InputID: requestID},
 			},
 		}
-		a.Mu.Lock()
 		a.steerProofs.register(tracked)
-		a.Mu.Unlock()
+		return nil
 	})
+	if admissionErr != nil {
+		return agent.NativeInputReceipt{}, admissionErr
+	}
 	if err == nil {
 		defer a.hub.forget(requestID)
 		_, err = a.hub.await(ctx, commandSessionSendInput, replies)
@@ -459,14 +494,37 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	return agent.NativeInputReceipt{}, nil
 }
 
-// beginInputTurn marks a new turn active and publishes it.
-func (a *Agent) beginInputTurn() {
-	now := a.clock.Now()
+func (a *Agent) checkSteerTurnLocked(sessionID string, sequence uint64) error {
+	if a.StoppedLocked() {
+		return errAgentStopped
+	}
+	if a.sessionID != sessionID || !a.turn.active || a.turn.sequence != sequence {
+		return agent.ErrNoActiveTurn
+	}
+	if !a.turn.steerable {
+		return &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
+	}
+	return nil
+}
+
+func (a *Agent) startInputTurnLocked() {
+	a.turn = turnState{active: true, steerable: true, startedAt: a.clock.Now(), sequence: a.NextTurnSeq()}
+}
+
+// releaseUnsentInputTurn releases the reservation if it still owns the turn.
+func (a *Agent) releaseUnsentInputTurn(receipt agent.NativeInputReceipt) {
+	if receipt.InputID == "" {
+		return
+	}
 	a.Mu.Lock()
-	a.turn = turnState{active: true, steerable: true, startedAt: now, sequence: a.NextTurnSeq()}
+	release := a.sessionID == receipt.SessionID && a.turn.requestID == receipt.InputID
+	if release {
+		a.turn = turnState{}
+	}
 	a.Mu.Unlock()
-	a.sink.ReportProgress(agent.ResetModelProgress())
-	a.PublishTurnActive()
+	if release {
+		a.PublishTurnActive()
+	}
 }
 
 // releaseInputTurn releases a turn whose message never reached Cline.

@@ -241,6 +241,15 @@ func (r *rig) turnActive() bool {
 	return r.agent.turn.active
 }
 
+// beginInputTurn seeds a LeapMux-owned turn without sending the lead command.
+func (a *Agent) beginInputTurn() {
+	a.Mu.Lock()
+	a.startInputTurnLocked()
+	a.Mu.Unlock()
+	a.sink.ReportProgress(agent.ResetModelProgress())
+	a.PublishTurnActive()
+}
+
 // waitFor polls cond until it holds. The deadline is generous and never
 // asserted: a condition that never holds fails the test, however long that
 // took.

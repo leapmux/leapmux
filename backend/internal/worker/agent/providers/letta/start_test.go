@@ -68,6 +68,11 @@ func newFakeAppServerWithClock(t *testing.T, sink *agenttest.Sink, clock quartz.
 
 func newFakeAppServerWithServices(t *testing.T, sink agent.ProviderServices, clock quartz.Clock) (*fakeAppServer, *Agent) {
 	t.Helper()
+	return newObservedAppServer(t, sink, clock, nil)
+}
+
+func newObservedAppServer(t *testing.T, sink agent.ProviderServices, clock quartz.Clock, observeCommand func(map[string]any)) (*fakeAppServer, *Agent) {
+	t.Helper()
 	fake := &fakeAppServer{
 		commands: make(chan map[string]any, 8),
 		replies:  make(chan []byte, 8),
@@ -104,6 +109,9 @@ func newFakeAppServerWithServices(t *testing.T, sink agent.ProviderServices, clo
 			decoder.UseNumber()
 			if decoder.Decode(&command) != nil {
 				continue
+			}
+			if observeCommand != nil {
+				observeCommand(command)
 			}
 			select {
 			case fake.commands <- command:

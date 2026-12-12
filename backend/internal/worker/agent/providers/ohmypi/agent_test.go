@@ -1004,6 +1004,22 @@ func TestSendInputSteerRoutingFallsBackToLegacyWhenBridgeReady(t *testing.T) {
 	}
 }
 
+func observeOMPPDF(r *rig, commandType, dir string) <-chan error {
+	observed := make(chan error, 1)
+	r.respond(func(command recordedCommand) *rigReply {
+		if command.Type == commandType {
+			text, _ := command.Payload["message"].(string)
+			select {
+			case observed <- agenttest.CheckPDFPrompt(dir, text):
+			default:
+				r.t.Error("Oh My Pi received an extra PDF input command")
+			}
+		}
+		return nil
+	})
+	return observed
+}
+
 func TestPDFPathDelivery(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"send", "legacy", "bridge"} {
@@ -1021,20 +1037,83 @@ func TestPDFPathDelivery(t *testing.T) {
 				if mode != "send" {
 					r.emit(`{"type":"agent_start"}`)
 				}
+				observed := observeOMPPDF(r, CommandPrompt, r.agent.workingDir)
 				agenttest.PDFDispatch(t, r.agent.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					var receipt agent.NativeInputReceipt
+					var err error
 					if mode == "send" {
-						_, err := r.agent.SendInputForSession(r.agent.sessionID, text, files)
-						return err
+						receipt, err = r.agent.SendInputForSession(r.agent.sessionID, text, files)
+					} else {
+						receipt, err = r.agent.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
 					}
-					return agenttest.SteerInput(r.agent, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+					if err != nil {
+						assert.Empty(t, receipt)
+						assert.Empty(t, r.commandsOfType(CommandPrompt))
+						r.agent.Mu.Lock()
+						assert.Equal(t, mode != "send", r.agent.turn.active)
+						assert.Empty(t, r.agent.turn.armedBy)
+						assert.Empty(t, r.agent.turn.steers)
+						assert.Empty(t, r.agent.replyPrompts)
+						assert.Nil(t, r.agent.replyAwaiting)
+						assert.Nil(t, r.agent.replyOutput)
+						assert.Empty(t, r.agent.identifiedSteers)
+						r.agent.Mu.Unlock()
+						assert.Empty(t, r.agent.steers.Pending())
+						assert.Empty(t, r.sink.SteerResolutions())
+						assert.Empty(t, r.sink.SteerEchoReports())
+					}
+					return err
 				})
 				calls := r.commandsOfType(CommandPrompt)
 				require.Len(t, calls, 1)
+				require.Len(t, observed, 1)
+				require.NoError(t, <-observed)
 				text := calls[0].Payload["message"].(string)
-				require.NoError(t, agenttest.CheckPDFPrompt(r.agent.workingDir, text))
 				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
 				assert.Equal(t, mode == "bridge", strings.HasPrefix(text, "bridge:"))
 			})
 		}
+	}
+}
+
+func TestPDFRootInputRequiresOriginalTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		steer  bool
+		frames []string
+		err    error
+	}{
+		{name: "idle turn starts", frames: []string{`{"type":"agent_start"}`}, err: agent.ErrAgentBusy},
+		{name: "idle turn starts and ends", frames: []string{`{"type":"agent_start"}`, `{"type":"agent_end","isTerminal":true,"messages":[]}`}, err: agent.ErrAgentBusy},
+		{name: "active turn ends", steer: true, frames: []string{`{"type":"agent_end","isTerminal":true,"messages":[]}`}, err: agent.ErrNoActiveTurn},
+		{name: "active turn is replaced", steer: true, frames: []string{`{"type":"agent_end","isTerminal":true,"messages":[]}`, `{"type":"agent_start"}`}, err: agent.ErrNoActiveTurn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			a := r.agent
+			a.workingDir = testutil.NewGitRepo(t)
+			a.steerBridge = ompSteerBridge{Capability: "pdf", Prefix: "bridge:"}
+			r.emit(`{"type":"available_commands_update","commands":[{"name":"pdf","source":"extension"}]}`)
+			var steer *agent.SteerRequest
+			pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+			if tc.steer {
+				r.emit(`{"type":"agent_start"}`)
+				steer = &agent.SteerRequest{Attachments: pdf, InputID: "input", AttemptID: "attempt"}
+			}
+			agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+				r.emit(tc.frames...)
+			})
+			receipt, err := a.sendInput(nil, "", pdf, steer)
+			assert.ErrorIs(t, err, tc.err)
+			assert.Empty(t, receipt)
+			assert.Empty(t, r.commandsOfType(CommandPrompt))
+			a.Mu.Lock()
+			assert.Empty(t, a.replyPrompts)
+			assert.Empty(t, a.identifiedSteers)
+			assert.Empty(t, a.turn.steers)
+			a.Mu.Unlock()
+			assert.Empty(t, a.steers.Pending())
+			assert.Empty(t, r.sink.SteerResolutions())
+		})
 	}
 }

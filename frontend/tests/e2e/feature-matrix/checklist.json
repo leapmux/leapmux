@@ -851,7 +851,7 @@
       "codex": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "The app-server UserInput schema in 0.160.0 had no PDF block. LeapMux adds the path to the text block.\n\nVerified Codex 0.177.3 on 2026-12-13 on macOS. With on-request approval in both :workspace and :read-only, exec read the file on send and after a steer interrupted streaming text. The suite also checks duplicate filenames, PDF-only input, an empty file, explicit retries and a read after Worker restart. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 12/12 in e2e-TCtSIh.",
+        "detailNote": "The app-server UserInput schema in 0.160.0 had no PDF block. LeapMux adds the path to the text block.\n\nVerified Codex 0.177.3 on 2026-12-13 on macOS. With on-request approval in both :workspace and :read-only, exec read the file on send and after a steer interrupted streaming text. The suite also checks duplicate filenames, PDF-only input, an empty file, explicit retries and a read after Worker restart. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 12/12 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/codex/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -860,7 +860,7 @@
       "cursor": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "Cursor ACP omits embedded binary content. LeapMux uses the prompt text.\n\nVerified Cursor 2026.11.11-b912975 on 2026-12-13 on macOS. Without --force, shell returned the exact bytes on send and on the queued next turn. Cursor cannot steer. The next neutral Run carried the same conversation ID. Its scripted service context held the structured client receipt with the matching call ID, zero exit and the same stdout as the transcript. The service owns history. This proves delivery to the scripted service only. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. The complete file passed 4/4 in e2e-TCtSIh.",
+        "detailNote": "Cursor ACP omits embedded binary content. LeapMux uses the prompt text.\n\nVerified Cursor 2026.11.11-b912975 on 2026-12-13 on macOS. Without --force, shell returned the exact bytes on send and on the queued next turn. Cursor cannot steer. The next neutral Run carried the same conversation ID. Its scripted service context held the structured client receipt with the matching call ID, zero exit and the same stdout as the transcript. The service owns history. This proves delivery to the scripted service only. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/cursor/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -896,7 +896,7 @@
       "goose": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "Goose drops embedded ACP blobs. LeapMux uses prompt text.\n\nVerified Goose 1.62.0 on 2026-12-13 on macOS. With Smart Approve and the classifier requesting approval, shell read the file on send and on a steer with the active run ID during tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 4/4 in e2e-TCtSIh.",
+        "detailNote": "Goose drops embedded ACP blobs. LeapMux uses prompt text.\n\nVerified Goose 1.62.0 on 2026-12-13 on macOS. With Smart Approve, Goose requested shell approval. Shell read the file on send and on a steer with the active run ID during tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/goose/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -905,7 +905,7 @@
       "pi": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission. Extension commands cannot take PDFs.",
-        "detailNote": "RPC accepts messages and images. LeapMux adds the path to the message and refuses PDFs on registered extension commands.\n\nVerified Pi 1.8.0 on 2026-12-13 on macOS. With normal RPC permissions and isolated context files, bash read the file on send and on a steer before tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.\n\nEarlier native input documentation from 2026-10-05\n- <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md>: States that the prompt command takes images only, in the ImageContent format (base64 data and MIME type). No PDF or other binary field.",
+        "detailNote": "RPC accepts messages and images. LeapMux adds the path to the message and refuses PDFs on registered extension commands.\n\nVerified Pi 1.8.0 on 2026-12-13 on macOS. With normal RPC permissions and isolated context files, bash read the file on send and on a steer before tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc-commands.md>: States that the prompt command takes images only, in the ImageContent format (base64 data and MIME type). No PDF or other binary field.",
         "spec": "frontend/tests/e2e/pi/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -914,7 +914,7 @@
       "reasonix": {
         "support": "supported",
         "userNote": "Reasonix saves each PDF as an attachment that its tools can read.",
-        "detailNote": "Re-evaluated on 2026-10-29 against the installed Reasonix v2.53.1 binary and matching source tag, revision 74805c102cf483aed637f30c9316928d3048c18c. Source: internal/frontend/acp/prompt_attachments.go. Native blob resources become workspace attachments. The current user input identifies the copy, and acceptance compares every uploaded PDF byte with that distinct native file.\n\nBrowser acceptance: all 1 case(s) in the complete spec passed with zero retries in e2e-OFqqN3. The complete Reasonix run passed 87 cases in all 54 files.\n\nVerified Reasonix 2.61.0 on 2026-12-13 on macOS with normal approvals. ACP still saves the resource under .reasonix/attachments in the working directory. The bash tool read the native copy on ordinary and nested sends and the file in the injected steer before tool execution. For each route the next model request held a matching result with the exact uploaded bytes. The complete file passed 4/4 in e2e-TCtSIh.",
+        "detailNote": "Re-evaluated on 2026-10-29 against the installed Reasonix v2.53.1 binary and matching source tag, revision 74805c102cf483aed637f30c9316928d3048c18c. Source: internal/frontend/acp/prompt_attachments.go. Native blob resources become workspace attachments. The current user input identifies the copy, and acceptance compares every uploaded PDF byte with that distinct native file.\n\nBrowser acceptance: all 1 case(s) in the complete spec passed with zero retries in e2e-OFqqN3. The complete Reasonix run passed 87 cases in all 54 files.\n\nVerified Reasonix 2.61.0 on 2026-12-13 on macOS with normal approvals. ACP still saves the resource under .reasonix/attachments in the working directory. The bash tool read the native copy on ordinary and nested sends and the file in the injected steer before tool execution. For each route the next model request held a matching result with the exact uploaded bytes. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/reasonix/pdf-attachments.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -932,7 +932,7 @@
       "codewhale": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "The turn body in 0.10.0 carried a string and inline images. LeapMux adds the path to the prompt.\n\nVerified Codewhale 0.10.4 on 2026-12-13 on macOS. In Ask mode, bash read the file on send and on a text steer before tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.",
+        "detailNote": "The turn body in 0.10.0 carried a string and inline images. LeapMux adds the path to the prompt.\n\nVerified Codewhale 0.10.4 on 2026-12-13 on macOS. In Ask mode, bash read the file on send and on a text steer before tool execution. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/codewhale/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -941,7 +941,7 @@
       "kimi-code": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "The native file part in 2.1.1 added a path notice. ReadMediaFile accepts images and video. LeapMux uses a text part.\n\nVerified Kimi Code 2.9.1 on 2026-12-13 on macOS. In Always Ask, Bash read the file on send, on a steer of the queued prompt ID before tool execution and on direct send to the idle child. The parent tab handled child approval. Child steering is unavailable. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-TCtSIh.\n\nEarlier native input documentation from 2026-10-05\n- <https://moonshotai.github.io/kimi-code/en/reference/tools.html>: ReadMediaFile sends an image or video to the model; the page lists no tool that reads a PDF.",
+        "detailNote": "The native file part in 2.1.1 added a path notice. ReadMediaFile accepts images and video. LeapMux uses a text part.\n\nVerified Kimi Code 2.9.1 on 2026-12-13 on macOS. In Always Ask, Bash read the file on send, on a steer of the queued prompt ID before tool execution and on direct send to the idle child. The parent tab handled child approval. Child steering is unavailable. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://moonshotai.github.io/kimi-code/en/reference/tools.html>: ReadMediaFile sends an image or video to the model; the page lists no tool that reads a PDF.",
         "spec": "frontend/tests/e2e/kimi-code/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -968,7 +968,7 @@
       "oh-my-pi": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "RPC accepts a message and images. LeapMux uses the message.\n\nVerified Oh My Pi 19.4.9 on 2026-12-13 on macOS. In write mode, bash read the file on send, on a steer before tool execution, on direct send to a waiting child and on an active child steer. Structured tasks need a result schema to yield. The test wraps base64 at 512 characters to avoid native line truncation. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-TCtSIh.\n\nEarlier native input documentation from 2026-10-05\n- <https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md>: The prompt command schema takes message and images (ImageContent[]). The wire content type is text or image only.",
+        "detailNote": "RPC accepts a message and images. LeapMux uses the message.\n\nVerified Oh My Pi 19.4.9 on 2026-12-13 on macOS. In write mode, bash read the file on send, on a steer before tool execution, on direct send to a waiting child and on an active child steer. Structured tasks need a result schema to yield. The test wraps base64 at 512 characters to avoid native line truncation. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://github.com/can1357/oh-my-pi/blob/main/docs/rpc.md>: The prompt command schema takes message and images (ImageContent[]). The wire content type is text or image only.",
         "spec": "frontend/tests/e2e/oh-my-pi/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -995,7 +995,7 @@
       "amp": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "Stream JSON accepts text and image blocks. LeapMux uses a text block.\n\nVerified Amp 0.0.1797033668-g03c7eb on 2026-12-13 on macOS. In Ask mode, shell_command read the file on send and during a steer while another command ran. The test resolves the tool ID on the actual thread and checks exit status. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.\n\nEarlier native input documentation from 2026-10-05\n- <https://ampcode.com/docs/cli/streaming-json>: The stream JSON input schema lists text blocks and image blocks (jpeg, png, gif, webp) only.",
+        "detailNote": "Stream JSON accepts text and image blocks. LeapMux uses a text block.\n\nVerified Amp 0.0.1797033668-g03c7eb on 2026-12-13 on macOS. In Ask mode, shell_command read the file on send and during a steer while another command ran. The test resolves the tool ID on the actual thread and checks exit status. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://ampcode.com/docs/cli/streaming-json>: The stream JSON input schema lists text blocks and image blocks (jpeg, png, gif, webp) only.",
         "spec": "frontend/tests/e2e/amp/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -1004,7 +1004,7 @@
       "cline": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "The Hub reads userFiles as text. LeapMux adds PDF paths to session.send_input prompt text.\n\nVerified Cline 3.0.76 on 2026-12-13 on macOS. In Act mode, run_commands read the file on send and during a steer while another command ran. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 4/4 in e2e-TCtSIh.",
+        "detailNote": "The Hub reads userFiles as text. LeapMux adds PDF paths to session.send_input prompt text.\n\nVerified Cline 3.0.76 on 2026-12-13 on macOS. In Act mode, run_commands read the file on send and during a steer while another command ran. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/cline/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -1022,7 +1022,7 @@
       "junie": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "The CLI documents image inputs. LeapMux sends the path in ACP text.\n\nVerified Junie 3419.7 on 2026-12-13 on macOS. With default permissions and Brave off, bash read the file on send and through _session/steering during a running command. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.\n\nEarlier native input documentation from 2026-10-05\n- <https://junie.jetbrains.com/docs/junie-cli.html>: The quickstart documents image inputs (PNG and JPEG) and the @ file reference. It does not mention PDF or other file attachments.",
+        "detailNote": "The CLI documents image inputs. LeapMux sends the path in ACP text.\n\nVerified Junie 3419.7 on 2026-12-13 on macOS. With default permissions and Brave off, bash read the file on send and through _session/steering during a running command. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.\n\nEarlier native input documentation from 2026-10-05\n- <https://junie.jetbrains.com/docs/junie-cli.html>: The quickstart documents image inputs (PNG and JPEG) and the @ file reference. It does not mention PDF or other file attachments.",
         "spec": "frontend/tests/e2e/junie/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -1031,7 +1031,7 @@
       "letta-code": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "App Server accepts text and image parts. LeapMux uses a text part.\n\nVerified Letta Code 0.34.98 on 2026-12-13 on macOS. In Standard mode, Bash read the file on send and on a separate queued turn. Steering is unavailable. The history survived reload. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.",
+        "detailNote": "App Server accepts text and image parts. LeapMux uses a text part.\n\nVerified Letta Code 0.34.98 on 2026-12-13 on macOS. In Standard mode, Bash read the file on send and on a separate queued turn. Steering is unavailable. The history survived reload. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/letta-code/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -1040,7 +1040,7 @@
       "dirac": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "Dirac 0.5.17 retained only the URI of an embedded ACP resource. LeapMux uses prompt text or a text whisper.\n\nVerified Dirac 0.6.4 on 2026-12-13 on macOS. In Act mode with automatic approval disabled, execute_command read the file on send and after dev.dirac/whisper before tool execution. The respond tool completed the turn. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.",
+        "detailNote": "Dirac 0.5.17 retained only the URI of an embedded ACP resource. LeapMux uses prompt text or a text whisper.\n\nVerified Dirac 0.6.4 on 2026-12-13 on macOS. In Act mode with automatic approval disabled, execute_command read the file on send and after dev.dirac/whisper before tool execution. The respond tool completed the turn. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/dirac/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -1049,7 +1049,7 @@
       "qoder-cli": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "The stream JSON parser ignores inline PDFs. LeapMux appends the path to the prompt block.\n\nVerified Qoder CLI 1.1.108 on 2026-12-13 on macOS. In Default mode, Bash read the file on send and after a queued frame before tool execution. The adapter pairs the matching replay with command start in either order. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-TCtSIh.",
+        "detailNote": "The stream JSON parser ignores inline PDFs. LeapMux appends the path to the prompt block.\n\nVerified Qoder CLI 1.1.108 on 2026-12-13 on macOS. In Default mode, Bash read the file on send and after a queued frame before tool execution. The adapter pairs the matching replay with command start in either order. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 3/3 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/qoder-cli/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -1094,7 +1094,7 @@
       "command-code": {
         "support": "agent-limit",
         "userNote": "In Default mode, Command Code blocks shell commands and its file reader cannot attach PDF content.",
-        "detailNote": "The native RPC parseBlock accepts text and base64 images only. It rejects document blocks. Native file conversion is separate from direct attachments.\n\nClassified as an agent limit: parseBlock in Command Code 1.74.1 (dist/cli.mjs, checked 2026-10-05) throws invalid params for any block that is not a text block or a base64 image block. LeapMux rejects the attachment before it sends the turn.\n\nVerified Command Code 1.96.1 on 2026-12-13 on macOS. Default mode denied shell_command before execution. In both ordinary and nested Git layouts and on a steer before a permitted tool, read_file returned a text control but explicitly refused PDF content. LeapMux rejected the real attachment without a pill, an upload or a model request. The next clean turn contained no file data. The complete negative file passed 4/4 in e2e-TCtSIh.",
+        "detailNote": "The native RPC parseBlock accepts text and base64 images only. It rejects document blocks. Native file conversion is separate from direct attachments.\n\nClassified as an agent limit: parseBlock in Command Code 1.74.1 (dist/cli.mjs, checked 2026-10-05) throws invalid params for any block that is not a text block or a base64 image block. LeapMux rejects the attachment before it sends the turn.\n\nVerified Command Code 1.96.1 on 2026-12-13 on macOS. Default mode denied shell_command before execution. In both ordinary and nested Git layouts and on a steer before a permitted tool, read_file returned a text control but explicitly refused PDF content. LeapMux rejected the real attachment without a pill, an upload or a model request. The next clean turn contained no file data. The complete negative file passed 4/4 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/command-code/pdf-attachments.spec.ts",
         "audit": "covered-negative",
         "testStatus": "passed",
@@ -1103,7 +1103,7 @@
       "muse-code": {
         "support": "supported",
         "userNote": "LeapMux saves the PDF with the project. The agent can read it with its tools and may ask for permission.",
-        "detailNote": "MSP takes text and image parts. Its media upload accepts video. LeapMux uses text.\n\nVerified Muse Code 1.4.25-R9361.1 on 2026-12-13 on macOS. With the sandbox enabled and on-request approval, bash read the file on send, on a steer before tool execution and through both child routes. Direct send to the idle child required agent workspace trust. Active child steering used ordinary trust. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-TCtSIh.",
+        "detailNote": "MSP takes text and image parts. Its media upload accepts video. LeapMux uses text.\n\nVerified Muse Code 1.4.25-R9361.1 on 2026-12-13 on macOS. With the sandbox enabled and on-request approval, bash read the file on send, on a steer before tool execution and through both child routes. Direct send to the idle child required agent workspace trust. Active child steering used ordinary trust. The installed client read the saved file in an ordinary working directory and from a nested directory in a Git checkout. For each route, the matching tool result in the next model request decoded to the exact uploaded bytes. The complete file passed 5/5 in e2e-kC2wNn.",
         "spec": "frontend/tests/e2e/muse-code/pdf-attachments.spec.ts",
         "audit": "covered",
         "testStatus": "passed",

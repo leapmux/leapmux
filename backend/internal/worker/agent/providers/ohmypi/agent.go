@@ -109,6 +109,8 @@ type Agent struct {
 
 	// turn is the turn state that SetTurnState publishes. See output.go.
 	turn turnState
+	// turnGeneration advances when a new turn opens. A run can continue an open turn.
+	turnGeneration uint64
 
 	replyPrompts     map[string]*ompReplyPrompt
 	replyAwaiting    *ompReplyPrompt
@@ -240,18 +242,15 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		return receipt, fmt.Errorf("agent is stopped")
 	}
 	state := a.activityStateLocked()
+	turnGeneration := a.turnGeneration
 	bridgeReady := a.steerBridgeReady
 	a.Mu.Unlock()
-	if steer && !state.Active {
-		return receipt, agent.ErrNoActiveTurn
-	}
-	if state.Active && (!steer || !state.Steerable) {
-		return receipt, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: state.Steerable}
+	if err := ompInputActivityError(state, steer); err != nil {
+		return receipt, err
 	}
 
 	isPrompt := sessionID != "" && !strings.HasPrefix(strings.TrimSpace(content), "/")
 	trackReply := !steer && isPrompt
-	identifySteer := steer && isPrompt && bridgeReady && steerReq.InputID != "" && steerReq.AttemptID != ""
 	plan, err := a.planOMPInput(content, attachments)
 	if err != nil {
 		return receipt, err
@@ -260,6 +259,28 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if err := plan.Write(); err != nil {
 		return receipt, err
 	}
+	if plan.HasPDFs() {
+		a.Mu.Lock()
+		switch {
+		case sessionID != a.sessionIdentityLocked():
+			err = agent.ErrInputSessionChanged
+		case a.StoppedLocked():
+			err = fmt.Errorf("agent is stopped")
+		case steer && (!a.turn.active || turnGeneration != a.turnGeneration):
+			err = agent.ErrNoActiveTurn
+		default:
+			err = ompInputActivityError(a.activityStateLocked(), steer)
+			if err == nil && turnGeneration != a.turnGeneration {
+				err = agent.ErrAgentBusy
+			}
+		}
+		bridgeReady = a.steerBridgeReady
+		a.Mu.Unlock()
+		if err != nil {
+			return receipt, err
+		}
+	}
+	identifySteer := steer && isPrompt && bridgeReady && steerReq.InputID != "" && steerReq.AttemptID != ""
 	if identifySteer {
 		return a.sendIdentifiedSteerLocked(sessionID, *steerReq, payload)
 	}
@@ -267,6 +288,16 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		return a.sendLegacySteerLocked(payload)
 	}
 	return a.sendPromptLocked(sessionID, trackReply, payload)
+}
+
+func ompInputActivityError(state agent.TurnState, steer bool) error {
+	if steer && !state.Active {
+		return agent.ErrNoActiveTurn
+	}
+	if state.Active && (!steer || !state.Steerable) {
+		return &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: state.Steerable}
+	}
+	return nil
 }
 
 type ompAckStatus uint8

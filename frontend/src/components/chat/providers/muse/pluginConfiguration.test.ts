@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { MUSE_OPTION_ID, MUSE_STARTUP_OPTION_GROUPS, MUSE_WORKSPACE_TRUST } from '~/generated/contracts/muse-protocol'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { providerFor } from '../registry'
 import { resolveStartupOptionValues, validateStartupOptionGroups } from '../startupOptions'
 import { museConfiguration } from './pluginConfiguration'
+import './plugin'
 
 describe('museConfiguration', () => {
   it('uses the generated startup groups and their native default', () => {
@@ -23,14 +26,15 @@ describe('museConfiguration', () => {
   })
 
   it('reports the attachment policy and child input capability', () => {
-    expect(museConfiguration.attachments).toEqual({
+    const configuration = providerFor(AgentProvider.MUSE_CODE)?.configuration
+    expect(configuration?.attachments).toEqual({
       text: true,
       image: true,
       pdf: true,
       audio: false,
       binary: false,
     })
-    expect(museConfiguration.supportsSubagentSend).toBe(true)
-    expect(museConfiguration.triggerModeGroupKey).toBe('permissionMode')
+    expect(configuration?.supportsSubagentSend).toBe(true)
+    expect(configuration?.triggerModeGroupKey).toBe('permissionMode')
   })
 })

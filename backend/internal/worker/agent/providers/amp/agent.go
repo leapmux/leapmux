@@ -314,11 +314,15 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	}
 	active, awaitThreadInit := a.turn.active, a.awaitThreadInit
 	proc, threadID := a.proc, a.threadID
+	turnGeneration := a.turnGeneration
+	if steer != nil {
+		err = a.checkSteerTargetLocked(proc, threadID, turnGeneration)
+	}
 	a.mu.Unlock()
 
 	if steer != nil {
-		if !active || proc == nil || proc.ending() {
-			return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		if err != nil {
+			return agent.NativeInputReceipt{}, err
 		}
 		if awaitThreadInit || threadID == "" {
 			return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
@@ -333,7 +337,7 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 				Receipt: agent.NativeInputReceipt{SessionID: threadID, InputID: ampNativeInputID(requestID)},
 			}
 		}
-		submission, err := a.rememberSteer(proc, threadID, resolution)
+		submission, err := a.rememberSteer(proc, threadID, turnGeneration, resolution)
 		if err != nil {
 			return agent.NativeInputReceipt{}, err
 		}
@@ -347,14 +351,17 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 	}
 
-	if err := plan.Write(); err != nil {
-		return agent.NativeInputReceipt{}, err
+	if expected == nil && threadID != "" {
+		expected = &threadID
 	}
-	proc, err = a.processForTurn(proc)
+	proc, err = a.processForTurn(expected, plan)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	receipt := a.armTurn(requestID)
+	receipt, err := a.reserveTurn(proc, expected, requestID)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
 	if err := proc.writeLine(line); err != nil {
 		a.disarmTurn()
 		return agent.NativeInputReceipt{}, err
@@ -371,39 +378,74 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 // is on its way out, and Amp's server refuses a second executor on the same
 // thread ("already open and active in another Amp"). So the new process starts
 // only once the old one is gone.
-func (a *Agent) processForTurn(proc *ampProcess) (*ampProcess, error) {
-	if proc != nil && !proc.ending() {
-		// A new turn in a running process: start checks the workspace for a
-		// new process, and this checks it for the turn.
-		if err := a.checkWorkspace(); err != nil {
+func (a *Agent) processForTurn(expected *string, plan providerkit.PDFInput) (*ampProcess, error) {
+	proc, threadID, config, err := a.checkTurnRoute(expected)
+	if err != nil {
+		return nil, err
+	}
+	if plan.HasPDFs() {
+		if err := plan.Write(); err != nil {
 			return nil, err
 		}
-		return proc, nil
+		proc, threadID, config, err = a.checkTurnRoute(expected)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if proc != nil {
-		if err := a.awaitExit(proc); err != nil {
-			return nil, err
-		}
-	}
-	a.mu.Lock()
-	threadID, config := a.threadID, threadConfiguration{mode: a.agentMode, fast: a.fastMode == "true"}
-	active := a.turn.active || a.reconciling
-	a.mu.Unlock()
-	if active {
-		return nil, agent.ErrAgentBusy
-	}
-	if err := a.checkWorkspace(); err != nil {
-		return nil, err
+		return proc, nil
 	}
 	var settingsPath string
 	if threadID == "" {
-		var err error
 		threadID, settingsPath, err = a.createReplyThread(config)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return a.startWithSettings(threadID, config, settingsPath)
+}
+
+// checkTurnRoute checks whether an idle agent can start a turn in its
+// workspace. The caller holds sendMu.
+func (a *Agent) checkTurnRoute(expected *string) (*ampProcess, string, threadConfiguration, error) {
+	a.mu.Lock()
+	proc := a.proc
+	a.mu.Unlock()
+	if proc != nil && proc.ending() {
+		if err := a.awaitExit(proc); err != nil {
+			return nil, "", threadConfiguration{}, err
+		}
+	}
+	a.mu.Lock()
+	err := a.checkNewTurnLocked(expected)
+	proc, threadID := a.proc, a.threadID
+	config := threadConfiguration{mode: a.agentMode, fast: a.fastMode == "true"}
+	a.mu.Unlock()
+	if err != nil {
+		return nil, "", threadConfiguration{}, err
+	}
+	if err := a.checkWorkspace(); err != nil {
+		return nil, "", threadConfiguration{}, err
+	}
+	if proc == nil {
+		if err := a.checkUncertainThread(threadID); err != nil {
+			return nil, "", threadConfiguration{}, err
+		}
+	}
+	return proc, threadID, config, nil
+}
+
+func (a *Agent) checkNewTurnLocked(expected *string) error {
+	if err := providerkit.CheckInputSession(expected, a.threadID); err != nil {
+		return err
+	}
+	if a.stopped {
+		return errAgentStopped
+	}
+	if a.turn.active || a.reconciling {
+		return agent.ErrAgentBusy
+	}
+	return nil
 }
 
 // start starts one process for threadID, or for a new thread in mode when
@@ -415,13 +457,13 @@ func (a *Agent) start(threadID string, config threadConfiguration) (*ampProcess,
 	if err := a.checkWorkspace(); err != nil {
 		return nil, err
 	}
+	if err := a.checkUncertainThread(threadID); err != nil {
+		return nil, err
+	}
 	return a.startWithSettings(threadID, config, "")
 }
 
 func (a *Agent) startWithSettings(threadID string, config threadConfiguration, settingsPath string) (*ampProcess, error) {
-	if err := a.checkUncertainThread(threadID); err != nil {
-		return nil, err
-	}
 	if a.startFn != nil {
 		return a.startFn(threadID, config)
 	}
@@ -450,10 +492,18 @@ func (a *Agent) awaitExit(proc *ampProcess) error {
 	}
 }
 
-// armTurn marks a new turn active and publishes it.
-func (a *Agent) armTurn(requestID string) agent.NativeInputReceipt {
+// reserveTurn checks the route and marks the new turn active under the same lock.
+func (a *Agent) reserveTurn(proc *ampProcess, expected *string, requestID string) (agent.NativeInputReceipt, error) {
 	now := a.now()
 	a.mu.Lock()
+	if err := a.checkNewTurnLocked(expected); err != nil {
+		a.mu.Unlock()
+		return agent.NativeInputReceipt{}, err
+	}
+	if a.proc != proc || proc.ending() {
+		a.mu.Unlock()
+		return agent.NativeInputReceipt{}, errProcessExited
+	}
 	a.startTurnLocked(now)
 	var receipt agent.NativeInputReceipt
 	if requestID != "" && a.threadID != "" {
@@ -463,7 +513,7 @@ func (a *Agent) armTurn(requestID string) agent.NativeInputReceipt {
 	a.mu.Unlock()
 	a.sink.ReportProgress(agent.ResetModelProgress())
 	a.PublishTurnActive()
-	return receipt
+	return receipt, nil
 }
 
 // startTurnLocked gives each turn an identity before it accepts output.
@@ -667,7 +717,7 @@ var errAgentStopped = errors.New("agent is stopped")
 // errTurnInterrupted answers a permission request whose turn the user stopped.
 var errTurnInterrupted = errors.New("the user interrupted the turn")
 
-// errProcessExited answers a permission request whose Amp process exited.
+// errProcessExited reports that Amp's process exited.
 var errProcessExited = errors.New("the Amp process exited")
 
 // errTurnEnded answers a permission request that outlived its turn.

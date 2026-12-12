@@ -2,6 +2,7 @@ package codewhale
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -635,32 +636,78 @@ func TestPDFPathDelivery(t *testing.T) {
 			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
 				t.Parallel()
 				rt := newFakeRuntime(t)
-				acceptTurns(rt, testTurnID)
-				a, _ := newTestAgent(t, rt)
-				a.workingDir = t.TempDir()
 				route := turnsRoute
+				var a *Agent
+				var sink *agenttest.ControlSink
+				if steer {
+					route = steerRoute
+					acceptSteers(rt)
+					a, sink = newSteeringAgent(t, rt)
+				} else {
+					acceptTurns(rt, testTurnID)
+					a, sink = newTestAgent(t, rt)
+				}
+				a.workingDir = t.TempDir()
 				_, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
 				require.Error(t, err)
 				if steer {
-					a.turnID = testTurnID
-					route = turnPath(testThreadID, testTurnID, turnRouteSteer)
-					rt.respondJSON(http.MethodPost, route, http.StatusOK, map[string]any{"id": testTurnID})
-					err := agenttest.SteerInput(a, agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "a.png", Data: []byte{1}}}})
+					err := agenttest.SteerInput(a, testCodewhaleSteer(1, "", agenttest.PDFAttachment(), &leapmuxv1.Attachment{Filename: "a.png", Data: []byte{1}}))
 					require.ErrorContains(t, err, "cannot add an image")
 					require.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
 				}
+				observed := make(chan error, 1)
+				rt.mu.Lock()
+				rt.observeRequest = func(request recordedRequest) {
+					if request.Method != http.MethodPost || request.Path != route {
+						return
+					}
+					var input struct{ Prompt string }
+					err := json.Unmarshal(request.Body, &input)
+					if err == nil {
+						err = agenttest.CheckPDFPrompt(a.workingDir, input.Prompt)
+					}
+					select {
+					case observed <- err:
+					default:
+						t.Error("Codewhale received an extra PDF input request")
+					}
+				}
+				rt.mu.Unlock()
 				agenttest.PDFDispatch(t, a.workingDir, mixed, func(content string, files []*leapmuxv1.Attachment) error {
 					if steer {
-						return agenttest.SteerInput(a, agent.SteerRequest{Content: content, Attachments: files})
+						return agenttest.SteerInput(a, testCodewhaleSteer(1, content, files...))
 					}
 					_, err := a.SendInputForSession(testThreadID, content, files)
 					return err
 				})
 				require.Len(t, rt.requestsTo(http.MethodPost, route), 1)
+				require.Len(t, observed, 1)
+				require.NoError(t, <-observed)
 				body := rt.lastBody(t, http.MethodPost, route)
-				text := body["prompt"].(string)
-				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
-				require.NoError(t, agenttest.CheckPDFPrompt(a.workingDir, text))
+				prompt := body["prompt"].(string)
+				assert.Equal(t, mixed, strings.Contains(prompt, "KEEP_TEXT"))
+				if steer {
+					require.Equal(t, 1, openSteers(a))
+					assert.Empty(t, sink.SteerResolutions())
+					const itemID = "item_steer_1"
+					a.Mu.Lock()
+					ticket := a.steers.open[0]
+					assert.Equal(t, testCodewhaleSubmission(1), ticket.submission)
+					assert.Equal(t, steerKey{turnID: testTurnID, input: strings.TrimSpace(prompt)}, ticket.key)
+					assert.Equal(t, itemID, ticket.nativeID)
+					assert.Equal(t, agent.SteerOutcomePending, ticket.verdict)
+					a.Mu.Unlock()
+					plainText := ""
+					if mixed {
+						plainText = "Read."
+					}
+					a.HandleOutput(steeredEvent(2, plainText))
+					assert.Equal(t, 1, openSteers(a))
+					assert.Empty(t, sink.SteerResolutions())
+					a.HandleOutput(steeredEvent(3, prompt))
+					assert.Zero(t, openSteers(a))
+					assert.Equal(t, []agent.SteerResolution{testCodewhaleEcho(1, itemID, testTurnID)}, sink.SteerResolutions())
+				}
 			})
 		}
 	}

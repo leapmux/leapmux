@@ -1284,25 +1284,91 @@ func TestPDFChildDelivery(t *testing.T) {
 					r.emit(subagentEvent("Probe", `{"type":"agent_start"}`))
 				}
 				send := func(text string, files []*leapmuxv1.Attachment) error {
+					var receipt agent.NativeInputReceipt
+					var err error
 					if active {
-						_, err := a.SteerChildInput(key, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
-						return err
+						receipt, err = a.SteerChildInput(key, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+					} else {
+						var result agent.ChildInputResult
+						result, err = a.SendChildInput(key, agent.ChildInput{Content: text, Attachments: files, InputID: "input"})
+						receipt = result.NativeReceipt
 					}
-					_, err := a.SendChildInput(key, agent.ChildInput{Content: text, Attachments: files, InputID: "input"})
+					if err != nil {
+						assert.Empty(t, receipt)
+						assert.Empty(t, r.commandsOfType(CommandSteerSubagent))
+						assert.Empty(t, r.commandsOfType(CommandPrompt))
+						a.Mu.Lock()
+						child := a.childForKeyLocked(key)
+						if assert.NotNil(t, child) {
+							assert.Equal(t, active, child.conv.childLoopActive())
+							assert.Empty(t, child.conv.childInputs)
+							assert.Nil(t, child.conv.childReply)
+						}
+						a.Mu.Unlock()
+					}
 					return err
 				}
 				require.Error(t, send("", []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "shot.png", Data: []byte{1}}}))
 				require.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+				observed := observeOMPPDF(r, CommandSteerSubagent, a.workingDir)
 				agenttest.PDFDispatch(t, a.workingDir, mixed, send)
 				calls := r.commandsOfType(CommandSteerSubagent)
 				require.Len(t, calls, 1)
+				require.Len(t, observed, 1)
+				require.NoError(t, <-observed)
 				assert.Equal(t, "Probe", calls[0].Payload["subagentId"])
 				text := calls[0].Payload["message"].(string)
-				require.NoError(t, agenttest.CheckPDFPrompt(a.workingDir, text))
 				assert.True(t, strings.HasPrefix(text, "child:"))
 				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
 				assert.Empty(t, r.commandsOfType(CommandPrompt))
 			})
 		}
+	}
+}
+
+func TestPDFChildInputRequiresOriginalTurn(t *testing.T) {
+	const start = `{"type":"agent_start"}`
+	const end = `{"type":"agent_end","isTerminal":true,"messages":[]}`
+	const yield = `{"type":"agent_end","isTerminal":false,"yielded":true,"awaiting":true,"messages":[]}`
+	for _, tc := range []struct {
+		name   string
+		steer  bool
+		events []string
+		err    error
+	}{
+		{name: "idle child wakes", events: []string{start}, err: agent.ErrAgentBusy},
+		{name: "idle child wakes and ends", events: []string{start, end}, err: agent.ErrAgentBusy},
+		{name: "active child ends", steer: true, events: []string{end}, err: agent.ErrNoActiveTurn},
+		{name: "active child is replaced", steer: true, events: []string{end, start}, err: agent.ErrNoActiveTurn},
+		{name: "active child yields and wakes", steer: true, events: []string{yield, start}, err: agent.ErrNoActiveTurn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			a := r.agent
+			a.workingDir = testutil.NewGitRepo(t)
+			a.steerBridge = ompSteerBridge{Capability: "pdf", ChildPrefix: "child:"}
+			r.emit(`{"type":"available_commands_update","commands":[{"name":"pdf","source":"extension"}]}`, frameTaskStart, frameStarted)
+			key := subagentRowKey(a.sessionID, "Probe")
+			if tc.steer {
+				r.emit(subagentEvent("Probe", start))
+			}
+			request := agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, InputID: "input", AttemptID: "attempt"}
+			agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+				for _, event := range tc.events {
+					r.emit(subagentEvent("Probe", event))
+				}
+			})
+			receipt, err := a.sendChildInput(key, request, tc.steer)
+			assert.ErrorIs(t, err, tc.err)
+			assert.Empty(t, receipt)
+			assert.Empty(t, r.commandsOfType(CommandSteerSubagent))
+			a.Mu.Lock()
+			child := a.childForKeyLocked(key)
+			if assert.NotNil(t, child) {
+				assert.Empty(t, child.conv.childInputs)
+				assert.Nil(t, child.conv.childReply)
+			}
+			a.Mu.Unlock()
+		})
 	}
 }

@@ -395,7 +395,7 @@ func TestPDFPathDelivery(t *testing.T) {
 		for _, mixed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
 				t.Parallel()
-				a, _ := testAgent(t)
+				a, sink := testAgent(t)
 				a.opts.WorkingDir = t.TempDir()
 				var calls int
 				a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
@@ -424,13 +424,32 @@ func TestPDFPathDelivery(t *testing.T) {
 				if steer {
 					a.startTurn("session", "turn")
 				}
-				_, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				before := sink.TurnStates()
+				checkRefusal := func(receipt agent.NativeInputReceipt) {
+					t.Helper()
+					require.Empty(t, receipt)
+					require.Zero(t, calls)
+					require.Nil(t, a.uncertainInput)
+					require.Empty(t, a.inFlightSteers)
+					require.Empty(t, a.steerLedger.TakeUnechoed("session", ""))
+					require.Equal(t, before, sink.TurnStates())
+					require.Empty(t, sink.NativeReplyRetirements())
+					require.Empty(t, sink.SteerResolutions())
+				}
+				receipt, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				checkRefusal(receipt)
 				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					var receipt agent.NativeInputReceipt
+					var err error
 					if steer {
-						return agenttest.SteerInput(a, agent.SteerRequest{Content: text, Attachments: files})
+						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+					} else {
+						receipt, err = a.SendInputForSession("session", text, files)
 					}
-					_, err := a.SendInputForSession("session", text, files)
+					if err != nil {
+						checkRefusal(receipt)
+					}
 					return err
 				})
 				assert.Equal(t, 1, calls)

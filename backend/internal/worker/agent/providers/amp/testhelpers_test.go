@@ -42,8 +42,9 @@ type harness struct {
 	procs  []*fakeProc
 	starts []string
 	// startErr, when set, is what the next start returns.
-	startErr error
-	started  chan *fakeProc
+	startErr     error
+	started      chan *fakeProc
+	observeInput func([]byte)
 }
 
 type harnessOption func(*agent.Options)
@@ -189,6 +190,7 @@ func (h *harness) start(threadID string, config threadConfiguration) (*ampProces
 		return nil, err
 	}
 	fp := newFakeProc(h.agent.agentID, threadID != "")
+	fp.stdin.observeWrite = h.observeInput
 	if threadID == "" {
 		fp.config = config
 	}
@@ -362,11 +364,12 @@ func (fp *fakeProc) lines() []map[string]any {
 
 // lineRecorder is a stdin that records every line.
 type lineRecorder struct {
-	mu          sync.Mutex
-	buf         strings.Builder
-	closed      bool
-	onClose     func()
-	beforeWrite func()
+	mu           sync.Mutex
+	buf          strings.Builder
+	closed       bool
+	onClose      func()
+	beforeWrite  func()
+	observeWrite func([]byte)
 }
 
 func (r *lineRecorder) Write(data []byte) (int, error) {
@@ -381,6 +384,9 @@ func (r *lineRecorder) Write(data []byte) (int, error) {
 	defer r.mu.Unlock()
 	if r.closed {
 		return 0, os.ErrClosed
+	}
+	if r.observeWrite != nil {
+		r.observeWrite(data)
 	}
 	return r.buf.Write(data)
 }

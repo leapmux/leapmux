@@ -614,6 +614,7 @@ export const NODE_SHARED_TEST_FILES = [
   'tests/e2e/codex/commandStart.test.ts',
   'tests/e2e/codex/execResult.test.ts',
   'tests/e2e/codex/nativeToolOutput.test.ts',
+  'tests/e2e/codex/resumeCheckpoint.test.ts',
   'tests/e2e/command-code/mcpCloseControl.test.ts',
   'tests/e2e/command-code/nativeImage.test.ts',
   'tests/e2e/command-code/outputFilePaths.test.ts',

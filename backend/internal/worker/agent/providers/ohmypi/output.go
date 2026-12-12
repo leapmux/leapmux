@@ -82,6 +82,7 @@ func (a *Agent) armTurn(id string) {
 		return
 	}
 	a.turn = turnState{active: true, armedBy: id, startedAt: startedAt}
+	a.turnGeneration++
 	a.Mu.Unlock()
 	a.PublishTurnActive()
 }
@@ -138,6 +139,8 @@ type conversation struct {
 	// awaitingWake marks a child whose model loop yielded while outside work
 	// can still resume its native run. The child can start a new loop now.
 	awaitingWake bool
+	// childTurnGeneration advances when the child starts or wakes from a yield.
+	childTurnGeneration uint64
 	// toolUses counts the tool calls of a subagent's run. The session's own count
 	// is Process.TurnToolUses.
 	toolUses int
@@ -289,6 +292,9 @@ func (a *Agent) handleAgentStart() {
 	a.rootConversationLocked().ttsrPending = false
 	a.startReplyOutputLocked()
 	firstRun := !a.turn.runStarted
+	if !a.turn.active {
+		a.turnGeneration++
+	}
 	a.turn.active = true
 	a.turn.runStarted = true
 	if a.turn.startedAt.IsZero() {

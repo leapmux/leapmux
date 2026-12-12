@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { KIMI_BLOCKED_PROMPT_MARKER, KIMI_BLOCKED_PROMPT_REASON } from '../helpers/kimiEnvironment'
+import { ruleRequest } from '../helpers/mockModelScript'
 import { newNativeWorkingDir, openNativeAgent } from '../helpers/nativeAgentOpen'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { exerciseModelRetry } from '../helpers/nativeModelRetry'
@@ -16,7 +17,7 @@ import { nativeToolResult } from '../helpers/nativeToolResult'
 import { kimiAgentSwarmToolCall } from '../helpers/providerToolCalls'
 import { uniqueMarker } from '../helpers/shellArguments'
 import { messageContents, sendMessage, waitForAgentIdle } from '../helpers/ui'
-import { kimiChildTurn } from './childScenario'
+import { KIMI_SUBAGENT_REMINDER } from './childScenario'
 import { kimiModelContextText } from './modelContextText'
 import { kimiModelTurns } from './modelTurns'
 
@@ -88,31 +89,58 @@ export async function exerciseKimiInstructionWarning(context: ManagedNativeScena
   await expect(warning()).toHaveCount(1)
 }
 
-/** Kimi advertises AgentSwarm in both modes. Only an enabled swarm actually dispatches a member. */
+/** Kimi advertises AgentSwarm in both modes. An enabled swarm dispatches both members. */
 export async function expectKimiSwarmMode(context: ManagedNativeScenarioContext, enabled: boolean) {
   const marker = uniqueMarker('MEMBER')
   const callId = uniqueMarker('swarm')
-  const rule = `swarm member ${marker}`
-  await context.modelScript.rule({
-    name: rule,
-    when: kimiChildTurn(marker),
-    respond: { text: marker },
-  })
+  const members = [`${marker}A`, `${marker}B`]
+  const rules = members.map(member => ({
+    name: `swarm member ${member}`,
+    when: { system: KIMI_SUBAGENT_REMINDER, userHistory: `Reply with exactly ${member}\\.` },
+    respond: { text: member },
+  }))
+  for (const rule of rules)
+    await context.modelScript.rule(rule)
   const { resultRequest } = await runNativeToolTurn(context, {
     toolCalls: [
-      kimiAgentSwarmToolCall(callId, 'Check the current swarm setting', context.modelScript.prompt('Reply with exactly {{item}}.'), [`${marker}A`, `${marker}B`]),
+      kimiAgentSwarmToolCall(callId, 'Check the current swarm setting', context.modelScript.prompt('Reply with exactly {{item}}.'), members),
     ],
     prompt: 'Check the current swarm setting.',
     answer: 'The swarm check finished.',
   })
   const result = nativeToolResult(resultRequest, callId)
-  const matches = (await context.modelScript.status()).ruleMatches[rule] ?? 0
-  if (enabled) {
-    expect(matches).toBe(2)
-    expect(result).toContain(marker)
+  const status = await context.modelScript.status()
+  for (const rule of rules) {
+    expect(status.ruleMatches[rule.name] ?? 0).toBe(enabled ? 1 : 0)
+    if (enabled) {
+      const member = rule.respond.text
+      const user = kimiModelTurns(ruleRequest(status, rule.name)).findLast(turn => turn.role === 'user')
+      expect(user?.text).toContain(`Reply with exactly ${member}.`)
+    }
   }
-  else {
-    expect(matches).toBe(0)
+  if (!enabled) {
     expect(result).toContain('Swarm mode is off')
+    return
+  }
+  const swarmResult = /(?:^|\n)<agent_swarm_result>\n([^\n]+)\n([\s\S]*)\n<\/agent_swarm_result>$/u.exec(result)
+  if (!swarmResult)
+    throw new Error('Kimi did not return a swarm result.')
+  expect(swarmResult[1]).toBe(`<summary>completed: ${members.length}</summary>`)
+  const runs = swarmResult[2]!.split('\n').map((line) => {
+    const entry = /^<subagent agent_id="([^"]+)" item="([^"]+)" outcome="([^"]+)">([^<]*)<\/subagent>$/u.exec(line)
+    if (!entry)
+      throw new Error(`Kimi returned a malformed swarm member result: ${line}`)
+    const [, id, item, outcome, body] = entry
+    return { id, item, outcome, body }
+  })
+  expect(runs).toHaveLength(members.length)
+  expect(new Set(runs.map(run => run.id)).size).toBe(members.length)
+  for (const member of members) {
+    expect(runs).toContainEqual({
+      id: expect.any(String),
+      item: member,
+      outcome: 'completed',
+      body: member,
+    })
   }
 }

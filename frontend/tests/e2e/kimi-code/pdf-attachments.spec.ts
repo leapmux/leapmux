@@ -2,12 +2,13 @@ import type { PDFScenario } from '../helpers/pdfPathScenario'
 import { expect } from '@playwright/test'
 import { systemText } from '../helpers/mockModelScript'
 import { selectedAgentTabId } from '../helpers/nativeScenario'
-import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
+import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
 import { spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { expectRowBecomesFinal, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
-import { assistantBubbles, controlBanner, expectSettingsChip, sendMessage, waitForAgentIdle, waitForSettingsHydrated } from '../helpers/ui'
+import { assistantBubbles, expectSettingsChip, sendMessage, waitForAgentIdle, waitForSettingsHydrated } from '../helpers/ui'
 import { kimiTest } from '../kimi-fixtures'
 import { KIMI_SUBAGENT_REMINDER, kimiChildTurn } from './childScenario'
+import { readKimiPDFToolResult } from './pdfToolResult'
 import { nativeContext } from './scenarios'
 
 kimiTest.describe('Kimi Code attachments', () => {
@@ -24,6 +25,7 @@ for (const route of ['ordinary', 'nested', 'before']) {
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
+    context.readToolResult = readKimiPDFToolResult
     const directory = await openPDFWorkspace(context, route === 'nested')
     await waitForSettingsHydrated(page)
     await expectSettingsChip(page, 'Always Ask')
@@ -42,6 +44,7 @@ kimiTest('delivers a PDF to the addressed child on idle child send', async ({ pa
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
+  context.readToolResult = readKimiPDFToolResult
   const directory = await openPDFWorkspace(context, false)
   await waitForSettingsHydrated(page)
   await expectSettingsChip(page, 'Always Ask')
@@ -52,10 +55,11 @@ kimiTest('delivers a PDF to the addressed child on idle child send', async ({ pa
     respond: { text: 'KIMI_CHILD_FIRST' },
     once: true,
   })
+  const spawnDescription = 'Run the first probe'
   const start = await modelScript.queue({
     toolCalls: [
       spawnSubagentToolCall(context.provider, 'spawn-kimi', {
-        description: 'Run the first probe',
+        description: spawnDescription,
         prompt: modelScript.prompt('Reply with exactly KIMI_CHILD_FIRST.'),
       }),
     ],
@@ -65,7 +69,7 @@ kimiTest('delivers a PDF to the addressed child on idle child send', async ({ pa
     await sendMessage(page, modelScript.prompt('Spawn one child and report the answer.'))
     await modelScript.waitForSteps(start + 2)
     await waitForAgentIdle(page)
-  }, async id => id === parentId && await controlBanner(page).filter({ hasText: /task|agent/i }).isVisible(), release)
+  }, pdfApprovalButton(page, parentId, spawnDescription), release)
   const row = await requireRegistryRow(page)
   await expectRowBecomesFinal(page, row)
   const childId = await openChildTabFromRow(page, row)

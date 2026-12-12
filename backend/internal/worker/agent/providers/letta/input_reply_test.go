@@ -362,36 +362,84 @@ func TestLettaSendInputClassifiesWriteFailures(t *testing.T) {
 	})
 }
 
+func checkLettaPDFCommand(dir string, command map[string]any) error {
+	payload, _ := command["payload"].(map[string]any)
+	messages, _ := payload["messages"].([]any)
+	if len(messages) != 1 {
+		return fmt.Errorf("Letta received %d messages, want one", len(messages))
+	}
+	message, _ := messages[0].(map[string]any)
+	blocks, _ := message["content"].([]any)
+	if len(blocks) == 0 {
+		return fmt.Errorf("Letta received a message without content")
+	}
+	block, _ := blocks[0].(map[string]any)
+	text, _ := block["text"].(string)
+	return agenttest.CheckPDFPrompt(dir, text)
+}
+
 func TestPDFPathDelivery(t *testing.T) {
 	t.Parallel()
 	for _, mixed := range []bool{false, true} {
 		t.Run(fmt.Sprint(mixed), func(t *testing.T) {
 			t.Parallel()
-			fake, a := newFakeAppServerWithServices(t, agent.NewProviderServices(&agenttest.ControlSink{}), nil)
-			a.workingDir = t.TempDir()
+			dir := t.TempDir()
+			observed := make(chan error, 1)
+			sink := &agenttest.ControlSink{}
+			fake, a := newObservedAppServer(t, agent.NewProviderServices(sink), nil, func(command map[string]any) {
+				select {
+				case observed <- checkLettaPDFCommand(dir, command):
+				default:
+					t.Error("Letta received an extra PDF input command")
+				}
+			})
+			a.workingDir = dir
 			a.HandleOutput([]byte(lettaLiveRuntimeStartResponse))
+			before := sink.TurnStates()
+			checkRefusal := func(receipt agent.NativeInputReceipt) {
+				t.Helper()
+				require.Empty(t, receipt)
+				require.Empty(t, observed)
+				require.False(t, a.tracksInput())
+				a.Mu.Lock()
+				active, compaction := a.turnActive, a.manualCompaction
+				a.Mu.Unlock()
+				require.False(t, active)
+				require.Nil(t, compaction)
+				require.Equal(t, before, sink.TurnStates())
+				require.Empty(t, sink.NativeReplyRetirements())
+			}
 			pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
-			_, err := a.SendInputForSession("old", "", pdf)
+			receipt, err := a.SendInputForSession("old", "", pdf)
 			require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+			checkRefusal(receipt)
 			assert.False(t, a.SupportsSteering())
-			require.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Attachments: pdf}), agent.ErrSteeringUnsupported)
-			var receipt agent.NativeInputReceipt
+			receipt, err = a.SteerInput(agent.SteerRequest{Attachments: pdf})
+			require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+			checkRefusal(receipt)
 			agenttest.PDFDispatch(t, a.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
 				if text != "" {
 					text = "/compact"
 				}
 				receipt, err = a.SendInputForSession(a.runtime().ConversationID, text, files)
+				if err != nil {
+					checkRefusal(receipt)
+				}
 				return err
 			})
-			payload := fake.nextCommand(t)["payload"].(map[string]any)
+			command := fake.nextCommand(t)
+			require.Len(t, observed, 1)
+			require.NoError(t, <-observed)
+			payload := command["payload"].(map[string]any)
 			require.NotEmpty(t, receipt.InputID)
 			assert.Equal(t, receipt.InputID, sentClientMessageID(t, payload))
+			fake.replies <- agenttest.MustJSON(t, map[string]any{
+				"type": "input_accepted", "request_id": command["request_id"], "runtime": command["runtime"], "accepted": true,
+			})
 			blocks := payload["messages"].([]any)[0].(map[string]any)["content"].([]any)
-			text := blocks[0].(map[string]any)["text"].(string)
-			require.NoError(t, agenttest.CheckPDFPrompt(a.workingDir, text))
 			if mixed {
 				require.Len(t, blocks, 2)
-				assert.Contains(t, text, "/compact")
+				assert.Contains(t, blocks[0].(map[string]any)["text"], "/compact")
 				assert.Equal(t, "KEEP_TEXT", blocks[1].(map[string]any)["text"])
 			} else {
 				require.Len(t, blocks, 1)

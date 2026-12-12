@@ -39,6 +39,39 @@ func CheckPDFPolicy(t *testing.T, validate func(agent.ClassifiedAttachment) erro
 
 var pdfDirectory = regexp.MustCompile("^[a-z0-9]{13}$")
 
+// PDFMappingPath requires exactly one name and one path. Decoding directly
+// into a map would silently keep the last occurrence of a repeated key.
+func PDFMappingPath(line, name string) (string, error) {
+	dec := json.NewDecoder(strings.NewReader(line))
+	open, err := dec.Token()
+	if err != nil || open != json.Delim('{') {
+		return "", fmt.Errorf("expected a PDF mapping object")
+	}
+	fields := make(map[string]string, 2)
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil || (key != "name" && key != "path") {
+			return "", fmt.Errorf("unexpected PDF mapping key")
+		}
+		field := key.(string)
+		if _, exists := fields[field]; exists {
+			return "", fmt.Errorf("duplicate PDF mapping key %q", field)
+		}
+		value, err := dec.Token()
+		text, ok := value.(string)
+		if err != nil || !ok {
+			return "", fmt.Errorf("expected a string for PDF mapping key %q", field)
+		}
+		fields[field] = text
+	}
+	end, err := dec.Token()
+	if err != nil || end != json.Delim('}') || strings.TrimSpace(line[dec.InputOffset():]) != "" ||
+		len(fields) != 2 || fields["name"] != name || fields["path"] == "" {
+		return "", fmt.Errorf("invalid PDF mapping for %q", name)
+	}
+	return fields["path"], nil
+}
+
 // CheckPDFPrompt checks the mapping and bytes independently of the provider builder.
 func CheckPDFPrompt(dir, text string) error {
 	const header = "Attached PDF files. Read the files with your tools if needed.\n"
@@ -46,12 +79,12 @@ func CheckPDFPrompt(dir, text string) error {
 	if !ok || strings.Count(text, header) != 1 {
 		return fmt.Errorf("expected one PDF paragraph")
 	}
-	line, _, _ := strings.Cut(rest, "\n")
-	var entry map[string]string
-	if json.Unmarshal([]byte(line), &entry) != nil || len(entry) != 2 || entry["name"] != "paper.PDF" {
-		return fmt.Errorf("invalid PDF mapping")
+	// Other attachment types can follow the PDF paragraph.
+	line, _, _ := strings.Cut(rest, "\n\n")
+	path, err := PDFMappingPath(line, PDFAttachment().Filename)
+	if err != nil {
+		return err
 	}
-	path := entry["path"]
 	batch := filepath.Dir(path)
 	if filepath.Base(path) != "001.pdf" || !pdfDirectory.MatchString(filepath.Base(batch)) || filepath.Dir(batch) != filepath.Join(dir, ".leapmux", "uploads", "pdfs") {
 		return fmt.Errorf("unexpected PDF path %q", path)

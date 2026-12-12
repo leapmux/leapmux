@@ -53,7 +53,7 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 	return agent.NativeInputReceipt{}, err
 }
 
-// ChildSteerPolicy holds the steer row until echo and keeps it across a racing yield.
+// ChildSteerPolicy holds a submitted steer until its echo, including across a yield.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
 	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
 }
@@ -99,11 +99,16 @@ func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, stee
 		return receipt, err
 	}
 	if plan.HasPDFs() {
+		turnGeneration := child.conv.childTurnGeneration
 		a.Mu.Unlock()
 		if err := plan.Write(); err != nil {
 			return receipt, err
 		}
 		a.Mu.Lock()
+		if a.StoppedLocked() {
+			a.Mu.Unlock()
+			return receipt, fmt.Errorf("agent is stopped")
+		}
 		current, err := a.inputChildLocked(childKey, steer)
 		if err != nil {
 			a.Mu.Unlock()
@@ -112,6 +117,13 @@ func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, stee
 		if current != child {
 			a.Mu.Unlock()
 			return receipt, agent.ErrChildRouteNotReady
+		}
+		if turnGeneration != current.conv.childTurnGeneration {
+			a.Mu.Unlock()
+			if steer {
+				return receipt, agent.ErrNoActiveTurn
+			}
+			return receipt, agent.ErrAgentBusy
 		}
 	}
 	id := child.id
@@ -631,6 +643,9 @@ func (a *Agent) startChildRun(c *conversation) {
 	now := a.Clock().Now()
 	a.Mu.Lock()
 	c.ttsrPending = false
+	if !c.childLoopActive() {
+		c.childTurnGeneration++
+	}
 	c.runStartedAt = now
 	c.awaitingWake = false
 	c.toolUses = 0

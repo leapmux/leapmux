@@ -7,6 +7,7 @@ import { currentNativeAgent } from '../helpers/nativeScenario'
 import { nativeToolCallArguments } from '../helpers/nativeToolResult'
 import { exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
 import { nativeContext } from './scenarios'
+import { ampToolResultReader, readAmpPDFToolResult } from './toolResult'
 
 for (const route of ['ordinary', 'nested', 'during']) {
   ampTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
@@ -16,6 +17,7 @@ for (const route of ['ordinary', 'nested', 'during']) {
       leapmuxServer,
       workspaceId: authenticatedEmptyWorkspace.workspaceId,
     })
+    context.readToolResult = ampToolResultReader(context, readAmpPDFToolResult)
     const directory = await openPDFWorkspace(context, route === 'nested')
     // Amp assigns its thread ID on the first turn. Resolve it after the read completes.
     if (route === 'during')

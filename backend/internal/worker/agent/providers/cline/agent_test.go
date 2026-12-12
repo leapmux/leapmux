@@ -14,6 +14,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -474,25 +475,84 @@ func TestPDFPathDelivery(t *testing.T) {
 				t.Parallel()
 				r := newRig(t)
 				dir := r.agent.opts.WorkingDir
-				_, err := r.agent.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
-				require.Error(t, err)
+				receipt, err := r.agent.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				assert.Empty(t, receipt)
 				index := 0
 				if steer {
 					r.startTurn(t, "First.")
 					index++
 				}
+				observed := make(chan error, 1)
+				admitted := make(chan nativePendingPrompt, 1)
+				r.hub.handle(commandSessionSendInput, func(command fakeCommand) fakeReply {
+					select {
+					case observed <- agenttest.CheckPDFPrompt(dir, command.str("prompt")):
+					default:
+						t.Error("Cline received an extra PDF input command")
+					}
+					if steer {
+						prompt := pendingPrompt("native-pdf", command.str("prompt"))
+						var attachments struct {
+							UserImages []string `json:"userImages"`
+							UserFiles  []string `json:"userFiles"`
+						}
+						command.field("attachments", &attachments)
+						prompt.UserImages, prompt.UserFiles = attachments.UserImages, attachments.UserFiles
+						r.emit(eventRunStarted, map[string]string{"requestId": command.RequestID, "clientId": command.ClientID})
+						r.emit(eventPendingPrompts, map[string]any{"prompts": []nativePendingPrompt{prompt}})
+						select {
+						case admitted <- prompt:
+						default:
+							t.Error("Cline admitted an extra PDF input command")
+						}
+					}
+					return r.hub.defaultReply(command)
+				})
+				r.agent.Mu.Lock()
+				originalTurn := r.agent.turn.sequence
+				originalReply := r.agent.turn.inputReply
+				r.agent.Mu.Unlock()
 				agenttest.PDFDispatch(t, dir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
 					if steer {
-						return agenttest.SteerInput(r.agent, agent.SteerRequest{Content: text, Attachments: files})
+						receipt, err = r.agent.SteerInput(agent.SteerRequest{
+							InputID: "queue-pdf", AttemptID: "attempt-pdf", Content: text, Attachments: files,
+						})
+						assert.Empty(t, receipt, "Cline reports tracked steers at echo")
+					} else {
+						receipt, err = r.agent.SendInputForSession(r.sessionID(), text, files)
 					}
-					_, err := r.agent.SendInputForSession(r.sessionID(), text, files)
+					if err != nil {
+						assert.Empty(t, receipt)
+						r.agent.Mu.Lock()
+						assert.Equal(t, originalTurn, r.agent.turn.sequence)
+						assert.Equal(t, steer, r.agent.turn.active)
+						r.agent.Mu.Unlock()
+						assertNoReservedPDFInput(t, r, originalReply)
+						assert.Empty(t, observed)
+					}
 					return err
 				})
 				commands := r.hub.commandsNamed(commandSessionSendInput)
 				require.Len(t, commands, index+1)
+				require.Len(t, observed, 1)
+				require.NoError(t, <-observed)
 				command := commands[index]
 				assert.Equal(t, steer, command.str("delivery") == "steer")
-				require.NoError(t, agenttest.CheckPDFPrompt(dir, command.str("prompt")))
+				if steer {
+					require.Len(t, admitted, 1)
+					prompt := <-admitted
+					assert.Empty(t, r.sink.SteerResolutions(), "admission alone does not echo a steer")
+					r.emit(eventPendingPrompts, map[string]any{"prompts": []nativePendingPrompt{}})
+					r.emit(eventPendingPromptSubmitted, map[string]any{"prompt": prompt})
+					waitFor(t, func() bool { return len(r.sink.SteerResolutions()) == 1 }, "the tracked PDF steer is echoed")
+					assert.Equal(t, []agent.SteerResolution{{
+						InputID: "queue-pdf", AttemptID: "attempt-pdf", Outcome: agent.SteerOutcomeEchoed,
+						Receipt: agent.NativeInputReceipt{SessionID: r.sessionID(), InputID: command.RequestID, TurnID: commands[0].RequestID},
+					}}, r.sink.SteerResolutions())
+				} else {
+					assert.Equal(t, agent.NativeInputReceipt{SessionID: r.sessionID(), InputID: command.RequestID, TurnID: command.RequestID}, receipt)
+				}
 				var files struct {
 					UserFiles []string `json:"userFiles"`
 				}
@@ -507,4 +567,109 @@ func TestPDFPathDelivery(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestPDFSendRechecksClineAdmissionAfterUpload(t *testing.T) {
+	for _, change := range []string{"stopped", "busy", "replaced session"} {
+		t.Run(change, func(t *testing.T) {
+			dir := testutil.NewGitRepo(t)
+			r := newRig(t, func(c *rigConfig) { c.opts.WorkingDir = dir })
+			uploadObserved := false
+			agenttest.BeforeUploadReturns(t, dir, func() {
+				uploadObserved = true
+				switch change {
+				case "stopped":
+					r.agent.Stop()
+				case "busy":
+					r.feed(t, eventRunStarted, map[string]any{"requestId": "autonomous-run", "clientId": "other-client"})
+				case "replaced session":
+					_, err := r.agent.ClearContext()
+					require.NoError(t, err)
+				}
+			})
+			if change == "replaced session" {
+				r.hub.handle(commandSessionSendInput, func(fakeCommand) fakeReply {
+					return fakeReply{Code: "session_not_found", Message: "the old session is gone"}
+				})
+			}
+			receipt, err := r.agent.SendInputForSession(r.sessionID(), "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+			require.True(t, uploadObserved)
+			assert.Empty(t, receipt)
+			assert.Empty(t, r.hub.commandsNamed(commandSessionSendInput))
+			switch change {
+			case "stopped":
+				assert.ErrorIs(t, err, errAgentStopped)
+				assert.False(t, r.turnActive())
+			case "busy":
+				var busy *agent.AgentBusyError
+				if assert.ErrorAs(t, err, &busy) {
+					assert.False(t, busy.ActiveTurnSteerable)
+				}
+				state := r.agent.PublishTurnActive()
+				assert.True(t, state.Active)
+				assert.False(t, state.Steerable, "the autonomous turn remains in control")
+			case "replaced session":
+				assert.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				assert.False(t, r.turnActive())
+			}
+			assertNoReservedPDFInput(t, r, nil)
+		})
+	}
+}
+
+func TestPDFSteerRechecksClineTurnAfterUpload(t *testing.T) {
+	for _, change := range []string{"ended", "replaced turn", "replaced session", "stopped"} {
+		t.Run(change, func(t *testing.T) {
+			dir := testutil.NewGitRepo(t)
+			r := newRig(t, func(c *rigConfig) { c.opts.WorkingDir = dir })
+			requestID := r.startTurn(t, "First.")
+			uploadObserved := false
+			agenttest.BeforeUploadReturns(t, dir, func() {
+				uploadObserved = true
+				switch change {
+				case "ended":
+					r.endRun(t, requestID, contracts.ClineRunReasonCompleted)
+				case "replaced turn":
+					r.endRun(t, requestID, contracts.ClineRunReasonCompleted)
+					r.agent.beginInputTurn()
+				case "replaced session":
+					_, err := r.agent.ClearContext()
+					require.NoError(t, err)
+				case "stopped":
+					r.agent.Stop()
+				}
+			})
+			// Reply with a definite refusal if an unexpected stale command gets
+			// through, so the regression fails without waiting for proof.
+			r.hub.handle(commandSessionSendInput, func(fakeCommand) fakeReply {
+				return fakeReply{Code: "unexpected_input", Message: "the old turn is gone"}
+			})
+			receipt, err := r.agent.SteerInput(agent.SteerRequest{
+				InputID: "queue-pdf", AttemptID: "attempt-pdf", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()},
+			})
+			require.True(t, uploadObserved)
+			wantError := agent.ErrNoActiveTurn
+			if change == "stopped" {
+				wantError = errAgentStopped
+			}
+			assert.ErrorIs(t, err, wantError)
+			assert.Empty(t, receipt)
+			assert.Len(t, r.hub.commandsNamed(commandSessionSendInput), 1)
+			assert.Equal(t, change == "replaced turn", r.turnActive())
+			assertNoReservedPDFInput(t, r, nil)
+		})
+	}
+}
+
+func assertNoReservedPDFInput(t *testing.T, r *rig, originalReply *inputReply) {
+	t.Helper()
+	r.agent.Mu.Lock()
+	defer r.agent.Mu.Unlock()
+	assert.Empty(t, r.agent.deliveries)
+	assert.Same(t, originalReply, r.agent.turn.inputReply)
+	assert.Zero(t, r.agent.turn.steersPending)
+	assert.Empty(t, r.agent.steerProofs.writes)
+	assert.Empty(t, r.agent.steerProofs.pending)
+	assert.Nil(t, r.agent.steerProofs.admission)
+	assert.Empty(t, r.sink.SteerResolutions())
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -162,6 +163,36 @@ func TestKimiPublishTurnActiveRaisesItsToken(t *testing.T) {
 	agenttest.AssertRisingTurnTokens(t, sink, a)
 }
 
+// The Git exclude warning lets the test replace the turn during the upload.
+// The logger is process-wide, so the test runs serially.
+func TestKimiSteerSkipsSubmitWhenTurnChangesDuringUpload(t *testing.T) {
+	rig := newKimiTestRig(t, agent.Options{})
+	native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+	native.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+	native.publicOpener(t, kimiMainAgentID, "t0", `{"kind":"user"}`)
+	rig.fake.setBusy(rig.sessionID(), true)
+	dir := testutil.NewGitRepo(t)
+	rig.agent.workingDir = dir
+
+	replaced := false
+	agenttest.BeforeUploadReturns(t, dir, func() {
+		replaced = true
+		native.endPublicTurn(t, kimiMainAgentID, "t0", 0, "completed")
+		native.startPublicTurn(t, kimiMainAgentID, "t1", 1)
+		native.publicOpener(t, kimiMainAgentID, "t1", `{"kind":"goal"}`)
+	})
+
+	receipt, err := rig.agent.SteerInput(agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+	require.True(t, replaced)
+	assert.ErrorIs(t, err, agent.ErrNoActiveTurn)
+	assert.Empty(t, receipt)
+	assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts")))
+	assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts:steer")))
+	rig.agent.dispatchMu.Lock()
+	defer rig.agent.finishDispatch()
+	assert.Empty(t, rig.agent.promptSubmissions)
+}
+
 func TestKimiSteerInput(t *testing.T) {
 	t.Parallel()
 
@@ -232,13 +263,8 @@ func TestKimiSteerInput(t *testing.T) {
 			assert.Equal(t, want, aborts.Load())
 			rig.agent.dispatchMu.Lock()
 			defer rig.agent.finishDispatch()
-			if tc.stage == "steer" {
-				assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
-				assert.Empty(t, rig.agent.promptSubmissions)
-			} else {
-				assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)
-				assert.Len(t, rig.agent.promptSubmissions, 1)
-			}
+			assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)
+			assert.Contains(t, rig.agent.promptSubmissions, id.Load())
 		})
 	}
 	t.Run("withdraws on its own live deadline after cancelling the steer", func(t *testing.T) {
@@ -269,7 +295,7 @@ func TestKimiSteerInput(t *testing.T) {
 		rig.agent.api = &kimiClient{endpoint: endpoint}
 		_, err = rig.agent.SteerInput(agent.SteerRequest{Content: "Guide."})
 		require.ErrorContains(t, err, "refused")
-		require.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+		require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 		submits := fake.requestsTo("POST " + kimiSessionPath(session, "/prompts"))
 		require.Len(t, submits, 1)
 		id := decodePrompt(t, submits[0]).PromptID
@@ -291,6 +317,35 @@ func TestKimiSteerInput(t *testing.T) {
 		assert.Empty(t, rig.fake.requestsTo("POST "+kimiItemPath(rig.sessionID(), "prompts", promptID, kimiActionAbort)))
 	})
 
+	for _, origin := range []string{`{"kind":"goal"}`, `{"kind":"user"}`} {
+		t.Run("leaves the prompt queued after a replacement turn "+origin, func(t *testing.T) {
+			t.Parallel()
+			rig := newKimiTestRig(t, agent.Options{})
+			startTurn(t, rig)
+			native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+			path := "POST " + kimiSessionPath(rig.sessionID(), "/prompts")
+			rig.fake.reply(path, fakeKapReply{
+				BeforeReply: func() {
+					native.endPublicTurn(t, kimiMainAgentID, "t0", 0, "completed")
+					native.startPublicTurn(t, kimiMainAgentID, "t1", 1)
+					native.publicOpener(t, kimiMainAgentID, "t1", origin)
+				},
+				DataFor: func(request fakeKapRequest) any {
+					return map[string]any{"prompt_id": decodePrompt(t, request).PromptID, "status": kimiPromptQueued}
+				},
+			})
+
+			receipt, err := rig.agent.SteerInput(agent.SteerRequest{Content: "Use the other file."})
+			require.NoError(t, err)
+			prompts := rig.fake.requestsTo(path)
+			require.Len(t, prompts, 1)
+			promptID := decodePrompt(t, prompts[0]).PromptID
+			assert.Equal(t, agent.NativeInputReceipt{SessionID: rig.sessionID(), InputID: promptID}, receipt)
+			assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts:steer")))
+			assert.Empty(t, rig.fake.requestsTo("POST "+kimiItemPath(rig.sessionID(), "prompts", promptID, kimiActionAbort)))
+		})
+	}
+
 	for _, test := range []struct {
 		name string
 		data any
@@ -308,7 +363,7 @@ func TestKimiSteerInput(t *testing.T) {
 			rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), "/prompts:steer"), fakeKapReply{Data: test.data})
 			_, err := rig.agent.SteerInput(agent.SteerRequest{Content: "Use the other file."})
 			require.ErrorContains(t, err, "confirm")
-			assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+			assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 			requests := rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts"))
 			require.Len(t, requests, 1)
 			promptID := decodePrompt(t, requests[0]).PromptID
@@ -395,23 +450,34 @@ func TestKimiSteerInput(t *testing.T) {
 		assert.Empty(t, rig.fake.requestsTo("POST "+kimiItemPath(rig.sessionID(), "prompts", promptID, kimiActionAbort)))
 	})
 
-	t.Run("withdraws the queued prompt when the steer fails", func(t *testing.T) {
+	t.Run("recognizes a delayed echo after an ambiguous steer and accepted abort", func(t *testing.T) {
 		t.Parallel()
 		rig := newKimiTestRig(t, agent.Options{})
 		startTurn(t, rig)
-		rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), "/prompts"), fakeKapReply{DataFor: func(request fakeKapRequest) any {
+		native := &kimiOutputRig{agent: rig.agent, sink: rig.sink}
+		submitPath := "POST " + kimiSessionPath(rig.sessionID(), "/prompts")
+		steerPath := "POST " + kimiSessionPath(rig.sessionID(), "/prompts:steer")
+		rig.fake.reply(submitPath, fakeKapReply{DataFor: func(request fakeKapRequest) any {
 			promptID := decodePrompt(t, request).PromptID
-			rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), "/prompts:steer"), fakeKapReply{Code: 50000, Msg: "boom"})
+			rig.fake.reply(steerPath, fakeKapReply{Data: map[string]any{"steered": true}})
+			rig.fake.reply("POST "+kimiItemPath(rig.sessionID(), "prompts", promptID, kimiActionAbort),
+				fakeKapReply{Data: map[string]bool{"aborted": true}})
 			return map[string]any{"prompt_id": promptID, "status": kimiPromptQueued}
 		}})
+
 		receipt, err := rig.agent.SteerInput(agent.SteerRequest{Content: "Also this."})
-		require.Error(t, err)
+		assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.Empty(t, receipt)
-		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain, "the withdrawn prompt reached nobody")
-		rig.agent.dispatchMu.Lock()
-		assert.Empty(t, rig.agent.promptSubmissions, "a withdrawn prompt has no pending exact reply")
-		rig.agent.finishDispatch()
-		assert.Len(t, rig.fake.requestsTo("POST "+kimiItemPath(rig.sessionID(), "prompts", decodePrompt(t, rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts"))[0]).PromptID, kimiActionAbort)), 1)
+		prompts := rig.fake.requestsTo(submitPath)
+		require.Len(t, prompts, 1)
+		promptID := decodePrompt(t, prompts[0]).PromptID
+		assert.Len(t, rig.fake.requestsTo(steerPath), 1)
+		assert.Len(t, rig.fake.requestsTo("POST "+kimiItemPath(rig.sessionID(), "prompts", promptID, kimiActionAbort)), 1)
+		assert.False(t, kimiPromptObserved(rig.agent, promptID))
+		native.conversationFrame(t, `{"type":"item.ended","turn_id":"t0","item":`+
+			kimiPublicPromptItem(t, "steered", "steer", promptID)+`}`)
+		assert.True(t, kimiPromptObserved(rig.agent, promptID), "the late echo settles the retained prompt identity")
+		assert.Len(t, rig.fake.requestsTo(submitPath), 1)
 	})
 
 	t.Run("reports an uncertain delivery when the withdrawal fails too", func(t *testing.T) {
@@ -622,16 +688,45 @@ func TestKimiDispatchIsSafeForConcurrentFrames(t *testing.T) {
 	assert.JSONEq(t, fmt.Sprint(calls), string(count))
 }
 
-func checkKimiPDF(t *testing.T, rig *kimiTestRig, mixed bool, receiver string) {
+func observeKimiPDF(t *testing.T, rig *kimiTestRig) <-chan error {
+	t.Helper()
+	observed := make(chan error, 1)
+	dir := rig.agent.workingDir
+	rig.fake.reply("POST "+kimiSessionPath(rig.sessionID(), "/prompts"), fakeKapReply{
+		DataFor: func(request fakeKapRequest) any {
+			var body promptBody
+			err := json.Unmarshal(request.Body, &body)
+			if err == nil {
+				if len(body.Content) != 1 {
+					err = fmt.Errorf("Kimi received %d content blocks, want one", len(body.Content))
+				} else {
+					text, _ := body.Content[0]["text"].(string)
+					err = agenttest.CheckPDFPrompt(dir, text)
+				}
+			}
+			select {
+			case observed <- err:
+			default:
+				t.Error("Kimi received an extra PDF input request")
+			}
+			return rig.fake.defaultReply(request)
+		},
+	})
+	return observed
+}
+
+func checkKimiPDF(t *testing.T, rig *kimiTestRig, observed <-chan error, mixed bool, receiver string) string {
 	t.Helper()
 	requests := rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts"))
 	require.Len(t, requests, 1)
+	require.Len(t, observed, 1)
+	require.NoError(t, <-observed)
 	body := decodePrompt(t, requests[0])
 	assert.Equal(t, receiver, body.AgentID)
 	require.Len(t, body.Content, 1)
 	text := body.Content[0]["text"].(string)
-	require.NoError(t, agenttest.CheckPDFPrompt(rig.agent.workingDir, text))
 	assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
+	return body.PromptID
 }
 
 func TestPDFPathDelivery(t *testing.T) {
@@ -642,22 +737,41 @@ func TestPDFPathDelivery(t *testing.T) {
 				t.Parallel()
 				rig := newKimiTestRig(t, agent.Options{})
 				rig.agent.workingDir = t.TempDir()
-				_, err := rig.agent.SendInputForSession("stale", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				assertUnsubmitted := func(receipt agent.NativeInputReceipt) {
+					t.Helper()
+					assert.Empty(t, receipt)
+					assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts")))
+					assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts:steer")))
+					rig.agent.dispatchMu.Lock()
+					defer rig.agent.finishDispatch()
+					assert.Empty(t, rig.agent.promptSubmissions)
+				}
+				receipt, err := rig.agent.SendInputForSession("stale", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				assertUnsubmitted(receipt)
 				if steer {
 					rig.startPublicMainTurn(t, "t0", 0, `{"kind":"user"}`)
 					rig.fake.setBusy(rig.sessionID(), true)
 				}
+				observed := observeKimiPDF(t, rig)
 				agenttest.PDFDispatch(t, rig.agent.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					var receipt agent.NativeInputReceipt
+					var err error
 					if steer {
-						return agenttest.SteerInput(rig.agent, agent.SteerRequest{Content: text, Attachments: files})
+						receipt, err = rig.agent.SteerInput(agent.SteerRequest{Content: text, Attachments: files})
+					} else {
+						receipt, err = rig.agent.SendInputForSession(rig.sessionID(), text, files)
 					}
-					_, err := rig.agent.SendInputForSession(rig.sessionID(), text, files)
+					if err != nil {
+						assertUnsubmitted(receipt)
+					}
 					return err
 				})
-				checkKimiPDF(t, rig, mixed, "")
+				promptID := checkKimiPDF(t, rig, observed, mixed, "")
 				if steer {
-					require.Len(t, rig.fake.requestsTo("POST "+kimiSessionPath(rig.sessionID(), "/prompts:steer")), 1)
+					promotions := rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts:steer"))
+					require.Len(t, promotions, 1)
+					assert.JSONEq(t, string(agenttest.MustJSON(t, map[string][]string{"prompt_ids": {promptID}})), string(promotions[0].Body))
 				}
 			})
 		}

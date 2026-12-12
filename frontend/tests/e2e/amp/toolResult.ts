@@ -4,12 +4,16 @@ import { isObject } from '../../../src/lib/jsonPick'
 import { ampToolUseID } from '../helpers/ampSurface'
 import { currentNativeAgent } from '../helpers/nativeScenario'
 import { nativeToolResultContent } from '../helpers/nativeToolResult'
+import { pdfToolResultContent } from '../helpers/pdfPathProof'
 
-/** Read one actual executor run from the recorded Amp model request. */
-export function ampToolResult(request: MockModelRequestRecord, nativeCallId: string): NativeToolOutcome {
+function ampExecutorRun(
+  request: MockModelRequestRecord,
+  nativeCallId: string,
+  readContent: (request: MockModelRequestRecord, callId: string) => unknown = nativeToolResultContent,
+): Record<string, unknown> {
   let content: unknown
   try {
-    content = nativeToolResultContent(request, nativeCallId)
+    content = readContent(request, nativeCallId)
   }
   catch (cause) {
     throw new Error(`Amp returned no unique executor run for ${nativeCallId}.`, { cause })
@@ -25,6 +29,12 @@ export function ampToolResult(request: MockModelRequestRecord, nativeCallId: str
   }
   if (!isObject(run))
     throw new Error(`Amp executor run ${nativeCallId} contains no result.`)
+  return run
+}
+
+/** Read one actual executor run from the recorded Amp model request. */
+export function ampToolResult(request: MockModelRequestRecord, nativeCallId: string): NativeToolOutcome {
+  const run = ampExecutorRun(request, nativeCallId)
   const raw = run.result ?? run.error ?? run.reason
   if (raw === undefined || raw === null)
     throw new Error(`Amp executor run ${nativeCallId} contains no result.`)
@@ -56,12 +66,21 @@ export function ampToolResult(request: MockModelRequestRecord, nativeCallId: str
   }
 }
 
+/** Require the successful shell executor result. Amp returns its status separately from command output. */
+export function readAmpPDFToolResult(request: MockModelRequestRecord, nativeCallId: string): NativeToolOutcome {
+  const run = ampExecutorRun(request, nativeCallId, pdfToolResultContent)
+  const result = run.result
+  if (run.status !== 'done' || Object.hasOwn(run, 'error') || !isObject(result) || result.exitCode !== 0 || typeof result.output !== 'string')
+    throw new Error('The Amp PDF tool must finish with exit code zero and text output.')
+  return { text: result.output, exitCode: 0 }
+}
+
 /** Resolve scripted IDs through the real Amp thread that accepted their calls. */
-export function ampToolResultReader(context: ManagedNativeScenarioContext): NativeToolResultReader {
+export function ampToolResultReader(context: ManagedNativeScenarioContext, readResult = ampToolResult): NativeToolResultReader {
   return async (request, callId) => {
     const agent = await currentNativeAgent(context)
     if (!agent.agentSessionId)
       throw new Error('Amp has no native thread for the tool result.')
-    return ampToolResult(request, ampToolUseID(agent.agentSessionId, callId))
+    return readResult(request, ampToolUseID(agent.agentSessionId, callId))
   }
 }

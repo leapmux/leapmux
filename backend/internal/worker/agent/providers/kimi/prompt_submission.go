@@ -23,6 +23,13 @@ type kimiPromptSubmission struct {
 func (a *Agent) reservePromptSubmission(sessionID, receiver string) (*kimiPromptSubmission, error) {
 	a.dispatchMu.Lock()
 	defer a.finishDispatch()
+	return a.reservePromptSubmissionLocked(sessionID, receiver)
+}
+
+func (a *Agent) reservePromptSubmissionLocked(sessionID, receiver string) (*kimiPromptSubmission, error) {
+	if err := kimiCheckID("session", sessionID); err != nil {
+		return nil, err
+	}
 	submission, err := a.registerPromptSubmissionLocked(sessionID, receiver)
 	if err == nil {
 		submission.replySink = a.sink
@@ -37,6 +44,11 @@ func (submission *kimiPromptSubmission) receipt() agent.NativeInputReceipt {
 func (a *Agent) hasObservedPrompt(submission *kimiPromptSubmission) bool {
 	a.dispatchMu.Lock()
 	defer a.dispatchMu.Unlock()
+	return submission.wasConsumed()
+}
+
+// The caller holds dispatchMu.
+func (submission *kimiPromptSubmission) wasConsumed() bool {
 	return submission.observed && !submission.conflictingConsumption
 }
 
@@ -59,7 +71,7 @@ func (a *Agent) registerPromptSubmissionLocked(sessionID, receiver string) (*kim
 func (a *Agent) finishPromptSubmission(submission *kimiPromptSubmission, err error) bool {
 	a.dispatchMu.Lock()
 	defer a.finishDispatch()
-	consumed := submission.observed && !submission.conflictingConsumption
+	consumed := submission.wasConsumed()
 	if errors.Is(err, agent.ErrDeliveryUncertain) {
 		return consumed
 	}

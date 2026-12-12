@@ -1,7 +1,9 @@
+import type { Locator, Page } from '@playwright/test'
 import type { AgentOpenOverrides } from '../agentSettings'
 import type { RefusedAttachment } from './attachmentModelProbe'
 import type { MockModelMatcher, MockModelRequestRecord, MockModelStep } from './mockModelScript'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
+import type { NativeApprovalOptions } from './nativeToolExecution'
 import type { PDFRequestOwner } from './pdfPathProof'
 import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
@@ -10,27 +12,30 @@ import { basename, join } from 'node:path'
 import { Code } from '@connectrpc/connect'
 import { expect } from '@playwright/test'
 import { INTERRUPTION_MARKER } from '../../../src/components/chat/assembledMessage'
-import { AgentActivityState, AgentInputState, MessageSource, QueuedInputDispatch, WorkerAgentInputService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { BACKGROUND_TASK_ROLE_CAPABILITIES } from '../../../src/generated/contracts/background-task-roles'
+import { AgentActivityState, AgentInputState, BackgroundTaskKind, MessageSource, QueuedInputDispatch, WorkerAgentInputService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { isObject } from '../../../src/lib/jsonPick'
 import { getTestChannel } from './api'
 import { exerciseAttachmentRefusal } from './attachmentModelProbe'
 import { attachmentPills, expectAttachmentOutcome, PDF_PAGE_MARKER, sendWithAttachment, writeAttachmentFixture } from './attachments'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './cleanup'
 import { pasteText } from './composer'
+import { cssAttributeValue } from './cssAttribute'
 import { parseGenerationCounters } from './generationProgress'
 import { ruleRequest, stepRequest } from './mockModelScript'
 import { newNativeWorkingDir, openNativeAgent } from './nativeAgentOpen'
 import { readNativeInputQueue } from './nativeInputQueueIdle'
 import { nativeMessageBody, readNativeMessageSnapshot } from './nativeMessages'
 import { assertPrivateNativePath } from './nativePrivatePath'
-import { currentNativeAgent, nativeModelContextText, nativeModelLastUserText, nativeTextStep, nativeToolOutcome, selectedAgentTabId } from './nativeScenario'
+import { currentNativeAgent, nativeModelContextText, nativeModelLastUserText, nativeTextStep, selectedAgentTabId } from './nativeScenario'
+import { readNativeSidebarSnapshot } from './nativeSidebarSnapshot'
 import { approveNativeToolsUntil, runNativeToolTurn, waitForNativeToolSteps } from './nativeToolExecution'
-import { nativeToolResultEntry } from './nativeToolResult'
-import { expectPDFBytes, nextPDFRequest, PDF_PARAGRAPH, pdfPathCapture, readPDFPath } from './pdfPathProof'
+import { containsPDFPath, expectPDFBytes, nextPDFRequest, PDF_PARAGRAPH, pdfPathCapture, readPDFPath, readPlainPDFToolResult } from './pdfPathProof'
 import { bashToolCall } from './providerToolCalls'
 import { deliberateWorkingDir, gitRepositoryWorkingDir } from './providerWorkingDir'
 import { quotePosixShellArgument, uniqueMarker } from './shellArguments'
 import { queuedInputRow, steerQueuedInput } from './steer'
+import { AGENT_TAB_SELECTOR, tabIdSelector } from './tabSelectors'
 import { createToolOutputControl } from './toolOutputControl'
 import { assistantBubbles, controlBanner, focusComposer, interruptButton, messageContents, sendMessage, tabById, userBubbles, waitForAgentIdle } from './ui'
 
@@ -39,6 +44,7 @@ type Context = ManagedNativeScenarioContext
 export interface PDFScenario {
   directory: string
   staged?: boolean
+  requireReadApproval?: boolean
   owner?: PDFRequestOwner
   verifyServiceCall?: (read: PDFRead, path: string, next: MockModelRequestRecord) => Promise<void>
   xml?: boolean
@@ -118,7 +124,8 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
   const marker = file?.marker ?? uniqueMarker('PDFINPUT')
   const callId = uniqueMarker('read')
   const nonce = uniqueMarker()
-  const delimiter = `PDF${nonce}!`
+  const approvalText = `${nonce}!`
+  const delimiter = `PDF${approvalText}`
   const name = file?.name ?? `${uniqueMarker('document')}.pdf`
   const { source, bytes } = file?.original ?? pdfSource(name)
   const root = join(options.directory, '.leapmux', 'uploads', 'pdfs')
@@ -171,6 +178,7 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
     marker,
     callId,
     delimiter,
+    approvalText,
     source,
     name,
     bytes,
@@ -187,6 +195,12 @@ export function pdfReadStep(context: Context, options: PDFScenario, file?: {
 }
 
 export type PDFRead = ReturnType<typeof pdfReadStep>
+
+export function expectNoPDFSourceData(request: MockModelRequestRecord, files: readonly Pick<PDFRead, 'source' | 'bytes'>[]) {
+  const input = nativeModelContextText(request)
+  if (input.includes(PDF_PAGE_MARKER) || files.some(({ source, bytes }) => containsPDFPath(input, source) || input.includes(bytes.toString('base64'))))
+    throw new Error('The PDF input leaked source data or the fixture path.')
+}
 
 export async function verifyPDFRead(context: Context, read: PDFRead, selector: number | string, checkResult = true) {
   const status = await context.modelScript.status()
@@ -210,9 +224,7 @@ export async function verifyPDFRead(context: Context, read: PDFRead, selector: n
   })
   if (read.staged)
     expect(path).toBe(read.staged)
-  const input = nativeModelContextText(request)
-  if (input.includes(source) || input.includes(bytes.toString('base64')) || input.includes(PDF_PAGE_MARKER))
-    throw new Error('The PDF input leaked source data or the fixture path.')
+  expectNoPDFSourceData(request, [read])
   if (checkResult) {
     const service = options.verifyServiceCall
     if (!service) {
@@ -224,15 +236,8 @@ export async function verifyPDFRead(context: Context, read: PDFRead, selector: n
       ? { service: true }
       : callId, options.owner)
     await service?.(read, path, next)
-    if (!context.readToolResult) {
-      const entry = nativeToolResultEntry(next, callId)
-      if (entry.is_error || entry.truncated || entry.status === 'error')
-        throw new Error('The native PDF tool returned a failure or truncated result.')
-    }
-    expectPDFBytes(read, {
-      callId,
-      ...await nativeToolOutcome(context, next, callId),
-    }, options.wrapOutput)
+    const result = await (context.readToolResult ?? readPlainPDFToolResult)(next, callId)
+    expectPDFBytes(read, { callId, ...result }, options.wrapOutput)
   }
   assertPrivateNativePath(path, options.directory)
   expect(realpathSync(path)).toBe(path)
@@ -280,7 +285,13 @@ export async function expectPDFHistory(context: Context, read: PDFRead) {
 
 export async function exercisePDFPathSend(context: Context, options: PDFScenario) {
   const read = pdfReadStep(context, options)
+  const approval = options.requireReadApproval
+    ? pdfReadApproval(context.page, (await currentNativeAgent(context)).id, read)
+    : undefined
   const { start } = await runNativeToolTurn(context, {
+    ...(approval
+      ? { approval }
+      : {}),
     ...read.step,
     prompt: read.prompt,
     answer: read.answer,
@@ -291,11 +302,28 @@ export async function exercisePDFPathSend(context: Context, options: PDFScenario
   return { ...proof, read }
 }
 
+/** Find Allow in the selected owner's editor while its banner describes the expected operation. */
+export function pdfApprovalButton(page: Page, ownerId: string, operation: string | RegExp): Locator {
+  const tab = page.locator(`${AGENT_TAB_SELECTOR}${tabIdSelector(ownerId)}[aria-selected="true"]`)
+  // The focused editor can render outside its tile. Match both elements by the same agent ID.
+  return page.locator('body').filter({ has: tab }).locator(`[data-testid="agent-editor-panel"][data-agent-id="${cssAttributeValue(ownerId)}"]`).filter({
+    has: controlBanner(page).filter({ hasText: operation }),
+    visible: true,
+  }).getByTestId('control-allow-btn').filter({ visible: true })
+}
+
+function pdfReadApproval(page: Page, ownerId: string, read: PDFRead): NativeApprovalOptions {
+  return {
+    allow: pdfApprovalButton(page, ownerId, read.approvalText),
+    requireApproval: true,
+  }
+}
+
 /** A child can ask for approval before its opening operation resolves. */
 export async function withPDFChildApprovals<T>(
-  context: Context,
+  context: Pick<Context, 'page'>,
   operation: () => Promise<T>,
-  ready: (selected: string) => Promise<boolean>,
+  allow: NonNullable<NativeApprovalOptions['allow']>,
   release: () => Promise<void>,
 ): Promise<T> {
   let done = false
@@ -303,7 +331,8 @@ export async function withPDFChildApprovals<T>(
     done = true
   })
   const approvals = approveNativeToolsUntil(context.page, async () => done, {
-    ready: async () => !done && await ready(await selectedAgentTabId(context.page)),
+    allow,
+    canClick: () => !done,
   })
   return cleanupOnFailure(async () => (await Promise.all([work, approvals]))[0], async () => {
     done = true
@@ -323,6 +352,7 @@ export async function exercisePDFPathSteer(context: Context, options: PDFScenari
   const output = timing === 'during'
     ? createToolOutputControl(agent.workingDir)
     : undefined
+  const beforeToolCommand = 'printf provider-steer-ready'
   const initial: MockModelStep = timing === 'preempt'
     ? {
         text: `${head} ${tail}`,
@@ -341,7 +371,7 @@ export async function exercisePDFPathSteer(context: Context, options: PDFScenari
         toolCalls: [
           bashToolCall(context.provider, uniqueMarker('held'), output
             ? `node ${quotePosixShellArgument(output.scriptPath)}`
-            : 'printf provider-steer-ready'),
+            : beforeToolCommand),
         ],
       }
   const start = await modelScript.queue(initial, read.step, nativeTextStep(context, read.answer))
@@ -360,7 +390,7 @@ export async function exercisePDFPathSteer(context: Context, options: PDFScenari
     await sendMessage(page, modelScript.prompt('Start the scripted turn.'))
     if (output) {
       await modelScript.waitForSteps(start + 1)
-      await withPDFChildApprovals(context, output.waitForFirstOutput, async id => id === agent.id, release)
+      await withPDFChildApprovals(context, output.waitForFirstOutput, pdfApprovalButton(page, agent.id, output.scriptPath), release)
     }
     else {
       await modelScript.waitForGate(gate)
@@ -380,7 +410,17 @@ export async function exercisePDFPathSteer(context: Context, options: PDFScenari
     else if (timing !== 'preempt') {
       await modelScript.releaseGateIfHeld(gate)
     }
-    await waitForNativeToolSteps(context, start + 3)
+    if (timing === 'before' && options.requireReadApproval) {
+      // Let the first command reach the next model step before counting the PDF approval.
+      await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= start + 2, {
+        allow: pdfApprovalButton(page, agent.id, beforeToolCommand),
+      })
+    }
+    await waitForNativeToolSteps(context, start + 3, options.requireReadApproval
+      ? {
+          approval: pdfReadApproval(page, agent.id, read),
+        }
+      : {})
     const { request } = await verifyPDFRead(context, read, start + 1)
     if (output) {
       const previous = nativeModelContextText(request)
@@ -420,6 +460,7 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
           nativeTextStep(context, read.answer),
         ]),
   )
+  const firstHeldRequest = (await modelScript.status()).requests.length
   await withCleanup(async () => {
     await sendMessage(page, modelScript.prompt('Hold the first answer.'))
     await modelScript.waitForGate(gate)
@@ -439,10 +480,11 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
       .rejects
       .toMatchObject({ source: 'rpc', code: Code.FailedPrecondition, message: 'agent provider does not support steering' })
     expect((await queue()).items[0]?.id).toBe(item.id)
-    expect((await modelScript.status()).nextStep).toBe(start + 1)
-    const held = nativeModelContextText(await modelScript.requestAt(start))
-    expect(held).not.toContain(read.marker)
-    expect(held).not.toContain(read.root)
+    const held = await modelScript.status()
+    expect(held.nextStep).toBe(start + 1)
+    const heldRequests = held.requests.slice(firstHeldRequest)
+    expect(heldRequests).toContainEqual(stepRequest(held, start))
+    expectNoPDFSubmission(heldRequests, read)
     await modelScript.releaseGate(gate)
     if (singleRun) {
       await singleRun(read, start + 1)
@@ -457,11 +499,21 @@ export async function exercisePDFPathQueue(context: Context, options: PDFScenari
   }, async () => { await modelScript.releaseGateIfHeld(gate) })
 }
 
-export async function exercisePDFChild(context: Context, options: PDFScenario, child: {
+export function expectNoPDFSubmission(requests: readonly MockModelRequestRecord[], read: Pick<PDFRead, 'marker' | 'root'>) {
+  for (const request of requests) {
+    const text = nativeModelContextText(request)
+    if (read.marker)
+      expect(text).not.toContain(read.marker)
+    expect(containsPDFPath(text, read.root), 'the request contains an unexpected PDF upload path').toBe(false)
+  }
+}
+
+export async function exercisePDFChild(context: Context, options: PDFScenario & { owner: PDFRequestOwner }, child: {
   parentId: string
   childId: string
   active: boolean
   approvalOwner?: string
+  beforeReadApproval?: string
   matches: (marker: string) => MockModelMatcher
   complete: (answer: string) => MockModelStep
   release: () => Promise<void>
@@ -489,6 +541,12 @@ export async function exercisePDFChild(context: Context, options: PDFScenario, c
   )
   expect(await selectedAgentTabId(page)).toBe(child.childId)
   await expect.poll(async () => (await readNativeInputQueue(context.leapmuxServer, child.childId)).activeTurn).toBe(child.active)
+  const firstDeliveryRequest = (await modelScript.status()).requests.length
+  const approvalOwner = child.approvalOwner ?? child.childId
+  const readApproval = pdfApprovalButton(page, approvalOwner, read.approvalText)
+  const allow = child.beforeReadApproval === undefined
+    ? readApproval
+    : readApproval.or(pdfApprovalButton(page, approvalOwner, child.beforeReadApproval))
   await withPDFChildApprovals(context, async () => {
     if (child.active) {
       await read.steer()
@@ -502,13 +560,29 @@ export async function exercisePDFChild(context: Context, options: PDFScenario, c
     await expect.poll(async () => (await modelScript.status()).ruleMatches[result]).toBe(1)
     await tabById(page, child.childId).click()
     await waitForAgentIdle(page)
-  }, async selected => selected === (child.approvalOwner ?? child.childId) && await controlBanner(page).filter({ hasText: /node|child-ready|MUSE_CHILD_LATER/ }).isVisible(), child.release)
+  }, allow, child.release)
   await verifyPDFRead(context, read, rule)
-  const status = await modelScript.status()
-  expect(status.ruleMatches[rule]).toBe(1)
-  expect(nextPDFRequest(status, rule, read.callId, options.owner).rule).toBe(result)
   await expectPDFHistory(context, read)
   await tabById(page, child.parentId).click()
   await expect(userBubbles(page).filter({ hasText: read.marker })).toHaveCount(0)
+
+  const [status, { backgroundTasks }] = await Promise.all([
+    modelScript.status(),
+    readNativeSidebarSnapshot(context, child.parentId),
+  ])
+  expect(status.ruleMatches[rule]).toBe(1)
+  expect(nextPDFRequest(status, rule, read.callId, options.owner).rule).toBe(result)
+  expect(status.requests.filter(request => request.response?.toolCalls?.some(call => call.id === read.callId)))
+    .toEqual([
+      ruleRequest(status, rule),
+    ])
+  expectNoPDFSubmission(status.requests.slice(firstDeliveryRequest).filter(request => options.owner(request) !== 'target'), read)
+
+  const subagents = backgroundTasks.filter(task => task.kind === BackgroundTaskKind.SUBAGENT)
+  const canonicalChildren = subagents.filter(task => BACKGROUND_TASK_ROLE_CAPABILITIES[task.role]?.canonicalChildActivity)
+  expect(canonicalChildren.map(task => task.childAgentId)).toEqual([child.childId])
+  expect([
+    ...new Set(subagents.map(task => task.childAgentId).filter(Boolean)),
+  ]).toEqual([child.childId])
   await tabById(page, child.childId).click()
 }

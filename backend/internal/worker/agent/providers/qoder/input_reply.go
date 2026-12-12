@@ -15,11 +15,21 @@ import (
 type inputReply struct {
 	receipt    agent.NativeInputReceipt
 	steer      *agent.SteerResolution
+	writeState inputWriteState
 	started    bool
 	echoed     bool
 	incomplete bool
 	result     *inputResult
 }
+
+type inputWriteState uint8
+
+const (
+	inputWriteRetirable inputWriteState = iota
+	inputWritePending
+	inputWriteExitPending
+	inputWriteNoRetirement
+)
 
 func (reply *inputReply) owns(sessionID string) bool {
 	return reply != nil && reply.receipt.SessionID == sessionID && reply.started && reply.echoed && !reply.incomplete
@@ -246,25 +256,60 @@ func (a *Agent) abandonInputReply(reply *inputReply) {
 }
 
 func (a *Agent) finishUnprovedInput(reply *inputReply) {
-	a.finishUnprovedReply(reply, true)
-}
-
-func (a *Agent) finishUnprovedInputOnExit(reply *inputReply) {
-	a.finishUnprovedReply(reply, false)
-}
-
-func (a *Agent) finishUnprovedReply(reply *inputReply, refreshUsage bool) {
 	if reply == nil {
 		return
 	}
 	if reply.result != nil {
-		if refreshUsage {
-			a.persistInputResult(*reply.result, agent.NativeInputReceipt{}, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED)
-		} else {
-			a.persistTurnEndResult(*reply.result, agent.NativeInputReceipt{}, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED)
-		}
+		a.persistInputResult(*reply.result, agent.NativeInputReceipt{}, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED)
 	}
-	if reply.steer != nil && !reply.echoed {
+	a.retireUnprovedReply(reply)
+}
+
+func (a *Agent) finishUnprovedInputOnExit(reply *inputReply) {
+	if reply == nil {
+		return
+	}
+	if reply.result != nil {
+		a.persistTurnEndResult(*reply.result, agent.NativeInputReceipt{}, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED)
+	}
+	a.retireAfterInputWrite(reply)
+}
+
+// Only exit without a native disposition waits for the stdin result. Native
+// command frames can resolve an input while its write is still pending.
+func (a *Agent) retireAfterInputWrite(reply *inputReply) {
+	a.mu.Lock()
+	retire := reply.writeState == inputWriteRetirable
+	if reply.writeState == inputWritePending {
+		reply.writeState = inputWriteExitPending
+	}
+	a.mu.Unlock()
+	if retire {
+		a.retireUnprovedReply(reply)
+	}
+}
+
+// A root write error leaves no caller receipt. A steer with an uncertain
+// write keeps its Worker attempt so exit can resolve it.
+func (a *Agent) completeInputWrite(reply *inputReply, retirable bool) {
+	if reply == nil {
+		return
+	}
+	a.mu.Lock()
+	exitPending := reply.writeState == inputWriteExitPending
+	if retirable {
+		reply.writeState = inputWriteRetirable
+	} else {
+		reply.writeState = inputWriteNoRetirement
+	}
+	a.mu.Unlock()
+	if exitPending && retirable {
+		a.retireUnprovedReply(reply)
+	}
+}
+
+func (a *Agent) retireUnprovedReply(reply *inputReply) {
+	if reply.steer != nil && (!reply.started || !reply.echoed) {
 		a.resolveQueuedSteer(reply, agent.SteerOutcomeUncertain)
 		return
 	}

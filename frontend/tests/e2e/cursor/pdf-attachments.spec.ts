@@ -53,11 +53,15 @@ async function proveCursorRead(context: ManagedNativeScenarioContext, read: PDFR
   expect(next.serverContext?.conversationId).toBe(conversation)
   const executions = next.serverContext?.previousExecutions
   const receipt = executions?.[0]
+  const shellHeader = 'Exit code: 0\n'
   if (executions?.length !== 1 || !receipt || receipt.kind !== 'shell' || !receipt.success || receipt.exitCode !== 0
-    || receipt.text !== `Exit code: 0\n${output.stdout}`) {
+    || receipt.text !== shellHeader + output.stdout) {
     throw new Error('The Cursor service did not retain the exact client shell receipt.')
   }
-  expectPDFBytes(read, receipt)
+  expectPDFBytes(read, {
+    ...receipt,
+    text: receipt.text.slice(shellHeader.length),
+  })
 }
 
 for (const route of ['ordinary', 'nested', 'queue']) {

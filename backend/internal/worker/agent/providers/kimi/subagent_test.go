@@ -374,10 +374,11 @@ func TestKimiChildRouting(t *testing.T) {
 			_, err := rig.agent.SteerChildInput(key, agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 			require.ErrorIs(t, err, agent.ErrChildOperationUnsupported)
 			finishChild(t, rig)
+			observed := observeKimiPDF(t, rig)
 			agenttest.PDFDispatch(t, rig.agent.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
 				return agenttest.SendChildInput(rig.agent, key, agent.ChildInput{Content: text, Attachments: files})
 			})
-			checkKimiPDF(t, rig, mixed, "agent-0")
+			checkKimiPDF(t, rig, observed, mixed, "agent-0")
 		})
 	}
 	t.Run("a message with an empty PDF is refused before it posts", func(t *testing.T) {

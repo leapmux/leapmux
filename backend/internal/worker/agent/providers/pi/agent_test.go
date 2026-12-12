@@ -20,6 +20,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -2394,7 +2395,8 @@ func TestPDFPathDelivery(t *testing.T) {
 		for _, mixed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/mixed=%t", entry, mixed), func(t *testing.T) {
 				t.Parallel()
-				rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+				sink := &agenttest.Sink{}
+				rig := newPiTestRig(t, agent.NewProviderServices(sink))
 				a := rig.agent
 				a.workingDir = t.TempDir()
 				a.sessionFile = "session"
@@ -2409,11 +2411,26 @@ func TestPDFPathDelivery(t *testing.T) {
 					return json.RawMessage(`{"disposition":"started"}`), true, ""
 				})
 				send := func(text string, files []*leapmuxv1.Attachment) error {
+					var receipt agent.NativeInputReceipt
+					var err error
 					if entry == "send" {
-						_, err := a.SendInputForSession("session", text, files)
-						return err
+						receipt, err = a.SendInputForSession("session", text, files)
+					} else {
+						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "in", AttemptID: "att"})
 					}
-					return agenttest.SteerInput(a, agent.SteerRequest{Content: text, Attachments: files, InputID: "in", AttemptID: "att"})
+					if err != nil {
+						assert.Empty(t, receipt)
+						assert.Empty(t, rig.requests())
+						a.Mu.Lock()
+						assert.Empty(t, a.identifiedSteers)
+						assert.Empty(t, a.replyPending)
+						assert.Nil(t, a.replyRun)
+						a.Mu.Unlock()
+						assert.Empty(t, a.steers.Pending())
+						assert.Empty(t, sink.SteerResolutions())
+						assert.Empty(t, sink.SteerEchoReports())
+					}
+					return err
 				}
 				pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
 				_, err := a.SendInputForSession("stale", "", pdf)
@@ -2421,9 +2438,6 @@ func TestPDFPathDelivery(t *testing.T) {
 				for _, command := range []string{"/local", "/local arg"} {
 					require.ErrorContains(t, send(command, pdf), "paper.PDF")
 					assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
-					assert.Empty(t, rig.requests())
-					assert.Empty(t, a.identifiedSteers)
-					assert.Empty(t, a.replyPending)
 				}
 				agenttest.PDFDispatch(t, a.workingDir, mixed, send)
 				require.NoError(t, <-observed)
@@ -2432,6 +2446,133 @@ func TestPDFPathDelivery(t *testing.T) {
 
 				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
 				assert.Equal(t, entry == "identified", strings.HasPrefix(text, a.steerBridge.Prefix))
+				if entry == "send" {
+					return
+				}
+
+				emitUserEcho := func(text, nativeID string) {
+					message := map[string]any{
+						"role":    "user",
+						"content": []map[string]string{{"type": "text", "text": text}},
+					}
+					if nativeID != "" {
+						message[piSteerMessageIDField] = nativeID
+					}
+					frame, err := json.Marshal(map[string]any{"type": "message_end", "message": message})
+					require.NoError(t, err)
+					a.HandleOutput(frame)
+				}
+				require.Empty(t, sink.SteerResolutions())
+				require.Empty(t, sink.SteerEchoReports(), "the response alone does not resolve the steer")
+				if entry == "legacy" {
+					require.Len(t, a.steers.Pending(), 1)
+					emitUserEcho("different text", "")
+					require.Empty(t, sink.SteerEchoReports())
+					emitUserEcho(text, "")
+					assert.Equal(t, []agenttest.SteerEchoReport{{Outcome: agent.SteerOutcomeEchoed, Count: 1}}, sink.SteerEchoReports())
+					assert.Empty(t, a.steers.Pending())
+					assert.Empty(t, sink.SteerResolutions())
+				} else {
+					marker, echoText, found := strings.Cut(text, "\n")
+					require.True(t, found)
+					nativeID := strings.TrimPrefix(marker, a.steerBridge.Prefix)
+					require.Len(t, nativeID, a.steerBridge.IDLength)
+					emitUserEcho(echoText, "another-native-input-id")
+					require.Empty(t, sink.SteerResolutions())
+					emitUserEcho(echoText, nativeID)
+					assert.Equal(t, []agent.SteerResolution{{
+						InputID: "in", AttemptID: "att", Outcome: agent.SteerOutcomeEchoed,
+						Receipt: agent.NativeInputReceipt{SessionID: "session", InputID: nativeID, TurnID: nativeID},
+					}}, sink.SteerResolutions())
+					a.Mu.Lock()
+					assert.Empty(t, a.identifiedSteers)
+					a.Mu.Unlock()
+					assert.Empty(t, sink.SteerEchoReports())
+				}
+				assert.Empty(t, sink.Messages(), "the provider must leave user row ownership with the Worker")
+			})
+		}
+	}
+}
+
+func TestPDFSteerRequiresOriginalTurn(t *testing.T) {
+	for _, identify := range []bool{false, true} {
+		for _, replacement := range []bool{false, true} {
+			t.Run(fmt.Sprintf("identify=%t/replacement=%t", identify, replacement), func(t *testing.T) {
+				sink := &agenttest.Sink{}
+				rig := newPiTestRig(t, agent.NewProviderServices(sink))
+				a := rig.agent
+				a.workingDir = testutil.NewGitRepo(t)
+				a.steerBridgeReady = identify
+				a.steerBridge = &piSteerBridge{Prefix: "leapmux-steer:nonce:", IDLength: 48}
+				rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
+					return json.RawMessage(`{"disposition":"queued"}`), true, ""
+				})
+				a.HandleOutput([]byte(`{"type":"agent_start"}`))
+				request := agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}, InputID: "in", AttemptID: "att"}
+				agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+					a.HandleOutput([]byte(`{"type":"agent_settled"}`))
+					if replacement {
+						a.HandleOutput([]byte(`{"type":"agent_start"}`))
+					}
+				})
+				receipt, err := a.SteerInput(request)
+				assert.ErrorIs(t, err, agent.ErrNoActiveTurn)
+				assert.Empty(t, receipt)
+				assert.NotContains(t, piRequestTypes(rig.requests()), CommandPrompt)
+				a.Mu.Lock()
+				assert.Empty(t, a.identifiedSteers)
+				a.Mu.Unlock()
+				assert.Empty(t, a.steers.Pending())
+				assert.Empty(t, sink.SteerResolutions())
+				assert.Empty(t, sink.SteerEchoReports())
+			})
+		}
+	}
+}
+
+func TestPDFSendRequiresUnchangedTurn(t *testing.T) {
+	rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+	a := rig.agent
+	a.workingDir = testutil.NewGitRepo(t)
+	pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+	agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+		a.HandleOutput([]byte(`{"type":"agent_start"}`))
+		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
+	})
+	receipt, err := a.SendInput("", pdf)
+	assert.ErrorIs(t, err, agent.ErrAgentBusy)
+	assert.Empty(t, receipt)
+	assert.NotContains(t, piRequestTypes(rig.requests()), CommandPrompt)
+}
+
+func TestPDFInputRejectsExtensionRegisteredDuringUpload(t *testing.T) {
+	for _, steer := range []bool{false, true} {
+		for _, command := range []string{"/local", "/local arg"} {
+			t.Run(fmt.Sprintf("steer=%t/%s", steer, command), func(t *testing.T) {
+				rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+				a := rig.agent
+				a.workingDir = testutil.NewGitRepo(t)
+				a.currentTurnActive = steer
+				a.sessionFile = "session"
+				rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
+					return json.RawMessage(`{"disposition":"handled"}`), true, ""
+				})
+				agenttest.BeforeUploadReturns(t, a.workingDir, func() {
+					a.Mu.Lock()
+					a.extensionCommands = map[string]bool{"local": true}
+					a.Mu.Unlock()
+				})
+				files := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+				var err error
+				if steer {
+					_, err = a.SteerInput(agent.SteerRequest{Content: command, Attachments: files})
+				} else {
+					_, err = a.SendInput(command, files)
+				}
+				assert.ErrorContains(t, err, "paper.PDF")
+				assert.Empty(t, rig.requests())
+				assert.Empty(t, a.steers.Pending())
 			})
 		}
 	}

@@ -41,6 +41,7 @@ type Agent struct {
 	outputStyles             []string // The styles that the initialize reply lists, under mu.
 	runningOutputStyle       string   // The style that the initialize reply reports, under mu.
 	active                   bool
+	streamFinished           bool
 	inputReply               *inputReply
 	queuedSteers             map[string]*inputReply
 	turnOrder                providerkit.TurnSeq
@@ -151,27 +152,35 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	a.mu.Lock()
-	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
-		a.mu.Unlock()
+	sessionID, _, err := a.readInputAdmission(expected, false)
+	if err != nil {
 		return agent.NativeInputReceipt{}, err
-	}
-	if a.active {
-		a.mu.Unlock()
-		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 	}
 	var commandID string
 	var receipt agent.NativeInputReceipt
 	var reply *inputReply
-	if a.sessionID != "" {
+	if sessionID != "" {
 		id, err := uuid.NewRandom()
 		if err != nil {
-			a.mu.Unlock()
 			return agent.NativeInputReceipt{}, fmt.Errorf("create the Qoder command ID: %w", err)
 		}
 		commandID = id.String()
-		receipt = agent.NativeInputReceipt{SessionID: a.sessionID, InputID: commandID, TurnID: commandID}
-		reply = &inputReply{receipt: receipt}
+		receipt = agent.NativeInputReceipt{SessionID: sessionID, InputID: commandID, TurnID: commandID}
+		reply = &inputReply{receipt: receipt, writeState: inputWritePending}
+	}
+	raw, err := marshalUserFrame(userContent, commandID)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	a.mu.Lock()
+	if err := a.checkInputAdmission(sessionID, false); err != nil {
+		a.mu.Unlock()
+		return agent.NativeInputReceipt{}, err
+	}
+	if reply != nil {
 		a.inputReply = reply
 	}
 	a.active = true
@@ -179,19 +188,39 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 	a.mu.Unlock()
 	a.PublishTurnActive()
 
-	raw, err := marshalUserFrame(userContent, commandID)
-	if err == nil {
-		err = plan.Write()
-	}
+	err = a.SendRawInput(agent.RawInput{Data: raw})
+	a.completeInputWrite(reply, err == nil)
 	if err != nil {
 		a.abandonInputReply(reply)
 		return agent.NativeInputReceipt{}, err
 	}
-	if err := a.SendRawInput(agent.RawInput{Data: raw}); err != nil {
-		a.abandonInputReply(reply)
-		return agent.NativeInputReceipt{}, err
-	}
 	return receipt, nil
+}
+
+func (a *Agent) readInputAdmission(expected *string, steer bool) (string, uint64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
+		return "", 0, err
+	}
+	return a.sessionID, a.activityRev, a.checkInputAdmission(a.sessionID, steer)
+}
+
+// The caller holds mu. An upload can outlast the stream or the target turn.
+func (a *Agent) checkInputAdmission(sessionID string, steer bool) error {
+	if a.streamFinished {
+		return fmt.Errorf("the Qoder process has ended")
+	}
+	if a.sessionID != sessionID {
+		return agent.ErrInputSessionChanged
+	}
+	if steer && !a.active {
+		return agent.ErrNoActiveTurn
+	}
+	if !steer && a.active {
+		return agent.ErrAgentBusy
+	}
+	return nil
 }
 
 // marshalUserFrame encodes one stream-json user frame that carries content.
@@ -276,22 +305,30 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	commandID, steer, err := a.prepareQueuedSteer(request)
+	sessionID, activityRev, err := a.readInputAdmission(nil, true)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if request.AttemptID != "" && sessionID == "" {
+		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder session is not initialized")
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	commandID, steer, err := a.prepareQueuedSteer(request, sessionID, activityRev)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	raw, err := marshalUserFrame(userContent, commandID)
 	if err == nil {
-		err = plan.Write()
+		err = a.SendRawInput(agent.RawInput{Data: raw})
+	}
+	mayHaveReachedQoder := err == nil || errors.Is(err, agent.ErrDeliveryUncertain)
+	a.completeInputWrite(steer, mayHaveReachedQoder)
+	if !mayHaveReachedQoder {
+		a.forgetQueuedSteer(commandID, steer)
 	}
 	if err != nil {
-		a.forgetQueuedSteer(commandID, steer)
-		return agent.NativeInputReceipt{}, err
-	}
-	if err := a.SendRawInput(agent.RawInput{Data: raw}); err != nil {
-		if !errors.Is(err, agent.ErrDeliveryUncertain) {
-			a.forgetQueuedSteer(commandID, steer)
-		}
 		return agent.NativeInputReceipt{}, err
 	}
 	return agent.NativeInputReceipt{}, nil

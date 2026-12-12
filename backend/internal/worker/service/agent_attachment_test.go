@@ -401,6 +401,7 @@ func TestQueuedPDFInput(t *testing.T) {
 	svc, d, _ := setupTestService(t)
 	const id = "pdf-agent"
 	dir := t.TempDir()
+	uploadDir := filepath.Join(dir, ".leapmux", "uploads")
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{ID: id, WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}))
 	_, err := svc.InputQueue.SetPaused(ctx, id, true)
 	require.NoError(t, err)
@@ -417,7 +418,7 @@ func TestQueuedPDFInput(t *testing.T) {
 			require.Len(t, w.errors, 1)
 			require.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
 		}
-		require.NoDirExists(t, filepath.Join(dir, ".leapmux", "uploads"))
+		require.NoDirExists(t, uploadDir)
 	}
 	const message = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE
 	enqueue(message, "read", []byte{0, 255}, true)
@@ -426,6 +427,7 @@ func TestQueuedPDFInput(t *testing.T) {
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, &leapmuxv1.BeginQueuedAgentInputEditRequest{AgentId: id, InputId: inputID, ClientId: "client"}, w)
 		require.Empty(t, w.errors)
+		require.NoDirExists(t, uploadDir)
 		reply := decodeQueueResponse(t, w, &leapmuxv1.BeginQueuedAgentInputEditResponse{})
 		require.Len(t, reply.GetAttachments(), 1)
 		file := reply.GetAttachments()[0]
@@ -444,6 +446,7 @@ func TestQueuedPDFInput(t *testing.T) {
 			require.Len(t, w.errors, 1)
 			assert.Contains(t, w.errors[0].message, "archive.bin")
 		}
+		require.NoDirExists(t, uploadDir)
 	}
 	replacement := []byte{1, 255, 0}
 	update(begin([]byte{0, 255}), &leapmuxv1.Attachment{Filename: "one.PDF", Data: replacement}, true)
@@ -453,10 +456,11 @@ func TestQueuedPDFInput(t *testing.T) {
 	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceCancelQueuedAgentInputEditProcedure, &leapmuxv1.CancelQueuedAgentInputEditRequest{AgentId: id, InputId: inputID, ClientId: "client"}, w)
 	require.Empty(t, w.errors)
+	require.NoDirExists(t, uploadDir)
 	w = newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure, &leapmuxv1.DeleteQueuedAgentInputRequest{AgentId: id, InputId: inputID}, w)
 	require.Empty(t, w.errors)
-	require.NoDirExists(t, filepath.Join(dir, ".leapmux", "uploads"))
+	require.NoDirExists(t, uploadDir)
 	inputID = newTestAgentInputID()
 	enqueue(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, "/clear", replacement, false)
 	enqueue(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT, "/compact", replacement, false)

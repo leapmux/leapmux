@@ -90,20 +90,20 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if content == "" {
 		return agent.NativeInputReceipt{}, nil
 	}
+	prepare := func() error {
+		if err := images.Write(); err != nil {
+			return err
+		}
+		return plan.Write()
+	}
 	var tracked *diracPendingSteer
-	err = a.WithActivePromptSession(func(sessionID string) error {
+	err = a.WithActivePromptSession(prepare, func(sessionID string) error {
 		params, err := json.Marshal(map[string]any{
 			"sessionId": sessionID,
 			"text":      content,
 		})
 		if err != nil {
 			return fmt.Errorf("marshal the Dirac whisper: %w", err)
-		}
-		if err := images.Write(); err != nil {
-			return err
-		}
-		if err := plan.Write(); err != nil {
-			return err
 		}
 		tracked = a.registerDiracSteer(sessionID, request)
 		if err := a.SendNotification(diracSteerMethod, params); err != nil {

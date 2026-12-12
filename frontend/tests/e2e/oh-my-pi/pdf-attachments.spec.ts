@@ -9,11 +9,11 @@ import { withNativeConfigurationFile } from '../helpers/nativeConfigurationFile'
 import { selectedAgentTabId } from '../helpers/nativeScenario'
 import { ohMyPiAgentDirectory } from '../helpers/ohMyPiEnvironment'
 import { createOutputGate } from '../helpers/outputGate'
-import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
+import { exercisePDFChild, exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfApprovalButton, pdfRouteTitle, withPDFChildApprovals } from '../helpers/pdfPathScenario'
 import { backgroundBashToolCall, bashToolCall, ohMyPiYieldToolCall } from '../helpers/providerToolCalls'
 import { getGlobalState } from '../helpers/server'
-import { openHeldChildTab } from '../helpers/subagentRegistry'
-import { assistantBubbles, controlBanner } from '../helpers/ui'
+import { HELD_CHILD_NAME, HELD_CHILD_TITLE, openHeldChildTab } from '../helpers/subagentRegistry'
+import { assistantBubbles } from '../helpers/ui'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 import { ohMyPiHeldChild } from './childScenario'
 import { nativeContext } from './scenarios'
@@ -49,6 +49,7 @@ for (const active of [false, true]) {
       const directory = await openPDFWorkspace(context, false)
       const parentId = await selectedAgentTabId(page)
       const job = createOutputGate(directory)
+      const readyCommand = 'printf child-ready'
       const waiting = 'The child is waiting for its background job.'
       const output = 'OMP_IDLE_CHILD_JOB_OUTPUT'
       if (!active) {
@@ -93,11 +94,12 @@ for (const active of [false, true]) {
         heldAnswer: {
           toolCalls: [
             active
-              ? bashToolCall(context.provider, 'child-ready', 'printf child-ready')
+              ? bashToolCall(context.provider, 'child-ready', readyCommand)
               : backgroundBashToolCall(context.provider, 'idle-job', job.hold(`printf %s ${output}`)),
           ],
         },
-      }), async id => id === parentId && await controlBanner(page).filter({ hasText: /task|agent/i }).isVisible(), async () => { job.release() })
+      }), pdfApprovalButton(page, parentId, HELD_CHILD_TITLE)
+        .or(pdfApprovalButton(page, parentId, HELD_CHILD_NAME)), async () => { job.release() })
       const release = async () => {
         job.release()
         await child.release()
@@ -107,7 +109,7 @@ for (const active of [false, true]) {
           await withPDFChildApprovals(context, async () => {
             await child.release()
             await expect(assistantBubbles(page).filter({ hasText: waiting })).toBeVisible()
-          }, async id => id === child.childId && await controlBanner(page).filter({ hasText: output }).isVisible(), release)
+          }, pdfApprovalButton(page, child.childId, output), release)
         }
         await exercisePDFChild(context, {
           directory,
@@ -119,6 +121,9 @@ for (const active of [false, true]) {
           parentId,
           childId: child.childId,
           active,
+          ...(active
+            ? { beforeReadApproval: readyCommand }
+            : {}),
           release,
           finish: active
             ? child.finish
