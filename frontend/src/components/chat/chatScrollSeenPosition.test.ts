@@ -361,6 +361,24 @@ describe('createSeenScrollPosition', () => {
       expect(directDelta(reset)).toBe(0)
     })
 
+    it.each([4399, 4400])('keeps an uninterrupted drag across a shrinking maximum of %i', (maxTop) => {
+      const h = notedAt(4400)
+      const { div, seen } = h
+      seen.beginInput(div.el)
+      div.setScrollTop(4399)
+      observe(h)
+      div.setScrollHeight(maxTop + 500)
+      div.setScrollTop(4398)
+      observe(h)
+      div.setScrollHeight(5000)
+      div.setScrollTop(4400)
+      const returned = observe(h)
+      expect(returned).toMatchObject({ priorDelta: 0, priorDirectDelta: 0, contactTop: undefined })
+      expect(currentDelta(returned)).toBe(0)
+      expect(directDelta(returned)).toBe(0)
+      expect(seen.hasUnseenUpwardMove(returned)).toBe(false)
+    })
+
     it('keeps a direct return separate from a passive approach', () => {
       const h = notedAt(2000)
       const { div, seen } = h

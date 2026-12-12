@@ -318,16 +318,33 @@ describe('chatScrollViewportRestore handleResize', () => {
 
   it('sticks on a resize while the reader requests the tail', () => {
     const frames = stubFrames()
-    const { restore, extras } = harness({
+    const { el, restore, extras } = harness({
       followRequested: true,
       context: {
         isFollowing: () => true,
       },
     })
+    el.scrollTop = 4497
     restore.initClientHeight()
     restore.handleResize()
     frames.runFrames()
     expect(extras.stickToBottom).toHaveBeenCalledOnce()
+  })
+
+  it.each([4500, 4498])('records a resized follower within bottom tolerance at %i without writing', (top) => {
+    const frames = stubFrames()
+    const { el, restore, extras, recordPosition } = harness({
+      followRequested: true,
+      context: {
+        isFollowing: () => true,
+      },
+    })
+    el.scrollTop = top
+    restore.initClientHeight()
+    restore.handleResize()
+    frames.runFrames()
+    expect(recordPosition).toHaveBeenCalledOnce()
+    expect(extras.stickToBottom).not.toHaveBeenCalled()
   })
 
   it('keeps the request of the ResizeObserver callback for a show', () => {

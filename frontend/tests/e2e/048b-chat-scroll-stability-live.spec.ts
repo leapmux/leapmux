@@ -285,14 +285,18 @@ test.describe('chat scroll stability while the agent works', () => {
         await expectAtBottom(page, 'while the steered answer waits')
         await expect(scrollToBottomButton(page)).toBeHidden()
         const list = chatScrollContainer(page)
+        const indicator = visibleOnly(list.getByTestId('thinking-indicator'))
+        await expect(indicator).toBeInViewport({ ratio: 1 })
         const box = (await list.boundingBox())!
         const row = (await bubble.boundingBox())!
         const before = await readScrollHeight(page)
         expect(row.y).toBeGreaterThanOrEqual(box.y - 2)
         expect(row.y + row.height).toBeLessThanOrEqual(box.y + box.height + 2)
         await test.info().attach('held-steer', { body: await page.screenshot(), contentType: 'image/png' })
-        if (readHistory)
+        if (readHistory) {
           await wheelChatUp(page, box.height / 2)
+          await expect(scrollToBottomButton(page)).toBeVisible()
+        }
         const anchor = readHistory
           ? await requireTopRow(page)
           : undefined
@@ -310,7 +314,8 @@ test.describe('chat scroll stability while the agent works', () => {
           await scrollToBottomButton(page).click()
         }
         await expectAtBottom(page, 'after the steered answer')
-        await expect(assistantBubbles(page).filter({ hasText: 'T39:' })).toBeVisible()
+        const finalParagraph = assistantBubbles(page).locator('p').filter({ hasText: /^T39: /u })
+        await expect(finalParagraph).toBeInViewport({ ratio: 1 })
         await expect(scrollToBottomButton(page)).toBeHidden()
         const gap = await list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
         await test.info().attach('steer-geometry', {

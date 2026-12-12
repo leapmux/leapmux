@@ -26,7 +26,8 @@ export function createOverscrollDrag(deps: {
   onDragAtBottom: (target: EventTarget | null) => boolean
 }) {
   let touch: Drag | undefined
-  let pointer: { id: number, type: string, drag: Drag | undefined } | undefined
+  // A pen and a finger can each hold a primary pointer at the same time.
+  const pointers = new Map<string, { id: number, drag: Drag | undefined }>()
   let touchesActive = false
 
   const tryFire = (drag: Drag, current: DragPoint, target: EventTarget | null): boolean => {
@@ -43,8 +44,10 @@ export function createOverscrollDrag(deps: {
     resetOrigin() {
       if (touch)
         touch.origin = touch.latest
-      if (pointer?.drag)
-        pointer.drag.origin = pointer.drag.latest
+      for (const { drag } of pointers.values()) {
+        if (drag)
+          drag.origin = drag.latest
+      }
     },
     onTouchStart(event: TouchEvent) {
       // One finger can send both streams. Transfer ownership once, keeping a
@@ -52,12 +55,14 @@ export function createOverscrollDrag(deps: {
       const finger = event.touches.length === 1
         ? event.touches[0]
         : undefined
-      const paired = pointer?.type === 'touch'
-        ? pointer
-        : undefined
-      touch = finger && (!paired || paired.drag)
-        ? startDrag(finger)
-        : undefined
+      const paired = pointers.get('touch')
+      if (!finger)
+        touch = undefined
+      else if (paired && !touchesActive)
+        touch = paired.drag
+      else
+        // A new sole finger replaces a gesture whose touchend never arrived.
+        touch = startDrag(finger)
       touchesActive = event.touches.length > 0
       if (paired)
         paired.drag = undefined
@@ -77,27 +82,36 @@ export function createOverscrollDrag(deps: {
       const { pointerId: id, pointerType: type } = event
       if (type === 'touch' && !event.isPrimary) {
         touch = undefined
-        if (pointer?.type === 'touch')
-          pointer.drag = undefined
+        const primary = pointers.get('touch')
+        if (primary)
+          primary.drag = undefined
         return
       }
-      if (type === 'mouse' || !event.isPrimary || !event.buttons || (type === 'touch' && touchesActive))
+      if (type === 'mouse' || !event.isPrimary || !event.buttons)
         return
-      pointer = {
+      pointers.set(type, {
         id,
-        type,
-        drag: startDrag(event),
-      }
+        drag: type === 'touch' && touchesActive
+          ? undefined
+          : startDrag(event),
+      })
     },
     onPointerMove(event: PointerEvent) {
-      if (!pointer?.drag || pointer.id !== event.pointerId || pointer.type !== event.pointerType || !event.buttons)
+      const pointer = pointers.get(event.pointerType)
+      if (!pointer || pointer.id !== event.pointerId || !event.buttons)
         return
-      if (tryFire(pointer.drag, event, event.target))
+      // A command can arrive between paired moves. Only touch fires the
+      // request, but either stream can supply the latest point for the command.
+      if (event.pointerType === 'touch' && touchesActive && touch)
+        touch.latest = pointOf(event)
+      else if (pointer.drag && tryFire(pointer.drag, event, event.target))
         pointer.drag = undefined
     },
     onPointerEnd(pointerId: number) {
-      if (pointer?.id === pointerId)
-        pointer = undefined
+      for (const [type, pointer] of pointers) {
+        if (pointer.id === pointerId)
+          pointers.delete(type)
+      }
     },
   }
 }

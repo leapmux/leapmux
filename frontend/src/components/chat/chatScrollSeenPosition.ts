@@ -95,17 +95,13 @@ function compareScrollSamples(previous: ScrollObservation, sample: ScrollSample,
       }
     }
 
-    // Only the travel past an edge the reader actually crossed is unexplained.
-    const crossed = Math.min(
-      eligible(measured) && top < measured
-        ? measured
-        : Infinity,
-      eligible(inferred) && top < inferred
-        ? inferred
-        : Infinity,
-    )
-    if (crossed !== Infinity)
-      return { contactTop: crossed, delta: top - Math.min(from, crossed) }
+    // Only an edge strictly between the positions can explain part of the travel.
+    const crossedEdge = (edge: number) => top < edge && edge < from
+      ? edge
+      : Infinity
+    const lowestCrossedEdge = Math.min(crossedEdge(measured), crossedEdge(inferred))
+    if (lowestCrossedEdge !== Infinity)
+      return { contactTop: lowestCrossedEdge, delta: top - lowestCrossedEdge }
   }
 
   // Rounding can persist through regrowth. Keep the original contact fixed so

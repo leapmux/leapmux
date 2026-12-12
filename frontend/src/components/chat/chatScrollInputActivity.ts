@@ -14,8 +14,8 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 // 0 for the session, and the scroller would never rest again.
 //
 // - The pointer map keeps one entry per pointerId, even after a duplicate down.
-//   It holds the pointerType of each pointer. A PRIMARY pointer starts a fresh gesture, so
-//   its down clears the map first. The window listeners below end each pointer.
+//   Each pointer type has its own primary. A new primary replaces stale pointers
+//   of that type. The window listeners below end each pointer.
 // - The touch state is `event.touches.length` of the last touch event, so a missed end
 //   corrects itself on the next touch event, and a gesture of several fingers stays active
 //   while a finger remains.
@@ -36,6 +36,8 @@ export interface ScrollInputActivity {
   isActive: () => boolean
   /** The `pointerdown` handler of the list. The window listeners end the pointer. */
   onPointerDown: (event: PointerEvent) => void
+  /** Record finger coordinates even when touch events deliver the drag intent. */
+  onPointerMove: (event: PointerEvent) => void
   /** The `touchstart` handler of the list. */
   onTouchStart: (event: TouchEvent) => void
   /** The `touchend` and the `touchcancel` handler of the list. */
@@ -71,6 +73,7 @@ function oneFingerPoint(event: TouchEvent): Point | null {
 export function createScrollInputActivity(deps: ScrollInputActivityDeps): ScrollInputActivity {
   const pointers = new Map<number, string>()
   let touchActive = false
+  let touchPointerId: number | undefined
   let lastFingerPoint: Point | null = null
   let oneFingerStart: Point | null = null
 
@@ -80,17 +83,31 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
       deps.onInputEnded()
   }
 
-  // End the pointers that `ended` selects, and report the end when no input stays down.
-  const endPointers = (ended: (pointerId: number, pointerType: string) => boolean) => {
+  const startFinger = (point: Point | null) => {
+    lastFingerPoint = point
+    oneFingerStart = point
+  }
+
+  // Replacement retires stale pointers without reporting a release between gestures.
+  const removePointers = (ended: (pointerId: number, pointerType: string) => boolean) => {
     let any = false
     for (const [pointerId, pointerType] of pointers) {
       if (ended(pointerId, pointerType)) {
         pointers.delete(pointerId)
+        if (touchPointerId === pointerId) {
+          touchPointerId = undefined
+          if (!touchActive)
+            startFinger(null)
+        }
         deps.onPointerEnded(pointerId)
         any = true
       }
     }
-    if (any)
+    return any
+  }
+
+  const endPointers = (ended: (pointerId: number, pointerType: string) => boolean) => {
+    if (removePointers(ended))
       endIfIdle()
   }
 
@@ -137,27 +154,45 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
 
   const noteTouches = (event: TouchEvent) => {
     touchActive = event.touches.length > 0
-    lastFingerPoint = oneFingerPoint(event)
-    oneFingerStart = lastFingerPoint
+    // A replacement finger can have a new pointer already down when the
+    // previous touchend never arrived. Keep that pointer for later moves.
+    if (event.touches.length !== 1)
+      touchPointerId = undefined
+    startFinger(oneFingerPoint(event))
   }
 
   return {
     isActive,
     onPointerDown: (event) => {
-      if (event.isPrimary) {
-        // A new primary replaces stale pointers without ending the gesture first.
-        for (const id of pointers.keys())
-          deps.onPointerEnded(id)
-        pointers.clear()
+      if (event.isPrimary)
+        removePointers((_, type) => type === event.pointerType)
+      if (event.pointerType === 'touch') {
+        touchPointerId = event.isPrimary ? event.pointerId : undefined
+        if (!touchActive || !event.isPrimary) {
+          startFinger(event.isPrimary
+            ? { x: event.clientX, y: event.clientY }
+            : null)
+        }
       }
       const starts = !isActive()
       pointers.set(event.pointerId, event.pointerType)
       if (starts)
         deps.onInputStarted()
     },
+    onPointerMove(event) {
+      if (event.pointerId === touchPointerId && event.buttons)
+        lastFingerPoint = { x: event.clientX, y: event.clientY }
+    },
     onTouchStart(event) {
       const starts = !isActive() || (touchActive && event.touches.length === 1)
-      noteTouches(event)
+      if (!touchActive && touchPointerId !== undefined && event.touches.length === 1) {
+        // A delayed touchstart can carry the initial coordinates after pointer
+        // moves. Keep the same origin and latest point when the native stream takes over.
+        touchActive = true
+      }
+      else {
+        noteTouches(event)
+      }
       if (starts && touchActive)
         deps.onInputStarted()
     },

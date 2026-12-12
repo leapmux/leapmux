@@ -1,6 +1,7 @@
 import type { ChatScrollState, ScrollContext } from './useChatScroll'
 import type { ScrollAnchor } from '~/stores/chatTypes'
 import { createSignal } from 'solid-js'
+import { distFromBottom, FOLLOW_TOLERANCE_PX } from './chatScrollGeometry'
 
 /**
  * The hidden->visible context captured at the top of handleResize (before browser
@@ -135,8 +136,9 @@ export function createViewportRestore(ctx: ScrollContext, extras: {
   // reader requests the tail. (Content-height growth is handled by the geometry effect,
   // not here.) A pane that was hidden asks for the tail: the rows that arrived while it
   // was hidden are staged, so the view moves once, when the last rows are measured. A
-  // resize of a visible pane sticks only while following. A premature stick would put the
-  // view at the bottom of the measured rows, and the wait would move it again. A
+  // resize of a visible pane sticks only when a follower is outside bottom tolerance.
+  // A premature stick would put the view at the bottom of the measured rows, and the
+  // wait would move it again. A
   // restored at-bottom view windowed away from the live tail (hasMoreNewer) is NOT
   // really at the bottom -- the in-memory tail isn't the live tail -- so re-fetch
   // the latest page and snap to the true tail (forceScrollToBottom jumps when
@@ -157,10 +159,16 @@ export function createViewportRestore(ctx: ScrollContext, extras: {
       void ctx.requestPlace({ kind: 'tail' })
     }
     else if (ctx.showWaitingPlace() === 'none') {
-      if (ctx.isFollowing())
-        extras.stickToBottom()
-      else
+      if (!ctx.isFollowing()) {
         extras.refreshViewport()
+      }
+      else {
+        const el = ctx.getVisibleEl()
+        if (el && distFromBottom(el) <= FOLLOW_TOLERANCE_PX)
+          ctx.recordPosition()
+        else
+          extras.stickToBottom()
+      }
     }
     else {
       // A tail waits, or its placement just ran: record the position of the resized pane,

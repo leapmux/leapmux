@@ -391,7 +391,12 @@ describe('useChatScroll unseen upward move', () => {
     if (first)
       release()
     h.hook.handlers.onScroll()
-    if (!first) {
+    if (first) {
+      expect(h.virt.layoutShift()).toBe(0)
+      expect(h.div.getScrollTop()).toBe(4700)
+      expect(h.rebaseCount()).toBe(1)
+    }
+    else {
       expect(h.virt.layoutShift()).toBe(-300)
       release()
     }
