@@ -17,6 +17,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -47,6 +48,7 @@ type localWorkerPreference struct {
 // Production wraps *worker.ManagedInstance; tests inject deterministic fakes.
 type managedWorkerHandle interface {
 	WorkerID() string
+	WakeReconnect()
 	InspectBusyWork(ctx context.Context) busywork.Snapshot
 	Stop() error
 	Wait() error
@@ -60,6 +62,7 @@ type workerEpoch struct {
 }
 
 type managedEntry struct {
+	instanceID    string
 	proxy         *HubProxy
 	hubOrigin     string
 	userID        string
@@ -75,7 +78,7 @@ type managedEntry struct {
 // Desktop Distributed mode.
 //
 // Locking discipline:
-//   - opMu serializes user/reconcile start and stop operations. SidecarInfo,
+//   - opMu serializes start, stop and wake operations. SidecarInfo,
 //     InspectBusyWork, GetStatus, OnConnectionState, OnDeregister, and every
 //     reset path NEVER acquire opMu.
 //   - emitMu serializes onStatus delivery outside stateMu so emitted status
@@ -522,6 +525,44 @@ func (m *DesktopLocalWorkerManager) ReconcileLocalWorker(
 	return m.runStartOrReconcile(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, false)
 }
 
+// WakeLocalWorkerReconnect skips a retry delay only for the displayed instance.
+func (m *DesktopLocalWorkerManager) WakeLocalWorkerReconnect(
+	requestCtx, connCtx, appCtx context.Context,
+	proxy *HubProxy, expectedUserID string, reqEpoch uint64, workerID, instanceID string,
+) (*desktoppb.LocalWorkerStatus, error) {
+	if strings.TrimSpace(workerID) == "" || strings.TrimSpace(instanceID) == "" {
+		return nil, errors.New("worker_id and instance_id are required")
+	}
+	op, err := m.beginAccountOp(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, true)
+	if err != nil {
+		return nil, err
+	}
+	defer op.release()
+
+	// Reset bypasses opMu. Keep the identity check and nonblocking wake together.
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+	if err := op.ctx.Err(); err != nil {
+		return nil, err
+	}
+	entry := m.activeInstance
+	if m.currentEpoch != op.epoch || m.distributedProxy != proxy || !m.enabled ||
+		entry == nil || entry.inst == nil || entry.proxy != proxy || entry.hubOrigin != op.hubOrigin ||
+		entry.userID != op.userID || entry.instanceID != instanceID || m.workerID != workerID ||
+		entry.stopRequested.Load() || entry.deregistered.Load() {
+		return nil, errors.New("the local Worker instance is no longer active")
+	}
+	switch m.state {
+	case desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_RECONNECTING:
+		entry.inst.WakeReconnect()
+	case desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED:
+		// The Worker recovered while the request was in flight.
+	default:
+		return nil, errors.New("the local Worker is not reconnecting")
+	}
+	return m.statusSnapshotLocked(), nil
+}
+
 // SetLocalWorkerEnabled toggles the per-account opt-in in desktop-worker.json
 // and starts or stops the local Worker.
 func (m *DesktopLocalWorkerManager) SetLocalWorkerEnabled(
@@ -881,6 +922,7 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 	// Allocate entry BEFORE worker.StartManaged so fast loopback
 	// OnConnectionState and early OnDeregister callbacks record against entry.
 	entry := &managedEntry{
+		instanceID:  uuid.New().String(),
 		proxy:       proxy,
 		hubOrigin:   op.hubOrigin,
 		userID:      op.userID,
@@ -1078,7 +1120,12 @@ func applyLocalWorkerConnStateLocked(m *DesktopLocalWorkerManager, cs worker.Con
 }
 
 func (m *DesktopLocalWorkerManager) statusSnapshotLocked() *desktoppb.LocalWorkerStatus {
+	var instanceID string
+	if m.activeInstance != nil {
+		instanceID = m.activeInstance.instanceID
+	}
 	return &desktoppb.LocalWorkerStatus{
+		InstanceId:   instanceID,
 		Enabled:      m.enabled,
 		State:        m.state,
 		WorkerId:     m.workerID,

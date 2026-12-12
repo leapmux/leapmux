@@ -114,6 +114,19 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, capturedRunCfg.EncryptionMode)
 	assert.True(t, capturedRunCfg.UseLoginShell, "managed Worker must wrap agent launches in the user's login shell")
 	assert.True(t, capturedRunCfg.SshEnabled)
+	wake := capturedRunCfg.ReconnectWake
+	require.NotNil(t, wake)
+	(*ManagedInstance)(nil).WakeReconnect()
+	var senders sync.WaitGroup
+	for range 32 {
+		senders.Go(inst.WakeReconnect)
+	}
+	senders.Wait()
+	require.Len(t, wake, 1)
+	<-wake
+	inst.WakeReconnect()
+	require.Len(t, wake, 1)
+	<-wake
 	assert.True(t, capturedRunCfg.Browser.Enabled, "the Desktop's local Worker allows browser tabs")
 	assert.True(t, capturedRunCfg.Browser.Window, "the Desktop's local Worker runs on the user's machine, so its browser has windows")
 	wantBrowser := browser.DefaultSettings()
@@ -125,7 +138,7 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	require.Len(t, busy.Agents, 1)
 	assert.Equal(t, "tab-1", busy.Agents[0].TabID)
 
-	// Verify state.json was persisted with 0600 permissions and pending-registration.json removed.
+	// Verify credentials.json was persisted with 0600 permissions and pending-registration.json removed.
 	wcfg := &workerconfig.Config{DataDir: dataDir}
 	info, err := os.Stat(wcfg.StatePath())
 	require.NoError(t, err)
@@ -142,9 +155,10 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	}, deps)
 	require.ErrorIs(t, contentionErr, lifecycle.ErrDirectoryInUse)
 
-	// Concurrent Stop() and Wait() calls do not deadlock and release the lease.
+	// Concurrent WakeReconnect, Stop and Wait calls release the lease without blocking.
 	var wg sync.WaitGroup
 	for range 3 {
+		wg.Go(inst.WakeReconnect)
 		wg.Go(func() {
 			assert.NoError(t, inst.Stop())
 		})
@@ -155,8 +169,8 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	wg.Wait()
 	assertLeaseAvailable(t, dataDir)
 
-	// Leave a stale pending-registration.json beside valid state.json and warm restart:
-	// must NOT call MintRegistrationKey, must reuse state.json, and must delete leftover pending.
+	// Leave a stale pending-registration.json with valid credentials.json and warm restart:
+	// must NOT call MintRegistrationKey, must reuse credentials.json, and must delete leftover pending.
 	leftover := &workerconfig.PendingRegistration{
 		AttemptID: "0123456789abcdef0123456789abcdef",
 		HubURL:    ep.URL(),
@@ -176,8 +190,20 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, "wrk-1", inst2.WorkerID())
+	require.NotNil(t, capturedRunCfg.ReconnectWake)
+	assert.NotEqual(t, wake, capturedRunCfg.ReconnectWake)
+	select {
+	case <-wake:
+	default:
+	}
+	inst.WakeReconnect()
+	inst.WakeReconnect()
+	assert.Empty(t, wake)
+	assert.Empty(t, capturedRunCfg.ReconnectWake)
+	inst2.WakeReconnect()
+	assert.Len(t, capturedRunCfg.ReconnectWake, 1)
 	_, pendingStatErr = os.Stat(wcfg.PendingPath())
-	assert.True(t, os.IsNotExist(pendingStatErr), "leftover pending-registration.json must be removed when state.json is valid")
+	assert.True(t, os.IsNotExist(pendingStatErr), "leftover pending-registration.json must be removed when credentials.json is valid")
 	require.NoError(t, inst2.Stop())
 	assertLeaseAvailable(t, dataDir)
 }
@@ -454,7 +480,7 @@ func TestStartManaged_CancelBeforeAndDuringOnReadyReleasesLease(t *testing.T) {
 func TestStartManaged_DeregisterClearsStateAndErrKeysRefusedRetainsState(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Hub OnDeregister clears state.json and invokes caller callback", func(t *testing.T) {
+	t.Run("Hub OnDeregister clears credentials.json and invokes caller callback", func(t *testing.T) {
 		t.Parallel()
 		dataDir := t.TempDir()
 		ep := testHubEndpoint(t, "https://hub.example.test")
@@ -496,11 +522,11 @@ func TestStartManaged_DeregisterClearsStateAndErrKeysRefusedRetainsState(t *test
 
 		st, err := wcfg.LoadState()
 		require.NoError(t, err)
-		assert.Nil(t, st, "OnDeregister must remove state.json")
+		assert.Nil(t, st, "OnDeregister must remove credentials.json")
 		assertLeaseAvailable(t, dataDir)
 	})
 
-	t.Run("ErrKeysRefused retains state.json and returns error from Wait", func(t *testing.T) {
+	t.Run("ErrKeysRefused retains credentials.json and returns error from Wait", func(t *testing.T) {
 		t.Parallel()
 		dataDir := t.TempDir()
 		ep := testHubEndpoint(t, "https://hub.example.test")
@@ -537,7 +563,7 @@ func TestStartManaged_DeregisterClearsStateAndErrKeysRefusedRetainsState(t *test
 
 		st, err := wcfg.LoadState()
 		require.NoError(t, err)
-		require.NotNil(t, st, "ErrKeysRefused must never wipe state.json")
+		require.NotNil(t, st, "ErrKeysRefused must never wipe credentials.json")
 		assert.Equal(t, "wrk-refused", st.WorkerID)
 		assertLeaseAvailable(t, dataDir)
 	})

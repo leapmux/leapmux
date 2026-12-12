@@ -234,7 +234,8 @@ type Service struct {
 
 	// sshSupervisor supervises remote SSH Workers when SshEnabled is true.
 	// Nil when SshEnabled is false.
-	sshSupervisor *sshworker.Supervisor
+	sshSupervisor    *sshworker.Supervisor
+	sshHostMutations sync.Map // Saved host IDs with an edit, deletion or confirmed reset in progress.
 	// sshPublishMu serializes SQLite ssh_hosts reads, live status overlays, and
 	// SshHostsChanged broadcasts so concurrent supervisor callbacks and CRUD
 	// mutations cannot reorder snapshots and resurrect deleted hosts.

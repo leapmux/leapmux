@@ -394,11 +394,15 @@ export type TerminalDataPayload
  */
 export function applyTerminalData(instance: TerminalInstance, payload: TerminalDataPayload): number {
   if (payload.kind === 'snapshot') {
-    instance.terminal.reset()
-    instance.suppressInput = true
-    // reset() emptied the buffer, so nothing is parsed until the write below
-    // completes — see `lastParsedOffset`.
+    // xterm resets synchronously but parses writes asynchronously. Queue the
+    // reset behind earlier writes, or they can append a second copy of the
+    // saved screen. Queue the snapshot now so later deltas cannot pass it.
     delete instance.lastParsedOffset
+    instance.terminal.write(new Uint8Array(), () => {
+      instance.terminal.reset()
+      instance.suppressInput = true
+      delete instance.lastParsedOffset
+    })
     instance.terminal.write(payload.data, () => {
       instance.lastParsedOffset = payload.endOffset
       instance.suppressInput = false

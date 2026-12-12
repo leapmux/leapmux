@@ -62,6 +62,7 @@ export const WORKER_STREAM_RECONNECT_BACKOFF = {
 } as const
 
 interface OpenStreamOpts {
+  onRetryWaitChange?: (waiting: boolean) => void
   workerId: string
   onTabRenamed: (evt: { tabId: string, tabType: TabType, title: string, originClientId: string }) => void
   /**
@@ -144,11 +145,10 @@ interface OpenStreamOpts {
 }
 
 /**
- * Open a per-worker private-event subscription. The returned function
- * tears the subscription down when called; the implementation
- * reconnects with backoff on transport errors.
+ * Open a per-Worker subscription. Only close tears down a live stream.
+ * A manual retry consumes an existing delay in the same subscription loop.
  */
-export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
+export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
   let stopped = false
   let currentClose: (() => void) | null = null
   // Resolver for a active stream wait, so teardown can wake the loop immediately
@@ -159,6 +159,11 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
   // Resolver for a pending reconnect wait, so teardown can wake the loop
   // immediately instead of letting it sit out the full backoff delay.
   let wakeReconnect: (() => void) | null = null
+  function finishReconnectWait(): void {
+    const wake = wakeReconnect
+    wakeReconnect = null
+    wake?.()
+  }
 
   // Shared jittered backoff (matching useUserEvents / useWorkspaceConnection)
   // in place of the previous hand-rolled, jitter-free doubling closure.
@@ -194,6 +199,8 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
         await new Promise<void>((resolve) => {
           wakeStream = resolve
           handle.onMessage((evt) => {
+            if (stopped || wakeStream !== resolve)
+              return
             // A frame that does not decode reaches onError below, so this try
             // holds for a throw from a callback alone. The stream stays healthy
             // then, and one bad callback costs no reconnect.
@@ -317,28 +324,41 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
         return
       if (streamProvedHealthy(openedAt))
         reconnectBackoff.reset(RECONNECT_KEY)
-      // Wait out the jittered backoff before retrying; teardown resolves this
-      // early via wakeReconnect so a stopped stream doesn't linger.
       await new Promise<void>((resolve) => {
-        wakeReconnect = resolve
-        reconnectBackoff.schedule(RECONNECT_KEY, resolve)
+        const visible = !channelManager.fatalCloseInfo()
+        wakeReconnect = () => {
+          resolve()
+          if (visible)
+            opts.onRetryWaitChange?.(false)
+        }
+        reconnectBackoff.schedule(RECONNECT_KEY, finishReconnectWait)
+        if (visible)
+          opts.onRetryWaitChange?.(true)
       })
-      wakeReconnect = null
     }
   }
 
-  start().catch(() => {})
+  start().catch(err => log.warn('The private stream stopped.', { workerId: opts.workerId, err }))
 
-  return () => {
-    stopped = true
-    reconnectBackoff.cancelAll()
-    wakeStream?.()
-    wakeStream = null
-    wakeReconnect?.()
-    wakeReconnect = null
-    try {
-      currentClose?.()
-    }
-    catch { /* ignore */ }
+  return {
+    reconnectNow() {
+      if (stopped || !wakeReconnect || channelManager.fatalCloseInfo())
+        return
+      reconnectBackoff.reset(RECONNECT_KEY)
+      finishReconnectWait()
+    },
+    close() {
+      if (stopped)
+        return
+      stopped = true
+      reconnectBackoff.cancelAll()
+      wakeStream?.()
+      wakeStream = null
+      finishReconnectWait()
+      try {
+        currentClose?.()
+      }
+      catch { /* ignore */ }
+    },
   }
 }

@@ -788,7 +788,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: () => void },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -825,6 +825,7 @@ export class ChannelManager {
     let responsePayload
     try {
       const replyWait = opts?.waitWhileConnected ? 'while-connected' : opts?.timeoutMs
+      opts?.assertBeforeSend?.()
       responsePayload = await this.call(channelId, procedure, payload, replyWait, signal)
     }
     catch (err) {

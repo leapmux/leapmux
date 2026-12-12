@@ -381,6 +381,7 @@ struct RuntimeState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LocalWorkerStatusResponse {
+    instance_id: String,
     enabled: bool,
     state: &'static str,
     worker_id: String,
@@ -725,6 +726,32 @@ impl SidecarSession {
         }
     }
 
+    async fn wake_local_worker_reconnect(
+        &self,
+        expected_user_id: String,
+        reset_epoch: u64,
+        worker_id: String,
+        instance_id: String,
+    ) -> Result<LocalWorkerStatusResponse, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::WakeLocalWorkerReconnect(
+                proto::WakeLocalWorkerReconnectRequest {
+                    expected_user_id,
+                    reset_epoch,
+                    worker_id,
+                    instance_id,
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::WakeLocalWorkerReconnect(r)) => {
+                local_worker_status_response(r.status, "wake_local_worker_reconnect")
+            }
+            _ => Err("unexpected response for wake_local_worker_reconnect".to_string()),
+        }
+    }
+
     async fn create_tunnel(
         &self,
         config: TunnelConfigInput,
@@ -1066,6 +1093,7 @@ fn local_worker_state_token(state: proto::LocalWorkerState) -> &'static str {
 
 fn local_worker_status_from_proto(status: &proto::LocalWorkerStatus) -> LocalWorkerStatusResponse {
     LocalWorkerStatusResponse {
+        instance_id: status.instance_id.clone(),
         enabled: status.enabled,
         state: local_worker_state_token(status.state()),
         worker_id: status.worker_id.clone(),
@@ -2195,6 +2223,20 @@ async fn reconcile_local_worker(
     shell
         .session
         .reconcile_local_worker(expected_user_id, reset_epoch)
+        .await
+}
+
+#[tauri::command]
+async fn wake_local_worker_reconnect(
+    shell: State<'_, Arc<DesktopShell>>,
+    expected_user_id: String,
+    reset_epoch: u64,
+    worker_id: String,
+    instance_id: String,
+) -> Result<LocalWorkerStatusResponse, String> {
+    shell
+        .session
+        .wake_local_worker_reconnect(expected_user_id, reset_epoch, worker_id, instance_id)
         .await
 }
 
@@ -3380,6 +3422,7 @@ fn main() {
             get_local_worker_status,
             set_local_worker_enabled,
             reconcile_local_worker,
+            wake_local_worker_reconnect,
             reset_local_worker,
             inspect_local_busy_work,
             list_external_apps,
@@ -4718,6 +4761,11 @@ mod tests {
             (proto::LocalWorkerState::Error, false, "error"),
         ] {
             let status = proto::LocalWorkerStatus {
+                instance_id: if want_running {
+                    "run-1".into()
+                } else {
+                    String::new()
+                },
                 enabled: want_running,
                 state: proto_state as i32,
                 worker_id: "wrk-local-42".to_string(),
@@ -4745,6 +4793,10 @@ mod tests {
             assert_eq!(name, contracts_generated::EVENT_LOCAL_WORKER_STATUS_CHANGED);
             assert_eq!(payload.state, want_token);
             assert_eq!(payload.reset_epoch, 7);
+            assert_eq!(
+                serde_json::to_value(payload).unwrap()["instanceId"],
+                status.instance_id
+            );
         }
     }
 
@@ -4753,6 +4805,7 @@ mod tests {
         let state = fresh_state();
 
         let epoch2_disabled = proto::LocalWorkerStatus {
+            instance_id: String::new(),
             enabled: false,
             state: proto::LocalWorkerState::Disabled as i32,
             worker_id: String::new(),
@@ -4763,6 +4816,7 @@ mod tests {
 
         // A late epoch-1 CONNECTED frame must not overwrite epoch-2 DISABLED.
         let stale_epoch1_connected = proto::LocalWorkerStatus {
+            instance_id: "run-1".into(),
             enabled: true,
             state: proto::LocalWorkerState::Connected as i32,
             worker_id: "wrk-stale-1".to_string(),
@@ -4785,6 +4839,7 @@ mod tests {
 
         // Same-epoch transitions remain accepted.
         let epoch2_connected = proto::LocalWorkerStatus {
+            instance_id: "run-1".into(),
             enabled: true,
             state: proto::LocalWorkerState::Connected as i32,
             worker_id: "wrk-epoch-2".to_string(),
@@ -4801,6 +4856,7 @@ mod tests {
 
         // Advancing epoch is accepted and rejects subsequent lower epochs (including 0).
         let epoch3_disabled = proto::LocalWorkerStatus {
+            instance_id: String::new(),
             enabled: false,
             state: proto::LocalWorkerState::Disabled as i32,
             worker_id: String::new(),
@@ -4810,6 +4866,7 @@ mod tests {
         assert!(apply_local_worker_status(&state, &epoch3_disabled));
 
         let stale_epoch0_starting = proto::LocalWorkerStatus {
+            instance_id: "run-1".into(),
             enabled: true,
             state: proto::LocalWorkerState::Starting as i32,
             worker_id: "wrk-stale-0".to_string(),
@@ -4866,16 +4923,6 @@ mod tests {
         req
     }
 
-    fn take_request_id(writer_rx: &mut mpsc::UnboundedReceiver<proto::Frame>) -> u64 {
-        let frame = writer_rx
-            .try_recv()
-            .expect("command must write a request frame before suspending");
-        match frame.message {
-            Some(proto::frame::Message::Request(req)) => req.id,
-            other => panic!("expected request frame, got {other:?}"),
-        }
-    }
-
     // Reproduces the stale-response race between async local Worker commands
     // and wire-ordered LocalWorkerStatusChangedEvent frames. The sidecar reader
     // thread resolves the command's oneshot from Frame 1 and synchronously
@@ -4889,6 +4936,7 @@ mod tests {
             .expect("current-thread runtime");
 
         let stale_connected = proto::LocalWorkerStatus {
+            instance_id: "run-1".into(),
             enabled: true,
             state: proto::LocalWorkerState::Connected as i32,
             worker_id: "wrk-live".to_string(),
@@ -4896,6 +4944,7 @@ mod tests {
             reset_epoch: 1,
         };
         let newer_disabled = proto::LocalWorkerStatus {
+            instance_id: String::new(),
             enabled: false,
             state: proto::LocalWorkerState::Disabled as i32,
             worker_id: String::new(),
@@ -4908,6 +4957,7 @@ mod tests {
                 "get_local_worker_status",
                 "set_local_worker_enabled",
                 "reconcile_local_worker",
+                "wake_local_worker_reconnect",
             ] {
                 let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-live");
                 let fut = async {
@@ -4923,6 +4973,16 @@ mod tests {
                         "reconcile_local_worker" => {
                             session.reconcile_local_worker("usr-1".to_string(), 1).await
                         }
+                        "wake_local_worker_reconnect" => {
+                            session
+                                .wake_local_worker_reconnect(
+                                    "usr-1".into(),
+                                    1,
+                                    "wrk-live".into(),
+                                    "run-1".into(),
+                                )
+                                .await
+                        }
                         _ => unreachable!(),
                     }
                 };
@@ -4935,7 +4995,6 @@ mod tests {
                     initial.is_pending(),
                     "{case}: command must suspend while awaiting sidecar response"
                 );
-                let req_id = take_request_id(&mut writer_rx);
 
                 // Reader thread receives Frame 1 (response) then Frame 2 (newer DISABLED event)
                 // before the Tokio command task resumes.
@@ -4950,6 +5009,13 @@ mod tests {
                             status: Some(stale_connected.clone()),
                         },
                     ),
+                    "wake_local_worker_reconnect" => {
+                        proto::response::Result::WakeLocalWorkerReconnect(
+                            proto::WakeLocalWorkerReconnectResponse {
+                                status: Some(stale_connected.clone()),
+                            },
+                        )
+                    }
                     "reconcile_local_worker" => proto::response::Result::ReconcileLocalWorker(
                         proto::ReconcileLocalWorkerResponse {
                             status: Some(stale_connected.clone()),
@@ -4957,14 +5023,26 @@ mod tests {
                     ),
                     _ => unreachable!(),
                 };
-                resolve_sidecar_response(
-                    &session.sidecar.pending,
+                let request = resolve_test_request(
+                    &session,
+                    &mut writer_rx,
                     proto::Response {
-                        id: req_id,
+                        id: 0,
                         error: String::new(),
                         result: Some(result),
                     },
                 );
+                if case == "wake_local_worker_reconnect" {
+                    let Some(proto::request::Method::WakeLocalWorkerReconnect(wake)) =
+                        request.method
+                    else {
+                        panic!("expected a wake request");
+                    };
+                    assert_eq!(wake.expected_user_id, "usr-1");
+                    assert_eq!(wake.reset_epoch, 1);
+                    assert_eq!(wake.worker_id, "wrk-live");
+                    assert_eq!(wake.instance_id, "run-1");
+                }
                 apply_local_worker_status(&session.state, &newer_disabled);
 
                 let before_resume = session.runtime_state();
@@ -4989,6 +5067,7 @@ mod tests {
                     resp.worker_id, "wrk-live",
                     "{case}: RPC payload retains worker_id"
                 );
+                assert_eq!(serde_json::to_value(&resp).unwrap()["instanceId"], "run-1");
                 assert_eq!(resp.reset_epoch, 1, "{case}: RPC payload retains epoch");
 
                 let after_resume = session.runtime_state();
@@ -5019,6 +5098,7 @@ mod tests {
                 "get_local_worker_status",
                 "set_local_worker_enabled",
                 "reconcile_local_worker",
+                "wake_local_worker_reconnect",
             ] {
                 let expected_missing = format!("{case} response missing status");
                 let expected_unexpected = format!("unexpected response for {case}");
@@ -5037,6 +5117,11 @@ mod tests {
                                 "set_local_worker_enabled" => {
                                     proto::response::Result::SetLocalWorkerEnabled(
                                         proto::SetLocalWorkerEnabledResponse { status: None },
+                                    )
+                                }
+                                "wake_local_worker_reconnect" => {
+                                    proto::response::Result::WakeLocalWorkerReconnect(
+                                        proto::WakeLocalWorkerReconnectResponse { status: None },
                                     )
                                 }
                                 "reconcile_local_worker" => {
@@ -5069,7 +5154,7 @@ mod tests {
                     ),
                 ];
 
-                for (mut response, expected_err) in error_cases {
+                for (response, expected_err) in error_cases {
                     let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-live");
                     let fut = async {
                         match case {
@@ -5084,6 +5169,16 @@ mod tests {
                             "reconcile_local_worker" => {
                                 session.reconcile_local_worker("usr-1".to_string(), 1).await
                             }
+                            "wake_local_worker_reconnect" => {
+                                session
+                                    .wake_local_worker_reconnect(
+                                        "usr-1".into(),
+                                        1,
+                                        "wrk-live".into(),
+                                        "run-1".into(),
+                                    )
+                                    .await
+                            }
                             _ => unreachable!(),
                         }
                     };
@@ -5092,8 +5187,7 @@ mod tests {
                         std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx)))
                             .await;
                     assert!(initial.is_pending());
-                    response.id = take_request_id(&mut writer_rx);
-                    resolve_sidecar_response(&session.sidecar.pending, response);
+                    resolve_test_request(&session, &mut writer_rx, response);
 
                     let err = fut.await.expect_err("invalid response must return Err");
                     assert_eq!(err, expected_err, "{case}");

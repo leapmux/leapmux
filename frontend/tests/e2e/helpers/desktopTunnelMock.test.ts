@@ -281,7 +281,12 @@ describe('installDesktopTunnelBackend', () => {
     const { invoke } = install()
 
     await expect(invoke('get_runtime_state')).resolves.toMatchObject({ localWorkerRunning: false, localWorkerId: '' })
-    await expect(invoke('get_local_worker_status', { expectedUserId: USER })).resolves.toMatchObject({ enabled: false, state: 'disabled', workerId: '' })
+    await expect(invoke('get_local_worker_status', { expectedUserId: USER })).resolves.toMatchObject({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      instanceId: '',
+    })
   })
 
   it('reports the local Worker that the spec states as running', async () => {
@@ -292,15 +297,39 @@ describe('installDesktopTunnelBackend', () => {
       localWorkerId: 'w-local',
       capabilities: { localWorker: true },
     })
-    await expect(invoke('reconcile_local_worker', { expectedUserId: USER })).resolves.toMatchObject({ enabled: true, state: 'connected', workerId: 'w-local' })
+    await expect(invoke('reconcile_local_worker', { expectedUserId: USER, resetEpoch: 1 })).resolves.toMatchObject({
+      enabled: true,
+      state: 'connected',
+      workerId: 'w-local',
+      instanceId: expect.stringMatching(/.+/),
+    })
     await expect(invoke('get_local_worker_status', {})).rejects.toThrow('missing local worker account')
   })
 
   it('advances the local Worker\'s reset epoch only for a reset of the current epoch', async () => {
-    const { invoke } = install()
+    const { invoke } = install('w-local')
+    const account = { expectedUserId: USER }
+    const initial = await invoke('get_local_worker_status', account) as { instanceId: string }
 
     await expect(invoke('reset_local_worker', { resetEpoch: 0 })).resolves.toEqual({ resetEpoch: 1 })
     await expect(invoke('reset_local_worker', { resetEpoch: 1 })).resolves.toEqual({ resetEpoch: 2 })
+    await expect(invoke('get_runtime_state')).resolves.toMatchObject({ localWorkerRunning: false, localWorkerId: '' })
+    expect(initial.instanceId).toBeTruthy()
+    for (const args of [
+      {},
+      account,
+      { ...account, resetEpoch: 1 },
+      { expectedUserId: 'other', resetEpoch: 2 },
+    ]) {
+      await expect(invoke('reconcile_local_worker', args)).rejects.toThrow()
+      await expect(invoke('get_local_worker_status', account)).resolves.toMatchObject({ enabled: true, workerId: '', instanceId: '' })
+    }
+    const next = await invoke('reconcile_local_worker', { ...account, resetEpoch: 2 }) as { instanceId: string }
+    expect(next).toMatchObject({ workerId: 'w-local', state: 'connected' })
+    expect(next.instanceId).toBeTruthy()
+    expect(next.instanceId).not.toBe(initial.instanceId)
+    await expect(invoke('reset_local_worker', { resetEpoch: 1 })).resolves.toEqual({ resetEpoch: 2 })
+    await expect(invoke('get_local_worker_status', account)).resolves.toEqual(next)
     await expect(invoke('set_local_worker_enabled', { expectedUserId: USER, resetEpoch: 2, enabled: false })).resolves.toMatchObject({ resetEpoch: 2 })
   })
 

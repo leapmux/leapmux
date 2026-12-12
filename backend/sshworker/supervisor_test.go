@@ -503,6 +503,12 @@ func runSupervisorBridgeHelper() {
 	case "worker_hosted_lifecycle":
 		stateMarker := filepath.Join(stateDir, "remote_state_worker_id")
 		regCountFile := filepath.Join(stateDir, "reg_count")
+		dropResetReply := func(reset bool, id string) {
+			if reset && id == "wrk-reg-2" && os.Getenv("LEAPMUX_DROP_RESET_REPLY") == "1" {
+				_ = sess.Close()
+				os.Exit(0)
+			}
+		}
 		nextRegWorkerID := func() string {
 			var n int
 			if raw, rErr := os.ReadFile(regCountFile); rErr == nil {
@@ -560,6 +566,7 @@ func runSupervisorBridgeHelper() {
 			} else {
 				workerID = nextRegWorkerID()
 				_ = os.WriteFile(stateMarker, []byte(workerID), 0o600)
+				dropResetReply(env.ResetStaleRegistration, workerID)
 			}
 			emitControl(BridgeControlEvent{
 				Event:                 BridgeEventRegistered,
@@ -608,6 +615,7 @@ func runSupervisorBridgeHelper() {
 				seq = cmd.Seq
 				workerID = nextRegWorkerID()
 				_ = os.WriteFile(stateMarker, []byte(workerID), 0o600)
+				dropResetReply(cmd.ResetStaleRegistration, workerID)
 				emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: workerID, Seq: seq})
 				emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: workerID, Seq: seq})
 			case <-sess.Done():
@@ -1605,6 +1613,172 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 	})
 }
 
+func TestSupervisorResetPolicy(t *testing.T) {
+	t.Parallel()
+	for _, confirm := range []bool{false, true} {
+		t.Run(fmt.Sprintf("confirm=%t", confirm), func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.WallClockContext(t)
+			broker := newTestStubAuthBroker()
+			spec := HostSpec{ID: "host", OwnerUserID: "usr", Config: &leapmuxv1.SshHostConfig{Target: "testbox"}}
+			// Hold the first admission before the bootstrap goroutine runs.
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			var first atomic.Bool
+			endpoint, err := hubtransport.New("http://127.0.0.1:1")
+			require.NoError(t, err)
+			t.Cleanup(endpoint.CloseIdleConnections)
+			sup, err := NewSupervisor(SupervisorConfig{
+				Runner:   &Runner{SSHBinary: filepath.Join(t.TempDir(), "absent")},
+				Endpoint: endpoint, AuthBroker: broker, GatewayWorkerID: "gw",
+				OnStatusChange: func(_, _, _ string, _ *leapmuxv1.SshHostStatus, _ int64) {
+					if first.CompareAndSwap(false, true) {
+						close(entered)
+						<-release
+					}
+				},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+			for _, id := range []string{"first", "other"} {
+				broker.addGrant(&ClaimedGrant{GrantID: id, HostID: spec.ID, GatewayWorkerID: "gw", Action: SignInActionConnect})
+			}
+			opts := ConnectOptions{Async: true, RequireResetConfirmation: confirm, DesktopAuthGrantID: "first"}
+			done := make(chan error, 1)
+			go func() {
+				_, startErr := sup.Connect(ctx, spec, opts)
+				done <- startErr
+			}()
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatalf("first admission returned before publishing status: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			other := opts
+			other.DesktopAuthGrantID = "other"
+			joined, err := sup.Connect(ctx, spec, other)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, joined.Status.GetGeneration())
+			other.RequireResetConfirmation = !confirm
+			for _, async := range []bool{false, true} {
+				other.Async = async
+				_, err = sup.Connect(ctx, spec, other)
+				require.ErrorIs(t, err, ErrResetPolicyConflict)
+			}
+			require.True(t, broker.HasValidGrant("other", "gw", spec.ID, spec.Config, []SignInAction{SignInActionConnect}))
+			unblock()
+			require.NoError(t, <-done)
+			other.ForceReconnect = true
+			replacement, err := sup.Connect(ctx, spec, other)
+			require.NoError(t, err)
+			require.Greater(t, replacement.Status.GetGeneration(), joined.Status.GetGeneration())
+			assert.False(t, broker.HasValidGrant("other", "gw", spec.ID, spec.Config, []SignInAction{SignInActionConnect}))
+		})
+	}
+}
+
+func TestSupervisorResetRuntime(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	t.Parallel()
+	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "worker_hosted_lifecycle", nil)
+	ctx := testutil.WallClockContext(t)
+	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+	spec := HostSpec{ID: "host", OwnerUserID: "usr-1", Config: cfg}
+	broker := newTestStubAuthBroker()
+	start := func() (*Supervisor, *leapmuxv1.SshRegistrationResetTarget) {
+		sup, err := NewSupervisor(SupervisorConfig{Runner: runner, Endpoint: endpoint, Version: "0.4.0", GatewayWorkerID: "gw", AuthBroker: broker})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+		require.Empty(t, sup.Status(spec.ID).GetRuntimeId())
+		res, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "initial"})
+		require.NoError(t, err)
+		require.NotEmpty(t, res.Status.GetRuntimeId())
+		return sup, &leapmuxv1.SshRegistrationResetTarget{
+			Config: cfg, WorkerId: res.WorkerID, Generation: res.Status.GetGeneration(), RuntimeId: res.Status.GetRuntimeId(),
+		}
+	}
+	old, previous := start()
+	require.NoError(t, old.Shutdown(ctx))
+	current, target := start()
+	require.NotEqual(t, previous.RuntimeId, target.RuntimeId)
+	require.Equal(t, previous.Generation, target.Generation)
+	require.Equal(t, previous.WorkerId, target.WorkerId)
+	spec.WorkerID = target.WorkerId
+	broker.addGrant(&ClaimedGrant{GrantID: "grant", HostID: spec.ID, GatewayWorkerID: "gw", Action: SignInActionConnect})
+	opts := ConnectOptions{ForceReconnect: true, ResetStaleRegistration: true, RequireResetConfirmation: true,
+		ExpectedResetTarget: previous, RegistrationKey: "reset", DesktopAuthGrantID: "grant"}
+	_, err := current.Connect(ctx, spec, opts)
+	require.ErrorIs(t, err, ErrResetTargetChanged)
+	require.True(t, broker.HasValidGrant("grant", "gw", spec.ID, cfg, []SignInAction{SignInActionConnect}))
+	require.Equal(t, target.Generation, current.Status(spec.ID).GetGeneration())
+	opts.ExpectedResetTarget = target
+	opts.DesktopAuthGrantID = ""
+	res, err := current.Connect(ctx, spec, opts)
+	require.NoError(t, err)
+	assert.NotEqual(t, target.WorkerId, res.WorkerID)
+}
+
+func TestSupervisorConfirmedResetLostReply(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	t.Parallel()
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+			t.Parallel()
+			srv, runner, cfg, dir, endpoint := setupSupervisorHarness(t, "worker_hosted_lifecycle", map[string]string{"LEAPMUX_DROP_RESET_REPLY": "1"})
+			ctx := testutil.WallClockContext(t)
+			require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+			sup, err := NewSupervisor(SupervisorConfig{Runner: runner, Endpoint: endpoint, Version: "0.4.0"})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+			spec := HostSpec{ID: "host", OwnerUserID: "usr-1", Config: cfg}
+			first, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "initial"})
+			require.NoError(t, err)
+			require.Equal(t, "wrk-reg-1", first.WorkerID)
+			spec.WorkerID = first.WorkerID
+			opts := ConnectOptions{RegistrationKey: "reset", ResetStaleRegistration: true, ForceReconnect: force}
+			if force {
+				opts.RequireResetConfirmation = true
+				opts.ExpectedResetTarget = &leapmuxv1.SshRegistrationResetTarget{
+					Config: cfg, WorkerId: first.WorkerID, Generation: first.Status.GetGeneration(), RuntimeId: first.Status.GetRuntimeId(),
+				}
+				require.NotEmpty(t, opts.ExpectedResetTarget.RuntimeId)
+				changed := cloneHostSpec(spec)
+				changed.Config.Target = "different"
+				_, err = sup.Connect(ctx, changed, opts)
+				require.ErrorIs(t, err, ErrResetTargetChanged)
+				sup.mu.Lock()
+				sup.hosts[spec.ID].spec = changed
+				sup.mu.Unlock()
+				_, err = sup.Connect(ctx, spec, opts)
+				require.ErrorIs(t, err, ErrResetTargetChanged)
+				sup.mu.Lock()
+				sup.hosts[spec.ID].spec = cloneHostSpec(spec)
+				sup.mu.Unlock()
+				require.Equal(t, first.Status.GetGeneration(), sup.Status(spec.ID).GetGeneration())
+				require.Equal(t, first.Status.GetState(), sup.Status(spec.ID).GetState())
+			}
+			_, err = sup.Connect(ctx, spec, opts)
+			want := "3"
+			if force {
+				require.Error(t, err)
+				want = "2"
+			} else {
+				require.NoError(t, err)
+			}
+			count, readErr := os.ReadFile(filepath.Join(dir, "reg_count"))
+			require.NoError(t, readErr)
+			assert.Equal(t, want, string(count))
+		})
+	}
+}
+
 func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("OpenSSH shell helper test runs on Unix")
@@ -1654,7 +1828,7 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 		_, absentSt, _ := sup.Snapshot(spec.ID)
 		assert.Equal(t, uint64(0), absentSt.GetGeneration())
 
-		// 1. Keyless connect when remote state.json is absent fails with REGISTRATION_REQUIRED.
+		// 1. Keyless connect when remote credentials.json is absent fails with REGISTRATION_REQUIRED.
 		resMiss, errMiss := sup.Connect(ctx, spec, ConnectOptions{})
 		require.Error(t, errMiss)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED, ErrorCodeOf(errMiss))
@@ -1708,7 +1882,7 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 		}, 10*time.Second, 20*time.Millisecond)
 		assert.Equal(t, gen3, sup.Status(spec.ID).GetGeneration())
 
-		// 5. Unexpected drop after remote state.json is removed stops reconnect loop permanently with REGISTRATION_REQUIRED.
+		// 5. Unexpected drop after remote credentials.json is removed stops reconnect loop permanently with REGISTRATION_REQUIRED.
 		require.NoError(t, os.Remove(filepath.Join(stateDir, "remote_state_worker_id")))
 		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "drop_2"), []byte("1"), 0o600))
 		_ = testutil.WaitForTimer(t, ctx, reconnTrap)
@@ -2808,7 +2982,7 @@ func TestSupervisorReviewBugFixes(t *testing.T) {
 		assert.Equal(t, 0, cb.mintCount, "warm connect with valid WorkerID must not speculatively mint a registration key")
 		assert.Empty(t, cb.revokedKeys)
 
-		// 2. If remote state.json was unexpectedly wiped while WorkerID still exists on Hub,
+		// 2. If remote credentials.json was unexpectedly wiped while WorkerID still exists on Hub,
 		// supervisor retries in-band on REGISTRATION_REQUIRED and mints a key on demand.
 		require.NoError(t, sup.Disconnect(context.Background(), "host-eff4", false))
 		require.NoError(t, os.Remove(filepath.Join(stateDir, "remote_state_worker_id")))

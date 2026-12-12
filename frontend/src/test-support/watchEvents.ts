@@ -15,6 +15,7 @@ export function createTestWatchHandle(): WatchEventsHandle {
 
 /** Capture one suite's watch callbacks so its frames reach the real dispatcher. */
 export const testWatchStreams = (() => {
+  const reconnectNow = vi.fn()
   let opts: UseWatchEventsStreamsOpts | undefined
   let handle: WatchEventsHandle | undefined
   const getOptions = () => {
@@ -24,12 +25,16 @@ export const testWatchStreams = (() => {
   }
   return {
     getOptions,
+    reconnectNow,
     reset() {
+      reconnectNow.mockReset()
       opts = undefined
     },
     useWatchEventsStreams(options: UseWatchEventsStreamsOpts) {
       opts = options
       return {
+        reconnectNow,
+        isWaiting: () => false,
         abortSignalFor: () => undefined,
       }
     },

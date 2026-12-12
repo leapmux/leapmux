@@ -942,6 +942,12 @@ export async function startDesktopSidecarFixture(
       HOME: workDir,
       USERPROFILE: workDir,
       ZDOTDIR: workDir,
+      // hubSpawnEnv supplies absolute XDG paths for the suite. HOME alone
+      // leaves the Solo database and saved SSH hosts shared across tests.
+      XDG_CONFIG_HOME: join(workDir, '.config'),
+      XDG_DATA_HOME: join(workDir, '.local', 'share'),
+      XDG_STATE_HOME: join(workDir, '.local', 'state'),
+      XDG_CACHE_HOME: join(workDir, '.cache'),
       ...sshtestd.workerEnv,
       ...(options.extraEnv ?? {}),
       ...(options.sshAuthSock !== undefined

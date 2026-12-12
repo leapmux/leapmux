@@ -10,7 +10,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabStatusStore } from '~/stores/tabStatus.store'
 import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
-import { createEffect, createMemo, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { dismissNotificationToast } from '~/components/common/Toast'
 import { QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -98,6 +98,7 @@ function placedTabOnWorker(view: TabView, workerId: string, tabId: string): Tab 
 }
 
 interface PrivateStreamEntry {
+  reconnectNow: () => void
   close: () => void
   /**
    * Latest `SshHostsChanged` snapshot received on this open stream before
@@ -113,7 +114,21 @@ interface PrivateStreamEntry {
   departedWhileOpen: boolean
 }
 
-export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void {
+export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
+  const [waitingWorkerIds, setWaitingWorkerIds] = createSignal<ReadonlySet<string>>(new Set())
+  function setWaiting(id: string, waiting: boolean): void {
+    setWaitingWorkerIds((ids) => {
+      if (ids.has(id) === waiting)
+        return ids
+      const next = new Set(ids)
+      if (waiting)
+        next.add(id)
+      else
+        next.delete(id)
+      return next
+    })
+  }
+
   const privateStreams = new Map<string, PrivateStreamEntry>()
 
   let streamOwner: string | null = null
@@ -263,13 +278,25 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
       if (privateStreams.has(workerId))
         continue
       let active = true
+      const isCurrent = () => active && opts.metadata.state.userId === owner
+        && opts.metadata.state.accountGeneration === generation && opts.state()?.userId === ownerTenant
+      let subscription: ReturnType<typeof openWorkerPrivateEventStream>
       const streamEntry: PrivateStreamEntry = {
-        close: () => {},
+        reconnectNow: () => {
+          if (isCurrent() && untrack(waitingWorkerIds).has(workerId))
+            subscription.reconnectNow()
+        },
+        close: () => {
+          active = false
+          setWaiting(workerId, false)
+          subscription.close()
+          // Nothing reports this Worker's statuses or tunnel sessions any more.
+          // An account switch closes every stream through this same path.
+          forgetWorkerState(workerId)
+        },
         bufferedSshHosts: undefined,
         departedWhileOpen: false,
       }
-      const isCurrent = () => active && opts.metadata.state.userId === owner
-        && opts.metadata.state.accountGeneration === generation && opts.state()?.userId === ownerTenant
       const acceptsMetadata = (tabId: string, type: TabType) => {
         if (!isCurrent())
           return false
@@ -328,7 +355,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
         }
         return undefined
       }
-      const close = openWorkerPrivateEventStream({
+      subscription = openWorkerPrivateEventStream({
+        onRetryWaitChange: (waiting) => {
+          if (isCurrent())
+            setWaiting(workerId, waiting)
+        },
         workerId,
         onTabCloseFinished: (evt) => {
           if (isCurrent())
@@ -469,15 +500,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
           opts.metadata.patchPayload(evt.tabId, tabPayloadMetadata(evt.payload))
         },
       })
-      streamEntry.close = () => {
-        active = false
-        close()
-        // Nothing reports this worker's statuses or tunnel sessions any more,
-        // so none of them can stay on screen. An account switch closes every
-        // stream, which drops all of them through here.
-        forgetWorkerState(workerId)
-      }
       privateStreams.set(workerId, streamEntry)
     }
   })
+
+  return {
+    reconnectNow: (workerId: string) => privateStreams.get(workerId)?.reconnectNow(),
+    isWaiting: (workerId: string) => waitingWorkerIds().has(workerId),
+  }
 }

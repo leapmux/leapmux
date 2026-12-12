@@ -63,13 +63,14 @@ message SshConnectOptions {
   // stale-state recovery.
   string registration_key = 4;
   // True when the caller verified host.worker_id is absent from Hub and wants
-  // remote state.json replaced using registration_key (rejected unless
+  // remote credentials.json replaced using registration_key (rejected unless
   // registration_key is non-empty).
   bool reset_stale_registration = 5;
   // Single-use 256-bit local Desktop grant ID minted by BeginSshSignIn.
   // Ignored on remote gateways; required to permit interactive prompts on the
   // Desktop local Worker.
   string desktop_auth_grant_id = 6;
+  bool require_reset_confirmation = 7;
 }
 
 message CreateSshHostRequest {
@@ -105,12 +106,20 @@ message DeleteSshHostRequest {
 }
 message DeleteSshHostResponse {}
 
+message SshRegistrationResetTarget {
+  SshHostConfig config = 1;
+  string worker_id = 2;
+  uint64 generation = 3;
+  string runtime_id = 4;
+}
+
 message ConnectSshHostRequest {
   string id = 1;
   SshConnectOptions options = 2;
   // When true, atomically tear down any existing bridge or in-flight connect
   // attempt (without stopping the remote Worker) and start a fresh connection.
   bool force_reconnect = 3;
+  SshRegistrationResetTarget expected_reset_target = 4;
 }
 message ConnectSshHostResponse {
   SshHost host = 1;

@@ -114,6 +114,7 @@ import { createWorkspaceStore } from '~/stores/workspace.store'
 import { srOnly } from '~/styles/shared.css'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
+import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
 import { DesktopLayout } from './DesktopLayout'
@@ -180,6 +181,7 @@ export const AppShell: Component = () => {
   // its user events. Neither one reads anything that the runtime creates.
   const keyPinConfirmDialog = createDialogState<KeyPinConfirmState>()
   const workerSection = useWorkerSection({
+    wakeWorkerStreams,
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
   })
@@ -511,7 +513,7 @@ export const AppShell: Component = () => {
   // workspace id, so there is no narrower key. Drives the file-tab path cache,
   // gateway SSH host snapshots, and rename / register / revoke events.
   // See useWorkerPrivateStreams for the per-worker open/close logic.
-  useWorkerPrivateStreams({
+  const privateStreams = useWorkerPrivateStreams({
     acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
     state: crdtState,
     view: tabView,
@@ -560,7 +562,7 @@ export const AppShell: Component = () => {
   onCleanup(() => turnEndRefresh.dispose())
 
   // Streaming connection management
-  useWorkspaceConnection({
+  const workspaceConnection = useWorkspaceConnection({
     chatStore,
     agentInputQueueStore,
     view: tabView,
@@ -590,6 +592,11 @@ export const AppShell: Component = () => {
     },
     revealTab,
   })
+
+  function wakeWorkerStreams(workerId: string): void {
+    workspaceConnection.reconnectNow(workerId)
+    privateStreams.reconnectNow(workerId)
+  }
 
   // Auto-open new workspace dialog from URL search params
   createEffect(() => {
@@ -798,6 +805,14 @@ export const AppShell: Component = () => {
    * check misclassifies a solo run as non-solo.
    */
   const desktopCapabilities = useDesktopCapabilities()
+  const workerReconnect = createWorkerReconnect({
+    section: workerSection,
+    desktopCapabilities,
+    workerTrustScope: auth.workerTrustScope,
+    workspaceConnection,
+    privateStreams,
+    wakeWorkerStreams,
+  })
   const localSolo = () => desktopCapabilities()?.localSolo ?? false
   const distributedLocalWorkerId = () => localWorkerId(desktopCapabilities())
 
@@ -2346,6 +2361,7 @@ export const AppShell: Component = () => {
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRegisterWorker: workerSection.openRegisterWorker,
+    workerReconnect,
     sshHostActions: workerSection.sshHostActions,
     onTabClick: (type: number, id: string) => {
       // Route through the same handler as the TabBar so the sidebar inherits

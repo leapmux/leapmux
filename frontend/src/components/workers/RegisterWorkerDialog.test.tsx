@@ -442,6 +442,7 @@ describe('RegisterWorkerDialog', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
     const getStatusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getLocalWorkerStatus').mockResolvedValue({
@@ -449,6 +450,7 @@ describe('RegisterWorkerDialog', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
 

@@ -822,7 +822,7 @@ func runBridgeMode(
 
 	// Monitor Worker liveness on a per-run cancelable sub-context so a
 	// post-start in-band `retry_register` can cancel and join it BEFORE
-	// stopping the stale Worker and clearing state.json.
+	// stopping the stale Worker and clearing credentials.json.
 	livenessCancel, livenessDone := startLivenessMonitor(currentSeq)
 
 	// Serve muxed streams and post-start in-band `retry_register` commands
@@ -1025,7 +1025,7 @@ func serveBridgeAcceptLoop(ctx context.Context, ln net.Listener, sess *mux.Sessi
 
 // ensureRemoteRegistration handles reset_stale_registration, HubURL switch,
 // concurrent bridge lock contention (OperationLock -> AcquireDirectory),
-// draining-Worker waits when state.json is absent, and pending-registration.json
+// draining-Worker waits when credentials.json is absent, and pending-registration.json
 // recovery/replacement. Both locks are ALWAYS released before returning!
 func ensureRemoteRegistration(
 	ctx context.Context,
@@ -1040,7 +1040,7 @@ func ensureRemoteRegistration(
 	targetHubURL = strings.TrimSpace(targetHubURL)
 
 	// Explicit stale-registration reset: validate registration_key BEFORE
-	// stopping any running Worker or clearing state.json so a malformed request
+	// stopping any running Worker or clearing credentials.json so a malformed request
 	// cannot disrupt a healthy remote Worker.
 	if env.ResetStaleRegistration {
 		if strings.TrimSpace(env.RegistrationKey) == "" {
@@ -1063,7 +1063,7 @@ func ensureRemoteRegistration(
 		}
 	}
 
-	// Fast path: if state.json already exists with the matching HubURL, reuse
+	// Fast path: if credentials.json already exists with the matching HubURL, reuse
 	// it immediately without contending on AcquireDirectory against a live Worker.
 	if existing, loadErr := wcfg.LoadState(); loadErr == nil && existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
 		return existing, true, true, nil
@@ -1129,7 +1129,7 @@ func stopRunningWorkerIfHeld(ctx context.Context, dataDir string, paths lifecycl
 // acquireStateLocks acquires OperationLock then AcquireDirectory with capped
 // backoff on ErrOperationInUse and ErrDirectoryInUse, always releasing any
 // held lock before sleeping. When wcfg != nil and targetHubURL != "", it
-// re-checks state.json before acquiring locks and on ErrDirectoryInUse so a
+// re-checks credentials.json before acquiring locks and on ErrDirectoryInUse so a
 // peer bridge that just finished registering is reused immediately.
 func acquireStateLocks(
 	ctx context.Context,

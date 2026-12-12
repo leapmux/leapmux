@@ -69,6 +69,7 @@ const STATIC_PASSTHROUGHS = new Set([
   'onDeregisterWorker',
   'onRegisterWorker',
   'sshHostActions',
+  'workerReconnect',
   'onTabClick',
   'getTileOrderForWorkspace',
   'tabItemOps',
@@ -185,8 +186,12 @@ function trackedOpts() {
     onAddTunnel: noop,
     onDeregisterWorker: noop,
     onRegisterWorker: noop,
+    workerReconnect: {
+      reconnectWorker: vi.fn(),
+    },
     sshHostActions: {
       onOpenConnect: noop,
+      onReconnect: async () => {},
       onConnect: noop,
       onDisconnect: noop,
       onEdit: noop,
@@ -259,6 +264,7 @@ describe('buildCommonSidebarProps', () => {
     const props = buildCommonSidebarProps(opts)
 
     expect(props.branchActions).toBe((opts as { branchActions?: unknown }).branchActions)
+    expect(props.workerReconnect).toBe(opts.workerReconnect)
     expect(props.gitStatusStore).toBe(opts.gitStatusStore)
     expect(props.workspaces).toEqual([])
   })

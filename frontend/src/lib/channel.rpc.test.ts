@@ -353,6 +353,34 @@ describe('ChannelManager callWorker', () => {
     expect(h.mockWs.sent).toHaveLength(0)
   })
 
+  it('validates the target after a shared handshake and immediately before send', async () => {
+    const owner = h.mgr.getOrOpenChannel('w1')
+    await h.mockWs.waitForOpenListener()
+    let valid = true
+    const assertBeforeSend = vi.fn(() => {
+      if (!valid)
+        throw new Error('target changed')
+    })
+    const send = () => h.mgr.callWorker('w1', WorkerSystemService.method.setDevtools, {}, { assertBeforeSend })
+    const pending = send().catch((err: unknown) => err)
+    valid = false
+    h.mockWs.simulateOpen()
+    await h.simulatePingAccept()
+    const id = await owner
+    await h.settle()
+    expect(h.mockWs.sent).toHaveLength(1)
+    expect(await pending).toEqual(new Error('target changed'))
+    valid = true
+    const accepted = send()
+    await h.settle()
+    expect(h.mockWs.sent).toHaveLength(2)
+    const msg = decodeWireMessage(h.mockWs.sent.at(-1)!)
+    openWorker(sessions.get(id)!.responder, msg)
+    await h.sendResponseFromWorker(id, Number(msg.correlationId), new Uint8Array())
+    await accepted
+    expect(assertBeforeSend).toHaveBeenCalledTimes(2)
+  })
+
   it('cancels only the aborted caller while a shared Worker handshake is pending', async () => {
     const owner = h.mgr.getOrOpenChannel('w1')
     await h.mockWs.waitForOpenListener()

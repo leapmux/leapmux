@@ -1046,4 +1046,6 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
         reanchorHistory(workerId, agentId)
     },
   }))
+
+  return { reconnectNow: streams.reconnectNow, isWaiting: streams.isWaiting }
 }

@@ -61,6 +61,7 @@ beforeEach(() => {
     state: 'disabled',
     workerId: '',
     errorMessage: '',
+    instanceId: '',
     resetEpoch: 1,
   })
   mockSetEnabled.mockResolvedValue({
@@ -68,6 +69,7 @@ beforeEach(() => {
     state: 'starting',
     workerId: '',
     errorMessage: '',
+    instanceId: '',
     resetEpoch: 1,
   })
   mockConfirmStop.mockResolvedValue(true)
@@ -86,6 +88,7 @@ describe('formatLocalWorkerStatus', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     }).label).toBe('Disabled')
     expect(formatLocalWorkerStatus({
@@ -93,6 +96,7 @@ describe('formatLocalWorkerStatus', () => {
       state: 'starting',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     }).label).toBe('Starting...')
     expect(formatLocalWorkerStatus({
@@ -100,6 +104,7 @@ describe('formatLocalWorkerStatus', () => {
       state: 'connected',
       workerId: 'w-1',
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     }).label).toBe('Connected')
     expect(formatLocalWorkerStatus({
@@ -107,6 +112,7 @@ describe('formatLocalWorkerStatus', () => {
       state: 'reconnecting',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     }).label).toBe('Reconnecting...')
     expect(formatLocalWorkerStatus({
@@ -114,6 +120,7 @@ describe('formatLocalWorkerStatus', () => {
       state: 'stopping',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     }).label).toBe('Stopping...')
     expect(formatLocalWorkerStatus({
@@ -121,6 +128,7 @@ describe('formatLocalWorkerStatus', () => {
       state: 'error',
       workerId: '',
       errorMessage: 'port busy',
+      instanceId: '',
       resetEpoch: 1,
     }).label).toBe('Error: port busy')
   })
@@ -164,6 +172,7 @@ describe('createLocalWorkerController', () => {
         state: 'starting',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       })
       await flush()

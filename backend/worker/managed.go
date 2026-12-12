@@ -73,6 +73,7 @@ type ManagedInstance struct {
 	shutdownDeadline *drain.Deadline
 	stopOnce         sync.Once
 	runDone          chan struct{}
+	reconnectWake    chan struct{}
 	runErr           error
 	inspector        atomic.Pointer[busywork.Inspector]
 }
@@ -83,6 +84,23 @@ func (m *ManagedInstance) WorkerID() string {
 		return ""
 	}
 	return m.workerID
+}
+
+// WakeReconnect requests an immediate Hub retry. Concurrent requests share
+// one pending wake. Only this instance's runner can consume it.
+func (m *ManagedInstance) WakeReconnect() {
+	if m == nil {
+		return
+	}
+	select {
+	case <-m.runDone:
+		return
+	default:
+	}
+	select {
+	case m.reconnectWake <- struct{}{}:
+	default:
+	}
 }
 
 // InspectBusyWork returns active agent and terminal work on this Worker.
@@ -213,6 +231,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		cancelRun:        cancelRun,
 		shutdownDeadline: shutdownDeadline,
 		runDone:          make(chan struct{}),
+		reconnectWake:    make(chan struct{}, 1),
 	}
 
 	readyCh := make(chan struct{})
@@ -250,6 +269,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		OnReady: func() {
 			readyOnce.Do(func() { close(readyCh) })
 		},
+		ReconnectWake:     inst.reconnectWake,
 		OnConnectionState: cfg.OnConnectionState,
 		OnDeregister: func() error {
 			clearErr := workerconfig.ClearRegistration(&workerconfig.Config{DataDir: leaseDataDir})

@@ -20,6 +20,7 @@ function manager(): ChannelManager {
 
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
+    fatalCloseInfo: () => manager().fatalCloseInfo(),
     getOrOpenChannel: (workerId: string) => manager().getOrOpenChannel(workerId),
     stream: (...args: Parameters<ChannelManager['stream']>) => manager().stream(...args),
   },
@@ -83,9 +84,9 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await h.settle()
   }
 
-  it('reconnects after a frame that does not decode, and the new stream delivers events', async () => {
+  it.each([true, false])('reconnects after a frame that does not decode and delivers events with manual wake %s', async (manual) => {
     const renamed = vi.fn()
-    const stop = openWorkerPrivateEventStream({ workerId: 'w1', onTabRenamed: renamed })
+    const { close: stop, reconnectNow } = openWorkerPrivateEventStream({ workerId: 'w1', onTabRenamed: renamed })
     await advance(0)
     const [first] = liveStreamIds()
     if (first === undefined)
@@ -94,7 +95,9 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
     await h.sendStreamMessageFromWorker(channelId, first, Uint8Array.of(0xFF))
 
     expect(liveStreamIds(), 'a decode failure ends the stream').toEqual([])
-    await advance(250)
+    if (manual)
+      reconnectNow()
+    await advance(manual ? 0 : 250)
     const [second] = liveStreamIds()
     expect(second).toBeDefined()
     expect(second).not.toBe(first)
@@ -106,13 +109,15 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
       title: 'Renamed',
       originClientId: 'c',
     })
+    expect(liveStreamIds()).toEqual([second])
     stop()
+    expect(liveStreamIds()).toEqual([])
   })
 
   // A frame that fails to decode proves nothing about the stream, so a worker
   // that sends only bad frames must keep backing off.
   it('keeps the backoff streak after a frame that does not decode', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
       onTabRenamed: () => {},
     })
@@ -142,7 +147,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   // each attempt. A good frame must not reset the streak, or the reconnect comes
   // at the minimum delay for the life of the page.
   it('keeps the backoff streak when a good frame precedes the bad one', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
       onTabRenamed: () => {},
     })
@@ -167,7 +172,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   })
 
   it('starts a new streak after a stream that stayed open for the healthy window', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
       onTabRenamed: () => {},
     })
@@ -189,7 +194,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
   })
 
   it('keeps the streak of a stream that ended before the healthy window closed', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w1',
       onTabRenamed: () => {},
     })
@@ -215,7 +220,7 @@ describe('openWorkerPrivateEventStream on a real channel', () => {
       throw new Error('callback bug')
     })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const stop = openWorkerPrivateEventStream({ workerId: 'w1', onTabRenamed: renamed })
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w1', onTabRenamed: renamed })
     await advance(0)
     const [only] = liveStreamIds()
 

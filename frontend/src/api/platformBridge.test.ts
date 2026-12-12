@@ -2451,6 +2451,9 @@ describe('desktop local worker', () => {
       workerId: '',
       errorMessage: '',
       resetEpoch: 1,
+      instanceId: overrides.workerId
+        ? `run-${overrides.workerId}`
+        : '',
       ...overrides,
     }
   }
@@ -2505,7 +2508,9 @@ describe('desktop local worker', () => {
         workerId: '',
         errorMessage: '',
         resetEpoch: 0,
+        instanceId: '',
       })
+      await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')).rejects.toThrow(/unavailable/)
       await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/unavailable/)
       await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/unavailable/)
       expect(invoked.filter(cmd => !cmd.startsWith('plugin:event|'))).toEqual(['get_runtime_state'])
@@ -2517,6 +2522,189 @@ describe('desktop local worker', () => {
     }
     finally {
       disposeScope()
+    }
+  })
+
+  const live = () => makeStatus({
+    enabled: true,
+    state: 'reconnecting',
+    workerId: 'wrk-live',
+    instanceId: 'run-1',
+  })
+
+  it('blocks wake on web, mobile and retired scopes, including during reset', async () => {
+    const scope = makeScope('usr-1')
+    const dispose = platformBridge.setWorkerTrustScope(() => scope)
+    const reset = deferred<{ resetEpoch: number }>()
+    const wake = vi.fn()
+    const run = () => platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone')
+    try {
+      await expect(run()).rejects.toThrow(/unavailable/)
+      agent.mockRestore()
+      delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+      await expect(run()).rejects.toThrow(/unavailable/)
+      ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+      mockIPC((cmd) => {
+        if (cmd === 'get_runtime_state')
+          return distributedRuntimeState
+        if (cmd === 'get_local_worker_status')
+          return live()
+        if (cmd === 'reset_local_worker')
+          return reset.promise
+        if (cmd === 'wake_local_worker_reconnect')
+          return wake()
+      })
+      await platformBridge.getLocalWorkerStatus(scope)
+      const resetting = platformBridge.resetLocalWorker(scope)
+      const pending = run()
+      await settle()
+      expect(wake).not.toHaveBeenCalled()
+      reset.resolve({ resetEpoch: 2 })
+      await resetting
+      await expect(pending).rejects.toThrow()
+      await expect(platformBridge.wakeLocalWorkerReconnect({
+        ...scope,
+        signal: AbortSignal.abort(),
+      }, 'wrk-live', 'run-1')).rejects.toThrow()
+      expect(wake).not.toHaveBeenCalled()
+    }
+    finally {
+      agent.mockRestore()
+      dispose()
+    }
+  })
+
+  it('wakes only the listed instance and preserves a newer event while awaiting the reply', async () => {
+    const scope = makeScope('usr-1')
+    const dispose = platformBridge.setWorkerTrustScope(() => scope)
+    const reply = deferred<LocalWorkerStatus>()
+    const calls: unknown[] = []
+    let listing: unknown = live()
+    mockIPC((cmd, args) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status')
+        return listing
+      if (cmd === 'wake_local_worker_reconnect') {
+        calls.push(args)
+        return reply.promise
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+    try {
+      const wake = () => platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
+      await platformBridge.getLocalWorkerStatus(scope)
+      await expect(platformBridge.wakeLocalWorkerReconnect(scope, ' ', 'run-1')).rejects.toThrow()
+      await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', '')).rejects.toThrow()
+      await expect(platformBridge.wakeLocalWorkerReconnect(makeScope('usr-1'), 'wrk-live', 'run-1')).rejects.toThrow()
+      for (const invalid of [
+        { enabled: false },
+        { state: 'starting' },
+        { state: 'error' },
+        { workerId: 'other' },
+        { instanceId: 'run-2' },
+        { instanceId: undefined },
+        { instanceId: 1 },
+        { resetEpoch: 2 },
+        ...[
+          0,
+          -1,
+          1.5,
+          Number.MAX_SAFE_INTEGER + 1,
+        ].map(resetEpoch => ({ resetEpoch })),
+      ]) {
+        listing = {
+          ...live(),
+          ...invalid,
+        }
+        await expect(wake()).rejects.toThrow()
+        expect(localWorkerStatus()).toEqual(live())
+      }
+      listing = {
+        ...live(),
+        state: 'connected',
+      }
+      await expect(wake()).resolves.toEqual(listing)
+      expect(calls).toEqual([])
+      listing = live()
+      await platformBridge.getLocalWorkerStatus(scope)
+      const pending = wake()
+      await vi.waitFor(() => expect(calls).toEqual([
+        {
+          expectedUserId: 'usr-1',
+          resetEpoch: 1,
+          workerId: 'wrk-live',
+          instanceId: 'run-1',
+        },
+      ]))
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus())
+      reply.resolve(live())
+      await expect(pending).resolves.toEqual(live())
+      expect(localWorkerStatus()).toEqual(makeStatus())
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('rejects stale wake listings and invalid replies without adopting another instance', async () => {
+    const scope = makeScope('usr-1')
+    const dispose = platformBridge.setWorkerTrustScope(() => scope)
+    const read = deferred<LocalWorkerStatus>()
+    let hold = false
+    let response: unknown
+    const wake = vi.fn(() => {
+      if (response instanceof Error)
+        throw response
+      return response
+    })
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status') {
+        return hold
+          ? read.promise
+          : live()
+      }
+      if (cmd === 'wake_local_worker_reconnect')
+        return wake()
+      return undefined
+    }, { shouldMockEvents: true })
+    try {
+      await platformBridge.getLocalWorkerStatus(scope)
+      const run = () => platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
+      for (const invalid of [
+        { instanceId: 'run-2' },
+        { instanceId: '' },
+        { workerId: '' },
+        { resetEpoch: 2 },
+        { state: 'unknown' },
+      ]) {
+        response = {
+          ...live(),
+          ...invalid,
+        }
+        await expect(run()).rejects.toThrow()
+      }
+      response = new Error('sidecar closed')
+      await expect(run()).rejects.toThrow(/sidecar closed/)
+      expect(localWorkerStatus()).toEqual(live())
+      wake.mockClear()
+      hold = true
+      const pending = run()
+      await settle()
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, {
+        ...live(),
+        instanceId: 'run-2',
+      })
+      read.resolve(live())
+      await expect(pending).rejects.toThrow()
+      await expect(run()).rejects.toThrow()
+      expect(wake).not.toHaveBeenCalled()
+    }
+    finally {
+      dispose()
     }
   })
 

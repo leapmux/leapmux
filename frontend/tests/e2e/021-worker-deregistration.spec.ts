@@ -7,7 +7,8 @@ import { deregisterWorkerViaAPI, listWorkersViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
-import { expandSidebarSection, expectAnyVisible, openAppAs, sidebarSectionHeader } from './helpers/ui'
+import { PHONE_METRICS, touchDown } from './helpers/touch'
+import { expandSidebarSection, expectAnyVisible, openAppAs, sidebarSectionHeader, waitForWorkspaceReady } from './helpers/ui'
 import { watchUserEvents } from './helpers/userEventsWatch'
 import { restartWorker, SEPARATE_WORKER_NAME, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -205,6 +206,97 @@ test.describe('Worker List Updates', () => {
 })
 
 test.describe('Worker Status Indicator', () => {
+  test('refreshes a stopped external Worker and wakes its watch without advancing the clock', async ({ page, authenticatedWorkspace, separateHubWorker }) => {
+    void authenticatedWorkspace
+    await waitForWorkspaceReady(page)
+    const section = sidebarSectionHeader(page, 'workers')
+    await expandSidebarSection(section)
+    const id = separateHubWorker.workerId
+    const row = section.locator(`[data-worker-id="${id}"]:visible`)
+    await expect(row.locator('[data-status="connected"]')).toBeVisible()
+    const counts = await page.evaluateHandle((workerId) => {
+      const events = { redial: 0, open: 0 }
+      for (const kind of ['redial', 'open'] as const) {
+        window.addEventListener(`leapmux:watch-events-${kind}`, (event) => {
+          if (event instanceof CustomEvent && event.detail.workerId === workerId)
+            events[kind]++
+        })
+      }
+      return events
+    }, id)
+    // Reserve a full minute of virtual time before the outage. A 100 ms
+    // offset can expire while the browser processes the pause command.
+    const start = Date.now()
+    await page.clock.install({ time: start })
+    await page.clock.pauseAt(start + 60_000)
+    let stopped = false
+    try {
+      await stopWorker(separateHubWorker)
+      stopped = true
+      await waitForWorkerOffline(separateHubWorker)
+      await expect.poll(() => counts.evaluate(events => events.redial)).toBeGreaterThan(0)
+      await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+      const retry = section.getByRole('button', { name: /^Refresh status for / })
+      await retry.focus()
+      const before = await counts.jsonValue()
+      const listing = page.waitForResponse(response => response.url().endsWith('/ListWorkers'))
+      await page.keyboard.press('Enter')
+      expect((await listing).ok()).toBe(true)
+      await expect.poll(() => counts.evaluate(events => events.redial)).toBeGreaterThan(before.redial)
+      await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+      expect(separateHubWorker.workerProc.exitCode !== null || separateHubWorker.workerProc.signalCode !== null).toBe(true)
+      await restartWorker(separateHubWorker)
+      stopped = false
+      await expect.poll(() => counts.evaluate(events => events.open)).toBeGreaterThan(before.open)
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      await expect(row.locator('button[aria-expanded]')).toBeFocused()
+    }
+    finally {
+      await page.clock.resume()
+      if (stopped)
+        await restartWorker(separateHubWorker)
+    }
+  })
+
+  test.describe('narrow touch sidebar', () => {
+    test.use(PHONE_METRICS)
+
+    test('keeps the offline action visible and opens its menu on long press', async ({ page, authenticatedWorkspace, separateHubWorker }, testInfo) => {
+      void authenticatedWorkspace
+      await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+      const section = sidebarSectionHeader(page, 'workers')
+      await expandSidebarSection(section)
+      const row = section.locator(`[data-worker-id="${separateHubWorker.workerId}"]:visible`)
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      await stopWorker(separateHubWorker)
+      try {
+        const retry = section.getByRole('button', { name: /^Refresh status for / })
+        await expect(retry).toBeInViewport()
+        expect(await section.getByTestId('worker-list').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.emulateMedia({ colorScheme })
+          await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
+          await testInfo.attach(`touch-${colorScheme}`, { body: await section.screenshot(), contentType: 'image/png' })
+        }
+        // The outage toast can cover the center of the row. Check hit testing
+        // on the leading chevron before starting the continuous touch.
+        const position = { x: 12, y: 12 }
+        await row.tap({ trial: true, position })
+        const box = (await row.boundingBox())!
+        const hold = await touchDown(page, box.x + position.x, box.y + position.y)
+        try {
+          await expect(row.getByRole('menuitem', { name: 'Refresh status' })).toBeVisible()
+        }
+        finally {
+          await hold.end()
+        }
+      }
+      finally {
+        await restartWorker(separateHubWorker)
+      }
+    })
+  })
+
   test('should show red status dot when worker goes offline and green when back online', async ({ page, authenticatedWorkspace, separateHubWorker }) => {
     const workersSection = sidebarSectionHeader(page, 'workers')
     await expandSidebarSection(workersSection)

@@ -1826,11 +1826,11 @@ func TestSshHostService_ResolveDirectHubURLFallback(t *testing.T) {
 	})
 }
 
-func TestSshHostService_ConnectForceReconnect(t *testing.T) {
+func setupForceHost(t *testing.T, onStatus func(*leapmuxv1.SshHostStatus)) (*Service, *channel.Dispatcher, string, func() int) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake ssh script")
 	}
-	t.Parallel()
 
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -1899,7 +1899,12 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 		},
 		Endpoint:        svc.HubEndpoint,
 		PersistWorkerID: svc.persistSshHostWorkerID,
-		OnStatusChange:  svc.handleSshStatusChange,
+		OnStatusChange: func(owner, id, workerID string, status *leapmuxv1.SshHostStatus, last int64) {
+			if onStatus != nil {
+				onStatus(status)
+			}
+			svc.handleSshStatusChange(owner, id, workerID, status, last)
+		},
 	})
 	require.NoError(t, err)
 	oldSup := svc.sshSupervisor
@@ -1916,6 +1921,215 @@ func TestSshHostService_ConnectForceReconnect(t *testing.T) {
 	var created leapmuxv1.CreateSshHostResponse
 	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &created))
 	hostID := created.GetHost().GetId()
+
+	return svc, d, hostID, launchCount
+}
+
+func TestSshHostService_AdmittedGeneration(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	svc, d, id, _ := setupForceHost(t, func(st *leapmuxv1.SshHostStatus) {
+		if st.GetGeneration() == 1 {
+			select {
+			case <-entered:
+			default:
+				close(entered)
+				<-release
+			}
+		}
+	})
+	require.NoError(t, svc.persistSshHostWorkerID(t.Context(), "user-1", id, "saved"))
+	saved, err := svc.getOwnedSshHost(t.Context(), userid.MustNew("user-1"), id)
+	require.NoError(t, err)
+	require.True(t, saved.LastConnectedAt.Valid)
+	call := func(force bool) <-chan *testResponseWriter {
+		done := make(chan *testResponseWriter, 1)
+		go func() {
+			w := newTestWriter()
+			svc.handleConnectSshHost(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.ConnectSshHostRequest{
+				Id: id, ForceReconnect: force,
+			}, w)
+			done <- w
+		}()
+		return done
+	}
+	first := call(false)
+	<-entered
+	joined := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{Id: id})
+	require.Empty(t, joined.errors)
+	second := call(true)
+	require.Eventually(t, func() bool { return svc.sshSupervisor.Status(id).GetGeneration() > 1 }, 10*time.Second, time.Millisecond)
+	unblock()
+	read := func(w *testResponseWriter) *leapmuxv1.SshHost {
+		require.Empty(t, w.errors)
+		var res leapmuxv1.ConnectSshHostResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &res))
+		return res.GetHost()
+	}
+	a, b := read(<-first), read(<-second)
+	assert.EqualValues(t, 1, a.GetStatus().GetGeneration())
+	assert.Equal(t, "saved", a.GetWorkerId())
+	assert.Equal(t, saved.LastConnectedAt.Time.UnixMilli(), a.GetLastConnectedAtMs())
+	assert.Greater(t, b.GetStatus().GetGeneration(), a.GetStatus().GetGeneration())
+	assert.Equal(t, b.GetStatus().GetGeneration(), svc.sshSupervisor.Status(id).GetGeneration())
+}
+
+func TestSshHostService_ResetPolicy(t *testing.T) {
+	t.Parallel()
+	for _, confirm := range []bool{true, false} {
+		t.Run(fmt.Sprintf("confirm=%t", confirm), func(t *testing.T) {
+			t.Parallel()
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			var held atomic.Bool
+			svc, d, id, _ := setupForceHost(t, func(*leapmuxv1.SshHostStatus) {
+				if held.CompareAndSwap(false, true) {
+					close(entered)
+					<-release
+				}
+			})
+			request := &leapmuxv1.ConnectSshHostRequest{Id: id, Options: &leapmuxv1.SshConnectOptions{RequireResetConfirmation: confirm}}
+			first := newTestWriter()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				svc.handleConnectSshHost(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), request, first)
+			}()
+			<-entered
+			join := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, request)
+			require.Empty(t, join.errors)
+			other := proto.CloneOf(request)
+			other.Options.RequireResetConfirmation = !confirm
+			mixed := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, other)
+			unblock()
+			<-done
+			require.Empty(t, first.errors)
+			require.Len(t, mixed.errors, 1)
+			assert.Equal(t, int32(codes.FailedPrecondition), mixed.errors[0].code)
+			other.ForceReconnect = true
+			replacement := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, other)
+			require.Empty(t, replacement.errors)
+		})
+	}
+}
+
+func TestSshHostService_ResetTarget(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var hold atomic.Bool
+	svc, d, id, launches := setupForceHost(t, func(*leapmuxv1.SshHostStatus) {
+		if hold.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+	})
+	connect := func(req *leapmuxv1.ConnectSshHostRequest) *testResponseWriter {
+		return dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, req)
+	}
+	w := connect(&leapmuxv1.ConnectSshHostRequest{Id: id, Options: &leapmuxv1.SshConnectOptions{WaitBootstrapped: true}})
+	require.Empty(t, w.errors)
+	var res leapmuxv1.ConnectSshHostResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &res))
+	host := res.GetHost()
+	require.NotEmpty(t, host.GetWorkerId())
+	reset := &leapmuxv1.ConnectSshHostRequest{
+		Id: id, ForceReconnect: true,
+		Options: &leapmuxv1.SshConnectOptions{RequireResetConfirmation: true, ResetStaleRegistration: true, RegistrationKey: "key"},
+		ExpectedResetTarget: &leapmuxv1.SshRegistrationResetTarget{
+			Config: host.GetConfig(), WorkerId: host.GetWorkerId(), Generation: host.GetStatus().GetGeneration(), RuntimeId: host.GetStatus().GetRuntimeId(),
+		},
+	}
+	require.NotEmpty(t, reset.ExpectedResetTarget.RuntimeId)
+	for _, mutate := range []func(*leapmuxv1.ConnectSshHostRequest){
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.ExpectedResetTarget = nil },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.ExpectedResetTarget.Config = nil },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.ExpectedResetTarget.RuntimeId = " " },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.ExpectedResetTarget.Generation = 0 },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.ExpectedResetTarget.WorkerId = "" },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.Options.WaitBootstrapped = true },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.Options.RequireResetConfirmation = false },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.Options.ResetStaleRegistration = false },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.Options.ExpectedHostKeyFingerprint = "untrusted" },
+		func(r *leapmuxv1.ConnectSshHostRequest) { r.ForceReconnect = false },
+	} {
+		bad := proto.CloneOf(reset)
+		mutate(bad)
+		refusal := connect(bad)
+		require.Len(t, refusal.errors, 1)
+		assert.Equal(t, int32(codes.InvalidArgument), refusal.errors[0].code)
+	}
+	for _, mutate := range []func(*leapmuxv1.SshRegistrationResetTarget){
+		func(target *leapmuxv1.SshRegistrationResetTarget) { target.Generation++ },
+		func(target *leapmuxv1.SshRegistrationResetTarget) { target.WorkerId = "other" },
+		func(target *leapmuxv1.SshRegistrationResetTarget) { target.RuntimeId = "old" },
+		func(target *leapmuxv1.SshRegistrationResetTarget) { target.Config.Target = "old" },
+	} {
+		bad := proto.CloneOf(reset)
+		mutate(bad.ExpectedResetTarget)
+		refusal := connect(bad)
+		require.Len(t, refusal.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), refusal.errors[0].code)
+	}
+	require.Equal(t, 1, launches())
+	// An edit that wins the claim excludes reset and delete, but not another ID.
+	claim, ok := svc.beginSshHostMutation(id, newTestWriter())
+	require.True(t, ok)
+	other, ok := svc.beginSshHostMutation("other", newTestWriter())
+	require.True(t, ok)
+	other()
+	assertConflict := func(w *testResponseWriter) {
+		t.Helper()
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+	}
+	assertConflict(connect(reset))
+	claim()
+	hold.Store(true)
+	done := make(chan struct{})
+	accepted := newTestWriter()
+	go func() {
+		defer close(done)
+		svc.handleConnectSshHost(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), reset, accepted)
+	}()
+	<-entered
+	assertConflict(dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceDeleteSshHostProcedure, &leapmuxv1.DeleteSshHostRequest{Id: id}))
+	assertConflict(dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{Id: id, Config: host.GetConfig()}))
+	unblock()
+	<-done
+	require.Empty(t, accepted.errors)
+	require.Eventually(t, func() bool {
+		return svc.sshSupervisor.Status(id).GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
+	}, 10*time.Second, time.Millisecond)
+	reset.ExpectedResetTarget.Generation = svc.sshSupervisor.Status(id).GetGeneration()
+	edit := proto.CloneOf(host.GetConfig())
+	edit.Target = "another.internal"
+	updated := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, &leapmuxv1.UpdateSshHostRequest{Id: id, Config: edit})
+	require.Empty(t, updated.errors)
+	require.Eventually(t, func() bool {
+		return svc.sshSupervisor.Status(id).GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
+	}, 10*time.Second, time.Millisecond)
+	before := launches()
+	rejected := connect(reset)
+	require.Len(t, rejected.errors, 1)
+	assert.Equal(t, int32(codes.FailedPrecondition), rejected.errors[0].code)
+	assert.Equal(t, before, launches())
+	require.NoError(t, svc.sshSupervisor.Disconnect(t.Context(), id, false))
+	assertConflict(connect(reset))
+	removed := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceDeleteSshHostProcedure, &leapmuxv1.DeleteSshHostRequest{Id: id})
+	require.Empty(t, removed.errors)
+	missing := connect(reset)
+	require.Len(t, missing.errors, 1)
+	assert.Equal(t, int32(codes.NotFound), missing.errors[0].code)
+}
+
+func TestSshHostService_ConnectForceReconnect(t *testing.T) {
+	t.Parallel()
+	svc, d, hostID, launchCount := setupForceHost(t, nil)
 
 	// Initial connect reaches CONNECTED at generation gen1.
 	connW := dispatchSshRPC(t, d, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, &leapmuxv1.ConnectSshHostRequest{

@@ -1750,6 +1750,54 @@ type trackingBackoff struct {
 func (b *trackingBackoff) Next() time.Duration { return b.next }
 func (b *trackingBackoff) Reset()              { b.resets.Add(1) }
 
+func TestConnectWithReconnect_WakeReconnectFromDisconnectCallback(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name             string
+		beforeDisconnect bool
+		want             time.Duration
+	}{
+		{"wake from callback", false, 0},
+		{"stale wake during dial", true, 10 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				c := newTestClient(t, "http://localhost:0")
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				bo := &trackingBackoff{next: time.Minute}
+				var disconnected time.Time
+				dials := 0
+				c.OnConnectionState = func(connected bool, _ error) {
+					if !connected && dials == 1 {
+						disconnected = time.Now()
+						if !tc.beforeDisconnect {
+							c.WakeReconnect()
+						}
+					}
+				}
+				err := c.connectWithReconnect(ctx, "token", func(context.Context, string) error {
+					dials++
+					if dials == 1 {
+						if tc.beforeDisconnect {
+							c.WakeReconnect()
+						}
+						c.hubRetryDelay.Store(10)
+						return errors.New("hub shutting down")
+					}
+					assert.Equal(t, tc.want, time.Since(disconnected))
+					cancel()
+					return context.Canceled
+				}, bo, time.Hour)
+				require.NoError(t, err)
+				assert.Equal(t, 2, dials)
+				assert.EqualValues(t, 1, bo.resets.Load())
+			})
+		})
+	}
+}
+
 func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
 	t.Parallel()
 	clock := testutil.NewQuartzMock(t)

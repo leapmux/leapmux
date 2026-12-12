@@ -20,6 +20,28 @@ describe('ConfirmButton', () => {
     expect(screen.getByRole('button')).toHaveAccessibleName('Delete')
   })
 
+  it('requires a new Enter press for each activation', () => {
+    const onClick = vi.fn()
+    render(() => <ConfirmButton onClick={onClick}>Reset registration</ConfirmButton>)
+    const button = screen.getByRole('button')
+    const press = (repeat: boolean) => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        repeat,
+        bubbles: true,
+        cancelable: true,
+      })
+      if (button.dispatchEvent(event))
+        button.click()
+    }
+    press(false)
+    press(true)
+    expect(onClick).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Confirm?')
+    press(false)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
   it('shows confirm label after first click', () => {
     render(() => (
       <ConfirmButton onClick={() => {}}>

@@ -68,21 +68,19 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
   let nextEphemeralPort = ephemeralPortBase
   const createFailures: DesktopTunnelCreateFailure[] = []
   const currentEpoch = () => `epoch-${epochNumber}`
-  const localWorkerStatus = () => (!localWorkerEnabled
-    ? {
-        enabled: false,
-        state: 'disabled',
-        workerId: '',
-        errorMessage: '',
-        resetEpoch: localWorkerEpoch,
-      }
-    : {
-        enabled: true,
-        state: 'connected',
-        workerId: localWorkerId,
-        errorMessage: '',
-        resetEpoch: localWorkerEpoch,
-      })
+  let runNumber = 0
+  const startInstance = () => localWorkerId
+    ? `run-${++runNumber}`
+    : ''
+  let instanceId = startInstance()
+  const localWorkerStatus = () => ({
+    enabled: localWorkerEnabled,
+    state: instanceId ? 'connected' : 'disabled',
+    workerId: instanceId ? localWorkerId : '',
+    instanceId,
+    errorMessage: '',
+    resetEpoch: localWorkerEpoch,
+  })
   const harness: DesktopTunnelHarness = {
     creates: [],
     get tunnels() {
@@ -172,10 +170,10 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
         harness.openedUrls.push(args.url)
         return Promise.resolve()
       case 'get_local_worker_status':
-      case 'reconcile_local_worker':
         if (!args?.expectedUserId)
           return Promise.reject(new Error('missing local worker account'))
         return Promise.resolve(localWorkerStatus())
+      case 'reconcile_local_worker':
       case 'set_local_worker_enabled': {
         if (!args?.expectedUserId)
           return Promise.reject(new Error('missing local worker account'))
@@ -183,12 +181,18 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
           return Promise.reject(new Error('local worker account mismatch'))
         if (args.resetEpoch !== localWorkerEpoch)
           return Promise.reject(new Error('stale local worker reset epoch'))
-        localWorkerEnabled = Boolean(args.enabled)
+        if (cmd === 'set_local_worker_enabled')
+          localWorkerEnabled = Boolean(args.enabled)
+        instanceId = localWorkerEnabled
+          ? instanceId || startInstance()
+          : ''
         return Promise.resolve(localWorkerStatus())
       }
       case 'reset_local_worker':
-        if (args?.resetEpoch === localWorkerEpoch)
+        if (args?.resetEpoch === localWorkerEpoch) {
+          instanceId = ''
           localWorkerEpoch++
+        }
         return Promise.resolve({ resetEpoch: localWorkerEpoch })
       case 'inspect_local_busy_work':
         return Promise.resolve({ agents: [], terminals: [] })
@@ -199,10 +203,8 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
           shellMode: 'distributed',
           connected: true,
           hubUrl: (target as unknown as Window).location?.origin ?? '',
-          localWorkerRunning: localWorkerEnabled && localWorkerId !== '',
-          localWorkerId: localWorkerEnabled
-            ? localWorkerId
-            : '',
+          localWorkerRunning: Boolean(instanceId),
+          localWorkerId: instanceId ? localWorkerId : '',
           capabilities: {
             mode: 'tauri-desktop-distributed',
             tunnels: true,

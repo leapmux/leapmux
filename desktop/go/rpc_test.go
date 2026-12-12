@@ -1625,13 +1625,14 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	hubSrv := newFakeLocalWorkerHub(t, "usr-rpc-1", "tok-rpc-1")
 	proxy := newTestDistributedProxy(t, app, hubSrv.URL, "tok-rpc-1")
 
+	handle := newFakeManagedWorker("wrk-rpc-1", busywork.Snapshot{
+		Agents: []busywork.Agent{{TabID: "tab-dist", Title: "Local Distributed Agent"}},
+	})
+	var report func(worker.ConnectionState)
 	app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
-		if cfg.OnConnectionState != nil {
-			cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
-		}
-		return newFakeManagedWorker("wrk-rpc-1", busywork.Snapshot{
-			Agents: []busywork.Agent{{TabID: "tab-dist", Title: "Local Distributed Agent"}},
-		}), nil
+		report = cfg.OnConnectionState
+		report(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+		return handle, nil
 	}
 
 	var output bytes.Buffer
@@ -1725,6 +1726,31 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	require.Len(t, resp.GetInspectLocalBusyWork().GetAgents(), 1)
 	assert.Equal(t, "tab-dist", resp.GetInspectLocalBusyWork().GetAgents()[0].GetTabId())
 
+	instanceID := lastStatusEvt.GetStatus().GetInstanceId()
+	wake := func(id uint64) (*desktoppb.Response, []*desktoppb.Event) {
+		session.dispatch(t.Context(), &desktoppb.Request{
+			Id: id,
+			Method: &desktoppb.Request_WakeLocalWorkerReconnect{
+				WakeLocalWorkerReconnect: &desktoppb.WakeLocalWorkerReconnectRequest{
+					ExpectedUserId: "usr-rpc-1", ResetEpoch: epoch, WorkerId: "wrk-rpc-1", InstanceId: instanceID,
+				},
+			},
+		}, nil)
+		return readResponse(id)
+	}
+	report(worker.ConnectionState{})
+	resp, events = wake(107)
+	require.Empty(t, resp.GetError())
+	require.NotEmpty(t, instanceID)
+	require.Len(t, events, 1)
+	reconnecting := resp.GetWakeLocalWorkerReconnect().GetStatus()
+	require.NotNil(t, reconnecting)
+	assert.Equal(t, "wrk-rpc-1", reconnecting.GetWorkerId())
+	assert.Equal(t, instanceID, reconnecting.GetInstanceId())
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_RECONNECTING, reconnecting.GetState())
+	assert.Equal(t, instanceID, events[0].GetLocalWorkerStatusChanged().GetStatus().GetInstanceId())
+	assert.EqualValues(t, 1, handle.wakeCount.Load())
+
 	// 6. ResetLocalWorker stops local Worker and advances epoch
 	_ = proxy
 	session.dispatch(context.Background(), &desktoppb.Request{
@@ -1738,4 +1764,8 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	resp, _ = readResponse(106)
 	require.Empty(t, resp.GetError())
 	assert.Greater(t, resp.GetResetLocalWorker().GetResetEpoch(), epoch)
+	resp, events = wake(108)
+	require.NotEmpty(t, resp.GetError())
+	assert.Empty(t, events)
+	assert.EqualValues(t, 1, handle.wakeCount.Load())
 }

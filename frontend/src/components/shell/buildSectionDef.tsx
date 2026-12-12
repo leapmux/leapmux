@@ -630,6 +630,7 @@ export function buildSectionDef(
           onAddTunnel={ctx.onAddTunnel}
           onDeregister={ctx.onDeregisterWorker}
           onRegisterWorker={ctx.onRegisterWorker}
+          workerReconnect={ctx.workerReconnect}
           sshHostActions={ctx.sshHostActions}
         />
       ),

@@ -40,6 +40,7 @@ type fakeManagedWorker struct {
 	waitErr     error
 	onStop      func()
 	onInspect   func(context.Context) busywork.Snapshot
+	wakeCount   atomic.Int32
 	stopCalled  atomic.Int32
 	waitCalled  atomic.Int32
 	inspectHits atomic.Int32
@@ -52,6 +53,8 @@ func newFakeManagedWorker(workerID string, busy busywork.Snapshot) *fakeManagedW
 		waitCh:   make(chan struct{}),
 	}
 }
+
+func (f *fakeManagedWorker) WakeReconnect() { f.wakeCount.Add(1) }
 
 func (f *fakeManagedWorker) WorkerID() string { return f.workerID }
 
@@ -259,6 +262,180 @@ func newTestDistributedProxy(t *testing.T, app *App, rawURL, cookieToken string)
 	app.localWorker.SetDistributedProxy(proxy)
 	installTestConnection(app, proxy, nil, rawURL)
 	return proxy
+}
+
+func TestDesktopLocalWorker_WakeReconnect(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+		m := app.localWorker
+		m.workersDir = func() (string, error) { return dir, nil }
+		proxy, _ := newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr", "token")
+		var events atomic.Int32
+		m.onStatus = func(*desktoppb.LocalWorkerStatus) { events.Add(1) }
+		var handles []*fakeManagedWorker
+		var report func(worker.ConnectionState)
+		busy := busywork.Snapshot{Agents: []busywork.Agent{{TabID: "tab"}}}
+		m.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+			report = cfg.OnConnectionState
+			report(worker.ConnectionState{})
+			handle := newFakeManagedWorker("wrk", busy)
+			handles = append(handles, handle)
+			return handle, nil
+		}
+		ctx := t.Context()
+		listed, err := m.GetStatus(proxy, "usr")
+		require.NoError(t, err)
+		epoch := listed.GetResetEpoch()
+		toggle := func(enabled bool) (*desktoppb.LocalWorkerStatus, error) {
+			return m.SetLocalWorkerEnabled(ctx, ctx, ctx, proxy, "usr", epoch, enabled)
+		}
+		start := func() string {
+			status, err := toggle(true)
+			require.NoError(t, err)
+			require.NotEmpty(t, status.GetInstanceId())
+			require.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_RECONNECTING, status.GetState())
+			return status.GetInstanceId()
+		}
+		id := start()
+		first := handles[0]
+		wake := func(instance string) (*desktoppb.LocalWorkerStatus, error) {
+			return m.WakeLocalWorkerReconnect(ctx, ctx, ctx, proxy, "usr", epoch, "wrk", instance)
+		}
+		count := events.Load()
+		status, err := wake(id)
+		require.NoError(t, err)
+		assert.Equal(t, id, status.GetInstanceId())
+		assert.True(t, status.GetEnabled())
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_RECONNECTING, status.GetState())
+		assert.Equal(t, count, events.Load())
+		assert.EqualValues(t, 1, first.wakeCount.Load())
+		assert.EqualValues(t, 0, first.stopCalled.Load())
+		assert.Equal(t, busy, m.InspectBusyWork(ctx))
+		require.Len(t, handles, 1)
+
+		other, err := newProxy(proxy.baseURL)
+		require.NoError(t, err)
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		for _, tc := range []struct {
+			request          context.Context
+			target           *HubProxy
+			user             string
+			version          uint64
+			worker, instance string
+		}{
+			{ctx, proxy, "usr", epoch, "", id},
+			{ctx, proxy, "usr", epoch, " ", id},
+			{ctx, proxy, "usr", epoch, "wrk", ""},
+			{ctx, proxy, "usr", epoch, "wrk", " "},
+			{ctx, proxy, "usr", epoch, "other", id},
+			{ctx, proxy, "usr", epoch, "wrk", "other"},
+			{ctx, proxy, "other", epoch, "wrk", id},
+			{ctx, proxy, "", epoch, "wrk", id},
+			{ctx, other, "usr", epoch, "wrk", id},
+			{ctx, nil, "usr", epoch, "wrk", id},
+			{ctx, proxy, "usr", 0, "wrk", id},
+			{ctx, proxy, "usr", ^uint64(0), "wrk", id},
+			{canceled, proxy, "usr", epoch, "wrk", id},
+		} {
+			_, err := m.WakeLocalWorkerReconnect(tc.request, ctx, ctx, tc.target, tc.user, tc.version, tc.worker, tc.instance)
+			require.Error(t, err)
+		}
+		entry := m.activeInstance
+		for _, state := range []desktoppb.LocalWorkerState{
+			desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING,
+			desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING,
+			desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED,
+			desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR,
+		} {
+			m.state = state
+			_, err = wake(id)
+			require.Error(t, err)
+		}
+		report(worker.ConnectionState{})
+		for _, flag := range []*atomic.Bool{&entry.deregistered, &entry.stopRequested} {
+			flag.Store(true)
+			_, err = wake(id)
+			flag.Store(false)
+			require.Error(t, err)
+		}
+
+		queue := func(instance string) <-chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := wake(instance)
+				done <- err
+			}()
+			assertLocalWorkerPending(t, done, "wake must wait for the account operation")
+			return done
+		}
+		require.NoError(t, m.opMu.Lock(ctx))
+		queued := queue(id)
+		report(worker.ConnectionState{Connected: true})
+		m.opMu.Unlock()
+		require.NoError(t, <-queued)
+		status, err = wake(id)
+		require.NoError(t, err)
+		assert.Equal(t, id, status.GetInstanceId())
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED, status.GetState())
+		report(worker.ConnectionState{})
+
+		// Hold disable in Stop. The waiting wake must see the retired instance.
+		entered, release := make(chan struct{}), make(chan struct{})
+		first.onStop = func() { close(entered); <-release }
+		disabled := make(chan error, 1)
+		go func() { _, err := toggle(false); disabled <- err }()
+		<-entered
+		queued = queue(id)
+		close(release)
+		require.NoError(t, <-disabled)
+		require.Error(t, <-queued)
+		status, err = m.GetStatus(proxy, "usr")
+		require.NoError(t, err)
+		assert.Empty(t, status.GetInstanceId())
+		_, err = wake(id)
+		require.Error(t, err)
+		// A warm start can install a different instance with the same ID and
+		// epoch while a request for the previous instance waits on opMu.
+		begin, install := make(chan struct{}), make(chan struct{})
+		originalStart := m.startManaged
+		m.startManaged = func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+			close(begin)
+			<-install
+			return originalStart(ctx, cfg)
+		}
+		started := make(chan error, 1)
+		go func() { _, err := toggle(true); started <- err }()
+		<-begin
+		queued = queue(id)
+		close(install)
+		require.NoError(t, <-started)
+		require.Error(t, <-queued)
+		status, err = m.GetStatus(proxy, "usr")
+		require.NoError(t, err)
+		next := status.GetInstanceId()
+		require.NotEmpty(t, next)
+		require.NotEqual(t, id, next)
+		_, err = wake(id)
+		require.Error(t, err)
+		assert.EqualValues(t, 1, first.wakeCount.Load())
+		assert.Zero(t, handles[1].wakeCount.Load())
+		_, err = wake(next)
+		require.NoError(t, err)
+
+		require.NoError(t, m.opMu.Lock(ctx))
+		queued = queue(next)
+		_, err = m.ResetLocalWorker(epoch)
+		m.opMu.Unlock()
+		require.NoError(t, err)
+		require.Error(t, <-queued)
+		_, err = wake(next)
+		require.Error(t, err)
+		assert.EqualValues(t, 1, handles[1].wakeCount.Load())
+	})
 }
 
 func TestDesktopLocalWorker_DirectoryIsolationAndReconcileLifecycle(t *testing.T) {

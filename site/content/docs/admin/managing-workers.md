@@ -30,7 +30,7 @@ Supported `--hub` URL forms:
 | `unix:<socket-path>` | `unix:/run/leapmux/hub.sock` | Hub on the same machine over a Unix domain socket (Unix/macOS). |
 | `npipe:<pipe-name>` | `npipe:leapmux-hub` | Hub on the same machine over a Windows named pipe (Windows). |
 
-The Worker saves the Hub URL and credentials in `<data_dir>/state.json` and reconnects to that URL on every subsequent start. Only `daemon worker register` accepts `--hub`; to move a Worker to another Hub, [register it again](#register-a-worker-again).
+The Worker saves the Hub URL and credentials in `<data_dir>/credentials.json` and reconnects to that URL on every subsequent start. Only `daemon worker register` accepts `--hub`; to move a Worker to another Hub, [register it again](#register-a-worker-again).
 
 ## How registration works
 
@@ -68,7 +68,7 @@ When email (SMTP) is enabled on a Distributed Hub, the dialog also shows **Send 
 leapmux daemon worker register --hub https://hub.example.com --registration-key <key>
 ```
 
-The command generates the Worker's long-term identity keypairs, registers them with the Hub, and writes `<data_dir>/state.json` (mode `0600`). It retries transient network failures for up to 5 minutes (`--timeout`) and fails immediately if the Hub rejects the key.
+The command generates the Worker's long-term identity keypairs, registers them with the Hub, and writes `<data_dir>/credentials.json` (mode `0600`). It retries transient network failures for up to 5 minutes (`--timeout`) and fails immediately if the Hub rejects the key.
 
 ### Start the Worker service
 
@@ -118,7 +118,7 @@ leapmux daemon worker register --hub https://hub.example.com --registration-key 
 leapmux daemon worker start
 ```
 
-If the old Hub no longer exists or purged the Worker, stop the Worker, delete `<data_dir>/state.json`, and run `daemon worker register`.
+If the old Hub no longer exists or purged the Worker, stop the Worker, delete `<data_dir>/credentials.json`, and run `daemon worker register`.
 
 ## Health, pings, and auto-reconnect
 
@@ -134,7 +134,18 @@ After any transient drop (Hub restart, network blip, sleep), a registered Worker
 | Jitter | ±20% |
 | Backoff reset | Connection stays up ≥ 30 seconds |
 
-During a graceful Hub shutdown, the Hub sends a suggested reconnect delay that the Worker honors once before resuming normal backoff.
+During a graceful shutdown, the Hub suggests a delay that the Worker normally honors once before resuming normal backoff. A manual **Reconnect** for the local Desktop Worker can interrupt that delay too.
+
+The dot in **Workers** shows whether the Hub sees the Worker online. A green dot can appear alongside **Connection interrupted** if this client is waiting to retry a subscription.
+
+| Action | What happens |
+| --- | --- |
+| **Refresh status** | Fetch the Worker list and retry this client’s waiting subscriptions for the Worker. An external daemon must connect outbound. Start it on its machine if it stopped. |
+| **Retry connection** | Retry this client’s waiting subscriptions to an online Worker and refresh the list. Other connections stay open. |
+| **Reconnect** for a local Worker | In Distributed mode, skip the current retry delay for the running local Worker on this device. A connection attempt already in progress continues. |
+| **Retry local Worker** | After a local startup failure, check the saved preference and try to start the Worker only if it is still enabled. This leaves the preference unchanged. |
+
+When the Hub reports an offline Worker online again, this client retries any waiting subscriptions for it. For a saved SSH host, see [Disconnect, reconnect, and remove](/docs/using/ssh-hosts/#disconnect-reconnect-and-remove).
 
 {{< callout type="info" >}}
 **Revocation vs. transient errors:** If the Hub reports that the Worker was deregistered or deleted, a standalone Worker clears its local credentials and exits. If the Hub refuses the Worker's pinned public keys, the Worker stops and keeps its state. For other refusals (such as proxy `401`/`403` errors), the Worker keeps retrying.
@@ -160,7 +171,7 @@ leapmux daemon worker stop
 leapmux daemon worker deregister
 ```
 
-Deregistration immediately marks the Worker `deleted` and rejects its bearer token on every Hub endpoint. An online standalone Worker receives a `DEREGISTER` instruction, clears `state.json`, and exits while keeping `worker.db`. An offline Worker that reconnects within the 7-day soft-delete retention window receives `worker_deleted`, clears `state.json`, and exits without ever holding a usable token. Run `leapmux daemon worker disable` afterward if you want to remove the OS service.
+Deregistration immediately marks the Worker `deleted` and rejects its bearer token on every Hub endpoint. An online standalone Worker receives a `DEREGISTER` instruction, clears `credentials.json`, and exits while keeping `worker.db`. An offline Worker that reconnects within the 7-day soft-delete retention window receives `worker_deleted`, clears `credentials.json`, and exits without ever holding a usable token. Run `leapmux daemon worker disable` afterward if you want to remove the OS service.
 
 ## TOFU key pinning
 

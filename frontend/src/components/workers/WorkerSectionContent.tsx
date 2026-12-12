@@ -3,6 +3,7 @@ import type { AddTunnelTarget } from './AddTunnelDialog'
 import type { SshHostActions } from './sshHostActions'
 import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
+import type { WorkerReconnect, WorkerRetryAction } from '~/components/shell/createWorkerReconnect'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -36,7 +37,6 @@ import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatHostPort } from '~/lib/ipAddress'
 import {
-  buildSshHostByWorkerId,
   deriveSshGatewayWorkers,
   hasMultipleSshGateways,
   isCurrentLocalWorker,
@@ -59,6 +59,7 @@ import { WorkerContextMenu } from './WorkerContextMenu'
 import * as styles from './workerSection.css'
 
 export interface WorkerSectionContentProps {
+  workerReconnect: WorkerReconnect
   workers: Worker[]
   workersLoaded?: boolean
   sshHosts?: ManagedSshHost[]
@@ -103,7 +104,7 @@ function formatSshSubtitle(host: SshHost, canInteractiveSignIn: boolean): {
 } {
   const status = host.status
   const state = status?.state
-  if (isSshInProgress(host)) {
+  if (isSshInProgress(host) && !isSshAuthRequired(host)) {
     return {
       text: formatSshProgress(host),
       tone: 'muted',
@@ -246,9 +247,13 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   let reviewLifetime: AbortController | undefined
   onCleanup(() => reviewLifetime?.abort())
 
-  // Join saved SSH hosts onto their linked Workers by `workerId` so an SSH-backed
-  // Worker renders as ONE unified row with zero duplicates.
-  const sshHostByWorkerId = createMemo(() => buildSshHostByWorkerId(props.sshHosts ?? []))
+  const reconnect = untrack(() => props.workerReconnect)
+  let list!: HTMLDivElement
+  const device = createMemo(reconnect.localAction)
+  // A presence update replaces the Worker message. Keep its row and menu
+  // mounted so keyboard focus survives the later Hub acknowledgment.
+  const workersById = createMemo(() => new Map(props.workers.map(worker => [worker.id, worker])))
+  const workerIds = createMemo(() => Array.from(workersById().keys()))
 
   const showGatewayLabel = createMemo(() =>
     hasMultipleSshGateways(
@@ -269,9 +274,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   // manageable.
   const attachedHostKeys = createMemo(() => {
     const keys = new Set<string>()
-    const byWorker = sshHostByWorkerId()
     for (const worker of props.workers) {
-      const winner = byWorker.get(worker.id)
+      const winner = reconnect.linkedHost(worker.id)
       if (winner)
         keys.add(managedSshHostKey(winner.gatewayWorkerId, winner.host.id))
     }
@@ -396,10 +400,65 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     }
   }
 
-  function renderSshSubtitle(getEntry: () => ManagedSshHost) {
+  function renderRetryAction(action: () => WorkerRetryAction, name: () => string, rowKey?: string) {
+    let button!: HTMLButtonElement
+    onCleanup(() => {
+      if (document.activeElement !== button)
+        return
+      // A list refresh can replace the row. Resolve the destination after
+      // Solid updates this sidebar, without moving focus from another control.
+      queueMicrotask(() => {
+        if (!list.isConnected || (document.activeElement !== document.body && document.activeElement !== button))
+          return
+        const target = rowKey
+          ? list.querySelector<HTMLButtonElement>(`[data-retry-row="${CSS.escape(rowKey)}"] button[aria-expanded]`)
+          : list.closest('[data-testid^="section-header-"]')?.querySelector<HTMLButtonElement>('[data-testid="sidebar-register-worker"]')
+        if (target?.getClientRects().length)
+          target.focus()
+      })
+    })
+    return (
+      <button
+        ref={button}
+        type="button"
+        class={`outline ${styles.retryAction}`}
+        aria-label={`${action().inlineLabel} for ${name()}`}
+        aria-disabled={action().busy}
+        data-testid="worker-retry"
+        onClick={(event) => {
+          event.stopPropagation()
+          if (!action().busy)
+            void action().run()
+        }}
+      >
+        <Show when={action().busy}>
+          <span role="status" aria-label={`Retrying ${name()}`}><Spinner size="xs" /></span>
+        </Show>
+        {action().inlineLabel}
+      </button>
+    )
+  }
+
+  function renderRetryLine(action: () => WorkerRetryAction, name: () => string, rowKey?: string) {
+    return (
+      <div class={styles.retrySubtitle}>
+        <span class={styles.retryText}>{action().statusText}</span>
+        {renderRetryAction(action, name, rowKey)}
+      </div>
+    )
+  }
+
+  function renderSshSubtitle(getEntry: () => ManagedSshHost, retry: () => WorkerRetryAction | undefined, rowKey: string) {
+    const available = () => props.sshHostActions && reconnect.gatewayAvailable(getEntry().gatewayWorkerId)
+    const inline = () => {
+      const action = retry()
+      return action?.inlineLabel && (action.kind !== 'ssh' || available())
+        ? action
+        : undefined
+    }
     const info = createMemo(() => {
       const entry = getEntry()
-      const canInteractiveSignIn = getCapabilities().sshInteractiveAuth && isLocalGatewayFor(entry.gatewayWorkerId)
+      const canInteractiveSignIn = getCapabilities().sshInteractiveAuth && !entry.host.config?.nonInteractiveOnly && isLocalGatewayFor(entry.gatewayWorkerId)
       return formatSshSubtitle(entry.host, canInteractiveSignIn)
     })
     const toneClass = () => (info().tone === 'warning'
@@ -409,11 +468,26 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
         : '')
     return (
       <>
-        <div class={styles.sshSubtitle} data-testid="ssh-host-subtitle">
-          <span class={`${styles.sshSubtitleText} ${toneClass()}`} data-testid="ssh-host-stage">
-            {info().text}
-          </span>
-          <Show when={info().showVerifyKey}>
+        <div
+          class={inline()
+            ? styles.retrySubtitle
+            : styles.sshSubtitle}
+          data-testid="ssh-host-subtitle"
+        >
+          <Show
+            when={inline()}
+            fallback={<ClippedText class={`${styles.sshSubtitleText} ${toneClass()}`} testId="ssh-host-stage" text={info().text} />}
+          >
+            {action => (
+              <>
+                <span class={`${styles.retryText} ${toneClass()}`} data-testid="ssh-host-stage">
+                  {action().statusText ?? info().text}
+                </span>
+                {renderRetryAction(action, () => sshHostDisplayName(getEntry().host), rowKey)}
+              </>
+            )}
+          </Show>
+          <Show when={available() && info().showVerifyKey}>
             <button
               type="button"
               class={`outline ${styles.sshInlineAction}`}
@@ -426,7 +500,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               Verify key
             </button>
           </Show>
-          <Show when={info().showSignIn}>
+          <Show when={available() && info().showSignIn}>
             <button
               type="button"
               class={`outline ${styles.sshInlineAction}`}
@@ -452,7 +526,10 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   }
 
   return (
-    <div class={styles.workerItems} data-testid="worker-list">
+    <div ref={list} class={styles.workerItems} data-testid="worker-list">
+      <Show when={device()}>
+        {action => renderRetryLine(action, () => 'this device')}
+      </Show>
       <Show
         when={props.workers.length > 0 || unlinkedSshHosts().length > 0}
         fallback={(
@@ -466,11 +543,13 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             )}
           >
             <div class={styles.emptyWrap} data-testid="worker-list-empty">
-              <div class={styles.emptyLabel}>
-                {isWorkersLoaded()
-                  ? 'No workers'
-                  : 'Loading workers...'}
-              </div>
+              <Show when={!device()}>
+                <div class={styles.emptyLabel}>
+                  {isWorkersLoaded()
+                    ? 'No workers'
+                    : 'Loading workers...'}
+                </div>
+              </Show>
               <Show when={isWorkersLoaded() && (props.onRegisterWorker || props.sshHostActions)}>
                 <div class={styles.emptyActions}>
                   <Show when={props.onRegisterWorker}>
@@ -505,16 +584,26 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
           </Show>
         )}
       >
-        <For each={props.workers}>
-          {(worker) => {
-            const workerTunnels = () => tunnel.tunnelsForWorker(worker.id)
-            const linkedSsh = () => sshHostByWorkerId().get(worker.id)
+        <For each={workerIds()}>
+          {(workerId) => {
+            const worker = createMemo<Worker>(previous => workersById().get(workerId) ?? previous, untrack(workersById).get(workerId)!)
+            const workerTunnels = () => tunnel.tunnelsForWorker(workerId)
+            const rowKey = `worker:${workerId}`
+            const linkedSsh = () => reconnect.linkedHost(workerId)
+            const workerAction = createMemo(() => reconnect.workerAction(workerId))
+            const sshAction = createMemo(() => {
+              const linked = linkedSsh()
+              return linked && props.sshHostActions
+                ? reconnect.sshAction(linked)
+                : undefined
+            })
+            const inline = createMemo(() => reconnect.inlineAction(workerId))
             const workerName = createMemo(() =>
               linkedSsh()?.host.config?.displayName
-              || props.workerInfo(worker.id)?.name
+              || props.workerInfo(workerId)?.name
               || linkedSsh()?.host.config?.target,
             )
-            const status = (): WorkerPresence => (worker.online
+            const status = (): WorkerPresence => (worker().online
               ? 'connected'
               : 'disconnected')
             const sshBusy = () => {
@@ -533,12 +622,14 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="worker-row"
+                  data-worker-id={workerId}
+                  data-retry-row={rowKey}
                   data-ssh-host-id={linkedSsh()?.host.id}
-                  onClick={() => toggleExpanded(worker.id)}
+                  onClick={() => toggleExpanded(workerId)}
                 >
                   <ChevronRight
                     size={14}
-                    class={`${shared.chevron} ${isExpanded(worker.id)
+                    class={`${shared.chevron} ${isExpanded(workerId)
                       ? shared.chevronExpanded
                       : ''}`}
                   />
@@ -578,22 +669,31 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        workerMention={`Worker ${workerName() || worker.id}`}
+                        workerMention={`Worker ${workerName() || workerId}`}
                         worker={{
-                          info: props.workerInfo(worker.id),
-                          autoRegistered: worker.autoRegistered,
-                          online: worker.online,
+                          info: props.workerInfo(workerId),
+                          autoRegistered: worker().autoRegistered,
+                          online: worker().online,
                           hasTunnels: workerTunnels().length > 0,
                           onAddTunnel: () => {
                             const scope = auth.workerTrustScope()
-                            if (scope.userId && identityIsLive(scope))
-                              props.onAddTunnel({ worker, scope })
+                            if (scope.userId && identityIsLive(scope)) {
+                              props.onAddTunnel({
+                                worker: worker(),
+                                scope,
+                              })
+                            }
                           },
-                          onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId: worker.id }),
-                          onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, worker.id)),
-                          onDeregister: () => props.onDeregister(worker),
+                          onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId }),
+                          onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
+                          onDeregister: () => props.onDeregister(worker()),
                         }}
                         sshHost={linkedSsh()}
+                        workerAction={workerAction()}
+                        sshAction={sshAction()}
+                        gatewayUnavailableReason={linkedSsh()
+                          ? reconnect.gatewayUnavailableReason(linkedSsh()!.gatewayWorkerId)
+                          : undefined}
                         isLocalGateway={linkedSsh()
                           ? isLocalGatewayFor(linkedSsh()!.gatewayWorkerId)
                           : false}
@@ -605,10 +705,17 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     </div>
                   </div>
                 </div>
-                <Show when={linkedSsh()}>
-                  {entry => renderSshSubtitle(entry)}
+                <Show
+                  when={linkedSsh()}
+                  fallback={(
+                    <Show when={workerAction()}>
+                      {action => renderRetryLine(action, () => workerName() || workerId, rowKey)}
+                    </Show>
+                  )}
+                >
+                  {entry => renderSshSubtitle(entry, inline, rowKey)}
                 </Show>
-                <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
+                <div class={`${shared.childrenWrapper} ${isExpanded(workerId)
                   ? shared.childrenWrapperExpanded
                   : ''}`}
                 >
@@ -642,7 +749,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                                   type="button"
                                   class={`${compactControl} outline`}
                                   disabled={review() !== null}
-                                  onClick={() => void verify(worker, t)}
+                                  onClick={() => void verify(worker(), t)}
                                   data-testid="tunnel-verify-key"
                                 >
                                   <Show when={review()?.id === t.id}><Spinner /></Show>
@@ -666,7 +773,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     {/* A tab tunnel shows under the Worker that it reaches,
                         after the desktop tunnels of that Worker. */}
                     <TabTunnelRows
-                      tunnels={tabTunnels.sessionsForTarget(worker.id)}
+                      tunnels={tabTunnels.sessionsForTarget(workerId)}
                       label={tabTunnels.label}
                       onStop={tabTunnels.stop}
                     />
@@ -684,13 +791,15 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             // removed key is being torn down so downstream memos never see undefined.
             const entry = createMemo<ManagedSshHost>(prev => currentEntry() ?? prev!, untrack(currentEntry)!)
             const label = () => sshHostDisplayName(entry().host)
+            const rowKey = `ssh:${hostKey}`
+            const sshAction = createMemo(() => props.sshHostActions && reconnect.sshAction(entry()))
             const inProgress = () => isSshInProgress(entry().host)
             const dot = createMemo(() => sshHostDotState(entry().host.status?.state))
             const [rowEl, setRowEl] = createContextMenuAnchor()
 
             const handleRowClick = () => {
               const current = entry()
-              if (isSshInProgress(current.host))
+              if (!currentEntry() || !reconnect.gatewayAvailable(current.gatewayWorkerId) || isSshInProgress(current.host) || sshAction()?.busy)
                 return
               const state = current.host.status?.state
               if (state === SshHostState.ERROR && isSshHostKeyError(current.host)) {
@@ -707,6 +816,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="ssh-host-row"
+                  data-retry-row={rowKey}
                   data-ssh-host-id={entry().host.id}
                   onClick={handleRowClick}
                 >
@@ -738,6 +848,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
                         sshHost={entry()}
+                        sshAction={sshAction()}
+                        gatewayUnavailableReason={reconnect.gatewayUnavailableReason(entry().gatewayWorkerId)}
                         isLocalGateway={isLocalGatewayFor(entry().gatewayWorkerId)}
                         gatewayName={showGatewayLabel()
                           ? gatewayNameFor(entry().gatewayWorkerId)
@@ -747,7 +859,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     </div>
                   </div>
                 </div>
-                {renderSshSubtitle(entry)}
+                {renderSshSubtitle(entry, sshAction, rowKey)}
               </>
             )
           }}

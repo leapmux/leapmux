@@ -83,6 +83,35 @@ export const sshInlineAction = style({
   lineHeight: '1',
 })
 
+export const retrySubtitle = style([
+  sshSubtitle,
+  {
+    flexWrap: 'wrap',
+    rowGap: 'var(--space-1)',
+  },
+])
+
+export const retryText = style({
+  flex: '1 1 8em',
+  minWidth: 'min(8em, 100%)',
+  overflowWrap: 'anywhere',
+})
+
+export const retryAction = style([
+  sshInlineAction,
+  {
+    marginLeft: 'auto',
+    maxWidth: '100%',
+    gap: 'var(--space-1)',
+    selectors: {
+      '&[aria-disabled="true"]': {
+        cursor: 'default',
+        color: 'var(--muted-foreground)',
+      },
+    },
+  },
+])
+
 export const sshSpinnerSlot = style({
   display: 'inline-flex',
   alignItems: 'center',

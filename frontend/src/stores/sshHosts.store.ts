@@ -41,8 +41,13 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
   function setGatewayHosts(gatewayWorkerId: string, nextHosts: readonly SshHost[]): void {
     const prevStreamed = streamedHostIdsByGateway.get(gatewayWorkerId)
     const nextIds = new Set<string>()
-    for (const host of nextHosts)
+    const previous = new Map(hostsByGateway().get(gatewayWorkerId)?.map(({ host }) => [host.id, host.status?.runtimeId]))
+    for (const host of nextHosts) {
       nextIds.add(host.id)
+      const runtime = previous.get(host.id)
+      if (runtime && runtime !== host.status?.runtimeId)
+        lifecycle.cancelHost(gatewayWorkerId, host.id)
+    }
     if (prevStreamed) {
       for (const prevId of prevStreamed) {
         if (!nextIds.has(prevId))
@@ -78,6 +83,8 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
     if (existing) {
       const incomingGen = incoming.status?.generation ?? 0n
       const existingGen = existing.host.status?.generation ?? 0n
+      if (existing.host.status?.runtimeId && existing.host.status.runtimeId !== incoming.status?.runtimeId)
+        return
       if (incomingGen < existingGen)
         return
       if (incomingGen === existingGen) {

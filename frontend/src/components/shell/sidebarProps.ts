@@ -1,3 +1,4 @@
+import type { WorkerReconnect } from './createWorkerReconnect'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionActions } from './sectionUtils'
 import type { ManagedSshHost } from '~/api/sshHosts'
@@ -74,6 +75,7 @@ export interface SidebarSharedRequiredProps {
   onDeregisterWorker: (worker: Worker) => void
   /** Open the "register a new worker" dialog from the Workers section header. */
   onRegisterWorker: () => void
+  workerReconnect: WorkerReconnect
   sshHostActions: SshHostActions
 }
 
