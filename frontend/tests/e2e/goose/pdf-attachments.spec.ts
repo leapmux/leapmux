@@ -1,6 +1,33 @@
+import type { PDFScenario } from '../helpers/pdfPathScenario'
 import { gooseTest } from '../goose-fixtures'
-import { exerciseAttachmentRefusal } from '../helpers/attachmentModelProbe'
+import { nativeModelLastUserText } from '../helpers/nativeScenario'
+import { exercisePDFPathSend, exercisePDFPathSteer, exerciseRefusalWithoutUpload, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
+import { askBeforeEachTool, nativeContext } from './scenarios'
 
-gooseTest('keeps refused PDF and binary attachments out of the next request', async ({ native }) => {
-  await exerciseAttachmentRefusal(native, { kind: 'pdf', fileName: 'goose-doc.pdf' }, { kind: 'binary', fileName: 'goose-blob.bin' })
+gooseTest('keeps refused binary attachments out of the next request', async ({ native }) => {
+  await exerciseRefusalWithoutUpload(native, { kind: 'binary', fileName: 'goose-blob.bin' })
 })
+
+for (const route of ['ordinary', 'nested', 'during']) {
+  gooseTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+    const context = await nativeContext({
+      page,
+      modelScript,
+      leapmuxServer,
+      workspaceId: authenticatedEmptyWorkspace.workspaceId,
+    })
+    const directory = await openPDFWorkspace(context, route === 'nested')
+    await askBeforeEachTool(context)
+    const options: PDFScenario = {
+      directory,
+      currentInput: request => nativeModelLastUserText(request).replace(/\n<turn-context>\n[\s\S]*<\/turn-context>$/u, ''),
+      owner: request => request.rule?.startsWith('goose-native-tool-judge-')
+        ? 'housekeeping'
+        : 'target',
+    }
+    if (route === 'during')
+      await exercisePDFPathSteer(context, options, 'during')
+    else
+      await exercisePDFPathSend(context, options)
+  })
+}

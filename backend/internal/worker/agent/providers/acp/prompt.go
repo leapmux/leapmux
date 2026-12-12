@@ -361,11 +361,30 @@ func (b *Base) writeDeferredOptionsBeforePrompt(sessionID string) error {
 // The hook can rewrite the standard ACP blocks without decoding their blobs.
 func (b *Base) preparePromptBlocks(sessionID, content string, attachments []*leapmuxv1.Attachment) ([]map[string]any, error) {
 	classified := agent.ClassifyAttachments(attachments)
-	blocks := BuildPromptBlocks(content, classified)
+	native := classified
+	var plan providerkit.PDFInput
+	if validate := b.hooks.PDFPathPolicy; validate != nil {
+		for _, att := range classified {
+			if err := validate(att); err != nil {
+				return nil, err
+			}
+		}
+		var err error
+		plan, err = providerkit.PlanPDFInput(b.WorkingDir(), content, attachments)
+		if err != nil {
+			return nil, err
+		}
+		content = plan.Content
+		native = agent.ClassifyAttachments(plan.Attachments)
+	}
+	blocks := BuildPromptBlocks(content, native)
 	if b.hooks.PreparePrompt != nil {
 		if err := b.hooks.PreparePrompt(sessionID, classified, blocks); err != nil {
 			return nil, err
 		}
+	}
+	if err := plan.Write(); err != nil {
+		return nil, err
 	}
 	return blocks, nil
 }

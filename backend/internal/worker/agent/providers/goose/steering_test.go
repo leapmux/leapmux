@@ -2,14 +2,18 @@ package goose
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 func TestGooseSessionUpdateTracksActiveRunForSteering(t *testing.T) {
@@ -112,4 +116,37 @@ func TestGooseAdvertisedSteerMapsEndedTurnResponse(t *testing.T) {
 	goose.SetPromptActiveForTest(true)
 	goose.SetSteerRunIDForTest("run-1")
 	assert.ErrorIs(t, agenttest.SteerInput(goose, agent.SteerRequest{Content: "guide"}), agent.ErrNoActiveTurn)
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	goose, requests := acptest.NewAgentForRPC(t, func() *Agent { return &Agent{} }, func(a *Agent) *acp.Base { return &a.Base })
+	dir := t.TempDir()
+	goose.SetWorkingDirForTest(dir)
+	goose.SetSteerMethodForTest(gooseSteerMethod)
+	goose.SetPromptActiveForTest(true)
+	pdf := agenttest.PDFAttachment()
+	steer := func(text string, files ...*leapmuxv1.Attachment) error {
+		return agenttest.SteerInput(goose, agent.SteerRequest{Content: text, Attachments: files})
+	}
+	require.ErrorIs(t, steer("", pdf), agent.ErrNoActiveTurn)
+	goose.SetSteerRunIDForTest("run-1")
+	require.ErrorContains(t, steer("", pdf, agenttest.BinaryAttachment()), "archive.bin")
+	dirPath := filepath.Join(dir, ".leapmux")
+	require.NoError(t, os.WriteFile(dirPath, nil, 0o600))
+	require.Error(t, steer("", pdf))
+	require.Empty(t, requests())
+	require.NoError(t, os.Remove(dirPath))
+	require.NoError(t, steer("", pdf))
+	require.NoError(t, steer("Read.", pdf, &leapmuxv1.Attachment{Filename: "notes.txt", Data: []byte("keep")}))
+	require.Len(t, requests(), 2)
+	for i, request := range requests() {
+		assert.Equal(t, "run-1", request.Params["expectedRunId"])
+		blocks := request.Params["prompt"].([]any)
+		require.Len(t, blocks, i+1)
+		require.NoError(t, agenttest.CheckPDFPrompt(dir, blocks[0].(map[string]any)["text"].(string)))
+		if i == 1 {
+			assert.Equal(t, "keep", blocks[1].(map[string]any)["resource"].(map[string]any)["text"])
+		}
+	}
 }

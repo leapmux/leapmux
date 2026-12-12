@@ -37,7 +37,6 @@ function receipt(text = `Task running in background with task ID: ${launch.taskI
                 arguments: JSON.stringify({
                   description: options.description,
                   prompt: 'Perform the actual child task.',
-                  harness: 'letta',
                   fork_context: false,
                 }),
               },
@@ -52,7 +51,7 @@ function receipt(text = `Task running in background with task ID: ${launch.taskI
 
 function notice() {
   const result = `subagent_type=general-purpose subagent_id=${childId} subagent_status=success agent_id=${launch.agentId} conversation_id=${launch.conversationId}\n\n${options.report}`
-  return `<task-notification>\n<task-id>${launch.taskId}</task-id>\n<status>completed</status>\n<summary>${xml(`Agent "${options.description}" completed`)}</summary>\n<result>${xml(result)}</result>\n<usage>total_tokens: 0\ntool_uses: 1\nduration_ms: 0</usage>\n</task-notification>\nFull transcript available at: ${launch.outputFile}`
+  return `<task-notification>\n<task-id>${launch.taskId}</task-id>\n<seq>1</seq>\n<status>completed</status>\n<summary>${xml(`Agent "${options.description}" completed`)}</summary>\n<result>${xml(result)}</result>\n<usage>total_tokens: 0\ntool_uses: 1\nduration_ms: 0</usage>\n<transcript>${xml(launch.outputFile)}</transcript>\n</task-notification>`
 }
 
 function accepts(rule: MockModelRule, text: string, lastRole = 'user') {
@@ -153,7 +152,12 @@ describe('lettaChildNoticeRule', () => {
     ],
     ['the completion status', '<status>completed</status>', '<status>failed</status>'],
     ['the native result status', 'subagent_status=success', 'subagent_status=error'],
-    ['the output footer', `Full transcript available at: ${launch.outputFile}`, 'Full transcript available at: /foreign/output'],
+    [
+      'the output file',
+      xml(launch.outputFile),
+      '/foreign/output',
+    ],
+    ['the delivery sequence', '<seq>1</seq>', '<seq>wrong</seq>'],
   ])('rejects a notice with the wrong %s', (_field, from, to) => {
     expect(accepts(lettaChildNoticeRule(launch, childId, options), notice().replaceAll(from, to))).toBe(false)
   })

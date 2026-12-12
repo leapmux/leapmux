@@ -52,8 +52,7 @@ func ValidateAudioAttachments(attachments []agent.ClassifiedAttachment, validate
 // input representation for PDF, audio or binary content blocks. label gives the provider name in the
 // rejection message, so every provider that calls this function shares one policy body.
 //
-// A shared handoff of a PDF as a file path, for the agents without PDF input:
-// https://github.com/leapmux/leapmux/issues/537.
+// Providers that deliver PDFs by path use PlanPDFInput before the native builder runs.
 func ValidateTextAndImageAttachment(label string, attachment agent.ClassifiedAttachment) error {
 	if err := (agent.ProviderDefaults{}).ValidateAttachment(attachment); err != nil {
 		return err

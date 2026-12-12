@@ -26,7 +26,7 @@ describe('codex provider capabilities', () => {
     expect(plugin?.configuration?.attachments).toEqual({
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: [
         'audio/wav',
         'audio/x-wav',

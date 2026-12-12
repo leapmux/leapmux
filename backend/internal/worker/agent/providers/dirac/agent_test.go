@@ -1,6 +1,7 @@
 package dirac
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -82,7 +83,7 @@ func TestDiracSteerInputSendsAWhisper(t *testing.T) {
 }
 
 // The whisper carries text alone, so an image goes to a file under
-// .leapmux/tmp, and the whisper states its path after the text. An image alone
+// .leapmux/uploads/steer-images, and the whisper states its path after the text. An image alone
 // still makes a whisper.
 func TestDiracSteerInputSavesAnImageToAFile(t *testing.T) {
 	t.Parallel()
@@ -190,3 +191,46 @@ func TestDiracSteerInputRefusesWhenNoTurnRuns(t *testing.T) {
 // serves, and nothing else. A state update, an update of another session, and
 // each update while a prompt runs reach the base. An update of another session
 // belongs to a child, and a consumed one would vanish from the child's tab.
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprint(mixed), func(t *testing.T) {
+			t.Parallel()
+			a, requests := newDiracAgent(t)
+			dir := t.TempDir()
+			a.SetWorkingDirForTest(dir)
+			a.SetPromptActiveForTest(true)
+			steer := func(files ...*leapmuxv1.Attachment) error {
+				return agenttest.SteerInput(a, agent.SteerRequest{Attachments: files})
+			}
+			pdf := agenttest.PDFAttachment()
+			require.ErrorContains(t, steer(pdf, agenttest.BinaryAttachment()), "archive.bin")
+			require.ErrorIs(t, steer(pdf, &leapmuxv1.Attachment{Filename: "notes.txt", Data: []byte("note")}), agent.ErrSteeringUnsupported)
+			root := filepath.Join(dir, ".leapmux")
+			require.NoDirExists(t, root)
+			require.NoError(t, os.WriteFile(root, nil, 0o600))
+			err := steer(pdf)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, agent.ErrSteeringUnsupported)
+			require.NoError(t, os.Remove(root))
+			if mixed {
+				require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "Look.", Attachments: []*leapmuxv1.Attachment{pdf, {Filename: "shot.png", Data: []byte{1}}}}))
+			} else {
+				require.NoError(t, steer(pdf))
+			}
+			syncPeer(t, a)
+			calls := requestsFor(requests(), diracSteerMethod)
+			require.Len(t, calls, 1)
+			text := calls[0].Params["text"].(string)
+			require.NoError(t, agenttest.CheckPDFPrompt(dir, text))
+			if mixed {
+				_, path, found := strings.Cut(text, "\n- ")
+				require.True(t, found)
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, []byte{1}, data)
+			}
+		})
+	}
+}

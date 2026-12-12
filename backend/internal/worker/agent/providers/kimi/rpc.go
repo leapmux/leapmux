@@ -25,7 +25,7 @@ import (
 
 // kimiEnvelope is one REST reply.
 type kimiEnvelope struct {
-	Code int             `json:"code"`
+	Code *int            `json:"code"`
 	Msg  string          `json:"msg"`
 	Data json.RawMessage `json:"data"`
 }
@@ -87,14 +87,17 @@ func (c *kimiClient) callQuery(ctx context.Context, method, path string, query u
 			// The body of a refused request is usually the envelope, and its
 			// message is the reason worth reporting.
 			var refused kimiEnvelope
-			if json.Unmarshal([]byte(statusErr.Body), &refused) == nil && refused.Code != kimiCodeOK {
-				return &kimiAPIError{Method: method, Path: path, Code: refused.Code, Msg: refused.Msg, Status: statusErr.StatusCode}
+			if json.Unmarshal([]byte(statusErr.Body), &refused) == nil && refused.Code != nil && *refused.Code != kimiCodeOK {
+				return &kimiAPIError{Method: method, Path: path, Code: *refused.Code, Msg: refused.Msg, Status: statusErr.StatusCode}
 			}
 		}
 		return err
 	}
-	if env.Code != kimiCodeOK && !slices.Contains(accept, env.Code) {
-		return &kimiAPIError{Method: method, Path: path, Code: env.Code, Msg: strings.TrimSpace(env.Msg)}
+	if env.Code == nil {
+		return fmt.Errorf("%s %s: invalid Kimi reply without an integer code", method, path)
+	}
+	if *env.Code != kimiCodeOK && !slices.Contains(accept, *env.Code) {
+		return &kimiAPIError{Method: method, Path: path, Code: *env.Code, Msg: strings.TrimSpace(env.Msg)}
 	}
 	if out == nil || len(env.Data) == 0 || string(env.Data) == "null" {
 		return nil

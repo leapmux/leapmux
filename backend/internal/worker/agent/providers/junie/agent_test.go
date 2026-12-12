@@ -2,6 +2,7 @@ package junie
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -353,4 +354,33 @@ func TestJunieSteerSessionMismatchDoesNotReturnOrphanedReceipt(t *testing.T) {
 	a.steerReplies.mu.Lock()
 	assert.Nil(t, a.steerReplies.active)
 	a.steerReplies.mu.Unlock()
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprint(mixed), func(t *testing.T) {
+			t.Parallel()
+			a, requests := acptest.NewAgentForRPCWithResponder(t, func() *Agent { return &Agent{} }, func(a *Agent) *acp.Base { return &a.Base }, func(string) agenttest.RPCReply {
+				return agenttest.RPCReply{Result: json.RawMessage(`{"outcome":"injected"}`)}
+			})
+			dir := t.TempDir()
+			a.SetWorkingDirForTest(dir)
+			a.SetSinkForTest(agent.NewProviderServices(&agenttest.Sink{}))
+			a.SetSessionIDForTest("junie-session")
+			a.SetPromptActiveForTest(true)
+			agenttest.PDFDispatch(t, dir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+				return agenttest.SteerInput(a, agent.SteerRequest{Content: text, Attachments: files})
+			})
+			require.Len(t, requests(), 1)
+			blocks := requests()[0].Params["prompt"].([]any)
+			require.NoError(t, agenttest.CheckPDFPrompt(dir, blocks[0].(map[string]any)["text"].(string)))
+			if mixed {
+				require.Len(t, blocks, 2)
+				assert.Equal(t, "KEEP_TEXT", blocks[1].(map[string]any)["resource"].(map[string]any)["text"])
+			} else {
+				require.Len(t, blocks, 1)
+			}
+		})
+	}
 }

@@ -35,13 +35,26 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if !active || runID == "" {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
+	plan, err := providerkit.PlanPDFInput(a.WorkingDir(), content, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	classified := agent.ClassifyAttachments(plan.Attachments)
+	for _, att := range classified {
+		if err := (gooseProvider{}).ValidateAttachment(att); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+	}
 	params, err := json.Marshal(map[string]any{
 		"sessionId":     sessionID,
 		"expectedRunId": runID,
-		"prompt":        acp.BuildPromptBlocks(content, agent.ClassifyAttachments(attachments)),
+		"prompt":        acp.BuildPromptBlocks(plan.Content, classified),
 	})
 	if err != nil {
 		return agent.NativeInputReceipt{}, fmt.Errorf("marshal ACP steer params: %w", err)
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 	if request.InputID == "" || request.AttemptID == "" {
 		if _, err := a.SendRequest(method, params, a.APITimeout()); err != nil {

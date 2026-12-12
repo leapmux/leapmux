@@ -3535,6 +3535,12 @@ describe('createMockModelServer', () => {
 
   it.each([
     [
+      'current account profile',
+      'api.qoder.sh',
+      '/api/v1/userinfo',
+      '"id":"leapmux-e2e"',
+    ],
+    [
       'account profile',
       QODER_BOOTSTRAP_HOSTS[0],
       '/api/v1/userinfo',

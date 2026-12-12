@@ -20,12 +20,12 @@ import { codewhaleReadMediaToolCall, mcpToolCall } from '../helpers/providerTool
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { getGlobalState } from '../helpers/server'
 import { expectMcpToolImage, expectToolRowImage, mcpResultImage, writeToolImage } from '../helpers/toolImages'
-import { applyPermissionPreset, openWorkspace, sendMessage, tabById, waitForSettingsHydrated } from '../helpers/ui'
+import { applyPermissionPreset, openWorkspace, scrollChatRowIntoView, sendMessage, tabById, waitForSettingsHydrated } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
 import { CODEWHALE_AGENT, nativeContext } from './scenarios'
 
 /** Prove that the actual image bytes reside in the completed Worker's stored row. */
-async function expectSavedImage(context: ManagedNativeScenarioContext, callId: string, uri: string): Promise<string> {
+async function expectSavedImage(context: ManagedNativeScenarioContext, callId: string, uri: string) {
   const agent = await currentNativeAgent(context)
   const saved = await readAllAgentMessages(context, agent.id)
   // The runtime answers the model under the scripted call id while its item
@@ -69,7 +69,7 @@ async function expectSavedImage(context: ManagedNativeScenarioContext, callId: s
     ? supplement.outputFiles
     : undefined
   expect(outputFiles?.[descriptor.artifact_id]).toBe(uri)
-  return results[0]!.spanId
+  return results[0]!
 }
 
 /** Open the stored transcript image in its image tab and decode the actual bytes. */
@@ -127,14 +127,15 @@ codewhaleTest('draws the actual native MCP image before and after reload', async
     expect(nativeToolResult(request, 'image-result')).toContain('[MCP image payload removed from text output]')
     const imageBytes = readFileSync(join(workingDir, imageName)).toString('base64')
     expect(JSON.stringify(request.body).includes(imageBytes), 'the model request carries the image bytes').toBe(true)
-    const nativeCallID = await expectSavedImage(context, 'image-result', `data:image/png;base64,${imageBytes}`)
-    await expectMcpToolImage(page, imageName, nativeCallID)
+    const stored = await expectSavedImage(context, 'image-result', `data:image/png;base64,${imageBytes}`)
+    await expectMcpToolImage(page, imageName, stored.spanId)
     await page.reload()
     await waitForSettingsHydrated(page)
-    await expectMcpToolImage(page, imageName, nativeCallID)
+    await expectMcpToolImage(page, imageName, stored.spanId)
     await exerciseSessionResume(context)
-    await expectMcpToolImage(page, imageName, nativeCallID)
-    await expectStoredImageViewer(context, await mcpResultImage(page, imageName, nativeCallID))
+    await scrollChatRowIntoView(page, stored.seq)
+    await expectMcpToolImage(page, imageName, stored.spanId)
+    await expectStoredImageViewer(context, await mcpResultImage(page, imageName, stored.spanId))
   })
 })
 

@@ -269,18 +269,20 @@ export async function openMuseChild(native: ManagedNativeScenarioContext, held: 
   let lastQueue: AgentInputQueueSnapshot | undefined
   try {
     await sendMessage(page, modelScript.prompt('Run the native child workflow.'))
-    if (held) {
-      await modelScript.waitForGate(MUSE_CHILD_GATE)
-    }
-    else {
-      await modelScript.waitForSteps(start + 2)
-      await waitForAgentIdle(page)
-    }
+    // The child can need approval on its own tab before its second command or the parent's answer.
     await expandBackgroundTasksSection(page)
     const row = backgroundTaskRows(page, { kind: 'subagent' }).filter({ hasText: MUSE_CHILD_TASK }).first()
-    await expect(row).toHaveAttribute('data-status', held ? 'running' : 'succeeded')
     const openedChildId = await openChildTabFromRow(page, row)
     childId = openedChildId
+    if (held)
+      await modelScript.waitForGate(MUSE_CHILD_GATE)
+    else
+      await modelScript.waitForSteps(start + 2)
+    await tabById(page, parentId).click()
+    if (!held)
+      await waitForAgentIdle(page)
+    await expect(row).toHaveAttribute('data-status', held ? 'running' : 'succeeded')
+    await tabById(page, openedChildId).click()
     if (held) {
       // The native model gate precedes the worker's asynchronous child-history read.
       await retryUntilPass(async () => {

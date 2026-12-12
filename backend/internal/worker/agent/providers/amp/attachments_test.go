@@ -225,7 +225,8 @@ func TestValidateAttachment(t *testing.T) {
 		{name: "jpeg", file: &leapmuxv1.Attachment{Filename: "a.jpg", Data: jpegData}},
 		{name: "gif", file: &leapmuxv1.Attachment{Filename: "a.gif", Data: gifData}},
 		{name: "webp", file: &leapmuxv1.Attachment{Filename: "a.webp", Data: webpHeader("VP8L", []byte{0x2f, 0, 0, 0, 0})}},
-		{name: "pdf", file: &leapmuxv1.Attachment{Filename: "a.pdf", Data: []byte("%PDF")}, wantErr: "does not support PDF attachments"},
+		{name: "pdf", file: &leapmuxv1.Attachment{Filename: "a.pdf", Data: []byte("%PDF")}},
+		{name: "empty PDF", file: &leapmuxv1.Attachment{Filename: "a.pdf"}, wantErr: "empty"},
 		{name: "binary", file: &leapmuxv1.Attachment{Filename: "a.bin", Data: []byte{0, 0xff}}, wantErr: "does not support binary attachments"},
 		{name: "empty image", file: &leapmuxv1.Attachment{Filename: "a.png", MimeType: "image/png"}, wantErr: "the image a.png is empty"},
 		{

@@ -22,11 +22,11 @@ describe('museConfiguration', () => {
     expect(() => resolveStartupOptionValues(museConfiguration.startupOptionGroups ?? [], { [MUSE_OPTION_ID.WorkspaceTrust]: 'futureTrust' })).toThrow('outside')
   })
 
-  it('reports the native attachment policy and child input capability', () => {
+  it('reports the attachment policy and child input capability', () => {
     expect(museConfiguration.attachments).toEqual({
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     })

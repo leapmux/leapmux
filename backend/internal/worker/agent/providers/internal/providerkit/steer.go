@@ -2,16 +2,12 @@ package providerkit
 
 import (
 	"fmt"
-	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // TextOnlySteer refuses the attachments that remain of a steer after
@@ -20,7 +16,7 @@ import (
 // queued with its attachments for the next turn.
 func TextOnlySteer(agentName string, attachments []agent.ClassifiedAttachment) error {
 	if len(attachments) > 0 {
-		return fmt.Errorf("%w: %s steers a running turn with text and images alone, so %q goes in the next turn",
+		return fmt.Errorf("%w: %s cannot steer with %q. The attachment goes in the next turn",
 			agent.ErrSteeringUnsupported, agentName, attachments[0].Filename)
 	}
 	return nil
@@ -49,14 +45,7 @@ var steerImageExtensions = map[string][]string{
 // paths, Text states the paths in the steer text, and Write writes the files.
 // The zero value holds no image.
 type SteerImages struct {
-	// dir is the new directory that holds the files of this steer alone.
-	dir   string
-	files []steerImageFile
-}
-
-type steerImageFile struct {
-	path string
-	data []byte
+	uploadBatch
 }
 
 // PlanSteerImages chooses a new file for each image attachment of a steer and
@@ -82,25 +71,19 @@ func PlanSteerImages(workingDir string, attachments []agent.ClassifiedAttachment
 	if len(images) == 0 {
 		return SteerImages{}, rest, nil
 	}
-	if !filepath.IsAbs(workingDir) {
-		return SteerImages{}, nil, fmt.Errorf("%w: the agent has no absolute working directory to hold the images of a steer, so %q goes in the next turn",
-			agent.ErrSteeringUnsupported, images[0].Filename)
-	}
-	root, ok := repopaths.Dir(workingDir)
-	if !ok {
-		return SteerImages{}, nil, fmt.Errorf("%w: the working directory %q of the agent does not exist to hold the images of a steer, so %q goes in the next turn",
-			agent.ErrSteeringUnsupported, workingDir, images[0].Filename)
-	}
-	dir := filepath.Join(root, repopaths.CategoryUploads, steerImagesDir, id.Short())
 	taken := make(map[string]bool, len(images))
-	files := make([]steerImageFile, 0, len(images))
+	files := make([]uploadFile, 0, len(images))
 	for _, image := range images {
-		files = append(files, steerImageFile{
-			path: filepath.Join(dir, steerImageFileName(image, taken)),
+		files = append(files, uploadFile{
+			leaf: steerImageFileName(image, taken),
 			data: image.Data,
 		})
 	}
-	return SteerImages{dir: dir, files: files}, rest, nil
+	batch, err := planUploadBatch(workingDir, steerImagesDir, files)
+	if err != nil {
+		return SteerImages{}, nil, fmt.Errorf("%w: plan image upload for %q: %w", agent.ErrSteeringUnsupported, images[0].Filename, err)
+	}
+	return SteerImages{batch}, rest, nil
 }
 
 // steerImageFileName returns the name of an image's file: the base name of the
@@ -139,7 +122,7 @@ func (s SteerImages) Text(content string) string {
 	}
 	for _, file := range s.files {
 		b.WriteString("\n- ")
-		b.WriteString(file.path)
+		b.WriteString(filepath.Join(s.dir, file.leaf))
 	}
 	return b.String()
 }
@@ -149,57 +132,13 @@ func (s SteerImages) Text(content string) string {
 // directory to the exclude file of the repository. It does nothing for a
 // steer that has no image.
 //
-// A failure removes a directory this call created and returns ErrSteeringUnsupported, so
+// A failure attempts to remove only the files this call created and returns ErrSteeringUnsupported, so
 // the worker sends the input, images and all, as the next turn. The files of a
 // steer that the agent then refuses, or that finds no running turn, stay in
 // the uploads category, as each other upload does.
 func (s SteerImages) Write() error {
-	if len(s.files) == 0 {
-		return nil
-	}
-	if err := s.write(); err != nil {
+	if err := s.writeUploadFiles(); err != nil {
 		return fmt.Errorf("%w: write the images of the steer to %s: %w", agent.ErrSteeringUnsupported, s.dir, err)
 	}
-	if err := repopaths.EnsureExcludedIfInside(s.dir); err != nil {
-		// The files exist, so the steer can carry them; only Git may list them.
-		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.", "dir", s.dir, "error", err)
-	}
 	return nil
-}
-
-func (s SteerImages) write() (err error) {
-	if err := os.MkdirAll(filepath.Dir(s.dir), 0o700); err != nil {
-		return err
-	}
-	// Mkdir refuses an existing directory, so no steer writes into the files
-	// of another one.
-	if err := os.Mkdir(s.dir, 0o700); err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			if removeErr := os.RemoveAll(s.dir); removeErr != nil {
-				slog.Warn("remove the image files of a failed steer", "dir", s.dir, "error", removeErr)
-			}
-		}
-	}()
-	for _, file := range s.files {
-		if err := writeNewFile(file.path, file.data); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// writeNewFile writes data to a file that must not exist yet.
-func writeNewFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G304 -- PlanSteerImages builds the path
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
 }

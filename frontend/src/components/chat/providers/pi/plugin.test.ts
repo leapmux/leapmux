@@ -18,11 +18,11 @@ import './plugin'
 describe('pi plugin metadata', () => {
   const plugin = providerFor(AgentProvider.PI)!
 
-  it('exposes attachment capabilities (text + image only)', () => {
+  it('exposes attachment capabilities (text, images and PDFs)', () => {
     expect(plugin?.configuration?.attachments).toEqual({
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     })

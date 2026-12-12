@@ -2302,7 +2302,9 @@ func (s *agentOutputSink) UpdatePermissionMode(mode string) {
 		settled.report(s.agentID)
 		if err != nil {
 			slog.Warn("failed to persist permission mode", "agent_id", s.agentID, "error", err)
-		} else if settled.wrote {
+		} else {
+			// A concurrent settings refresh can confirm the same mode first.
+			// Even when this comparison writes nothing, publish the confirmed options.
 			dbAgent.Options = settled.options
 		}
 	}

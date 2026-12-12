@@ -625,6 +625,42 @@ describe('the Amp REST surface', () => {
 })
 
 describe('the Amp actor', () => {
+  it('registers a single-frame executor and checks its initial guidance', async () => {
+    mock = await startMock([])
+    const { threadId } = await mock.post('/api/thread-actors', {})
+    const socket = await CliSocket.open(mock.origin, String(threadId))
+    const uri = pathToFileURL(resolve('AGENTS.md')).href
+    const id = socket.request('executor_bootstrap', {
+      connect: { clientId: 'bootstrap-executor' },
+      environment: {
+        trees: [
+          { uri: 'file:///project' },
+        ],
+      },
+      guidance: {
+        files: [
+          { uri, content: 'PROJECT_RULE' },
+        ],
+      },
+    })
+    await expect.poll(() => socket.reply(id)).toEqual({ ok: true })
+    await expect.poll(() => socket.notifications('executor_connected')).toMatchObject([
+      { executorId: 'bootstrap-executor' },
+    ])
+    const threads = await fetch(mock.origin + AMP_E2E_THREADS_PATH).then(response => response.json())
+    expect(threads).toMatchObject([
+      { tree: 'file:///project' },
+    ])
+    expect(mock.guidance.map(entry => entry.files)).toEqual([
+      [
+        {
+          path: resolve('AGENTS.md'),
+          content: 'PROJECT_RULE',
+        },
+      ],
+    ])
+  })
+
   it('reports a failed model callback through the native actor instead of an unhandled rejection', async () => {
     mock = await startMock([], {
       answer: async () => {

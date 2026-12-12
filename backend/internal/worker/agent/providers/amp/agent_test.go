@@ -133,7 +133,7 @@ func TestSteeringIsRefusedWhileTheProcessEnds(t *testing.T) {
 func TestARefusedMessageStartsNoProcess(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	_, err := h.agent.SendInput("", []*leapmuxv1.Attachment{{Filename: "a.pdf", MimeType: "application/pdf", Data: []byte("%PDF")}})
+	_, err := h.agent.SendInput("", []*leapmuxv1.Attachment{{Filename: "a.pdf", MimeType: "application/pdf"}})
 	require.Error(t, err)
 	assert.Empty(t, h.startedThreads())
 	assert.False(t, h.turnActive())
@@ -1194,4 +1194,55 @@ func TestAmpIdleInterruptAndIdleProcessExitCloseOpenToolsAndResetSpans(t *testin
 		}()
 		wg.Wait()
 	})
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, steer := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
+				t.Parallel()
+				h := newHarness(t)
+				dir := h.agent.launch.opts.WorkingDir
+				pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+				_, err := h.agent.SendInputForSession("old", "", pdf)
+				require.Error(t, err)
+				large := strings.Repeat("a", maxLineContentBytes-80)
+				_, err = buildUserLine(large, nil, false, "")
+				require.NoError(t, err)
+				_, err = h.agent.SendInput(large, pdf)
+				require.ErrorContains(t, err, "too large")
+				require.Empty(t, h.startedThreads())
+				var fp *fakeProc
+				if steer {
+					fp = h.send("Hold.")
+					h.feed(fp, initLine("T-1"))
+				}
+				agenttest.PDFDispatch(t, dir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					if steer {
+						return agenttest.SteerInput(h.agent, agent.SteerRequest{Content: text, Attachments: files})
+					}
+					return agenttest.SendInput(h.agent, text, files)
+				})
+				n := 1
+				if steer {
+					n++
+				} else {
+					fp = h.nextProc()
+				}
+				lines := fp.lines()
+				require.Len(t, lines, n)
+				line := lines[n-1]
+				assert.Equal(t, steer, line["steer"] == true)
+				input := line["message"].(map[string]any)["content"].([]any)
+				require.NoError(t, agenttest.CheckPDFPrompt(dir, input[0].(map[string]any)["text"].(string)))
+				if mixed {
+					require.Len(t, input, 2)
+					assert.Contains(t, input[1].(map[string]any)["text"], "KEEP_TEXT")
+				} else {
+					require.Len(t, input, 1)
+				}
+			})
+		}
+	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -2385,4 +2386,53 @@ func TestPiSessionStatsHandleUpdatePreservesOpenSpans(t *testing.T) {
 	msgs = sink.Messages()
 	require.Len(t, msgs, 2)
 	assert.Empty(t, msgs[1].SpansOpenAtPersist)
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, entry := range []string{"send", "legacy", "identified"} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/mixed=%t", entry, mixed), func(t *testing.T) {
+				t.Parallel()
+				rig := newPiTestRig(t, agent.NewProviderServices(&agenttest.Sink{}))
+				a := rig.agent
+				a.workingDir = t.TempDir()
+				a.sessionFile = "session"
+				a.extensionCommands = map[string]bool{"local": true}
+				a.currentTurnActive = entry != "send"
+				a.steerBridgeReady = entry == "identified"
+				a.steerBridge = &piSteerBridge{Prefix: "leapmux-steer:nonce:", IDLength: 48}
+				observed := make(chan error, 1)
+				rig.setResponder(func(req piRecordedRequest) (json.RawMessage, bool, string) {
+					text, _ := req.Payload["message"].(string)
+					observed <- agenttest.CheckPDFPrompt(a.workingDir, text)
+					return json.RawMessage(`{"disposition":"started"}`), true, ""
+				})
+				send := func(text string, files []*leapmuxv1.Attachment) error {
+					if entry == "send" {
+						_, err := a.SendInputForSession("session", text, files)
+						return err
+					}
+					return agenttest.SteerInput(a, agent.SteerRequest{Content: text, Attachments: files, InputID: "in", AttemptID: "att"})
+				}
+				pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+				_, err := a.SendInputForSession("stale", "", pdf)
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				for _, command := range []string{"/local", "/local arg"} {
+					require.ErrorContains(t, send(command, pdf), "paper.PDF")
+					assert.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+					assert.Empty(t, rig.requests())
+					assert.Empty(t, a.identifiedSteers)
+					assert.Empty(t, a.replyPending)
+				}
+				agenttest.PDFDispatch(t, a.workingDir, mixed, send)
+				require.NoError(t, <-observed)
+				require.Len(t, rig.requests(), 1)
+				text := rig.requests()[0].Payload["message"].(string)
+
+				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
+				assert.Equal(t, entry == "identified", strings.HasPrefix(text, a.steerBridge.Prefix))
+			})
+		}
+	}
 }

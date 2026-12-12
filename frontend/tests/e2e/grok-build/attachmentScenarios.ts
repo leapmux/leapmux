@@ -18,10 +18,22 @@ export function expectGrokCopiedBytes(body: unknown, sourcePath: string, mimeTyp
     return message
   })
   const userContent = messages.findLast(message => message.role === 'user')?.content
-  expect(typeof userContent, 'the last user message of the native Grok request holds text').toBe('string')
-  const match = /<file_contents type="binary" path="([^"]+)" mime_type="([^"]+)" size="(\d+)"\/>/.exec(String(userContent))
-  if (!match)
-    throw new Error('The native Grok request contains no copied-file descriptor.')
+  const parts: string[] = Array.isArray(userContent)
+    ? userContent.map((part: unknown) => {
+        if (!isObject(part) || part.type !== 'text' || typeof part.text !== 'string')
+          throw new Error('The Grok attachment request contains an invalid text part.')
+        return part.text
+      })
+    : typeof userContent === 'string'
+      ? [userContent]
+      : []
+  expect(parts.length, 'the last user message of the native Grok request holds text').toBeGreaterThan(0)
+  const descriptors = parts.flatMap(text => [
+    ...text.matchAll(/<file_contents type="binary" path="([^"]+)" mime_type="([^"]+)" size="(\d+)"\/>/g),
+  ])
+  const match = descriptors[0]
+  if (descriptors.length !== 1 || !match)
+    throw new Error('The native Grok request needs exactly one copied-file descriptor.')
   const [, copiedPath, copiedMimeType, copiedSize] = match
   if (!copiedPath || copiedMimeType === undefined || copiedSize === undefined)
     throw new Error('The native Grok request contains an incomplete copied-file descriptor.')

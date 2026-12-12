@@ -3,6 +3,7 @@ package junie
 import (
 	"context"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -25,5 +26,8 @@ func (junieProvider) ListStoredSessions(ctx context.Context, q agent.StoredSessi
 
 // ValidateAttachment rejects resources that Junie's model input cannot read.
 func (junieProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	return providerkit.ValidateTextAndImageAttachment("Junie", attachment)
 }

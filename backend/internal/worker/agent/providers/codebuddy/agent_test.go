@@ -86,7 +86,7 @@ func newCodebuddySteerAgent(t *testing.T, clock quartz.Clock, answer func(string
 			AgentID: "test-agent", ProviderName: "codebuddy", Ctx: ctx, Cancel: cancel,
 			Stdin: peer, ProcessDone: processDone, Clock: clock,
 		}),
-		// A steer writes its images under .leapmux/tmp of the working directory.
+		// A steer writes its images under .leapmux/uploads/steer-images of the working directory.
 		opts:           agent.Options{WorkingDir: t.TempDir()},
 		sink:           agent.NewProviderServices(&agenttest.Sink{}),
 		sessionID:      "session-1",
@@ -274,7 +274,7 @@ func TestCodebuddySteerInputRefusesAFileThatSteeringDrops(t *testing.T) {
 }
 
 // The drain would drop an image's bytes too, so SteerInput writes each image
-// to a file under .leapmux/tmp, and the prompt's text block states its path. A
+// to a file under .leapmux/uploads/steer-images, and the prompt's text block states its path. A
 // text file keeps its own block before it.
 func TestCodebuddySteerInputSavesAnImageToAFile(t *testing.T) {
 	t.Parallel()

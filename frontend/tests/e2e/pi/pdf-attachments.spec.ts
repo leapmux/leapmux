@@ -1,6 +1,21 @@
-import { exerciseAttachmentRefusal } from '../helpers/attachmentModelProbe'
+import type { PDFScenario } from '../helpers/pdfPathScenario'
+import { exercisePDFPathSend, exercisePDFPathSteer, openPDFWorkspace, pdfRouteTitle } from '../helpers/pdfPathScenario'
 import { piTest } from '../pi-fixtures'
+import { nativeContext } from './scenarios'
 
-piTest('refuses native pdf input and keeps its actual bytes out of a clean model request', async ({ native }) => {
-  await exerciseAttachmentRefusal(native, { kind: 'pdf', fileName: 'pi-refused.pdf' })
-})
+for (const route of ['ordinary', 'nested', 'before']) {
+  piTest(pdfRouteTitle(route), async ({ page, modelScript, leapmuxServer, authenticatedEmptyWorkspace }) => {
+    const context = await nativeContext({
+      page,
+      modelScript,
+      leapmuxServer,
+      workspaceId: authenticatedEmptyWorkspace.workspaceId,
+    })
+    const directory = await openPDFWorkspace(context, route === 'nested')
+    const options: PDFScenario = { directory }
+    if (route === 'before')
+      await exercisePDFPathSteer(context, options, 'before')
+    else
+      await exercisePDFPathSend(context, options)
+  })
+}

@@ -14,10 +14,12 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
 func TestValidateAttachment(t *testing.T) {
 	t.Parallel()
+	agenttest.CheckPDFPolicy(t, validateAttachment)
 	require.NoError(t, validateAttachment(agent.ClassifiedAttachment{Kind: contracts.AttachmentMediaKindText, Filename: "a.txt", Data: []byte("x")}))
 	require.NoError(t, validateAttachment(agent.ClassifiedAttachment{Kind: contracts.AttachmentMediaKindText, Filename: "big.txt", Data: make([]byte, maxTextAttachmentBytes)}), "the limit itself is accepted")
 	err := validateAttachment(agent.ClassifiedAttachment{Kind: contracts.AttachmentMediaKindText, Filename: "huge.txt", Data: make([]byte, maxTextAttachmentBytes+1)})
@@ -140,18 +142,25 @@ func TestBuildInputWritesIntoTheRepositoryRoot(t *testing.T) {
 func TestBuildInputKeepsEarlierMessagesAfterARestart(t *testing.T) {
 	t.Parallel()
 	workDir := t.TempDir()
+	var prompts []string
 	attach := func(data string) string {
 		r := newRig(t, func(c *rigConfig) {
 			c.noSession = true
 			c.opts.WorkingDir = workDir
 		})
-		in, err := r.agent.buildInput("", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte(data)}})
+		in, err := r.agent.buildInput("", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte(data)}, agenttest.PDFAttachment()})
+		prompts = append(prompts, in.prompt)
 		require.NoError(t, err)
 		require.Len(t, in.userFiles, 1)
 		return in.userFiles[0]
 	}
 	first := attach("before the restart")
 	second := attach("after the restart")
+	require.Len(t, prompts, 2)
+	assert.NotEqual(t, prompts[0], prompts[1])
+	for _, text := range prompts {
+		require.NoError(t, agenttest.CheckPDFPrompt(workDir, text))
+	}
 	assert.NotEqual(t, first, second)
 	for path, want := range map[string]string{first: "before the restart", second: "after the restart"} {
 		data, err := os.ReadFile(path)
@@ -185,12 +194,13 @@ func TestBuildInputNamesTheDirectoryAfterTheUTCTime(t *testing.T) {
 func TestStopKeepsTheAttachedFiles(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func(c *rigConfig) { c.noSession = true })
-	in, err := r.agent.buildInput("Read.", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte("A")}})
+	in, err := r.agent.buildInput("Read.", []*leapmuxv1.Attachment{{Filename: "a.md", MimeType: "text/markdown", Data: []byte("A")}, agenttest.PDFAttachment()})
 	require.NoError(t, err)
 	require.Len(t, in.userFiles, 1)
 	private := r.agent.dir.Path()
 
 	r.agent.Stop()
+	require.NoError(t, agenttest.CheckPDFPrompt(r.agent.opts.WorkingDir, in.prompt))
 
 	assert.NoDirExists(t, private, "the stop removes the agent's private directory")
 	data, err := os.ReadFile(in.userFiles[0])

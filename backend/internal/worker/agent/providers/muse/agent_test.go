@@ -4,6 +4,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -383,4 +386,125 @@ func TestMuseInputTurnOutcomeMapsFinalStatuses(t *testing.T) {
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED, museInputTurnOutcome(contracts.MuseTurnOutcomeFailed))
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, museInputTurnOutcome(""))
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, museInputTurnOutcome("unknown"))
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	agenttest.CheckPDFPolicy(t, museProvider{}.ValidateAttachment)
+	for _, steer := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
+				t.Parallel()
+				a, _ := testAgent(t)
+				a.opts.WorkingDir = t.TempDir()
+				var calls int
+				a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, raw json.RawMessage) agenttest.RPCReply {
+					calls++
+					var p struct {
+						Input                     []inputPart
+						CommandID, ExpectedTurnID string
+					}
+					require.NoError(t, json.Unmarshal(raw, &p))
+					if steer {
+						assert.Equal(t, methodTurnSteer, method)
+						assert.Equal(t, "turn", p.ExpectedTurnID)
+					} else {
+						assert.Equal(t, methodTurnStart, method)
+					}
+					require.NotEmpty(t, p.Input)
+					require.NoError(t, agenttest.CheckPDFPrompt(a.opts.WorkingDir, *p.Input[0].Text))
+					if mixed {
+						require.Len(t, p.Input, 2)
+						assert.Contains(t, *p.Input[1].Text, "KEEP_TEXT")
+					} else {
+						assert.Len(t, p.Input, 1)
+					}
+					return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted","disposition":"queued","turnId":"turn"}`)}
+				}})
+				if steer {
+					a.startTurn("session", "turn")
+				}
+				_, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					if steer {
+						return agenttest.SteerInput(a, agent.SteerRequest{Content: text, Attachments: files})
+					}
+					_, err := a.SendInputForSession("session", text, files)
+					return err
+				})
+				assert.Equal(t, 1, calls)
+			})
+		}
+	}
+}
+
+func TestMuseRetriedInputPDFIdentity(t *testing.T) {
+	t.Parallel()
+	for _, change := range []string{"same", "byte", "order", "name", "MIME", "session", "text", "deleted"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			a, _ := testAgent(t)
+			a.opts.WorkingDir = t.TempDir()
+			var ids, prompts []string
+			a.SetStdinForTest(&museTestPeer{agent: a, reply: func(_ string, raw json.RawMessage) agenttest.RPCReply {
+				var p struct {
+					Input     []inputPart
+					CommandID string
+				}
+				require.NoError(t, json.Unmarshal(raw, &p))
+				ids = append(ids, p.CommandID)
+				prompts = append(prompts, *p.Input[0].Text)
+				if len(ids) == 1 {
+					return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+				}
+				return agenttest.RPCReply{Result: json.RawMessage(`{"commandId":"` + p.CommandID + `","status":"accepted","disposition":"queued","turnId":"turn"}`)}
+			}})
+			files := []*leapmuxv1.Attachment{agenttest.PDFAttachment(), agenttest.PDFAttachment()}
+			files[1].Data = []byte{0, 1}
+			text := "Read."
+			send := func() error { return agenttest.SendInput(a, text, files) }
+			require.ErrorIs(t, send(), agent.ErrDeliveryUncertain)
+			dir := filepath.Join(a.opts.WorkingDir, ".leapmux", "uploads", "pdfs")
+			dirs, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, dirs, 1)
+			path := filepath.Join(dir, dirs[0].Name(), "001.pdf")
+			assert.Contains(t, prompts[0], strings.ReplaceAll(path, `\`, `\\`))
+			switch change {
+			case "byte":
+				files[1].Data[1]++
+			case "order":
+				files[0], files[1] = files[1], files[0]
+			case "name":
+				files[0].Filename = "new.pdf"
+			case "MIME":
+				files[0].MimeType = "application/pdf"
+			case "session":
+				a.sessionID = "other"
+				a.sessions["other"] = &sessionState{}
+			case "text":
+				text = "changed"
+			case "deleted":
+				require.NoError(t, os.Remove(path))
+			}
+			require.NoError(t, send())
+			dirs, err = os.ReadDir(dir)
+			require.NoError(t, err)
+			if change == "same" || change == "deleted" {
+				assert.Equal(t, ids[0], ids[1])
+				assert.Equal(t, prompts[0], prompts[1])
+				assert.Len(t, dirs, 1)
+				if change == "deleted" {
+					assert.NoFileExists(t, path)
+				}
+			} else {
+				assert.NotEqual(t, ids[0], ids[1])
+				assert.NotEqual(t, prompts[0], prompts[1])
+				assert.Len(t, dirs, 2)
+			}
+			require.NoError(t, send())
+			assert.NotEqual(t, ids[1], ids[2])
+		})
+	}
 }

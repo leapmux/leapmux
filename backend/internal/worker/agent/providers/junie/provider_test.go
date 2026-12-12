@@ -17,9 +17,10 @@ func TestPluginStatesTheChildCapabilitiesOfTheAgent(t *testing.T) {
 	agenttest.AssertChildCapabilities(t, Registration().Plugin, (*Agent)(nil))
 }
 
-func TestProviderRejectsPDFAndBinaryAttachments(t *testing.T) {
+func TestPDFFilePolicy(t *testing.T) {
 	t.Parallel()
 	provider := junieProvider{}
+	agenttest.CheckPDFPolicy(t, provider.ValidateAttachment)
 	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindText, contracts.AttachmentMediaKindImage} {
 		assert.NoError(t, provider.ValidateAttachment(agent.ClassifiedAttachment{Filename: "file", Kind: kind}))
 	}

@@ -133,7 +133,7 @@ func TestValidateAttachment(t *testing.T) {
 	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindText, contracts.AttachmentMediaKindImage} {
 		assert.NoError(t, ompProvider{}.ValidateAttachment(agent.ClassifiedAttachment{Filename: "a", Kind: kind}), kind)
 	}
-	assert.ErrorContains(t, ompProvider{}.ValidateAttachment(agent.ClassifiedAttachment{Filename: "a.pdf", Kind: contracts.AttachmentMediaKindPdf}), "Oh My Pi does not support PDF")
+	agenttest.CheckPDFPolicy(t, ompProvider{}.ValidateAttachment)
 	assert.ErrorContains(t, ompProvider{}.ValidateAttachment(agent.ClassifiedAttachment{Filename: "a.bin", Kind: contracts.AttachmentMediaKindBinary}), "Oh My Pi does not support binary")
 }
 

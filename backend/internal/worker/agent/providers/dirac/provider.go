@@ -18,7 +18,6 @@ type diracProvider struct {
 	acp.Provider
 }
 
-// ValidateAttachment matches the kinds Dirac reads from its ACP prompt.
 // Classify identifies a stored notice chunk as a status notification.
 func (diracProvider) Classify(content json.RawMessage) agent.NotificationClassification {
 	var chunk struct {
@@ -33,6 +32,9 @@ func (diracProvider) Classify(content json.RawMessage) agent.NotificationClassif
 }
 
 func (diracProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	return providerkit.ValidateTextAndImageAttachment("Dirac", attachment)
 }
 

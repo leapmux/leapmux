@@ -198,7 +198,7 @@ func TestKiroSteerInputRefusesAnAttachmentOtherThanAnImageAsUnsupported(t *testi
 	}
 }
 
-// An image goes to a file under .leapmux/tmp, and the steer's message states
+// An image goes to a file under .leapmux/uploads/steer-images, and the steer's message states
 // its path after the text.
 func TestKiroSteerInputSavesAnImageToAFile(t *testing.T) {
 	t.Parallel()

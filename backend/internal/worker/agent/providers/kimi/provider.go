@@ -103,10 +103,11 @@ func (kimiProvider) ResolveControlResponse(ctx agent.ControlResponseContext) age
 	return kimiResolveControlResponse(ctx)
 }
 
-// ValidateAttachment accepts text and images. See attachments.go for why a PDF
-// and a binary file are refused. The browser plugin's attachment policy states
-// the same rule.
+// ValidateAttachment accepts native text and images and PDFs delivered by path.
 func (kimiProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	return providerkit.ValidateTextAndImageAttachment(kimiAttachmentLabel, attachment)
 }
 

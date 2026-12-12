@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -127,6 +129,7 @@ func TestBuildKimiContent(t *testing.T) {
 
 func TestKimiValidateAttachmentMatchesTheContentRule(t *testing.T) {
 	t.Parallel()
+	agenttest.CheckPDFPolicy(t, Registration().Plugin.ValidateAttachment)
 
 	for _, attachment := range []*leapmuxv1.Attachment{
 		{Filename: "notes.txt", MimeType: "text/plain", Data: []byte("hi")},
@@ -137,11 +140,29 @@ func TestKimiValidateAttachmentMatchesTheContentRule(t *testing.T) {
 		assert.NoError(t, kimiProvider{}.ValidateAttachment(classified[0]), attachment.Filename)
 	}
 	for _, attachment := range []*leapmuxv1.Attachment{
-		{Filename: "spec.pdf", MimeType: "application/pdf", Data: []byte("%PDF")},
+		{Filename: "spec.pdf", MimeType: "application/pdf"},
 		{Filename: "a.bin", MimeType: "application/octet-stream", Data: []byte{0xff, 0x00}},
 	} {
 		classified := agent.ClassifyAttachments([]*leapmuxv1.Attachment{attachment})
 		require.Len(t, classified, 1)
 		assert.Error(t, kimiProvider{}.ValidateAttachment(classified[0]), attachment.Filename)
 	}
+}
+
+func TestKimiContentLimitsIncludePDFBytes(t *testing.T) {
+	t.Parallel()
+	// The shared limit includes every original attachment before removing PDFs.
+	// It must protect Kimi's total even when the native builder sees only the other files.
+	require.LessOrEqual(t, contracts.MaxAgentInputItemBytes, kimiMaxAttachmentBytes)
+	a := &Agent{workingDir: t.TempDir()}
+	pdf := agenttest.PDFAttachment()
+	pdf.Data = make([]byte, contracts.MaxAgentInputItemBytes)
+	files := []*leapmuxv1.Attachment{pdf, {Filename: "note.txt", Data: []byte("x")}}
+	_, err := a.prepareKimiContent("", files, false)
+	require.ErrorContains(t, err, "input limit")
+	pdf.Data = pdf.Data[:len(pdf.Data)-1]
+	parts, err := a.prepareKimiContent("", files, false)
+	require.NoError(t, err)
+	require.Len(t, parts, 1)
+	assert.Contains(t, parts[0]["text"], "paper.PDF")
 }

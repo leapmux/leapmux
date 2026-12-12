@@ -291,7 +291,11 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 // write, so the queue holds the next message behind this one from the moment
 // it leaves.
 func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment, steer *agent.SteerRequest, requestID string) (agent.NativeInputReceipt, error) {
-	line, err := buildUserLine(content, attachments, steer != nil, requestID)
+	plan, err := providerkit.PlanPDFInput(a.launch.opts.WorkingDir, content, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	line, err := buildUserLine(plan.Content, plan.Attachments, steer != nil, requestID)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -319,6 +323,9 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		if awaitThreadInit || threadID == "" {
 			return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
 		}
+		if err := plan.Write(); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
 		var resolution agent.SteerResolution
 		if steer.InputID != "" && steer.AttemptID != "" {
 			resolution = agent.SteerResolution{
@@ -340,6 +347,9 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 	}
 
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
 	proc, err = a.processForTurn(proc)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err

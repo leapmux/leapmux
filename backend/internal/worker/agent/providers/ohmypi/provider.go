@@ -26,9 +26,11 @@ func (ompProvider) ChildCapabilities(optionmap.Map) agent.ChildCapabilities {
 	return agent.ChildCapabilities{AcceptsMessages: true, AcceptsInterrupt: true}
 }
 
-// ValidateAttachment accepts text and images. omp's prompt carries text and
-// `images`, and it has no field for a PDF or another binary file.
+// ValidateAttachment accepts text, images and PDFs delivered by path.
 func (ompProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	return providerkit.ValidateTextAndImageAttachment("Oh My Pi", attachment)
 }
 

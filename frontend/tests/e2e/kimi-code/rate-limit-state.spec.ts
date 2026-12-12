@@ -66,6 +66,11 @@ async function expectPlanWindows(page: Page, windows: readonly MockModelRateLimi
   const popover = await openAgentInfoCard(page)
   for (const type of PLAN_WINDOW_TYPES)
     await expect(popover.getByText(rateLimitWindowLabel(type), { exact: true }).locator('..'), `the ${type} row states its reset`).toContainText('resets in')
+  // Check exhaustion before dismissing the card. A closing card stays visible during its animation.
+  for (const window of windows) {
+    if (window.status === 'exceeded')
+      await expect(popover.getByText(rateLimitWindowLabel(window.type), { exact: true }).locator('..')).toContainText('Exceeded')
+  }
   // The Kimi Code share of the monthly window is no window of its own.
   await expect(popover.getByText(/^(?:Rate Limit(?:\s|$)|.+ Rate Limit$)/)).toHaveCount(PLAN_WINDOW_TYPES.length)
   await closeComposerMenus(page)
@@ -110,9 +115,6 @@ kimiTest('shows the plan usage windows of the Kimi Code account with their reset
     const request = await sendNativeAnswer(context, 'Complete the turn on the plan model.', 'The turn on the plan model completed.')
     expect(request.body, 'the turn ran on the model of the account').toHaveProperty('model', MOCK_MODELS.zai)
     await expectPlanWindows(page, EXHAUSTED_WINDOWS)
-    const popover = await openAgentInfoCard(page)
-    await expect(popover.getByText(rateLimitWindowLabel('five_hour'), { exact: true }).locator('..'), 'the five-hour row is exceeded').toContainText('Exceeded')
-    await closeComposerMenus(page)
     await page.reload()
     await waitForAgentIdle(page)
     await expectPlanWindows(page, EXHAUSTED_WINDOWS)

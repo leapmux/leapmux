@@ -197,13 +197,17 @@ func TestQoderQueuedSteersKeepTheirOwnReplies(t *testing.T) {
 func TestQoderUnreadSteerUsesItsNativeDisposition(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		state   string
-		started bool
-		outcome agent.SteerOutcome
+		name     string
+		state    string
+		started  bool
+		replayed bool
+		outcome  agent.SteerOutcome
 	}{
 		{name: "discarded in the native queue", state: commandDiscarded, outcome: agent.SteerOutcomeDropped},
 		{name: "cancelled in the native queue", state: commandCancelled, outcome: agent.SteerOutcomeDropped},
+		{name: "discarded after replay without start", state: commandDiscarded, replayed: true, outcome: agent.SteerOutcomeDropped},
+		{name: "completed after replay without start", state: commandCompleted, replayed: true, outcome: agent.SteerOutcomeUncertain},
+		{name: "exit after replay without start", replayed: true, outcome: agent.SteerOutcomeUncertain},
 		{name: "process exit before start", outcome: agent.SteerOutcomeUncertain},
 		{name: "cancelled after start without echo", state: commandCancelled, started: true, outcome: agent.SteerOutcomeUncertain},
 	} {
@@ -214,6 +218,10 @@ func TestQoderUnreadSteerUsesItsNativeDisposition(t *testing.T) {
 			request := agent.SteerRequest{InputID: "input", AttemptID: "attempt", Content: "Update the release check."}
 			require.NoError(t, agenttest.SteerInput(a, request))
 			receipt := steerReceiptFromFrame(t, stdin.String(), a.nativeSessionID())
+			if tc.replayed {
+				a.HandleOutput(userEchoFrame(receipt))
+				require.Empty(t, sink.SteerResolutions())
+			}
 			if tc.started {
 				a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 			}
@@ -985,4 +993,54 @@ func TestQoderHandleAssistantAndMessageContentEdgeCases(t *testing.T) {
 		assert.Empty(t, userAborted.Completion)
 		assert.Equal(t, "explicit-session", userAborted.AgentSessionID)
 	})
+}
+
+func TestQoderQueuedSteerReplayBeforeStart(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		early bool
+		root  bool
+	}{
+		{"before start with a shared query", true, true},
+		{"before start after the previous reply", true, false},
+		{"after start with a shared query", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a, sink, stdin := newGoalAgent(t)
+			root, err := a.SendInput("Start.", nil)
+			require.NoError(t, err)
+			a.HandleOutput(commandFrame(root.SessionID, root.InputID, commandStarted))
+			a.HandleOutput(userEchoFrame(root))
+			stdin.Reset()
+			request := agent.SteerRequest{InputID: "input", AttemptID: "attempt", Content: "Change."}
+			require.NoError(t, agenttest.SteerInput(a, request))
+			receipt := steerReceiptFromFrame(t, stdin.String(), root.SessionID)
+			a.HandleOutput(commandFrame(root.SessionID, receipt.InputID, "queued"))
+			if !tc.root {
+				a.HandleOutput([]byte(qoderSuccessResult))
+				a.HandleOutput(commandFrame(root.SessionID, root.InputID, commandCompleted))
+			}
+			foreign := receipt
+			foreign.SessionID = "other"
+			a.HandleOutput(userEchoFrame(foreign))
+			a.HandleOutput(fmt.Appendf(nil, `{"type":"user","uuid":%q,"session_id":%q,"isReplay":true,"isSynthetic":true,"message":{"role":"user","content":"Change."}}`, receipt.InputID, receipt.SessionID))
+			if tc.early {
+				a.HandleOutput(userEchoFrame(receipt))
+				a.HandleOutput(userEchoFrame(receipt))
+			}
+			assert.Empty(t, sink.SteerResolutions())
+			a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
+			if !tc.early {
+				assert.Empty(t, sink.SteerResolutions())
+				a.HandleOutput(userEchoFrame(receipt))
+			}
+			want := []agent.SteerResolution{{InputID: request.InputID, AttemptID: request.AttemptID, Outcome: agent.SteerOutcomeEchoed, Receipt: receipt}}
+			assert.Equal(t, want, sink.SteerResolutions())
+			a.HandleOutput(userEchoFrame(receipt))
+			a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandCompleted))
+			assert.Equal(t, want, sink.SteerResolutions())
+		})
+	}
 }

@@ -30,12 +30,7 @@ export function classifyMuseMessage(input: ClassificationInput): MessageCategory
   if (payload.method === MUSE_METHOD.TodoListChanged)
     return notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload], 'hidden')
   const item = museItem(payload)
-  if (!item) {
-    return museNotificationEntry(payload).length
-      ? notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload])
-      : { kind: 'unknown' }
-  }
-  switch (item.kind) {
+  switch (item?.kind) {
     case MUSE_ITEM_KIND.AgentMessage:
       return museItemText(item)
         ? { kind: 'assistant_text' }
@@ -59,8 +54,12 @@ export function classifyMuseMessage(input: ClassificationInput): MessageCategory
       return notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload], 'hidden')
     case MUSE_ITEM_KIND.HookRun:
       return notificationClassifierFor(input.agentProvider, museNotificationEntry)([payload])
-    default:
-      return { kind: 'unknown' }
+    default: {
+      const entries = museNotificationEntry(payload)
+      return entries.length
+        ? { kind: 'notification', entries }
+        : { kind: 'unknown' }
+    }
   }
 }
 

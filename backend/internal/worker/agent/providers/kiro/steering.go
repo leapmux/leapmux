@@ -25,7 +25,7 @@ type kiroSteerReply struct {
 // SteerInput sends text into the running turn. Kiro queues it and injects it
 // before its next model call. If that turn ended, the Worker keeps the input
 // for the next prompt. Kiro accepts text alone through this route, so each
-// image goes to a file under .leapmux/tmp, and the text states its path
+// image goes to a file under .leapmux/uploads/steer-images, and the text states its path
 // (providerkit.PlanSteerImages). Any other attachment goes in the next turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	images, others, err := providerkit.PlanSteerImages(a.WorkingDir(), agent.ClassifyAttachments(request.Attachments))

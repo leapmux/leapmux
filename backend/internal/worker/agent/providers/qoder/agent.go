@@ -143,7 +143,11 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
 	}
-	userContent, err := qoderUserContent(content, attachments)
+	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, content, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	userContent, err := qoderUserContent(plan.Content, plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -176,6 +180,9 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 	a.PublishTurnActive()
 
 	raw, err := marshalUserFrame(userContent, commandID)
+	if err == nil {
+		err = plan.Write()
+	}
 	if err != nil {
 		a.abandonInputReply(reply)
 		return agent.NativeInputReceipt{}, err
@@ -261,7 +268,11 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if a.IsStopped() {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
 	}
-	userContent, err := qoderUserContent(content, attachments)
+	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, content, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	userContent, err := qoderUserContent(plan.Content, plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -270,6 +281,9 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		return agent.NativeInputReceipt{}, err
 	}
 	raw, err := marshalUserFrame(userContent, commandID)
+	if err == nil {
+		err = plan.Write()
+	}
 	if err != nil {
 		a.forgetQueuedSteer(commandID, steer)
 		return agent.NativeInputReceipt{}, err

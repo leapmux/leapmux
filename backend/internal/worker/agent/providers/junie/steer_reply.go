@@ -95,12 +95,25 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		if !a.PromptActive() {
 			return agent.ErrNoActiveTurn
 		}
+		plan, err := providerkit.PlanPDFInput(a.WorkingDir(), request.Content, request.Attachments)
+		if err != nil {
+			return err
+		}
+		classified := agent.ClassifyAttachments(plan.Attachments)
+		for _, att := range classified {
+			if err := (junieProvider{}).ValidateAttachment(att); err != nil {
+				return err
+			}
+		}
 		params, err := json.Marshal(map[string]any{
 			"sessionId": sessionID,
-			"prompt":    acp.BuildPromptBlocks(request.Content, agent.ClassifyAttachments(request.Attachments)),
+			"prompt":    acp.BuildPromptBlocks(plan.Content, classified),
 		})
 		if err != nil {
 			return fmt.Errorf("encode the Junie steer: %w", err)
+		}
+		if err := plan.Write(); err != nil {
+			return err
 		}
 		var cursor sessionstore.JournalCursor
 		track := false
@@ -132,7 +145,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 				return
 			}
 			candidate := agent.NativeInputReceipt{SessionID: sessionID, InputID: id.Generate()}
-			if a.steerReplies.admit(junieSteerInput{receipt: candidate, text: request.Content}, cursor) {
+			if a.steerReplies.admit(junieSteerInput{receipt: candidate, text: plan.Content}, cursor) {
 				receipt = candidate
 			}
 		})

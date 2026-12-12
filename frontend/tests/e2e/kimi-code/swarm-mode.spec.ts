@@ -1,36 +1,18 @@
-import { expect } from '@playwright/test'
-import { exerciseNativeOptionSequence } from '../helpers/nativeSettings'
+import { chooseSettingsOption, expectSettingsOptionChosen, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 import { kimiTest } from '../kimi-fixtures'
-import { kimiModelContextText } from './modelContextText'
+import { expectKimiSwarmMode } from './scenarios'
 
-/** The reminder that Kimi Code puts into the context while swarm mode is on. */
-const SWARM_REMINDER = 'You are now in "agent swarm" mode.'
-
-/** Kimi 2.6 no longer emits this exit reminder. */
-const SWARM_EXIT_REMINDER = 'Swarm Mode has ended.'
-
-kimiTest('persists native swarm mode and adds one reminder per activation', async ({ native }) => {
-  // The context reader joins the raw message text: the generic JSON reader escapes the quotes of the native
-  // reminder, so the swarm reminder would never match.
-  let previousMode: string | undefined
-  let reminderCount = 0
-  await exerciseNativeOptionSequence(native, {
-    groupId: 'swarmMode',
-    steps: [
-      { value: 'on', via: 'choose' },
-      { value: 'on', via: 'reload' },
-      { value: 'off', via: 'choose' },
-      { value: 'off', via: 'reload' },
-      { value: 'on', via: 'choose' },
-    ],
-    nativeProof: (request, step) => {
-      // Each activation appends one reminder. Reload and exit retain history.
-      if (step.value === 'on' && previousMode !== 'on')
-        reminderCount++
-      previousMode = step.value
-      const context = kimiModelContextText(request)
-      expect(context.split(SWARM_REMINDER)).toHaveLength(reminderCount + 1)
-      expect(context).not.toContain(SWARM_EXIT_REMINDER)
-    },
-  })
+kimiTest('runs native swarm members only while enabled and keeps the choice after reload', async ({ native }) => {
+  const { page } = native
+  await waitForNativeSettingsHydrated(page)
+  for (const mode of ['on', 'off', 'on']) {
+    await chooseSettingsOption(page, `swarmMode-${mode}`)
+    await waitForSettingsIdle(page)
+    await expectSettingsOptionChosen(page, `swarmMode-${mode}`)
+    await expectKimiSwarmMode(native, mode === 'on')
+    await page.reload()
+    await waitForNativeSettingsHydrated(page)
+    await expectSettingsOptionChosen(page, `swarmMode-${mode}`)
+    await expectKimiSwarmMode(native, mode === 'on')
+  }
 })

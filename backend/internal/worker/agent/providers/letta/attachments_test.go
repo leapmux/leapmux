@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
 func TestBuildUserMessagesEncodesNativeImageSource(t *testing.T) {
@@ -64,4 +65,11 @@ func TestBuildUserMessagesRejectsInvalidImages(t *testing.T) {
 		_, _, err := buildUserMessages("Describe it.", []*leapmuxv1.Attachment{attachment})
 		require.Error(t, err, "the native Letta message must reject %s", attachment.Filename)
 	}
+}
+
+func TestPDFFilePolicy(t *testing.T) {
+	t.Parallel()
+	agenttest.CheckPDFPolicy(t, lettaProvider{}.ValidateAttachment)
+	_, _, err := buildUserMessages("", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+	require.ErrorContains(t, err, "paper.PDF")
 }

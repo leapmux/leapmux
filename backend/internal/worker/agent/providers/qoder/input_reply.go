@@ -57,10 +57,7 @@ func (result *inputResult) outcome(state string) leapmuxv1.AgentInputTurnOutcome
 
 // observeInputEcho accepts the replay of the submitted root user message.
 func (a *Agent) observeInputEcho(raw []byte) {
-	a.mu.Lock()
-	waiting := a.inputReply != nil && a.inputReply.started
-	a.mu.Unlock()
-	if !waiting || !bytes.Contains(raw, []byte(`"isReplay"`)) {
+	if !bytes.Contains(raw, []byte(`"isReplay"`)) {
 		return
 	}
 	var echo struct {
@@ -73,6 +70,13 @@ func (a *Agent) observeInputEcho(raw []byte) {
 		return
 	}
 	a.mu.Lock()
+	// A queued command can replay before its start, while the preceding input still owns the reply.
+	// Keep that replay on the command. Its matching start publishes the receipt.
+	if queued := a.queuedSteers[echo.UUID]; queued != nil && queued.receipt.SessionID == echo.SessionID && !echo.Synthetic {
+		queued.echoed = true
+		a.mu.Unlock()
+		return
+	}
 	reply := a.inputReply
 	if reply == nil || !reply.started || reply.receipt.SessionID != echo.SessionID {
 		a.mu.Unlock()
@@ -89,6 +93,10 @@ func (a *Agent) observeInputEcho(raw []byte) {
 	}
 	reply.echoed = true
 	a.mu.Unlock()
+	a.publishInputEcho(reply)
+}
+
+func (a *Agent) publishInputEcho(reply *inputReply) {
 	if reply.steer != nil && !a.resolveQueuedSteer(reply, agent.SteerOutcomeEchoed) {
 		a.mu.Lock()
 		reply.incomplete = true

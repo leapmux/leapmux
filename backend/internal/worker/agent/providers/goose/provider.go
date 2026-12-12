@@ -7,6 +7,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // gooseProvider is the wire-format plugin for Goose. The embedded Provider
@@ -15,13 +16,15 @@ type gooseProvider struct {
 	acp.Provider
 }
 
-// ValidateAttachment refuses embedded blobs that Goose's ACP bridge drops. A
-// shared handoff of a PDF as a file path: https://github.com/leapmux/leapmux/issues/537.
+// ValidateAttachment accepts PDFs for delivery by path and refuses unsupported native blobs.
 func (gooseProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	if err := (agent.ProviderDefaults{}).ValidateAttachment(attachment); err != nil {
 		return err
 	}
-	if attachment.Kind == contracts.AttachmentMediaKindPdf || attachment.Kind == contracts.AttachmentMediaKindBinary {
+	if attachment.Kind == contracts.AttachmentMediaKindBinary {
 		return fmt.Errorf("goose does not support %s attachments: %s", attachment.Kind, attachment.Filename)
 	}
 	return nil

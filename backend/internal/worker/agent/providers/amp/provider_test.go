@@ -85,7 +85,8 @@ func TestRegistryNormalizesAttachmentsByAmpsPolicy(t *testing.T) {
 	_, err = registry.NormalizeAttachments(leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP, []*leapmuxv1.Attachment{
 		{Filename: "spec.pdf", Data: []byte("%PDF")},
 	})
-	assert.ErrorContains(t, err, "Amp does not support PDF attachments")
+	require.NoError(t, err)
+	agenttest.CheckPDFPolicy(t, Registration().Plugin.ValidateAttachment)
 }
 
 // The worker's executable reaches the permission helper through the generic

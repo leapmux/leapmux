@@ -13,6 +13,16 @@ import { lettaNeedsRequest } from './spanRole'
 import './plugin'
 
 describe('lettaPlugin', () => {
+  it('accepts PDFs and keeps audio and arbitrary binaries disabled', () => {
+    expect(pluginFor(AgentProvider.LETTA)?.configuration?.attachments).toEqual({
+      text: true,
+      image: true,
+      pdf: true,
+      audio: false,
+      binary: false,
+    })
+  })
+
   it('reports native compaction sizes and identifies stored starts separately', () => {
     const plugin = pluginFor(AgentProvider.LETTA)
     const frame = {

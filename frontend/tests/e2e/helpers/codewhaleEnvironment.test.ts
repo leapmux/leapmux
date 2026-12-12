@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createCodewhaleEnvironment } from './codewhaleEnvironment'
+import { codewhaleConfig, createCodewhaleEnvironment } from './codewhaleEnvironment'
 import { mcpProbeServer } from './mcpProbeServer'
 
 let homeDir: string
@@ -53,6 +53,15 @@ describe('createCodewhaleEnvironment', () => {
     })
   })
 
+  it('keeps the local vision catalog independent of the account key', () => {
+    const config = codewhaleConfig({
+      ...options(),
+      modelKey: null,
+    })
+    expect(config).toContain('base_url = "http://127.0.0.1:4567/v1"\nmodel = "unit-vision"')
+    expect(config).not.toMatch(/api_key|auth_mode|unit-key/)
+  })
+
   // Codewhale accepts image input only from a catalog that is fresh for this exact endpoint.
   it('writes a fresh catalog for the fingerprint of the given base URL', () => {
     vi.useFakeTimers({
@@ -62,6 +71,7 @@ describe('createCodewhaleEnvironment', () => {
     const env = createCodewhaleEnvironment(options())
     const catalog = JSON.parse(readFileSync(join(env.CODEWHALE_HOME!, 'catalog', 'provider-catalogs.json'), 'utf8'))
     const fingerprint = createHash('sha256').update('http://127.0.0.1:4567/v1').digest('hex')
+    expect(catalog.schema_version).toBe(3)
     const entry = catalog.cache.entries[`deepseek:deepseek\x1F${fingerprint}`]
     const fetchedAt = Date.parse('2026-10-06T00:00:00Z') / 1000
     expect(entry).toMatchObject({

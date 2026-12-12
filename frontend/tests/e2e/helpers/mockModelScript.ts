@@ -1,3 +1,4 @@
+import type { CursorExecutionReceipt } from './cursorExecution'
 import type { CursorRunRequestWitness } from './cursorRequestWire'
 import type { GenericModelProtocol } from './modelRequestBody'
 import { isObject } from '../../../src/lib/jsonPick'
@@ -369,6 +370,7 @@ export interface MockModelScenarioSpec {
 }
 
 export interface MockModelServerContext {
+  previousExecutions?: readonly CursorExecutionReceipt[]
   conversationId: string
   messages: { role: 'user' | 'assistant', content: string }[]
 }

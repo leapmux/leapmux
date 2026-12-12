@@ -72,7 +72,10 @@ export function createCodewhaleEnvironment(options: CodewhaleEnvironmentOptions)
  * denies the approval by itself, and a slow run would read as a user who
  * refused.
  */
-function codewhaleConfig(options: CodewhaleEnvironmentOptions): string {
+export function codewhaleConfig(options: Pick<CodewhaleEnvironmentOptions, 'baseURL' | 'modelID' | 'visionModelID'> & { modelKey: string | null }): string {
+  const credentials = options.modelKey === null
+    ? ''
+    : `api_key = "${options.modelKey}"\nauth_mode = "api-key"\n`
   return `provider = "${CODEWHALE_PROVIDER_ID}"
 default_text_model = "${options.modelID}"
 telemetry = false
@@ -80,9 +83,7 @@ allow_shell = true
 
 [providers.${CODEWHALE_PROVIDER_ID}]
 base_url = "${options.baseURL}"
-api_key = "${options.modelKey}"
-auth_mode = "api-key"
-model = "${options.visionModelID}"
+${credentials}model = "${options.visionModelID}"
 
 [tools]
 user_input_timeout_seconds = 0
@@ -124,7 +125,7 @@ function codewhaleCatalog(options: CodewhaleEnvironmentOptions): Record<string, 
     source: { kind: 'live', base_url_fingerprint: fingerprint, fetched_at: fetchedAt },
   })
   return {
-    schema_version: 2,
+    schema_version: 3,
     cache: {
       entries: {
         [`${provider}\x1F${fingerprint}`]: {

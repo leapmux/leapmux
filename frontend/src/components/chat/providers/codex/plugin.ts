@@ -38,7 +38,7 @@ const codexPlugin: ProviderPlugin = {
     attachments: {
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: [...CODEX_AUDIO_MIME],
       binary: false,
     },

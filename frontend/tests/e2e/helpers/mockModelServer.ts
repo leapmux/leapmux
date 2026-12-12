@@ -475,7 +475,7 @@ export async function createMockModelServer(options: MockModelServerOptions): Pr
   const http1 = createServer(handle)
   // The suite configures this server as the HTTPS proxy for leapmux dev and its child processes.
   // Qoder can request its account profile and model catalog before endpoint election finishes.
-  // Route those two authorities to the mock TLS listener. Refuse all other tunnels.
+  // Route those authorities to the mock TLS listener. Refuse all other tunnels.
   // Proxy-aware telemetry and update clients then fail without contacting their upstream hosts.
   http1.on('connect', (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     const host = request.url ?? ''

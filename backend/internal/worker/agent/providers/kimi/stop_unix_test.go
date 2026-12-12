@@ -123,7 +123,7 @@ func TestKimiStopCapturesDetachedCommandsBeforeServerShutdown(t *testing.T) {
 	routes := fake.routes()
 	abortAt, shutdownAt := -1, -1
 	for index, route := range routes {
-		if route == "POST "+kimiSessionPath("session_1", kimiActionAbort) {
+		if route == "POST "+kimiSessionPath("session_1", kimiActionCancel) {
 			abortAt = index
 		}
 		if route == "POST "+kimiRouteShutdown {
@@ -182,7 +182,7 @@ func TestKimiStopRetainsCommandsWhenTheServerExitsDuringAbort(t *testing.T) {
 	a.HandleOutput(kimiConversationTestFrame(t, "session_1", kimiMainAgentID, `{"type":"turn.started","turn":{"turn_id":"t0","ordinal":0,"kind":"agent","status":"running","started_at":"2026-11-18T00:00:00Z","steps":[]}}`))
 	require.True(t, a.PublishTurnActive().Active)
 	beforeReply, rootExit := newKimiRootExitHook(t, a, tree)
-	fake.reply("POST "+kimiSessionPath("session_1", kimiActionAbort), fakeKapReply{BeforeReply: beforeReply})
+	fake.reply("POST "+kimiSessionPath("session_1", kimiActionCancel), fakeKapReply{BeforeReply: beforeReply})
 	stopKimiAndAwaitRootExit(t, a, rootExit)
 	assert.Empty(t, fake.requestsTo("POST "+kimiRouteShutdown), "an abort that ends the instance must prevent a later shutdown request")
 	tree.RequireChildClosed(t)

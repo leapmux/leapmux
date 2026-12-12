@@ -13,6 +13,7 @@ import { backgroundBashToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { getGlobalState } from '../helpers/server'
 import { quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
+import { steerQueuedInput } from '../helpers/steer'
 import { applyPermissionPreset, assistantBubbles, expectSettingsChip, sendMessage, userBubbles, visibleOnly, waitForSettingsHydrated } from '../helpers/ui'
 import { kimiTest } from '../kimi-fixtures'
 
@@ -55,7 +56,8 @@ kimiTest('replaces the private runtime and stops its background command while re
     expect(isAlive(ownership.rootPid)).toBe(true)
     const before = await currentNativeAgent(native)
     expect(before.agentSessionId).not.toBe('')
-    await sendMessage(page, '/clear')
+    // The running background command holds ordinary input. Release this clear explicitly.
+    await steerQueuedInput(page, { message: '/clear', match: '/clear' })
     await expect(visibleOnly(page.getByText('Context cleared', { exact: true })).first()).toBeVisible()
     await expect.poll(() => ownership.ownedPids.filter(isAlive), { message: 'reset stops the old private runtime and its held command' }).toEqual([])
     expect(isAlive(ownership.workerPid)).toBe(true)

@@ -76,7 +76,7 @@ export function codewhaleCommandResult(text: string, metadata: Record<string, un
 /**
  * The tool-failure prefix and the exit trailer of a command that ran and exited
  * nonzero, as the Codewhale 0.10.0 runtime words the `detail` of its failed item. The
- * item states no `exit_code`, so the trailer is the only statement of the code.
+ * item can also report the code in metadata. Only remove a matching wrapper.
  */
 const CODEWHALE_FAILURE_PREFIX = 'Failed to execute tool: '
 const CODEWHALE_EXIT_TRAILER = /Command exited with code (-?\d+)$/
@@ -95,6 +95,9 @@ export function codewhaleFailedCommand(text: string, metadata: Record<string, un
     ? Number(trailer[1])
     : Number.NaN
   if (!trailer || trailer.index < CODEWHALE_FAILURE_PREFIX.length || !Number.isSafeInteger(exitCode))
+    return undefined
+  const reported = pickNumber(metadata, CODEWHALE_RESULT_METADATA.ExitCode)
+  if (reported !== null && reported !== exitCode)
     return undefined
   const output = text.slice(CODEWHALE_FAILURE_PREFIX.length, trailer.index).replace(/\n+$/, '')
   return withCommandExit(codewhaleCommandResult(output, metadata), { exitCode })

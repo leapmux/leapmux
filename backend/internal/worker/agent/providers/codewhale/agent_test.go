@@ -2,8 +2,11 @@ package codewhale
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"unicode/utf8"
@@ -623,4 +626,42 @@ func TestCodewhaleIdleInterruptExitAndFinishChildCloseToolsAndResetSpans(t *test
 		assert.True(t, childSink.Messages()[0].Closing)
 		assert.Equal(t, agent.MessageCompletionError, childSink.Messages()[0].Completion)
 	})
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, steer := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
+				t.Parallel()
+				rt := newFakeRuntime(t)
+				acceptTurns(rt, testTurnID)
+				a, _ := newTestAgent(t, rt)
+				a.workingDir = t.TempDir()
+				route := turnsRoute
+				_, err := a.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.Error(t, err)
+				if steer {
+					a.turnID = testTurnID
+					route = turnPath(testThreadID, testTurnID, turnRouteSteer)
+					rt.respondJSON(http.MethodPost, route, http.StatusOK, map[string]any{"id": testTurnID})
+					err := agenttest.SteerInput(a, agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "a.png", Data: []byte{1}}}})
+					require.ErrorContains(t, err, "cannot add an image")
+					require.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+				}
+				agenttest.PDFDispatch(t, a.workingDir, mixed, func(content string, files []*leapmuxv1.Attachment) error {
+					if steer {
+						return agenttest.SteerInput(a, agent.SteerRequest{Content: content, Attachments: files})
+					}
+					_, err := a.SendInputForSession(testThreadID, content, files)
+					return err
+				})
+				require.Len(t, rt.requestsTo(http.MethodPost, route), 1)
+				body := rt.lastBody(t, http.MethodPost, route)
+				text := body["prompt"].(string)
+				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
+				require.NoError(t, agenttest.CheckPDFPrompt(a.workingDir, text))
+			})
+		}
+	}
 }

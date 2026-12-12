@@ -37,6 +37,7 @@ const probe = vi.hoisted(() => {
     reportFailure: undefined as Error | undefined,
     assertionFailure: undefined as unknown,
     sent: [] as string[],
+    order: [] as string[],
   }
 })
 
@@ -70,10 +71,10 @@ vi.mock('../helpers/subagentRegistry', () => ({
 vi.mock('../helpers/ui', () => ({
   assistantBubbles: () => probe.row,
   sendMessage: async (_page: Page, text: string) => { probe.sent.push(text) },
-  tabById: () => ({
-    click: async () => {},
+  tabById: (_page: Page, id: string) => ({
+    click: async () => { probe.order.push(id) },
   }),
-  waitForAgentIdle: async () => {},
+  waitForAgentIdle: async () => { probe.order.push('idle') },
 }))
 vi.mock('../helpers/retryUntilPass', () => ({
   retryUntilPass: async (attempt: () => Promise<unknown>) => {
@@ -186,10 +187,14 @@ function native(): ManagedNativeScenarioContext {
       requestAt: async () => { throw new Error('The readiness helper must not request a model receipt.') },
       fallback: async () => { throw new Error('The readiness helper must not install a model fallback.') },
       waitForGate: async () => {
+        probe.order.push('gate')
         probe.gateHeld = true
         return modelStatus()
       },
-      waitForSteps: async () => modelStatus(),
+      waitForSteps: async () => {
+        probe.order.push('steps')
+        return modelStatus()
+      },
       status: probe.status,
       releaseGate: async () => { throw new Error('The readiness helper must use its existing conditional gate release.') },
       releaseGateIfHeld: probe.release,
@@ -229,7 +234,11 @@ beforeEach(() => {
   probe.gateHeld = false
   probe.sent = []
   probe.privatePath.mockImplementation(() => {})
-  probe.openChild.mockResolvedValue('child-agent')
+  probe.order = []
+  probe.openChild.mockImplementation(async () => {
+    probe.order.push('child-agent')
+    return 'child-agent'
+  })
   probe.readFile.mockImplementation(async path => path.includes(`${sep}subagent${sep}`)
     ? childBytes
     : parentBytes)
@@ -395,6 +404,24 @@ describe('readMuseNativeControlRecords', () => {
 })
 
 describe('openMuseChild', () => {
+  it.each([true, false])('selects the child before waiting for its commands with held=%s', async (held) => {
+    await openMuseChild(native(), held)
+    expect(probe.order).toEqual(held
+      ? [
+          'child-agent',
+          'gate',
+          'parent-agent',
+          'child-agent',
+        ]
+      : [
+          'child-agent',
+          'steps',
+          'parent-agent',
+          'idle',
+          'child-agent',
+        ])
+  })
+
   it.each([
     { activeTurn: false, activeTurnSteerable: true },
     { activeTurn: true, activeTurnSteerable: false },

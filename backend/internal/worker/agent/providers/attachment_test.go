@@ -79,8 +79,8 @@ func TestNormalizeAttachmentsForProvider_RestrictedProviders(t *testing.T) {
 		provider leapmuxv1.AgentProvider
 		allowed  int
 	}{
-		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR, allowed: 2},
-		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, allowed: 2},
+		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR, allowed: 3},
+		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE, allowed: 3},
 		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO, allowed: 3},
 		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, allowed: 3},
 		{provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE, allowed: 3},

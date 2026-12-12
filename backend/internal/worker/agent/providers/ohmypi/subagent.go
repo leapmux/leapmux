@@ -58,15 +58,34 @@ func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
 	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
 }
 
+func (a *Agent) inputChildLocked(key string, steer bool) (*subagentState, error) {
+	child := a.childForKeyLocked(key)
+	if child == nil || child.conv == nil {
+		return nil, agent.ErrChildRouteNotReady
+	}
+	active := child.conv.childLoopActive()
+	if active && !steer {
+		return nil, agent.ErrAgentBusy
+	}
+	if !active && steer {
+		return nil, agent.ErrNoActiveTurn
+	}
+	return child, nil
+}
+
 func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, steer bool) (agent.NativeInputReceipt, error) {
 	var receipt agent.NativeInputReceipt
+	plan, err := a.planOMPInput(request.Content, request.Attachments)
+	if err != nil {
+		return receipt, err
+	}
 	// Native child input carries a message string only, unlike the root prompt's image array.
-	for _, attachment := range agent.ClassifyAttachments(request.Attachments) {
+	for _, attachment := range agent.ClassifyAttachments(plan.Attachments) {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
 			return receipt, fmt.Errorf("the Oh My Pi child message supports text attachments only")
 		}
 	}
-	payload := promptPayload(request.Content, request.Attachments)
+	payload := promptPayload(plan.Content, plan.Attachments)
 	message := payload["message"].(string)
 	if strings.TrimSpace(message) == "" {
 		return receipt, fmt.Errorf("the child message must not be empty")
@@ -74,21 +93,28 @@ func (a *Agent) sendChildInput(childKey string, request agent.SteerRequest, stee
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
 	a.Mu.Lock()
-	child := a.childForKeyLocked(childKey)
-	if child == nil || child.conv == nil {
+	child, err := a.inputChildLocked(childKey, steer)
+	if err != nil {
 		a.Mu.Unlock()
-		return receipt, agent.ErrChildRouteNotReady
+		return receipt, err
+	}
+	if plan.HasPDFs() {
+		a.Mu.Unlock()
+		if err := plan.Write(); err != nil {
+			return receipt, err
+		}
+		a.Mu.Lock()
+		current, err := a.inputChildLocked(childKey, steer)
+		if err != nil {
+			a.Mu.Unlock()
+			return receipt, err
+		}
+		if current != child {
+			a.Mu.Unlock()
+			return receipt, agent.ErrChildRouteNotReady
+		}
 	}
 	id := child.id
-	active := child.conv.childLoopActive()
-	if active && !steer {
-		a.Mu.Unlock()
-		return receipt, agent.ErrAgentBusy
-	}
-	if !active && steer {
-		a.Mu.Unlock()
-		return receipt, agent.ErrNoActiveTurn
-	}
 	steerAtEcho := steer && request.InputID != "" && request.AttemptID != ""
 	if request.InputID != "" && (!steer || steerAtEcho) &&
 		a.steerBridgeReady && child.conv.sessionFile != "" && !strings.HasPrefix(strings.TrimSpace(message), "/") {

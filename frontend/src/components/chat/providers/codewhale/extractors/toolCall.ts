@@ -505,31 +505,19 @@ export const CODEWHALE_TOOL_READERS: ToolCallSpecReaderTable<CodewhaleToolFacts>
     const request = codewhaleRequestFor('execute', facts)
     if (!facts.resultAvailable)
       return { kind: 'execute', request }
-    // A command that RAN states its exit code, and its output is the answer whatever
-    // the code says. A call that never ran -- a refusal, a sandbox denial -- states no
-    // code, and its words are the reason.
-    if (facts.metadata[CODEWHALE_RESULT_METADATA.ExitCode] !== undefined || !(facts.failed || facts.interrupted)) {
+    // A failed command can carry both the native wrapper and a structured exit code.
+    // A refusal without a code or trailer keeps the explanation as its failure.
+    const failedCommand = facts.failed
+      ? codewhaleFailedCommand(facts.text, facts.metadata)
+      : undefined
+    if (failedCommand || facts.metadata[CODEWHALE_RESULT_METADATA.ExitCode] !== undefined || !(facts.failed || facts.interrupted)) {
       return {
         kind: 'execute',
         request,
         result: {
           commands: [
-            codewhaleCommandResult(facts.text, facts.metadata),
+            failedCommand ?? codewhaleCommandResult(facts.text, facts.metadata),
           ],
-          unresolvedTerminals: [],
-        },
-      }
-    }
-    // A command that ran and exited nonzero states its code only in its words.
-    const ranAndFailed = facts.failed
-      ? codewhaleFailedCommand(facts.text, facts.metadata)
-      : undefined
-    if (ranAndFailed) {
-      return {
-        kind: 'execute',
-        request,
-        result: {
-          commands: [ranAndFailed],
           unresolvedTerminals: [],
         },
       }

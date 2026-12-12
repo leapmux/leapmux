@@ -150,7 +150,8 @@ vi.mock('./api', () => ({
 
 vi.mock('./toolOutputControl', () => ({
   createToolOutputControl: () => ({
-    command: 'node held-output.cjs',
+    command: 'node inline-code',
+    scriptPath: '/workspace/held output.cjs',
     firstMarker: 'NATIVEFIRSTMARKER',
     secondMarker: 'NATIVESECONDMARKER',
     firstLiveTail: 'xxxx',
@@ -438,8 +439,11 @@ describe('exerciseSteerAfterTool', () => {
   const steering = 'Also append the word steered to your final reply.'
 
   it('lets the command write its second output after the steer, and requires both outputs in the next request', async () => {
-    const { script } = fakeScript(0, stepIndex => bodyRequest(stepIndex, steering, 'NATIVEFIRSTMARKER', 'NATIVESECONDMARKER', 'yyyy-second-tail'))
+    const { script, queued } = fakeScript(0, stepIndex => bodyRequest(stepIndex, steering, 'NATIVEFIRSTMARKER', 'NATIVESECONDMARKER', 'yyyy-second-tail'))
     await exerciseSteerAfterTool(context(script), { expectDisplayedOutput: false })
+    expect(queued[0]?.toolCalls).toEqual([
+      bashToolCall(AgentProvider.OPENCODE, 'held-native-steer-tool', 'node \'/workspace/held output.cjs\''),
+    ])
     const outputs = harness.events.filter(event => /output|release|steer:/.test(event))
     expect(outputs).toEqual([
       'first output',

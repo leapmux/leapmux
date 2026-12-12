@@ -237,7 +237,7 @@ func (a *Agent) PerformGoalAction(action agent.GoalAction, objective string) (ag
 		if busy {
 			// A pause stops the continuation turns, and the TUI stops the running
 			// one as well: a paused goal must not keep working.
-			if err := a.api.post(ctx, kimiSessionPath(sessionID, kimiActionAbort), nil, nil); err != nil {
+			if err := a.api.post(ctx, kimiSessionPath(sessionID, kimiActionCancel), nil, nil); err != nil {
 				slog.Warn("kimi abort the turn of a paused goal", "agent_id", a.AgentID(), "error", err)
 			}
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 )
 
@@ -29,8 +30,9 @@ func TestPromptParamsCarriesTextBytesAndPreservesImages(t *testing.T) {
 	assert.Equal(t, blocks[2], got[2], "the image keeps its ACP content block")
 }
 
-func TestProviderRejectsPDFAndBinaryAttachments(t *testing.T) {
+func TestPDFFilePolicy(t *testing.T) {
 	t.Parallel()
+	agenttest.CheckPDFPolicy(t, diracProvider{}.ValidateAttachment)
 	for _, kind := range []contracts.AttachmentMediaKind{contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary} {
 		err := diracProvider{}.ValidateAttachment(agent.ClassifiedAttachment{Filename: "file", Kind: kind})
 		require.Error(t, err)

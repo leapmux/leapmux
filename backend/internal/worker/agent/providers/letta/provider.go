@@ -56,8 +56,11 @@ func (lettaProvider) ResolveControlResponse(ctx agent.ControlResponseContext) ag
 	return lettaResolveControlResponse(ctx)
 }
 
-// ValidateAttachment accepts text and nonempty images of supported types.
+// ValidateAttachment accepts saved PDFs, text and nonempty images of supported types.
 func (lettaProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	if err := providerkit.ValidateTextAndImageAttachment(lettaAttachmentLabel, attachment); err != nil {
 		return err
 	}

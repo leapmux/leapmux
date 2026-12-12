@@ -33,8 +33,11 @@ func (qoderProvider) Classify(raw json.RawMessage) agent.NotificationClassificat
 	}
 }
 
-// ValidateAttachment permits only the content blocks Qoder's stream input reads.
+// ValidateAttachment permits native text and images and PDFs delivered by path.
 func (qoderProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	if err := providerkit.ValidateTextAndImageAttachment("Qoder CLI", attachment); err != nil {
 		return err
 	}

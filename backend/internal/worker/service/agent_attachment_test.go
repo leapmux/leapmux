@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -391,4 +393,75 @@ func TestPrepareQueuedAttachments_PassesAMissingAgent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "build.tar", got[0].Filename)
+}
+
+func TestQueuedPDFInput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, d, _ := setupTestService(t)
+	const id = "pdf-agent"
+	dir := t.TempDir()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{ID: id, WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}))
+	_, err := svc.InputQueue.SetPaused(ctx, id, true)
+	require.NoError(t, err)
+	inputID := newTestAgentInputID()
+	enqueue := func(kind leapmuxv1.AgentInputKind, text string, data []byte, ok bool) {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: id, InputId: inputID, Kind: kind, Text: text, Attachments: []*leapmuxv1.Attachment{{Filename: "one.PDF", Data: data}},
+		}, w)
+		if ok {
+			require.Empty(t, w.errors)
+		} else {
+			require.Len(t, w.errors, 1)
+			require.Equal(t, int32(codes.InvalidArgument), w.errors[0].code)
+		}
+		require.NoDirExists(t, filepath.Join(dir, ".leapmux", "uploads"))
+	}
+	const message = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE
+	enqueue(message, "read", []byte{0, 255}, true)
+	begin := func(want []byte) uint64 {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, &leapmuxv1.BeginQueuedAgentInputEditRequest{AgentId: id, InputId: inputID, ClientId: "client"}, w)
+		require.Empty(t, w.errors)
+		reply := decodeQueueResponse(t, w, &leapmuxv1.BeginQueuedAgentInputEditResponse{})
+		require.Len(t, reply.GetAttachments(), 1)
+		file := reply.GetAttachments()[0]
+		require.Equal(t, "one.PDF", file.GetFilename())
+		require.Equal(t, "application/pdf", file.GetMimeType())
+		require.Equal(t, want, file.GetData())
+		return reply.GetSnapshot().GetItems()[0].GetVersion()
+	}
+	update := func(version uint64, file *leapmuxv1.Attachment, ok bool) {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, &leapmuxv1.UpdateQueuedAgentInputRequest{AgentId: id, InputId: inputID, ClientId: "client", ExpectedVersion: version, Text: "edited", Attachments: []*leapmuxv1.Attachment{file}}, w)
+		if ok {
+			require.Empty(t, w.errors)
+		} else {
+			require.Len(t, w.errors, 1)
+			assert.Contains(t, w.errors[0].message, "archive.bin")
+		}
+	}
+	replacement := []byte{1, 255, 0}
+	update(begin([]byte{0, 255}), &leapmuxv1.Attachment{Filename: "one.PDF", Data: replacement}, true)
+	version := begin(replacement)
+	update(version, &leapmuxv1.Attachment{Filename: "archive.bin", Data: []byte{0xff, 0}}, false)
+	assert.Equal(t, version, begin(replacement))
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceCancelQueuedAgentInputEditProcedure, &leapmuxv1.CancelQueuedAgentInputEditRequest{AgentId: id, InputId: inputID, ClientId: "client"}, w)
+	require.Empty(t, w.errors)
+	w = newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure, &leapmuxv1.DeleteQueuedAgentInputRequest{AgentId: id, InputId: inputID}, w)
+	require.Empty(t, w.errors)
+	require.NoDirExists(t, filepath.Join(dir, ".leapmux", "uploads"))
+	inputID = newTestAgentInputID()
+	enqueue(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT, "/clear", replacement, false)
+	enqueue(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT, "/compact", replacement, false)
+	const prompt = "é"
+	data := make([]byte, contracts.MaxAgentInputItemBytes-len(prompt)+1)
+	enqueue(message, prompt, data, false)
+	enqueue(message, prompt, data[:len(data)-1], true)
 }

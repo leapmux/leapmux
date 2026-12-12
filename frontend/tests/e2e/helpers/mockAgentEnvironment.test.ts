@@ -556,7 +556,7 @@ describe('createMockAgentEnvironment', () => {
     const fingerprint = createHash('sha256').update('http://127.0.0.1:43210/v1').digest('hex')
     const entry = catalog.cache.entries[`deepseek:deepseek\x1F${fingerprint}`]
 
-    expect(catalog.schema_version).toBe(2)
+    expect(catalog.schema_version).toBe(3)
     expect(entry).toMatchObject({
       provider: 'deepseek:deepseek',
       base_url_fingerprint: fingerprint,

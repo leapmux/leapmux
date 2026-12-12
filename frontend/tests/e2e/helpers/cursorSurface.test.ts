@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { gzipSync } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
-import { descend, encodeLengthDelimited, encodeStringField, encodeVarint, readCursorProtobufFields } from './cursorProtobuf'
+import { concatBytes, descend, encodeLengthDelimited, encodeStringField, encodeVarint, encodeVarintField, readCursorProtobufFields } from './cursorProtobuf'
 import {
   answerCursorStartup,
   createCursorSurface,
@@ -24,7 +24,7 @@ import {
   isCursorPath,
   serveCursorRun,
 } from './cursorSurface'
-import { clientMessageWithPrompt, cursorRequestContextReply, cursorSubagentReplyFixture, cursorSubagentSuccessFixture } from './cursorTestFrames'
+import { clientMessageWithPrompt, cursorRequestContextReply, cursorSubagentReplyFixture, cursorSubagentSuccessFixture, executionReplyFrame } from './cursorTestFrames'
 import { connectFrame, takeConnectFrames } from './cursorWire'
 import { waitUnlessDisconnected } from './mockHttp'
 import { mockScenarioPrompt } from './mockModelScenario'
@@ -1494,7 +1494,7 @@ async function startOwnedCursor(host: MockModelScriptHost, guard: InstructionFil
     surface,
     url,
     settled,
-    run: async (conversationID: string, prompt: string, signal?: AbortSignal, rules: readonly { path: string, content: string }[] = [], laterRules: readonly (readonly NativeInstructionFile[])[] = []) => {
+    run: async (conversationID: string, prompt: string, signal?: AbortSignal, rules: readonly { path: string, content: string }[] = [], laterRules: readonly (readonly NativeInstructionFile[])[] = [], executions: readonly Uint8Array[] = []) => {
       const opening = clientMessageWithPrompt(prompt)
       const runRequest = descend(opening, [1])
       if (!runRequest)
@@ -1511,6 +1511,7 @@ async function startOwnedCursor(host: MockModelScriptHost, guard: InstructionFil
           Buffer.from(connectFrame(nativeRun)),
           Buffer.from(connectFrame(cursorRequestContextReply(301, rules))),
           ...laterRules.map((given, index) => Buffer.from(connectFrame(cursorRequestContextReply(302 + index, given)))),
+          ...executions.map(frame => Buffer.from(connectFrame(frame))),
         ]),
         ...(signal
           ? { signal }
@@ -1551,6 +1552,64 @@ function cursorScriptHost(registered: Set<string>, contexts: ModelRequestContext
 }
 
 describe('createCursorSurface', () => {
+  it('retains only the last completed executions in their own conversation and scenario', async () => {
+    const contexts: ModelRequestContext[] = []
+    const scenario = 'surface-receipts'
+    const owned = await startOwnedCursor(cursorScriptHost(new Set([scenario]), contexts, (context) => {
+      const calls = context.userText.startsWith('Run A')
+        ? ['first', 'failed']
+        : context.userText.startsWith('Run B')
+          ? ['incomplete', 'pending']
+          : []
+      return {
+        text: 'Exit code: 0\nassistant copy',
+        toolCalls: calls.map(id => bashToolCall(AgentProvider.CURSOR, id, 'pwd')),
+      }
+    }))
+    const reply = (id: number, callId: string, stdout: string, code = 0) => executionReplyFrame(id, 2, code ? 2 : 1, concatBytes([
+      encodeVarintField(3, code),
+      encodeStringField(5, stdout),
+    ]), callId)
+    const first = mockScenarioPrompt(scenario, 'Run A')
+    const completed = [
+      {
+        callId: 'first',
+        kind: 'shell',
+        success: true,
+        text: 'Exit code: 0\nfirst stdout',
+        exitCode: 0,
+      },
+      {
+        callId: 'failed',
+        kind: 'shell',
+        success: false,
+        text: 'Exit code: 7\nfailed stdout',
+        exitCode: 7,
+      },
+    ]
+    await owned.run('one', first, undefined, [], [], [
+      reply(302, 'first', 'first stdout'),
+      reply(303, 'failed', 'failed stdout', 7),
+    ])
+    await owned.run('one', 'Run B', undefined, [], [], [
+      reply(302, 'incomplete', 'partial stdout'),
+    ])
+    await owned.run('two', mockScenarioPrompt(scenario, 'Another conversation.'))
+    await owned.run('one', 'Run C')
+    await owned.run('one', first, undefined, [], [], [
+      reply(302, 'first', 'new stdout'),
+      reply(303, 'failed', 'second stdout'),
+    ])
+    owned.surface.clearScenario(scenario)
+    await owned.run('one', mockScenarioPrompt(scenario, 'After reset.'))
+    expect(contexts[1]?.serverContext).toHaveProperty('previousExecutions', completed)
+    expect(contexts[2]?.serverContext).not.toHaveProperty('previousExecutions')
+    expect(contexts[3]?.serverContext).toHaveProperty('previousExecutions', completed)
+    expect(contexts[3]?.serverContext?.messages).toHaveLength(2)
+    expect(contexts[4]?.serverContext).not.toHaveProperty('previousExecutions')
+    expect(contexts[5]?.serverContext).toEqual({ conversationId: 'one', messages: [] })
+  })
+
   it('preserves actual native body fields and keeps request metadata outside the body', async () => {
     const contexts: ModelRequestContext[] = []
     const owned = await startOwnedCursor(cursorScriptHost(new Set(['surface-native']), contexts))

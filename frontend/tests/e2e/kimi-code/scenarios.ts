@@ -11,8 +11,12 @@ import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { exerciseModelRetry } from '../helpers/nativeModelRetry'
 import { currentNativeAgent, managedNativeContext } from '../helpers/nativeScenario'
 import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
-import { exerciseShellToolExecution } from '../helpers/nativeToolExecution'
+import { exerciseShellToolExecution, runNativeToolTurn } from '../helpers/nativeToolExecution'
+import { nativeToolResult } from '../helpers/nativeToolResult'
+import { kimiAgentSwarmToolCall } from '../helpers/providerToolCalls'
+import { uniqueMarker } from '../helpers/shellArguments'
 import { messageContents, sendMessage, waitForAgentIdle } from '../helpers/ui'
+import { kimiChildTurn } from './childScenario'
 import { kimiModelContextText } from './modelContextText'
 import { kimiModelTurns } from './modelTurns'
 
@@ -43,14 +47,14 @@ export async function relatedNativeProof(context: ManagedNativeScenarioContext):
   await exerciseShellToolExecution(context, { includeFailure: false })
 }
 
-/** Verify Kimi's retained failed attempt through the shared retry scenario. */
+/** Kimi removes the running partial item before it reports the failed step. The retry remains visible. */
 export async function exerciseKimiModelRetry(context: ManagedNativeScenarioContext): Promise<void> {
   await exerciseModelRetry(context, {
     errors: [
       { status: 500, message: 'The stream failed.', midStream: true },
     ],
     answer: 'RETRIED-ANSWER',
-    failedAttempt: 'error',
+    failedAttempt: 'discarded',
   })
 }
 
@@ -82,4 +86,33 @@ export async function exerciseKimiInstructionWarning(context: ManagedNativeScena
   await context.page.reload()
   await waitForAgentIdle(context.page)
   await expect(warning()).toHaveCount(1)
+}
+
+/** Kimi advertises AgentSwarm in both modes. Only an enabled swarm actually dispatches a member. */
+export async function expectKimiSwarmMode(context: ManagedNativeScenarioContext, enabled: boolean) {
+  const marker = uniqueMarker('MEMBER')
+  const callId = uniqueMarker('swarm')
+  const rule = `swarm member ${marker}`
+  await context.modelScript.rule({
+    name: rule,
+    when: kimiChildTurn(marker),
+    respond: { text: marker },
+  })
+  const { resultRequest } = await runNativeToolTurn(context, {
+    toolCalls: [
+      kimiAgentSwarmToolCall(callId, 'Check the current swarm setting', context.modelScript.prompt('Reply with exactly {{item}}.'), [`${marker}A`, `${marker}B`]),
+    ],
+    prompt: 'Check the current swarm setting.',
+    answer: 'The swarm check finished.',
+  })
+  const result = nativeToolResult(resultRequest, callId)
+  const matches = (await context.modelScript.status()).ruleMatches[rule] ?? 0
+  if (enabled) {
+    expect(matches).toBe(2)
+    expect(result).toContain(marker)
+  }
+  else {
+    expect(matches).toBe(0)
+    expect(result).toContain('Swarm mode is off')
+  }
 }

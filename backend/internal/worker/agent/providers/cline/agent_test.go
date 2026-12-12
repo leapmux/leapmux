@@ -3,6 +3,9 @@ package cline
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -248,7 +251,7 @@ func TestAttachmentsReachClineAsImagesAndFiles(t *testing.T) {
 func TestSendInputRefusesAnAttachmentClineCannotRead(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	_, err := r.agent.SendInput("Read.", []*leapmuxv1.Attachment{{Filename: "doc.pdf", MimeType: "application/pdf", Data: []byte("%PDF-1.7")}})
+	_, err := r.agent.SendInput("Read.", []*leapmuxv1.Attachment{{Filename: "doc.pdf", MimeType: "application/pdf"}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "PDF")
 	assert.False(t, r.turnActive())
@@ -386,7 +389,7 @@ func TestSteerInputRefusesWhatCannotJoinTheTurn(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.startTurn(t, "Hello.")
-	_, err := r.agent.SteerInput(agent.SteerRequest{Content: "Read.", Attachments: []*leapmuxv1.Attachment{{Filename: "doc.pdf", MimeType: "application/pdf", Data: []byte("%PDF-1.7")}}})
+	_, err := r.agent.SteerInput(agent.SteerRequest{Content: "Read.", Attachments: []*leapmuxv1.Attachment{{Filename: "doc.pdf", MimeType: "application/pdf"}}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "PDF")
 	require.Error(t, agenttest.SteerInput(r.agent, agent.SteerRequest{Content: " "}), "a steer with nothing in it")
@@ -461,4 +464,47 @@ func TestSteerInputSucceedsWhenHubReplyFailsAfterAdmission(t *testing.T) {
 	res := <-resCh
 	require.NoError(t, res.err)
 	assert.Empty(t, res.receipt)
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, steer := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("steer=%t/mixed=%t", steer, mixed), func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				dir := r.agent.opts.WorkingDir
+				_, err := r.agent.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.Error(t, err)
+				index := 0
+				if steer {
+					r.startTurn(t, "First.")
+					index++
+				}
+				agenttest.PDFDispatch(t, dir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					if steer {
+						return agenttest.SteerInput(r.agent, agent.SteerRequest{Content: text, Attachments: files})
+					}
+					_, err := r.agent.SendInputForSession(r.sessionID(), text, files)
+					return err
+				})
+				commands := r.hub.commandsNamed(commandSessionSendInput)
+				require.Len(t, commands, index+1)
+				command := commands[index]
+				assert.Equal(t, steer, command.str("delivery") == "steer")
+				require.NoError(t, agenttest.CheckPDFPrompt(dir, command.str("prompt")))
+				var files struct {
+					UserFiles []string `json:"userFiles"`
+				}
+				assert.Equal(t, mixed, command.field("attachments", &files))
+				if mixed {
+					require.Len(t, files.UserFiles, 1)
+					assert.Equal(t, "notes.txt", filepath.Base(files.UserFiles[0]))
+					data, err := os.ReadFile(files.UserFiles[0])
+					require.NoError(t, err)
+					assert.Equal(t, "KEEP_TEXT", string(data))
+				}
+			})
+		}
+	}
 }

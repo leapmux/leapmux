@@ -769,6 +769,7 @@ export const NODE_SHARED_TEST_FILES = [
   'tests/e2e/helpers/openCodeAudioConfiguration.test.ts',
   'tests/e2e/helpers/openCodeEnvironment.test.ts',
   'tests/e2e/helpers/outputGate.test.ts',
+  'tests/e2e/helpers/pdfPathProof.test.ts',
   'tests/e2e/helpers/png.test.ts',
   'tests/e2e/helpers/privateConfigFile.test.ts',
   'tests/e2e/helpers/process.test.ts',

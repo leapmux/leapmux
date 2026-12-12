@@ -138,9 +138,21 @@ describe('codewhaleToolCall', () => {
       })
     })
 
-    // Codewhale fails the item of a command that exits nonzero, states no
-    // `exit_code`, and wraps the output: its tool-failure prefix, then the output, then
-    // the exit trailer.
+    it('strips the failure wrapper when the native item also states the exit code', () => {
+      const detail = 'Failed to execute tool: SHELLERR77\n\n\nCommand exited with code 7'
+      const failure = (exitCode: number) => call(toolFinished(CODEWHALE_EVENT.ItemFailed, CODEWHALE_TOOL.Bash, { command: 'exit 7' }, detail, { exit_code: exitCode }), { spanType: CODEWHALE_TOOL.Bash })
+      expect(failure(7).result).toMatchObject({
+        commands: [
+          { output: 'SHELLERR77', exitCode: 7 },
+        ],
+      })
+      expect(failure(3).result).toMatchObject({
+        commands: [
+          { output: detail, exitCode: 3 },
+        ],
+      })
+    })
+
     it('reads the exit code of a command that ran and failed from the native trailer, and draws only its output', () => {
       const failing = call(toolFailed(CODEWHALE_TOOL.Bash, { command: 'printf x >&2; exit 7' }, 'Failed to execute tool: SHELLERR77\n\n\nCommand exited with code 7'), { spanType: CODEWHALE_TOOL.Bash })
       expect(failing.status).toBe('failed')

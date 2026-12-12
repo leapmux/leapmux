@@ -19,27 +19,28 @@ import (
 // Agent owns one native host and the root and child sessions that the host serves.
 type Agent struct {
 	*connection
-	sink                   agent.ProviderServices
-	opts                   agent.Options
-	sendMu                 sync.Mutex
-	dispatcher             *outputDispatcher
-	stateMu                sync.Mutex
-	controlMu              sync.Mutex
-	controlQueue           []*controlRecord
-	controlDraining        bool
-	approvalWork           providerkit.CoalescingWork
-	viewWork               providerkit.CoalescingWork
-	logRecoveryWork        providerkit.CoalescingWork
-	subscriptionWork       providerkit.CoalescingWork
-	sessionID              string
-	settings               optionmap.Map
-	effortChoice           string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
-	models                 []*agent.ModelInfo
-	sessions               map[string]*sessionState
-	steerLedger            providerkit.IdentifiedSteerLedger
-	inFlightSteers         map[museSteerKey]*museInFlightSteer // stateMu protects in-flight steer echo tracking.
-	uncertainInput         *museUncertainInput                 // sendMu protects the pending native command identity.
-	uncertainChildCommands map[string]museUncertainInput       // sendMu protects child command identities.
+	sink                     agent.ProviderServices
+	opts                     agent.Options
+	sendMu                   sync.Mutex
+	dispatcher               *outputDispatcher
+	stateMu                  sync.Mutex
+	controlMu                sync.Mutex
+	controlQueue             []*controlRecord
+	controlDraining          bool
+	approvalWork             providerkit.CoalescingWork
+	viewWork                 providerkit.CoalescingWork
+	logRecoveryWork          providerkit.CoalescingWork
+	subscriptionWork         providerkit.CoalescingWork
+	sessionID                string
+	settings                 optionmap.Map
+	effortChoice             string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
+	models                   []*agent.ModelInfo
+	sessions                 map[string]*sessionState
+	steerLedger              providerkit.IdentifiedSteerLedger
+	inFlightSteers           map[museSteerKey]*museInFlightSteer // stateMu protects in-flight steer echo tracking.
+	uncertainInput           *museUncertainInput                 // sendMu protects the pending native command identity.
+	uncertainChildCommands   map[string]museUncertainInput       // sendMu protects child input retries.
+	uncertainChildInterrupts map[string]museUncertainInput       // A stop cannot discard an unresolved input.
 }
 
 type museSteerKey struct {
@@ -53,9 +54,10 @@ type museInFlightSteer struct {
 }
 
 type museUncertainInput struct {
-	sessionID string
-	digest    string
-	commandID string
+	pdfContent string
+	sessionID  string
+	digest     string
+	commandID  string
 }
 
 // A native completion can precede transcript projection. The observed state
@@ -240,6 +242,38 @@ func (*Agent) SteerRowAtEcho() bool { return true }
 // SteerSurvivesTurnEnd keeps an admitted input pending until Muse reports the turn that reads it.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 
+// A PDF retry must use the same command and the same prompt. The path is random,
+// so the digest covers the ordered original input before it gains any paths.
+// Root sends have no Worker input ID. Only a child can distinguish two otherwise identical inputs.
+func musePDFIdentity(target []string, text string, attachments []*leapmuxv1.Attachment) (string, error) {
+	encoded, err := json.Marshal(struct {
+		Target      []string
+		Text        string
+		Attachments []*leapmuxv1.Attachment
+	}{target, text, attachments})
+	if err != nil {
+		return "", fmt.Errorf("encode Muse PDF input: %w", err)
+	}
+	return fmt.Sprintf("pdf:%x", sha256.Sum256(encoded)), nil
+}
+
+// The caller holds sendMu. Reusing a prior prompt writes no new files, even if
+// the user deleted a previous upload.
+func (a *Agent) planMuseInput(prior *museUncertainInput, target []string, text string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, string, error) {
+	plan, err := providerkit.PlanPDFInput(a.opts.WorkingDir, text, attachments)
+	if err != nil || !plan.HasPDFs() {
+		return plan, "", err
+	}
+	digest, err := musePDFIdentity(target, text, attachments)
+	if err != nil {
+		return providerkit.PDFInput{}, "", err
+	}
+	if prior != nil && prior.digest == digest {
+		plan = providerkit.PDFInput{Content: prior.pdfContent, Attachments: plan.Attachments}
+	}
+	return plan, digest, nil
+}
+
 func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv1.Attachment, steerRequest *agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
@@ -264,27 +298,56 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 	if !steer && turn != "" {
 		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
 	}
-	parts, err := inputParts(text, attachments)
+	method := methodTurnStart
+	if steer {
+		method = methodTurnSteer
+	}
+	plan, digest, err := a.planMuseInput(a.uncertainInput, []string{method, id, turn}, text, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	parts, err := inputParts(plan.Content, plan.Attachments)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	params := map[string]any{"sessionId": id, "input": parts}
-	method := methodTurnStart
 	if steer {
-		method = methodTurnSteer
 		params["expectedTurnId"] = turn
 	}
-	encoded, err := json.Marshal(params)
-	if err != nil {
-		return agent.NativeInputReceipt{}, fmt.Errorf("encode the Muse input: %w", err)
+	var pdfContent string
+	if digest == "" {
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			return agent.NativeInputReceipt{}, fmt.Errorf("encode the Muse input: %w", err)
+		}
+		digest = fmt.Sprintf("%x", sha256.Sum256(encoded))
+	} else {
+		pdfContent = plan.Content
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(encoded))
 	payload, commandID, err := commandParams(params)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	if prior := a.uncertainInput; !steer && prior != nil && prior.sessionID == id && prior.digest == digest {
 		commandID = prior.commandID
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if plan.HasPDFs() {
+		a.stateMu.Lock()
+		current := a.sessionID == id && a.currentSessionState(id, state)
+		moved := state != nil && state.turnID != turn
+		a.stateMu.Unlock()
+		if !current {
+			return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		}
+		if moved {
+			if steer {
+				return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+			}
+			return agent.NativeInputReceipt{}, agent.ErrAgentBusy
+		}
 	}
 	var steerTicket providerkit.SteerTicket
 	var steerKey museSteerKey
@@ -346,7 +409,7 @@ func (a *Agent) sendInput(expected *string, text string, attachments []*leapmuxv
 		}
 		err = providerkit.ClassifyJSONRPCDeliveryError(method, err)
 		if !steer && errors.Is(err, agent.ErrDeliveryUncertain) {
-			a.uncertainInput = &museUncertainInput{sessionID: id, digest: digest, commandID: commandID}
+			a.uncertainInput = &museUncertainInput{sessionID: id, digest: digest, commandID: commandID, pdfContent: pdfContent}
 		}
 		return agent.NativeInputReceipt{}, err
 	}

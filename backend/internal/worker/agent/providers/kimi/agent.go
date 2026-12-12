@@ -167,7 +167,7 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if busy {
 		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: steerable}
 	}
-	parts, err := buildKimiContent(content, attachments, a.modelTakesImages(model))
+	parts, err := a.prepareKimiContent(content, attachments, a.modelTakesImages(model))
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -295,7 +295,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if !steerable {
 		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
 	}
-	parts, err := buildKimiContent(content, attachments, a.modelTakesImages(model))
+	parts, err := a.prepareKimiContent(content, attachments, a.modelTakesImages(model))
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -312,8 +312,17 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		return agent.NativeInputReceipt{}, err
 	}
 	ctx, cancel := context.WithTimeout(a.Context(), kimiSendWait)
-	defer cancel()
-	err = a.api.post(ctx, kimiItemPath(sessionID, "prompts", reply.PromptID, ":steer"), nil, nil)
+	var promoted struct {
+		Steered   bool     `json:"steered"`
+		PromptIDs []string `json:"prompt_ids"`
+	}
+	// Kimi promotes queued prompts in a batch. Only this submission belongs to this steer.
+	err = a.api.post(ctx, kimiSessionPath(sessionID, "/prompts:steer"),
+		map[string][]string{"prompt_ids": {reply.PromptID}}, &promoted)
+	cancel()
+	if err == nil && (!promoted.Steered || len(promoted.PromptIDs) != 1 || promoted.PromptIDs[0] != reply.PromptID) {
+		err = errors.New("the Kimi Code server did not confirm steering the submitted prompt")
+	}
 	if err == nil || a.hasObservedPrompt(submission) {
 		return receipt, nil
 	}
@@ -333,7 +342,15 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	// Withdraw it, so a caller that retries the steer cannot deliver the text
 	// twice. A withdrawal that fails leaves the delivery uncertain, and the
 	// queue must not send it again.
-	abortErr := a.api.post(ctx, kimiItemPath(sessionID, "prompts", reply.PromptID, kimiActionAbort), nil, nil)
+	var withdrawal struct {
+		Aborted bool `json:"aborted"`
+	}
+	abortCtx, cancelAbort := context.WithTimeout(a.Context(), kimiSendWait)
+	abortErr := a.api.post(abortCtx, kimiItemPath(sessionID, "prompts", reply.PromptID, kimiActionAbort), nil, &withdrawal)
+	cancelAbort()
+	if abortErr == nil && !withdrawal.Aborted {
+		abortErr = errors.New("the Kimi Code server did not confirm withdrawal of the submitted prompt")
+	}
 	if abortErr != nil {
 		if a.hasObservedPrompt(submission) {
 			return receipt, nil

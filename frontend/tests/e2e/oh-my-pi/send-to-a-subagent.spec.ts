@@ -51,7 +51,7 @@ ohMyPiTest('sends directly to a child waiting on a background job', async ({ pag
       name: 'the child waits for its open background job',
       when: {
         body: '"name":"yield"',
-        lastMessage: { role: 'tool', text: 'Backgrounded as job' },
+        lastMessage: { role: 'tool', text: 'backgrounded as leapmux-hold' },
       },
       respond: { text: waiting },
       once: true,

@@ -30,12 +30,11 @@ const ohMyPiPlugin: ProviderPlugin = {
     validateResumeHandle: ohMyPiValidateResumeHandle,
   },
   configuration: {
-    // The same policy as the worker's ValidateAttachment: omp's prompt carries text
-    // and images, and it has no field for a PDF or another binary file.
+    // The native input accepts text and images. The Worker includes PDF paths in the text.
     attachments: {
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     },

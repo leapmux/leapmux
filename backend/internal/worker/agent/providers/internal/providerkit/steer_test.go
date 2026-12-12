@@ -32,7 +32,7 @@ func TestTextOnlySteer(t *testing.T) {
 	assert.NoError(t, TextOnlySteer("Kiro", nil))
 	err := TextOnlySteer("Kiro", []agent.ClassifiedAttachment{steerTestText("probe.txt")})
 	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-	assert.Contains(t, err.Error(), "Kiro steers a running turn with text and images alone")
+	assert.Contains(t, err.Error(), "Kiro cannot steer with")
 	assert.Contains(t, err.Error(), `"probe.txt"`)
 }
 
@@ -51,9 +51,9 @@ func TestPlanSteerImagesSplitsTheImagesFromTheOtherAttachments(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []agent.ClassifiedAttachment{steerTestText("a.txt"), pdf}, others)
 	require.Len(t, images.files, 2)
-	assert.Equal(t, "shot.png", filepath.Base(images.files[0].path))
-	assert.Equal(t, "photo.jpg", filepath.Base(images.files[1].path))
-	assert.Equal(t, images.dir, filepath.Dir(images.files[0].path), "the files of one steer share its directory")
+	assert.Equal(t, "shot.png", images.files[0].leaf)
+	assert.Equal(t, "photo.jpg", images.files[1].leaf)
+	assert.Contains(t, images.Text(""), filepath.Join(images.dir, "shot.png"))
 	assert.Equal(t, filepath.Join(dir, ".leapmux", "uploads", "steer-images"), filepath.Dir(images.dir))
 	_, statErr := os.Stat(filepath.Join(dir, ".leapmux"))
 	assert.ErrorIs(t, statErr, os.ErrNotExist, "planning writes nothing")
@@ -119,7 +119,7 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 	require.NoError(t, err)
 	var names []string
 	for _, file := range images.files {
-		names = append(names, filepath.Base(file.path))
+		names = append(names, file.leaf)
 	}
 	assert.Equal(t, []string{
 		"pick-e12.png",
@@ -138,13 +138,13 @@ func TestPlanSteerImagesNamesEachFile(t *testing.T) {
 // start of the content stays there, and an image alone still makes a text.
 func TestSteerImagesText(t *testing.T) {
 	t.Parallel()
-	one := SteerImages{files: []steerImageFile{{path: "/repo/.leapmux/uploads/steer-images/x/a.png"}}}
-	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- /repo/.leapmux/uploads/steer-images/x/a.png",
+	one := SteerImages{uploadBatch{dir: filepath.FromSlash("/repo/.leapmux/uploads/steer-images/x"), files: []uploadFile{{leaf: "a.png"}}}}
+	assert.Equal(t, "/review this\n\nAttached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/steer-images/x/a.png"),
 		one.Text("/review this"))
-	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- /repo/.leapmux/uploads/steer-images/x/a.png",
+	assert.Equal(t, "Attached image, saved as a file. Read the file to see the image:\n- "+filepath.FromSlash("/repo/.leapmux/uploads/steer-images/x/a.png"),
 		one.Text(" \n"), "content of white space alone is no content")
-	two := SteerImages{files: []steerImageFile{{path: "/r/a.png"}, {path: "/r/b.png"}}}
-	assert.Equal(t, "Look.\n\nAttached images, saved as files. Read each file to see its image:\n- /r/a.png\n- /r/b.png",
+	two := SteerImages{uploadBatch{dir: filepath.FromSlash("/r"), files: []uploadFile{{leaf: "a.png"}, {leaf: "b.png"}}}}
+	assert.Equal(t, "Look.\n\nAttached images, saved as files. Read each file to see its image:\n- "+filepath.FromSlash("/r/a.png")+"\n- "+filepath.FromSlash("/r/b.png"),
 		two.Text("Look."))
 }
 
@@ -259,7 +259,7 @@ func TestSteerImageExtensionsCoverEveryImageType(t *testing.T) {
 		images, _, err := PlanSteerImages(t.TempDir(), classified)
 		require.NoError(t, err)
 		require.Len(t, images.files, 1)
-		assert.Equal(t, "shot"+extensions[0], filepath.Base(images.files[0].path), "a name without an extension takes the first one of %s", mimeType)
+		assert.Equal(t, "shot"+extensions[0], images.files[0].leaf, "a name without an extension takes the first one of %s", mimeType)
 
 		for _, extension := range extensions {
 			byName := agent.ClassifyAttachments([]*leapmuxv1.Attachment{{Filename: "shot" + extension, Data: []byte{0x89}}})
@@ -274,6 +274,45 @@ func TestSteerImageExtensionsCoverEveryImageType(t *testing.T) {
 // so the input goes in the next turn with its images.
 func TestSteerImagesWriteFailure(t *testing.T) {
 	t.Parallel()
+	for _, change := range []string{"linked category", "deleted working directory", "replaced checkout"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if change == "replaced checkout" {
+				dir = testutil.NewGitRepo(t)
+			}
+			images, _, err := PlanSteerImages(dir, []agent.ClassifiedAttachment{steerTestImage("a.png", "image/png", 1)})
+			require.NoError(t, err)
+			target := t.TempDir()
+			switch change {
+			case "linked category":
+				category := filepath.Dir(images.dir)
+				require.NoError(t, os.MkdirAll(filepath.Dir(category), 0o700))
+				if err := os.Symlink(target, category); err != nil {
+					if os.IsPermission(err) || runtime.GOOS == "windows" {
+						t.Skipf("cannot create a directory link: %v", err)
+					}
+					require.NoError(t, err)
+				}
+			case "deleted working directory":
+				require.NoError(t, os.Remove(dir))
+			case "replaced checkout":
+				require.NoError(t, os.Rename(dir, filepath.Join(target, "old")))
+				require.NoError(t, os.Mkdir(dir, 0o700))
+			}
+			assert.ErrorIs(t, images.Write(), agent.ErrSteeringUnsupported)
+			switch change {
+			case "linked category":
+				entries, err := os.ReadDir(target)
+				require.NoError(t, err)
+				assert.Empty(t, entries)
+			case "deleted working directory":
+				assert.NoDirExists(t, dir)
+			case "replaced checkout":
+				assert.NoDirExists(t, filepath.Join(dir, ".leapmux"))
+			}
+		})
+	}
 	t.Run("the directory cannot be made", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
@@ -294,7 +333,7 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 		})
 		require.NoError(t, err)
 		// Two files of one path: the second create finds the first.
-		images.files[1].path = images.files[0].path
+		images.files[1].leaf = images.files[0].leaf
 		require.ErrorIs(t, images.Write(), agent.ErrSteeringUnsupported)
 		_, statErr := os.Stat(images.dir)
 		assert.ErrorIs(t, statErr, os.ErrNotExist, "the failed steer leaves no directory")
@@ -306,7 +345,7 @@ func TestSteerImagesWriteFailure(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, images.Write())
 		require.ErrorIs(t, images.Write(), agent.ErrSteeringUnsupported, "a steer never writes into the directory of another")
-		saved, err := os.ReadFile(images.files[0].path)
+		saved, err := os.ReadFile(filepath.Join(images.dir, "a.png"))
 		require.NoError(t, err, "the rejected write keeps the existing image")
 		assert.Equal(t, images.files[0].data, saved)
 	})
@@ -333,7 +372,7 @@ func TestSteerImagesWriteConcurrently(t *testing.T) {
 	for i, images := range plans {
 		require.NoError(t, errs[i])
 		dirs[images.dir] = true
-		data, err := os.ReadFile(images.files[0].path)
+		data, err := os.ReadFile(filepath.Join(images.dir, "a.png"))
 		require.NoError(t, err)
 		assert.Equal(t, []byte{byte(i)}, data)
 	}

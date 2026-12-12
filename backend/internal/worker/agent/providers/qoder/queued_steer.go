@@ -66,6 +66,7 @@ func (a *Agent) handleQueuedSteer(sessionID, commandID, state string) bool {
 		delete(a.queuedSteers, commandID)
 		previous := a.inputReply
 		reply.started = true
+		echoed := reply.echoed
 		// A start before the preceding result can belong to a shared query.
 		reply.incomplete = previous != nil && previous.started && previous.result == nil
 		a.inputReply = reply
@@ -74,6 +75,9 @@ func (a *Agent) handleQueuedSteer(sessionID, commandID, state string) bool {
 		a.interruptRequested = false
 		a.mu.Unlock()
 		a.finishUnprovedInput(previous)
+		if echoed {
+			a.publishInputEcho(reply)
+		}
 		a.PublishTurnActive()
 	case commandDiscarded, commandCancelled:
 		delete(a.queuedSteers, commandID)

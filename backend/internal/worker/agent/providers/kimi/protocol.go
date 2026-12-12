@@ -169,8 +169,7 @@ const (
 	kimiCapabilityImageIn        = "image_in"
 )
 
-// The session action that cancels the main agent's turn, and the ones that
-// compact the context.
+// Kimi cancels a session with :cancel and withdraws a queued prompt with :abort.
 const (
 	kimiActionAbort   = ":abort"
 	kimiActionCompact = ":compact"
@@ -209,8 +208,6 @@ const kimiFeatureGoal = "goal"
 // answer: the reader clicked an option in LeapMux's own control.
 const kimiQuestionMethod = "click"
 
-// kimiRawAbortFrame is the raw frame with which a caller of SendAgentRawMessage
-// interrupts the agent. Kimi Code has no stdin protocol, so the frame is
-// LeapMux's own, and it takes its word from the session action it maps to:
-// POST /sessions/{id}:abort.
+// kimiRawAbortAction identifies the LeapMux interrupt frame. The Worker sends
+// POST /sessions/{id}:cancel to Kimi without cancelling background tasks.
 const kimiRawAbortAction = "abort"

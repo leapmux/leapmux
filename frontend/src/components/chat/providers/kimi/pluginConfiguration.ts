@@ -4,15 +4,11 @@ import { buildPlanMode } from '../../settingsGroups'
 
 /** The complete Kimi Code configuration channel, separate from registration. */
 export const kimiConfiguration: ProviderConfigurationCapability = {
-  // Text joins the prompt inline and an image travels as an image part. The server's
-  // file part hands the model a path, which states nothing about a file LeapMux holds
-  // only as bytes, so a PDF and a binary file are refused. The worker's
-  // `ValidateAttachment` states the same rule, and it also refuses an image for a model
-  // that takes none.
+  // The Worker sends text and PDF paths in the prompt and checks image support against the model.
   attachments: {
     text: true,
     image: true,
-    pdf: false,
+    pdf: true,
     audio: false,
     binary: false,
   },

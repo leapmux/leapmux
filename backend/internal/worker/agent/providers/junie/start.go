@@ -47,7 +47,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			a.clock = quartz.NewReal()
 			transcript := newJunieToolTranscript(ctx, sink, junieHome(agent.StoredSessionQuery{HomeDir: opts.HomeDir}), opts.WorkingDir)
 			return acp.Hooks{
-				Sink: transcript,
+				PDFPathPolicy: junieProvider{}.ValidateAttachment,
+				Sink:          transcript,
 				ClientCapabilityMeta: map[string]any{
 					"jetbrains": map[string]any{"air": map[string]any{
 						"version": 1, "capabilities": []string{"nativeSubagentSessions"},

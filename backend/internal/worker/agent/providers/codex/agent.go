@@ -717,7 +717,7 @@ func (a *Agent) sendInputWithTracking(expected *string, content string, attachme
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	input, err := buildCodexInputBlocks(content, agent.ClassifyAttachments(attachments))
+	input, err := a.prepareCodexInput(content, attachments, false)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -856,7 +856,7 @@ func (a *Agent) steerInput(expected *string, request agent.SteerRequest) error {
 	// Retry acceptance must wait until every earlier steer resolves.
 	a.mainTurn.steers++
 	a.Mu.Unlock()
-	input, err := buildCodexInputBlocks(request.Content, agent.ClassifyAttachments(request.Attachments))
+	input, err := a.prepareCodexInput(request.Content, request.Attachments, true)
 	var ticket providerkit.SteerTicket
 	if err == nil {
 		ticket, err = a.sendTurnSteer(threadID, turnID, input, request, expected != nil)
@@ -914,6 +914,31 @@ func (a *Agent) turnInputRetainedLocked(turnID string) bool {
 	return a.mainTurn.id == turnID && len(a.mainTurn.input) > 0
 }
 
+func (a *Agent) prepareCodexInput(content string, attachments []*leapmuxv1.Attachment, steer bool) ([]map[string]any, error) {
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	if err != nil {
+		return nil, err
+	}
+	input, err := buildCodexInputBlocks(plan.Content, agent.ClassifyAttachments(plan.Attachments))
+	if err != nil {
+		return nil, err
+	}
+	if plan.HasPDFs() {
+		// Reject a known model mismatch before writing. Dispatch rechecks the model under its lock.
+		a.Mu.Lock()
+		model := a.model
+		if steer {
+			model = a.mainTurn.model
+		}
+		err = a.validateCodexAudioInputLocked(input, model)
+		a.Mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return input, plan.Write()
+}
+
 // buildCodexInputBlocks converts text + classified attachments into Codex's
 // input format. Images and audio use data URIs; text attachments are inlined.
 func buildCodexInputBlocks(content string, classified []agent.ClassifiedAttachment) ([]map[string]interface{}, error) {
@@ -944,7 +969,7 @@ func buildCodexInputBlocks(content string, classified []agent.ClassifiedAttachme
 				"url":  providerkit.EncodeDataURI(attachment.MIMEType, attachment.Data),
 			})
 		case contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary:
-			// Validation above refuses kinds with no native input representation.
+			return nil, providerkit.ValidateTextAndImageAttachment("codex", attachment)
 		}
 	}
 	return input, nil

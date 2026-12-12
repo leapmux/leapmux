@@ -3,7 +3,10 @@ package ohmypi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1263,4 +1266,43 @@ func TestReusedSubagentRevivesRowAndWritesDistinctReport(t *testing.T) {
 	require.Len(t, reports, 2, "Job 2 report uses a distinct ReportID")
 	assert.Equal(t, "First answer.", reports[0]["text"])
 	assert.Equal(t, "Second answer.", reports[1]["text"])
+}
+
+func TestPDFChildDelivery(t *testing.T) {
+	t.Parallel()
+	for _, active := range []bool{false, true} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("active=%t/mixed=%t", active, mixed), func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				a := r.agent
+				a.workingDir = t.TempDir()
+				a.steerBridge = ompSteerBridge{Capability: "pdf", ChildPrefix: "child:"}
+				r.emit(`{"type":"available_commands_update","commands":[{"name":"pdf","source":"extension"}]}`, frameTaskStart, frameStarted)
+				key := subagentRowKey(a.sessionID, "Probe")
+				if active {
+					r.emit(subagentEvent("Probe", `{"type":"agent_start"}`))
+				}
+				send := func(text string, files []*leapmuxv1.Attachment) error {
+					if active {
+						_, err := a.SteerChildInput(key, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+						return err
+					}
+					_, err := a.SendChildInput(key, agent.ChildInput{Content: text, Attachments: files, InputID: "input"})
+					return err
+				}
+				require.Error(t, send("", []*leapmuxv1.Attachment{agenttest.PDFAttachment(), {Filename: "shot.png", Data: []byte{1}}}))
+				require.NoDirExists(t, filepath.Join(a.workingDir, ".leapmux"))
+				agenttest.PDFDispatch(t, a.workingDir, mixed, send)
+				calls := r.commandsOfType(CommandSteerSubagent)
+				require.Len(t, calls, 1)
+				assert.Equal(t, "Probe", calls[0].Payload["subagentId"])
+				text := calls[0].Payload["message"].(string)
+				require.NoError(t, agenttest.CheckPDFPrompt(a.workingDir, text))
+				assert.True(t, strings.HasPrefix(text, "child:"))
+				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
+				assert.Empty(t, r.commandsOfType(CommandPrompt))
+			})
+		}
+	}
 }

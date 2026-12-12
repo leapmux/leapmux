@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -359,4 +360,42 @@ func TestLettaSendInputClassifiesWriteFailures(t *testing.T) {
 		require.Error(t, err)
 		assert.False(t, errors.As(err, &writeErr))
 	})
+}
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprint(mixed), func(t *testing.T) {
+			t.Parallel()
+			fake, a := newFakeAppServerWithServices(t, agent.NewProviderServices(&agenttest.ControlSink{}), nil)
+			a.workingDir = t.TempDir()
+			a.HandleOutput([]byte(lettaLiveRuntimeStartResponse))
+			pdf := []*leapmuxv1.Attachment{agenttest.PDFAttachment()}
+			_, err := a.SendInputForSession("old", "", pdf)
+			require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+			assert.False(t, a.SupportsSteering())
+			require.ErrorIs(t, agenttest.SteerInput(a, agent.SteerRequest{Attachments: pdf}), agent.ErrSteeringUnsupported)
+			var receipt agent.NativeInputReceipt
+			agenttest.PDFDispatch(t, a.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+				if text != "" {
+					text = "/compact"
+				}
+				receipt, err = a.SendInputForSession(a.runtime().ConversationID, text, files)
+				return err
+			})
+			payload := fake.nextCommand(t)["payload"].(map[string]any)
+			require.NotEmpty(t, receipt.InputID)
+			assert.Equal(t, receipt.InputID, sentClientMessageID(t, payload))
+			blocks := payload["messages"].([]any)[0].(map[string]any)["content"].([]any)
+			text := blocks[0].(map[string]any)["text"].(string)
+			require.NoError(t, agenttest.CheckPDFPrompt(a.workingDir, text))
+			if mixed {
+				require.Len(t, blocks, 2)
+				assert.Contains(t, text, "/compact")
+				assert.Equal(t, "KEEP_TEXT", blocks[1].(map[string]any)["text"])
+			} else {
+				require.Len(t, blocks, 1)
+			}
+		})
+	}
 }

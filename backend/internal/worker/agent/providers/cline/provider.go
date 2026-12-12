@@ -121,7 +121,7 @@ func (clineProvider) ResolveControlResponse(ctx agent.ControlResponseContext) ag
 	return resolveControlResponse(ctx)
 }
 
-// ValidateAttachment accepts text and images. See attachments.go for what Cline
+// ValidateAttachment accepts text, images and PDFs delivered by path. See attachments.go for what Cline
 // refuses. The browser plugin's attachment policy states the same rule.
 func (clineProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
 	if err := (agent.ProviderDefaults{}).ValidateAttachment(attachment); err != nil {

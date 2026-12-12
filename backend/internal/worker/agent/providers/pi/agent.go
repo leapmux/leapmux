@@ -330,7 +330,24 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 		return a.preparePiCompact(instructions, attachments)
 	}
 
-	payload, text := piPromptPayload(content, attachments, steer)
+	if len(attachments) > 0 && a.isPiExtensionCommand(content) {
+		for _, att := range agent.ClassifyAttachments(attachments) {
+			if att.Kind == contracts.AttachmentMediaKindPdf {
+				return dispatch, fmt.Errorf("a Pi extension command cannot receive PDF attachment %q", att.Filename)
+			}
+		}
+	}
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	if err != nil {
+		return dispatch, err
+	}
+	if err := plan.ValidateRemaining(piProvider{}.ValidateAttachment); err != nil {
+		return dispatch, err
+	}
+	payload, text := piPromptPayload(plan.Content, plan.Attachments, steer)
+	if err := plan.Write(); err != nil {
+		return dispatch, err
+	}
 	if steer {
 		if identifiedSteer && !a.isPiExtensionCommand(text) {
 			return a.prepareIdentifiedPiSteer(sessionID, *steerReq, payload, text)

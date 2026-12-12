@@ -302,7 +302,7 @@ func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.C
 	if busy {
 		return agent.ChildInputResult{StartsTurn: true}, &agent.AgentBusyError{Err: agent.ErrAgentBusy}
 	}
-	parts, err := buildKimiContent(input.Content, input.Attachments, a.modelTakesImages(model))
+	parts, err := a.prepareKimiContent(input.Content, input.Attachments, a.modelTakesImages(model))
 	if err != nil {
 		return agent.ChildInputResult{StartsTurn: true}, err
 	}

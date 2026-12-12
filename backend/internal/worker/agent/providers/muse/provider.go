@@ -24,6 +24,9 @@ type museProvider struct {
 }
 
 func (museProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	return providerkit.ValidateTextAndImageAttachment("Muse Code MSP", attachment)
 }
 func (museProvider) ChildCapabilities(optionmap.Map) agent.ChildCapabilities {

@@ -2717,7 +2717,6 @@ describe('spawnSubagentToolCall background flag', () => {
       expect(call.arguments).toEqual({
         description: request.description,
         prompt: request.prompt,
-        harness: 'letta',
         fork_context: false,
       })
     }
@@ -2755,8 +2754,18 @@ describe('spawnSubagentBatchToolCall', () => {
       arguments: {
         context: 'Count the files\nList the files',
         tasks: [
-          { name: 'count_the_files', agent: 'task', task: 'Count.' },
-          { name: 'list_the_files', agent: 'task', task: 'List.' },
+          {
+            name: 'count_the_files',
+            agent: 'task',
+            task: 'Count.',
+            outputSchema: { type: 'string' },
+          },
+          {
+            name: 'list_the_files',
+            agent: 'task',
+            task: 'List.',
+            outputSchema: { type: 'string' },
+          },
         ],
       },
     })
@@ -3237,7 +3246,12 @@ describe('the Oh My Pi tool vocabulary', () => {
       arguments: {
         context: 'Run the fruit task',
         tasks: [
-          { name: 'run_the_fruit_task', agent: 'task', task: 'List three fruits.' },
+          {
+            name: 'run_the_fruit_task',
+            agent: 'task',
+            task: 'List three fruits.',
+            outputSchema: { type: 'string' },
+          },
         ],
       },
     })

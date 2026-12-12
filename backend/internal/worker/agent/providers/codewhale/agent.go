@@ -244,8 +244,15 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 		return agent.NativeInputReceipt{}, fmt.Errorf("%w: %s", agent.ErrAgentBusy, turnID)
 	}
 
-	prompt, images, err := buildTurnInput(content, agent.ClassifyAttachments(attachments), imageInput)
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
 	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	prompt, images, err := buildTurnInput(plan.Content, agent.ClassifyAttachments(plan.Attachments), imageInput)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	if err := plan.Write(); err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	// Auto states Codewhale's own `auto` tier, which overrides the configuration.
@@ -320,12 +327,19 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if threadID == "" || turnID == "" {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
-	prompt, images, err := buildTurnInput(content, agent.ClassifyAttachments(attachments), imageInputSupported)
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	if err != nil {
+		return agent.NativeInputReceipt{}, err
+	}
+	prompt, images, err := buildTurnInput(plan.Content, agent.ClassifyAttachments(plan.Attachments), imageInputSupported)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
 	if len(images) > 0 {
 		return agent.NativeInputReceipt{}, fmt.Errorf("the Codewhale runtime cannot add an image to a running turn; send it as a new message")
+	}
+	if err := plan.Write(); err != nil {
+		return agent.NativeInputReceipt{}, err
 	}
 	// A control reply or untracked caller already holds a transcript row and carries no dispatch attempt.
 	tracked := request.InputID != "" && request.AttemptID != ""

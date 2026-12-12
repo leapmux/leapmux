@@ -51,7 +51,7 @@ func TestKimiPaths(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, "/api/v1/sessions/session_1/profile", kimiSessionPath("session_1", "/profile"))
-	assert.Equal(t, "/api/v1/sessions/session_1:abort", kimiSessionPath("session_1", kimiActionAbort))
+	assert.Equal(t, "/api/v1/sessions/session_1:cancel", kimiSessionPath("session_1", kimiActionCancel))
 	assert.Equal(t, "/api/v1/sessions/session_1/tasks/task_1:cancel", kimiItemPath("session_1", "tasks", "task_1", kimiActionCancel))
 	assert.Equal(t, "/api/v1/sessions/session_1/interactions/a_1", kimiItemPath("session_1", "interactions", "a_1", ""))
 }

@@ -7,6 +7,16 @@ import { qoderNeedsRequest, qoderSpanRole } from './spanRole'
 import '~/components/chat/providers'
 
 describe('qoder plugin', () => {
+  it('accepts PDFs and keeps audio and arbitrary binaries disabled', () => {
+    expect(providerFor(AgentProvider.QODER)?.configuration?.attachments).toEqual({
+      text: true,
+      image: true,
+      pdf: true,
+      audio: false,
+      binary: false,
+    })
+  })
+
   it('identifies a stored compaction start only for the shared history filter', () => {
     const read = providerFor(AgentProvider.QODER)?.transcript.compactionStart
     expect(read?.({ type: QODER_FRAME_KIND.System, subtype: QODER_SYSTEM_SUBTYPE.Status, status: 'compacting' })).toBe(true)

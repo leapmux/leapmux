@@ -45,13 +45,10 @@ const (
 	grokUpdateTaskCompleted       = "task_completed"
 )
 
-// grokKnownTwinNotifications lists every `_x.ai/` notification method of the
-// 1.0.62 binary that carries no conversation: the MCP inventory and its
-// per-server lifecycle, and the session store's own load, update, upsert and
-// close twins. Derived from the notification senders of the `xai-grok-shell`
-// binary and checked against .tmp/verify-acp7/grok-1.0.62.strings. A method
-// absent here persists raw when its session is served.
+// grokKnownTwinNotifications identifies Grok's catalog, MCP and session store
+// notifications. They carry no conversation. Unknown methods still reach the transcript.
 var grokKnownTwinNotifications = map[string]bool{
+	"_x.ai/models/update":           true,
 	"_x.ai/mcp/auth_trigger":        true,
 	"_x.ai/mcp/bearer":              true,
 	"_x.ai/mcp/delete":              true,

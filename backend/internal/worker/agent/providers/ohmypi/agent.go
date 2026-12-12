@@ -252,7 +252,14 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	isPrompt := sessionID != "" && !strings.HasPrefix(strings.TrimSpace(content), "/")
 	trackReply := !steer && isPrompt
 	identifySteer := steer && isPrompt && bridgeReady && steerReq.InputID != "" && steerReq.AttemptID != ""
-	payload := promptPayload(content, attachments)
+	plan, err := a.planOMPInput(content, attachments)
+	if err != nil {
+		return receipt, err
+	}
+	payload := promptPayload(plan.Content, plan.Attachments)
+	if err := plan.Write(); err != nil {
+		return receipt, err
+	}
 	if identifySteer {
 		return a.sendIdentifiedSteerLocked(sessionID, *steerReq, payload)
 	}
@@ -519,11 +526,18 @@ func promptInvokesAgent(data json.RawMessage) bool {
 	return *result.AgentInvoked
 }
 
-// promptPayload builds the `message` and `images` of a prompt.
-//
-// omp's prompt carries text and images. A text attachment is inlined into the
-// message; ValidateAttachment refuses a PDF and a binary file before they reach
-// this, because omp has no field for them.
+func (a *Agent) planOMPInput(content string, attachments []*leapmuxv1.Attachment) (providerkit.PDFInput, error) {
+	plan, err := providerkit.PlanPDFInput(a.workingDir, content, attachments)
+	if err != nil {
+		return providerkit.PDFInput{}, err
+	}
+	if err := plan.ValidateRemaining(ompProvider{}.ValidateAttachment); err != nil {
+		return providerkit.PDFInput{}, err
+	}
+	return plan, nil
+}
+
+// promptPayload builds the native message and images after PDF preparation.
 func promptPayload(content string, attachments []*leapmuxv1.Attachment) map[string]any {
 	var message strings.Builder
 	message.WriteString(content)
@@ -542,7 +556,7 @@ func promptPayload(content string, attachments []*leapmuxv1.Attachment) map[stri
 				"mimeType": attachment.MIMEType,
 			})
 		case contracts.AttachmentMediaKindPdf, contracts.AttachmentMediaKindBinary, contracts.AttachmentMediaKindAudio:
-			// ValidateAttachment refused these before the queue accepted them.
+			// PDF paths already appear in the message. Native validation excludes other unsupported files.
 		}
 	}
 	payload := map[string]any{"message": message.String()}

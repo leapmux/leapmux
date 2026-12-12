@@ -44,7 +44,7 @@ export function lettaChildLaunch(request: MockModelRequestRecord, spawnCallId: s
   if (call.name !== 'Agent')
     throw new Error('The Letta child receipt contains no unique actual Agent call.')
   const input = call.arguments
-  if (!isObject(input) || typeof input.description !== 'string' || input.description.trim() === '' || typeof input.prompt !== 'string' || input.prompt.trim() === '' || input.harness !== 'letta' || input.fork_context !== false || Object.hasOwn(input, 'subagent_type'))
+  if (!isObject(input) || typeof input.description !== 'string' || input.description.trim() === '' || typeof input.prompt !== 'string' || input.prompt.trim() === '' || Object.hasOwn(input, 'harness') || input.fork_context !== false || Object.hasOwn(input, 'subagent_type'))
     throw new Error('The Letta Agent call contains invalid child arguments.')
   const result = nativeToolResult(request, spawnCallId)
   const tasks = [
@@ -108,10 +108,10 @@ export function lettaChildNoticeRule(launch: LettaChildLaunch, childId: string, 
   }(?: runtime_session_id=[^\\s<>]+)?`
   const usage = '(?:\\n<usage>(?:total_tokens: \\d+(?:\\ntool_uses: \\d+)?(?:\\nduration_ms: \\d+)?|tool_uses: \\d+(?:\\nduration_ms: \\d+)?|duration_ms: \\d+)</usage>)?'
   const envelope = '^<task-notification>\\n'
-    + `<task-id>${escapeRegExp(launch.taskId)}</task-id>\\n<status>completed</status>\\n`
+    + `<task-id>${escapeRegExp(launch.taskId)}</task-id>\\n<seq>\\d+</seq>\\n<status>completed</status>\\n`
     + `<summary>${escapeRegExp(encodeNativeXmlText(`Agent "${options.description}" completed`))}</summary>\\n`
-    + `<result>${header}\\n\\n(?=[^<]*${escapeRegExp(encodeNativeXmlText(options.report))})[^<]*</result>${usage}\\n</task-notification>\\n`
-    + `Full transcript available at: ${escapeRegExp(launch.outputFile)}$`
+    + `<result>${header}\\n\\n(?=[^<]*${escapeRegExp(encodeNativeXmlText(options.report))})[^<]*</result>${usage}\\n`
+    + `<transcript>${escapeRegExp(encodeNativeXmlText(launch.outputFile))}</transcript>\\n</task-notification>$`
   return {
     name: options.name,
     when: {

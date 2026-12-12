@@ -118,7 +118,7 @@ func buildUserLine(content string, attachments []*leapmuxv1.Attachment, steer bo
 				Source:     &ampSourceEstimate{Type: imageSourceBase64, MediaType: mediaType, Data: data},
 			})
 		default:
-			// ValidateAttachment refused these before the queue accepted them.
+			// The native line must never receive an unprepared PDF or another binary.
 			return nil, providerkit.ValidateTextAndImageAttachment("Amp", attachment)
 		}
 	}
@@ -148,12 +148,11 @@ func countImages(attachments []*leapmuxv1.Attachment) int {
 	return count
 }
 
-// validateAttachment is the policy that ValidateAttachment states: text and
-// images, and no PDF or other binary file, because Amp's stdin line carries
-// text and image blocks alone. An image must be one Amp can read and one that
-// fits in a line by itself.
+// validateAttachment accepts text, images and saved PDFs. Each image must fit in one input line.
 func validateAttachment(attachment agent.ClassifiedAttachment) error {
 	switch attachment.Kind {
+	case contracts.AttachmentMediaKindPdf:
+		return providerkit.ValidatePDFFile(attachment)
 	case contracts.AttachmentMediaKindText:
 		return nil
 	case contracts.AttachmentMediaKindImage:

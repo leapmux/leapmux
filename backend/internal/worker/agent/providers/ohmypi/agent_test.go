@@ -1003,3 +1003,38 @@ func TestSendInputSteerRoutingFallsBackToLegacyWhenBridgeReady(t *testing.T) {
 		})
 	}
 }
+
+func TestPDFPathDelivery(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"send", "legacy", "bridge"} {
+		for _, mixed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/mixed=%t", mode, mixed), func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t)
+				r.agent.workingDir = t.TempDir()
+				_, err := r.agent.SendInputForSession("old", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
+				if mode == "bridge" {
+					r.agent.steerBridge = ompSteerBridge{Capability: "pdf", Prefix: "bridge:"}
+					r.emit(`{"type":"available_commands_update","commands":[{"name":"pdf","source":"extension"}]}`)
+				}
+				if mode != "send" {
+					r.emit(`{"type":"agent_start"}`)
+				}
+				agenttest.PDFDispatch(t, r.agent.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+					if mode == "send" {
+						_, err := r.agent.SendInputForSession(r.agent.sessionID, text, files)
+						return err
+					}
+					return agenttest.SteerInput(r.agent, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+				})
+				calls := r.commandsOfType(CommandPrompt)
+				require.Len(t, calls, 1)
+				text := calls[0].Payload["message"].(string)
+				require.NoError(t, agenttest.CheckPDFPrompt(r.agent.workingDir, text))
+				assert.Equal(t, mixed, strings.Contains(text, "KEEP_TEXT"))
+				assert.Equal(t, mode == "bridge", strings.HasPrefix(text, "bridge:"))
+			})
+		}
+	}
+}

@@ -11,7 +11,7 @@ describe('junie provider', () => {
   describeACPProviderBasics(AgentProvider.JUNIE, {
     text: true,
     image: true,
-    pdf: false,
+    pdf: true,
     audio: false,
     binary: false,
   })

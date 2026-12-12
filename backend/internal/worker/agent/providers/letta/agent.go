@@ -235,10 +235,15 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	args, compact := lettaCompactArguments(content)
 	compact = compact && len(attachments) == 0
 	var payload []any
+	var plan providerkit.PDFInput
 	var clientMessageID string
 	if !compact {
 		var err error
-		payload, clientMessageID, err = buildUserMessages(content, attachments)
+		plan, err = providerkit.PlanPDFInput(a.workingDir, content, attachments)
+		if err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+		payload, clientMessageID, err = buildUserMessages(plan.Content, plan.Attachments)
 		if err != nil {
 			return agent.NativeInputReceipt{}, err
 		}
@@ -248,24 +253,26 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	defer a.sendMu.Unlock()
 
 	a.Mu.Lock()
-	if err := providerkit.CheckInputSession(expected, a.conversationID); err != nil {
+	scope, err := a.inputScopeLocked(expected)
+	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
 	}
-	if a.StoppedLocked() {
+	if plan.HasPDFs() {
 		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, errAgentStopped
-	}
-	if a.turnActive {
-		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
-	}
-	scope := runtimeScope{AgentID: a.agentID, ConversationID: a.conversationID}
-	// A scope-less input is not a delivery the server can refuse: it is
-	// dropped with no reply at all. Fail it here instead.
-	if scope.AgentID == "" || scope.ConversationID == "" {
-		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, errors.New("the worker cannot send input before the Letta runtime identity arrives")
+		if err := plan.Write(); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+		a.Mu.Lock()
+		current, err := a.inputScopeLocked(&scope.ConversationID)
+		if err != nil {
+			a.Mu.Unlock()
+			return agent.NativeInputReceipt{}, err
+		}
+		if current != scope {
+			a.Mu.Unlock()
+			return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		}
 	}
 
 	var cmd lettaCommand
@@ -324,6 +331,26 @@ func (a *Agent) createMessageCommand(scope runtimeScope, messages []any) lettaCo
 	return cmd
 }
 
+func (a *Agent) inputScopeLocked(expected *string) (runtimeScope, error) {
+	if err := providerkit.CheckInputSession(expected, a.conversationID); err != nil {
+		return runtimeScope{}, err
+	}
+	if a.StoppedLocked() {
+		return runtimeScope{}, errAgentStopped
+	}
+	if a.turnActive {
+		return runtimeScope{}, agent.ErrAgentBusy
+	}
+	scope := runtimeScope{AgentID: a.agentID, ConversationID: a.conversationID}
+	// A scope-less input is not a delivery the server can refuse: it is
+	// dropped with no reply at all. Fail it here instead.
+	if scope.AgentID == "" || scope.ConversationID == "" {
+		return runtimeScope{}, errors.New("the worker cannot send input before the Letta runtime identity arrives")
+	}
+
+	return scope, nil
+}
+
 // runtime returns the ConversationRuntimeScope of this conversation.
 func (a *Agent) runtime() runtimeScope {
 	a.Mu.Lock()
@@ -341,6 +368,9 @@ func buildUserMessages(content string, attachments []*leapmuxv1.Attachment) ([]a
 		blocks = append(blocks, map[string]any{"type": "text", "text": text})
 	}
 	for _, attachment := range agent.ClassifyAttachments(attachments) {
+		if attachment.Kind == contracts.AttachmentMediaKindPdf {
+			return nil, "", fmt.Errorf("the Letta message needs a saved path for PDF %q", attachment.Filename)
+		}
 		if err := (lettaProvider{}).ValidateAttachment(attachment); err != nil {
 			return nil, "", err
 		}

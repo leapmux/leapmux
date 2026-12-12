@@ -17,8 +17,11 @@ type piProvider struct {
 	agent.ProviderDefaults
 }
 
-// Pi accepts text and image blocks. Its input cannot represent PDF or binary attachments.
+// Pi accepts native text and image blocks. A PDF reaches Pi as an uploaded file path.
 func (piProvider) ValidateAttachment(attachment agent.ClassifiedAttachment) error {
+	if attachment.Kind == contracts.AttachmentMediaKindPdf {
+		return providerkit.ValidatePDFFile(attachment)
+	}
 	return providerkit.ValidateTextAndImageAttachment("pi", attachment)
 }
 

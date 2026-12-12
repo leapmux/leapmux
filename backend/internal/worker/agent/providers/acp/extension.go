@@ -386,6 +386,9 @@ type Hooks struct {
 	// when the host offers none, sets it: Gemini CLI then creates a new file,
 	// which it cannot do through the host.
 	DisableHostFileSystem bool
+	// PDFPathPolicy opts into Worker PDF paths and validates any files delivered alongside them.
+	PDFPathPolicy func(agent.ClassifiedAttachment) error
+
 	// PreparePrompt validates or converts blocks for the explicit target session.
 	// It receives read-only classified attachments and their mutable prompt blocks.
 	// It runs for root and child prompts under sessionMu, before any native write.

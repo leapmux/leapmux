@@ -3,12 +3,16 @@ package acp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -205,4 +209,67 @@ func TestRootPromptTransportReceivesTypedPreparedPromptLazily(t *testing.T) {
 	assert.Equal(t, "text", seen.Blocks[0]["type"])
 	assert.Equal(t, "image", seen.Blocks[1]["type"])
 	assert.Contains(t, out.String(), `"method":"session/prompt"`, "returning nil sender falls back to ACP MarshalParams")
+}
+
+func TestPDFPromptPreparation(t *testing.T) {
+	t.Parallel()
+	for _, session := range []bool{false, true} {
+		t.Run(fmt.Sprintf("session=%t", session), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			out := &agenttest.Stdin{}
+			b, _ := newACPTurnBase(t, out)
+			b.SetWorkingDirForTest(dir)
+			pdf := agenttest.PDFAttachment()
+			send := func(files ...*leapmuxv1.Attachment) error {
+				if session {
+					_, err := b.SendInputForSession("session-1", "Read.", files)
+					return err
+				}
+				return agenttest.SendInput(b, "Read.", files)
+			}
+			files := []*leapmuxv1.Attachment{pdf, {Filename: "img.png", Data: []byte{1}}, {Filename: "a.txt", Data: []byte("body")}}
+			original, err := b.preparePromptBlocks("session-1", "Read.", files)
+			require.NoError(t, err)
+			require.Len(t, original, 4)
+			assert.Equal(t, "JVBERgD/", original[1]["resource"].(map[string]any)["blob"])
+			b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
+				if att.Kind == contracts.AttachmentMediaKindPdf {
+					return providerkit.ValidatePDFFile(att)
+				}
+				return providerkit.ValidateTextAndImageAttachment("test", att)
+			}
+			_, err = b.SendInputForSession("stale", "Read.", files)
+			require.Error(t, err)
+			require.ErrorContains(t, send(pdf, agenttest.BinaryAttachment()), "archive.bin")
+			require.ErrorContains(t, send(&leapmuxv1.Attachment{Filename: "empty.pdf"}), "empty.pdf")
+			root := filepath.Join(dir, ".leapmux")
+			refusal := errors.New("invalid prompt")
+			b.hooks.PreparePrompt = func(_ string, input []agent.ClassifiedAttachment, blocks []map[string]any) error {
+				assert.Equal(t, agent.ClassifyAttachments(files), input)
+				assert.Len(t, blocks, 3)
+				assert.NoDirExists(t, root)
+				return refusal
+			}
+			require.ErrorIs(t, send(files...), refusal)
+			b.hooks.PreparePrompt = nil
+			require.NoError(t, os.WriteFile(root, nil, 0o600))
+			require.Error(t, send(files...))
+			require.False(t, b.PromptActive())
+			assert.Empty(t, out.String())
+			require.NoError(t, os.Remove(root))
+			require.NoError(t, send(files...))
+			var frame struct {
+				Params struct {
+					Prompt []map[string]any `json:"prompt"`
+				} `json:"params"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(out.String()), &frame))
+			blocks := frame.Params.Prompt
+			require.Len(t, blocks, 3)
+			require.NoError(t, agenttest.CheckPDFPrompt(dir, blocks[0]["text"].(string)))
+			assert.Equal(t, "image", blocks[1]["type"])
+			assert.Equal(t, "body", blocks[2]["resource"].(map[string]any)["text"])
+		})
+	}
 }

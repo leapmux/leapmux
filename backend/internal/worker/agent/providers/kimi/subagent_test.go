@@ -365,11 +365,26 @@ func TestKimiChildRouting(t *testing.T) {
 		assert.True(t, rig.agent.ActiveChildTurnState("session_1/agent-0").Active)
 	})
 
-	t.Run("a message with a PDF is refused before it posts", func(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("child PDF mixed=%t", mixed), func(t *testing.T) {
+			t.Parallel()
+			rig := newLinkedRig(t)
+			rig.agent.workingDir = t.TempDir()
+			const key = "session_1/agent-0"
+			_, err := rig.agent.SteerChildInput(key, agent.SteerRequest{Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+			require.ErrorIs(t, err, agent.ErrChildOperationUnsupported)
+			finishChild(t, rig)
+			agenttest.PDFDispatch(t, rig.agent.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
+				return agenttest.SendChildInput(rig.agent, key, agent.ChildInput{Content: text, Attachments: files})
+			})
+			checkKimiPDF(t, rig, mixed, "agent-0")
+		})
+	}
+	t.Run("a message with an empty PDF is refused before it posts", func(t *testing.T) {
 		t.Parallel()
 		rig := newLinkedRig(t)
 		finishChild(t, rig)
-		err := agenttest.SendChildInput(rig.agent, "session_1/agent-0", agent.ChildInput{Content: "Read this.", Attachments: []*leapmuxv1.Attachment{{Filename: "a.pdf", MimeType: "application/pdf", Data: []byte("%PDF")}}})
+		err := agenttest.SendChildInput(rig.agent, "session_1/agent-0", agent.ChildInput{Content: "Read this.", Attachments: []*leapmuxv1.Attachment{{Filename: "a.pdf", MimeType: "application/pdf"}}})
 		require.ErrorContains(t, err, "PDF")
 		assert.Empty(t, rig.fake.requestsTo("POST "+kimiSessionPath("session_1", "/prompts")))
 	})

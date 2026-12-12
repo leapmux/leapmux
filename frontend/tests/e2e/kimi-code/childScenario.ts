@@ -2,19 +2,12 @@ import type { Page } from '@playwright/test'
 import type { MockModelMatcher, MockModelPattern } from '../helpers/mockModelScript'
 import { applyPermissionPreset, expectSettingsChip, waitForSettingsHydrated } from '../helpers/ui'
 
-/** The native child reminder remains in history when a later user turn follows it. */
-export const KIMI_SUBAGENT_REMINDER = 'You are running as a subagent:'
+/** Kimi identifies the child in the system message of each request. */
+export const KIMI_SUBAGENT_REMINDER = 'You are a subagent; the main agent is your caller'
 
 /** Match the own turn of a Kimi Code child whose request body matches `body`. */
 export function kimiChildTurn(body: MockModelPattern): MockModelMatcher {
-  return {
-    body: [
-      KIMI_SUBAGENT_REMINDER,
-      ...(Array.isArray(body)
-        ? body
-        : [body]),
-    ],
-  }
+  return { system: KIMI_SUBAGENT_REMINDER, body }
 }
 
 /**

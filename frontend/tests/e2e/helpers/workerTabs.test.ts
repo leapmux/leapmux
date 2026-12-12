@@ -8,6 +8,7 @@ import { TerminalStatus, WorkerTerminalService } from '~/generated/proto/leapmux
 import { WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { fakeTabCloseChannel } from '~/test-support/fakeTabCloseChannel'
 import { callHub, getTestChannel } from './api'
+import { mintCLITokenForAdmin, runCLI } from './cli'
 import {
   agentStatusViaAPI,
   closeAgentViaAPI,
@@ -27,6 +28,10 @@ import {
   waitForWorkerTabTitle,
 } from './workerTabs'
 
+vi.mock('./cli', () => ({
+  mintCLITokenForAdmin: vi.fn(),
+  runCLI: vi.fn(),
+}))
 vi.mock('./api', () => ({
   API_POLL_INTERVAL_MS: 1,
   callHub: vi.fn(),
@@ -642,12 +647,16 @@ describe('pushBranchViaAPI', () => {
 
 describe('closeNativeAgentAndWait', () => {
   const context = { leapmuxServer: server } as unknown as Parameters<typeof closeNativeAgentAndWait>[0]
-  const verdict = {
-    worktreePath: '',
-    worktreeId: '',
-    failureMessage: '',
-    failureDetail: '',
+  const credential = {
+    path: 'test',
+    hubURL: server.hubUrl,
+    bearer: 'test',
+    userID: 'admin',
   }
+  beforeEach(() => {
+    vi.mocked(mintCLITokenForAdmin).mockReset().mockResolvedValue(credential)
+    vi.mocked(runCLI).mockReset().mockResolvedValue({ id: 'a-1', tombstoned: true })
+  })
 
   it('closes the agent and waits until the Worker no longer lists it', async () => {
     const listed = vi.fn()
@@ -657,15 +666,18 @@ describe('closeNativeAgentAndWait', () => {
         ],
       })
       .mockResolvedValue({ agents: [] })
-    callWorker.mockImplementation(async (_workerId: string, method: DescMethod) => method === WorkerTabService.method.closeTab
-      ? verdict
-      : listed())
+    callWorker.mockImplementation(listed)
     await closeNativeAgentAndWait(context, 'a-1')
-    expect(callWorker).toHaveBeenNthCalledWith(1, 'worker', WorkerTabService.method.closeTab, {
-      tab: { tabType: TabType.AGENT, tabId: 'a-1' },
-      worktreeAction: WorktreeAction.KEEP,
-      closeId: expect.any(String),
-    })
+    expect(mintCLITokenForAdmin).toHaveBeenCalledWith(server)
+    expect(runCLI).toHaveBeenCalledExactlyOnceWith(credential, [
+      'tab',
+      'close',
+      'a-1',
+      '--allow-busy',
+      '--worktree',
+      'keep',
+    ])
+    expect(vi.mocked(runCLI).mock.invocationCallOrder[0]).toBeLessThan(callWorker.mock.invocationCallOrder[0]!)
     expect(callWorker).toHaveBeenCalledWith('worker', WorkerAgentService.method.listAgents, {
       tabIds: ['a-1'],
     })
@@ -676,39 +688,53 @@ describe('closeNativeAgentAndWait', () => {
     const listed = vi.fn()
       .mockRejectedValueOnce(new Error('The Worker channel reconnects.'))
       .mockResolvedValue({ agents: [] })
-    callWorker.mockImplementation(async (_workerId: string, method: DescMethod) => method === WorkerTabService.method.closeTab
-      ? verdict
-      : listed())
+    callWorker.mockImplementation(listed)
     await closeNativeAgentAndWait(context, 'a-1')
     expect(listed).toHaveBeenCalledTimes(2)
   })
 
-  it('throws the Worker refusal with its message and detail, and does not wait', async () => {
-    callWorker.mockResolvedValue({
-      worktreePath: '',
-      worktreeId: '',
-      failureMessage: 'Failed to close agent',
-      failureDetail: 'database is locked',
-    })
-    await expect(closeNativeAgentAndWait(context, 'a-1')).rejects.toThrow('The Worker refused to close agent a-1: Failed to close agent (database is locked)')
-    expect(callWorker).toHaveBeenCalledOnce()
+  it.each([
+    [
+      { id: 'a-1', tombstoned: false },
+      'retirement',
+    ],
+    [
+      { id: 'a-2', tombstoned: true },
+      'retirement',
+    ],
+    [
+      { id: 'a-1', tombstoned: true, worker_close_error: 'offline' },
+      'offline',
+    ],
+    [
+      {
+        id: 'a-1',
+        tombstoned: true,
+        worker_close_failure: 'Failed to close agent',
+        worker_close_failure_detail: 'database is locked',
+      },
+      'Failed to close agent (database is locked)',
+    ],
+  ] as const)('requires the Hub and Worker to confirm the same close %j', async (result, reason) => {
+    vi.mocked(runCLI).mockResolvedValue(result)
+    await expect(closeNativeAgentAndWait(context, 'a-1')).rejects.toThrow(reason)
+    expect(callWorker).not.toHaveBeenCalled()
   })
 
   it('reports the agent that the Worker still lists when the deadline ends', async () => {
     expectTimeout()
-    callWorker.mockImplementation(async (_workerId: string, method: DescMethod) => method === WorkerTabService.method.closeTab
-      ? verdict
-      : {
-          agents: [
-            { id: 'a-1', status: AgentStatus.ACTIVE },
-          ],
-        })
+    callWorker.mockResolvedValue({
+      agents: [
+        { id: 'a-1', status: AgentStatus.ACTIVE },
+      ],
+    })
     await expect(closeNativeAgentAndWait(context, 'a-1')).rejects.toThrow('The Worker still lists the closed agents a-1.')
   })
 
   it('refuses an empty agent ID before it calls the Worker', async () => {
     await expect(closeNativeAgentAndWait(context, '')).rejects.toThrow('requires an agent ID')
     expect(callWorker).not.toHaveBeenCalled()
+    expect(runCLI).not.toHaveBeenCalled()
   })
 })
 

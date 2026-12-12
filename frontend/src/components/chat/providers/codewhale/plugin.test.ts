@@ -45,11 +45,11 @@ describe('codewhale plugin', () => {
   })
 
   // A turn takes text and inline images, and has no file field.
-  it('accepts text and images, and refuses a PDF and any other binary', () => {
+  it('accepts text, images and PDFs and refuses other binaries', () => {
     expect(plugin.configuration?.attachments).toStrictEqual({
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     })

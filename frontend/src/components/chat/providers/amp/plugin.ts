@@ -16,12 +16,11 @@ const ampPlugin: ProviderPlugin = {
     extractDivider: ampResultDivider,
   },
   configuration: {
-    // The same policy as the worker's ValidateAttachment: Amp's stdin line carries text
-    // and image blocks, and it has no block for a PDF or another binary file.
+    // The native input accepts text and images. The Worker includes PDF paths in the text.
     attachments: {
       text: true,
       image: true,
-      pdf: false,
+      pdf: true,
       audio: false,
       binary: false,
     },
