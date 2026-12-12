@@ -75,6 +75,7 @@ import { useEditorMinHeight } from './useEditorMinHeight'
 import { ContextUsageGrid } from './widgets/ContextUsageGrid'
 
 export interface AgentEditorPanelProps {
+  onSubmittedDraftCleared?: () => void
   /** See `MarkdownEditorProps.suppressAutoFocus`. Forwarded unchanged. */
   suppressAutoFocus?: () => boolean
   agentId: string
@@ -991,6 +992,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             ? ctrl.handleControlSend
             : ctrl.handleSend}
           onAfterSend={queueEdit.handleAfterSend}
+          onSubmittedDraftCleared={() => props.onSubmittedDraftCleared?.()}
           onDraftKeyChanged={(key) => {
             const pending = queueEdit.takePendingTextForDraftKey(key)
             if (pending !== undefined)

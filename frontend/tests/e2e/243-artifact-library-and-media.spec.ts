@@ -8,10 +8,12 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
+import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, sendMessage, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { withTestWorkspace } from './helpers/workspace'
 import { initGitRepo } from './helpers/worktree'
 
 const SVG_FIXTURE = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120">
@@ -71,7 +73,7 @@ interface ArtifactListing {
   }>
 }
 
-const test = base.extend({
+const test = base.extend<{ agentWorkingDir: string }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright requires a fixture argument.
   agentWorkingDir: async ({}, use) => {
     const directory = createTestDirectory('artifact-library-media-')
@@ -178,6 +180,223 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await expect(pdfTab.getByText('1 / 2')).toBeVisible()
   await pdfTab.getByRole('button', { name: 'Next page' }).click()
   await expect(pdfTab.getByText('2 / 2')).toBeVisible()
+})
+
+test.describe('Library metadata', () => {
+  test.use({ deviceScaleFactor: 2 })
+
+  const workerName = `trustin-${'w'.repeat(56)}.local`
+  const title = 'plan.md'
+
+  async function capture(page: Page, name: string) {
+    await test.info().attach(name, { body: await page.screenshot(), contentType: 'image/png' })
+  }
+
+  async function expectDesktopWorker(page: Page, row: Locator, name: string, clipped: boolean) {
+    const cell = row.getByRole('cell', { name, exact: true })
+    const label = cell.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    const measurements = await label.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const cell = el.closest('td')!.getBoundingClientRect()
+      const box = el.getBoundingClientRect()
+      return {
+        lines: new Set(Array.from(range.getClientRects(), line => line.top)).size,
+        width: el.clientWidth,
+        contentWidth: el.scrollWidth,
+        height: box.height,
+        contained: box.left >= cell.left && box.right <= cell.right + 1 && box.top >= cell.top && box.bottom <= cell.bottom + 1,
+      }
+    })
+    expect(measurements.lines).toBe(1)
+    expect(measurements.contained).toBe(true)
+    expect(measurements.width).toBeGreaterThan(0)
+    expect(measurements.contentWidth > measurements.width).toBe(clipped)
+    await expectClipsToOneLine(label)
+    await label.hover()
+    const tooltip = visibleOnly(page.getByRole('tooltip'))
+    if (clipped) {
+      await expect(tooltip).toHaveText(name)
+      await capture(page, 'worker-hover')
+    }
+    else {
+      // Advance beyond the shared tooltip delay before checking absence.
+      await page.clock.fastForward(1000)
+      await expect(tooltip).toBeHidden()
+    }
+    await page.mouse.move(0, 0)
+    await expect(tooltip).toBeHidden()
+    return measurements
+  }
+
+  async function expectDesktopWorkers(page: Page, library: Locator, row: Locator) {
+    const local = library.locator('[data-artifact-row]').filter({ hasText: 'notes.md' })
+    const long = await expectDesktopWorker(page, row, workerName, true)
+    const short = await expectDesktopWorker(page, local, 'Local', false)
+    expect(await row.evaluate(el => getComputedStyle(el.closest('table')!.parentElement!).overflowX)).toBe('auto')
+    return { long, short }
+  }
+
+  async function expectMobileWorker(chip: Locator) {
+    const geometry = await chip.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const lines = Array.from(range.getClientRects())
+      const box = el.getBoundingClientRect()
+      const parent = el.parentElement!
+      const overlaps = Array.from(parent.children).some((child) => {
+        const rect = child.getBoundingClientRect()
+        return child !== el && rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top
+      })
+      return {
+        lines: new Set(lines.map(line => line.top)).size,
+        width: box.width,
+        height: box.height,
+        contained: lines.every(line => line.left >= box.left - 1 && line.right <= box.right + 1
+          && line.top >= box.top - 1 && line.bottom <= box.bottom + 1),
+        overlaps,
+      }
+    })
+    expect(geometry.lines).toBeGreaterThanOrEqual(2)
+    expect(geometry.contained).toBe(true)
+    expect(geometry.overlaps).toBe(false)
+    return geometry
+  }
+
+  async function expectLibraryMetadata(page: Page, workerId: string, mobile: boolean) {
+    const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
+    const attr = mobile ? 'data-artifact-mobile-row' : 'data-artifact-row'
+    const row = library.locator(`[${attr}][data-artifact-worker="${workerId}"]`)
+    const chip = row.getByText(workerName, { exact: true })
+    await expect(chip).toBeVisible()
+    const geometry = mobile
+      ? await expectMobileWorker(chip)
+      : await expectDesktopWorkers(page, library, row)
+    if (mobile) {
+      expect(await row.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      expect(await library.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    }
+    const size = row.getByText('1.5 KiB', { exact: true })
+    const age = row.locator('span:has(> svg)').filter({ hasText: /^\s*\d+[sm]\s*$/u })
+    await expect(age.locator('svg')).toHaveCount(1)
+    await expect(row.locator('[data-widest-age]')).toHaveCount(0)
+    for (const label of [size, age]) {
+      await expect(label).toHaveCSS('font-variant-numeric', 'tabular-nums')
+      await expect(label).toHaveCSS('white-space', 'nowrap')
+    }
+    const alignment = await age.evaluate((el) => {
+      const clock = el.querySelector('svg')!.getBoundingClientRect()
+      const range = document.createRange()
+      const label = Array.from(el.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
+      if (!label)
+        throw new Error('The clock has no age text.')
+      range.selectNodeContents(label)
+      const text = range.getBoundingClientRect()
+      return {
+        gap: text.left - clock.right,
+        offset: Math.abs(text.top + text.height / 2 - clock.top - clock.height / 2),
+      }
+    })
+    expect(alignment.gap).toBeGreaterThan(0)
+    expect(alignment.offset).toBeLessThanOrEqual(1)
+    await capture(page, mobile ? 'card' : 'table')
+    const tooltip = visibleOnly(page.getByRole('tooltip'))
+    await age.hover()
+    await expect(tooltip).toHaveText(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d+\/\d+\/\d{4},? \d+:\d+:\d+ [AP]M \S+$/u)
+    const full = (await tooltip.textContent())!
+    await capture(page, mobile ? 'card-hover' : 'table-hover')
+    await page.mouse.move(0, 0)
+    await expect(tooltip).toBeHidden()
+    const initial = (await age.textContent())!.trim()
+    await page.clock.fastForward(75000)
+    await expect(age).not.toHaveText(initial)
+    await age.hover()
+    await expect(tooltip).toHaveText(full)
+    const updated = (await age.textContent())!.trim()
+    await page.mouse.move(0, 0)
+    await expect(tooltip).toBeHidden()
+    let wideWidth: number | undefined
+    if ('long' in geometry) {
+      await page.setViewportSize({ width: 1600, height: 768 })
+      await expect.poll(() => chip.evaluate(el => el.clientWidth)).toBeGreaterThan(geometry.long.width)
+      wideWidth = await chip.evaluate(el => el.clientWidth)
+      await capture(page, 'wide-table')
+    }
+    await test.info().attach(mobile ? 'card-geometry' : 'table-geometry', {
+      body: JSON.stringify({
+        geometry,
+        wideWidth,
+        initial,
+        updated,
+        full,
+        ...alignment,
+      }),
+      contentType: 'application/json',
+    })
+    return {
+      full,
+      open: row.getByRole('button', { name: title, exact: true }),
+    }
+  }
+
+  test('contains Worker labels and refreshes Library metadata', async ({ page, leapmuxServer, agentWorkingDir }) => {
+    await withNativeWorker(leapmuxServer, { dataDirPrefix: 'library-worker', workerName }, async ({ workerId, server }) => {
+      await withTestWorkspace(server, 'Library metadata', async ({ workspaceId }) => {
+        await writeFile(join(agentWorkingDir, title), '# Plan\n'.padEnd(1536, 'x'))
+        const cli = await mintCLITokenForAdmin(leapmuxServer)
+        const open = (file: string, worker: string) => runCLI(cli, [
+          'file',
+          'open',
+          join(agentWorkingDir, file),
+          '--worker',
+          worker,
+          '--workspace',
+          workspaceId,
+          '--dir',
+          agentWorkingDir,
+        ]) as Promise<{ id: string }>
+        const local = await open('notes.md', leapmuxServer.workerId)
+        const { id } = await open(title, workerId)
+        await page.clock.install()
+        await page.setViewportSize({ width: 1024, height: 768 })
+        await loginViaToken(page, server.adminToken)
+        await openWorkspace(page, workspaceId)
+        for (const [tabId, file] of [
+          [local.id, 'notes.md'],
+          [id, title],
+        ] as const) {
+          await tabById(page, tabId).click()
+          await visibleOnly(page.getByTestId('file-save-artifact-trigger')).click()
+          await page.getByRole('menuitem', { name: 'Save as new artifact' }).click()
+          await expect(artifactViewer(page, file)).toBeVisible()
+        }
+        const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
+        const row = sidebar.locator(`[data-artifact-sidebar-row][data-artifact-worker="${workerId}"]`)
+        const chip = row.getByText(workerName, { exact: true })
+        await expect(chip).toBeVisible()
+        await expect(row.getByRole('button', {
+          name: new RegExp(workerName.replace('.', '\\.')),
+        })).toContainText(title)
+        await expect(row.getByText('Open', { exact: true })).toBeVisible()
+        await expect(row.getByRole('button', { name: `Actions for ${title}` })).toBeEnabled()
+        await capture(page, 'sidebar')
+        await expect(chip).toHaveCSS('white-space', 'nowrap')
+        expect(await chip.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          const parent = el.parentElement!.getBoundingClientRect()
+          return box.left >= parent.left && box.right <= parent.right + 1 && el.scrollHeight <= el.clientHeight + 1
+        })).toBe(true)
+        await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
+        const desktop = await expectLibraryMetadata(page, workerId, false)
+        await page.setViewportSize({ width: 390, height: 844 })
+        const mobile = await expectLibraryMetadata(page, workerId, true)
+        expect(mobile.full).toBe(desktop.full)
+        await mobile.open.click()
+        await expect(artifactViewer(page, title)).toBeVisible()
+      })
+    })
+  })
 })
 
 test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restore, and the CLI', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {

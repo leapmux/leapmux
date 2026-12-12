@@ -8,14 +8,22 @@ const disposers: (() => void)[] = []
 
 /** A tracker inside a reactive root, which adds its window listeners at the mount. */
 function mountActivity() {
+  const onInputStarted = vi.fn()
+  const onPointerEnded = vi.fn()
   const onInputEnded = vi.fn()
   let dispose!: () => void
   const activity = createRoot((d) => {
     dispose = d
-    return createScrollInputActivity({ onInputEnded })
+    return createScrollInputActivity({ onInputStarted, onPointerEnded, onInputEnded })
   })
   disposers.push(dispose)
-  return { activity, onInputEnded, dispose }
+  return {
+    activity,
+    onInputStarted,
+    onPointerEnded,
+    onInputEnded,
+    dispose,
+  }
 }
 
 afterEach(() => {
@@ -51,6 +59,45 @@ describe('createScrollInputActivity', () => {
   })
 
   describe('pointers', () => {
+    it.each([
+      'pointerup',
+      'pointercancel',
+      'lostpointercapture',
+      'blur',
+    ])('reports each pointer once after %s', (end) => {
+      const { activity, onInputStarted, onPointerEnded } = mountActivity()
+      activity.onPointerDown(pointerDown(1))
+      activity.onPointerDown(pointerDown(2, { isPrimary: false }))
+      expect(onInputStarted).toHaveBeenCalledOnce()
+      fromBody(new PointerEvent('pointerup', { pointerId: 3, bubbles: true }))
+      fromBody(new PointerEvent('lostpointercapture', { pointerId: 1, buttons: 1, bubbles: true }))
+      expect(onPointerEnded).not.toHaveBeenCalled()
+      if (end !== 'blur') {
+        fromBody(new PointerEvent(end, { pointerId: 1, buttons: 0, bubbles: true }))
+        expect(onPointerEnded).toHaveBeenCalledExactlyOnceWith(1)
+        expect(activity.isActive()).toBe(true)
+        fromBody(new PointerEvent('pointerup', { pointerId: 1, bubbles: true }))
+      }
+      window.dispatchEvent(new FocusEvent('blur'))
+      expect(onPointerEnded.mock.calls).toEqual([
+        [1],
+        [2],
+      ])
+    })
+
+    it('replaces a stale primary without a synthetic release', () => {
+      const { activity, onInputStarted, onPointerEnded, onInputEnded } = mountActivity()
+      activity.onPointerDown(pointerDown(1))
+      activity.onPointerDown(pointerDown(2, { isPrimary: false }))
+      activity.onPointerDown(pointerDown(3))
+      expect(onInputStarted).toHaveBeenCalledTimes(2)
+      expect(onPointerEnded.mock.calls).toEqual([
+        [1],
+        [2],
+      ])
+      expect(onInputEnded).not.toHaveBeenCalled()
+    })
+
     it('ends a pointer at its release anywhere in the window', () => {
       const { activity, onInputEnded } = mountActivity()
       activity.onPointerDown(pointerDown(1))
@@ -220,6 +267,18 @@ describe('createScrollInputActivity', () => {
   })
 
   describe('touches', () => {
+    it.each([true, false])('starts once with paired events and pointer first %s', (pointerFirst) => {
+      const { activity, onInputStarted } = mountActivity()
+      const start = () => activity.onPointerDown(pointerDown(1, { pointerType: 'touch' }))
+      if (pointerFirst)
+        start()
+      activity.onTouchStart(touchesAt([0, 0]))
+      if (!pointerFirst)
+        start()
+      activity.onTouchStart(touchesAt([0, 0], [5, 10]))
+      expect(onInputStarted).toHaveBeenCalledOnce()
+    })
+
     it('stays active until the last finger lifts', () => {
       const { activity, onInputEnded } = mountActivity()
       activity.onTouchStart(touchesAt([10, 10]))
@@ -247,48 +306,66 @@ describe('createScrollInputActivity', () => {
     })
 
     it('corrects a missed touch end at the next touch event', () => {
-      const { activity } = mountActivity()
+      const { activity, onInputStarted } = mountActivity()
       activity.onTouchStart(touchesAt([10, 10]))
       // The end of that touch did not arrive. The next gesture lists one finger again, so
       // its end leaves no input down, where a counter would stay at one.
       activity.onTouchStart(touchesAt([20, 20]))
+      expect(onInputStarted).toHaveBeenCalledTimes(2)
       activity.onTouchEnd(touchesAt())
       expect(activity.isActive()).toBe(false)
     })
   })
 
-  describe('isVerticalDrag', () => {
+  describe('onTouchMove', () => {
+    it('resets to the last point even after horizontal or small moves', () => {
+      const { activity } = mountActivity()
+      activity.onTouchStart(touchesAt([0, 0]))
+      expect(activity.onTouchMove(touchesAt([0, 50]))).toBe(-1)
+      activity.resetOrigin()
+      expect(activity.onTouchMove(touchesAt([1, 50]))).toBe(0)
+      expect(activity.onTouchMove(touchesAt([1, 58]))).toBe(0)
+      expect(activity.onTouchMove(touchesAt([1, 59]))).toBe(-1)
+      activity.resetOrigin()
+      expect(activity.onTouchMove(touchesAt([40, 64]))).toBe(0)
+      activity.resetOrigin()
+      expect(activity.onTouchMove(touchesAt([40, 55]))).toBe(1)
+      activity.onTouchEnd(touchesAt())
+      activity.resetOrigin()
+      expect(activity.onTouchMove(touchesAt([0, 0]))).toBe(0)
+    })
+
     it('finds a drag of one finger past the slop', () => {
       const { activity } = mountActivity()
       activity.onTouchStart(touchesAt([10, 10]))
-      expect(activity.isVerticalDrag(touchesAt([10, 10 + PRESS_SLOP_PX]))).toBe(false)
-      expect(activity.isVerticalDrag(touchesAt([10, 11 + PRESS_SLOP_PX]))).toBe(true)
-      expect(activity.isVerticalDrag(touchesAt([10, 9 - PRESS_SLOP_PX]))).toBe(true)
+      expect(activity.onTouchMove(touchesAt([10, 10 + PRESS_SLOP_PX]))).toBe(0)
+      expect(activity.onTouchMove(touchesAt([10, 11 + PRESS_SLOP_PX]))).toBe(-1)
+      expect(activity.onTouchMove(touchesAt([10, 9 - PRESS_SLOP_PX]))).toBe(1)
     })
 
     it('finds no drag for a swipe that travels farther sideways', () => {
       const { activity } = mountActivity()
       activity.onTouchStart(touchesAt([10, 10]))
-      expect(activity.isVerticalDrag(touchesAt([90, 30]))).toBe(false)
+      expect(activity.onTouchMove(touchesAt([90, 30]))).toBe(0)
     })
 
     it('finds no drag for a diagonal travel of equal distances', () => {
       const { activity } = mountActivity()
       const travel = PRESS_SLOP_PX + 20
       activity.onTouchStart(touchesAt([10, 10]))
-      expect(activity.isVerticalDrag(touchesAt([10 + travel, 10 + travel]))).toBe(false)
-      expect(activity.isVerticalDrag(touchesAt([10 + travel, 11 + travel]))).toBe(true)
+      expect(activity.onTouchMove(touchesAt([10 + travel, 10 + travel]))).toBe(0)
+      expect(activity.onTouchMove(touchesAt([10 + travel, 11 + travel]))).toBe(-1)
     })
 
     it('finds no drag for two fingers', () => {
       const { activity } = mountActivity()
       activity.onTouchStart(touchesAt([10, 10], [10, 200]))
-      expect(activity.isVerticalDrag(touchesAt([10, 60], [10, 150]))).toBe(false)
+      expect(activity.onTouchMove(touchesAt([10, 60], [10, 150]))).toBe(0)
     })
 
     it('finds no drag with no touch', () => {
       const { activity } = mountActivity()
-      expect(activity.isVerticalDrag(touchesAt([10, 60]))).toBe(false)
+      expect(activity.onTouchMove(touchesAt([10, 60]))).toBe(0)
     })
 
     it('measures from where the count of fingers last changed', () => {
@@ -296,8 +373,8 @@ describe('createScrollInputActivity', () => {
       activity.onTouchStart(touchesAt([10, 10], [10, 200]))
       // One finger lifts at its place: the travel counts from the remaining finger.
       activity.onTouchEnd(touchesAt([10, 200]))
-      expect(activity.isVerticalDrag(touchesAt([10, 200 + PRESS_SLOP_PX]))).toBe(false)
-      expect(activity.isVerticalDrag(touchesAt([10, 201 + PRESS_SLOP_PX]))).toBe(true)
+      expect(activity.onTouchMove(touchesAt([10, 200 + PRESS_SLOP_PX]))).toBe(0)
+      expect(activity.onTouchMove(touchesAt([10, 201 + PRESS_SLOP_PX]))).toBe(-1)
     })
   })
 })

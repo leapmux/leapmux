@@ -9,8 +9,9 @@ describe('reasonix directory output', () => {
   })
 
   it('uses only the last tab as the size separator', () => {
-    expect(reasonixDirectoryOutput('a\tb.ts\t42\n').entries).toEqual([
+    expect(reasonixDirectoryOutput('a\tb.ts\t42\nnotes.md\t1536\n').entries).toEqual([
       { path: 'a\tb.ts', detail: '42 B' },
+      { path: 'notes.md', detail: '1.5 KiB' },
     ])
   })
 

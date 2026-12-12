@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { ModelScript } from './modelScriptFixture'
 import type { ScriptedTurn } from './scriptedTurn'
+import type { MarkdownRenderResponse } from '~/lib/markdownWorker'
 import { expect } from '@playwright/test'
 import { parseStoredKey, PREFIX_CHAT_ROW_HEIGHTS } from '../../../src/lib/browserStorage'
 import { escapeRegExp } from '../../../src/lib/regexp'
@@ -937,8 +938,7 @@ interface ReplyHold {
 
 /**
  * Hold back each worker reply whose rendered HTML contains `marker`, and keep the hold on `window` under `key`. A
- * reply is a message with an `html` text, as the Markdown worker sends. The row of that text then stays behind its
- * placeholder, as a long report does on a slow device.
+ * plain Markdown reply carries its HTML in the rendered document. The row waits for measurement until release.
  *
  * It replaces the `onmessage` accessor of `Worker.prototype`, so it holds only for a worker whose handler the page
  * sets after this function runs. Run it before the scripts of the page. Runs in the browser.
@@ -962,9 +962,10 @@ export function installReplyHoldIn({ key, marker }: { key: string, marker: strin
         set.call(this, handler)
         return
       }
-      set.call(this, (event: MessageEvent) => {
-        const html = (event.data as { html?: unknown } | null)?.html
-        if (hold.marker !== null && typeof html === 'string' && html.includes(hold.marker)) {
+      set.call(this, (event: MessageEvent<Partial<MarkdownRenderResponse> | null>) => {
+        const reply = event.data
+        if (hold.marker !== null && reply?.type === 'render-result'
+          && reply.document?.kind === 'html' && reply.document.html.includes(hold.marker)) {
           hold.held.push(() => handler.call(this, event))
           return
         }

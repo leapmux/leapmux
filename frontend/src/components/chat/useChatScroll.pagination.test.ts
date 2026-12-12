@@ -1306,6 +1306,34 @@ describe('useChatScroll pagination with staged rows', () => {
     h.dispose()
   })
 
+  it('abandons an undelivered drag before a second End without prefetching', async () => {
+    let fetching = false
+    const onLoadOlderMessages = vi.fn(() => {
+      fetching = true
+    })
+    const h = mountScrollHarness({
+      holdTargets: true,
+      stagedNewer: true,
+      hookOptions: {
+        hasOlderMessages: () => true,
+        fetchingOlder: () => fetching,
+        onLoadOlderMessages,
+      },
+    })
+    await h.anchoredAt(2000)
+    h.press('End')
+    h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
+    h.div.setScrollTop(100)
+    h.press('End')
+    await Promise.resolve()
+    expect(onLoadOlderMessages).not.toHaveBeenCalled()
+    h.reachTarget()
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }))
+    expect(h.div.getScrollTop()).toBe(4500)
+    expect(onLoadOlderMessages).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
   it('fills nothing for the old position when a command follows the wait', async () => {
     const { h, onLoadOlderMessages } = await endPressedThenMovedTo100()
 

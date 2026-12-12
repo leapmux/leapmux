@@ -229,6 +229,22 @@ describe('useChatAttachments', () => {
     reads.finish(1)
     expect(await second).toBe(0)
     expect(state.attachments().map(file => file.filename)).toEqual(['a.txt'])
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('One message accepts at most 10.0 MiB of text and attachments')
+  })
+
+  it.each(['selection', 'drop'])('rejects a file one byte over the limit on %s', async (method) => {
+    const { state } = attachmentDraft()
+    const file = new File(['x'], 'large.txt', { type: 'text/plain' })
+    Object.defineProperty(file, 'size', { value: MAX_TOTAL_ATTACHMENT_SIZE + 1 })
+    const count = method === 'selection'
+      ? await state.addFiles([file])
+      : await state.addDroppedDataTransfer({
+          files: [file],
+          items: [],
+        } as unknown as DataTransfer)
+    expect(count).toBe(0)
+    expect(state.attachments()).toEqual([])
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('One message accepts at most 10.0 MiB of text and attachments')
   })
 
   it('keeps directory traversal attached to its original draft lifetime', async () => {

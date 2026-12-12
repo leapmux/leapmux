@@ -1,114 +1,201 @@
-import { clampScrollTop, FOLLOW_TOLERANCE_PX, maxScrollTopOf } from './chatScrollGeometry'
+import { clamp } from '~/lib/clamp'
+import { FOLLOW_TOLERANCE_PX, maxScrollTopOf } from './chatScrollGeometry'
 
-// ---------------------------------------------------------------------------
-// The seen scroll position of the chat list
-//
-// The scroll hook (useChatScroll.ts) records the position that its scroll handler or one
-// of its own writes saw last. The browser can move the view before the `scroll` event of
-// that move arrives, as a touch or scrollbar drag does. A comparison of the element with
-// the recorded position then finds the move before its event does.
-//
-// The browser also moves the view with no move of the reader: it clamps `scrollTop` to the
-// maximum position whenever the scroll range shrinks below it. The range shrinks when the
-// content shrinks, and when the viewport grows taller, as it does when the composer below
-// the list shrinks after a send. The unit keeps what it knows about the range since the
-// last note, so that such a clamp reads as no move.
-//
-// The unit holds these values of the last note:
-//
-// - The seen position, clamped to the scroll range. The move test of the scroll handler
-//   measures from it.
-// - The raw position, as `scrollTop` read it. A rubber-band overscroll moves it while the
-//   clamped position holds. The rest detector compares it.
-// - The maximum position and the viewport height, and the lowest maximum position that a
-//   check recorded since. `lowestMaxTop` derives from them the lowest position that the
-//   range can have forced on the view.
-//
-// Each method that takes an element expects the list element while it is shown. A hidden
-// pane (`display: none`) reads `scrollTop` and its scroll range as 0, so the hook passes
-// only a shown element (its visibleListEl).
-// ---------------------------------------------------------------------------
-
-export interface SeenScrollPosition {
-  /**
-   * Record the position of `el` as the scroll handler or an own write saw it: clamped and
-   * raw, with the maximum position and the viewport height of that moment.
-   */
-  note: (el: HTMLElement) => void
-  /** The clamped position of the last note. */
-  seenTop: () => number
-  /**
-   * The raw position of `el` differs from the raw position of the last note: the browser
-   * moved the view, and the `scroll` event of that move did not arrive yet.
-   */
-  hasUnseenRawMove: (el: HTMLElement) => boolean
-  /**
-   * Record a clamp: keep the current maximum position of `el` when it is the lowest since
-   * the last note. A clamp that a check recorded stays forced after the content grows again.
-   */
-  noteRange: (el: HTMLElement) => void
-  /**
-   * The lowest maximum position that the scroll range of `el` can have had since the last
-   * note. The browser clamps the view to the maximum at each layout, so a position at or
-   * above this value needs no move of the reader. It is the lowest of:
-   *
-   * - the current maximum;
-   * - each maximum that noteRange recorded, and the maximum of the note;
-   * - the maximum of the note less the growth of the viewport height since, never below 0.
-   *   A viewport that grows by some pixels lowers the maximum by as many. The content can
-   *   grow again before any check runs: a send shrinks the composer, and the thinking
-   *   indicator mounts in the same frame. The current maximum then hides the clamp, and
-   *   this term keeps it.
-   *
-   * The last term reads a move of the reader as forced in one case: the reader moved up by
-   * no more than the viewport grew, between two notes, with the view near the bottom. The
-   * reader then stays in follow mode, as after the send that grew the viewport.
-   *
-   * A content shrink that no check recorded before the content grew past it again is not
-   * in this value, so the clamp of that shrink reads as a move.
-   */
-  lowestMaxTop: (el: HTMLElement) => number
-  /**
-   * The view sits more than FOLLOW_TOLERANCE_PX above the recorded raw position, and the
-   * scroll range did not force that move (see lowestMaxTop): a touch or scrollbar drag
-   * whose first `scroll` event did not arrive yet. The tolerance also covers a subpixel
-   * `scrollTop`, which a browser can report below the integer maximum.
-   *
-   * It records nothing: a caller that needs a clamp of a content shrink to stay forced
-   * calls noteRange.
-   */
-  hasUnseenUpwardMove: (el: HTMLElement) => boolean
+interface ScrollSample {
+  rawTop: number
+  maxTop: number
+  height: number
 }
 
-/** Create the seen scroll position of the chat list (see the module comment). Starts at 0. */
-export function createSeenScrollPosition(): SeenScrollPosition {
-  let seenTop = 0
-  let rawTop = 0
-  // The maximum position and the viewport height at the last note.
-  let maxTopAtNote = 0
-  let heightAtNote = 0
-  // The lowest maximum position that a check recorded since the last note, the maximum of
-  // the note included.
-  let lowestRecordedMaxTop = 0
-  const lowestMaxTop = (el: HTMLElement): number => {
-    const viewportGrowth = Math.max(0, el.clientHeight - heightAtNote)
-    return Math.min(lowestRecordedMaxTop, maxScrollTopOf(el), Math.max(0, maxTopAtNote - viewportGrowth))
-  }
+/** Only read a shown list. Its borderless rectangle preserves fractional viewport growth. */
+function readSample(el: HTMLElement): ScrollSample {
   return {
-    note: (el) => {
-      rawTop = el.scrollTop
-      seenTop = clampScrollTop(el, rawTop)
-      maxTopAtNote = maxScrollTopOf(el)
-      heightAtNote = el.clientHeight
-      lowestRecordedMaxTop = maxTopAtNote
+    rawTop: el.scrollTop,
+    maxTop: maxScrollTopOf(el),
+    height: el.getBoundingClientRect().height,
+  }
+}
+
+function logicalTop(sample: ScrollSample): number {
+  return clamp(sample.rawTop, 0, sample.maxTop)
+}
+
+/**
+ * The last observed position and the latest nonzero travel before a forced correction.
+ * A press starts a second origin so earlier momentum stays separate from a new drag.
+ * Subtract endpoints once. Adding fractional steps can leave a nonzero displacement
+ * after a return to the exact starting position.
+ */
+export interface ScrollObservation {
+  sample: ScrollSample
+  contactTop: number | undefined
+  motionOriginTop: number
+  inputOriginTop: number
+  priorDelta: number
+  priorDirectDelta: number
+}
+
+export function currentDelta(observation: ScrollObservation): number {
+  return logicalTop(observation.sample) - observation.motionOriginTop
+}
+
+export function directDelta(observation: ScrollObservation): number {
+  return logicalTop(observation.sample) - observation.inputOriginTop
+}
+
+function stationary(sample: ScrollSample): ScrollObservation {
+  const top = logicalTop(sample)
+  return {
+    sample,
+    contactTop: undefined,
+    motionOriginTop: top,
+    inputOriginTop: top,
+    priorDelta: 0,
+    priorDirectDelta: 0,
+  }
+}
+
+interface ScrollInterval {
+  /** A new contraction changes the coordinates for subsequent travel. */
+  contactTop?: number
+  delta: number
+}
+
+export function isElastic(sample: ScrollSample): boolean {
+  return sample.rawTop < 0 || sample.rawTop > sample.maxTop + FOLLOW_TOLERANCE_PX
+}
+
+/** Compare adjacent positions. A range read alone supplies no evidence of movement. */
+function compareScrollSamples(previous: ScrollObservation, sample: ScrollSample, inputActive: boolean): ScrollInterval {
+  const last = previous.sample
+  if (last.rawTop === sample.rawTop)
+    return { delta: 0 }
+
+  const top = logicalTop(sample)
+  const from = logicalTop(last)
+  if (sample.rawTop < last.rawTop && !isElastic(sample)) {
+    // The viewport may have grown before the content. The first observed maximum
+    // can already include both changes. Never subtract growth from the reader's top.
+    const measured = sample.maxTop
+    const inferred = Math.max(0, last.maxTop - Math.max(0, sample.height - last.height))
+    const eligible = (edge: number) => edge < last.maxTop && edge <= from + FOLLOW_TOLERANCE_PX
+    const measuredDistance = eligible(measured)
+      ? Math.abs(top - measured)
+      : Infinity
+    const inferredDistance = eligible(inferred)
+      ? Math.abs(top - inferred)
+      : Infinity
+    const tolerance = inputActive ? 0 : FOLLOW_TOLERANCE_PX
+    if (Math.min(measuredDistance, inferredDistance) <= tolerance) {
+      return {
+        contactTop: measuredDistance <= inferredDistance
+          ? measured
+          : inferred,
+        delta: 0,
+      }
+    }
+
+    // Only the travel past an edge the reader actually crossed is unexplained.
+    const crossed = Math.min(
+      eligible(measured) && top < measured
+        ? measured
+        : Infinity,
+      eligible(inferred) && top < inferred
+        ? inferred
+        : Infinity,
+    )
+    if (crossed !== Infinity)
+      return { contactTop: crossed, delta: top - Math.min(from, crossed) }
+  }
+
+  // Rounding can persist through regrowth. Keep the original contact fixed so
+  // successive small movements cannot extend the allowance indefinitely.
+  if (!inputActive && previous.contactTop !== undefined && !isElastic(sample)
+    && Math.abs(top - previous.contactTop) <= FOLLOW_TOLERANCE_PX) {
+    return { delta: 0 }
+  }
+
+  const projected = clamp(isElastic(last)
+    ? from
+    : last.rawTop, 0, sample.maxTop)
+  const delta = top - projected
+  return {
+    delta: Math.sign(delta) === Math.sign(sample.rawTop - last.rawTop)
+      ? delta
+      : 0,
+  }
+}
+
+function observeScroll(previous: ScrollObservation | undefined, sample: ScrollSample, inputActive: boolean): ScrollObservation {
+  if (!previous)
+    return stationary(sample)
+  const { contactTop, delta } = compareScrollSamples(previous, sample, inputActive)
+  const top = logicalTop(sample)
+  if (contactTop !== undefined) {
+    const origin = top - delta
+    return {
+      sample,
+      contactTop: delta === 0
+        ? contactTop
+        : undefined,
+      motionOriginTop: origin,
+      inputOriginTop: origin,
+      priorDelta: currentDelta(previous) || previous.priorDelta,
+      priorDirectDelta: inputActive
+        ? directDelta(previous) || previous.priorDirectDelta
+        : 0,
+    }
+  }
+
+  // A projection change moves both origins together. In uninterrupted coordinates
+  // leave them untouched, including when an excursion returns to its origin.
+  const offset = top - logicalTop(previous.sample) - delta
+  return {
+    ...previous,
+    sample,
+    contactTop: delta === 0 && !isElastic(sample)
+      ? previous.contactTop
+      : undefined,
+    motionOriginTop: previous.motionOriginTop + offset,
+    inputOriginTop: previous.inputOriginTop + offset,
+  }
+}
+
+export interface SeenScrollPosition {
+  /** Accept a delivered position, an own write or the start of a command. */
+  note: (el: HTMLElement) => void
+  hasUnseenRawMove: (el: HTMLElement) => boolean
+  /** Commit geometry without consuming movement or changing the delivered raw position. */
+  noteRange: (el: HTMLElement, inputActive?: boolean) => void
+  beginInput: (el: HTMLElement) => void
+  preview: (el: HTMLElement, inputActive?: boolean) => ScrollObservation
+  hasUnseenUpwardMove: (observation: ScrollObservation) => boolean
+}
+
+export function createSeenScrollPosition(): SeenScrollPosition {
+  let deliveredRawTop = 0
+  let observed: ScrollObservation | undefined
+  const preview = (el: HTMLElement, inputActive = false) => observeScroll(observed, readSample(el), inputActive)
+  return {
+    note(el) {
+      observed = stationary(readSample(el))
+      deliveredRawTop = observed.sample.rawTop
     },
-    seenTop: () => seenTop,
-    hasUnseenRawMove: el => el.scrollTop !== rawTop,
-    noteRange: (el) => {
-      lowestRecordedMaxTop = Math.min(lowestRecordedMaxTop, maxScrollTopOf(el))
+    hasUnseenRawMove: el => el.scrollTop !== deliveredRawTop,
+    noteRange(el, inputActive = false) {
+      observed = preview(el, inputActive)
     },
-    lowestMaxTop,
-    hasUnseenUpwardMove: el =>
-      el.scrollTop < Math.min(rawTop, lowestMaxTop(el)) - FOLLOW_TOLERANCE_PX,
+    beginInput(el) {
+      const passive = preview(el)
+      observed = {
+        ...passive,
+        inputOriginTop: logicalTop(passive.sample),
+        priorDirectDelta: 0,
+      }
+    },
+    preview,
+    hasUnseenUpwardMove: observation =>
+      observation.sample.maxTop - logicalTop(observation.sample) > FOLLOW_TOLERANCE_PX
+      && (currentDelta(observation) < 0 || observation.priorDelta < 0),
   }
 }

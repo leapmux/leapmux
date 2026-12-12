@@ -3,6 +3,7 @@ import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { FOLLOW_TOLERANCE_PX } from './chatScrollGeometry'
+import { SCROLL_REST_QUIET_MS } from './chatScrollRest'
 import { HARNESS_EVENT_GAP_MS, installScrollTestEnv, mountScrollHarness } from './useChatScroll.testkit'
 
 installScrollTestEnv()
@@ -311,10 +312,94 @@ describe('useChatScroll unseen upward move', () => {
     // The late event of the clamp ends nothing, and the rebase at rest keeps the bottom.
     vi.advanceTimersByTime(HARNESS_EVENT_GAP_MS)
     h.hook.handlers.onScroll()
+    expect(h.virt.layoutShift()).toBe(0)
+    expect(h.div.getScrollTop()).toBe(4700)
     expect(h.hook.isFollowing()).toBe(true)
     await h.rest()
     expect(h.div.getScrollTop()).toBe(4700)
     expect(h.div.getScrollTop()).toBe(h.div.el.scrollHeight - h.div.el.clientHeight)
+    h.dispose()
+  })
+
+  function holdPointer(h: ReturnType<typeof mountScrollHarness>) {
+    h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
+    return () => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }))
+  }
+
+  it.each([true, false])('keeps the original rest deadline through a clamp with release %s', async (pressed) => {
+    const h = mountScrollHarness()
+    h.scrollTo(4499)
+    vi.advanceTimersByTime(50)
+    const release = pressed
+      ? holdPointer(h)
+      : undefined
+    h.div.setScrollHeight(4900)
+    h.changeBelow(300)
+    release?.()
+    h.hook.handlers.onScroll()
+    expect(h.virt.layoutShift()).toBe(-300)
+    vi.advanceTimersByTime(SCROLL_REST_QUIET_MS - 51)
+    expect(h.virt.layoutShift()).toBe(-300)
+    vi.advanceTimersByTime(1)
+    await h.frame()
+    expect(h.virt.layoutShift()).toBe(0)
+    expect(h.div.getScrollTop()).toBe(4700)
+    h.dispose()
+  })
+
+  it.each([true, false])('defers rebase through a return by clamp with direct input %s', async (direct) => {
+    const h = mountScrollHarness({
+      heights: Array.from<number>({ length: 9 }).fill(100),
+      holdTargets: true,
+    })
+    h.setStagedNewer(true)
+    h.setHoldsTail(false)
+    h.hook.forceScrollToBottom()
+    h.div.setScrollHeight(1250)
+    const release = direct
+      ? holdPointer(h)
+      : undefined
+    h.div.setScrollTop(600)
+    h.hook.restickIfAtBottom()
+    h.div.setScrollHeight(900)
+    h.hook.restickIfAtBottom()
+    h.div.setScrollHeight(1250)
+    h.changeAbove(direct ? 600 : 60)
+    expect(h.rebaseCount()).toBe(0)
+    h.hook.handlers.onScroll()
+    expect(h.onMomentumScroll).toHaveBeenCalledTimes(direct ? 0 : 1)
+    if (!direct) {
+      expect(h.rebaseCount()).toBe(0)
+      await h.rest()
+      expect(h.currentTargetState()).toBe('waiting')
+    }
+    expect(h.rebaseCount()).toBe(1)
+    expect(h.div.getScrollTop()).toBe(direct ? 1000 : 460)
+    release?.()
+    h.reachTarget()
+    expect(h.div.getScrollTop()).toBe(direct
+      ? 1000
+      : h.maxScrollTop())
+    h.dispose()
+  })
+
+  it.each([true, false])('settles a clamp once with release before delivery %s', async (first) => {
+    const h = mountScrollHarness()
+    const release = holdPointer(h)
+    h.div.setScrollHeight(4900)
+    h.changeBelow(300)
+    if (first)
+      release()
+    h.hook.handlers.onScroll()
+    if (!first) {
+      expect(h.virt.layoutShift()).toBe(-300)
+      release()
+    }
+    await h.frame()
+    expect(h.virt.layoutShift()).toBe(0)
+    expect(h.div.getScrollTop()).toBe(4700)
+    expect(h.onMomentumScroll).not.toHaveBeenCalled()
+    expect(h.rebaseCount()).toBe(1)
     h.dispose()
   })
 

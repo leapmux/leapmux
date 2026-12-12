@@ -529,7 +529,7 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
         {raster => (
           <div class={toolImageRow}>
             <Show when={raster().dimensions}>
-              {dimensions => <div aria-hidden="true" style={imageReservationStyle(dimensions())} />}
+              {dimensions => <div class={toolImageBox} aria-hidden="true" style={imageReservationStyle(dimensions())} />}
             </Show>
             <Show when={props.source.description}>
               <div class={toolInputSummary}>{props.source.description}</div>

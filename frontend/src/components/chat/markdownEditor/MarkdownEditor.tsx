@@ -162,6 +162,8 @@ interface MarkdownEditorProps {
    */
   onSend: (markdown: string, chord: SendChord) => boolean | void | Promise<boolean | void>
   onAfterSend?: () => void
+  /** Runs synchronously after the editor replaces an accepted, unchanged draft. */
+  onSubmittedDraftCleared?: () => void
   onDraftKeyChanged?: (key: string | null) => void
   disabled?: boolean
   /** Hide the text input when the banner supplies the request's input controls. */
@@ -564,6 +566,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       const clearSubmittedContent = sentContentIsCurrent()
       if (clearSubmittedContent) {
         editorInstance.action(replaceAll(''))
+        // The padding transition can reverse some of the height change before
+        // ResizeObserver runs. Let the transcript record the clamp immediately.
+        props.onSubmittedDraftCleared?.()
         emitDocument('')
       }
       if (initialDraftKey && (!sentDraftIsCurrent() || clearSubmittedContent))

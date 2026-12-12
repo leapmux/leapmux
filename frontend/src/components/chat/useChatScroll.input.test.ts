@@ -561,8 +561,11 @@ describe('useChatScroll momentum reporting', () => {
     }))
 
   it('reports nothing while the finger is still down', () =>
-    createRoot((dispose) => {
+    inRoot(async () => {
       const { div, hook, reports } = setupMomentum()
+      // Let the mount record the visible pane before the first gesture.
+      await Promise.resolve()
+      expect(hook.paneHidden()).toBe(false)
 
       // A drag under the finger has no inertia to protect, and the pointer
       // events it fires already light the rail on their own.
@@ -583,7 +586,6 @@ describe('useChatScroll momentum reporting', () => {
       hook.handlers.onScroll()
 
       expect(reports()).toBe(1)
-      dispose()
     }))
 
   it('reports nothing for its own write echoing back', () =>

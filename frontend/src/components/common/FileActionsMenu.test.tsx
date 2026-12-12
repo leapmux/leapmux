@@ -534,7 +534,7 @@ describe('FileActionsMenu — size and modified info', () => {
     openMenu()
     const info = screen.getByTestId('file-actions-info-button')
     expect(info.textContent).toContain('Size:')
-    expect(info.textContent).toContain('2.0 KB')
+    expect(info.textContent).toContain('2.0 KiB')
     expect(info.textContent).toContain('Modified:')
     expect(info.textContent).toContain('ago')
   })

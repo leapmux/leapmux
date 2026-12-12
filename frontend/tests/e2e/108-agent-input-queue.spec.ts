@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { ModelScript } from './helpers/modelScriptFixture'
+import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { localFieldValueOf } from '../../src/components/chat/composer/scheduleSend'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
@@ -107,6 +108,18 @@ async function spawnHeldBackgroundSubagent(
 }
 
 test.describe('agent input queue', () => {
+  test('shows a binary unit for a queued attachment', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await pauseQueue(page)
+    await page.getByTestId('file-input').setInputFiles({
+      name: 'report.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.alloc(1536, 'a'),
+    })
+    await expect(attachmentPills(page)).toContainText('report.txt')
+    await sendMessage(page, modelScript.prompt('Read the report.'))
+    await expect(queuedInputRow(page, 'Read the report.')).toContainText('report.txt (1.5 KiB)')
+  })
+
   test('persists paused input across clients, a reload, and a Worker restart, then supports queue changes', async ({ page, browser, authenticatedWorkspace, separateHubWorker, modelScript }) => {
     // Establish a provider session before the Worker restart. A fresh Claude
     // process reports an id before it stores a resumable conversation.

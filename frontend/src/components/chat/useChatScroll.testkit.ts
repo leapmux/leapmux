@@ -608,6 +608,7 @@ export function makeFakeScrollDiv(): FakeScrollDiv {
   let scrollTop = 0
   let writes = 0
   const clamp = (v: number) => Math.max(0, Math.min(v, scrollHeight - clientHeight))
+  el.getBoundingClientRect = () => new DOMRect(0, 0, 0, clientHeight)
   Object.defineProperty(el, 'scrollHeight', {
     get: () => scrollHeight,
     configurable: true,

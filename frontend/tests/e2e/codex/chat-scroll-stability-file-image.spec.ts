@@ -34,7 +34,7 @@ import { assistantBubbles, chatDistanceFromBottom, chatScrollContainer, chatScro
  * The app now reads the size of the image from the first bytes of the file, also in the hidden copy, and the row
  * holds the box of the image from then on. The image replaces the box, and the row keeps its height.
  *
- * The row comes from Codex: its `view_image` tool gives a row that holds a path and no image data. Each test seeds
+ * Codex renders a file row for the nested view_image call and an embedded image for the outer call. Each test seeds
  * the chat, then opens it again as a browser does that never showed it, with no stored row height and no stored
  * render. So only a hidden copy knows the image row before the reader scrolls up to it.
  */
@@ -111,11 +111,11 @@ function readImageRowState(page: Page, seq: string): Promise<ImageRowState | nul
   }, seq)
 }
 
-/** The sequence number of the mounted row that shows a decoded image, or null. */
+/** Only the file row loads on demand. The outer tool can decode its embedded image first. */
 function readDecodedImageRowSeq(page: Page): Promise<string | null> {
   return chatScrollContainer(page).evaluate((container) => {
     for (const image of container.querySelectorAll<HTMLImageElement>('[data-seq] img')) {
-      if (image.complete && image.naturalWidth > 0)
+      if (!image.closest('[data-artifact-title]') && image.complete && image.naturalWidth > 0)
         return image.closest<HTMLElement>('[data-seq]')?.dataset.seq ?? null
     }
     return null
@@ -137,6 +137,10 @@ async function seedChatWithFileImage(native: ManagedNativeScenarioContext, worki
     ],
     prompt: `Look at ${IMAGE_FILE}.`,
     answer: 'I looked at the image.',
+  })
+  // Bring the file row into the viewport even when the embedded copy fills it.
+  await chatScrollContainer(page).evaluate((container) => {
+    container.scrollTop = 0
   })
   await expect.poll(() => readDecodedImageRowSeq(page), { message: 'the tool row draws the image' }).not.toBeNull()
   const imageSeq = (await readDecodedImageRowSeq(page))!

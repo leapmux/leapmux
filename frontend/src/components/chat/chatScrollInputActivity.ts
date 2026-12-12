@@ -13,7 +13,7 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 // browser that takes the up, an unmount during a gesture) would leave such a counter above
 // 0 for the session, and the scroller would never rest again.
 //
-// - The pointer map is keyed by pointerId, so a second down of one pointer changes nothing.
+// - The pointer map keeps one entry per pointerId, even after a duplicate down.
 //   It holds the pointerType of each pointer. A PRIMARY pointer starts a fresh gesture, so
 //   its down clears the map first. The window listeners below end each pointer.
 // - The touch state is `event.touches.length` of the last touch event, so a missed end
@@ -22,6 +22,8 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 // ---------------------------------------------------------------------------
 
 export interface ScrollInputActivityDeps {
+  onInputStarted: () => void
+  onPointerEnded: (pointerId: number) => void
   /**
    * The last pointer or finger went up, or a window listener ended it, and no other input
    * stays down. Called from an event listener, never from a reactive computation.
@@ -39,11 +41,11 @@ export interface ScrollInputActivity {
   /** The `touchend` and the `touchcancel` handler of the list. */
   onTouchEnd: (event: TouchEvent) => void
   /**
-   * One finger moved vertically more than PRESS_SLOP_PX, and more than it moved
-   * horizontally, since the count of fingers last changed. A horizontal swipe on a wide
-   * code block and a pinch are no vertical drag.
+   * Return the list direction after a vertical drag past the slop. A horizontal
+   * swipe or a pinch returns zero.
    */
-  isVerticalDrag: (event: TouchEvent) => boolean
+  onTouchMove: (event: TouchEvent) => -1 | 0 | 1
+  resetOrigin: () => void
 }
 
 interface Point {
@@ -69,9 +71,7 @@ function oneFingerPoint(event: TouchEvent): Point | null {
 export function createScrollInputActivity(deps: ScrollInputActivityDeps): ScrollInputActivity {
   const pointers = new Map<number, string>()
   let touchActive = false
-  // Where the one finger of the current touch was when the count of fingers last changed,
-  // or null while no finger or two or more fingers touch. isVerticalDrag measures the
-  // travel from there.
+  let lastFingerPoint: Point | null = null
   let oneFingerStart: Point | null = null
 
   const isActive = () => pointers.size > 0 || touchActive
@@ -86,6 +86,7 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
     for (const [pointerId, pointerType] of pointers) {
       if (ended(pointerId, pointerType)) {
         pointers.delete(pointerId)
+        deps.onPointerEnded(pointerId)
         any = true
       }
     }
@@ -136,30 +137,53 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
 
   const noteTouches = (event: TouchEvent) => {
     touchActive = event.touches.length > 0
-    oneFingerStart = oneFingerPoint(event)
+    lastFingerPoint = oneFingerPoint(event)
+    oneFingerStart = lastFingerPoint
   }
 
   return {
     isActive,
     onPointerDown: (event) => {
-      if (event.isPrimary)
+      if (event.isPrimary) {
+        // A new primary replaces stale pointers without ending the gesture first.
+        for (const id of pointers.keys())
+          deps.onPointerEnded(id)
         pointers.clear()
+      }
+      const starts = !isActive()
       pointers.set(event.pointerId, event.pointerType)
+      if (starts)
+        deps.onInputStarted()
     },
-    onTouchStart: noteTouches,
+    onTouchStart(event) {
+      const starts = !isActive() || (touchActive && event.touches.length === 1)
+      noteTouches(event)
+      if (starts && touchActive)
+        deps.onInputStarted()
+    },
     onTouchEnd: (event) => {
       // event.touches holds the touches that are STILL down after this one lifted: none
       // for the last finger, and more while another finger remains.
       noteTouches(event)
       endIfIdle()
     },
-    isVerticalDrag: (event) => {
+    resetOrigin() {
+      oneFingerStart = lastFingerPoint
+    },
+    onTouchMove(event) {
+      if (!touchActive)
+        return 0
       const start = oneFingerStart
       const now = oneFingerPoint(event)
+      lastFingerPoint = now
       if (!start || !now)
-        return false
-      const dy = Math.abs(now.y - start.y)
-      return dy > PRESS_SLOP_PX && dy > Math.abs(now.x - start.x)
+        return 0
+      const dy = now.y - start.y
+      if (Math.abs(dy) <= PRESS_SLOP_PX || Math.abs(dy) <= Math.abs(now.x - start.x))
+        return 0
+      return dy > 0
+        ? -1
+        : 1
     },
   }
 }

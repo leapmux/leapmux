@@ -87,12 +87,12 @@ describe('thinking indicator token count', () => {
   it('renders token and output counters together', () => {
     const { getByText } = renderVisible(230, 1536)
     expect(getByText('230 tokens')).toBeInTheDocument()
-    expect(getByText('1.5 KB')).toBeInTheDocument()
+    expect(getByText('1.5 KiB')).toBeInTheDocument()
   })
 
   it('marks provider-limited output as a minimum', () => {
     const { getByText } = renderVisible(undefined, 1536, true)
-    expect(getByText('≥1.5 KB')).toBeInTheDocument()
+    expect(getByText('≥1.5 KiB')).toBeInTheDocument()
   })
 
   it('keeps the count mounted through the row fade after hiding, then unmounts it', () => {
@@ -105,18 +105,18 @@ describe('thinking indicator token count', () => {
         <ThinkingIndicator visible={visible()} paused={true} thinkingTokens={500} outputBytes={1536} />
       ))
       expect(queryByText('500 tokens')).toBeInTheDocument()
-      expect(queryByText('1.5 KB')).toBeInTheDocument()
+      expect(queryByText('1.5 KiB')).toBeInTheDocument()
 
       // At turn end, retain the last count while the row fades.
       // Removing the count immediately would change the row before its fade ends.
       setVisible(false)
       expect(queryByText('500 tokens')).toBeInTheDocument()
-      expect(queryByText('1.5 KB')).toBeInTheDocument()
+      expect(queryByText('1.5 KiB')).toBeInTheDocument()
 
       // Remove the count after the wrapper's ROW_FADE_MS opacity transition ends.
       vi.advanceTimersByTime(motion.medium)
       expect(queryByText('500 tokens')).toBeNull()
-      expect(queryByText('1.5 KB')).toBeNull()
+      expect(queryByText('1.5 KiB')).toBeNull()
     }
     finally {
       globalThis.requestAnimationFrame = realRaf

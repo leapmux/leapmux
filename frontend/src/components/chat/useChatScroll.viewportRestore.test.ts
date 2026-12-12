@@ -9,7 +9,7 @@ import {
   triggerResizeObserversSync,
 } from '~/test-support/resizeObserverStub'
 import { useChatScroll } from './useChatScroll'
-import { deferredJump, installScrollTestEnv, makeFakeScrollDiv, makeRowVirtualizer, makeStubVirtualizer, mountScrollHarness, rowMessages, rowTargetAt, settleJump, withStaticAdmission } from './useChatScroll.testkit'
+import { deferredJump, installScrollTestEnv, makeFakeScrollDiv, makeRowVirtualizer, makeStubVirtualizer, mountScrollHarness, mountWithPendingJump, rowMessages, rowTargetAt, settleJump, withStaticAdmission } from './useChatScroll.testkit'
 
 installScrollTestEnv()
 
@@ -503,6 +503,56 @@ describe('useChatScroll restore onto a row that does not show its height yet', (
 })
 
 describe('useChatScroll resize', () => {
+  it.each([4400, 4397.5])('retains the peak viewport through reversal before delivery at %f', async (top) => {
+    const h = mountScrollHarness()
+    h.div.setClientHeight(600)
+    h.div.setScrollHeight(5040)
+    triggerResizeObserversSync()
+    h.div.setClientHeight(520)
+    triggerResizeObserversSync()
+    h.div.setScrollTop(top)
+    const follows = top === 4400
+    expect(h.hook.isFollowing()).toBe(follows)
+    expect(h.hook.readHistoryIntent()).toBe(follows ? 'tail' : 'history')
+    h.hook.handlers.onScroll()
+    expect(h.div.getScrollTop()).toBe(follows ? 4520 : top)
+    await h.frame()
+    expect(h.div.getScrollTop()).toBe(follows ? 4520 : top)
+    expect(h.onMomentumScroll).toHaveBeenCalledTimes(follows ? 0 : 1)
+    h.dispose()
+  })
+
+  it('refreshes at a delayed drag without overwriting it', async () => {
+    const h = mountScrollHarness()
+    h.div.setClientHeight(600)
+    triggerResizeObserversSync()
+    h.div.setScrollTop(4000)
+    await h.frame()
+    expect(h.div.getScrollTop()).toBe(4000)
+    expect(h.updateViewport).toHaveBeenLastCalledWith(4000, 600, undefined)
+    expect(h.onMomentumScroll).not.toHaveBeenCalled()
+    h.hook.handlers.onScroll()
+    h.changeBelow(120)
+    expect(h.hook.isFollowing()).toBe(false)
+    expect(h.onMomentumScroll).toHaveBeenCalledOnce()
+    h.dispose()
+  })
+
+  it('refreshes without landing at a stale bottom during a jump', async () => {
+    const { h, jump } = await mountWithPendingJump(mountScrollHarness)
+    h.updateViewport.mockClear()
+    const writes = h.div.scrollTopWrites()
+    h.div.setClientHeight(600)
+    await h.resizeFlush()
+    expect(h.updateViewport).toHaveBeenCalledWith(2000, 600, undefined)
+    expect(h.div.scrollTopWrites()).toBe(writes)
+    h.setHasNewer(false)
+    jump.resolve(true)
+    await settleJump(jump.promise)
+    expect(h.div.getScrollTop()).toBe(4400)
+    h.dispose()
+  })
+
   it('uses one landing refill when a settled resize makes the page unscrollable', async () => {
     const loadNewer = vi.fn()
     const [remaining, setRemaining] = createSignal<0 | 1>(1)

@@ -30,6 +30,15 @@ describe('readSelectedGitBlob', () => {
     read.mockReset()
   })
 
+  it('rejects a selection over the limit before reading', async () => {
+    await expect(readSelectedGitBlob({
+      selection: { ...selection, totalSize: 1025n },
+      maxBytes: 1024,
+      signal: signal(),
+    })).rejects.toThrow('The selected Git file exceeds the 1.0 KiB size limit.')
+    expect(read).not.toHaveBeenCalled()
+  })
+
   it('pins the first independent request and verifies all bytes', async () => {
     read.mockImplementation(async (_, request) => {
       const offset = Number(request.offset)

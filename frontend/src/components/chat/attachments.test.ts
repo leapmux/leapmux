@@ -171,15 +171,6 @@ describe('totalAttachmentSize', () => {
   })
 })
 
-describe('max total attachment size', () => {
-  it('is 10 MB', () => {
-    // The limit comes from contracts/agent-input.json, so the Worker enforces
-    // the same number. Restating the literal here would recreate the second
-    // copy the contract exists to remove.
-    expect(MAX_TOTAL_ATTACHMENT_SIZE).toBe(MAX_AGENT_INPUT_ITEM_BYTES)
-  })
-})
-
 describe('attachment cache', () => {
   it('returns empty array for unknown agent', () => {
     expect(getAttachments('nonexistent')).toEqual([])
@@ -316,6 +307,24 @@ describe('collectDroppedAttachmentFiles', () => {
       },
     }
   }
+
+  it('accepts the last byte of the shared input limit and rejects the next one', async () => {
+    // The limit comes from contracts/agent-input.json, so the Worker enforces
+    // the same number. Restating the literal here would recreate the second
+    // copy the contract exists to remove.
+    const file = new File(['a'], 'last.txt', { type: 'text/plain' })
+    const drop = {
+      files: [file],
+    } as unknown as DataTransfer
+    const exact = await collectDroppedAttachmentFiles(drop, MAX_AGENT_INPUT_ITEM_BYTES - 1)
+    expect(exact.sizeLimitHit).toBe(false)
+    expect(exact.files).toEqual([
+      { file },
+    ])
+    const over = await collectDroppedAttachmentFiles(drop, MAX_AGENT_INPUT_ITEM_BYTES)
+    expect(over.sizeLimitHit).toBe(true)
+    expect(over.files).toEqual([])
+  })
 
   it('recursively expands directory drops and preserves relative paths', async () => {
     const readme = createFileEntry('project/README.md', new File(['# test'], 'README.md', { type: 'text/markdown' }))

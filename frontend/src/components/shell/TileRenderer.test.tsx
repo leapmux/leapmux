@@ -1481,7 +1481,16 @@ describe('TileRenderer composer send', () => {
     s.addAgent('a1', tileId)
     saveDraft('a1', 'hello worker', -1)
     const forceScrollToBottomRef = createImperativeRef<() => void>()
-    renderRenderer(s, tileId, { forceScrollToBottomRef, withComposer: true })
+    const noteScrollRange = vi.fn(() => screen.getByTestId('composer-editor').querySelector('.ProseMirror')?.textContent)
+    chatViewState.onScrollApiReady = (api) => {
+      chatViewState.props!.onScrollApiReady!({ ...api, noteScrollRange })
+    }
+    try {
+      renderRenderer(s, tileId, { forceScrollToBottomRef, withComposer: true })
+    }
+    finally {
+      chatViewState.onScrollApiReady = undefined
+    }
     await waitFor(() => expect(screen.getByTestId('send-button')).not.toBeDisabled())
     // Replace the chat view's own thunk only after it registered, so the
     // registration cannot overwrite the spy.
@@ -1491,6 +1500,8 @@ describe('TileRenderer composer send', () => {
     await fireEvent.click(screen.getByTestId('send-button'))
 
     await waitFor(() => expect(enqueueAgentInput).toHaveBeenCalled())
+    await waitFor(() => expect(noteScrollRange).toHaveBeenCalledOnce())
+    expect(noteScrollRange).toHaveReturnedWith('')
     expect(scrollToBottom).toHaveBeenCalledTimes(1)
   })
 })
@@ -2934,6 +2945,7 @@ describe('StartupPromptDialog', () => {
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
         forceScrollToBottom: vi.fn(),
+        noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
         step,
         toggleOutline,
@@ -3056,6 +3068,7 @@ describe('StartupPromptDialog', () => {
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
         forceScrollToBottom: vi.fn(),
+        noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
         step: vi.fn(),
         toggleOutline: vi.fn(),
@@ -3087,6 +3100,7 @@ describe('StartupPromptDialog', () => {
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
         forceScrollToBottom: vi.fn(),
+        noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
         step: vi.fn(),
         toggleOutline: vi.fn(),
@@ -3121,6 +3135,7 @@ describe('StartupPromptDialog', () => {
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
         forceScrollToBottom: vi.fn(),
+        noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
         step: vi.fn(),
         toggleOutline: vi.fn(),

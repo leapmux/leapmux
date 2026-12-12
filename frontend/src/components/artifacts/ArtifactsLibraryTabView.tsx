@@ -14,6 +14,8 @@ import EyeOff from 'lucide-solid/icons/eye-off'
 import Link2 from 'lucide-solid/icons/link-2'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import { createMemo, createSelector, createSignal, For, Show } from 'solid-js'
+import { RelativeTime } from '~/components/chat/RelativeTime'
+import { ClippedText } from '~/components/common/ClippedText'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
@@ -32,7 +34,6 @@ import {
   copyCatalogEntryLink,
   createArtifactCatalogController,
   downloadCatalogArtifact,
-  formatArtifactAge,
   hideCatalogArtifacts,
   openCatalogEntry,
   openCatalogEntryAsChild,
@@ -494,8 +495,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <Show when={multiWorker()}>
                             <span class={styles.libraryWorkerBadge}>{entry.workerName || entry.workerId}</span>
                           </Show>
-                          <span>{formatArtifactAge(info().rev?.createdAt ?? '', '—')}</span>
-                          <span>{formatBytes(Number(info().rev?.sourceSize ?? 0n))}</span>
+                          <span class={styles.libraryNumeric}>
+                            <RelativeTime timestamp={info().rev?.createdAt ?? ''} fallback="—" class={styles.libraryTime} />
+                          </span>
+                          <span class={styles.libraryNumeric}>{formatBytes(info().rev?.sourceSize ?? 0n)}</span>
                           <Show when={entry.summary.hidden}>
                             <span class={styles.libraryHiddenBadge}>Hidden</span>
                           </Show>
@@ -588,12 +591,16 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                         <td class={styles.libraryTd}>{`v${info().rev?.ordinal ?? 1n}`}</td>
                         <td class={styles.libraryTd}>{sourceLabel(entry)}</td>
                         <Show when={multiWorker()}>
-                          <td class={styles.libraryTd}>
-                            <span class={styles.libraryWorkerBadge}>{entry.workerName || entry.workerId}</span>
+                          <td class={styles.libraryWorkerCell}>
+                            <span class={styles.libraryWorkerBadge}>
+                              <ClippedText text={entry.workerName || entry.workerId} />
+                            </span>
                           </td>
                         </Show>
-                        <td class={styles.libraryTd}>{formatArtifactAge(info().rev?.createdAt ?? '', '—')}</td>
-                        <td class={styles.libraryTd}>{formatBytes(Number(info().rev?.sourceSize ?? 0n))}</td>
+                        <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>
+                          <RelativeTime timestamp={info().rev?.createdAt ?? ''} fallback="—" class={styles.libraryTime} />
+                        </td>
+                        <td class={`${styles.libraryTd} ${styles.libraryNumeric}`}>{formatBytes(info().rev?.sourceSize ?? 0n)}</td>
                         <td class={styles.libraryTd}>{renderRowActions(entry)}</td>
                       </tr>
                     )

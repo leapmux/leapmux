@@ -8,8 +8,10 @@ describe('thinking output count', () => {
   it('formats byte-unit transitions', () => {
     for (const [bytes, label] of [
       [1023, '1023 B'],
-      [1024, '1.0 KB'],
-      [1024 * 1024, '1.0 MB'],
+      [1024, '1.0 KiB'],
+      [1024 * 1024, '1.0 MiB'],
+      [1024 ** 3, '1.0 GiB'],
+      [1024 ** 4, '1.0 TiB'],
     ] as const) {
       const { getByText, unmount } = render(() => <ThinkingOutputCount bytes={bytes} />)
       expect(getByText(label)).toBeInTheDocument()
@@ -19,7 +21,7 @@ describe('thinking output count', () => {
 
   it('marks a minimum count', () => {
     const { getByText } = render(() => <ThinkingOutputCount bytes={1536} minimum />)
-    expect(getByText('≥1.5 KB')).toBeInTheDocument()
+    expect(getByText('≥1.5 KiB')).toBeInTheDocument()
   })
 
   it('explains a minimum count in the app tooltip', () => {

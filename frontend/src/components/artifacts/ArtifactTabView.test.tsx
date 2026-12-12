@@ -20,6 +20,29 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { parseArtifactLinkHash } from './artifactLinks'
 import { ArtifactTabView } from './ArtifactTabView'
 
+function singleFramePng() {
+  const pngBytes = new Uint8Array(45)
+  pngBytes.set([
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A,
+  ], 0)
+  const pngView = new DataView(pngBytes.buffer)
+  pngView.setUint32(8, 13)
+  pngBytes.set([0x49, 0x48, 0x44, 0x52], 12)
+  pngView.setUint32(16, 100)
+  pngView.setUint32(20, 80)
+  // Minimal IDAT chunk at offset 33 (8 sig + 4 len + 4 tag + 13 data + 4 crc) so pngFrameCount sees a 1-frame static PNG.
+  pngView.setUint32(33, 0)
+  pngBytes.set([0x49, 0x44, 0x41, 0x54], 37)
+  return pngBytes
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -1079,26 +1102,7 @@ describe('ArtifactTabView', () => {
   })
 
   it('shows Preview and Compare for multi-revision IMAGE, preserves Source for SVG, and falls back to Preview on 1-revision', async () => {
-    const pngBytes = new Uint8Array(45)
-    pngBytes.set([
-      0x89,
-      0x50,
-      0x4E,
-      0x47,
-      0x0D,
-      0x0A,
-      0x1A,
-      0x0A,
-    ], 0)
-    const pngView = new DataView(pngBytes.buffer)
-    pngView.setUint32(8, 13)
-    pngBytes.set([0x49, 0x48, 0x44, 0x52], 12)
-    pngView.setUint32(16, 100)
-    pngView.setUint32(20, 80)
-    // Minimal IDAT chunk at offset 33 (8 sig + 4 len + 4 tag + 13 data + 4 crc) so pngFrameCount sees a 1-frame static PNG.
-    pngView.setUint32(33, 0)
-    pngBytes.set([0x49, 0x44, 0x41, 0x54], 37)
-
+    const pngBytes = singleFramePng()
     const rev2Addr = create(ArtifactAddressSchema, {
       ref: { artifactId: 'img-1', revisionId: 'rev-2' },
       source: {
@@ -1480,10 +1484,29 @@ describe('ArtifactTabView', () => {
   })
 
   it.each([
-    { kind: ArtifactKind.BINARY, mediaType: 'application/octet-stream', title: 'Archive blob' },
-    { kind: ArtifactKind.PDF, mediaType: 'application/pdf', title: 'Spec sheet' },
-  ])('hides the view toggle and stays in preview for $title even when source view is requested', async ({ kind, mediaType, title }) => {
-    const bytes = Uint8Array.of(0x25, 0x50, 0x44, 0x46)
+    {
+      kind: ArtifactKind.BINARY,
+      mediaType: 'application/octet-stream',
+      title: 'Archive blob',
+      bytes: new Uint8Array(1536),
+    },
+    {
+      kind: ArtifactKind.PDF,
+      mediaType: 'application/pdf',
+      title: 'Spec sheet',
+      bytes: Uint8Array.of(0x25, 0x50, 0x44, 0x46),
+    },
+    {
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      title: 'Snapshot',
+      bytes: singleFramePng(),
+    },
+  ])('hides the view toggle and stays in preview for $title even when source view is requested', async ({ kind, mediaType, title, bytes }) => {
+    if (kind === ArtifactKind.IMAGE) {
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:snapshot')
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    }
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: `no-toggle-${kind}`, revisionId: 'rev-1' },
       source: {
@@ -1523,6 +1546,18 @@ describe('ArtifactTabView', () => {
 
     await screen.findByRole('heading', { name: title })
     expect(screen.queryByRole('radiogroup', { name: 'Artifact view' })).toBeNull()
+    const reader = screen.getByRole('region', { name: title })
+    if (kind === ArtifactKind.BINARY)
+      await waitFor(() => expect(reader).toHaveTextContent('application/octet-stream · 1.5 KiB'))
+    if (kind === ArtifactKind.IMAGE)
+      expect(await screen.findByRole('img', { name: title })).toBeVisible()
+    if (kind === ArtifactKind.PDF) {
+      // This fixture contains only the file signature. The PDF viewer must own
+      // the loading or failure message instead of the generic document fallback.
+      await waitFor(() => expect(reader).toHaveTextContent(/PDF/u))
+    }
+    expect(reader).not.toHaveTextContent('The saved artifact could not be read.')
+    expect(workerArtifact.getArtifact).toHaveBeenCalledOnce()
     expect(screen.queryByRole('radio', { name: 'Source' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Copy source' })).toBeNull()
   })

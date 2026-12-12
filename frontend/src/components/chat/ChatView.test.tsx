@@ -389,6 +389,7 @@ vi.mock('./useChatScroll', async () => {
         viewAnchor: () => undefined,
         scrollToBottom: vi.fn(),
         restickIfAtBottom: vi.fn(),
+        noteScrollRange: vi.fn(),
         isAtBottomFresh: () => false,
         jumpToBottom: vi.fn(),
         jumpToSeq: vi.fn(async () => 'moved' as const),
@@ -3650,16 +3651,27 @@ describe('ChatView', () => {
 
     fireEvent.touchStart(messageList, {
       touches: [
-        { clientY: 100 },
+        { clientX: 0, clientY: 100 },
       ],
     })
     fireEvent.touchMove(messageList, {
       touches: [
-        { clientY: 120 },
+        { clientX: 0, clientY: 120 },
       ],
     })
-    fireEvent.pointerDown(messageList, { pointerType: 'touch', clientY: 100 })
-    fireEvent.pointerMove(messageList, { pointerType: 'touch', clientY: 120 })
+    fireEvent.touchEnd(messageList, { touches: [] })
+    expect(onLoadOlderMessages).toHaveBeenCalledOnce()
+
+    const contact = {
+      pointerType: 'touch',
+      pointerId: 1,
+      isPrimary: true,
+      clientX: 0,
+      buttons: 1,
+    }
+    fireEvent.pointerDown(messageList, { ...contact, clientY: 100 })
+    fireEvent.pointerMove(messageList, { ...contact, clientY: 120 })
+    fireEvent.pointerUp(messageList, { ...contact, clientY: 120, buttons: 0 })
 
     expect(onLoadOlderMessages).toHaveBeenCalledTimes(2)
   })

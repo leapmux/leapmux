@@ -145,11 +145,16 @@ function streamingScript(start: number): Record<string, unknown> {
 describe('parseGenerationCounters', () => {
   it('reads token and byte labels without treating elapsed time as output', () => {
     expect(parseGenerationCounters('Working for 2s · 123 tokens')).toEqual({ tokens: 123 })
-    expect(parseGenerationCounters('Working for 2s · 1.2k tokens · ≥1.5 KB')).toEqual({ tokens: 1200, bytes: 1536 })
-    expect(parseGenerationCounters('1.5m tokens · 3 MB')).toEqual({ tokens: 1_500_000, bytes: 3 * 1024 ** 2 })
+    expect(parseGenerationCounters('Working for 2s · 1.2k tokens · ≥1.5 KiB')).toEqual({ tokens: 1200, bytes: 1536 })
+    expect(parseGenerationCounters('1.5m tokens · 3 MiB')).toEqual({ tokens: 1_500_000, bytes: 3 * 1024 ** 2 })
     expect(parseGenerationCounters('1.2 k tokens')).toEqual({ tokens: 1200 })
     expect(parseGenerationCounters('123     tokens')).toEqual({ tokens: 123 })
     expect(parseGenerationCounters('Working for 300ms')).toEqual({})
+    expect(parseGenerationCounters('1 GiB')).toEqual({ bytes: 1073741824 })
+    expect(parseGenerationCounters('1 TiB')).toEqual({ bytes: 1099511627776 })
+    expect(parseGenerationCounters('3 KB')).toEqual({})
+    expect(parseGenerationCounters('2 tokens · 1 KiBytes')).toEqual({ tokens: 2 })
+    expect(parseGenerationCounters('2 tokens · 1.5 kib')).toEqual({ tokens: 2, bytes: 1536 })
   })
 
   it('keeps zero distinct from an absent counter', () => {
@@ -160,7 +165,7 @@ describe('parseGenerationCounters', () => {
 
   it('rejects a counter that exceeds the numeric range', () => {
     expect(() => parseGenerationCounters(`${'9'.repeat(400)} tokens`)).toThrow('token counter')
-    expect(() => parseGenerationCounters(`${'9'.repeat(400)} MB`)).toThrow('byte counter')
+    expect(() => parseGenerationCounters(`${'9'.repeat(400)} MiB`)).toThrow('byte counter')
   })
 })
 
@@ -192,9 +197,9 @@ describe('installGenerationObservation', () => {
     indicator(`
       <span>Task title: read 999 tokens</span>
       <span data-animated-count><span>5 tokens</span><span aria-hidden="true">012345678901234567890123456789</span> tokens</span>
-      <span data-animated-count><span>1 KB</span><span aria-hidden="true">012345678901234567890123456789</span> KB</span>
+      <span data-animated-count><span>1 KiB</span><span aria-hidden="true">012345678901234567890123456789</span> KiB</span>
     `)
-    expect(window.__nativeGenerationProbe?.samples).toEqual(['5 tokens · 1 KB'])
+    expect(window.__nativeGenerationProbe?.samples).toEqual(['5 tokens · 1 KiB'])
   })
 
   it.each([

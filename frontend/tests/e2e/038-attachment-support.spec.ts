@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
@@ -58,6 +59,16 @@ async function holdAttachmentRead(page: Page, filename: string) {
 }
 
 test.describe('attachment support', () => {
+  test('shows the shared size limit for an oversized attachment', async ({ page, authenticatedWorkspace }) => {
+    await page.getByTestId('file-input').setInputFiles({
+      name: 'large.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.alloc(10485761, 'a'),
+    })
+    await expectToastRecorded(page, /^One message accepts at most 10\.0 MiB of text and attachments$/u)
+    await expect(attachmentPills(page)).toHaveCount(0)
+  })
+
   test('keeps a pending file read out of another tab and preserves both existing drafts', async ({ page, authenticatedWorkspace }) => {
     await expect(composerEditor(page)).toBeVisible()
     await attachFile(page, writeAttachmentFixture('text', 'original.txt'))

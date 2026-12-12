@@ -30,7 +30,7 @@ describe('UnsupportedFileView', () => {
     expect(screen.getByText('This file cannot be displayed inline.')).toBeInTheDocument()
     const meta = screen.getByTestId('unsupported-meta')
     expect(meta.textContent).toContain('archive.zip')
-    expect(meta.textContent).toMatch(/2(\.0)?\s*KB/i)
+    expect(meta.textContent).toContain('2.0 KiB')
     expect(screen.getByTestId('unsupported-download-button')).toBeInTheDocument()
     expect(screen.getByTestId('unsupported-show-anyway-button')).toBeInTheDocument()
   })

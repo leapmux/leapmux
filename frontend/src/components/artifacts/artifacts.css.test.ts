@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { extractStyleCallBlock } from '~/test-support/styleSource'
+import { extractBalancedBlock, extractStyleCallBlock } from '~/test-support/styleSource'
 
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'artifacts.css.ts'),
@@ -20,6 +20,40 @@ const librarySource = readFileSync(
 )
 
 describe('artifacts.css', () => {
+  it('fits wrapped Worker text in mobile Library cards', () => {
+    const badge = extractStyleCallBlock(librarySource, 'libraryWorkerBadge')
+    expect(badge).toContain('minHeight: \'18px\'')
+    expect(badge).not.toMatch(/\bheight:/u)
+    expect(badge).toContain('maxWidth: \'100%\'')
+    expect(badge).toContain('minWidth: 0')
+    expect(badge).toContain('overflowWrap: \'anywhere\'')
+    expect(badge).toContain('whiteSpace: \'normal\'')
+  })
+
+  it('keeps the sidebar Worker badge on one line', () => {
+    const badge = extractStyleCallBlock(librarySource, 'sectionRowWorkerBadge')
+    expect(badge).toContain('whiteSpace: \'nowrap\'')
+    expect(badge).toContain('maxWidth: \'40%\'')
+    expect(badge).toContain('overflow: \'hidden\'')
+    expect(badge).toContain('textOverflow: \'ellipsis\'')
+  })
+
+  it('keeps numeric metadata together with tabular digits', () => {
+    const numeric = extractStyleCallBlock(librarySource, 'libraryNumeric')
+    expect(numeric).toContain('whiteSpace: \'nowrap\'')
+    expect(numeric).toContain('fontVariantNumeric: \'tabular-nums\'')
+  })
+
+  it('keeps each status pill on one line', () => {
+    const start = librarySource.indexOf('const catalogStatusBadge = style(')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const status = extractBalancedBlock(librarySource, librarySource.indexOf('(', start), '(', ')')
+    expect(status).toContain('catalogPillBadgeBase')
+    expect(status).toContain('whiteSpace: \'nowrap\'')
+    for (const badge of ['libraryOpenBadge', 'libraryHiddenBadge', 'sectionRowOpenBadge'])
+      expect(extractStyleCallBlock(librarySource, badge)).toContain('catalogStatusBadge')
+  })
+
   it('bounds artifactReader and artifactReaderPane to the tile height with hidden overflow', () => {
     const reader = extractStyleCallBlock(source, 'artifactReader')
     expect(reader).toContain(`display: 'flex'`)

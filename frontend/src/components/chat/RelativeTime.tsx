@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-solid'
+import type { JSX } from 'solid-js'
 
 import Clock1 from 'lucide-solid/icons/clock-1'
 import Clock2 from 'lucide-solid/icons/clock-2'
@@ -12,7 +13,7 @@ import Clock9 from 'lucide-solid/icons/clock-9'
 import Clock10 from 'lucide-solid/icons/clock-10'
 import Clock11 from 'lucide-solid/icons/clock-11'
 import Clock12 from 'lucide-solid/icons/clock-12'
-import { Show } from 'solid-js'
+import { createMemo, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createSharedTicker } from '~/lib/createSharedTicker'
@@ -44,10 +45,11 @@ const sharedTick = createSharedTicker(REFRESH_INTERVAL_MS)
 
 interface RelativeTimeProps {
   timestamp: string
+  fallback?: JSX.Element
   class?: string
   /**
    * Text appended after the relative time, INSIDE the validity guard, so an
-   * unparseable timestamp renders nothing at all rather than a bare suffix.
+   * unparseable timestamp never renders a bare suffix.
    */
   suffix?: string
   /**
@@ -59,8 +61,8 @@ interface RelativeTimeProps {
 }
 
 export function RelativeTime(props: RelativeTimeProps) {
-  const parsed = () => new Date(props.timestamp)
-  const isValid = () => props.timestamp !== '' && !Number.isNaN(parsed().getTime())
+  const parsed = createMemo(() => new Date(props.timestamp))
+  const isValid = () => !Number.isNaN(parsed().getTime())
   const fullText = () => formatLocalDateTime(parsed())
   const hour12 = () => parsed().getHours() % 12
   const relative = () => {
@@ -74,12 +76,11 @@ export function RelativeTime(props: RelativeTimeProps) {
 
   const ClockIcon = () => {
     // `getHours() % 12` is always a valid index into the 12-entry table; `?? Clock12` is the type-level guard alone.
-    const ClockFace = clockIcons[hour12()] ?? Clock12
-    return <Icon icon={ClockFace} size="xs" />
+    return <Icon icon={clockIcons[hour12()] ?? Clock12} size="xs" />
   }
 
   return (
-    <Show when={isValid()}>
+    <Show when={isValid()} fallback={props.fallback}>
       <Tooltip text={fullText()}>
         <span class={props.class}>
           <Show

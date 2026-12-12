@@ -86,7 +86,7 @@ describe('refusalOfFiles', () => {
       file('a.bin', 'x', BROWSER_PROVIDED_BYTES_MAX),
       file('b.bin', 'x', 1),
     ], true))
-      .toBe('The files hold more than 15.0 MB in total. Choose at most 15.0 MB at a time.')
+      .toBe('The files hold more than 15.0 MiB in total. Choose at most 15.0 MiB at a time.')
   })
 
   it('accepts a single file of exactly 15 MiB', () => {
@@ -186,7 +186,7 @@ describe('BrowserFileChooserDialog', () => {
       file('big.bin', 'x', 10 * 1024 * 1024),
       file('more.bin', 'x', 6 * 1024 * 1024),
     ])
-    expect(await screen.findByTestId('browser-file-chooser-refusal')).toHaveTextContent('The files hold more than 15.0 MB in total. Choose at most 15.0 MB at a time.')
+    expect(await screen.findByTestId('browser-file-chooser-refusal')).toHaveTextContent('The files hold more than 15.0 MiB in total. Choose at most 15.0 MiB at a time.')
     expect(rpc.provideBrowserFiles).not.toHaveBeenCalled()
   })
 
@@ -325,7 +325,7 @@ describe('BrowserFileChooserDialog', () => {
 
     expect(refusalOfArtifacts(eightArts, true)).toBeUndefined()
     expect(refusalOfArtifacts(nineArts, true)).toBe('You chose 9 files. Choose at most 8 at a time.')
-    expect(refusalOfArtifacts([hugeArt], true)).toContain('15.0 MB')
+    expect(refusalOfArtifacts([hugeArt], true)).toContain('15.0 MiB')
     expect(refusalOfArtifacts([imgArt, mdArt], false)).toBe('The page takes one file. Choose one.')
 
     rpc.listArtifacts.mockResolvedValue({
@@ -338,7 +338,8 @@ describe('BrowserFileChooserDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'From Artifacts' }))
     await waitFor(() => expect(rpc.listArtifacts).toHaveBeenCalledOnce())
     expect(await screen.findByTestId('browser-file-chooser-artifact-art-img')).toBeInTheDocument()
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 0 / 8 files (0 B / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-artifact-art-img')).toHaveTextContent('1.0 KiB')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 0 / 8 files (0 B / 15.0 MiB)')
     // Two items match `image/*,.pdf` (shot.png and huge.pdf); notes.md does not.
     expect(screen.getAllByTestId('browser-file-chooser-match-badge')).toHaveLength(2)
 
@@ -354,15 +355,15 @@ describe('BrowserFileChooserDialog', () => {
 
     // Oversized artifact selection updates the live summary and shows refusal without calling provideBrowserFiles.
     fireEvent.click(await screen.findByTestId('browser-file-chooser-artifact-art-huge'))
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 1 / 8 files (15.0 MB / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 1 / 8 files (15.0 MiB / 15.0 MiB)')
     fireEvent.click(screen.getByTestId('browser-file-chooser-upload-artifacts'))
-    expect(await screen.findByTestId('browser-file-chooser-refusal')).toHaveTextContent('15.0 MB')
+    expect(await screen.findByTestId('browser-file-chooser-refusal')).toHaveTextContent('15.0 MiB')
     expect(rpc.provideBrowserFiles).not.toHaveBeenCalled()
 
     // Deselect huge, select valid image artifact, verify summary, and submit artifactFiles directly.
     fireEvent.click(screen.getByTestId('browser-file-chooser-artifact-art-huge'))
     fireEvent.click(screen.getByTestId('browser-file-chooser-artifact-art-img'))
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 1 / 8 files (1.0 KB / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 1 / 8 files (1.0 KiB / 15.0 MiB)')
     fireEvent.click(screen.getByTestId('browser-file-chooser-upload-artifacts'))
     await waitFor(() => expect(rpc.provideBrowserFiles).toHaveBeenCalledExactlyOnceWith('w-1', {
       tabId: 'b1',
@@ -409,7 +410,7 @@ describe('BrowserFileChooserDialog', () => {
     expect(await screen.findByTestId('browser-file-chooser-artifact-art-0')).toBeInTheDocument()
     for (let i = 0; i < 9; i++)
       fireEvent.click(screen.getByTestId(`browser-file-chooser-artifact-art-${i}`))
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 9 / 8 files (4.5 KB / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 9 / 8 files (4.5 KiB / 15.0 MiB)')
     fireEvent.click(screen.getByTestId('browser-file-chooser-upload-artifacts'))
     expect(await screen.findByTestId('browser-file-chooser-refusal')).toHaveTextContent('You chose 9 files. Choose at most 8 at a time.')
     expect(rpc.provideBrowserFiles).not.toHaveBeenCalled()
@@ -418,7 +419,7 @@ describe('BrowserFileChooserDialog', () => {
     renderDialog({ multiple: false })
     fireEvent.click(screen.getByRole('radio', { name: 'From Artifacts' }))
     expect(await screen.findByTestId('browser-file-chooser-artifact-art-0')).toBeInTheDocument()
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 0 / 1 file (0 B / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 0 / 1 file (0 B / 15.0 MiB)')
   })
 
   it('preserves selected artifacts across search queries that hide earlier selections', async () => {
@@ -447,14 +448,14 @@ describe('BrowserFileChooserDialog', () => {
     renderDialog({ multiple: true })
     fireEvent.click(screen.getByRole('radio', { name: 'From Artifacts' }))
     fireEvent.click(await screen.findByTestId('browser-file-chooser-artifact-art-a'))
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 1 / 8 files (1.0 KB / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 1 / 8 files (1.0 KiB / 15.0 MiB)')
 
     fireEvent.input(screen.getByTestId('browser-file-chooser-artifact-search'), {
       target: { value: 'beta' },
     })
     fireEvent.click(await screen.findByTestId('browser-file-chooser-artifact-art-b'))
     expect(screen.queryByTestId('browser-file-chooser-artifact-art-a')).toBeNull()
-    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 2 / 8 files (3.0 KB / 15.0 MB)')
+    expect(screen.getByTestId('browser-file-chooser-selection-summary')).toHaveTextContent('Selected: 2 / 8 files (3.0 KiB / 15.0 MiB)')
 
     fireEvent.click(screen.getByTestId('browser-file-chooser-upload-artifacts'))
     await waitFor(() => expect(rpc.provideBrowserFiles).toHaveBeenCalledExactlyOnceWith('w-1', {

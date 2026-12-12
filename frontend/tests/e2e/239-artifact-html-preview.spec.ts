@@ -11,7 +11,6 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelMessageSchema, ChannelService, OpenChannelResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { HTML_PREVIEW_LIMITS } from '~/lib/artifactHtmlProtocol'
 import { unframeBytes } from '~/lib/channelFraming'
-import { formatBytes } from '~/lib/formatBytes'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
@@ -487,13 +486,12 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
 
   commitFile(directory, 'oversize.html', '<p>Large report</p>'.padEnd(MAX_ARTIFACT_SOURCE_BYTES + 1, ' '), 'Add oversize report')
   await open('oversize.html', 'head')
-  await expect(file.getByRole('status')).toContainText('HTML preview requires a complete file')
+  await expect(file.getByRole('status')).toHaveText('HTML preview requires a complete file of 10.0 MiB or less.')
   await expect(mode('Preview')).toBeDisabled()
   const downloadsBeforeRefusal = unexpectedDownloads.length
   await visibleOnly(page.getByTestId('file-actions-trigger')).click()
   await visibleOnly(page.getByTestId('file-actions-download-button')).click()
-  const escapedLimit = formatBytes(MAX_ARTIFACT_SOURCE_BYTES).replaceAll('.', '\\.')
-  await expectToastRecorded(page, new RegExp(`selected git file exceeds the ${escapedLimit} size limit`, 'iu'))
+  await expectToastRecorded(page, /selected git file exceeds the 10\.0 MiB size limit/iu)
   expect(unexpectedDownloads).toHaveLength(downloadsBeforeRefusal)
 })
 

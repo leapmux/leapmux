@@ -140,6 +140,7 @@ function readSpacerInset(listEl: HTMLElement): number {
 
 /** Imperative scroll API published by ChatView via `onScrollApiReady`. */
 export interface ChatScrollApi {
+  noteScrollRange: () => void
   readHistoryIntent: () => ViewportHistoryIntent | undefined
   getScrollState: () => ChatScrollState | undefined
   forceScrollToBottom: () => void
@@ -1472,6 +1473,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
 
   onMount(() => {
     props.onScrollApiReady?.({
+      noteScrollRange: scroll.noteScrollRange,
       getScrollState: scroll.getScrollState,
       readHistoryIntent: scroll.readHistoryIntent,
       forceScrollToBottom: () => {

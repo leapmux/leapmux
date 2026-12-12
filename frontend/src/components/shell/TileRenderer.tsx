@@ -364,15 +364,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
 
-  const chatHandlers = new Map<string, {
-    pageScroll: (direction: -1 | 1) => void
-    step: (target: StepTarget, direction: -1 | 1) => void
-    toggleOutline: () => void
-    isOutlineOpen: () => boolean
-    navigateBack: () => void
-    noteReaderInput: () => void
-    jumpToMessage?: ChatScrollApi['jumpToMessage']
-  }>()
+  const chatHandlers = new Map<string, ChatScrollApi>()
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
   const focusedTab = () => {
     const tileId = layoutStore.focusedTileId()
@@ -1587,15 +1579,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
                         agentScrollStates.set(agentId, api.getScrollState)
                         agentScrollToBottoms.set(agentId, api.forceScrollToBottom)
-                        chatHandlers.set(agentId, {
-                          pageScroll: api.pageScroll,
-                          step: api.step,
-                          toggleOutline: api.toggleOutline,
-                          isOutlineOpen: api.isOutlineOpen,
-                          navigateBack: api.navigateBack,
-                          noteReaderInput: api.noteReaderInput,
-                          jumpToMessage: api.jumpToMessage,
-                        })
+                        chatHandlers.set(agentId, api)
                         if (artifactOriginSeek()?.agentId === agentId)
                           setScrollApiVersion(value => value + 1)
                         if (agentTab()?.id === agentId) {
@@ -2248,6 +2232,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
           suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.isOutlineOpen() === true}
+          onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.noteScrollRange()}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}

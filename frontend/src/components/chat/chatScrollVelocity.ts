@@ -14,67 +14,39 @@ export function createScrollVelocity(deps: {
   now: () => number
   idleMs: number
 }) {
-  let seeded = false
-  let lastPos = 0
-  let lastTime = 0
-  // The time of the last PROGRAMMATIC write (syncToProgrammatic), or -1 when none is
-  // pending. It re-baselines the NEXT velocity sample's interval without disturbing
-  // `lastTime` (which the idle check reads). Cleared by the next real sample.
-  let lastWriteTime = -1
-  // px/ms over the last inter-event gap; Infinity until two samples establish it.
-  let velocity = Number.POSITIVE_INFINITY
+  let lastTime: number | undefined
+  let lastWriteTime: number | undefined
+  let pendingDelta = 0
+  let velocity = 0
+
   return {
-    /** Record a scroll event at position `pos` (px). Call once per move of the reader. */
-    sample(pos: number) {
-      const t = deps.now()
-      if (seeded) {
-        // Measure velocity over the gap since the most recent baseline-setting event:
-        // a real sample OR a programmatic write (whichever is later). A write advanced
-        // lastPos to the post-write position, so the next sample's displacement is the
-        // reader's real movement since the write -- pairing it with the write TIME (not
-        // the older last-sample time) keeps the write from inflating dt and
-        // under-measuring the speed.
-        const baseTime = Math.max(lastTime, lastWriteTime)
-        const dt = t - baseTime
-        // A same-tick coalesced event (dt <= 0) carries no measurable interval, so it
-        // gives no speed. DROP it without moving the baseline, rather than dividing
-        // by zero. The next real sample then measures the average over the whole span
-        // from the last TIMED baseline, and the idle check keeps deciding from the last
-        // MEASURABLE real sample.
-        if (dt <= 0)
+    /** Only delivered reader movement contributes to speed. */
+    sampleDelta(deltaPx: number): void {
+      const time = deps.now()
+      if (lastTime !== undefined) {
+        const elapsed = time - Math.max(lastTime, lastWriteTime ?? lastTime)
+        // Preserve signed travel through same-tick events, including reversals.
+        if (elapsed <= 0) {
+          pendingDelta += deltaPx
           return
-        velocity = Math.abs(pos - lastPos) / dt
+        }
+        velocity = Math.abs(pendingDelta + deltaPx) / elapsed
       }
-      seeded = true
-      lastPos = pos
-      lastTime = t
-      // A real sample supersedes any pending programmatic-write baseline.
-      lastWriteTime = -1
+      pendingDelta = 0
+      lastTime = time
+      lastWriteTime = undefined
     },
-    /**
-     * Advance the position baseline to `pos` for a PROGRAMMATIC scroll write (a stick, a
-     * placement, a rebase) or a clamp of the browser to a scroll range that shrank, whose
-     * displacement is NOT a move of the reader, and record the write TIME so the next real
-     * `sample` measures the reader's delta over the interval since the write rather than
-     * since the stale last real sample. `lastTime` is left untouched so the idle check
-     * keeps measuring from the last REAL sample -- a write is not reader activity and must
-     * not look "recent" to it. No-op until a real sample has seeded the baseline.
-     */
-    syncToProgrammatic(pos: number) {
-      if (seeded) {
-        lastPos = pos
+
+    /** A programmatic write restarts the interval without extending reader activity. */
+    noteWrite(): void {
+      if (lastTime !== undefined) {
+        pendingDelta = 0
         lastWriteTime = deps.now()
       }
     },
-    /**
-     * The current scroll speed in px/ms: 0 before two samples establish it, and 0 when
-     * the last sample is older than `idleMs` (the scroll stopped), so a stale or unknown
-     * speed yields no look-ahead rather than an unbounded one.
-     */
+
     speed(): number {
-      if (!seeded)
-        return 0
-      if (deps.now() - lastTime > deps.idleMs)
+      if (lastTime === undefined || deps.now() - lastTime > deps.idleMs)
         return 0
       return Number.isFinite(velocity)
         ? velocity

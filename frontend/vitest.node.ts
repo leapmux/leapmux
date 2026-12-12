@@ -439,6 +439,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/fileSort.test.ts',
   'src/lib/fileTreeOps.test.ts',
   'src/lib/fileType.test.ts',
+  'src/lib/formatBytes.test.ts',
   'src/lib/getOrCreate.test.ts',
   'src/lib/idGenerator.test.ts',
   'src/lib/identityCache.test.ts',

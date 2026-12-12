@@ -106,6 +106,24 @@ export const libraryTd = style({
   verticalAlign: 'middle',
 })
 
+// Without a cap the automatic table uses the entire unbroken Worker label
+// as its minimum width. Let the header and available space size the column.
+export const libraryWorkerCell = style([
+  libraryTd,
+  { maxWidth: 0 },
+])
+
+export const libraryNumeric = style({
+  whiteSpace: 'nowrap',
+  fontVariantNumeric: 'tabular-nums',
+})
+
+export const libraryTime = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+})
+
 export const libraryRow = style({
   selectors: {
     '&:hover': {
@@ -165,8 +183,13 @@ const catalogPillBadgeBase = style({
   flexShrink: 0,
 })
 
-export const libraryOpenBadge = style([
+const catalogStatusBadge = style([
   catalogPillBadgeBase,
+  { whiteSpace: 'nowrap' },
+])
+
+export const libraryOpenBadge = style([
+  catalogStatusBadge,
   {
     gap: 'var(--space-1)',
     height: '18px',
@@ -181,8 +204,16 @@ export const libraryOpenBadge = style([
 export const libraryWorkerBadge = style([
   catalogPillBadgeBase,
   {
-    height: '18px',
-    padding: '0 6px',
+    boxSizing: 'border-box',
+    minHeight: '18px',
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
+    whiteSpace: 'normal',
+    overflowWrap: 'anywhere',
+    lineHeight: 1.25,
+    padding: 'calc(var(--space-1) / 2) 6px',
+    borderRadius: 'var(--radius-medium)',
     backgroundColor: 'var(--muted)',
     color: 'var(--muted-foreground)',
   },
@@ -259,7 +290,7 @@ export const libraryFooter = style({
 })
 
 export const libraryHiddenBadge = style([
-  catalogPillBadgeBase,
+  catalogStatusBadge,
   {
     height: '18px',
     padding: '0 6px',
@@ -359,6 +390,7 @@ export const sectionRowTitle = style({
 })
 
 export const sectionRowTitleRow = style({
+  width: '100%',
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
@@ -392,7 +424,7 @@ export const sectionRowLocated = style({
 })
 
 export const sectionRowOpenBadge = style([
-  catalogPillBadgeBase,
+  catalogStatusBadge,
   {
     height: '16px',
     padding: '0 5px',
@@ -405,6 +437,14 @@ export const sectionRowOpenBadge = style([
 export const sectionRowWorkerBadge = style([
   catalogPillBadgeBase,
   {
+    display: 'inline-block',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '40%',
+    overflow: 'hidden',
+    whiteSpace: 'nowrap',
+    textOverflow: 'ellipsis',
+    lineHeight: '16px',
     height: '16px',
     padding: '0 5px',
     backgroundColor: 'var(--muted)',

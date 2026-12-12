@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
@@ -13,6 +13,7 @@ import {
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
 
 function summary(opts: {
@@ -60,6 +61,110 @@ afterEach(() => {
 })
 
 describe('ArtifactsLibraryTabView', () => {
+  for (const mobile of [true, false]) {
+    it.each([true, false])(`refreshes Library metadata in the ${mobile ? 'card' : 'table'} with multiple Workers %s`, async (multiple) => {
+      vi.useFakeTimers()
+      vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => mobile)
+      const host = 'trustin-macbook.local'
+      const workers = [
+        { workerId: 'w1', workerName: host },
+        ...multiple
+          ? [
+              { workerId: 'w2' },
+            ]
+          : [],
+      ]
+      const kind = ArtifactKind.MARKDOWN
+      const dated = summary({
+        id: 'dated',
+        title: 'Plan',
+        kind,
+        createdAt: new Date(Date.now() - 10000).toISOString(),
+        size: 1536n,
+      })
+      const missing = summary({
+        id: 'empty',
+        title: 'Notes',
+        kind,
+        createdAt: '',
+        size: 0n,
+      })
+      const invalid = summary({
+        id: 'bad',
+        title: 'Archive',
+        kind,
+        createdAt: 'invalid',
+        // Converting to Number would round this up to the half-tenth boundary.
+        size: (1n << 62n) + 3n * (1024n ** 4n) / 4n - 1n,
+      })
+      const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async workerId => create(ListArtifactsResponseSchema, {
+        artifacts: workerId === 'w1'
+          ? [dated, missing]
+          : [invalid],
+      }))
+      const { unmount, container } = render(() => (
+        <ArtifactsLibraryTabView workers={workers} workspaceId="ws" visible onOpenArtifact={vi.fn()} />
+      ))
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        const attr = mobile ? 'data-artifact-mobile-row' : 'data-artifact-row'
+        const row = (id: string) => container.querySelector<HTMLElement>(`[${attr}="${id}"]`)!
+        const rows = () => Array.from(container.querySelectorAll(`[${attr}]`), el => el.getAttribute(attr))
+        const order = rows()
+        const plan = row('dated')
+        expect(plan).toBeTruthy()
+        expect(Boolean(screen.queryByRole('button', { name: 'Filter by worker' }))).toBe(multiple)
+        expect(Boolean(screen.queryByRole('columnheader', { name: /Worker/u }))).toBe(!mobile && multiple)
+        expect(Boolean(within(plan).queryByText(host))).toBe(multiple)
+        if (multiple) {
+          const short = within(row('bad')).getByText('w2')
+          expect(short).toBeVisible()
+          const label = within(plan).getByText(host)
+          if (!mobile)
+            expect(within(plan).getByRole('cell', { name: host })).toBeVisible()
+          stubFitting(short)
+          expect(hoverForTooltip(short)).toBeNull()
+          unhoverTooltip(short)
+          stubClipped(label)
+          if (mobile)
+            expect(hoverForTooltip(label)).toBeNull()
+          else
+            expect(hoverForTooltip(label)?.textContent).toBe(host)
+          unhoverTooltip(label)
+          stubFitting(label)
+          expect(hoverForTooltip(label)).toBeNull()
+          unhoverTooltip(label)
+        }
+        const checkbox = within(plan).queryByRole('checkbox')
+        if (!mobile)
+          fireEvent.click(checkbox!)
+        for (const id of multiple
+          ? ['empty', 'bad']
+          : ['empty']) {
+          const fallback = within(row(id)).getByText('—')
+          expect(fallback.querySelector('svg')).toBeNull()
+        }
+        expect(within(row('empty')).getByText('0 B')).toBeVisible()
+        if (multiple)
+          expect(within(row('bad')).getByText('4194304.7 TiB')).toBeVisible()
+        const time = within(plan).getByText('10s')
+        expect(time.querySelectorAll('svg')).toHaveLength(1)
+        expect(plan.querySelector('[data-widest-age]')).toBeNull()
+        expect(within(plan).getByText('1.5 KiB')).toBeVisible()
+        await vi.advanceTimersByTimeAsync(15000)
+        expect(within(plan).getByText('25s')).toBeVisible()
+        expect(list).toHaveBeenCalledTimes(workers.length)
+        expect(rows()).toEqual(order)
+        if (!mobile)
+          expect(checkbox).toBeChecked()
+      }
+      finally {
+        unmount()
+        vi.useRealTimers()
+      }
+    })
+  }
+
   it('loads, filters, sorts all 6 columns, multi-selects, batch-hides/restores with Undo, and handles row actions', async () => {
     const alpha = summary({
       id: 'a1',
@@ -76,7 +181,7 @@ describe('ArtifactsLibraryTabView', () => {
       title: 'Beta Diagram',
       kind: ArtifactKind.SVG,
       ordinal: 5n,
-      size: 1200n,
+      size: 1024n ** 2n - 1n,
       createdAt: '2026-01-01T00:00:00Z',
       hidden: true,
     })
@@ -85,7 +190,7 @@ describe('ArtifactsLibraryTabView', () => {
       title: 'Gamma Spec',
       kind: ArtifactKind.PDF,
       ordinal: 1n,
-      size: 3000n,
+      size: 1024n ** 2n,
       createdAt: '2025-12-31T00:00:00Z',
       sourcePath: '/repo/a-spec.pdf',
     })
@@ -172,6 +277,8 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Size' }))
     rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Gamma Spec')
+    expect(rows[0]).toHaveTextContent('1.0 MiB')
+    expect(rows[1]).toHaveTextContent('1024.0 KiB')
     fireEvent.click(screen.getByRole('button', { name: 'Size' }))
     rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Alpha Plan')

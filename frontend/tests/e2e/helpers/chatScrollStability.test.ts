@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { WatchedFrame } from './chatScrollStability'
+import type { MarkdownRenderResponse } from '~/lib/markdownWorker'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { LARGE_MARKDOWN_BODY_CHARS } from '~/lib/markdownWorkerClient'
@@ -652,11 +653,21 @@ describe('installReplyHoldIn', () => {
     return WorkerOfTest
   }
 
+  function renderReply(html: string) {
+    return {
+      type: 'render-result',
+      id: 1,
+      document: { kind: 'html', html },
+      retryable: false,
+      styles: {},
+    } satisfies MarkdownRenderResponse
+  }
+
   /** A worker of `WorkerOfTest` whose handler records the `html` of each reply that reaches it. */
   function workerRecordingInto(WorkerOfTest: typeof FakeWorker, delivered: string[]): FakeWorker {
     const worker = new WorkerOfTest()
-    worker.onmessage = (event: { data: { html: string } }) => {
-      delivered.push(event.data.html)
+    worker.onmessage = (event: MessageEvent<ReturnType<typeof renderReply>>) => {
+      delivered.push(event.data.document.html)
     }
     return worker
   }
@@ -665,9 +676,9 @@ describe('installReplyHoldIn', () => {
     const delivered: string[] = []
     const worker = workerRecordingInto(installOn('Late0:'), delivered)
 
-    worker.reply({ html: '<p>Answer 1.</p>' })
-    worker.reply({ html: '<p>Late0: text</p>' })
-    worker.reply({ html: '<p>Answer 2.</p>' })
+    worker.reply(renderReply('<p>Answer 1.</p>'))
+    worker.reply(renderReply('<p>Late0: text</p>'))
+    worker.reply(renderReply('<p>Answer 2.</p>'))
 
     expect(delivered).toEqual(['<p>Answer 1.</p>', '<p>Answer 2.</p>'])
     expect(heldReplyCountIn(KEY)).toBe(1)
@@ -684,12 +695,14 @@ describe('installReplyHoldIn', () => {
     worker.reply(null)
     worker.reply('Late0: a plain text')
     worker.reply({ html: 7 })
+    worker.reply({ html: 'Late0: unrelated worker' })
     worker.reply({ text: 'Late0: a request text' })
 
     expect(seen).toEqual([
       null,
       'Late0: a plain text',
       { html: 7 },
+      { html: 'Late0: unrelated worker' },
       { text: 'Late0: a request text' },
     ])
     expect(heldReplyCountIn(KEY)).toBe(0)
@@ -703,8 +716,8 @@ describe('installReplyHoldIn', () => {
       receivers.push(this)
     }
 
-    worker.reply({ html: 'Answer' })
-    worker.reply({ html: 'Late0:' })
+    worker.reply(renderReply('Answer'))
+    worker.reply(renderReply('Late0:'))
     releaseHeldRepliesIn(KEY)
 
     expect(receivers).toEqual([worker, worker])
@@ -718,7 +731,7 @@ describe('installReplyHoldIn', () => {
 
     expect(worker.onmessage).toBeNull()
     // A reply to a worker with no handler reaches nothing, and holds nothing.
-    worker.reply({ html: 'Late0:' })
+    worker.reply(renderReply('Late0:'))
     expect(heldReplyCountIn(KEY)).toBe(0)
   })
 
@@ -737,9 +750,9 @@ describe('installReplyHoldIn', () => {
       const WorkerOfTest = installOn('Late')
       const first = workerRecordingInto(WorkerOfTest, delivered)
       const second = workerRecordingInto(WorkerOfTest, delivered)
-      first.reply({ html: 'Late A' })
-      second.reply({ html: 'Late B' })
-      first.reply({ html: 'Late C' })
+      first.reply(renderReply('Late A'))
+      second.reply(renderReply('Late B'))
+      first.reply(renderReply('Late C'))
       expect(delivered).toEqual([])
       expect(heldReplyCountIn(KEY)).toBe(3)
 
@@ -748,7 +761,7 @@ describe('installReplyHoldIn', () => {
       expect(delivered).toEqual(['Late A', 'Late B', 'Late C'])
       expect(heldReplyCountIn(KEY)).toBe(0)
       // The hold ended.
-      first.reply({ html: 'Late D' })
+      first.reply(renderReply('Late D'))
       expect(delivered).toEqual(['Late A', 'Late B', 'Late C', 'Late D'])
     })
 
