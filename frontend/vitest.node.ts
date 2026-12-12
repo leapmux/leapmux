@@ -366,6 +366,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/components/chat/toolOutcome.test.ts',
   'src/components/chat/truncationNotice.test.ts',
   'src/components/chat/turnEndLabel.test.ts',
+  'src/components/common/confirmButtonColors.test.ts',
   'src/components/common/Dialog.css.test.ts',
   'src/components/common/nativeProviderMarks.test.ts',
   'src/components/common/panZoomMath.test.ts',

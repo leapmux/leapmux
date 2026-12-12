@@ -149,7 +149,9 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
     <button
       {...buttonProps}
       type="button"
-      class={buttonProps.class ?? ''}
+      class={buttonProps.class
+        ? `${styles.button} ${buttonProps.class}`
+        : styles.button}
       {...(armed()
         ? { 'data-variant': 'danger' }
         : {})}
