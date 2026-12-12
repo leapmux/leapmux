@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-// Pipes are the two anonymous pipes between the Worker and one browser
+// Pipes are the two pipes between the Worker and one browser
 // process that it starts with --remote-debugging-pipe. The browser reads
 // commands from one and writes responses and events to the other.
 type Pipes struct {
@@ -19,11 +19,11 @@ type Pipes struct {
 
 // NewPipes creates both pipes.
 func NewPipes() (*Pipes, error) {
-	childReader, parentWriter, err := os.Pipe()
+	parentWriter, childReader, err := newPipePair(false)
 	if err != nil {
 		return nil, fmt.Errorf("cdp: create the command pipe: %w", err)
 	}
-	parentReader, childWriter, err := os.Pipe()
+	parentReader, childWriter, err := newPipePair(true)
 	if err != nil {
 		_ = childReader.Close()
 		_ = parentWriter.Close()

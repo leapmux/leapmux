@@ -20,6 +20,17 @@ func (p *Pipes) Configure(cmd *exec.Cmd) ([]string, error) {
 	return []string{"--remote-debugging-pipe"}, nil
 }
 
+func newPipePair(parentReads bool) (parent, child *os.File, err error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if parentReads {
+		return r, w, nil
+	}
+	return w, r, nil
+}
+
 func isPeerPipeClosed(err error) bool {
 	return errors.Is(err, syscall.EPIPE)
 }

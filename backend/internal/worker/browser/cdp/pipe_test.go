@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // The browser's ends of the pipes carry what the Worker's connection writes
@@ -137,4 +139,29 @@ func TestPipesCarryACallThroughAChildProcess(t *testing.T) {
 		t.Fatal("the end of the child did not end the connection")
 	}
 	assert.ErrorIs(t, conn.Err(), ErrClosed, "the reader saw the end of the pipe")
+}
+
+// Closing Conn while the browser's response pipe stays open must return
+// promptly without waiting for the peer. On Windows, synchronous os.Pipe
+// handles raced FD.Read against FD.Close's single CancelIoEx and deadlocked.
+func TestPipesConnCloseUnblocksActiveReadWhilePeerStaysOpen(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.WallClockContext(t)
+	for range 32 {
+		pipes, err := NewPipes()
+		require.NoError(t, err)
+		conn := pipes.Conn()
+		closed := make(chan struct{})
+		go func() {
+			defer close(closed)
+			_ = conn.Close()
+		}()
+		select {
+		case <-closed:
+		case <-ctx.Done():
+			pipes.Close()
+			t.Fatal("Conn.Close blocked while the peer response pipe stayed open")
+		}
+		pipes.Close()
+	}
 }
