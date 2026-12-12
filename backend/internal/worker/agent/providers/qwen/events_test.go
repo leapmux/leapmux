@@ -144,6 +144,15 @@ func TestQwenNotifyTableConsumesOnlyKnownNotifications(t *testing.T) {
 	}
 }
 
+func TestQwenGoalCatalogRefreshOnResume(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newQwenAgent(t, nil, nil)
+	a.HandleOutput(qwenNotifyFrame(t, "qwen/notify/session/goal-changed", qwenTestSession, map[string]any{"v": 1}))
+	require.Empty(t, sink.Messages(), "the catalog refresh is not a transcript message")
+	a.HandleOutput(qwenNotifyFrame(t, "qwen/notify/session/future", qwenTestSession, nil))
+	require.Len(t, sink.Messages(), 1, "keep unknown session notifications for diagnosis")
+}
+
 func TestQwenUnknownNotifyWithoutASessionStoresNothing(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newQwenAgent(t, nil, nil)

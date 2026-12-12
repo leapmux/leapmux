@@ -37,10 +37,11 @@ var gooseLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agent
 // server-driven config option rather than the well-known "effort" id.
 func Registration() agent.Registration {
 	return agent.Registration{
-		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
-		Plugin:   gooseProvider{},
-		Start:    Start,
-		Locator:  gooseLocator,
+		Directories: agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true},
+		Provider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE,
+		Plugin:      gooseProvider{},
+		Start:       Start,
+		Locator:     gooseLocator,
 		// Models are discovered dynamically from session/new.
 		DefaultModels: nil,
 		// model + permissionMode (static group) + Goose's server-driven config options.

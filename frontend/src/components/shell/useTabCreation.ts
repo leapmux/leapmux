@@ -3,6 +3,7 @@ import type { Accessor } from 'solid-js'
 import type { AgentInfo, OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { PublishedTab, TabCreation, TabPlacement, TabPresentation } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
+import type { DraftOrigin } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { OptimisticRepoGitSource } from '~/stores/tab.helpers'
@@ -13,9 +14,10 @@ import type { TabView } from '~/stores/tabView'
 import { clone, create, toJsonString } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { batch, createEffect, createSignal, onCleanup, untrack } from 'solid-js'
-import { userCRDTClient, workspaceClient } from '~/api/clients'
+import { userCRDTClient } from '~/api/clients'
 import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
 import { OpenAgentRequestSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabCreationSchema, TabInsertion, TabPlacementSchema, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { OpenTerminalRequestSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -32,6 +34,7 @@ import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, with
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
 
 export interface TabCreationOrigin {
+  draftOrigin?: DraftOrigin | undefined
   parentTabId?: string | undefined
   onParentInvalid?: ((parentTabId: string) => void) | undefined
   workspaceId: string
@@ -41,7 +44,7 @@ export interface TabCreationOrigin {
   /** The current instance of the initiating dialog, when a dialog owns the action. */
   viewIdentity?: Accessor<unknown>
   /** Account-scoped bookkeeping after the Worker confirms publication. */
-  onCommitted?: (publication: PublishedTab, isCurrent: () => boolean) => void
+  onCommitted?: (publication: PublishedTab, isCurrent: () => boolean, primaryDirectory?: string) => void
   /** Local UI completion after the canonical tab arrives, with that tab. */
   onObserved?: (tab?: Tab) => void
   onError: (error: unknown) => void
@@ -81,12 +84,6 @@ export interface PayloadOpenOrigin {
   workspaceId: string
   registerPayload: (input: Omit<PayloadTabCreation, 'workspaceId'>) => Promise<boolean>
 }
-
-export interface WorkspaceTabCreation extends Omit<AgentTabCreation, 'workspaceId'> {
-  title: string
-}
-
-export type WorkspaceCreationSubmission = Omit<WorkspaceTabCreation, 'retryKey' | 'viewIdentity' | 'onObserved'>
 
 export type AgentCreationSubmission = Omit<AgentTabCreation, 'workspaceId' | 'retryKey' | 'viewIdentity' | 'onObserved'>
 export type TerminalCreationSubmission = Omit<TerminalTabCreation, 'workspaceId' | 'retryKey' | 'viewIdentity' | 'onObserved'>
@@ -140,6 +137,8 @@ interface CreationObserver {
 }
 
 interface PreparedTabCreation {
+  draftOrigin: DraftOrigin | undefined
+  completion?: Promise<boolean> | undefined
   operation: CreationOperation
   frame: CreationFrame
   creation: TabCreation & { placement: TabPlacement }
@@ -147,6 +146,7 @@ interface PreparedTabCreation {
   sending: boolean
   seenLive: boolean
   publication: PublishedTab | undefined
+  primaryDirectory?: string
   send: () => Promise<PublishedTab>
   onCommitted: TabCreationOrigin['onCommitted']
   observers: Set<CreationObserver>
@@ -155,19 +155,14 @@ interface PreparedTabCreation {
 
 type CreationContext = Omit<PreparedTabCreation, 'send'>
 
-type CreationTarget = { kind: 'existing', workspaceId: string } | { kind: 'new', title: string }
-
 type CreationStage
-  = { kind: 'workspace_pending', result: Promise<string> }
-    | { kind: 'workspace_ready', workspaceId: string }
+  = { kind: 'ready' }
     | { kind: 'tab_pending', prepared: PreparedTabCreation }
 
 interface CreationOperation {
   readonly key: string
   readonly retryKey: string
   readonly lifetime: AccountLifetime
-  readonly viewIdentity: unknown
-  readonly target: CreationTarget
   readonly type: TabType
   readonly workerId: string
   readonly controller: AbortController
@@ -192,7 +187,8 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
 
 export function isDefinitiveTabCreationError(error: unknown): error is ChannelError {
   return error instanceof ChannelError && error.source === 'rpc'
-    && (error.code === Code.Aborted || error.code === Code.InvalidArgument || error.code === Code.NotFound)
+    && (error.code === Code.Aborted || error.code === Code.InvalidArgument || error.code === Code.NotFound
+      || (error.code === Code.FailedPrecondition && error.reason === RpcErrorReason.TAB_CREATION_REFUSED))
 }
 
 export function isParentTabCreationError(error: unknown): error is ChannelError {
@@ -316,15 +312,29 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
-  function capturePlacement(workspaceId: string, parentTabId?: string, sourceTileId?: string): TabPlacement {
+  function capturePlacement(workspaceId: string, parentTabId?: string, sourceTileId?: string, draft?: DraftOrigin): TabPlacement {
     const currentAccount = options.userId()
     if (!currentAccount || options.state()?.userId !== currentAccount)
       throw new Error('The workspace is not ready for a new tab yet.')
-    const tileId = sourceTileId ?? (workspaceId === options.activeWorkspaceId()
+    const tileId = draft?.tileId ?? sourceTileId ?? (workspaceId === options.activeWorkspaceId()
       ? options.layoutStore.placementTileId()
       : options.layoutStore.focusedLeafIdFor(workspaceId) ?? options.layoutStore.firstLeafIdFor(workspaceId))
     if (!tileId)
       throw new Error('The workspace is not ready for a new tab yet.')
+    if (draft) {
+      const tabs = options.view.forTile(tileId)
+      const left = tabs.find(tab => tab.id === draft.leftId)
+      const right = tabs.find(tab => tab.id === draft.rightId)
+      return create(TabPlacementSchema, {
+        workspaceId,
+        destination: { case: 'tileId', value: tileId },
+        insertion: left
+          ? TabInsertion.AFTER
+          : right ? TabInsertion.BEFORE : TabInsertion.LAST,
+        relativeTabId: left?.id ?? right?.id ?? '',
+        parentTabId: parentTabId ?? '',
+      })
+    }
     const selected = options.selection.activeKeyForTile(tileId)
     const anchor = selected
       ? parseTabKey(selected)
@@ -437,6 +447,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
         continue
       const attempt = operation.stage.prepared
       const ended = attemptEnded(attempt)
+      if (ended)
+        attempt.draftOrigin?.onEnded?.()
       for (const [currentView, identity] of attempt.fileViews) {
         if (currentView() !== identity)
           attempt.fileViews.delete(currentView)
@@ -468,7 +480,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           observer.resolve(false)
           continue
         }
-        const activate = observer.select && selectionIsCurrent(observer, attempt)
+        const activate = observer.select && (attempt.draftOrigin?.isCurrent() ?? true) && selectionIsCurrent(observer, attempt)
         batch(() => {
           if (activate) {
             if (options.activeWorkspaceId() !== tab.workspaceId)
@@ -501,7 +513,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       if (!preparedIsCurrent(attempt) || attemptEnded(attempt))
         return
       attempt.publication = publication
-      runLocalCallback(() => attempt.onCommitted?.(publication, () => accountIsCurrent(attempt.frame)))
+      runLocalCallback(() => attempt.onCommitted?.(publication, () => accountIsCurrent(attempt.frame), attempt.primaryDirectory))
       changed()
     }, async (error: unknown) => {
       attempt.sending = false
@@ -511,12 +523,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       attempt.observers.clear()
       const definitive = isDefinitiveTabCreationError(error)
       if (definitive) {
-        if (attempt.operation.target.kind === 'new') {
-          attempt.operation.stage = { kind: 'workspace_ready', workspaceId: attempt.creation.placement.workspaceId }
-        }
-        else {
-          retireOperation(attempt.operation)
-        }
+        retireOperation(attempt.operation)
         if (!options.state()?.tabs[attempt.creation.tabId])
           options.metadata.remove(attempt.creation.tabId)
       }
@@ -556,7 +563,9 @@ export function useTabCreation(options: UseTabCreationOptions) {
       : undefined
     if (attempt.operation.type === TabType.FILE && frame.view)
       attempt.fileViews.set(frame.view, frame.viewIdentity)
-    return new Promise((resolve) => {
+    if (origin.draftOrigin && attempt.completion)
+      return attempt.completion
+    const completion = new Promise<boolean>((resolve) => {
       attempt.observers.add({
         workspaceId: origin.workspaceId,
         onObserved: origin.onObserved,
@@ -574,6 +583,13 @@ export function useTabCreation(options: UseTabCreationOptions) {
       changed()
       sendAttempt(attempt)
     })
+    if (origin.draftOrigin) {
+      attempt.completion = completion
+      void completion.then(() => {
+        attempt.completion = undefined
+      })
+    }
+    return completion
   }
 
   function unresolvedViewAttempt(type: TabType, retryKey: string, viewIdentity: unknown) {
@@ -619,26 +635,23 @@ export function useTabCreation(options: UseTabCreationOptions) {
   }
 
   function getOperation(input: {
-    origin: Pick<TabCreationOrigin, 'retryKey' | 'workerId' | 'parentTabId'>
+    origin: TabCreationOrigin
     frame: CreationFrame
-    target: CreationTarget
     type: TabType
     requestKey: string
     presentation?: TabPresentation | undefined
   }): CreationOperation {
-    const { origin, frame, target, type, requestKey, presentation } = input
+    const { origin, frame, type, requestKey, presentation } = input
     if (!origin.workerId)
       throw new Error('Choose a Worker for the new tab.')
     const key = JSON.stringify([
       frame.account,
       origin.retryKey,
+      origin.draftOrigin?.id,
       origin.workerId,
       origin.parentTabId ?? '',
       type,
-      target.kind,
-      target.kind === 'existing'
-        ? target.workspaceId
-        : target.title,
+      origin.workspaceId,
       requestKey,
       presentation
         ? toJsonString(TabPresentationSchema, presentation)
@@ -651,43 +664,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
     if (previous)
       return previous
     const controller = new AbortController()
-    let stage: CreationStage
-    if (target.kind === 'existing') {
-      stage = { kind: 'workspace_ready', workspaceId: target.workspaceId }
-    }
-    else {
-      const ready = frame.viewIdentity == null
-        ? undefined
-        : Array.from(operations.values()).find(candidate => candidate.target.kind === 'new'
-          && candidate.target.title === target.title && candidate.stage.kind === 'workspace_ready'
-          && candidate.viewIdentity === frame.viewIdentity && candidate.retryKey === origin.retryKey
-          && operationIsCurrent(candidate))
-      if (ready?.stage.kind === 'workspace_ready') {
-        stage = ready.stage
-        retireOperation(ready)
-      }
-      else {
-        stage = {
-          kind: 'workspace_pending',
-          result: Promise.resolve().then(async () => {
-            const response = await workspaceClient.createWorkspace({ title: target.title }, { signal: controller.signal })
-            if (!response.workspaceId)
-              throw new Error('The Hub returned no workspace identity.')
-            return response.workspaceId
-          }),
-        }
-      }
-    }
     const operation: CreationOperation = {
       key,
       retryKey: origin.retryKey,
       lifetime: { account: frame.account, generation: frame.generation },
-      viewIdentity: frame.viewIdentity,
-      target,
       type,
       workerId: origin.workerId,
       controller,
-      stage,
+      stage: { kind: 'ready' },
     }
     operations.set(key, operation)
     return operation
@@ -701,6 +685,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const tabId = generateId()
     try {
       const context: CreationContext = {
+        draftOrigin: origin.draftOrigin,
         operation,
         frame,
         creation: {
@@ -724,13 +709,17 @@ export function useTabCreation(options: UseTabCreationOptions) {
         send: prepare(context),
       })
       operation.stage = { kind: 'tab_pending', prepared: attempt }
+      origin.draftOrigin?.onPrepared(tabId, operation.type, operation.workerId, () => {
+        if (!preparedIsCurrent(attempt) || attemptEnded(attempt))
+          return Promise.resolve(false)
+        return observe(attempt, origin, frame)
+      })
       return attempt
     }
     catch (error) {
       if (accountIsCurrent(frame))
         options.metadata.remove(tabId)
-      if (operation.target.kind === 'existing')
-        retireOperation(operation)
+      retireOperation(operation)
       throw error
     }
   }
@@ -788,14 +777,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
       origin: input,
       frame,
       operation,
-      placement: () => operation.target.kind === 'new'
-        ? create(TabPlacementSchema, {
-            workspaceId: input.workspaceId,
-            destination: { case: 'firstLeaf', value: {} },
-            insertion: TabInsertion.LAST,
-          })
-        : capturePlacement(input.workspaceId, input.parentTabId),
+      placement: () => capturePlacement(input.workspaceId, input.parentTabId, undefined, input.draftOrigin),
       prepare: (prepared) => {
+        if (request.initialMessage)
+          request.initialMessageId = generateId()
         request.creation = prepared.creation
         const landed = watchTabWrites(options.metadata, [prepared.creation.tabId])
         options.metadata.patch(prepared.creation.tabId, {
@@ -813,6 +798,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
           const publication = validatePublication(prepared, response.publication)
           if (!response.agent || response.agent.id !== prepared.creation.tabId || response.agent.workerId !== prepared.operation.workerId)
             throw new Error('The Worker returned a different agent identity.')
+          if (!response.agent.scratchId)
+            prepared.primaryDirectory = response.agent.workingDir
           applyAgentReply(prepared, response.agent, landed, seedFromActive)
           return publication
         }
@@ -829,7 +816,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
       const operation = getOperation({
         origin: input,
         frame,
-        target: { kind: 'existing', workspaceId: input.workspaceId },
         type: TabType.AGENT,
         requestKey: toJsonString(OpenAgentRequestSchema, request),
       })
@@ -838,56 +824,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
     catch (error) {
       return Promise.resolve(reportCreationError(input, frame, error))
-    }
-  }
-
-  async function openWorkspace(submission: WorkspaceTabCreation): Promise<boolean> {
-    const input = { ...submission }
-    const frame = captureFrame(input)
-    if (!frame)
-      return false
-    try {
-      const request = captureAgentRequest(input.request)
-      const operation = getOperation({
-        origin: input,
-        frame,
-        target: { kind: 'new', title: input.title },
-        type: TabType.AGENT,
-        requestKey: toJsonString(OpenAgentRequestSchema, request),
-      })
-      let workspaceId: string
-      switch (operation.stage.kind) {
-        case 'workspace_pending': {
-          const preparation = operation.stage
-          try {
-            workspaceId = await preparation.result
-          }
-          catch (error) {
-            if (operation.stage === preparation)
-              retireOperation(operation)
-            throw error
-          }
-          if (!operationIsCurrent(operation))
-            return false
-          if (operation.stage === preparation)
-            operation.stage = { kind: 'workspace_ready', workspaceId }
-          break
-        }
-        case 'workspace_ready':
-          workspaceId = operation.stage.workspaceId
-          break
-        case 'tab_pending':
-          workspaceId = operation.stage.prepared.creation.placement.workspaceId
-          break
-      }
-      if (!operationIsCurrent(operation))
-        return false
-      const origin: AgentTabCreation = { ...input, workspaceId }
-      const attempt = agentAttempt(origin, frame, request, operation)
-      return observe(attempt, origin, frame)
-    }
-    catch (error) {
-      return reportCreationError(input, frame, error)
     }
   }
 
@@ -902,7 +838,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
       const operation = getOperation({
         origin: input,
         frame,
-        target: { kind: 'existing', workspaceId: input.workspaceId },
         type: TabType.TERMINAL,
         requestKey: toJsonString(OpenTerminalRequestSchema, request),
       })
@@ -910,7 +845,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         operation,
         origin: input,
         frame,
-        placement: () => capturePlacement(input.workspaceId, input.parentTabId),
+        placement: () => capturePlacement(input.workspaceId, input.parentTabId, undefined, input.draftOrigin),
         prepare: (prepared) => {
           request.target = { case: 'creation', value: prepared.creation }
           options.metadata.patch(prepared.creation.tabId, {
@@ -930,6 +865,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             const publication = validatePublication(prepared, response.publication)
             if (response.terminalId !== prepared.creation.tabId)
               throw new Error('The Worker returned a different terminal identity.')
+            prepared.primaryDirectory = request.workingDir
             if (preparedIsCurrent(prepared) && !attemptEnded(prepared) && options.metadata.get(prepared.creation.tabId)?.title === undefined)
               options.metadata.patch(prepared.creation.tabId, { title: response.title })
             return publication
@@ -982,14 +918,13 @@ export function useTabCreation(options: UseTabCreationOptions) {
       const operation = getOperation({
         origin: input,
         frame,
-        target: { kind: 'existing', workspaceId: input.workspaceId },
         type,
         presentation,
         requestKey: explicitFile?.requestKey ?? toJsonString(RegisterTabPayloadRequestSchema, request),
       })
       // An outstanding attempt can already be visible in the layout. Wait for
       // its receipt before accepting an existing tab as the result.
-      if (operation.stage.kind === 'workspace_ready' && explicitFile?.reuseExisting()) {
+      if (operation.stage.kind === 'ready' && explicitFile?.reuseExisting()) {
         retireOperation(operation)
         return Promise.resolve(true)
       }
@@ -998,7 +933,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => placement ?? capturePlacement(input.workspaceId, input.parentTabId, input.tileId),
+        placement: () => placement ?? capturePlacement(input.workspaceId, input.parentTabId, input.tileId, input.draftOrigin),
         prepare: (prepared) => {
           request.creation = prepared.creation
           // Artifact requests carry the caller's source. The Worker's payload
@@ -1062,7 +997,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
     hasUnresolvedFileOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.FILE, 'payload-open', identity)),
     retryArtifactOpen,
     hasUnresolvedArtifactOpen: (identity: unknown) => Boolean(unresolvedViewAttempt(TabType.ARTIFACT, 'payload-open', identity)),
-    openWorkspace,
   }
 }
 

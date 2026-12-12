@@ -322,7 +322,8 @@ export function createRepoGitStore() {
 
   const clearAll = () => {
     const hadKeys = workerKeys.size > 0
-    setRepos({})
+    setRepos(reconcile({}))
+    setFocusedKeySignal(undefined)
     workerKeys.clear()
     touchOrder.clear()
     lastCompletedByKey.clear()

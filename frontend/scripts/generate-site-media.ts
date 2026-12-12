@@ -53,7 +53,7 @@ import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { touchSwipe } from '../tests/e2e/helpers/touch'
-import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
+import { chatScrollContainer, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
@@ -97,7 +97,7 @@ async function captureDevtoolsViews(recorded: Record<string, ClipRect>) {
 }
 
 /**
- * The shells of each media Worker. The tab bar's + menu and the New terminal dialog list a
+ * The shells of each media Worker. The tab menu and the Terminal launcher list a
  * Worker's shells by path, and the PATH scan of the Worker would put the shells of the
  * generating machine, such as /opt/homebrew/bin/fish, into the docs. Every Mac has these
  * three. The terminal clips type zsh syntax into the default shell, so zsh stays the default.
@@ -495,10 +495,45 @@ async function captureSplitDiffViews(
   await page.waitForTimeout(250)
 }
 
+async function showChangedFiles(page: Page) {
+  const changedTab = page.locator('[data-testid="files-filter-changed"]:visible').first()
+  await changedTab.waitFor({ state: 'visible', timeout: 15_000 })
+  await changedTab.click()
+  await waitFor('Changed filter tab selected', async () => {
+    return (await changedTab.getAttribute('aria-selected')) === 'true'
+  }, 10_000)
+  for (const dirName of ['internal', 'handler', 'retry']) {
+    const dirRow = page.locator('[data-testid="tree-row"]:visible')
+      .filter({
+        has: page.getByTestId('tree-row-name').getByText(dirName, { exact: true }),
+      })
+      .first()
+    if (await dirRow.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
+      const alreadyHasFile = await page.locator('[data-testid="tree-row"]:visible')
+        .filter({
+          hasText: dirName === 'handler'
+            ? 'webhook.go'
+            : 'backoff.go',
+        })
+        .first()
+        .isVisible()
+        .catch(() => false)
+      if (!alreadyHasFile)
+        await dirRow.click()
+    }
+  }
+  await waitFor('backoff.go visible in Changed files tree', async () => {
+    const row = page.locator('[data-testid="tree-row"]:visible').filter({ hasText: 'backoff.go' }).first()
+    return row.isVisible()
+  }, 15_000)
+  await page.waitForTimeout(400)
+}
+
 async function captureDialogsAndMenus(
   page: Page,
   theme: 'light' | 'dark',
   wsMain: string,
+  extraDirectory: string,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   await waitForTheme(page, theme)
@@ -527,7 +562,7 @@ async function captureDialogsAndMenus(
   const branchRow = wsChildren.locator('[data-testid="tab-tree-branch-group"]:visible').first()
   try {
     await branchRow.hover()
-    await branchRow.locator('[aria-expanded]').first().click()
+    await branchRow.locator('[data-dropdown-trigger]').first().click()
     await page.getByRole('menuitem', { name: 'Switch to branch...' }).first().waitFor({ state: 'visible', timeout: 10_000 })
     await page.getByRole('menuitem', { name: 'Copy repository path', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
@@ -562,6 +597,11 @@ async function captureDialogsAndMenus(
   finally {
     await page.setViewportSize(VIEWPORT)
   }
+
+  // Switching to a draft remounts Files. Restore the same checkout and
+  // expanded tree for both themes.
+  await page.getByRole('tab', { name: 'Retry jitter', exact: true }).first().click()
+  await showChangedFiles(page)
 
   // 3. File browser context menu (right sidebar Files panel).
   const fileRow = page.locator('[data-testid="tree-row"]:visible').filter({ hasText: 'backoff.go' }).first()
@@ -622,7 +662,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await gridPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 6. Tab bar "+" (More options) menu.
+  // 6. The menu beside the New tab button.
   const tabMoreBtn = tile0.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first()
   const tabMoreBox = await requireBox(tabMoreBtn, 'tab-more-menu button')
   await tabMoreBtn.click()
@@ -664,7 +704,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await plusPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 8. Section header "..." menu & New workspace dialog (pre-filled with payments-api so Git options show).
+  // 8. Confirm a title for the suggested repository without launching an agent.
   const inProgressMenuBtn = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
   await inProgressMenuBtn.click()
   const newWsMenuItem = page.locator('[data-testid="sidebar-new-workspace"]:visible').first()
@@ -696,49 +736,78 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await newWsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 9. New agent dialog (showing Create new worktree + Worktree path preview).
-  await tabMoreBtn.click()
-  await page.getByRole('menuitem', { name: /New agent\.\.\./ }).first().click()
-  const newAgentDialog = page.locator('dialog[open]').first()
-  await newAgentDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  await fillSuggestedTitle(newAgentDialog, 'Agent Lucy')
-  const createWtRadio = newAgentDialog.getByLabel('Create new worktree')
-  await createWtRadio.waitFor({ state: 'visible', timeout: 10_000 })
-  await createWtRadio.click()
-  const branchNameInput = newAgentDialog.getByPlaceholder('feature-branch')
-  await branchNameInput.waitFor({ state: 'visible', timeout: 5_000 })
-  await branchNameInput.fill('feat/rate-limit')
-  await page.waitForTimeout(350)
-  await newAgentDialog.evaluate((dialog) => {
-    for (const el of dialog.querySelectorAll('*')) {
-      if (el.scrollHeight > el.clientHeight)
-        el.scrollTop = 0
+  // 9. One local draft exercises all modes without launching any processes.
+  const launcher = visibleLauncher(page)
+  const viewport = { ...VIEWPORT, height: 1560 }
+  await page.setViewportSize(viewport)
+  try {
+    await tile0.locator('[data-testid="new-tab-button"]:visible').click()
+    await launcher.getByRole('button', { name: 'Full view' }).click()
+    const content = launcher.locator(':scope > div').first()
+    const launcherClip = async () => {
+      await launcher.evaluate(element => element.scrollTo(0, 0))
+      await page.mouse.move(0, 0)
+      const box = await requireBox(content, 'launcher contents')
+      if (box.y + box.height > viewport.height)
+        throw new Error('The launcher does not fit the capture viewport.')
+      return clampClip({
+        x: box.x - 16,
+        y: box.y - 12,
+        width: box.width + 32,
+        height: box.height + 24,
+      }, viewport)
     }
-  })
-  await snap(page, 'new-agent-dialog', theme, padClip(await requireBox(newAgentDialog, 'new agent dialog'), 48, 36), recorded)
-  await page.keyboard.press('Escape')
-  await newAgentDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+    await launcher.getByTestId('agent-provider-selector-trigger').click()
+    await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).filter({ visible: true }).click()
+    await launcher.getByTestId('launcher-prompt').fill('Add a rate limit to the checkout endpoint and test the retry response.')
+    await launcher.getByRole('radio', { name: 'Use current state' }).click()
+    await snap(page, 'new-agent-dialog', theme, launcherClip, recorded)
+    await launcher.getByRole('button', { name: 'Add folder' }).click()
+    const path = launcher.getByPlaceholder('Enter path...')
+    await path.fill(extraDirectory)
+    await path.press('Enter')
+    await launcher.getByRole('button', { name: 'Use folder', exact: true }).click()
+    await launcher.getByRole('button', { name: 'Make primary' }).waitFor({ state: 'visible' })
+    await snap(page, 'agent-directories', theme, launcherClip, recorded)
 
-  // 10. New terminal dialog.
-  await tabMoreBtn.click()
-  await page.getByRole('menuitem', { name: /New terminal\.\.\./ }).first().click()
-  const newTermDialog = page.locator('dialog[open]').first()
-  await newTermDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  await fillSuggestedTitle(newTermDialog, 'Terminal Tim')
-  await page.waitForTimeout(450)
-  await newTermDialog.evaluate((dialog) => {
-    for (const el of dialog.querySelectorAll('*')) {
-      if (el.scrollHeight > el.clientHeight)
-        el.scrollTop = 0
-    }
-  })
-  await snap(page, 'new-terminal-dialog', theme, padClip(await requireBox(newTermDialog, 'new terminal dialog'), 48, 36), recorded)
-  await page.keyboard.press('Escape')
-  await newTermDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+    // 10. Terminal and Browser retain their own settings.
+    await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+    await launcher.locator('summary').filter({ hasText: 'Options' }).click()
+    await fillSuggestedTitle(launcher, 'Terminal Tim')
+    await launcher.getByTestId('launch-terminal').waitFor({ state: 'visible' })
+    await snap(page, 'new-terminal-dialog', theme, launcherClip, recorded)
+    await launcher.getByRole('radio', { name: 'Browser', exact: true }).click()
+    await launcher.getByLabel('URL', { exact: true }).fill('http://localhost:5173/checkout')
+    await snap(page, 'launcher-browser', theme, launcherClip, recorded)
+    await launcher.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Confirm draft change' }).getByRole('button', { name: 'Continue' }).click()
+    await launcher.waitFor({ state: 'hidden' })
+  }
+  finally {
+    await page.setViewportSize(VIEWPORT)
+  }
+
+  // Show a real pin and its actions. Release it before the deletion examples.
+  const branchMenuTrigger = branchRow.locator('[data-dropdown-trigger]').first()
+  await branchRow.hover()
+  await branchMenuTrigger.click()
+  await page.getByRole('menuitem', { name: 'Pin checkout', exact: true }).click()
+  await branchRow.getByLabel('Pinned').waitFor({ state: 'visible' })
+  await branchRow.hover()
+  await branchMenuTrigger.click()
+  const unpin = page.getByRole('menuitem', { name: 'Unpin', exact: true })
+  await unpin.waitFor({ state: 'visible' })
+  await snap(page, 'checkout-pins', theme, async () => {
+    const row = await requireBox(branchRow, 'pinned checkout')
+    const actions = await requireBox(page.locator('menu[popover]:visible').first(), 'checkout actions')
+    return clampClip(padClip(unionRects(row, actions), 24, 20))
+  }, recorded)
+  await unpin.click()
+  await branchRow.getByLabel('Pinned').waitFor({ state: 'hidden' })
 
   // 11. Change branch dialog (opened on Create new worktree from branch menu).
   await branchRow.hover()
-  await branchRow.locator('[aria-expanded]').first().click()
+  await branchRow.locator('[data-dropdown-trigger]').first().click()
   await page.getByRole('menuitem', { name: 'Create new worktree...' }).first().click()
   const changeBranchDialog = page.locator('dialog[open]').first()
   await changeBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -753,7 +822,7 @@ async function captureDialogsAndMenus(
 
   // 11b. Delete branch/worktree dialog (opened from branch context menu).
   await branchRow.hover()
-  await branchRow.locator('[aria-expanded]').first().click()
+  await branchRow.locator('[data-dropdown-trigger]').first().click()
   await page.getByRole('menuitem', { name: /Delete (worktree|branch)\.\.\./ }).first().click()
   const deleteBranchDialog = page.locator('dialog[open]').first()
   await deleteBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -763,15 +832,27 @@ async function captureDialogsAndMenus(
   await deleteBranchDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
   // 12. Close last tab dialog (triggered on dirty linked worktree feat/webhook-signatures).
-  const webhookLeaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Webhook HMAC' }).first()
-  await webhookLeaf.hover()
-  await webhookLeaf.locator('[data-testid="workspace-tab-close"]').click()
-  const closeLastDialog = page.getByRole('dialog', { name: 'Close last tab' })
-  await closeLastDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(250)
-  await snap(page, 'close-last-tab-dialog', theme, padClip(await requireBox(closeLastDialog, 'close last tab dialog'), 48, 36), recorded)
-  await closeLastDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await closeLastDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  await page.setViewportSize({ ...VIEWPORT, height: 1280 })
+  try {
+    const webhookLeaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Webhook HMAC' }).first()
+    await webhookLeaf.hover()
+    await webhookLeaf.locator('[data-testid="workspace-tab-close"]').click()
+    const closeLastDialog = page.getByRole('dialog', { name: 'Close last tab' })
+    await closeLastDialog.waitFor({ state: 'visible', timeout: 10_000 })
+    const keepPin = closeLastDialog.getByRole('checkbox', { name: 'Pin checkout in this workspace' })
+    await keepPin.waitFor({ state: 'visible' })
+    await waitFor('the pin option fits above the footer', async () => {
+      const option = await requireBox(keepPin, 'pin checkout')
+      const footer = await requireBox(closeLastDialog.locator('footer'), 'close footer')
+      return option.y + option.height <= footer.y
+    })
+    await snap(page, 'close-last-tab-dialog', theme, await requireBox(closeLastDialog, 'close last tab dialog'), recorded)
+    await closeLastDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await closeLastDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  }
+  finally {
+    await page.setViewportSize(VIEWPORT)
+  }
 
   // 13. Register worker dialog (deterministic hub URL + registration key).
   await page.locator('[data-testid="sidebar-register-worker"]:visible').first().click()
@@ -1509,24 +1590,23 @@ async function captureSshHostViews(
       await newWsItem.waitFor({ state: 'visible', timeout: 10_000 })
       await newWsItem.click()
     }
-    const wsDialog = p.getByRole('dialog').filter({
-      has: p.getByTestId('worker-select-menu-trigger'),
-    }).first()
-    await wsDialog.waitFor({ state: 'visible', timeout: 10_000 })
-    await wsDialog.getByTestId('worker-select-menu-trigger').click()
-    const workerMenu = wsDialog.getByTestId('worker-select-menu')
+    await p.getByRole('dialog', { name: 'New workspace' }).getByRole('button', { name: 'Create', exact: true }).click()
+    const launcher = visibleLauncher(p)
+    await launcher.waitFor({ state: 'visible', timeout: 10_000 })
+    await launcher.getByTestId('worker-select-menu-trigger').click()
+    const workerMenu = launcher.getByTestId('worker-select-menu')
     await workerMenu.waitFor({ state: 'visible', timeout: 10_000 })
     await workerMenu.getByText('staging-box').first().waitFor({ state: 'visible', timeout: 10_000 })
 
     await waitForTheme(p, 'light')
-    const wsDialogBox = await requireBox(wsDialog, 'new workspace dialog for worker selector')
+    const launcherBox = await requireBox(launcher, 'launcher for worker selector')
     const menuBox = await requireBox(workerMenu, 'worker selector menu')
     const selectorUnion = unionRects(
       {
-        x: wsDialogBox.x,
-        y: wsDialogBox.y,
-        width: wsDialogBox.width,
-        height: Math.min(wsDialogBox.height, 260),
+        x: launcherBox.x,
+        y: launcherBox.y,
+        width: launcherBox.width,
+        height: Math.min(launcherBox.height, 260),
       },
       menuBox,
     )
@@ -1536,8 +1616,7 @@ async function captureSshHostViews(
     await snap(p, 'worker-selector-ssh', 'dark', selectorClip, recorded)
     await waitForTheme(p, 'light')
     await p.keyboard.press('Escape')
-    await p.keyboard.press('Escape')
-    await wsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+    await workerMenu.waitFor({ state: 'hidden' })
 
     // 5. SSH host key changed refusal dialog (disconnect ml-train, rotate sshtestd key, reconnect).
     await mlRow.hover()
@@ -2686,37 +2765,7 @@ async function main(): Promise<void> {
       await page.locator('[data-testid="tile"]').nth(0).click({
         position: { x: 20, y: 12 },
       })
-      const changedTab = page.locator('[data-testid="files-filter-changed"]:visible').first()
-      await changedTab.waitFor({ state: 'visible', timeout: 15_000 })
-      await changedTab.click()
-      await waitFor('Changed filter tab selected', async () => {
-        return (await changedTab.getAttribute('aria-selected')) === 'true'
-      }, 10_000)
-      for (const dirName of ['internal', 'handler', 'retry']) {
-        const dirRow = page.locator('[data-testid="tree-row"]:visible')
-          .filter({
-            has: page.getByTestId('tree-row-name').getByText(dirName, { exact: true }),
-          })
-          .first()
-        if (await dirRow.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
-          const alreadyHasFile = await page.locator('[data-testid="tree-row"]:visible')
-            .filter({
-              hasText: dirName === 'handler'
-                ? 'webhook.go'
-                : 'backoff.go',
-            })
-            .first()
-            .isVisible()
-            .catch(() => false)
-          if (!alreadyHasFile)
-            await dirRow.click()
-        }
-      }
-      await waitFor('backoff.go visible in Changed files tree', async () => {
-        const row = page.locator('[data-testid="tree-row"]:visible').filter({ hasText: 'backoff.go' }).first()
-        return row.isVisible()
-      }, 15_000)
-      await page.waitForTimeout(400)
+      await showChangedFiles(page)
 
       // Widen the left sidebar slightly so workspace titles and repo names fit
       // without horizontal clipping, then reset horizontal scroll to 0.
@@ -2799,9 +2848,9 @@ async function main(): Promise<void> {
 
       if (plan.groups.has('dialogs')) {
         console.log('Capturing light mode dialogs, menus and popovers ...')
-        await captureDialogsAndMenus(page, 'light', wsMain, recordedClips)
+        await captureDialogsAndMenus(page, 'light', wsMain, repos.telemetryRepo, recordedClips)
         console.log('Capturing dark mode dialogs, menus and popovers ...')
-        await captureDialogsAndMenus(page, 'dark', wsMain, recordedClips)
+        await captureDialogsAndMenus(page, 'dark', wsMain, repos.telemetryRepo, recordedClips)
       }
 
       if (plan.groups.has('input-queue')) {

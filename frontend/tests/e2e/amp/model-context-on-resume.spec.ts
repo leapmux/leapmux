@@ -70,7 +70,7 @@ ampTest('offers the workspace\'s Amp threads and resumes the one picked', async 
     messages: savedMessages('Other workspace'),
   })
 
-  // An agent keeps a tab in the workspace, so the New Agent dialog stays reachable.
+  // Keep an existing agent open while the user picks a different session in the launcher.
   const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, `Amp Picker ${crypto.randomUUID()}`)
   const keeperId = await openAgentViaAPI({ hubUrl, adminToken, workerId }, workspaceId, otherDir, {
     ...agentOpenOptions(AgentProvider.AMP),

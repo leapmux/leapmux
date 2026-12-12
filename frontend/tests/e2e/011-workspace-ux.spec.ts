@@ -15,22 +15,25 @@ test.describe('workspace navigation', () => {
     await openAppAs(page, leapmuxServer.adminToken)
     await openNewWorkspaceDialog(page)
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeHidden()
+    await expect(page.getByRole('heading', { name: 'New workspace' })).toBeHidden()
   })
 
   for (const { trigger, title } of [
-    { trigger: 'empty-tile-open-agent', title: 'New Agent' },
-    { trigger: 'new-terminal-button', title: 'New Terminal' },
+    { trigger: 'new-tab-button', title: 'Agent' },
+    { trigger: 'new-terminal-button', title: 'Terminal' },
   ]) {
     test(`opens ${title} from an empty workspace without an error toast`, async ({ page, authenticatedEmptyWorkspace }) => {
       void authenticatedEmptyWorkspace
       await expect(page.getByTestId('tab')).toHaveCount(0)
-      await expect(page.getByTestId('empty-tile-actions')).toBeVisible()
-      // These buttons have no active tab context, so each must open its directory dialog.
-      await page.getByTestId(trigger).click()
-      await expect(page.getByRole('heading', { name: title })).toBeVisible()
-      await page.keyboard.press('Escape')
-      await expect(page.getByRole('heading', { name: title })).toBeHidden()
+      await expect(page.getByTestId('tab-launcher')).toBeVisible()
+      await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+      await page.locator(`[data-testid="${trigger}"]:visible`).click()
+      await expect(page.getByTestId('draft-tab')).toBeVisible()
+      await expect(page.getByTestId(title === 'Agent'
+        ? 'launcher-prompt'
+        : 'launch-terminal')).toBeVisible()
+      await page.getByRole('button', { name: 'Close local draft' }).click()
+      await expect(page.getByTestId('draft-tab')).toHaveCount(0)
       expect(await dangerToasts(page)).toEqual([])
     })
   }

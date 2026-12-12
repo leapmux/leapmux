@@ -3,15 +3,15 @@ import { execFileSync } from 'node:child_process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { chooseGitMode, menuOptionTexts, openNewWorkspaceDialogAt, setWorkingDir } from './helpers/ui'
+import { chooseGitMode, createWorkspaceAndOpenLauncherAt, menuOptionTexts, setWorkingDir } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 // NewWorkspaceDialog and GitOptions unit tests cover validation and mode selection.
 // These cases retain the real directory picker, repository discovery, and refresh path.
 async function openBranchDialog(page: Page, token: string, repository: string) {
-  await openNewWorkspaceDialogAt(page, token, repository)
+  await createWorkspaceAndOpenLauncherAt(page, token, repository)
   await chooseGitMode(page, 'Switch to branch')
-  const dialog = page.getByRole('dialog')
+  const dialog = page.locator('[data-testid="tab-launcher"]:visible')
   await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
   return dialog
 }
@@ -43,7 +43,7 @@ test.describe('repository branch discovery', () => {
       }, 'the menu lists the branches of the new directory')
         .toEqual({ beta: true, alpha: false })
     })
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   })
 
   test('refresh discovers a branch created while the dialog is open', async ({ page, leapmuxServer }) => {
@@ -52,10 +52,11 @@ test.describe('repository branch discovery', () => {
     expect(await menuOptionTexts(dialog, 'branch-select-menu')).not.toContain('new-after-open')
 
     execFileSync('git', ['branch', 'new-after-open'], { cwd: repository })
+    await dialog.getByTestId('choose-primary').click()
     await dialog.getByLabel('Refresh directory tree').click()
     await retryUntilPass(async () => {
       expect(await menuOptionTexts(dialog, 'branch-select-menu'), 'the refreshed menu lists the new branch').toContain('new-after-open')
     })
-    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   })
 })

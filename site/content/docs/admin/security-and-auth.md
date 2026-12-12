@@ -13,6 +13,9 @@ For cryptographic primitives, hybrid post-quantum `Noise_NK` handshakes, and Wor
 
 LeapMux separates **control-plane metadata** (owned by the Hub) from **session content** (end-to-end encrypted between Frontend and Worker).
 
+The Hub can read workspace titles, sections and pin membership. Choose a title that does not reveal private paths. A pin contains an opaque ID and Worker ID in the shared layout. The Worker checks ownership and the identity of the checkout before using its private path.
+
+An additional folder requests provider access. The provider still controls approval and write access. An unrestricted process can reach beyond the selected folders. Scratch folders remain on the Worker after tab and workspace deletion. Treat their contents like other local files.
 - **The Hub is trusted for identity.** End-to-end encryption (E2EE) protects agent chats, tool outputs, terminal I/O, and files from a Hub that only observes its database, logs, and relayed traffic.
 - **Browser vs. Desktop code trust.** A browser runs the Frontend served by the Hub, so it trusts the Hub for client code. The desktop app runs its bundled Frontend in both solo and remote-Hub modes, so a remote Hub cannot serve it modified code.
 - **What E2EE does not prevent.** Because the Worker relies on the Hub to authenticate callers, E2EE does not protect against a compromised or malicious Hub, an administrator who resets your password, your identity provider, or anyone holding a stolen session cookie.
@@ -59,6 +62,7 @@ The HTML preview constructs the static document inside an isolated Shadow DOM (`
 
 ## Worker identity and TOFU pinning
 
+Worker key pinning verifies the identity of the machine. A pinned folder in a workspace is a shortcut and cannot establish trust in a Worker.
 Each Worker generates a persistent composite static keypair at registration, and the Hub pins the public keys permanently to that Worker ID. Clients also verify Worker identity with **trust on first use (TOFU)** pinning:
 
 - **First contact.** The client pins the Worker automatically after the signature and encrypted Ping succeed.

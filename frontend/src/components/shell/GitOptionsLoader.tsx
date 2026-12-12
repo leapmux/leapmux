@@ -61,7 +61,7 @@ interface WorkerGitOptionsSectionProps {
 
 /**
  * Standard worker-scoped `<GitOptionsLoader><GitOptions /></GitOptionsLoader>`
- * block shared by `NewAgentDialog`, `NewTerminalDialog`, and `NewWorkspaceDialog`.
+ * block shared by the Agent and Terminal launch fields.
  */
 export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JSX.Element {
   return (

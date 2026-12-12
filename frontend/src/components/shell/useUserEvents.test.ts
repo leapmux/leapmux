@@ -19,6 +19,7 @@ import {
   PresenceUpdateSchema,
   SetTabRegisterOpSchema,
   WatchUserEventSchema,
+  WorkspaceArchiveChangedSchema,
   WorkspaceCreatedSchema,
 } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { flushStorageWrites, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet } from '~/lib/browserStorage'
@@ -763,7 +764,7 @@ describe('useUserEvents (websocket dispatch)', () => {
     })
   })
 
-  it('invokes onWorkspaceLifecycleChanged for created / renamed / deleted', async () => {
+  it('refreshes the workspace and section lists on creation and archive changes', async () => {
     await createRoot(async (dispose) => {
       const [userId] = createSignal('user-1')
       const onWorkspaceLifecycleChanged = vi.fn()
@@ -787,6 +788,13 @@ describe('useUserEvents (websocket dispatch)', () => {
       }))
 
       expect(onWorkspaceLifecycleChanged).toHaveBeenCalledTimes(1)
+      sock.sendEvent(create(WatchUserEventSchema, {
+        event: {
+          case: 'workspaceArchiveChanged',
+          value: create(WorkspaceArchiveChangedSchema, { workspaceId: 'w1' }),
+        },
+      }))
+      expect(onWorkspaceLifecycleChanged).toHaveBeenCalledTimes(2)
       dispose()
     })
   })

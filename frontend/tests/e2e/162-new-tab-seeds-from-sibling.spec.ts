@@ -64,6 +64,9 @@ test.describe('new-tab checkpoint seeding', () => {
       const pageA = await context.newPage()
       await gotoWorkspace(pageA, adminToken, wsId)
       await expect(tiles(pageA)).toHaveCount(1)
+      const prompt = pageA.getByTestId('launcher-prompt')
+      await prompt.fill('local sibling text')
+      await expect(pageA.getByTestId('draft-tab')).toHaveCount(1)
       // A mutation, so the CRDT holds something a seeded tab can be seen to
       // have received rather than rebuilt.
       await pageA.locator('[data-testid="split-horizontal"]').first().click()
@@ -77,6 +80,8 @@ test.describe('new-tab checkpoint seeding', () => {
       const urlsB = userEventsUrls(pageB)
       await openWorkspace(pageB, wsId)
       await expect(tiles(pageB)).toHaveCount(2)
+      await expect(pageB.getByTestId('draft-tab')).toHaveCount(0)
+      await expect(pageB.getByTestId('launcher-prompt')).toHaveValue('')
 
       await expect.poll(() => urlsB.at(0) ?? '').toContain('resume_after_hlc=')
 
@@ -84,6 +89,7 @@ test.describe('new-tab checkpoint seeding', () => {
       // id rather than adopting A's key, which is what keeps one writer per
       // owner and leaves A's own persistence untouched.
       await waitForCheckpointOwners(pageB, 2)
+      await expect(prompt.filter({ visible: true }).first()).toHaveValue('local sibling text')
 
       // And A is unharmed -- it still converges with B afterwards.
       await pageB.locator('[data-testid="split-vertical"]').nth(1).click()
@@ -104,6 +110,9 @@ test.describe('new-tab checkpoint seeding', () => {
       const pageA = await context.newPage()
       await gotoWorkspace(pageA, adminToken, wsId)
       await expect(tiles(pageA)).toHaveCount(1)
+      const prompt = pageA.getByTestId('launcher-prompt')
+      await prompt.fill('local sibling text')
+      await expect(pageA.getByTestId('draft-tab')).toHaveCount(1)
       await pageA.locator('[data-testid="split-horizontal"]').first().click()
       await expect(tiles(pageA)).toHaveCount(2)
       await waitForCheckpointOwners(pageA, 1)
@@ -113,6 +122,8 @@ test.describe('new-tab checkpoint seeding', () => {
       const urlsC = userEventsUrls(pageC)
       await openWorkspace(pageC, wsId)
       await expect(tiles(pageC)).toHaveCount(2)
+      await expect(pageC.getByTestId('draft-tab')).toHaveCount(0)
+      await expect(pageC.getByTestId('launcher-prompt')).toHaveValue('')
 
       await expect.poll(() => urlsC.at(0) ?? '').toContain('resume_after_hlc=')
     }, () => context.close())

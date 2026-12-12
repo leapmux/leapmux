@@ -66,20 +66,22 @@ export interface TitleState {
  * It is not reactive: a dialog that re-rolled the title on some unrelated
  * signal change would discard what the user typed.
  */
-export function createTitleState(generate: () => string): TitleState {
+export function createTitleState(generate: () => string, saved?: { value: string, generated: boolean }): TitleState {
   // Untracked for the reason `setGenerated` states below, and for the same
   // reason at the same strength. A component body runs inside `untrack`, so
   // every caller today is safe by accident; the first one that builds a title
   // inside a `createMemo` or `createEffect` would subscribe that computation
   // to whatever the generator reads.
-  const initial = untrack(generate)
+  const initial = saved?.value ?? untrack(generate)
   const [value, setValue] = createSignal(initial)
   // The last string the generator produced. The field is PRISTINE while the
   // value still equals it; anything else means the user took the field over.
   //
   // A SIGNAL rather than a plain `let`, because `isPristine` is part of the
   // submit payload and a submit computation has to see it change.
-  const [lastGenerated, setLastGenerated] = createSignal(initial)
+  const [lastGenerated, setLastGenerated] = createSignal(saved && !saved.generated
+    ? ''
+    : initial)
   const sanitized = createMemo(() => sanitizeName(value()))
 
   // `generate` is untracked: a caller whose generator reads a signal (the

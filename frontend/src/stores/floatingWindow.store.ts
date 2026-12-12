@@ -1,3 +1,4 @@
+import type { DraftTabStore } from './draftTabs.store'
 import type { CloseTileResult, GridAxis, LayoutNodeLocal, SplitOrientation } from './layout.store'
 import type { LayoutOwner } from './layoutOwner'
 import type { CRDTBridge, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/crdt'
@@ -209,6 +210,8 @@ export function createKeyedOverrides<T>(): KeyedOverrides<T> {
  * — it derives from the projection and overlays the local z-order.
  */
 export interface CreateFloatingWindowStoreOpts {
+  drafts?: DraftTabStore
+  mainLeaf?: (workspaceId: string) => string | null
   /** Which workspace is on screen; its windows are the ones RENDERED. */
   getWorkspaceId: () => string | null | undefined
   /**
@@ -734,7 +737,10 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   // purely client-side overlays, so they need explicit cleanup or
   // we leak stale entries.
   function disposeWindowLocally(bridge: CRDTBridge, id: string) {
-    emitRemoveFloatingWindow(bridge, id)
+    const workspaceId = bridge.speculativeState()?.floatingWindows[id]?.workspaceId?.value
+    emitRemoveFloatingWindow(bridge, id, opts.drafts, workspaceId
+      ? opts.mainLeaf?.(workspaceId) ?? undefined
+      : undefined)
     // Short-circuit when `id` isn't in the local overlays — Solid's
     // `setSignal` only suppresses the notify when the updater returns
     // the same reference. The hot path here (removeIfEmpty on a
@@ -753,7 +759,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       const win = findWindow(windowId)
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
-      const result = emitSplitTile(bridge, tileId, direction)
+      const result = emitSplitTile(bridge, tileId, direction, opts.drafts)
       return result?.childB ?? null
     }, null)
 
@@ -762,14 +768,14 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       const win = findWindow(windowId)
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
-      return emitMakeGrid(bridge, tileId, rows, cols)
+      return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts)
     }, null)
 
   const replaceGridWithLeaf = (windowId: string, gridId: string): string | null =>
     withBridge((bridge) => {
       if (!findWindow(windowId))
         return null
-      return emitFwReplaceGridWithLeaf(bridge, gridId)
+      return emitFwReplaceGridWithLeaf(bridge, gridId, opts.drafts)
     }, null)
 
   function buildOwner(windowId: string): LayoutOwner {
@@ -1055,7 +1061,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
           disposeWindowLocally(bridge, windowId)
           return { kind: 'disposed', tileIds } as CloseTileResult
         }
-        emitFwCloseTile(bridge, tileId)
+        emitFwCloseTile(bridge, tileId, opts.drafts)
         return { kind: 'changed' } as CloseTileResult
       }, { kind: 'noop' } as CloseTileResult)
     },

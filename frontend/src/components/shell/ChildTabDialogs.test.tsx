@@ -7,7 +7,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { NewChildTabDialog, OpenChildArtifactDialog, OpenChildFileDialog } from './ChildTabDialogs'
+import { OpenChildArtifactDialog, OpenChildFileDialog } from './ChildTabDialogs'
 
 const parent = {
   type: TabType.TERMINAL,
@@ -16,17 +16,6 @@ const parent = {
   workerId: 'worker',
   parentTabId: '',
 } as const
-
-describe('NewChildTabDialog', () => {
-  it('continues to the file form when the user chooses File', () => {
-    const open = vi.fn()
-    render(() => <NewChildTabDialog parent={parent} onOpen={open} onCancel={vi.fn()} />)
-
-    fireEvent.click(screen.getByRole('radio', { name: 'File' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(open).toHaveBeenCalledExactlyOnceWith('file')
-  })
-})
 
 describe('OpenChildFileDialog', () => {
   it('waits for the live parent directory before opening a relative file path', () => {

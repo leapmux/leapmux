@@ -472,6 +472,8 @@ const preferPermissionsFlag = "prefer-permissions"
 // agentLaunchFlags holds the validated CLI flags for `agent open` and
 // `agent fork`. Only `agent open` accepts a preferred permission preset.
 type agentLaunchFlags struct {
+	scratch                   bool
+	additionalDirs            []string
 	wait                      bool
 	all                       bool
 	timeout                   time.Duration
@@ -501,8 +503,34 @@ func validateWaitDependentFlags(inv *cli.Invocation, wait bool) error {
 	return nil
 }
 
+func validateDirectoryList(primary string, extras []string) error {
+	seen := map[string]bool{primary: true}
+	for _, dir := range extras {
+		if strings.TrimSpace(dir) == "" {
+			return cli.Usagef("an additional directory is empty")
+		}
+		if seen[dir] {
+			return cli.Usagef("choose each directory only once")
+		}
+		seen[dir] = true
+	}
+	return nil
+}
+
 // parseAgentLaunchFlags validates launch flags before opening a connection.
 func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
+	scratch := boolFlag(inv, "scratch")
+	extras := inv.StringArray("add-dir")
+	primary := stringFlag(inv, "dir")
+	if inv.Changed("dir") && strings.TrimSpace(primary) == "" {
+		return nil, cli.Usagef("--dir is empty")
+	}
+	if scratch && (inv.Changed("dir") || len(extras) > 0 || inv.Changed("resume")) {
+		return nil, cli.Usagef("--scratch cannot be combined with --dir, --add-dir or --resume")
+	}
+	if err := validateDirectoryList(primary, extras); err != nil {
+		return nil, err
+	}
 	if err := validateFocusFlags(inv); err != nil {
 		return nil, err
 	}
@@ -560,6 +588,9 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	if err != nil {
 		return nil, err
 	}
+	if scratch && setup != nil {
+		return nil, cli.Usagef("--scratch cannot be combined with Git setup")
+	}
 	requestID, explicitRequestID, err := ensureRequestID(inv)
 	if err != nil {
 		return nil, err
@@ -578,6 +609,7 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		}
 	}
 	return &agentLaunchFlags{
+		scratch: scratch, additionalDirs: extras,
 		wait:                      wait,
 		all:                       all,
 		timeout:                   timeout,
@@ -612,6 +644,9 @@ func prepareSpawnSession(inv *cli.Invocation, wait bool, setup *leapmuxv1.GitSet
 	if err = callSession.requireWorker(p); err != nil {
 		closeAll()
 		return nil, nil, nil, placement{}, "", err
+	}
+	if inv.Changed("scratch") && boolFlag(inv, "scratch") {
+		return
 	}
 	if inv.Changed("dir") {
 		dir = stringFlag(inv, "dir")
@@ -723,6 +758,9 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(flags.additionalDirs) > 0 && !inv.Changed("dir") {
+		return nil, cli.Usagef("--add-dir requires --dir")
+	}
 	s, callSession, closeAll, p, dir, err := prepareSpawnSession(inv, flags.wait, flags.setup)
 	if err != nil {
 		return nil, err
@@ -754,7 +792,21 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 	stage := retryStageBeforeSend
 	receipt := newAgentLaunchReceipt(s)
 	err := withWorkerChannel(call.ctx, s.c, p.WorkerID, func(w workerCall) error {
-		resolvedProvider, err := resolveProvider(call.ctx, provider, w.Call)
+		var resolvedProvider leapmuxv1.AgentProvider
+		var err error
+		if len(flags.additionalDirs) > 0 {
+			resolvedProvider, err = parseProviderFlag(provider)
+			if err != nil {
+				return err
+			}
+			providers, listErr := listAvailableProviders(call.ctx, w.Call)
+			if listErr != nil {
+				return listErr
+			}
+			resolvedProvider, err = directoryProvider(providers, resolvedProvider, stringFlag(inv, "resume") != "", false)
+		} else {
+			resolvedProvider, err = resolveProvider(call.ctx, provider, w.Call)
+		}
 		if err != nil {
 			return err
 		}
@@ -769,11 +821,12 @@ func launchAgent(inv *cli.Invocation, s, call *session, p placement, dir string,
 			PermissionPreset:          flags.permissionPreset,
 			PreferredPermissionPreset: flags.preferredPermissionPreset,
 			WorkingDir:                dir,
-			InitialMessage:            flags.atomicInitialMsg,
-			SessionID:                 stringFlag(inv, "resume"),
-			GitSetup:                  flags.setup,
-			Position:                  p.Position,
-			RequestID:                 flags.requestID,
+			Scratch:                   flags.scratch, AdditionalDirs: flags.additionalDirs,
+			InitialMessage: flags.atomicInitialMsg,
+			SessionID:      stringFlag(inv, "resume"),
+			GitSetup:       flags.setup,
+			Position:       p.Position,
+			RequestID:      flags.requestID,
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
 				if err := receipt.freeze(inv, request, p, flags, ""); err != nil {
 					return err

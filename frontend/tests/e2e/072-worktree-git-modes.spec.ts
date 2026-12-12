@@ -6,7 +6,7 @@ import { TabType, WorktreeAction } from '../../src/generated/proto/leapmux/v1/co
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { chooseGitMode, fillWorkspaceTitle, loginViaToken, menuOptionTexts, openMenu, openNewAgentDialog, openNewTerminalDialog, openNewWorkspaceDialogAt, openWorkspace, pickMenuOption, submitNewWorkspaceDialog, waitForActiveTabContext } from './helpers/ui'
+import { chooseGitMode, createWorkspaceAndOpenLauncherAt, loginViaToken, menuOptionTexts, openAgentLauncher, openMenu, openTerminalLauncher, openWorkspace, pickMenuOption, waitForActiveTabContext } from './helpers/ui'
 import { closeAgentViaAPI, inspectLastTabCloseViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { addWorktree, branchExists, commitFile, createGitRepo, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
@@ -32,7 +32,6 @@ test.describe('Worktree Git Modes', () => {
     ]
     const selector = `branch:${branch}`
     const selection = await runCLI(cli, [
-      'git',
       'worktree',
       'get',
       selector,
@@ -69,7 +68,6 @@ test.describe('Worktree Git Modes', () => {
 
     execFileSync('git', ['branch', 'unplaced'], { cwd: repoDir })
     await expect(runCLI(cli, [
-      'git',
       'worktree',
       'get',
       'branch:unplaced',
@@ -85,7 +83,6 @@ test.describe('Worktree Git Modes', () => {
       branch,
     ], { cwd: repoDir })
     await expect(runCLI(cli, [
-      'git',
       'worktree',
       'get',
       selector,
@@ -165,13 +162,13 @@ test.describe('Worktree Git Modes', () => {
     await waitForActiveTabContext(page)
 
     // Open "New agent..." dialog via the tab menu
-    await openNewAgentDialog(page)
+    await openAgentLauncher(page)
 
-    const dialog = page.getByRole('dialog')
-    const pathInput = dialog.getByPlaceholder('Enter path...')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    const pathInput = dialog.getByTestId('primary-directory')
 
     // The path should resolve to the original repo root, not the worktree path.
-    await expect(pathInput).toHaveValue(realRepoDir)
+    await expect(pathInput).toHaveText(realRepoDir)
 
     await page.getByRole('button', { name: 'Cancel' }).click()
   })
@@ -201,13 +198,13 @@ test.describe('Worktree Git Modes', () => {
     await waitForActiveTabContext(page)
 
     // Open "New terminal..." dialog via the tab menu
-    await openNewTerminalDialog(page)
+    await openTerminalLauncher(page)
 
-    const dialog = page.getByRole('dialog')
-    const pathInput = dialog.getByPlaceholder('Enter path...')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
+    const pathInput = dialog.getByTestId('primary-directory')
 
     // The path should resolve to the original repo root, not the worktree path.
-    await expect(pathInput).toHaveValue(realRepoDir)
+    await expect(pathInput).toHaveText(realRepoDir)
 
     await page.getByRole('button', { name: 'Cancel' }).click()
   })
@@ -224,18 +221,18 @@ test.describe('Worktree Git Modes', () => {
     // Create a second branch to switch to.
     execFileSync('git', ['branch', 'feature-switch'], { cwd: repoDir })
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
-    await fillWorkspaceTitle(page, 'Switch Branch WS')
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Switch Branch WS')
 
     // Wait for git options and select "Switch to branch"
     await chooseGitMode(page, 'Switch to branch')
 
     // Branch dropdown should load with local branches
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await pickMenuOption(dialog, 'branch-select-menu', 'feature-switch')
 
-    await submitNewWorkspaceDialog(page, 'Switch Branch WS')
+    await dialog.getByTestId('launch-agent').click()
+    await expect(dialog).toBeHidden()
 
     // Verify the repo is now on the feature-switch branch. Polled: the dialog
     // closing means the RPC returned, and the checkout runs after that.
@@ -253,11 +250,10 @@ test.describe('Worktree Git Modes', () => {
     const refs = Array.from({ length: 250 }, (_, i) => `create refs/heads/many-${String(i).padStart(3, '0')} ${head}\n`).join('')
     execFileSync('git', ['update-ref', '--stdin'], { cwd: repoDir, input: refs })
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
-    await fillWorkspaceTitle(page, 'Many Branches WS')
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Many Branches WS')
     await chooseGitMode(page, 'Switch to branch')
 
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
     await openMenu(dialog, 'branch-select-menu')
     const menu = dialog.getByTestId('branch-select-menu')
@@ -276,7 +272,8 @@ test.describe('Worktree Git Modes', () => {
     await expect(menu.getByTestId('loading-menu-more')).toHaveCount(0)
     await menu.getByTestId('loading-menu-option-many-249').click()
 
-    await submitNewWorkspaceDialog(page, 'Many Branches WS')
+    await dialog.getByTestId('launch-agent').click()
+    await expect(dialog).toBeHidden()
     await expectRepoBranch(repoDir, 'many-249')
   })
 
@@ -313,7 +310,7 @@ test.describe('Worktree Git Modes', () => {
     execFileSync('git', ['branch', 'dirty-switch-target'], { cwd: repoDir })
     writeFileSync(join(repoDir, 'dirty.txt'), 'uncommitted\n')
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir)
 
     await chooseGitMode(page, 'Switch to branch')
 
@@ -440,14 +437,13 @@ test.describe('Worktree Git Modes', () => {
     // Create a worktree manually.
     addWorktree(repoDir, dataDir, 'test-repo-use-wt-ui-wt', 'ui-wt-branch')
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
-    await fillWorkspaceTitle(page, 'Use WT UI WS')
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Use WT UI WS')
 
     // Wait for git options and select "Use existing worktree"
     await chooseGitMode(page, 'Use existing worktree')
 
     // Worktree dropdown should load
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.getByTestId('worktree-select-menu-trigger')).toBeEnabled()
 
     // Select the worktree entry (label format: "branch — path")
@@ -455,7 +451,8 @@ test.describe('Worktree Git Modes', () => {
     const wtMenu = dialog.getByTestId('worktree-select-menu')
     await wtMenu.getByRole('menuitemradio', { name: /ui-wt-branch/ }).first().click()
 
-    await submitNewWorkspaceDialog(page, 'Use WT UI WS')
+    await dialog.getByTestId('launch-agent').click()
+    await expect(dialog).toBeHidden()
   })
 
   // ─── Git Mode: Use Current State ────────────────────────────────────
@@ -573,21 +570,23 @@ test.describe('Worktree Git Modes', () => {
     commitFile(repoDir, 'feature.txt', 'feature content\n', 'feature commit')
     execFileSync('git', ['checkout', 'main'], { cwd: repoDir })
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
-    await fillWorkspaceTitle(page, 'Base Branch UI WS')
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Base Branch UI WS')
 
     // Wait for git options, select "Create new worktree"
     await chooseGitMode(page, 'Create new worktree')
 
     // Base Branch label and selector should be visible
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await expect(dialog.getByText('Base Branch')).toBeVisible()
 
     // The base branch selector should default to "main" (current)
     // and include "feature-ui-base"
     await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    await dialog.getByTestId('branch-select-menu-trigger').scrollIntoViewIfNeeded()
     const options = await menuOptionTexts(dialog, 'branch-select-menu')
     expect(options.some(o => o.includes('feature-ui-base'))).toBe(true)
+    // The rows mount before the browser delivers the popover toggle event.
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveAttribute('aria-expanded', 'true')
 
     // Select feature-ui-base as base branch, and confirm it stuck before
     // submitting: a Create that races the selection silently branches from the
@@ -602,7 +601,8 @@ test.describe('Worktree Git Modes', () => {
     await branchInput.clear()
     await branchInput.fill('from-feature-base')
 
-    await submitNewWorkspaceDialog(page, 'Base Branch UI WS')
+    await dialog.getByTestId('launch-agent').click()
+    await expect(dialog).toBeHidden()
 
     // Verify the worktree was created from the feature branch. Polled: the
     // dialog closing means the RPC returned, and the checkout populates the

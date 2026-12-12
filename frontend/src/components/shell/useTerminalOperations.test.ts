@@ -189,11 +189,7 @@ function setup(status: TerminalStatus | undefined = undefined, tabOverrides: Tab
       activeWorkspace,
       isActiveWorkspaceMutatable: () => isMutatable,
       getCurrentTabContext: () => ({ workerId: 'worker-1', workingDir: '/tmp' }),
-      newTerminalDialog: {
-        open: () => {},
-        close: () => {},
-        value: () => null,
-      },
+      openTerminalDraft: () => {},
       setNewTerminalLoading: () => {},
       setNewShellLoading: () => {},
       isQuakeTerminal,
@@ -250,11 +246,7 @@ function setupForOpen(opts: OpenSetupOpts = {}) {
       activeWorkspace,
       isActiveWorkspaceMutatable: () => opts.isMutatable ?? true,
       getCurrentTabContext: () => opts.ctx ?? { workerId: 'worker-1', workingDir: '/tmp' },
-      newTerminalDialog: {
-        open: opts.dialogOpen ?? (() => {}),
-        close: () => {},
-        value: () => null,
-      },
+      openTerminalDraft: opts.dialogOpen ?? (() => {}),
       setNewTerminalLoading: opts.setNewTerminalLoading ?? (() => {}),
       setNewShellLoading: opts.setNewShellLoading ?? (() => {}),
       isQuakeTerminal: () => false,
@@ -369,6 +361,17 @@ describe('useTerminalOperations.handleopenterminal', () => {
     expect(view.all()).toHaveLength(0)
   })
 
+  it('never sends the current directory to an explicit different Worker', async () => {
+    const dialogOpen = vi.fn()
+    const { ops } = setupForOpen({
+      ctx: { workerId: 'original', workingDir: '/private/current' },
+      dialogOpen,
+    })
+    await ops.handleOpenTerminalWithShell('bash', { workerId: 'second' })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({ workerId: 'second', shell: 'bash' })
+  })
+
   it('short-circuits silently when the workspace is not mutatable', async () => {
     const dialogOpen = vi.fn()
     const setLoading = vi.fn()
@@ -475,7 +478,7 @@ describe('useTerminalOperations.handleopenterminalwithshell', () => {
 
     expect(openTerminalMock).not.toHaveBeenCalled()
     expect(dialogOpen).toHaveBeenCalledTimes(1)
-    expect(dialogOpen.mock.calls[0]?.[0]).toEqual({ workingDir: '/other/worktree' })
+    expect(dialogOpen.mock.calls[0]?.[0]).toEqual({ workingDir: '/other/worktree', shell: '/bin/zsh' })
   })
 })
 

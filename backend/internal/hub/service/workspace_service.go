@@ -180,6 +180,75 @@ func loadWorkspaceForRead(ctx context.Context, st store.Store, workspaceID strin
 	return loadOwnedWorkspaceOr403(ctx, st, workspaceID, user.ID, "no access to workspace")
 }
 
+// A claim conflict must leave the transaction before the caller reads the winner.
+var errCreationClaimed = errors.New("workspace creation already claimed")
+
+func (s *WorkspaceService) replayCreation(ctx context.Context, p store.WorkspaceCreationRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
+	receipt, err := s.store.Workspaces().WorkspaceCreation(ctx, p.OwnerUserID, p.RequestID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	if receipt.WorkspaceID == "" {
+		return nil, connect.Errorf(connect.CodeNotFound, "workspace no longer exists")
+	}
+	ws, err := s.store.Workspaces().GetByIDIncludeDeleted(ctx, receipt.WorkspaceID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	if ws == nil || ws.DeletedAt != nil || !auth.IsOwner(ws, p.OwnerUserID) {
+		return nil, connect.Errorf(connect.CodeNotFound, "workspace no longer exists")
+	}
+	if receipt.SectionID != p.SectionID || receipt.OriginalTitle != p.OriginalTitle {
+		return nil, connect.Errorf(connect.CodeAlreadyExists, "the workspace creation request has different input")
+	}
+	// The receipt proves the commit even if the layout still needs to load.
+	_ = s.drainLifecycleOutbox(ctx, p.OwnerUserID.String())
+	return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: ws.ID}, nil
+}
+
+func createWorkspaceInSection(ctx context.Context, tx store.Store, p store.WorkspaceCreationRequest) error {
+	if p.SectionID != "" {
+		section, err := requireOwnedSection(ctx, tx, p.OwnerUserID, p.SectionID)
+		if err != nil {
+			return err
+		}
+		if err := requireWorkspaceSection(section); err != nil {
+			return err
+		}
+		if section.SectionType == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			return connect.Errorf(connect.CodeFailedPrecondition, "cannot create a workspace in Archived")
+		}
+	}
+	if err := tx.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: p.WorkspaceID, OwnerUserID: p.OwnerUserID, Title: p.OriginalTitle}); err != nil {
+		return wrappedConnectError(connect.CodeInternal, fmt.Errorf("create workspace: %w", err))
+	}
+	if p.RequestID != "" {
+		if err := tx.Workspaces().SaveWorkspaceCreation(ctx, p); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return errCreationClaimed
+			}
+			return wrappedConnectError(connect.CodeInternal, err)
+		}
+	}
+	if p.SectionID == "" {
+		return nil
+	}
+	items, err := tx.WorkspaceSectionItems().ListByUser(ctx, p.OwnerUserID)
+	if err != nil {
+		return wrappedConnectError(connect.CodeInternal, err)
+	}
+	if err := tx.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
+		UserID: p.OwnerUserID, WorkspaceID: p.WorkspaceID, SectionID: p.SectionID,
+		Position: defaultMovePosition(items, p.WorkspaceID, p.SectionID),
+	}); err != nil {
+		return wrappedConnectError(connect.CodeInternal, err)
+	}
+	return nil
+}
+
 func (s *WorkspaceService) CreateWorkspace(
 	ctx context.Context,
 	req *leapmuxv1.CreateWorkspaceRequest,
@@ -202,33 +271,36 @@ func (s *WorkspaceService) CreateWorkspace(
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, fmt.Errorf("title: %w", err))
 	}
 
-	wsID := id.Generate()
+	p := store.WorkspaceCreationRequest{OwnerUserID: user.ID, RequestID: req.GetRequestId(), SectionID: req.GetSectionId(), OriginalTitle: title}
+	if p.RequestID != "" {
+		if !id.IsGenerated(p.RequestID) {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "invalid workspace request ID")
+		}
+		if result, err := s.replayCreation(ctx, p); result != nil || err != nil {
+			return result, err
+		}
+	}
+	p.WorkspaceID = id.Generate()
 	rootID := id.Generate()
-
-	if _, err := s.runLifecycleMutation(ctx, lifecycleMutation{
+	_, err = s.runLifecycleMutation(ctx, lifecycleMutation{
 		OpType: crdt.LifecycleOpCreate,
 		Fn: func(tx store.Store) (string, crdt.LifecyclePayload, []*leapmuxv1.CrdtOp, error) {
-			if err := tx.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-				ID:          wsID,
-				OwnerUserID: user.ID,
-				Title:       title,
-			}); err != nil {
-				return "", crdt.LifecyclePayload{}, nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("create workspace: %w", err))
+			if err := createWorkspaceInSection(ctx, tx, p); err != nil {
+				return "", crdt.LifecyclePayload{}, nil, err
 			}
-			return userID, crdt.LifecyclePayload{
-				OpType:      crdt.LifecycleOpCreate,
-				WorkspaceID: wsID,
-				Title:       title,
-				RootNodeID:  rootID,
-			}, buildSeedRootOps(wsID, rootID), nil
+			return userID, crdt.LifecyclePayload{OpType: crdt.LifecycleOpCreate, WorkspaceID: p.WorkspaceID, Title: title, RootNodeID: rootID}, buildSeedRootOps(p.WorkspaceID, rootID), nil
 		},
-	}); err != nil {
+	})
+	if errors.Is(err, errCreationClaimed) {
+		if result, lookupErr := s.replayCreation(ctx, p); result != nil || lookupErr != nil {
+			return result, lookupErr
+		}
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	if err != nil {
 		return nil, err
 	}
-
-	return &leapmuxv1.CreateWorkspaceResponse{
-		WorkspaceId: wsID,
-	}, nil
+	return &leapmuxv1.CreateWorkspaceResponse{WorkspaceId: p.WorkspaceID}, nil
 }
 
 func (s *WorkspaceService) ListWorkspaces(
@@ -337,8 +409,8 @@ func (s *WorkspaceService) RenameWorkspace(
 //
 // The caller states the archive state it holds for the workspace
 // (expected_archive_state), and the move is refused with FailedPrecondition
-// when the stored state differs. No event tells other clients about a section
-// move, so without this check a drop from a stale sidebar would silently
+// when the stored state differs. An archive event can arrive late. Without this
+// check a drop from a stale sidebar would silently
 // archive or unarchive the workspace, and stop or resume its processes.
 //
 // The nudge IS the delivery. The Worker applies the Hub's authoritative state
@@ -365,10 +437,18 @@ func (s *WorkspaceService) MoveWorkspace(
 	}
 
 	workspaceID := req.GetWorkspaceId()
+	var archiveChanged bool
 	var workerIDs []string
 	err = s.store.RunInTransaction(ctx, func(tx store.Store) error {
-		if _, err := loadOwnedWorkspaceOr403(ctx, tx, workspaceID, user.ID, "only workspace owner can move workspace"); err != nil {
+		ws, err := tx.Workspaces().LockForArtifactViewer(ctx, workspaceID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
+		}
+		if ws == nil || ws.DeletedAt != nil {
+			return connect.Errorf(connect.CodeNotFound, "workspace not found")
+		}
+		if !auth.IsOwner(ws, user.ID) {
+			return connect.Errorf(connect.CodePermissionDenied, "only workspace owner can move workspace")
 		}
 		if req.GetSectionId() == "" {
 			return connect.Errorf(connect.CodeInvalidArgument, "section_id is required")
@@ -391,8 +471,7 @@ func (s *WorkspaceService) MoveWorkspace(
 		if err != nil {
 			return fmt.Errorf("read workspace archive state: %w", err)
 		}
-		// No event tells other clients that a workspace moved between
-		// sections, so the caller's archive state can be stale. The destination
+		// The client may still be refreshing the sidebar. The destination
 		// decides the archive state, so a move from a stale view would archive
 		// or unarchive the workspace without the user asking for it.
 		if currentlyArchived != expectedArchived {
@@ -403,8 +482,8 @@ func (s *WorkspaceService) MoveWorkspace(
 		// Crossing the archive boundary stops or resumes every process of the
 		// workspace, which is a lifecycle change a delegation bearer may not
 		// make. A move that stays on one side only reorders the sidebar.
-		crossed := currentlyArchived != destinationArchived
-		if crossed {
+		archiveChanged = currentlyArchived != destinationArchived
+		if archiveChanged {
 			if err := rejectDelegationBearer(user, "workspace archive state change"); err != nil {
 				return err
 			}
@@ -425,7 +504,7 @@ func (s *WorkspaceService) MoveWorkspace(
 		}); err != nil {
 			return fmt.Errorf("move workspace: %w", err)
 		}
-		if !crossed {
+		if !archiveChanged {
 			return nil
 		}
 
@@ -447,6 +526,9 @@ func (s *WorkspaceService) MoveWorkspace(
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
 
+	if archiveChanged {
+		s.registry.BroadcastWorkspaceArchiveChanged(user.ID.String(), workspaceID)
+	}
 	if s.reconcileNudger != nil {
 		for _, workerID := range workerIDs {
 			s.reconcileNudger.NudgeReconcile(workerID)

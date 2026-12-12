@@ -28,23 +28,23 @@ type ToolLifecycleServices interface {
 }
 
 // OpenToolSpan persists a tool call and opens its span at the transcript root.
-func OpenToolSpan(sink ToolSpanServices, content agent.MessageContent, spanID, spanType string, spawns bool) error {
-	return OpenToolSpanWithParent(sink, content, spanID, spanType, "", spawns)
+func OpenToolSpan(sink ToolSpanServices, content agent.MessageContent, spanID, spanType string, noSpan bool) error {
+	return OpenToolSpanWithParent(sink, content, spanID, spanType, "", noSpan)
 }
 
 // OpenToolSpanWithParent persists a tool call and opens its span under the supplied parent.
 // Reserve the color before persistence so the row receives the span's color without connecting to itself.
-// A subagent spawn records its type but reserves no color and opens no span.
-// PersistMessage carries Opening: !spawns so the sink commits the span atomically with the stored row
+// A subagent spawn or deferred card records its type but reserves no color and opens no span.
+// PersistMessage carries Opening: !noSpan so the sink commits the span atomically with the stored row
 // and never mutates SpanTracker on a duplicate IdempotencyKey or failed write.
-// The provider decides whether the call spawns a subagent and whether its parent is open.
-func OpenToolSpanWithParent(sink ToolSpanServices, content agent.MessageContent, spanID, spanType, parentSpanID string, spawns bool) error {
+// The provider decides whether a call needs a span and whether its parent is open.
+func OpenToolSpanWithParent(sink ToolSpanServices, content agent.MessageContent, spanID, spanType, parentSpanID string, noSpan bool) error {
 	var spanColor int32
-	if !spawns {
+	if !noSpan {
 		spanColor = sink.ReserveSpanColor(spanID, parentSpanID)
 	}
 	err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
-		SpanID: spanID, SpanType: spanType, ParentSpanID: parentSpanID, SpanColor: spanColor, Opening: !spawns, NoSpan: spawns,
+		SpanID: spanID, SpanType: spanType, ParentSpanID: parentSpanID, SpanColor: spanColor, Opening: !noSpan, NoSpan: noSpan,
 	})
 	sink.SetSpanType(spanID, spanType)
 	return err

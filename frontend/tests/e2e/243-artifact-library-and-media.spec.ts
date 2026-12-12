@@ -7,6 +7,7 @@ import { expect } from '@playwright/test'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { test as base } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { settleFrames } from './helpers/frames'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -123,9 +124,12 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   expect(inlineRasterBox!.height).toBeGreaterThan(40)
   const inlineRasterSurface = rasterInline.locator('[data-panzoom-surface]')
   await expect(inlineRasterSurface).toHaveCSS('touch-action', 'pan-y')
+  // Panzoom applies the transform on the animation frame after the label changes.
+  await settleFrames(page)
   const rasterTransformBeforeWheel = await inlineRasterSurface.evaluate(el => (el as HTMLElement).style.transform)
   await page.mouse.move(inlineRasterBox!.x + inlineRasterBox!.width / 2, inlineRasterBox!.y + inlineRasterBox!.height / 2)
   await page.mouse.wheel(0, 160)
+  await settleFrames(page)
   await expect.poll(() => inlineRasterSurface.evaluate(el => (el as HTMLElement).style.transform)).toBe(rasterTransformBeforeWheel)
 
   await rasterInline.getByRole('button', { name: 'Open in tab' }).click()

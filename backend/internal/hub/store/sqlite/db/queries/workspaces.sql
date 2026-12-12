@@ -2,6 +2,36 @@
 INSERT INTO workspaces (id, owner_user_id, title)
 VALUES (?, ?, ?);
 
+-- name: ClaimWorkspaceCreation :exec
+INSERT INTO workspace_creation_keys (owner_user_id, request_id)
+VALUES (?, ?);
+
+-- name: SaveWorkspaceCreation :exec
+INSERT INTO workspace_creation_requests (owner_user_id, request_id, workspace_id, section_id, original_title)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: HasWorkspaceCreationKey :one
+SELECT EXISTS (SELECT 1 FROM workspace_creation_keys WHERE owner_user_id = ? AND request_id = ?);
+
+-- name: WorkspaceCreation :one
+SELECT workspace_id, section_id, original_title FROM workspace_creation_requests
+WHERE owner_user_id = ? AND request_id = ?;
+
+-- name: ReservePin :exec
+INSERT INTO checkout_pin_reservations (owner_user_id, worker_id, pin_id, expires_ms)
+VALUES (?, ?, ?, ?);
+
+-- name: ConsumePin :execresult
+DELETE FROM checkout_pin_reservations
+WHERE owner_user_id = ? AND worker_id = ? AND pin_id = ? AND expires_ms > ?;
+
+-- name: LivePinReservations :many
+SELECT pin_id FROM checkout_pin_reservations
+WHERE owner_user_id = ? AND worker_id = ? AND expires_ms > ? AND pin_id IN (sqlc.slice('pin_ids'));
+
+-- name: ExpirePinReservations :exec
+DELETE FROM checkout_pin_reservations WHERE expires_ms <= ?;
+
 -- name: GetWorkspaceByID :one
 SELECT * FROM workspaces WHERE id = ? AND deleted_at IS NULL;
 

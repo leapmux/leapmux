@@ -118,7 +118,7 @@ func TestReviewedWorktreeDeletionReportsDirtyCheckoutAsForceable(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("keep me\n"), 0o600))
 	require.NoError(t, gitutil.Run(ctx, worktree.WorkingDir, "config", "status.showUntrackedFiles", "no"))
 	caller := channel.LocalAgentCaller(svc.RegisteredBy())
-	response, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
+	response, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir, nil)
 	require.NoError(t, err)
 	require.Equal(t, "dirty-for-review", response.GetBranchName())
 	require.True(t, response.GetGitState().GetHasUncommittedChanges())
@@ -405,7 +405,7 @@ func TestReviewedRemovalDoesNotRunASubmoduleCleanFilter(t *testing.T) {
 	require.NoError(t, os.Chtimes(file, time.Unix(1, 0), time.Unix(1, 0)))
 
 	caller := channel.LocalAgentCaller(owner)
-	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 	require.NoError(t, err)
 	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
 	require.NotEmpty(t, review.GetRemovalSelectionId())
@@ -461,7 +461,7 @@ func TestReviewedRemovalAllowsUninitializedSubmoduleWithoutForce(t *testing.T) {
 	require.Empty(t, entries)
 
 	caller := channel.LocalAgentCaller(svc.RegisteredBy())
-	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 	require.NoError(t, err)
 	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
 	require.Empty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
@@ -496,7 +496,7 @@ func TestReviewedWorktreeRemovalRefusesExecutableFiltersBeforeReadingStatus(t *t
 	require.NoError(t, os.Chtimes(file, time.Unix(1, 0), time.Unix(1, 0)))
 
 	caller := channel.LocalAgentCaller(owner)
-	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
+	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir, nil)
 	require.NoError(t, err)
 	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
 	require.NotEmpty(t, review.GetRemovalSelectionId())
@@ -793,7 +793,7 @@ func TestReviewedRemovalForceHonoursReviewedWarningsAndStillBlocksHardBlocks(t *
 			}
 
 			caller := channel.LocalAgentCaller(svc.RegisteredBy())
-			review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree)
+			review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree, nil)
 			require.NoError(t, err)
 			require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
 			require.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
@@ -816,7 +816,7 @@ func TestReviewedRemovalForceHonoursReviewedWarningsAndStillBlocksHardBlocks(t *
 		outer := createWorktreeForTest(t, svc, outerRepo, "outer-hard-block")
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		beforeNested, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		beforeNested, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, beforeNested.GetRemovalSelectionId())
 
@@ -828,7 +828,7 @@ func TestReviewedRemovalForceHonoursReviewedWarningsAndStillBlocksHardBlocks(t *
 		_, err = svc.executeCreateWorktree(ctx, plan)
 		require.NoError(t, err)
 
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir, nil)
 		require.NoError(t, err)
 		require.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
 		require.Empty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
@@ -918,7 +918,7 @@ func TestReviewedWorktreeRemovalIgnoresGlobalGitFilters(t *testing.T) {
 	worktree := createWorktreeForTest(t, svc, repo, "global-lfs")
 
 	caller := channel.LocalAgentCaller(svc.RegisteredBy())
-	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir)
+	review, err := svc.inspectReviewedBranchDeletion(ctx, caller, worktree.WorkingDir, nil)
 	require.NoError(t, err)
 	require.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "global git-lfs filters must not block worktree inspection")
 	require.NotEmpty(t, review.GetRemovalSelectionId())
@@ -1421,7 +1421,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		run(t, checkout.WorkingDir, "git", "rm", "--cached", "vendor/lib")
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 		require.NoError(t, err)
 		assert.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
 		assert.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
@@ -1433,7 +1433,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
 		assert.DirExists(t, checkout.WorkingDir)
 
-		review2, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		review2, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 		require.NoError(t, err)
 		confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
 			Path: review2.GetWorktreePath(), RemovalSelectionId: review2.GetRemovalSelectionId(), Force: true,
@@ -1452,7 +1452,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(checkout.WorkingDir, "vendor/lib")))
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 		require.NoError(t, err)
 		assert.Empty(t, review.GetWorktreeRemovalVerdict().GetBlockedReason())
 		assert.NotEmpty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
@@ -1462,7 +1462,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		}, review.GetWorktreePath())
 		assert.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, refused.GetOutcome())
 
-		review2, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		review2, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 		require.NoError(t, err)
 		confirmed := svc.removeReviewedWorktree(ctx, caller, &leapmuxv1.RemoveReviewedWorktreeRequest{
 			Path: review2.GetWorktreePath(), RemovalSelectionId: review2.GetRemovalSelectionId(), Force: true,
@@ -1491,7 +1491,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		require.NoError(t, err)
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir, nil)
 		require.NoError(t, err)
 		assert.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
 		assert.Empty(t, review.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
@@ -1509,7 +1509,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		run(t, repo, "git", "worktree", "lock", innerDir)
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, outer.WorkingDir, nil)
 		require.NoError(t, err)
 		assert.Contains(t, review.GetWorktreeRemovalVerdict().GetBlockedReason(), "contains another worktree")
 		assert.Empty(t, review.GetRemovalSelectionId())
@@ -1528,7 +1528,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		svc.registerTabForWorktree(checkout.WorktreeID, leapmuxv1.TabType_TAB_TYPE_AGENT, tabID)
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		brResp, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		brResp, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 		require.NoError(t, err)
 		assert.Contains(t, brResp.GetWorktreeRemovalVerdict().GetBlockedReason(), "locked")
 		assert.Empty(t, brResp.GetRemovalSelectionId())
@@ -1596,7 +1596,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(wtDir, "untracked.txt"), []byte("u\n"), 0o600))
 
 		caller := channel.LocalAgentCaller(svc.RegisteredBy())
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, wtDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, wtDir, nil)
 		require.NoError(t, err)
 		assert.True(t, review.GetGitState().GetHasUncommittedChanges())
 		assert.Equal(t, int32(3), review.GetGitState().GetDiffAdded())
@@ -1613,7 +1613,7 @@ func TestWorktreeRemovalPolicyDeepReviewRegressions(t *testing.T) {
 
 		owner := svc.RegisteredBy()
 		caller := channel.LocalAgentCaller(owner)
-		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir)
+		review, err := svc.inspectReviewedBranchDeletion(ctx, caller, checkout.WorkingDir, nil)
 		require.NoError(t, err)
 		token := review.GetRemovalSelectionId()
 		require.NotEmpty(t, token)

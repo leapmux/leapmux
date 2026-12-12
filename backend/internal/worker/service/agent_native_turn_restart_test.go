@@ -698,7 +698,7 @@ func TestPlanExecutionRestartStopsProcessRegisteredAfterClose(t *testing.T) {
 				return late, nil
 			})
 	}
-	_, err = svc.restartPlanContextLocked(id, "acceptEdits", row)
+	_, err = svc.restartPlanContextLocked(row.ID, "acceptEdits")
 	require.ErrorIs(t, err, errAgentClosedDuringLaunch)
 	assert.True(t, late.IsStopped())
 	assert.False(t, svc.Agents.HasAgent(id))

@@ -304,7 +304,7 @@ function scenario(providerAgent: ProviderAgent = CODEX) {
   })
   resume.picker.mockImplementation(async (pickerPage, pickerOptions) => {
     expect(pickerPage).toBe(page)
-    expect(pickerOptions).toEqual({ provider: AgentProvider.CODEX, workingDir: prior.workingDir, sessionId: prior.agentSessionId })
+    expect(pickerOptions).toEqual({ provider: AgentProvider.CODEX, workingDir: prior.workingDir, sessionId: prior.resumeHandle || prior.agentSessionId })
     resume.events.push('picker:reopen')
   })
   resume.readRows.mockImplementation(async (rowContext, agentId, texts) => {
@@ -393,6 +393,14 @@ describe('exerciseSessionResume', () => {
       ...agentOpenOptions(AgentProvider.CODEX),
       title: 'Native resume keeper',
     })
+  })
+
+  it('selects a mutable native handle and checks the original session ID after reopening', async () => {
+    const { context, prior } = scenario()
+    prior.resumeHandle = '/controlled/original.jsonl'
+    await exerciseSessionResume(context, options())
+    expect(resume.picker).toHaveBeenCalledWith(context.page, expect.objectContaining({ sessionId: '/controlled/original.jsonl' }))
+    expect(prior.agentSessionId).toBe(resume.priorSessionId)
   })
 
   it('requires the native checkpoint before it closes the original agent', async () => {

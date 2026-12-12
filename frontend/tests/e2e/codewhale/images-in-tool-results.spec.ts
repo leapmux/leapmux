@@ -20,7 +20,7 @@ import { codewhaleReadMediaToolCall, mcpToolCall } from '../helpers/providerTool
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { getGlobalState } from '../helpers/server'
 import { expectMcpToolImage, expectToolRowImage, mcpResultImage, writeToolImage } from '../helpers/toolImages'
-import { applyPermissionPreset, openWorkspace, sendMessage, tabById, waitForSettingsHydrated } from '../helpers/ui'
+import { applyPermissionPreset, messageBubbles, openWorkspace, sendMessage, tabById, waitForSettingsHydrated } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
 import { CODEWHALE_AGENT, nativeContext } from './scenarios'
 
@@ -133,6 +133,11 @@ codewhaleTest('draws the actual native MCP image before and after reload', async
     await waitForSettingsHydrated(page)
     await expectMcpToolImage(page, imageName, nativeCallID)
     await exerciseSessionResume(context)
+    // The additional turns move the image above the viewport. Scroll to the
+    // original tool row so its lazy image replaces the size placeholder.
+    await messageBubbles(page).filter({
+      has: page.getByText(`MCP image ${imageName}`, { exact: true }),
+    }).scrollIntoViewIfNeeded()
     await expectMcpToolImage(page, imageName, nativeCallID)
     await expectStoredImageViewer(context, await mcpResultImage(page, imageName, nativeCallID))
   })

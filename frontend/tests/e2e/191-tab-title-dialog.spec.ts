@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { frontendRoot } from '~/test-support/sourceTree'
 import { test } from './fixtures'
-import { branchGroupRow, clickBranchMenuItem, loginViaToken, openNewAgentDialog, openNewTerminalDialog, openWorkspace, setWorkingDir, waitForWorker } from './helpers/ui'
+import { branchGroupRow, clickBranchMenuItem, loginViaToken, openAgentLauncher, openTerminalLauncher, openWorkspace, setWorkingDir, waitForWorker } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
 
@@ -20,10 +20,10 @@ test.describe('Tab title in the create dialogs', () => {
     const { hubUrl, adminToken, workerId } = leapmuxServer
     const { workspaceId } = authenticatedWorkspace
 
-    await openNewAgentDialog(page)
+    await openAgentLauncher(page)
     await waitForWorker(page)
 
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     const titleInput = dialog.getByTestId('title-input')
 
     // The default carries the shape the worker's plan-mode auto-rename
@@ -42,11 +42,11 @@ test.describe('Tab title in the create dialogs', () => {
     // re-name the tab from its own pool.
     await titleInput.fill('   ')
     await expect(dialog.getByText('Name must not be empty')).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Create' })).toBeDisabled()
+    await expect(dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible')).toBeDisabled()
 
     await titleInput.fill('  Auth   fix  ')
     await setWorkingDir(page, frontendRoot)
-    await dialog.getByRole('button', { name: 'Create' }).click()
+    await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()
 
     // The CLEANED title, folded and trimmed -- what the worker stored, read
     // back from the worker rather than from this client's own state.
@@ -65,10 +65,10 @@ test.describe('Tab title in the create dialogs', () => {
     const { hubUrl, adminToken, workerId } = leapmuxServer
     const { workspaceId } = authenticatedWorkspace
 
-    await openNewTerminalDialog(page)
+    await openTerminalLauncher(page)
     await waitForWorker(page)
 
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     const titleInput = dialog.getByTestId('title-input')
     await expect(titleInput).toHaveValue(/^Terminal [A-Z][A-Za-z]+$/)
 
@@ -79,11 +79,11 @@ test.describe('Tab title in the create dialogs', () => {
 
     await titleInput.fill('')
     await expect(dialog.getByText('Name must not be empty')).toBeVisible()
-    await expect(dialog.getByRole('button', { name: 'Create' })).toBeDisabled()
+    await expect(dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible')).toBeDisabled()
 
     await titleInput.fill('Build  logs')
     await setWorkingDir(page, frontendRoot)
-    await dialog.getByRole('button', { name: 'Create' }).click()
+    await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()
 
     await waitForWorkerTabTitle(
       () => listTerminalsViaAPI(hubUrl, adminToken, workerId, workspaceId),

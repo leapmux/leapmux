@@ -24,6 +24,14 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
+func addAgentDirectoryFlags(fs *pflag.FlagSet) {
+	fs.Bool("scratch", false, "create a new retained Scratch folder on the Worker")
+	fs.StringArray("add-dir", nil, "request access to another absolute directory on this Worker (repeat for each directory)")
+	for _, flag := range []string{"scratch", "add-dir"} {
+		cli.SetFlagGroup(fs, flag, "Git & Directory")
+	}
+}
+
 func newAgentCommand() *cobra.Command {
 	cmd := cli.SetAliases(cli.Group("agent", "Start, message, watch and configure coding agents",
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
@@ -76,6 +84,16 @@ func newAgentCommand() *cobra.Command {
 			},
 			Long: `Start a new agent in a new tab.
 
+Use --scratch to create a separate folder on the Worker. Its files stay
+there after close. Do not combine it with --dir, Git options, --resume or
+--add-dir. For a project, use --dir for the primary directory and repeat
+--add-dir for up to 32 distinct additional directories. Keep the same order
+on retry. A changed directory list conflicts with the original request ID.
+
+Check "agent providers" on the target Worker. Some providers must confirm
+support during startup. Unsupported requests fail without dropping folders.
+The provider's permission rules still apply to every directory.
+
 --resume continues an earlier session of the provider in the new tab. "agent
 sessions" lists the sessions that it takes, for the same --provider, --worker
 and --dir.
@@ -102,6 +120,8 @@ same Hub and Worker. A command in standalone no-Hub mode starts a temporary
 Hub and closes it when the command exits, so no later command can check or
 repeat its launch.`,
 			Examples: []cli.Example{
+				{Command: "leapmux agent open --scratch"},
+				{Command: "leapmux agent open --dir /src/api --add-dir '/src/ui kit' --add-dir /src/docs"},
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
 				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},
 				{Comment: "Use Smart permissions when the provider offers them.", Command: "leapmux agent open --prefer-permissions smart"},
@@ -142,6 +162,7 @@ repeat its launch.`,
 				}
 				addWorkingDirFlag(fs, "working directory of the agent")
 				cli.SetFlagGroup(fs, "dir", "Git & Directory")
+				addAgentDirectoryFlags(fs)
 				addGitSetupFlags(fs)
 				addPlacementFlags(fs)
 			},
@@ -844,13 +865,18 @@ func (s *session) agentInfo(t tabTarget) (*leapmuxv1.AgentInfo, error) {
 type agentList struct {
 	Agents     []agentRow `json:"agents"`
 	hideStatus bool
+	wide       bool
 }
 
 func (l agentList) DefaultHiddenColumns() []string {
+	var hidden []string
 	if l.hideStatus {
-		return []string{"status"}
+		hidden = append(hidden, "status")
 	}
-	return nil
+	if !l.wide {
+		hidden = append(hidden, "working_dir", "additional_dirs", "scratch_id")
+	}
+	return hidden
 }
 
 func (l agentList) QuietLines() []string {
@@ -966,12 +992,16 @@ func runAgentList(inv *cli.Invocation) (any, error) {
 			}
 		}
 	}
-	return agentList{Agents: rows, hideStatus: !showStatus}, nil
+	return agentList{Agents: rows, hideStatus: !showStatus, wide: inv.Printer.Wide}, nil
 }
 
 // providerRow is one agent provider that a Worker offers.
 type providerRow struct {
-	Name string `json:"name" table:"NAME"`
+	SupportsAdditionalDirs         bool   `json:"supports_additional_dirs" table:"EXTRA DIRS"`
+	ChecksAdditionalDirsAtStart    bool   `json:"checks_additional_dirs_at_start" table:"CHECK AT START"`
+	SupportsAdditionalDirsOnResume bool   `json:"supports_additional_dirs_on_resume" table:"RESUME DIRS"`
+	SupportsAdditionalDirsOnFork   bool   `json:"supports_additional_dirs_on_fork" table:"FORK DIRS"`
+	Name                           string `json:"name" table:"NAME"`
 	// Aliases lists every spelling that --provider accepts for the
 	// provider, the canonical one first.
 	Aliases []string `json:"aliases" table:"ALIASES"`
@@ -1017,7 +1047,10 @@ func runAgentProviders(inv *cli.Invocation) (any, error) {
 		for _, kind := range available.GetPermissionPresets() {
 			presets = append(presets, optionids.PermissionPresetName(kind))
 		}
-		rows = append(rows, providerRow{Name: agentProviderName(provider), Aliases: agentlabels.AliasesFor(provider), PermissionPresets: presets})
+		rows = append(rows, providerRow{Name: agentProviderName(provider), Aliases: agentlabels.AliasesFor(provider), PermissionPresets: presets,
+			SupportsAdditionalDirs: available.GetSupportsAdditionalDirs(), ChecksAdditionalDirsAtStart: available.GetChecksAdditionalDirsAtStart(),
+			SupportsAdditionalDirsOnResume: available.GetSupportsAdditionalDirsOnResume(), SupportsAdditionalDirsOnFork: available.GetSupportsAdditionalDirsOnFork(),
+		})
 	}
 	return providerList{Providers: rows}, nil
 }
@@ -1089,11 +1122,15 @@ func resolveProvider(ctx context.Context, raw string, list providerListerFn) (le
 	if p != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
 		return p, nil
 	}
-	var resp leapmuxv1.ListAvailableProvidersResponse
-	if err := list(ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
+	providers, err := listAvailableProviders(ctx, list)
+	if err != nil {
 		return 0, err
 	}
-	switch providers := resp.GetProviders(); len(providers) {
+	return chooseDefaultProvider(providers)
+}
+
+func chooseDefaultProvider(providers []*leapmuxv1.AvailableAgentProvider) (leapmuxv1.AgentProvider, error) {
+	switch len(providers) {
 	case 0:
 		return 0, cli.Newf(cli.CodeConflict, "the worker has no agent provider installed").
 			WithHint("install a provider on the worker, or pass --provider")
@@ -1107,6 +1144,39 @@ func resolveProvider(ctx context.Context, raw string, list providerListerFn) (le
 		return 0, cli.Usagef("the worker offers more than one provider (%s)", strings.Join(names, ", ")).
 			WithHint("pass --provider to choose one")
 	}
+}
+
+func listAvailableProviders(ctx context.Context, list providerListerFn) ([]*leapmuxv1.AvailableAgentProvider, error) {
+	var resp leapmuxv1.ListAvailableProvidersResponse
+	err := list(ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure, &leapmuxv1.ListAvailableProvidersRequest{}, &resp)
+	return resp.GetProviders(), err
+}
+
+func directoryProvider(providers []*leapmuxv1.AvailableAgentProvider, provider leapmuxv1.AgentProvider, resume, fork bool) (leapmuxv1.AgentProvider, error) {
+	if provider == 0 {
+		var err error
+		provider, err = chooseDefaultProvider(providers)
+		if err != nil {
+			return 0, err
+		}
+	}
+	for _, p := range providers {
+		if p.GetProvider() != provider {
+			continue
+		}
+		allowed := p.GetSupportsAdditionalDirs()
+		if resume {
+			allowed = p.GetSupportsAdditionalDirsOnResume()
+		}
+		if fork {
+			allowed = p.GetSupportsAdditionalDirsOnFork()
+		}
+		if allowed {
+			return provider, nil
+		}
+		return 0, cli.Usagef("%s does not support additional directories for this launch", agentlabels.DisplayName(provider))
+	}
+	return 0, cli.Usagef("%s is unavailable on this Worker", agentlabels.DisplayName(provider))
 }
 
 // allProviderAliases returns every alias ParseProvider accepts,

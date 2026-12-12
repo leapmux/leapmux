@@ -102,6 +102,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   const persistPayloadTab = (open: {
     key: string
     workerId: string
+    draftOrigin?: PayloadTabCreation['draftOrigin']
+    checkoutPinId?: string | undefined
     parentTabId?: string | undefined
     workspaceId?: string | undefined
     payload: ReturnType<typeof fileTabPayload>
@@ -152,6 +154,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       open.parentTabId,
       open.payload.kind?.case,
       open.key,
+      open.draftOrigin?.id,
     ])
     const pending = pendingPayloadOpens.get(key)
     if (pending) {
@@ -183,7 +186,8 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const request: Omit<PayloadTabCreation, 'workspaceId'> = {
       workerId: open.workerId,
       retryKey: 'payload-open',
-      request: { payload: open.payload },
+      draftOrigin: open.draftOrigin,
+      request: { payload: open.payload, checkoutPinId: open.checkoutPinId ?? '' },
       ...(tileId
         ? { tileId }
         : {}),

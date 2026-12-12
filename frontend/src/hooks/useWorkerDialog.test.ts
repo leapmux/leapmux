@@ -69,6 +69,26 @@ beforeEach(() => {
 })
 
 describe('useWorkerDialog', () => {
+  it('keeps an explicit choice made after the picker opened without a path', async () => {
+    getGitInfo.mockResolvedValueOnce(gitResp({ isWorktreeRoot: true, repoRoot: '/main' }))
+    await createRoot(async (dispose) => {
+      onTestFinished(dispose)
+      let exact = false
+      const { worker } = useWorkerDialog({
+        worker: {
+          singleWorkerId: 'w1',
+          get exact() { return exact },
+        },
+        pathInfo: { remapWorktreeRoot: true },
+      })
+      exact = true
+      worker.setWorkingDir('/selected')
+      await settle()
+      expect(getGitInfo).toHaveBeenCalled()
+      expect(worker.workingDir()).toBe('/selected')
+    })
+  })
+
   it('threads singleWorkerId through to worker and skips listWorkers', async () => {
     await createRoot(async (dispose) => {
       onTestFinished(dispose)

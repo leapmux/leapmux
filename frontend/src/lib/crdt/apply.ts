@@ -3,6 +3,7 @@ import type { FloatingWindowRecord, HLC, LWWDirection, LWWDouble, LWWDoubles, LW
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { create } from '@bufbuild/protobuf'
 import {
+  CheckoutPinSchema,
   DoubleListSchema,
   FloatingWindowRecordSchema,
   LWWDirectionSchema,
@@ -91,6 +92,20 @@ export function applyOp(state: UserCrdtState, op: CrdtOp, canonOverride?: HLC): 
     case 'tombstoneFloatingWindow':
       applyTombstoneFloatingWindow(state, body.value.windowId, canon)
       break
+    case 'addCheckoutPin': {
+      const { workspaceId, workerId, pinId } = body.value
+      const pins = state.workspaces[workspaceId]?.pins
+      if (pins && !pins[pinId])
+        pins[pinId] = create(CheckoutPinSchema, { workerId, addedAt: canon })
+      break
+    }
+    case 'removeCheckoutPin': {
+      const { workspaceId, pinId } = body.value
+      const pin = state.workspaces[workspaceId]?.pins[pinId]
+      if (pin && hlcCmp(canon, pin.removedAt) > 0)
+        pin.removedAt = hlcClone(canon)
+      break
+    }
     case 'createWorkspace':
       applyCreateWorkspace(state, body.value.workspaceId, body.value.rootNodeId)
       break

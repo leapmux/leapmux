@@ -445,6 +445,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
 				"dir":                "emitted from the frozen resolved working directory",
+				"scratch":            "exclusive with the frozen directory, covered by TestAgentOpenReceiptFreezesResolvedPlacementAndProvider",
 				"before":             "emitted from the frozen resolved anchor position",
 				"after":              "emitted from the frozen resolved anchor position",
 				"parent":             "emitted from the frozen resolved parent",
@@ -454,9 +455,8 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			build: func(inv *cli.Invocation) string {
 				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
 					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
-					dir:       "/repo",
-					provider:  "claude",
-					hash:      "hash-open",
+					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), provider: "claude",
+					hash: "hash-open",
 				})
 			},
 		},
@@ -474,6 +474,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
 				"dir":                "emitted from the frozen resolved working directory",
+				"scratch":            "exclusive with the frozen directory, covered by TestAgentOpenReceiptFreezesResolvedPlacementAndProvider",
 				"before":             "emitted from the frozen resolved anchor position",
 				"after":              "emitted from the frozen resolved anchor position",
 				"parent":             "emitted from the frozen resolved parent",
@@ -484,8 +485,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				return formatAgentForkRetryCmd(inv, "req-fork", &launchReplayPlacement{
 					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1"},
 					sourceID:  "ag-src",
-					dir:       "/repo",
-					hash:      "hash-fork",
+					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), hash: "hash-fork",
 				})
 			},
 		},
@@ -1402,6 +1402,15 @@ func TestAgentOpenReceiptFreezesResolvedPlacementAndProvider(t *testing.T) {
 	assert.True(t, strings.HasPrefix(failed.Receipt.RetryCommand, socket+" leapmux agent open "))
 	assert.NotContains(t, failed.Receipt.QueryCommand, os.Getenv(controlenv.TokenVariable))
 	assert.NotContains(t, failed.Receipt.RetryCommand, os.Getenv(controlenv.TokenVariable))
+
+	extra := []string{"/src/ui kit", "/src/it’s,here "}
+	failed = runControl(t, append(args, "--add-dir", extra[0], "--add-dir", extra[1])...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	require.Contains(t, failed.Receipt.RetryCommand, "--dir /repo --add-dir "+shellquote.POSIX.Arg(extra[0])+" --add-dir "+shellquote.POSIX.Arg(extra[1]))
+	failed = runControl(t, append(args[:len(args)-2:len(args)-2], "--scratch")...).requireFailure(t, cli.CodeUnavailable)
+	require.NotNil(t, failed.Receipt)
+	require.Contains(t, failed.Receipt.RetryCommand, "--scratch")
+	require.NotContains(t, failed.Receipt.RetryCommand, "--dir")
 
 	promptFile := filepath.Join(t.TempDir(), "prompt.txt")
 	require.NoError(t, os.WriteFile(promptFile, []byte("original input"), 0600))

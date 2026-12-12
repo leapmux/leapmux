@@ -288,7 +288,7 @@ func TestRootSourceAllocationFailureNeverReachesAnyNativeLaunch(t *testing.T) {
 				err = svc.ensureAgentRunning(row.ID, resumeIfConversation, interactiveStart)
 				require.ErrorContains(t, err, "launch source refused")
 			case "plan restart":
-				_, err = svc.restartPlanContextLocked(row.ID, "acceptEdits", row)
+				_, err = svc.restartPlanContextLocked(row.ID, "acceptEdits")
 				require.ErrorContains(t, err, "launch source refused")
 			}
 			assert.Zero(t, launches.Load(), "allocation failure is before the native starter in every production path")

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/hub/store"
@@ -33,12 +35,13 @@ var errBlankTenant = errors.New("crdt journal: blank user id; refusing to write 
 // the per-batch transaction boundary so the manager's commit step lands
 // AppendBatch + InsertRecentBatchID + ApplyDiff atomically.
 type crdtJournal struct {
+	now   func() time.Time
 	store store.Store
 }
 
 // NewCRDTJournal returns a Journal backed by the supplied store.
 func NewCRDTJournal(st store.Store) crdt.Journal {
-	return &crdtJournal{store: st}
+	return &crdtJournal{store: st, now: time.Now}
 }
 
 // mintTenant binds a journal method's untyped tenancy key into the owner every
@@ -501,6 +504,9 @@ func (j *crdtJournal) CommitBatch(ctx context.Context, c crdt.CommitBatch) error
 		}
 	}
 	return j.store.RunInTransaction(ctx, func(tx store.Store) error {
+		if err := j.acceptPinEdit(ctx, tx, owner, ops[0]); err != nil {
+			return err
+		}
 		if err := viewers.apply(ctx, tx, owner); err != nil {
 			return err
 		}
@@ -854,4 +860,43 @@ func (j *crdtJournal) LookupHostedTabState(ctx context.Context, userID, workerID
 		return nil, err
 	}
 	return &leapmuxv1.WorkerTabState{Tab: &leapmuxv1.TabIdent{TabType: row.TabType, TabId: row.TabID}, ArchiveState: row.ArchiveState}, nil
+}
+
+// The workspace row serializes archive with both kinds of pin edit. Only
+// additions spend a reservation, in the same transaction as the journal.
+func (j *crdtJournal) acceptPinEdit(ctx context.Context, tx store.Store, owner userid.UserID, op *leapmuxv1.CrdtOp) error {
+	add := op.GetAddCheckoutPin()
+	if add == nil && op.GetRemoveCheckoutPin() == nil {
+		return nil
+	}
+	wsID := crdt.OpTarget(op).WorkspaceID
+	ws, err := tx.Workspaces().LockForArtifactViewer(ctx, wsID)
+	if errors.Is(err, store.ErrNotFound) {
+		return crdt.ErrPinUnavailable
+	}
+	if err != nil {
+		return err
+	}
+	if ws.DeletedAt != nil || !owner.Matches(ws.OwnerUserID) {
+		return crdt.ErrPinUnavailable
+	}
+	if err := refuseArchivedWorkspace(ctx, tx, wsID, owner, "change pins in"); err != nil {
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			return crdt.ErrPinUnavailable
+		}
+		return err
+	}
+	if add == nil {
+		return nil
+	}
+	ok, err := tx.Workspaces().ConsumePin(ctx, store.PinReservation{
+		OwnerUserID: owner, WorkerID: add.WorkerId, PinID: add.PinId, ExpiresMS: j.now().UnixMilli(),
+	})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return crdt.ErrPinUnavailable
+	}
+	return nil
 }

@@ -759,3 +759,35 @@ describe('workerProjectionsEqual and anyTabHasNotification', () => {
     ])).toBe(true)
   })
 })
+
+describe('pinned places', () => {
+  it('merges verified IDs into a single empty place without adding tabs or trusting a replacement', () => {
+    const pin = {
+      workerId: 'w',
+      path: '/repo',
+      state: 'ready' as const,
+      branchName: 'dev',
+      isWorktree: true,
+      repoLabel: 'repo',
+      gitToplevel: '/repo',
+    }
+    const tree = buildTree([], repoGitStore, [], undefined, undefined, [
+      { ...pin, pinId: 'a' },
+      { ...pin, pinId: 'b' },
+      { ...pin, pinId: 'c', state: 'replaced' },
+    ])
+    expect(tree.roots).toEqual([])
+    expect(tree.places).toHaveLength(2)
+    expect(tree.places[0]).toMatchObject({
+      kind: 'checkout',
+      nodes: [],
+      pinIds: ['a', 'b'],
+      branchName: 'dev',
+    })
+    expect(tree.places[1]).toMatchObject({
+      kind: 'unavailable',
+      nodes: [],
+      pinIds: ['c'],
+    })
+  })
+})

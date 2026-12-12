@@ -17,6 +17,7 @@ import {
 import { gitModeStickyKey, readStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { GIT_MODE_LABELS } from '~/hooks/useGitModeState'
+import { basename } from '~/lib/paths'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import {
   sortDirectionLabel,
@@ -31,7 +32,7 @@ import { sectionTypeTestId } from './sectionUtils'
  * How many repositories the "New workspace in" group offers.
  *
  * A cap rather than the whole list: the group is a shortcut past the directory
- * picker, and a menu longer than the screen is not a shortcut. The dialog's own
+ * picker, and a menu longer than the screen is not a shortcut. The launcher's
  * directory tree reaches everything else.
  */
 const MAX_REPO_ROWS = 8
@@ -118,25 +119,16 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         : { isWorkerOnline: props.isWorkerOnline }),
       limit: MAX_REPO_ROWS,
     })
-    // The remembered mode is resolved HERE, inside the gate, so each row is a
-    // pure projection of one snapshot: the label and the note come from the
-    // same read, and no storage access happens while a row renders.
-    //
-    // `detail` is the stored mode's own label, verbatim from the table the
-    // dialog's radios read -- a second vocabulary here would be exactly the
-    // duplication that table exists to remove. Undefined when nothing is
-    // remembered, rather than a placeholder: a row that reads "Use current
-    // state" for a repository nobody has started a workspace in states a
-    // default as though it were a memory. It must also never read "Manual",
-    // which the Sort by submenu binds to a sort key two items below.
+    // A repository suggests the initial location. Creation never launches a tab.
     return rows.map((row) => {
       const sp = row.startPoint
+      const folder = basename(sp.gitToplevel) || row.label
       const mode = readStickyGitMode(gitModeStickyKey(sp.workerId, sp.gitToplevel))
       return {
         ...row,
         detail: mode === undefined
-          ? undefined
-          : GIT_MODE_LABELS[mode],
+          ? `Opens with ${folder} selected`
+          : `Opens with ${folder} selected · ${GIT_MODE_LABELS[mode]}`,
       }
     })
   })
@@ -213,14 +205,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
                   data-testid="sidebar-new-workspace-repo"
                   onClick={() => props.onNewWorkspace(repo.startPoint)}
                 >
-                  {/* `detail` is omitted when no git mode is remembered, which
-                      renders the same as the undefined the memo computes. */}
-                  <DropdownMenuItemContent
-                    label={repo.label}
-                    {...(repo.detail === undefined
-                      ? {}
-                      : { detail: repo.detail })}
-                  />
+                  <DropdownMenuItemContent label={repo.label} detail={repo.detail} />
                 </button>
               )}
             </For>

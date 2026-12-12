@@ -1,20 +1,20 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { openAppAs, openNewWorkspaceDialog } from './helpers/ui'
+import { createEmptyWorkspaceViaUI, openAppAs } from './helpers/ui'
 
 test.describe('Worker Registration', () => {
   // In dev mode, the worker is auto-registered with name "Local".
   // These tests verify the worker appears online in the UI.
 
-  test('should show worker online in new workspace dialog after approval', async ({ page, leapmuxServer }) => {
+  test('should show worker online in new workspace launcher after approval', async ({ page, leapmuxServer }) => {
     // Verifies that the auto-registered worker appears online
-    // in the new workspace dialog. The initial onMount fetch should find it.
+    // in the new workspace launcher. The initial onMount fetch should find it.
     await openAppAs(page, leapmuxServer.adminToken)
 
     // Through the shared helper: the section header's `+` is a MENU now, so
     // "New workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     // The initial fetch on mount should find the worker (already online).
     // Verify the worker name appears in the dropdown (dev mode uses "Local")
@@ -27,7 +27,7 @@ test.describe('Worker Registration', () => {
     // Through the shared helper: the section header's `+` is a MENU now, so
     // "New workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     // Wait for initial load to find the worker
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
@@ -45,7 +45,7 @@ test.describe('Worker Registration', () => {
     // Through the shared helper: the section header's `+` is a MENU now, so
     // "New workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     // Wait for initial load to find the worker and directory tree
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
@@ -72,17 +72,16 @@ test.describe('Worker Registration', () => {
     // Through the shared helper: the section header's `+` is a MENU now, so
     // "New workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     // Wait for initial load
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')
 
-    // Close the dialog
-    await page.getByRole('button', { name: 'Cancel' }).click()
-    await expect(page.getByRole('heading', { name: 'New Workspace' })).not.toBeVisible()
+    // Reopen workspace creation while the first workspace is still empty.
+    await expect(page.getByTestId('draft-tab')).toHaveCount(0)
 
     // Re-open the dialog
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     // The re-mount fetch should find the worker
     await expect(page.getByTestId('worker-select-menu-trigger')).toContainText('Local')

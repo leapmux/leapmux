@@ -29,7 +29,7 @@ In **Desktop Solo** or `leapmux up`, your bundled local Worker is already online
 
 ### Open Connect SSH host
 
-Open the **Workers** section in the left sidebar and click the terminal (`>_`) icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...** (available when an SSH gateway Worker is online or in LeapMux Desktop Distributed mode), or choose **+ Connect SSH host...** at the bottom of any **Worker** selector in **New workspace**, **New agent**, or **New terminal**.
+Open the **Workers** section in the left sidebar and click the terminal (`>_`) icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...** (available when an SSH gateway Worker is online or in LeapMux Desktop Distributed mode), or choose **+ Connect SSH host...** at the bottom of any **Worker** selector in the **Agent** or **Terminal** launcher.
 
 ### Pick a gateway Worker and host
 
@@ -59,9 +59,9 @@ Once connected, the host appears in the **Workers** sidebar with a green status 
 
 When multiple gateways exist, LeapMux disambiguates SSH hosts with `via <gateway>` in the sidebar and on offline **SAVED SSH HOSTS** in the **Worker** selector, and shows `Gateway: <name>` in the row's context menu.
 
-{{< screenshot src="worker-selector-ssh" alt="LeapMux Worker selector dropdown in New workspace listing online Workers including ml-train with an SSH badge, offline SAVED SSH HOSTS with an inline Connect button, and + Connect SSH host... at the bottom" caption="Pick a connected SSH Worker in New workspace, New agent, or New terminal, or connect an offline saved SSH host inline." >}}
+{{< screenshot src="worker-selector-ssh" alt="Worker menu in the launcher with connected and saved SSH hosts" caption="Select an online Worker or connect a saved SSH host in the launcher." >}}
 
-Select the connected SSH Worker in **New workspace**, **New agent**, or **New terminal** — or click **Connect** beside an offline entry under **SAVED SSH HOSTS** to wake and select it inline.
+Create a workspace first. In **Agent** or **Terminal**, choose the connected SSH Worker. For an offline host, select **Connect** under **Saved SSH hosts**. Review the folder on that Worker before launching.
 
 {{% /steps %}}
 
@@ -72,7 +72,7 @@ A web browser cannot spawn local `ssh` processes, and the Hub never runs OpenSSH
 | Setup | Where `ssh` runs | How to start |
 | --- | --- | --- |
 | **Desktop Solo or `leapmux up`** | Bundled local Worker on your workstation | Ready out of the box — open **Workers → Connect SSH host**. |
-| **LeapMux Desktop → Remote Hub** | Opt-in local Worker on your workstation | Click **Run local Worker on this device** inside **Connect SSH host**, **New workspace**, **New agent**, or **New terminal** (or **Use this computer instead? → Run local Worker** in **Register worker**, or toggle it in **Preferences → Desktop**). Once connected, **Connect SSH host** transitions straight into the form. |
+| **LeapMux Desktop → Remote Hub** | Opt-in local Worker on your workstation | Click **Run local Worker on this device** inside **Connect SSH host**, the **Agent** or **Terminal** launcher (or **Use this computer instead? → Run local Worker** in **Register worker**, or toggle it in **Preferences → Desktop**). Once connected, **Connect SSH host** transitions straight into the form. |
 | **Web browser → Remote Hub** | An online standalone Worker with `--ssh-enabled=true`, or a foreground `leapmux ssh bridge` on your workstation | Click **Register a worker...** in **Connect SSH host** and install a standalone Worker on a machine that holds your SSH keys (click **Continue to SSH** once it connects), or expand **Or bridge a single host from the CLI** to copy `leapmux auth login --hub <url>` and `leapmux ssh bridge <host>`. |
 
 {{< screenshot src="ssh-setup-desktop" alt="LeapMux Connect SSH host dialog in Desktop Distributed mode with zero online Workers, showing the Run local Worker on this device card, consent text, Register another machine button, and Desktop settings button" caption="In LeapMux Desktop Distributed mode with no online gateway Worker, enable the local Worker inline without leaving Connect SSH host." >}}

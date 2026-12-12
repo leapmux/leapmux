@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"google.golang.org/grpc/codes"
 )
@@ -13,6 +14,11 @@ import (
 type creationAbortedError struct{ message string }
 
 func (e *creationAbortedError) Error() string { return e.message }
+
+// Only a proven refusal before commit permits a new request identity.
+func sendCreationRefused(sender channel.ResponseWriter, message string) {
+	_ = sender.SendErrorWithDetails(int32(codes.FailedPrecondition), message, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED)
+}
 
 func sendCreationError(sender channel.ResponseWriter, err error) {
 	var aborted *creationAbortedError

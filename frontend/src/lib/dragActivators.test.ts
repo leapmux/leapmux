@@ -47,6 +47,19 @@ describe('rowBodyActivators', () => {
     expect(handler).toHaveBeenCalledWith(expect.objectContaining({ pointerType: 'mouse' }))
   })
 
+  it('allows a mouse to drag the primary row button but leaves touch to its grip', () => {
+    const handler = vi.fn()
+    const activators = rowBodyActivators({ onPointerdown: handler })
+    const button = document.createElement('button')
+    button.dataset.dragRowBody = ''
+    const label = document.createElement('span')
+    button.appendChild(label)
+    firePress(activators, pressOn('touch', label))
+    expect(handler).not.toHaveBeenCalled()
+    firePress(activators, pressOn('mouse', label))
+    expect(handler).toHaveBeenCalledOnce()
+  })
+
   it('swallows a touch press', () => {
     const handler = vi.fn()
     const activators = rowBodyActivators({ onPointerdown: handler })

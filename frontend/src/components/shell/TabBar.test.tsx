@@ -1,3 +1,4 @@
+import type { Launcher } from './useLauncher'
 import type { MobileOverlay } from '~/components/shell/MobileLayout'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -15,6 +16,7 @@ import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { localStorageClearForTests } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -169,6 +171,7 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabList: 'tabList',
   tabListDropTarget: 'tabListDropTarget',
   tab: 'tab',
+  selectTab: 'selectTab',
   tabDragging: 'tabDragging',
   tabIcon: 'tabIcon',
   tabText: 'tabText',
@@ -962,8 +965,8 @@ describe('tabBar mobile variant', () => {
 
     const rows = screen.getAllByTestId('tab-sheet-row')
     expect(rows).toHaveLength(2)
-    expect(rows[0]).toHaveAttribute('aria-selected', 'true')
-    expect(rows[1]).toHaveAttribute('aria-selected', 'false')
+    expect(rows[0]?.querySelector('[role=tab]')).toHaveAttribute('aria-selected', 'true')
+    expect(rows[1]?.querySelector('[role=tab]')).toHaveAttribute('aria-selected', 'false')
     expect(rows[1]).toHaveTextContent('Terminal Liam')
     // The rows sit in a tablist, and the panel is exposed while open.
     expect(screen.getByTestId('tab-sheet-list')).toHaveAttribute('role', 'tablist')
@@ -1062,7 +1065,8 @@ describe('tabBar mobile variant', () => {
       'Menu',
       'Toggle workspaces',
       'tab-chip',
-      'collapsed-new-tab-button',
+      'New tab',
+      'More tab options',
       'Toggle files',
     ])
     expect(screen.queryByTestId('tab-bar-spacer')).toBeNull()
@@ -1072,7 +1076,8 @@ describe('tabBar mobile variant', () => {
     expect(barChromeLabels()).toEqual([
       'Menu',
       'Toggle workspaces',
-      'collapsed-new-tab-button',
+      'New tab',
+      'More tab options',
       'Toggle files',
     ])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
@@ -1230,7 +1235,7 @@ describe('tabBar mobile variant', () => {
         />
       </PreferencesProvider>
     ))
-    const close = within(screen.getByRole('tab', { name: /Saved report/ })).getByRole('button', { name: 'Close tab' })
+    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close tab' })
     close.focus()
     fireEvent.click(close, { detail })
     await waitFor(() => expect(screen.getByRole('tab', { name: /Agent Olivia/ })).toHaveFocus())
@@ -1250,7 +1255,7 @@ describe('tabBar mobile variant', () => {
         />
       </PreferencesProvider>
     ))
-    const close = within(screen.getByRole('tab', { name: /Saved report/ })).getByRole('button', { name: 'Close tab' })
+    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close tab' })
     const other = screen.getByRole('button', { name: 'Other action' })
     close.focus()
     fireEvent.click(close, { detail: 1 })
@@ -1536,4 +1541,29 @@ describe('tabBar click after drag', () => {
     expect(onSelect, 'the suppression lasts exactly one click').toHaveBeenCalledOnce()
     expect(onSelect.mock.calls[0]?.[0].id).toBe('a1')
   })
+})
+
+it('roves over local and real items without activating or making the draft draggable', () => {
+  const drafts = createDraftTabStore()
+  const tabs = [
+    makeTab(TabType.AGENT, 'a'),
+    makeTab(TabType.TERMINAL, 'b'),
+  ]
+  const draft = drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws' }, tabs, 'a')
+  const close = vi.fn()
+  const onSelect = vi.fn()
+  const launcher = { drafts, close } as unknown as Launcher
+  render(() => <PreferencesProvider><TabBar {...defaultProps} tabs={tabs} activeTabKey={`${TabType.AGENT}:a`} launcher={launcher} onSelect={onSelect} /></PreferencesProvider>)
+  const rows = screen.getAllByRole('tab')
+  expect(rows).toHaveLength(3)
+  expect(rows.map(row => row.tabIndex)).toEqual([-1, 0, -1])
+  expect(rows[1]).toHaveTextContent('New tab')
+  expect(screen.getByTestId('draft-tab').querySelector('[data-testid="tab-drag-handle"]')).toBeNull()
+  fireEvent.keyDown(rows[1]!, { key: 'ArrowRight' })
+  expect(rows[2]).toHaveFocus()
+  expect(onSelect).not.toHaveBeenCalled()
+  fireEvent.keyDown(rows[2]!, { key: 'Home' })
+  expect(rows[0]).toHaveFocus()
+  fireEvent.keyDown(rows[1]!, { key: 'Delete' })
+  expect(close).toHaveBeenCalledWith(draft)
 })

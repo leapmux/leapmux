@@ -96,8 +96,8 @@ export interface WorkerSetupPanelProps {
 
 /**
  * Shared zero-Worker / zero-gateway onboarding panel rendered inside
- * `SshHostDialog` and the compact zero-Worker state of `NewWorkspaceDialog`,
- * `NewAgentDialog`, and `NewTerminalDialog`.
+ * `SshHostDialog` and the launcher when no Worker is online,
+ * `AgentLaunchFields`, and `TerminalLaunchFields`.
  */
 export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
   const readWorkerInfo = (id: string) => (props.workerInfo
@@ -239,7 +239,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
     }
     if (state.kind === 'register' && state.variant === 'all-offline')
       return 'None of your registered Workers are online. Start a Worker or register another machine to continue.'
-    return 'No Worker is online. A Worker runs workspaces, agents, terminals, and SSH connections.'
+    return 'No Worker is online. A Worker runs your tabs and SSH connections.'
   }
 
   const canActOnLocalWorker = () => {
@@ -260,7 +260,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
     if (props.purpose === 'ssh') {
       return 'Install and register a Worker on a machine that can reach your SSH hosts and holds your SSH keys.'
     }
-    return 'Install and register a Worker on a machine where you want to run workspaces, agents, and terminals. A registered Worker also unlocks SSH hosts it can reach.'
+    return 'Install and register a Worker on a machine where you want to run agents, terminals, and browsers. A registered Worker also unlocks SSH hosts it can reach.'
   }
 
   return (

@@ -60,7 +60,7 @@ func (svc *Service) prepareForkSource(
 		return nil, false
 	}
 	if src.ParentAgentID.Valid {
-		sendFailedPrecondition(sender, "cannot fork a virtual child subagent transcript")
+		sendCreationRefused(sender, "cannot fork a virtual child subagent transcript")
 		return nil, false
 	}
 	if src.AgentProvider != agentProvider {
@@ -69,16 +69,16 @@ func (svc *Service) prepareForkSource(
 		return nil, false
 	}
 	if svc.isAgentBusyForFork(&src) {
-		sendFailedPrecondition(sender, fmt.Sprintf("agent %s is busy; wait for the current turn to finish before forking", src.ID))
+		sendCreationRefused(sender, fmt.Sprintf("agent %s is busy; wait for the current turn to finish before forking", src.ID))
 		return nil, false
 	}
 	sourceSessionID := storedResumeHandle(src)
 	if sourceSessionID == "" {
-		sendFailedPrecondition(sender, fmt.Sprintf("agent %s has no native session to fork yet", src.ID))
+		sendCreationRefused(sender, fmt.Sprintf("agent %s has no native session to fork yet", src.ID))
 		return nil, false
 	}
 	if !svc.providerSupportsFork(src.ID, agentProvider) {
-		sendFailedPrecondition(sender, fmt.Sprintf("provider %s does not support native conversation-history forking",
+		sendCreationRefused(sender, fmt.Sprintf("provider %s does not support native conversation-history forking",
 			agentlabels.CLIAlias(agentProvider)))
 		return nil, false
 	}
@@ -137,6 +137,10 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 			sendInvalidArgument(sender, "choose either a required or preferred permission preset")
 			return
 		}
+	}
+	if r.Scratch && (r.WorkingDir != "" || len(r.AdditionalDirs) > 0 || r.CheckoutPinId != "" || r.GitSetup != nil || r.SessionSource != nil) {
+		sendInvalidArgument(sender, "new Scratch folders cannot use a directory, pin, Git setup or existing session")
+		return
 	}
 	var (
 		resumeSessionID   string
@@ -211,7 +215,12 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	agentID := r.GetCreation().GetTabId()
 	agent.TraceStartupPhase(agentID, "handler_begin")
 
-	workingDir, err := svc.openGitWorkingDir(r.GetWorkingDir(), r.GetGitSetup(), caller)
+	pin, err := svc.verifyCheckoutPin(ctx, caller.UserID, r.GetCheckoutPinId(), r.GetWorkingDir())
+	if err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	roots, err := svc.resolveAgentDirectories(ctx, caller, r, pin)
 	if err != nil {
 		sendValidationError(sender, err)
 		return
@@ -221,7 +230,7 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// branch name, non-existent base branch, worktree path collision,
 	// etc.) fails the RPC with InvalidArgument before we mutate any
 	// state. The actual mutation happens inside runAgentStartup.
-	plan, gmErr := svc.validateGitMode(ctx, workingDir, r.GetGitSetup())
+	plan, gmErr := svc.validateGitMode(ctx, roots.WorkingDir, r.GetGitSetup())
 	if gmErr != nil {
 		sendValidationError(sender, gmErr)
 		return
@@ -267,13 +276,36 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 		return
 	}
 
-	releaseWorktree, admissionErr := svc.worktreeLifecycle.admit(plan.PlannedWorkingDir)
+	var scratch *scratchAllocation
+	if r.Scratch {
+		scratch, err = svc.createScratchFolder(ctx, caller.UserID)
+		if err != nil {
+			sendCreationRefused(sender, err.Error())
+			return
+		}
+		defer scratch.finish(op)
+		roots.ScratchID = scratch.row.ScratchID
+		plan.WorkingDir = scratch.path
+		plan.PlannedWorkingDir = scratch.path
+	}
+	roots.WorkingDir = plan.PlannedWorkingDir
+	releaseWorktree, admissionErr := svc.worktreeLifecycle.admit(append([]string{plan.PlannedWorkingDir}, roots.AdditionalDirs...)...)
 	if admissionErr != nil {
-		sendFailedPrecondition(sender, admissionErr.Error())
+		sendCreationRefused(sender, admissionErr.Error())
 		return
 	}
 	releaseWorktree = sync.OnceFunc(releaseWorktree)
 	defer releaseWorktree()
+	if err := roots.checkPlannedPrimary(); err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	if scratch != nil {
+		if err := scratch.verify(); err != nil {
+			sendCreationRefused(sender, err.Error())
+			return
+		}
+	}
 
 	// Persist the agent row and any prior Worker transcript under a fresh
 	// background context: the DB write must survive a mid-RPC disconnect so a
@@ -281,9 +313,14 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 	// (the validation phase above is the only step that should
 	// fail-fast on disconnect). The actual worktree mutation happens
 	// later inside runAgentStartup, which uses its own startupCtx.
+	if err := pin.verify(ctx); err != nil {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	plan.PinnedSource = pin
 	intent, intentErr := svc.prepareCreationStartup(ctx, plan)
 	if intentErr != nil {
-		sendFailedPrecondition(sender, intentErr.Error())
+		sendCreationRefused(sender, intentErr.Error())
 		return
 	}
 	// Hold the source root's transcript mutation lock across validation, runtime
@@ -334,14 +371,30 @@ func (svc *Service) prepareAgentCreation(ctx context.Context, caller channel.Cal
 				return err
 			}
 		}
+		if scratch != nil {
+			if err := q.InsertScratchFolder(ctx, scratch.row); err != nil {
+				return err
+			}
+		}
+		encoded, err := json.Marshal(roots.AdditionalDirs)
+		if err != nil {
+			return err
+		}
+		n, err := q.SetAgentDirectories(ctx, db.SetAgentDirectoriesParams{ID: agentID, ScratchID: roots.ScratchID, AdditionalDirs: string(encoded)})
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("the created agent disappeared before directory assignment")
+		}
 		if r.InitialMessage == nil {
 			return nil
 		}
 		return svc.InputQueue.StageInitialMessage(ctx, tx, agentID, r.GetInitialMessageId(), r.GetInitialMessage(), initialSender)
 	}); err != nil {
-		// The row does not exist, so no startup will ever run for it.
+		// A commit failure leaves the outcome unknown. Retry through the durable creation record.
 		if errors.Is(err, errNativeSessionAlreadyOpen) {
-			sendFailedPrecondition(sender, err.Error())
+			sendCreationRefused(sender, err.Error())
 			return
 		}
 		if errors.Is(err, inputqueue.ErrInvalidInput) || errors.Is(err, inputqueue.ErrItemTooLarge) {
@@ -490,7 +543,15 @@ func (svc *Service) finishAgentCreation(op *creationOperation, sender channel.Re
 		sendProtoResponse(sender, &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication})
 		return
 	}
-	opts := svc.baseAgentOptions(row.ID, runtime.Startup.Plan.PlannedWorkingDir, row.AgentProvider)
+	roots, err := storedAgentDirectories(row)
+	if err != nil {
+		svc.failAgentStartup(&row, gitModeResult{}, err, nil, handle)
+		svc.finishCreationStartup(op, svc.AgentStartup.creationOutcome(handle))
+		sendProtoResponse(sender, &leapmuxv1.OpenAgentResponse{Agent: svc.agentToProto(&row, svc.agentLivenessOf(&row), nil), Publication: publication})
+		return
+	}
+	roots.WorkingDir = runtime.Startup.Plan.PlannedWorkingDir
+	opts := svc.launchOptionsForAgent(row, roots)
 	opts.Session = runtime.Session
 	opts.Options = runtime.Options
 	request := op.request.(*leapmuxv1.OpenAgentRequest)

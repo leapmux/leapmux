@@ -1335,7 +1335,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			go func() {
 				unlock := svc.Agents.LockAgent(agentID)
 				defer unlock()
-				_, restartErr := svc.restartPlanContextLocked(agentID, "acceptEdits", row)
+				_, restartErr := svc.restartPlanContextLocked(row.ID, "acceptEdits")
 				errCh <- restartErr
 			}()
 
@@ -1390,7 +1390,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			go func() {
 				unlock := svc.Agents.LockAgent(agentID)
 				defer unlock()
-				_, restartErr := svc.restartPlanContextLocked(agentID, "acceptEdits", row)
+				_, restartErr := svc.restartPlanContextLocked(row.ID, "acceptEdits")
 				errCh <- restartErr
 			}()
 
@@ -1436,7 +1436,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			go func() {
 				unlock := svc.Agents.LockAgent(agentID)
 				defer unlock()
-				_, restartErr := svc.restartPlanContextLocked(agentID, "acceptEdits", row)
+				_, restartErr := svc.restartPlanContextLocked(row.ID, "acceptEdits")
 				errCh <- restartErr
 			}()
 
@@ -1484,7 +1484,7 @@ func TestStartupPrompt_ClearAndRestartPathsWirePromptAndPreserveSession(t *testi
 			go func() {
 				unlock := svc.Agents.LockAgent(agentID)
 				defer unlock()
-				_, restartErr := svc.restartPlanContextLocked(agentID, "acceptEdits", row)
+				_, restartErr := svc.restartPlanContextLocked(row.ID, "acceptEdits")
 				errCh <- restartErr
 			}()
 

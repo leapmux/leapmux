@@ -12,7 +12,7 @@ import {
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, branchGroupRow, chooseGitMode, clickBranchMenuItem, fillWorkspaceTitle, loginViaToken, openNewWorkspaceDialogAt, openWorkspace, submitNewWorkspaceDialog, waitForWorkspaceReady } from './helpers/ui'
+import { agentTabs, branchGroupRow, chooseGitMode, clickBranchMenuItem, createWorkspaceAndOpenLauncherAt, loginViaToken, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 import { closeAgentViaAPI, closeTerminalViaAPI, inspectLastTabCloseViaAPI, pushBranchViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, git, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
@@ -40,13 +40,12 @@ test.describe('Worktree Lifecycle', () => {
     const { adminToken, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'test-repo-create')
 
-    await openNewWorkspaceDialogAt(page, adminToken, repoDir)
-    await fillWorkspaceTitle(page, 'Worktree Test WS')
+    await createWorkspaceAndOpenLauncherAt(page, adminToken, repoDir, 'Worktree Test WS')
 
     // Wait for git options to load, then select "Create new worktree"
     await chooseGitMode(page, 'Create new worktree')
 
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     const branchInput = dialog.locator('input[type="text"][placeholder="feature-branch"]')
     await branchInput.clear()
     await branchInput.fill('e2e-test-branch')
@@ -55,7 +54,8 @@ test.describe('Worktree Lifecycle', () => {
 
     // The creation reply and canonical tab complete the dialog submission.
     // Startup readiness has its own check below.
-    await submitNewWorkspaceDialog(page, 'Worktree Test WS')
+    await dialog.getByTestId('launch-agent').click()
+    await expect(dialog).toBeHidden()
     await waitForWorkspaceReady(page)
 
     // Verify the worktree directory was created on disk. Polled, not read
@@ -363,7 +363,7 @@ test.describe('Worktree Lifecycle', () => {
     // Dirty worktrees require force confirmation before arming deletion.
     const forceDeleteBtn = closeDialog.getByRole('button', { name: 'Force delete worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
-    await closeDialog.getByRole('checkbox').check()
+    await closeDialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     // Click "Force delete worktree" once — should arm the button (show "Confirm force delete?"),
@@ -443,7 +443,7 @@ test.describe('Worktree Lifecycle', () => {
     // Dirty worktrees require the force-delete acknowledgment checkbox before arming.
     const forceDeleteBtn = page.getByRole('button', { name: 'Force delete worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
-    await page.getByRole('dialog').getByRole('checkbox').check()
+    await page.getByRole('dialog').getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     // Click the dangerous action once — should arm the button (show "Confirm force delete?")
@@ -578,7 +578,7 @@ test.describe('Worktree Lifecycle', () => {
     await expect(page.getByRole('dialog').getByText('keep-branch', { exact: true })).toBeVisible()
 
     // Click "Close anyway"
-    await page.getByRole('button', { name: 'Close anyway' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Close anyway', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Confirm?' })).toBeVisible()
     await page.getByRole('button', { name: 'Confirm?' }).click()
 
@@ -662,7 +662,7 @@ test.describe('Worktree Lifecycle', () => {
 
     const forceDeleteBtn = dialog.getByRole('button', { name: 'Force delete worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
-    await dialog.getByRole('checkbox').check()
+    await dialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     await forceDeleteBtn.click()
@@ -710,7 +710,7 @@ test.describe('Worktree Lifecycle', () => {
 
     const forceDeleteBtn = dialog.getByRole('button', { name: 'Force delete worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
-    await dialog.getByRole('checkbox').check()
+    await dialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     await forceDeleteBtn.click()

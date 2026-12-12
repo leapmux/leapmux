@@ -128,9 +128,9 @@ test.describe('Cross-workspace sidebar drag preserves title and icon', () => {
     await expect.poll(() => sidebarLeafIds(page, wsB)).toContain(wsAAgentId)
     // wsAAgentId must not appear back under wsA's sidebar section
     // after refresh — the move op committed to the hub, so the CRDT
-    // projection that the reload builds no longer places it under wsA. The
-    // reload restores wsA as expanded, so a bare chevron click would collapse it.
-    await expandWorkspaceRow(page, wsA)
+    // projection that the reload builds no longer places it under wsA.
+    // A confirmed empty workspace has no disclosure to expand.
+    await expect(workspaceRow(page, wsA).getByText('Empty', { exact: true })).toBeVisible()
     expect(await sidebarLeafIds(page, wsA)).toEqual([])
   })
 })

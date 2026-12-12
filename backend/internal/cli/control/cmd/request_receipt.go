@@ -238,11 +238,13 @@ func addLaunchReplayHashFlag(fs *pflag.FlagSet) {
 }
 
 type launchReplayPlacement struct {
-	placement placement
-	sourceID  string
-	dir       string
-	provider  string
-	hash      string
+	scratch        bool
+	additionalDirs []string
+	placement      placement
+	sourceID       string
+	dir            string
+	provider       string
+	hash           string
 }
 
 type agentLaunchReceipt struct {
@@ -380,6 +382,7 @@ func (r *agentLaunchReceipt) freeze(inv *cli.Invocation, request *leapmuxv1.Open
 		p.TileID = creation.GetPlacement().GetTileId()
 		frozen := &launchReplayPlacement{
 			placement: p, sourceID: sourceID, dir: request.GetWorkingDir(),
+			scratch: request.GetScratch(), additionalDirs: slices.Clone(request.GetAdditionalDirs()),
 			provider: agentlabels.CLIAlias(request.GetAgentProvider()), hash: encodedHash,
 		}
 		if sourceID == "" {
@@ -432,7 +435,15 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 	if p.Position.refID != "" {
 		parts = append(parts, flagLabelForPositionKind(p.Position.kind), shellquote.POSIX.Arg("id:"+p.Position.refID))
 	}
-	parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir), "--"+launchReplayHashFlag, frozen.hash)
+	if frozen.scratch {
+		parts = append(parts, "--scratch")
+	} else if frozen.dir != "" {
+		parts = append(parts, "--dir", shellquote.POSIX.Arg(frozen.dir))
+		for _, dir := range frozen.additionalDirs {
+			parts = append(parts, "--add-dir", shellquote.POSIX.Arg(dir))
+		}
+	}
+	parts = append(parts, "--"+launchReplayHashFlag, frozen.hash)
 	for _, opt := range inv.StringArray("option") {
 		parts = append(parts, "--option", shellquote.POSIX.Arg(opt))
 	}

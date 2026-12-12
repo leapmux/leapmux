@@ -2,7 +2,7 @@ import type { AsyncLocalKey, StorageAccount, SyncLocalKey } from '~/lib/browserS
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { batchBrowserPrefWrites, loadBrowserPrefs, updateBrowserPref } from '~/lib/browserPreferences'
-import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_EXPANDED_WORKSPACES, KEY_MRU_AGENT_PROVIDERS, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { accountStorageKey, accountStorageKeyPrefix, flushStorageWrites, hasStorageAccount, hydrateStorageAccount, KEY_BROWSER_PREFS, KEY_CHANNEL_RELAY_SEQ, KEY_CLIENT_ID, KEY_EXPANDED_WORKSPACES, KEY_MRU_AGENT_PROVIDERS, loadCheckoutPinBatches, LOCAL_KEY_SPECS, localStorageDropPrefix, localStorageGet, localStorageHas, localStorageLoad, localStorageRemove, localStorageSet, localStorageStore, mirrorEntryForTests, onStorageAccountChange, parseStoredKey, patchBrowserPreferences, PREFIX_CHECKOUT_PIN_BATCH, PREFIX_EDITOR_DRAFT, resetBrowserStorageForTests, resetStorageAccountForTests, SESSION_KEY_SPECS, sessionStorageClearForTests, sessionStorageGet, sessionStorageHas, sessionStorageRemove, sessionStorageSet, setStorageAccount, setStorageAccountForTests, storageAccountFor, storageAccountId, storageAccountUserId, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { readKvRow, updateKvTransaction } from '~/lib/browserStorageDb'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/crdtBridge'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -748,6 +748,32 @@ describe('browser preference patch persistence', () => {
 
     expect((await readKvRow(key))?.v).toEqual({ diffView: 'split', showHiddenMessages: true })
     expect(loadBrowserPrefs()).toEqual({ diffView: 'split', showHiddenMessages: true })
+  })
+})
+
+describe('loadCheckoutPinBatches', () => {
+  useTestStorage()
+
+  it('isolates original bytes by account and ignores malformed or expired records', async () => {
+    const bytes = new Uint8Array([1, 3, 5])
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      localStorageStore(`${PREFIX_CHECKOUT_PIN_BATCH}a`, bytes)
+      localStorageStore(`${PREFIX_CHECKOUT_PIN_BATCH}b`, 'bad')
+      const read = loadCheckoutPinBatches()
+      setStorageAccountForTests(OTHER_USER)
+      expect(await read).toEqual([
+        ['a', bytes],
+      ])
+      expect(await loadCheckoutPinBatches()).toEqual([])
+      setStorageAccountForTests(TEST_USER_ID)
+      clock.mockReturnValue(now + 7 * DAY_MS)
+      expect(await loadCheckoutPinBatches()).toEqual([])
+    }
+    finally {
+      clock.mockRestore()
+    }
   })
 })
 

@@ -9,6 +9,7 @@ Run your first parallel coding-agent session in under five minutes. You will lau
 
 ## Before you begin
 
+You can create an empty workspace before a Worker connects. The next steps use a local Worker to launch two agents.
 Install at least one supported coding-agent command-line interface (CLI) on your machine (for example `claude` or `codex`) and confirm that your shell resolves it on `PATH`, an alias, or a shell function. Check [Supported Agents](/docs/reference/supported-agents/) for the full provider roster.
 
 ## Run your first parallel session
@@ -45,22 +46,22 @@ For custom listen addresses, data directories, and daemon options, see [Running 
 The LeapMux window has four areas: the **titlebar** at the top, the **left sidebar** (workspaces under **In progress** and **Archived**, plus **Workers**), the **center tiling area** for tabs, and the **right sidebar** for the git-aware **Files** browser and diff viewer.
 
 1. Open the **`⋯` actions menu** on **In progress** in the left sidebar and choose **New workspace...**.
-2. Keep the pre-filled random workspace title or type your own.
-3. Confirm the **Worker** (your local Worker is preselected), pick an **Agent Provider**, and choose a git repository as the **Working Directory**.
-4. Under **Git options**, select **Create new worktree** and enter a branch name (for example `feat/refactor-parser`).
-5. Click **Create**. LeapMux creates the workspace, creates the linked git worktree, and automatically opens its first agent inside it.
+2. Keep the suggested title or type your own. Click **Create**. Your workspace opens with an empty tile.
+3. In **Agent**, choose the Worker and an installed provider. If no Worker is available, use the setup controls in the tile.
+4. Choose your repository and click **Use folder**. Under **Git options**, choose **Create new worktree** and enter a branch such as `feat/refactor-parser`.
+5. Click **Open without sending**. LeapMux creates the worktree and opens your first agent there.
 
 {{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, and New section" caption="Click the ⋯ menu on In progress to create a new workspace or jump straight into a recent repository." >}}
 
-{{< screenshot src="new-workspace-dialog" alt="LeapMux New workspace dialog showing Worker, Agent Provider, Title, Working Directory tree, Resume session, and Git options" caption="Configure your Worker, provider, directory, and linked git worktree in the New workspace dialog." >}}
+{{< screenshot src="new-workspace-dialog" alt="New workspace with a suggested title and destination section" caption="Confirm the workspace title first. Choose a Worker in the empty tile." >}}
 
 ### Open a second agent and a shell terminal side by side
 
-1. Click **`+`** on the tab bar to open the tab menu, choose **New agent...**, pick the same repository directory, select **Create new worktree** with a second branch name (for example `feat/add-tests`), and click **Create**.
+1. Click **+** on the tab bar. Choose the same repository in **Agent**. Choose **Create new worktree**, enter a second branch such as `feat/add-tests`, and click **Open without sending**.
 2. Drag the second tab to the right edge of the center pane (or use the tile split menu) so both agents sit side by side.
-3. Click **`+`** on the tab bar again, choose **New terminal...**, select either agent's worktree directory, and click **Create**. Split the terminal below your agents to run tests or check `git status`.
+3. Click **+** and choose **Terminal**. Select either worktree and click **Open terminal**. Split the terminal below the agents to run tests or check `git status`.
 
-{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, and Advanced toggles" caption="Use the tab bar + menu to launch another coding agent or shell terminal alongside your active tabs." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Menu beside the New tab button with provider and shell choices" caption="Use the arrow beside + for quick actions and more options." >}}
 
 Because each agent runs in its own linked worktree and branch, their edits never collide. See [Worktrees & Branches](/docs/using/worktrees-and-branches/) for every git mode.
 

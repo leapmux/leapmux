@@ -6,7 +6,7 @@ import { nativeAgentsByIds } from './helpers/nativeScenario'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabbarLabels } from './helpers/tabLabels'
 import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
-import { expandWorkspaceRow, expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -121,9 +121,8 @@ test.describe('Offline close and cross-workspace move', () => {
           await waitForWorkspaceReady(page)
           await expectAgentTabCount(page, 1)
           await expect.poll(() => sidebarLeafIds(page, wsB)).toEqual([movedAgentId])
-          // Expand wsA so its (now empty) section mounts. wsA was active
-          // before the reload, so it can already be expanded.
-          await expandWorkspaceRow(page, wsA)
+          // Empty workspaces have no disclosure. Wait for the confirmed projection.
+          await expect(workspaceRow(page, wsA).getByText('Empty', { exact: true })).toBeVisible()
           await expect.poll(() => sidebarLeafIds(page, wsA)).toEqual([])
 
           // ─── 4. The Worker converges on reconnect ───────────────────────────

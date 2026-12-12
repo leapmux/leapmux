@@ -20,7 +20,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { quotePosixShellArgument } from './helpers/shellArguments'
 import { waitForTerminalText } from './helpers/terminal'
-import { openNewTerminalDialog, tabById, workspaceRow } from './helpers/ui'
+import { openTerminalLauncher, tabById, workspaceRow } from './helpers/ui'
 import { waitForTerminalExitViaAPI } from './helpers/workerTabs'
 
 /** The result of `terminal open`. */
@@ -68,8 +68,8 @@ test.describe('control CLI terminals', () => {
     expect(paths.map(shellName)).toEqual(expect.arrayContaining(installed))
 
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-    await openNewTerminalDialog(page)
-    const dialog = page.getByRole('dialog', { name: 'New Terminal' })
+    await openTerminalLauncher(page)
+    const dialog = page.locator('[data-testid="tab-launcher"]:visible')
     await dialog.getByTestId('shell-select-menu-trigger').click()
     for (const path of paths) {
       const label = path === listed.default_shell

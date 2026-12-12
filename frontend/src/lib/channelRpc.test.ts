@@ -2,7 +2,7 @@ import type { RpcChannel } from './channelRpc'
 import type { InnerRpcResponse, InnerStreamMessage } from '~/generated/proto/leapmux/v1/channel_pb'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { InnerMessageSchema, InnerRpcResponseSchema, InnerStreamMessageSchema } from '~/generated/proto/leapmux/v1/channel_pb'
+import { InnerMessageSchema, InnerRpcResponseSchema, InnerStreamMessageSchema, RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { ChannelError } from './channelError'
 import { buildRequestPlaintext, buildStreamRequestPlaintext, ChannelRpcMux } from './channelRpc'
 
@@ -196,6 +196,19 @@ describe('channelRpc', () => {
     expect(ch.pendingRequests.has(1)).toBe(false)
     expect(released()).toEqual([1])
     expect(onSendFailure).toHaveBeenCalledOnce()
+  })
+
+  it.each([RpcErrorReason.TAB_CREATION_REFUSED, RpcErrorReason.UNSPECIFIED])('retains the creation refusal reason %i', async (reason) => {
+    const ch = makeChannel()
+    const { mux } = makeMux()
+    const pending = mux.call(ch, 'OpenAgent', new Uint8Array())
+    mux.deliverResponse(ch, 1, create(InnerRpcResponseSchema, {
+      result: {
+        case: 'error',
+        value: { code: 9, message: 'stopped', reason },
+      },
+    }))
+    await expect(pending).rejects.toMatchObject({ source: 'rpc', code: 9, reason })
   })
 
   it('rejects rpc errors and notifies in deliverResponse', async () => {

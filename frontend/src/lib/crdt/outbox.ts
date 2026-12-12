@@ -3,8 +3,49 @@ import type { CrdtOp, OpBatch } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { StorageWrite } from '~/lib/browserStorage'
 import { fromBinary, toBinary } from '@bufbuild/protobuf'
 import { OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { KEY_CRDT_OUTBOX, localStorageDrop, localStorageLoad, localStorageStore } from '~/lib/browserStorage'
-import { hlcCmp } from './hlc'
+import { KEY_CRDT_OUTBOX, loadCheckoutPinBatches, localStorageDrop, localStorageLoad, localStorageStore, PREFIX_CHECKOUT_PIN_BATCH } from '~/lib/browserStorage'
+import { hlcCmp, hlcIsZero } from './hlc'
+import { isPinBatch, opHasIdentity, pinWorkspaceId, validPinId } from './ops'
+
+export function stageCheckoutPinBatch(batch: OpBatch): StorageWrite {
+  return localStorageStore(`${PREFIX_CHECKOUT_PIN_BATCH}${batch.batchId}`, toBinary(OpBatchSchema, batch))
+}
+
+export function finishCheckoutPinBatch(batchId: string): StorageWrite {
+  return localStorageDrop(`${PREFIX_CHECKOUT_PIN_BATCH}${batchId}`)
+}
+
+export async function readCheckoutPinBatches(): Promise<OpBatch[]> {
+  const batches: OpBatch[] = []
+  for (const [id, bytes] of await loadCheckoutPinBatches()) {
+    try {
+      const batch = fromBinary(OpBatchSchema, bytes)
+      const workspaceId = pinWorkspaceId(batch)
+      if (!workspaceId || !validPinId(id) || batch.batchId !== id || batch.epoch <= 0n
+        || batch.structuralTabClosePlans.length || batch.tabClosePlans.length) {
+        continue
+      }
+      const seen = new Set<string>()
+      const valid = batch.ops.every((op) => {
+        const body = op.body
+        if (!opHasIdentity(op) || !validPinId(op.opId) || !op.clientHlc || op.canonicalHlc)
+          return false
+        if (body.case === 'addCheckoutPin')
+          return batch.ops.length === 1
+        if (body.case !== 'removeCheckoutPin' || body.value.workspaceId !== workspaceId || seen.has(body.value.pinId))
+          return false
+        seen.add(body.value.pinId)
+        return true
+      })
+      if (valid && new Set(batch.ops.map(op => op.opId)).size === batch.ops.length)
+        batches.push(batch)
+    }
+    catch {
+      // Skip only the unreadable entry. Other windows own independent edits.
+    }
+  }
+  return batches
+}
 
 interface StoredCrdtOutbox {
   version: 1
@@ -19,7 +60,7 @@ export async function loadCrdtOutbox(): Promise<OpBatch[]> {
   for (const bytes of stored.batches) {
     try {
       const batch = fromBinary(OpBatchSchema, bytes)
-      if (batch.batchId !== '' && batch.ops.length > 0)
+      if (!isPinBatch(batch) && batch.batchId !== '' && batch.ops.length > 0)
         batches.push(batch)
     }
     catch {
@@ -31,7 +72,7 @@ export async function loadCrdtOutbox(): Promise<OpBatch[]> {
 }
 
 export function storeCrdtOutbox(batches: Iterable<OpBatch>): StorageWrite {
-  const encoded = [...batches].map(batch => toBinary(OpBatchSchema, batch))
+  const encoded = [...batches].filter(batch => !isPinBatch(batch)).map(batch => toBinary(OpBatchSchema, batch))
   if (encoded.length === 0)
     return localStorageDrop(KEY_CRDT_OUTBOX)
   return localStorageStore(KEY_CRDT_OUTBOX, {
@@ -48,6 +89,8 @@ export function storeCrdtOutbox(batches: Iterable<OpBatch>): StorageWrite {
 export function outboxBatchIsStale(batch: OpBatch, state: UserCrdtState, currentEpoch: bigint): boolean {
   if (batch.tabClosePlans.length || batch.structuralTabClosePlans.length)
     return false
+  if (isPinBatch(batch))
+    return batch.ops.every(op => opIsStale(op, state))
   const previousEpoch = currentEpoch - 1n
   if (batch.epoch <= 0n || (batch.epoch !== currentEpoch && batch.epoch !== previousEpoch))
     return true
@@ -144,6 +187,18 @@ function opIsStale(op: CrdtOp, state: UserCrdtState): boolean {
     }
     case 'tombstoneFloatingWindow':
       return registerIsNewer(state.floatingWindows[body.value.windowId]?.tombstoneAt, clientHlc)
+    case 'addCheckoutPin':
+    case 'removeCheckoutPin': {
+      if (!opHasIdentity(op))
+        return true
+      const ws = state.workspaces[body.value.workspaceId]
+      if (!ws)
+        return true
+      const pin = ws.pins[body.value.pinId]
+      return body.case === 'addCheckoutPin'
+        ? Boolean(pin)
+        : !pin || !hlcIsZero(pin.removedAt)
+    }
     case 'createWorkspace':
     case 'tombstoneWorkspace':
     default:

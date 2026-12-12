@@ -223,7 +223,7 @@ claudeTest.describe('subagent background tasks for Claude', () => {
     ])
     expect(await tileOfEachTab(cli, workspaceId)).toEqual({ [parentTabId]: rootTile, [childTabId]: splitTile })
 
-    const tile = (tileId: string) => page.locator(`[data-testid="tile"][data-tile-id=${cssAttributeValue(tileId)}]`)
+    const tile = (tileId: string) => page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(tileId)}"]`)
     const transcript = tile(splitTile).locator(tabIdSelector(childTabId))
     await expect(transcript).toBeVisible()
     await transcript.click()

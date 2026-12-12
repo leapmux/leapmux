@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1010,4 +1011,191 @@ func TestDeleteWorkspaceRefusesZeroAndForeignCallers(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.Workspaces().GetByID(ctx, workspaceID)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+func TestWorkspaceServiceRetryLostCreateReply(t *testing.T) {
+	t.Parallel()
+	st := hubtestutil.OpenTestStore(t)
+	owner := storetest.SeedUser(t, st, "retry-owner")
+	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(owner.ID)})
+	svc := service.NewWorkspaceService(st, nil, nil)
+	req := &leapmuxv1.CreateWorkspaceRequest{Title: "Retry", RequestId: id.Generate()}
+	_, err := svc.CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	retry, err := svc.CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	list, err := svc.ListWorkspaces(ctx, &leapmuxv1.ListWorkspacesRequest{})
+	require.NoError(t, err)
+	require.Len(t, list.GetWorkspaces(), 1)
+	assert.Equal(t, retry.GetWorkspaceId(), list.GetWorkspaces()[0].GetId())
+	req.RequestId = ""
+	first, err := svc.CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	second, err := svc.CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	assert.NotEqual(t, first.GetWorkspaceId(), second.GetWorkspaceId())
+}
+
+func TestWorkspaceCreationReceipt(t *testing.T) {
+	t.Parallel()
+	e := newMoveWorkspaceEnv(t, "creation")
+	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
+	registry := newLayoutTestRegistry(t, e.st, nil)
+	svc := service.NewWorkspaceService(e.st, registry, nil)
+	req := &leapmuxv1.CreateWorkspaceRequest{Title: "  First  ", RequestId: id.Generate(), SectionId: e.customID}
+	type result struct {
+		response *leapmuxv1.CreateWorkspaceResponse
+		err      error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			response, err := svc.CreateWorkspace(ctx, req)
+			results <- result{response, err}
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	require.NoError(t, first.err)
+	require.NoError(t, second.err)
+	ws := first.response.GetWorkspaceId()
+	require.NotEmpty(t, ws)
+	require.Equal(t, ws, second.response.GetWorkspaceId())
+	items, err := e.st.WorkspaceSectionItems().ListByUser(ctx, e.owner)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	item, err := e.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: e.owner, WorkspaceID: ws})
+	require.NoError(t, err)
+	assert.Equal(t, e.customID, item.SectionID)
+	assert.NotEmpty(t, item.Position)
+	mgr, err := registry.Get(ctx, e.owner.String())
+	require.NoError(t, err)
+	var roots []string
+	for range 2 {
+		state, unsub := mgr.Subscribe(&crdt.Subscriber{UserID: e.owner.String(), Send: func(*crdt.MarshaledEvent) error { return nil }})
+		unsub()
+		root := state.GetWorkspaces()[ws].GetRootNodeId()
+		require.NotEmpty(t, root)
+		require.Contains(t, state.GetNodes(), root)
+		require.Empty(t, state.GetTabs())
+		roots = append(roots, root)
+	}
+	require.Equal(t, roots[0], roots[1])
+	_, err = svc.RenameWorkspace(ctx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: ws, Title: "Later"})
+	require.NoError(t, err)
+	placeWorkspaceInSection(t, e.st, e.owner.String(), ws, e.inProgressID)
+	req.Title = "First"
+	replay, err := svc.CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, ws, replay.GetWorkspaceId())
+	for _, different := range []*leapmuxv1.CreateWorkspaceRequest{
+		{Title: "Later", RequestId: req.RequestId, SectionId: req.SectionId},
+		{Title: "First", RequestId: req.RequestId, SectionId: e.inProgressID},
+	} {
+		_, err = svc.CreateWorkspace(ctx, different)
+		require.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(err))
+	}
+	_, err = svc.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: ws})
+	require.NoError(t, err)
+	for _, purge := range []bool{false, true} {
+		if purge {
+			n, err := e.st.Cleanup().HardDeleteWorkspacesBefore(ctx, time.Now().Add(time.Hour))
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n)
+		}
+		_, err = svc.CreateWorkspace(ctx, req)
+		require.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+		list, err := svc.ListWorkspaces(ctx, &leapmuxv1.ListWorkspacesRequest{})
+		require.NoError(t, err)
+		require.Len(t, list.GetWorkspaces(), 1)
+		assert.Equal(t, e.workspaceID, list.GetWorkspaces()[0].GetId())
+	}
+}
+
+func TestWorkspaceCreationRefusalAndReplayAfterFailedDrain(t *testing.T) {
+	t.Parallel()
+	e := newMoveWorkspaceEnv(t, "refusal")
+	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
+	other := seedUserWithSections(t, e.st, "other")
+	foreign := sectionIDOfType(t, e.st, other.ID, leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS)
+	files := sectionIDOfType(t, e.st, e.owner.String(), leapmuxv1.SectionType_SECTION_TYPE_FILES)
+	for _, tc := range []struct {
+		title, section, request string
+		code                    connect.Code
+	}{
+		{"", "", id.Generate(), connect.CodeInvalidArgument}, {"  ", "", id.Generate(), connect.CodeInvalidArgument},
+		{strings.Repeat("x", 1024), "", id.Generate(), connect.CodeInvalidArgument},
+		{"OK", "", "bad", connect.CodeInvalidArgument}, {"OK", "", strings.Repeat("_", 48), connect.CodeInvalidArgument},
+		{"OK", foreign, id.Generate(), connect.CodeNotFound}, {"OK", "missing", id.Generate(), connect.CodeNotFound},
+		{"OK", files, id.Generate(), connect.CodeInvalidArgument}, {"OK", e.archivedID, id.Generate(), connect.CodeFailedPrecondition},
+	} {
+		_, err := e.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{Title: tc.title, SectionId: tc.section, RequestId: tc.request})
+		require.Equal(t, tc.code, connect.CodeOf(err))
+	}
+	req := &leapmuxv1.CreateWorkspaceRequest{Title: "Delayed", RequestId: id.Generate(), SectionId: e.inProgressID}
+	failed := service.NewWorkspaceService(archiveFailureStore{Store: e.st, failMove: true}, nil, nil)
+	_, err := failed.CreateWorkspace(ctx, req)
+	require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	_, err = e.st.Workspaces().WorkspaceCreation(ctx, e.owner, req.RequestId)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	list, err := e.svc.ListWorkspaces(ctx, &leapmuxv1.ListWorkspacesRequest{})
+	require.NoError(t, err)
+	require.Len(t, list.GetWorkspaces(), 1)
+	broken := crdt.NewRegistry(func(context.Context, userid.UserID) (*crdt.Manager, error) { return nil, errors.New("no projection") }, nil, crdt.WithLifecycleOutbox(service.NewLifecycleOutboxReader(e.st)))
+	t.Cleanup(func() { broken.Shutdown(2 * time.Second) })
+	created, err := service.NewWorkspaceService(e.st, broken, nil).CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	require.NotEmpty(t, created.GetWorkspaceId())
+	pending, err := service.NewLifecycleOutboxReader(e.st).ListPendingLifecycleOutbox(ctx, e.owner.String())
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	registry := newLayoutTestRegistry(t, e.st, nil)
+	retry, err := service.NewWorkspaceService(e.st, registry, nil).CreateWorkspace(ctx, req)
+	require.NoError(t, err)
+	require.Equal(t, created.GetWorkspaceId(), retry.GetWorkspaceId())
+	mgr, err := registry.Get(ctx, e.owner.String())
+	require.NoError(t, err)
+	require.NotEmpty(t, mgr.State().GetWorkspaces()[retry.GetWorkspaceId()].GetRootNodeId())
+	pending, err = service.NewLifecycleOutboxReader(e.st).ListPendingLifecycleOutbox(ctx, e.owner.String())
+	require.NoError(t, err)
+	require.Empty(t, pending)
+}
+
+func TestWorkspaceArchiveEvent(t *testing.T) {
+	t.Parallel()
+	e := newMoveWorkspaceEnv(t, "event")
+	ctx := auth.WithUser(t.Context(), &auth.UserInfo{ID: e.owner})
+	e.workspaceID = storetest.SeedWorkspace(t, e.st, e.owner.String(), "no tabs")
+	registry := newLayoutTestRegistry(t, e.st, nil)
+	subscribe := func(owner, ws string) chan string {
+		mgr, err := registry.Get(ctx, owner)
+		require.NoError(t, err)
+		events := make(chan string, 8)
+		_, unsub := mgr.Subscribe(&crdt.Subscriber{UserID: owner, Filter: crdt.SubscriberFilter{WorkspaceIDs: map[string]bool{ws: true}}, Send: func(frame *crdt.MarshaledEvent) error {
+			if event := frame.Event.GetWorkspaceArchiveChanged(); event != nil {
+				events <- event.GetWorkspaceId()
+			}
+			return nil
+		}})
+		t.Cleanup(unsub)
+		return events
+	}
+	visible := subscribe(e.owner.String(), e.workspaceID)
+	excluded := subscribe(e.owner.String(), "excluded")
+	stranger := subscribe(storetest.SeedUser(t, e.st, "other").ID, e.workspaceID)
+	e.svc = service.NewWorkspaceService(archiveFailureStore{Store: e.st, failTabs: true}, registry, nil)
+	require.Error(t, e.move(ctx, e.archivedID, "", expectActive))
+	e.svc = service.NewWorkspaceService(e.st, registry, nil)
+	require.NoError(t, e.move(ctx, e.customID, "", expectActive))
+	require.Empty(t, visible)
+	require.NoError(t, e.move(ctx, e.archivedID, "", expectActive))
+	require.Len(t, visible, 1)
+	require.Equal(t, e.workspaceID, <-visible)
+	require.NoError(t, e.move(ctx, e.inProgressID, "", expectArchived))
+	require.Len(t, visible, 1)
+	require.Equal(t, e.workspaceID, <-visible)
+	require.Empty(t, excluded)
+	require.Empty(t, stranger)
 }

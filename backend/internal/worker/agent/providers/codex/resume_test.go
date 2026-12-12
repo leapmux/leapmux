@@ -34,7 +34,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 
 	t.Run("adopts the resumed thread and sends no thread/start", func(t *testing.T) {
 		t.Parallel()
-		thread, requests, err := resume(t, agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-old"},"model":"gpt-5.6-sol"}`)})
+		thread, requests, err := resume(t, agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-old"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.6-sol"}`)})
 		require.NoError(t, err)
 		assert.Equal(t, "thread-old", thread.ID)
 		require.NotNil(t, thread.settings[agent.OptionIDModel])
@@ -76,7 +76,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 				t.Parallel()
 
 				a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
-					return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-1"},"model":"` + test.responseModel + `"}`)}
+					return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-1"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"` + test.responseModel + `"}`)}
 				})
 				a.model = test.storedModel
 				params := codexThreadParams(test.storedModel, "/work", codexPermissionSettings{mode: DefaultPermissionMode, profile: ProfileWorkspace}, contracts.CodexOptionDefaultServiceTier)
@@ -140,7 +140,7 @@ func TestCodexStartOrResumeThread(t *testing.T) {
 	t.Run("starts a thread when there is nothing to resume", func(t *testing.T) {
 		t.Parallel()
 		a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-new"},"model":"gpt-5.4"}`)}
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-new"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)}
 		})
 		thread, err := a.startOrResumeThread(map[string]interface{}{}, "", timeout)
 		require.NoError(t, err)
@@ -176,7 +176,7 @@ func TestCodexClearContextStartsFreshThread(t *testing.T) {
 		require.Equal(t, "thread/start", method)
 		return agenttest.RPCReply{Result: json.RawMessage(`{
 			"thread":{"id":"thread-new"},
-			"model":"gpt-5.6-sol",
+			"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.6-sol",
 			"reasoningEffort":"medium",
 			"approvalPolicy":"never",
 			"approvalsReviewer":"user",
@@ -233,7 +233,7 @@ func TestCodexClearContextDoesNotRouteLateChildOutputToTheNewRoot(t *testing.T) 
 	a, sink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 		return agenttest.RPCReply{Result: json.RawMessage(`{
 			"thread":{"id":"thread-new"},
-			"model":"gpt-5.4",
+			"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4",
 			"reasoningEffort":"high",
 			"approvalPolicy":"on-request",
 			"approvalsReviewer":"user",
@@ -256,7 +256,7 @@ func TestCodexClearContextRejectsAChildRouteThatFinishesLate(t *testing.T) {
 	a, baseSink, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
 		return agenttest.RPCReply{Result: json.RawMessage(`{
 			"thread":{"id":"thread-new"},
-			"model":"gpt-5.4",
+			"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4",
 			"reasoningEffort":"high",
 			"approvalPolicy":"on-request",
 			"approvalsReviewer":"user",
@@ -518,4 +518,48 @@ func TestCodexThreadResultPreservesGranularApprovalPolicy(t *testing.T) {
 	a.applyThreadResult(result)
 
 	assert.Equal(t, DefaultPermissionMode, a.permissionMode)
+}
+
+func TestCodexResumeReplacesPreviousRoots(t *testing.T) {
+	t.Parallel()
+	for _, cwd := range []string{"/original", "/moved"} {
+		t.Run(cwd, func(t *testing.T) {
+			t.Parallel()
+			a, _, requests := newCodexAgentForRPCRequests(t, func(request codexRecordedRequest) agenttest.RPCReply {
+				// A cold resume retains the prior extra when the request omits the list.
+				roots := []string{cwd, "/previous"}
+				if _, ok := request.Params["runtimeWorkspaceRoots"]; ok {
+					roots = []string{cwd}
+				}
+				result, err := json.Marshal(map[string]any{"thread": map[string]string{"id": "prior"}, "model": "gpt-5.4", "cwd": cwd, "runtimeWorkspaceRoots": roots})
+				if err != nil {
+					panic(err)
+				}
+				return agenttest.RPCReply{Result: result}
+			})
+			a.workingDir = cwd
+			_, err := a.startOrResumeThread(map[string]any{"cwd": cwd}, "prior", time.Second)
+			require.NoError(t, err)
+			require.Len(t, requests(), 1)
+			require.Equal(t, []any{cwd}, requests()[0].Params["runtimeWorkspaceRoots"])
+		})
+	}
+}
+
+func TestCodexClearRefusesStaleRoots(t *testing.T) {
+	t.Parallel()
+	a, _, requests := newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
+		if method == "thread/unsubscribe" {
+			return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"unexpected"},"model":"gpt-5.4","cwd":"/work","runtimeWorkspaceRoots":["/work","/prior"]}`)}
+	})
+	a.workingDir = "/work"
+	a.threadID = "original"
+	_, err := a.ClearContext()
+	require.ErrorContains(t, err, "workspace roots")
+	require.Equal(t, "original", a.threadID)
+	sent := requests()
+	require.Len(t, sent, 2)
+	require.Equal(t, "unexpected", sent[1].Params["threadId"])
 }

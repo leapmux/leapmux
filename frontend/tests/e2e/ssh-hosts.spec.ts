@@ -32,21 +32,20 @@ import { createServerOutput } from './helpers/serverOutput'
 import { startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
 import { activeXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import {
+  createEmptyWorkspaceViaUI,
   expandSidebarSection,
   expectAssistantAnswer,
   expectKeyMaterialPresentation,
-  fillWorkspaceTitle,
+  openAgentLauncher,
   openAppAs,
   openMenu,
-  openNewAgentDialog,
-  openNewTerminalDialog,
-  openNewWorkspaceDialog,
+  openTerminalLauncher,
   sendMessage,
   setWorkingDir,
   sidebarSectionHeader,
-  submitNewWorkspaceDialog,
   terminalTabs,
   treeRow,
+  visibleLauncher,
   waitForAgentIdle,
   waitForAgentStarted,
   waitForWorkspaceReady,
@@ -137,26 +136,27 @@ async function connectSshHostViaDialog(
  * a terminal tab in it and wait for the remote shell.
  */
 async function openTerminalOnSshWorker(page: Page, hostLabel: string, workspaceTitle: string, workingDir: string): Promise<void> {
-  await openNewWorkspaceDialog(page)
-  const wsDialog = page.getByRole('dialog')
+  await createEmptyWorkspaceViaUI(page, workspaceTitle)
+  const wsDialog = visibleLauncher(page)
   await openMenu(wsDialog, 'worker-select-menu')
   const sshOption = wsDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: hostLabel }).first()
   await sshOption.click()
-  await fillWorkspaceTitle(page, workspaceTitle)
+
   await setWorkingDir(page, workingDir)
   await selectClaudeProvider(wsDialog)
-  await submitNewWorkspaceDialog(page, workspaceTitle)
+  await wsDialog.getByTestId('launch-agent').click()
+  await expect(wsDialog).toBeHidden()
   await waitForWorkspaceReady(page)
 
-  await openNewTerminalDialog(page)
-  const termDialog = page.getByRole('dialog')
-  await termDialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await openTerminalLauncher(page)
+  const termDialog = visibleLauncher(page)
+  await termDialog.getByTestId('launch-terminal').click()
   await expect(termDialog).toHaveCount(0)
   await expect(activeXterm(page)).toBeVisible()
   await waitForTerminalReady(page)
 }
 
-/** Select Claude Code inside a New Workspace or New Agent dialog. */
+/** Select Claude Code in the Agent launcher. */
 async function selectClaudeProvider(dialog: Locator): Promise<void> {
   const trigger = dialog.getByTestId('agent-provider-selector-trigger')
   await expect(trigger).toBeEnabled()
@@ -335,9 +335,9 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const stagingHostId = await stagingRow.getAttribute('data-ssh-host-id')
     expect(stagingHostId).toBeTruthy()
 
-    // Open New Workspace dialog and inspect WorkerSelector.
-    await openNewWorkspaceDialog(page)
-    const wsDialog = page.getByRole('dialog')
+    // Create an empty workspace and inspect the launcher’s Worker selector.
+    await createEmptyWorkspaceViaUI(page, 'SSH Remote Workspace')
+    const wsDialog = visibleLauncher(page)
     await openMenu(wsDialog, 'worker-select-menu')
     const menu = wsDialog.getByTestId('worker-select-menu')
     await expect(menu).toContainText('SSH Primary')
@@ -351,11 +351,11 @@ test.describe('SSH hosts (UI and CLI)', () => {
     ).first().click()
     await expect(wsDialog.getByTestId('worker-select-menu-trigger')).toContainText('SSH Staging')
 
-    // Create a workspace on the connected SSH Worker pointing at the remote Git repo.
-    await fillWorkspaceTitle(page, 'SSH Remote Workspace')
+    // Open an agent in the remote Git repository on the connected SSH Worker.
     await setWorkingDir(page, server.remoteRepoDir)
     await selectClaudeProvider(wsDialog)
-    await submitNewWorkspaceDialog(page, 'SSH Remote Workspace')
+    await wsDialog.getByTestId('launch-agent').click()
+    await expect(wsDialog).toBeHidden()
     await waitForWorkspaceReady(page)
 
     // 1. Mock-model Agent turn running on the remote SSH Worker.
@@ -373,18 +373,18 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await page.getByTestId('files-filter-changed').click()
     await expect(treeRow(page, 'notes.txt', { exact: true })).toBeVisible()
 
-    // 3. New Agent dialog also exposes WorkerSelector with the SSH Workers.
-    await openNewAgentDialog(page)
-    const agentDialog = page.getByRole('dialog')
+    // 3. The Agent launcher also lists the SSH Workers.
+    await openAgentLauncher(page)
+    const agentDialog = visibleLauncher(page)
     await expect(agentDialog.getByTestId('worker-select-menu-trigger')).toContainText('SSH Staging')
     await agentDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(agentDialog).toHaveCount(0)
 
-    // 4. New Terminal dialog launches an interactive PTY directly on the SSH Worker.
-    await openNewTerminalDialog(page)
-    const termDialog = page.getByRole('dialog')
+    // 4. The Terminal launcher opens an interactive PTY on the SSH Worker.
+    await openTerminalLauncher(page)
+    const termDialog = visibleLauncher(page)
     await expect(termDialog.getByTestId('worker-select-menu-trigger')).toContainText('SSH Staging')
-    await termDialog.getByRole('button', { name: 'Create', exact: true }).click()
+    await termDialog.getByTestId('launch-terminal').click()
     await expect(termDialog).toHaveCount(0)
     await expect(activeXterm(page)).toBeVisible()
     await waitForTerminalReady(page)
@@ -732,12 +732,13 @@ test.describe('SSH hosts (UI and CLI)', () => {
 
       const workersSection = await openWorkersSidebar(page, server.adminToken)
       await expect(workersSection.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'Second Gateway' }).first()).toBeVisible()
-      const primaryWorkerName = (await workersSection
+      const primaryLabel = workersSection
         .locator('[data-testid="worker-row"]:visible')
         .filter({ hasNotText: 'Second Gateway' })
-        .first()
         .getByTestId('worker-name')
-        .textContent())?.trim() ?? ''
+      // Worker names arrive independently. The first row can still show a dash.
+      await expect(primaryLabel).toHaveText(/[^\s—]/)
+      const primaryWorkerName = (await primaryLabel.textContent())?.trim() ?? ''
       expect(primaryWorkerName).toBeTruthy()
 
       await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
@@ -785,8 +786,8 @@ test.describe('SSH hosts (UI and CLI)', () => {
       await page.keyboard.press('Escape')
 
       // 3. WorkerSelector displays `Second GW Host · via Second Gateway`.
-      await openNewWorkspaceDialog(page)
-      const wsDialog = page.getByRole('dialog')
+      await createEmptyWorkspaceViaUI(page)
+      const wsDialog = visibleLauncher(page)
       await openMenu(wsDialog, 'worker-select-menu')
       const selectorMenu = wsDialog.getByTestId('worker-select-menu')
       await expect(selectorMenu).toContainText('Second GW Host \u00B7 via Second Gateway')
@@ -883,9 +884,9 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await registerDialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(registerDialog).toHaveCount(0)
 
-    // New workspace dialog uses compact zero-Worker sizing instead of 80vh tall form.
-    await openNewWorkspaceDialog(page)
-    const workspaceDialog = page.locator('dialog[aria-label="New workspace"]')
+    // The inline launcher keeps Worker setup compact when no Workers are online.
+    await createEmptyWorkspaceViaUI(page)
+    const workspaceDialog = visibleLauncher(page).getByTestId('worker-launch-panel')
     await expect(workspaceDialog.getByTestId('worker-setup-panel')).toBeVisible()
     await expect(workspaceDialog.getByRole('button', { name: 'Create' })).toHaveCount(0)
     const wsBox = await workspaceDialog.boundingBox()
@@ -1017,9 +1018,9 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     // Empty Workers sidebar reflects the starting local Worker state.
     await expect(page.locator('[data-testid="worker-list-local-starting"]:visible').first()).toContainText('Starting local Worker...')
 
-    // Compact New workspace dialog shows the same live local Worker progress without excessive vertical padding.
-    await openNewWorkspaceDialog(page)
-    const wsDialog = page.locator('dialog[aria-label="New workspace"]')
+    // The compact setup panel shows the same local Worker progress without excessive padding.
+    await createEmptyWorkspaceViaUI(page)
+    const wsDialog = visibleLauncher(page).getByTestId('worker-launch-panel')
     await expect(wsDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker...')
     const wsBox = await wsDialog.boundingBox()
     expect(wsBox).not.toBeNull()

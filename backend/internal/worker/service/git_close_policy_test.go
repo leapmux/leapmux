@@ -132,7 +132,7 @@ func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			rows, err := fx.svc.Queries.ListLiveTabWorkingDirs(ctx)
+			rows, err := fx.svc.Queries.ListLiveTabWorkingDirs(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT)
 			require.NoError(t, err)
 			assert.Empty(t, rows)
 		})

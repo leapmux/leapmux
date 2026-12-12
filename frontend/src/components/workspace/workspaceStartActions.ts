@@ -12,6 +12,7 @@ export interface WorkspaceStartAt {
   workspaceId: string
   workerId: string
   workingDir: string
+  checkoutPinId?: string | undefined
 }
 
 /**
@@ -22,36 +23,34 @@ export interface WorkspaceStartAt {
 export interface NewTabActions {
   /** Open an agent with this provider at this location, without a dialog. */
   onNewAgent: (provider: AgentProvider) => void
-  /** Open the New agent dialog, pre-filled with this location. */
+  /** Open the Agent launcher with the fields set with this location. */
   onNewAgentAdvanced: () => void
   /** Open a terminal with this shell at this location, without a dialog. */
   onNewTerminalWithShell: (shell: string) => void
-  /** Open the New terminal dialog, pre-filled with this location. */
+  /** Open the Terminal launcher with the fields set with this location. */
   onNewTerminalAdvanced: () => void
-  /** Open a Browser tab on this Worker, in this location. */
+  /** Show the Browser launcher for this Worker and location. */
   onNewBrowser: () => void
 }
 
 /**
- * Location-scoped tab-creation actions offered by workspace rows (dialog
- * openers, since a workspace can span multiple Workers), checkout rows, and
- * single-Worker folder rows (both direct provider/shell launch and dialog
- * openers).
+ * A workspace can span Workers. The launcher lets the user choose one.
+ * Checkout and folder rows also offer direct provider and shell actions.
  *
  * A type of its own rather than a synthetic {@link BranchRef}: that type
  * promises `branchName` and `tabs`, and a fake ref survives exactly until
  * someone reads them. Creating a tab knows a directory, not a branch.
  */
 export interface WorkspaceStartActions {
-  /** Open the New agent dialog, pre-filled with this checkout. */
+  /** Open the Agent launcher with the fields set with this checkout. */
   onNewAgentAt: (at: WorkspaceStartAt) => void
   /** Start an agent with the chosen provider directly at this location. */
   onNewAgentWithProviderAt: (at: WorkspaceStartAt, provider: AgentProvider) => void
-  /** Open the New terminal dialog, pre-filled with this checkout. */
+  /** Open the Terminal launcher with the fields set with this checkout. */
   onNewTerminalAt: (at: WorkspaceStartAt) => void
   /** Start a terminal with the chosen shell directly at this location. */
   onNewTerminalWithShellAt: (at: WorkspaceStartAt, shell: string) => void
-  /** Open a Browser tab on this Worker, at this location. */
+  /** Show the Browser launcher for this Worker and location. */
   onNewBrowserAt: (at: WorkspaceStartAt) => void
 }
 

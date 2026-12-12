@@ -1,4 +1,5 @@
 import type { Accessor, Component, JSX } from 'solid-js'
+import type { LayoutRetry } from './useWorkspaceCreation'
 import type { createLayoutStore, GridAxis } from '~/stores/layout.store'
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
@@ -125,18 +126,15 @@ interface DesktopLayoutProps {
    * mobile center: true only when the active workspace exists AND its tree
    * arrived in the projection.
    *
-   * Deliberately NOT `!workspaceLoading`: a watchdog clears that flag on a timer
-   * so a wedged bootstrap still renders something, and painting on it meant
-   * painting the locally-minted placeholder tree as a real one. Its action
-   * handlers then emit ops naming a node the hub has never heard of -- and the
-   * "open a new agent/terminal" affordances create the worker resource BEFORE
-   * that op, so the rejected batch leaves an orphan behind.
+   * The watchdog cannot make a local placeholder into a valid destination.
+   * Wait for the Hub to project a real leaf before allowing a launch.
    */
   centerReady: boolean
   /** No workspace selected at all — paints the create-workspace empty state. */
   centerNoWorkspace: boolean
   /** The watchdog fired and the bootstrap still has not delivered a workspace. */
   bootstrapTimedOut: boolean
+  layoutRetry?: LayoutRetry | undefined
   getInProgressSectionId: () => string | null
   onNewWorkspace: () => void
   setCenterPanelHeight: (v: number) => void
@@ -470,6 +468,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
               <WorkspaceCenterFallback
                 noWorkspace={props.centerNoWorkspace}
                 bootstrapTimedOut={props.bootstrapTimedOut}
+                layoutRetry={props.layoutRetry}
                 onNewWorkspace={props.onNewWorkspace}
               />
             )}

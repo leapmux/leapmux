@@ -3,6 +3,7 @@ package id
 import (
 	"fmt"
 	"math/rand/v2"
+	"strings"
 
 	gonanoid "github.com/matoous/go-nanoid/v2"
 )
@@ -10,9 +11,24 @@ import (
 // GeneratedLength is the length of every generated credential identity or secret.
 const GeneratedLength = 48
 
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// IsGenerated checks the format shared by the Hub, Workers and browser.
+func IsGenerated(value string) bool {
+	if len(value) != GeneratedLength {
+		return false
+	}
+	for i := range len(value) {
+		if strings.IndexByte(alphabet, value[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // Generate returns a 48-character nanoid using an alphanumeric alphabet (A-Za-z0-9).
 func Generate() string {
-	id, err := gonanoid.Generate("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", GeneratedLength)
+	id, err := gonanoid.Generate(alphabet, GeneratedLength)
 	if err != nil {
 		panic(fmt.Sprintf("generate nanoid: %v", err))
 	}

@@ -85,13 +85,17 @@ export function buildCommonSidebarProps(opts: SidebarElementsOpts, display?: Sid
     get workspaceArchived() { return opts.workspaceArchived ?? opts.isActiveWorkspaceArchived },
     get allowFileMention() { return !opts.isActiveWorkspaceArchived },
     get onFileOpenAsChild() {
-      return opts.isActiveWorkspaceArchived ? undefined : opts.onFileOpenAsChild
+      return opts.isActiveWorkspaceArchived || opts.inspectingDraft
+        ? undefined
+        : opts.onFileOpenAsChild
     },
     get onOpenArtifactAsChild() {
       return opts.isActiveWorkspaceArchived ? undefined : opts.onOpenArtifactAsChild
     },
     get onOpenTerminal() {
-      return opts.isActiveWorkspaceArchived ? undefined : openTerminal
+      return opts.isActiveWorkspaceArchived || opts.inspectingDraft
+        ? undefined
+        : openTerminal
     },
   })
   return commonProps

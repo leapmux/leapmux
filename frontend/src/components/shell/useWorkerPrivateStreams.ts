@@ -64,6 +64,7 @@ import { tabPayloadMetadata } from '~/stores/tabMetadata.store'
  * is still set.
  */
 export interface UseWorkerPrivateStreamsOpts {
+  pins?: { workerIds: () => ReadonlySet<string>, refreshWorker: (workerId: string) => void }
   acceptsEarlyMetadata: (tabId: string, type: TabType, workerId: string) => boolean
   state: () => UserCrdtState | null
   view: TabView
@@ -165,6 +166,8 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
   const pendingCloseWorkers = pendingTabCloseWorkers()
   const workerSnapshot = createMemo<Set<string>>(() => {
     const workers = new Set<string>(gatewaySnapshot())
+    for (const id of opts.pins?.workerIds() ?? [])
+      workers.add(id)
     for (const tab of opts.view.all()) {
       if (!tab.workerId || !tab.tileId)
         continue
@@ -339,6 +342,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
             streamEntry.bufferedSshHosts = undefined
             streamEntry.departedWhileOpen = false
             forgetWorkerState(workerId)
+            opts.pins?.refreshWorker(workerId)
           }
         },
         onTabTunnelsChanged: (sessions) => {

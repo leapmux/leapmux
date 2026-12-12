@@ -11,7 +11,6 @@ import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { flavorFromOs, isAbsolute, parentDirectory, resolvePath } from '~/lib/paths'
-import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 
@@ -60,40 +59,11 @@ export const SetTabParentDialog: Component<{
   )
 }
 
-const kinds = [
-  { key: 'agent', label: 'Agent' },
-  { key: 'terminal', label: 'Terminal' },
-  { key: 'file', label: 'File' },
-] as const
-
-type NewChildKind = (typeof kinds)[number]['key']
-
 const fileViews = [
   { key: 'all', label: 'File contents' },
   { key: 'changed', label: 'Working-tree diff' },
   { key: 'staged', label: 'Staged diff' },
 ] as const satisfies readonly { key: FileOpenSource, label: string }[]
-
-export const NewChildTabDialog: Component<{
-  parent: Tab
-  onOpen: (kind: NewChildKind) => void
-  onCancel: () => void
-}> = (props) => {
-  const [kind, setKind] = createSignal<NewChildKind>('agent')
-  return (
-    <Dialog title="New child tab" onClose={props.onCancel}>
-      <p>
-        Parent tab ·
-        {tabDisplayLabel(props.parent)}
-      </p>
-      <PillGroup label="Tab type" options={kinds} selectedKey={kind()} onSelect={setKind} />
-      <footer class={actionsFooter}>
-        <button type="button" class="outline" onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" onClick={() => props.onOpen(kind())}>Continue</button>
-      </footer>
-    </Dialog>
-  )
-}
 
 type FileView = (typeof fileViews)[number]['key']
 export type PayloadOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'onError' | 'onObserved' | 'viewIdentity' | 'parentTabId'>

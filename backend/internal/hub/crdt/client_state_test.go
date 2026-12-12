@@ -417,6 +417,8 @@ func TestOpAffectsTabProjection(t *testing.T) {
 		want bool
 	}{
 		{name: "nil op", op: nil, want: false},
+		{name: "pin", op: &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_AddCheckoutPin{}}, want: false},
+		{name: "unpin", op: &leapmuxv1.CrdtOp{Body: &leapmuxv1.CrdtOp_RemoveCheckoutPin{}}, want: false},
 		{name: "empty body", op: &leapmuxv1.CrdtOp{}, want: false},
 
 		// SetTabRegisterOp fields

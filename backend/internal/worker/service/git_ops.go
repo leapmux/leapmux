@@ -431,6 +431,19 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 
+	retiring, err := svc.retiringWorktreeTabs(ctx)
+	if err != nil {
+		sendInternalError(sender, err.Error())
+		return
+	}
+	if n, err := countWorktreeUsers(retiring, canonicalPath); err != nil {
+		sendInternalError(sender, err.Error())
+		return
+	} else if n != 0 {
+		sendFailedPrecondition(sender, "a tab in this worktree is still stopping")
+		return
+	}
+
 	// Run the read-only containment walk and removal policy check before
 	// taking the repository-wide index lock so large working trees do not block
 	// concurrent Git operations across sibling worktrees.
@@ -557,21 +570,25 @@ func (svc *Service) countLiveTabsInWorktree(ctx context.Context, canonicalTop st
 	if err != nil {
 		return 0, err
 	}
-	count := 0
+	return countWorktreeUsers(tabs, top)
+}
+
+func countWorktreeUsers(tabs []liveWorktreeTab, top string) (int, error) {
+	counted := make(map[ownedTabKey]bool)
 	for _, tab := range tabs {
 		if tab.err != nil {
 			return 0, tab.err
 		}
-		for _, dir := range []string{tab.workingDir, tab.linkDir} {
+		for _, dir := range tab.referenceDirs() {
 			candidate, err := worktreeDirectoryCandidate(dir, top)
 			if err != nil {
 				return 0, err
 			}
 			if candidate != "" {
-				count++
+				counted[tab.key] = true
 				break
 			}
 		}
 	}
-	return count, nil
+	return len(counted), nil
 }

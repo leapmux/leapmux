@@ -155,3 +155,5 @@ export const parentDropHint = style({
   color: 'var(--primary)',
   fontSize: 'var(--text-8)',
 })
+
+export const pin = style({ flexShrink: 0, color: 'var(--muted-foreground)' })

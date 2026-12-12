@@ -1146,6 +1146,12 @@ func (m *Manager) broadcastWorkspaceCreatedEvent(workspaceID, title, rootNodeID 
 	})
 }
 
+func (m *Manager) BroadcastWorkspaceArchiveChanged(workspaceID string) {
+	m.broadcastTo(workspaceID, &leapmuxv1.WatchUserEvent{
+		Event: &leapmuxv1.WatchUserEvent_WorkspaceArchiveChanged{WorkspaceArchiveChanged: &leapmuxv1.WorkspaceArchiveChanged{WorkspaceId: workspaceID}},
+	})
+}
+
 func (m *Manager) BroadcastWorkspaceRenamed(workspaceID, title string) {
 	m.broadcastTo(workspaceID, &leapmuxv1.WatchUserEvent{
 		Event: &leapmuxv1.WatchUserEvent_Renamed{

@@ -1,5 +1,7 @@
+import type { DraftTabStore } from './draftTabs.store'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { CRDTBridge } from '~/lib/crdt'
+import { batch } from 'solid-js'
 import { SplitDirection } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import {
@@ -25,6 +27,44 @@ import {
 } from '~/lib/crdt'
 import { after, first } from '~/lib/lexorank'
 import { buildCloseSubtreeOps, buildCloseTileOps, buildReplaceNonRootGridWithLeafOps } from './tileOps'
+
+// Move local items in the same reactive update as the speculative layout.
+// Keep the previous locations until the Hub settles this particular batch.
+export function submitLayout(bridge: CRDTBridge, ops: CrdtOp[], drafts: DraftTabStore | undefined, moves: ReadonlyMap<string, string>) {
+  const request = newBatch(ops)
+  if (!drafts?.all().some(d => moves.has(d.tileId))) {
+    bridge.enqueue(request)
+    return
+  }
+  batch(() => {
+    const undo = Array.from(moves, ([from, to]) => drafts.remap(from, to))
+    const restore = () => batch(() => undo.toReversed().forEach(revert => revert()))
+    try {
+      if (bridge.commit) {
+        void bridge.commit(request, { reportRejection: true }).then((outcome) => {
+          if (outcome.kind === 'rejected')
+            restore()
+        }, restore)
+      }
+      else {
+        bridge.enqueue(request)
+      }
+    }
+    catch (error) {
+      restore()
+      throw error
+    }
+  })
+}
+
+export function remapRemovedLeaves(ops: CrdtOp[], destination: string) {
+  const moves = new Map<string, string>()
+  for (const op of ops) {
+    if (op.body.case === 'tombstoneNode')
+      moves.set(op.body.value.nodeId, destination)
+  }
+  return moves
+}
 
 /**
  * layoutOps owns the CRDT op-batch builders for every layout-store
@@ -65,6 +105,7 @@ export function emitSplitTile(
   bridge: CRDTBridge,
   parentTileId: string,
   direction: 'horizontal' | 'vertical',
+  drafts?: DraftTabStore,
 ): { childA: string, childB: string } | null {
   return withBridgeAndState(bridge, (ctx, state) => {
     const tabs = liveTabsOnTile(state, parentTileId)
@@ -93,7 +134,9 @@ export function emitSplitTile(
         setTabPosition(ctx, t.tabType, t.tabId, lexorankAt(i)),
       ]),
     ]
-    bridge.enqueue(newBatch(ops))
+    submitLayout(bridge, ops, drafts, new Map([
+      [parentTileId, childA],
+    ]))
     return { childA, childB }
   }, null)
 }
@@ -108,6 +151,7 @@ export function emitMakeGrid(
   parentTileId: string,
   rows: number,
   cols: number,
+  drafts?: DraftTabStore,
 ): { gridId: string, cellTileIds: string[] } | null {
   return withBridgeAndState(bridge, (ctx, state) => {
     const tabs = liveTabsOnTile(state, parentTileId)
@@ -139,7 +183,11 @@ export function emitMakeGrid(
         ops.push(setTabPosition(ctx, t.tabType, t.tabId, lexorankAt(i)))
       }
     }
-    bridge.enqueue(newBatch(ops))
+    submitLayout(bridge, ops, drafts, dest
+      ? new Map([
+          [parentTileId, dest],
+        ])
+      : new Map())
     return { gridId: parentTileId, cellTileIds: cellIds }
   }, null)
 }
@@ -154,9 +202,11 @@ export function emitMakeGrid(
  * `root_node_protected`); the caller is responsible for not
  * dispatching close on a root tile.
  */
-export function emitCloseTile(bridge: CRDTBridge, tileId: string): void {
+export function emitCloseTile(bridge: CRDTBridge, tileId: string, drafts?: DraftTabStore): void {
   withBridgeAndState(bridge, (ctx, state) => {
-    bridge.enqueue(newBatch(buildCloseTileOps(ctx, state, tileId)))
+    const moves = new Map<string, string>()
+    const ops = buildCloseTileOps(ctx, state, tileId, undefined, moves)
+    submitLayout(bridge, ops, drafts, moves)
   }, undefined as void)
 }
 
@@ -207,7 +257,7 @@ export function emitUpdateGridRatios(
  * rejects `root_node_protected`), so the operation flips the root's
  * kind back to LEAF in place and returns the root id itself.
  */
-export function emitReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string): string | null {
+export function emitReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string, drafts?: DraftTabStore): string | null {
   return withBridgeAndState(bridge, (ctx, state) => {
     const parentId = parentOf(state, gridId)
 
@@ -218,7 +268,7 @@ export function emitReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string): str
       // migrate to the now-LEAF node (gridId) itself.
       const ops = buildCloseSubtreeOps(ctx, state, gridId, { migrateTabsTo: gridId, tombstoneRoot: false })
       ops.push(setNodeKind(ctx, gridId, NodeKind.LEAF))
-      bridge.enqueue(newBatch(ops))
+      submitLayout(bridge, ops, drafts, remapRemovedLeaves(ops, gridId))
       return gridId
     }
 
@@ -229,7 +279,7 @@ export function emitReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string): str
     // and the SetTabRegister winds up applied alongside the descendant
     // tombstones with the new leaf created at the end.
     const { ops, newLeafId } = buildReplaceNonRootGridWithLeafOps(ctx, state, gridId, parentId)
-    bridge.enqueue(newBatch(ops))
+    submitLayout(bridge, ops, drafts, remapRemovedLeaves(ops, newLeafId))
     return newLeafId
   }, null)
 }

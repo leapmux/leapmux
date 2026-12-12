@@ -754,16 +754,13 @@ func reviewedGitDiagnostic(detail string) string {
 func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *gitPathInfo, final, force bool, reviewedForceReasons []worktreeForceReason) error {
 	// Retirement records its pending reference before it removes the live row.
 	// Read live first so that a concurrent close appears in at least one set.
-	var liveDirs []string
-	if final {
-		live, err := svc.liveWorktreeTabs(ctx)
-		if err != nil {
-			return err
-		}
-		liveDirs, err = worktreeReferenceDirs(live)
-		if err != nil {
-			return err
-		}
+	live, err := svc.liveWorktreeTabs(ctx)
+	if err != nil {
+		return err
+	}
+	liveDirs, err := worktreeReferenceDirs(live)
+	if err != nil {
+		return err
 	}
 	retiring, err := svc.retiringWorktreeTabs(ctx)
 	if err != nil {
@@ -779,6 +776,14 @@ func (svc *Service) verifyReviewedRemovalEligibility(ctx context.Context, info *
 	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, dirs, nil)
 	if err != nil {
 		return err
+	}
+	for _, tab := range live {
+		if tab.secondaryOnly(containment.matched) {
+			return errors.New(secondaryCheckoutBlock)
+		}
+	}
+	if !final {
+		liveDirs = nil
 	}
 	for _, references := range []struct {
 		dirs   []string
@@ -843,7 +848,7 @@ func (svc *Service) retireRemovedCheckoutTracking(ctx context.Context, info *git
 	return nil
 }
 
-func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller channel.Caller, path string) (*leapmuxv1.InspectBranchDeletionResponse, error) {
+func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller channel.Caller, path string, pin *pinnedLocation) (*leapmuxv1.InspectBranchDeletionResponse, error) {
 	info, err := queryGitPathInfo(ctx, path)
 	if err != nil {
 		return nil, err
@@ -851,7 +856,11 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	if !info.IsWorktree {
 		// The first discovery is authoritative here; pass it directly to avoid
 		// probing the checkout path a second time.
-		return svc.inspectBranchDeletionWithPathInfo(ctx, path, info)
+		response, err := svc.inspectBranchDeletionWithPathInfo(ctx, path, info)
+		if err == nil {
+			err = pin.verify(ctx)
+		}
+		return response, err
 	}
 	response := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: true, WorktreePath: info.TopLevel, BranchName: branchOrShortSHA(info),
@@ -865,6 +874,15 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		return nil, err
 	}
 	selection, selectionErr := captureRemovalSelection(caller.UserID, info)
+	live, err := svc.liveWorktreeTabs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	liveDirs, err := worktreeReferenceDirs(live)
+	if err != nil {
+		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
+		return response, nil
+	}
 	retiring, err := svc.retiringWorktreeTabs(ctx)
 	if err != nil {
 		return nil, err
@@ -875,10 +893,16 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		return response, nil
 	}
 	dirs = append(dirs, svc.QuakeTerminals.removalReferenceDirs(false)...)
-	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, dirs, nil)
+	containment, err := svc.observeReviewedCheckout(ctx, info.TopLevel, append(liveDirs, dirs...), nil)
 	if err != nil {
 		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(err.Error())
 		return response, nil
+	}
+	for _, tab := range live {
+		if tab.secondaryOnly(containment.matched) {
+			response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(secondaryCheckoutBlock)
+			return response, nil
+		}
 	}
 	for _, dir := range dirs {
 		if containment.matched[dir] {
@@ -918,6 +942,17 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 	}
 	response.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
 	selection.forceReasons = slices.Clone(policy.forceReasons)
+	if pin != nil {
+		captured := &pinnedLocation{Path: selection.identity.Path, Identity: locationIdentity{Directory: selection.identity.CheckoutID, Git: &pinGitIdentity{
+			GitDir: selection.identity.GitDir, CommonDir: selection.identity.CommonDir, GitDirID: selection.identity.GitDirID, CommonDirID: selection.commonID,
+		}}}
+		if !pin.matches(captured) {
+			return nil, errPinChanged
+		}
+		if err := pin.verify(ctx); err != nil {
+			return nil, err
+		}
+	}
 	response.RemovalSelectionId = svc.storeRemovalSelection(selection)
 	return response, nil
 }

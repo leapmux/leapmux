@@ -126,7 +126,10 @@ describe('useWorkerPrivateStreams', () => {
       ...stores,
       quakeStore,
       revealTab,
-      run: () => useWorkerPrivateStreams({
+      run: (pins?: NonNullable<Parameters<typeof useWorkerPrivateStreams>[0]['pins']>) => useWorkerPrivateStreams({
+        ...(pins
+          ? { pins }
+          : {}),
         acceptsEarlyMetadata,
         state: () => getCRDTBridge()?.speculativeState() ?? null,
         view: stores.view,
@@ -139,6 +142,26 @@ describe('useWorkerPrivateStreams', () => {
       }),
     }
   }
+
+  it('revalidates pin-only Workers on reconnect without opening any tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        const refreshWorker = vi.fn()
+        s.run({
+          workerIds: () => new Set(['pinned']),
+          refreshWorker,
+        })
+        await flush()
+        firstOpened().onSubscribed?.()
+        expect(refreshWorker).toHaveBeenCalledWith('pinned')
+        expect(s.view.all()).toHaveLength(0)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 
   it('opens a stream for a worker hosting tabs in a NON-active workspace', async () => {
     await createRoot(async (dispose) => {

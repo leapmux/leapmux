@@ -443,7 +443,7 @@ test.describe('agent settings', () => {
   })
 })
 
-claudeTest.describe('session picker in the New Agent dialog', () => {
+claudeTest.describe('session picker in the Agent launcher', () => {
   claudeTest('offers a closed session, hides the open one, and resumes what was picked', async ({
     page,
     leapmuxServer,
@@ -475,7 +475,9 @@ claudeTest.describe('session picker in the New Agent dialog', () => {
     await expect(firstDialog.getByTestId('session-field-refresh')).toBeEnabled()
     await expect(firstDialog.getByPlaceholder(/^Session ID/)).toBeVisible()
     await expect(sessionMenuTrigger(firstDialog)).toHaveCount(0)
-    await firstDialog.getByRole('button', { name: 'Cancel' }).click()
+    await firstDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Confirm draft change' }).getByRole('button', { name: 'Continue' }).click()
+    await expect(firstDialog).toBeHidden()
 
     // Closing the tab releases the handle, and the picker offers it.
     await closeNativeAgentAndWait({ leapmuxServer }, subjectId)
@@ -489,9 +491,8 @@ claudeTest.describe('session picker in the New Agent dialog', () => {
     // directory, so it is absent on both counts.
     const sessionRow = await openSoleSessionRow(dialog)
 
-    // The menu opens over a dialog, so it must not outgrow the control it
-    // belongs to or the dialog that holds it. One long session title used to
-    // make it wider than the dialog, and a long list made it taller.
+    // A long session title must fit the trigger width. A long list must
+    // scroll within the height of the launcher.
     //
     // The assertions read the resolved CAPS, not the drawn box. This menu holds
     // three short rows, so its box is well inside both limits whether or not any

@@ -184,6 +184,8 @@ leapmux workspace delete 9f3kQ2aB
 
 Export a workspace's main tile tree, floating windows, and live tab definitions (agents with provider/model/options/working_dir, terminals, and file viewers) into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
+A Scratch tab exports the intent to create a fresh folder. The private Scratch ID, path and files stay on the Worker. Templates omit workspace pins and local drafts.
+
 _Does not support `-q` / `--quiet`._
 
 ```text
@@ -209,6 +211,8 @@ Apply a declarative workspace template produced by "workspace export" (or writte
 
 Creates a new workspace unless `--workspace` targets an existing one, applies the main tile layout and any floating windows, and opens each declared agent, terminal, and file tab in its mapped tile.
 
+For agent tabs only, choose scratch or working_dir. Each application of scratch creates a different retained folder. An ordered additional_dirs list requires working_dir. Use distinct, nonblank paths on the selected Worker. A Worker override changes where the paths must exist. A later launch failure can leave the workspace and earlier tabs in place. Inspect the partial result before applying the template again.
+
 _Mutates state._
 
 ```text
@@ -226,6 +230,12 @@ leapmux workspace apply <file> [flags]
 leapmux workspace apply workspace.yaml
 leapmux workspace apply workspace.yaml --title "Feature Sprint" --worker name:build-box
 leapmux workspace apply workspace.yaml --dry-run
+
+# Apply a YAML template with a new Scratch folder.
+printf '%s\n' 'tabs: [{type: agent, scratch: true}]' | leapmux workspace apply -
+
+# Apply a JSON template with two project folders.
+printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -
 ```
 
 ## `leapmux section`

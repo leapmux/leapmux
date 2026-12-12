@@ -29,17 +29,18 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | Opens an agent in the active tab's directory, or opens **New workspace** when no workspace is active. |
-| New Terminal | `⌘T` | `Ctrl+T` | Opens a terminal in the active tab's directory (or opens **New terminal**). Does nothing when no workspace is active. |
-| Close Active Tab | `⌘W` | `Ctrl+W` | Active when no dialog is open. |
-| New Agent Dialog | `⇧⌘N` | `Ctrl+Shift+N` | Opens **New agent**, or opens **New workspace** when no workspace is active. |
-| New Terminal Dialog | `⇧⌘T` | `Ctrl+Shift+T` | Opens **New terminal**. Does nothing when no workspace is active. |
+| New Agent | `⌘N` | `Ctrl+N` | Opens directly in a known tab context. Otherwise shows the Agent launcher. |
+| New Terminal | `⌘T` | `Ctrl+T` | Opens directly in a known tab context. Otherwise shows the Terminal launcher. |
+| Close Active Tab | `⌘W` | `Ctrl+W` | Closes the displayed tab or local draft. |
+| Configure Agent Tab | `⇧⌘N` | `Ctrl+Shift+N` | Shows the Agent launcher. |
+| Configure Terminal Tab | `⇧⌘T` | `Ctrl+Shift+T` | Shows the Terminal launcher. |
 | Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Pops the active tab into a floating window, or docks a focused floating tab back into the main canvas. |
 | Switch to Tab 1–9 | `⌘1`–`⌘9` or `⌥1`–`⌥9` | `Ctrl+1`–`Ctrl+9` or `Alt+1`–`Alt+9` | Selects the Nth visible tab in the focused tile. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | Wraps through tabs in the focused tile. |
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | Wraps through tabs in the focused tile. |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Cycles through tabs in the **Needs attention** section across workspaces, starting with waiting prompts. |
 
+Without an active workspace, Agent and Terminal shortcuts first ask for a workspace title. Inside a draft they change the mode. Tab numbers and previous or next navigation include local drafts in displayed order.
 ### Layout & view
 
 | Action | macOS | Windows / Linux | Notes |
@@ -194,6 +195,7 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 
 ## Keyboard layouts and input methods
 
+The Agent prompt follows your Enter preference. By default, **Enter** inserts a line break and `⌘Enter` / `Ctrl+Enter` sends the message. When **Enter** sends, use **Shift+Enter** for a line break. Confirming an IME composition does not send the prompt. To start with no prompt, choose **Open without sending**.
 - **Layout-independent:** Shortcuts match physical key positions rather than printed characters, so bindings like ``⌃` `` / ``Ctrl+` `` and `⌥⌘N` work consistently across non-US layouts.
 - **Safe while typing:** Unmodified single-letter bindings never fire inside text inputs, while modifier shortcuts and function keys (`F1`–`F12`) remain active.
 - **Input Method Editor (IME) safe:** Shortcuts pause automatically while composing CJK or other IME text.

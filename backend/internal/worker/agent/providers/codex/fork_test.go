@@ -28,7 +28,7 @@ func TestCodexForkThread(t *testing.T) {
 			require.Equal(t, "thread/fork", method)
 			return agenttest.RPCReply{Result: json.RawMessage(`{
 				"thread":{"id":"thread-forked"},
-				"model":"gpt-5.6-sol",
+				"cwd":"/work/worktree-branch","runtimeWorkspaceRoots":["/work/worktree-branch"],"model":"gpt-5.6-sol",
 				"reasoningEffort":"high",
 				"approvalPolicy":"on-request",
 				"approvalsReviewer":"user",
@@ -57,6 +57,7 @@ func TestCodexForkThread(t *testing.T) {
 		assert.Equal(t, "thread/fork", sent[0].Method)
 		assert.Equal(t, "thread-source", sent[0].Params["threadId"])
 		assert.Equal(t, "/work/worktree-branch", sent[0].Params["cwd"])
+		assert.Equal(t, []any{"/work/worktree-branch"}, sent[0].Params["runtimeWorkspaceRoots"])
 		assert.Equal(t, "gpt-5.6-luna", sent[0].Params["model"])
 		assert.Equal(t, ModeAskForApproval, sent[0].Params["approvalPolicy"])
 		assert.Equal(t, ProfileWorkspace, sent[0].Params["permissions"])
@@ -68,7 +69,7 @@ func TestCodexForkThread(t *testing.T) {
 	t.Run("omits model when account default sentinel is requested", func(t *testing.T) {
 		t.Parallel()
 		a, _, requests := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-forked"},"model":"gpt-5.6-sol"}`)}
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-forked"},"cwd":"/work/tree","runtimeWorkspaceRoots":["/work/tree"],"model":"gpt-5.6-sol"}`)}
 		})
 		params := codexThreadParams(
 			agent.DefaultModelSentinel,
@@ -101,7 +102,7 @@ func TestCodexForkThread(t *testing.T) {
 	t.Run("fails when thread/fork returns the source thread ID unchanged", func(t *testing.T) {
 		t.Parallel()
 		a, _, _ := newCodexAgentForRPC(t, func(string) agenttest.RPCReply {
-			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-source"},"model":"gpt-5.6-sol"}`)}
+			return agenttest.RPCReply{Result: json.RawMessage(`{"thread":{"id":"thread-source"},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.6-sol"}`)}
 		})
 		_, err := a.forkThread(map[string]interface{}{"cwd": "/work"}, "thread-source", timeout)
 		require.Error(t, err)

@@ -11,18 +11,17 @@ For tiling and tab management, see [Tabs & Layout](/docs/using/tabs-and-layout/)
 
 ## Opening a browser tab
 
-- **Tab bar `+` menu:** Under **Browser**, choose **Browser**. The branch and repository menus in the left sidebar have the same item, which opens the tab in that checkout.
-- **Empty tile:** Click **Open a new browser tab**.
+Choose **Browser** in the focused empty tile or click **+** on the tab bar and choose **Browser**. To start from a specific checkout, use its sidebar menu.
 
-The tab bar and the empty tile open the browser tab on the Worker and in the working directory of the active tab. When no tab is active, the most recently used tab of the workspace decides both. An empty workspace uses the first online Worker and opens the tab without a working directory. Bring a Worker online if none is available.
+{{< screenshot src="launcher-browser" alt="Browser launcher with separate host and network Workers and a URL" caption="Check where the browser runs and where it connects before opening a page." >}}
 
-When your account has more than one Worker online, the **Browser** item opens the **New browser tab** dialog first:
+Check these settings even if you have only one online Worker.
 
 - **Run the browser on:** The Worker whose browser renders the page. It starts at the Worker of the active tab.
 - **Reach the network of:** The Worker that the page's connections leave from (see [Use another Worker's network](#use-another-workers-network)). It follows **Run the browser on** until you choose another Worker.
 - **URL:** The page to open. An empty field opens a blank page.
 
-A browser tab that you open starts under your control, at a blank page unless the dialog gives a URL. An agent with browser access can inspect it by tab ID. Click **Hand back** when agents should drive it.
+Click **Open** to start the browser under your control. Editing a URL sends no navigation request. Changing the host can clear the previous Worker's folder. An agent with browser access can inspect the tab by ID. Click **Hand back** when agents should drive it.
 
 The blank page lists dev servers on the [network Worker](#use-another-workers-network), which defaults to the Worker running the browser. Click a server to open it. The list shows listening ports above 1023 and identifies the agent or terminal serving each port when it can. To list servers from an agent or terminal on another Worker, run `leapmux browser devservers --worker <network-worker>`.
 
@@ -288,7 +287,7 @@ The Worker also stops the requests that the pinned browser makes to Google on it
 
 A browser tab can run its browser on one Worker and send every connection of its pages from another Worker of yours, its **network Worker**. For example, run the browser on Desktop's local Worker, and reach a dev server on a remote build machine at `localhost`.
 
-- **Open:** In the **New browser tab** dialog, choose the network Worker in **Reach the network of**. The dialog then states that the URL resolves on that Worker, so `localhost` is that Worker's machine. An agent or a script opens such a tab with `leapmux browser open --network <worker> <url>`, which always opens a new browser tab.
+- **Open:** In the **Browser** launcher, choose the network Worker in **Reach the network of**. The launcher shows that the URL resolves on that Worker, so `localhost` is that Worker's machine. An agent or a script opens such a tab with `leapmux browser open --network <worker> <url>`, which always opens a new browser tab.
 - **The checks:** The network Worker resolves each name, and applies the checks of [The page's traffic leaves from the Worker](#the-pages-traffic-leaves-from-the-worker) to each destination. A site is your app when its address is on the network Worker's machine.
 - **An offline network Worker:** While the network Worker is offline or unreachable, the tab's pages cannot load, and the tab states **The network Worker `<name>` is offline or unreachable.** After the Worker returns, the tab's next connection reaches it again.
 - **For the tab's lifetime:** A tab keeps its network Worker until it closes.

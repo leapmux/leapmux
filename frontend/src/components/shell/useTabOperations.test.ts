@@ -16,7 +16,7 @@ import { useTabOperations } from '~/components/shell/useTabOperations'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
-import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
+import { GitCheckoutDiscovery, InspectLastTabCloseResponseSchema, InspectTabsCloseResponseSchema, LastTabCloseTarget, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { BatchCommittedSchema, BatchRejectionReason, BatchRejectionSchema, CloseArtifactViewerResponseSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -24,6 +24,7 @@ import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapm
 import { ChannelError } from '~/lib/channelError'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { createChatStore, MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
+import { newDraft } from '~/stores/draftTabs.store'
 import { emitAddTab, emitRemoveTab } from '~/stores/tabOps'
 import { buildCloseTileOps } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
@@ -207,6 +208,8 @@ function setup(
   // default) means nothing is running, which is the normal case.
   opts: {
     unbootstrapped?: boolean
+    onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
+    pins?: Parameters<typeof useTabOperations>[0]['pins']
     emptyWorkspace?: boolean
     busyReason?: TabBusyReason | null
     getActiveWorkspaceId?: () => string | undefined
@@ -216,7 +219,6 @@ function setup(
     /** The Worker and directory of the current tab; defaults to `w-1` at `/tmp`. */
     tabContext?: { workerId: string, workingDir: string }
     /** The online Workers of the account; defaults to `w-1` alone. */
-    onlineWorkerIds?: readonly string[]
   } = {},
 ) {
   // Override the global test bridge with a known tile id so the
@@ -246,7 +248,13 @@ function setup(
   const retireAgentTabLocally = vi.fn()
 
   const creation = opts.creation ?? createTestTabCreation(stores)
+  const openBrowserDraft = vi.fn()
   const ops = useTabOperations({
+    openBrowserDraft,
+    pins: opts.pins,
+    ...(opts.onScratchClosed
+      ? { onScratchClosed: opts.onScratchClosed }
+      : {}),
     view,
     metadata,
     selection,
@@ -274,7 +282,6 @@ function setup(
       checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState,
-    onlineWorkerIds: () => opts.onlineWorkerIds ?? ['w-1'],
     creation,
     isWorkspaceArchived: opts.isWorkspaceArchived,
     onArchivedPreview: opts.onArchivedPreview,
@@ -282,6 +289,7 @@ function setup(
 
   return {
     ...stores,
+    openBrowserDraft,
     creation,
     chatStore,
     ops,
@@ -451,330 +459,69 @@ describe('useTabOperations', () => {
     })
 
     describe('requestBrowserOpen', () => {
-      it('registers a browser payload with no owner at the current tab\'s Worker and directory', async () => {
+      it('never registers a Browser before interactive confirmation', async () => {
+        await createRoot(async (dispose) => {
+          const { ops } = setup()
+          ops.requestBrowserOpen()
+          await settle()
+          expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+          dispose()
+        })
+      })
+
+      it('captures the interactive target independently of Worker discovery and waits for submission', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops, openBrowserDraft } = setup()
+            ops.requestBrowserOpen()
+            expect(openBrowserDraft).toHaveBeenCalledWith({ workerId: 'w-1', workingDir: '/tmp' })
+            ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/other', checkoutPinId: 'pin' })
+            expect(openBrowserDraft).toHaveBeenLastCalledWith({ workerId: 'w-2', workingDir: '/other', checkoutPinId: 'pin' })
+            ops.requestBrowserOpen({ workerId: 'w-2' })
+            expect(openBrowserDraft).toHaveBeenLastCalledWith({ workerId: 'w-2', workingDir: '' })
+            await settle()
+            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
+          }
+          finally { dispose() }
+        })
+      })
+
+      it('keeps explicit browser launches independent from an implicit draft', async () => {
         await createRoot(async (dispose) => {
           try {
             const { ops, view } = setup()
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-1')
-            expect(req).toMatchObject({
+            const draft = newDraft({
+              workspaceId: 'ws-test',
+              tileId: 'tile',
+              mode: 'browser',
+              workerId: 'w-2',
+              workingDir: '/repo',
+              checkoutPinId: 'pin',
+            }, 0)
+            draft.forms.browser.url = 'http://localhost:5173/'
+            draft.forms.browser.networkWorkerId = 'w-1'
+            await ops.submitBrowserDraft(draft, {
+              workspaceId: 'ws-test',
+              workerId: 'w-2',
+              retryKey: 'test',
+              onError: vi.fn(),
+            })
+            expect(mockRegisterTabPayload.mock.calls[0]?.[1]).toMatchObject({
+              checkoutPinId: 'pin',
               payload: {
-                workingDir: '/tmp',
+                workingDir: '/repo',
                 kind: {
                   case: 'browser',
-                  value: {
-                    url: 'about:blank',
-                    ownerTabId: '',
-                    boundAgentId: '',
-                    networkWorkerId: '',
-                  },
+                  value: { networkWorkerId: 'w-1', url: 'http://localhost:5173/', ownerTabId: '' },
                 },
               },
-              // After the tile's selected tab, as every other new tab lands.
               creation: {
                 placement: { relativeTabId: 'agent-a' },
               },
             })
             expect(view.all().filter(t => t.type === TabType.BROWSER)).toHaveLength(1)
-            expect(ops.newBrowserTabDialog.value()).toBeNull()
           }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // The branch and repository menus pass their checkout, which is often on
-      // another machine than the focused tab.
-      it('runs the browser where the target says, not where the current tab is', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup()
-            ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
-            await settle()
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-2')
-            expect(req).toMatchObject({
-              payload: {
-                workingDir: '/srv/repo',
-                kind: { case: 'browser' },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      it('shares one attempt between clicks while the open is pending', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops, view } = setup()
-            const pending = deferred<object>()
-            mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
-            ops.requestBrowserOpen()
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
-            pending.resolve({})
-            await settle()
-            expect(view.all().filter(t => t.type === TabType.BROWSER)).toHaveLength(1)
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // The empty tile has no tab of its own, so the workspace's other tabs
-      // answer.
-      it('falls back to a Worker of the workspace when the current tab context has none', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops, metadata } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              tabContext: { workerId: '', workingDir: '' },
-            })
-            // The most recently used tab with a Worker answers for both.
-            metadata.patch('agent-a', { workingDir: '/srv/app' })
-            ops.requestBrowserOpen()
-            await settle()
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-1')
-            expect(req).toMatchObject({
-              payload: {
-                workingDir: '/srv/app',
-                kind: { case: 'browser' },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      it.each([
-        {
-          onlineWorkerIds: ['w-1'],
-          choice: 'one Worker',
-        },
-        {
-          onlineWorkerIds: ['w-1', 'w-2'],
-          choice: 'two Workers',
-        },
-      ])('opens the first browser with $choice online', async ({ onlineWorkerIds }) => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              tabContext: { workerId: '', workingDir: '' },
-              emptyWorkspace: true,
-              onlineWorkerIds,
-            })
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockShowWarnToast).not.toHaveBeenCalled()
-            if (onlineWorkerIds.length === 1) {
-              expect(mockRegisterTabPayload).toHaveBeenCalledOnce()
-              const [workerId, request] = mockRegisterTabPayload.mock.calls[0]!
-              expect(workerId).toBe('w-1')
-              expect(request).toMatchObject({
-                payload: {
-                  workingDir: '',
-                  kind: {
-                    case: 'browser',
-                    value: { url: 'about:blank' },
-                  },
-                },
-              })
-            }
-            else {
-              expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-              expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-1', workingDir: '' })
-            }
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      it('warns and registers nothing when no Worker is known at all', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              tabContext: { workerId: '', workingDir: '' },
-              emptyWorkspace: true,
-              onlineWorkerIds: [],
-            })
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('no Worker'))
-            expect(ops.newBrowserTabDialog.value()).toBeNull()
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // With a choice of Workers, the dialog asks where the browser runs and
-      // starts from the target.
-      it('opens the New browser tab dialog when more than one Worker is online', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              onlineWorkerIds: ['w-1', 'w-2'],
-            })
-            ops.requestBrowserOpen({ workerId: 'w-2', workingDir: '/srv/repo' })
-            await settle()
-            expect(mockRegisterTabPayload).not.toHaveBeenCalled()
-            expect(ops.newBrowserTabDialog.value()).toMatchObject({ hostWorkerId: 'w-2', workingDir: '/srv/repo' })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // A target that states a Worker and no directory opens at no directory.
-      // The current tab's directory is not borrowed, because it may be a path
-      // on another machine.
-      it('opens at no working directory when the target states a Worker alone', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup()
-            ops.requestBrowserOpen({ workerId: 'w-2' })
-            await settle()
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-2')
-            expect(req).toMatchObject({
-              payload: {
-                workingDir: '',
-                kind: { case: 'browser' },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // Before the hub reports any Worker online, there is no choice to ask
-      // about: the tab opens where the context says, and states the Worker's
-      // answer itself.
-      it('opens a tab at once when no Worker is reported online yet', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              onlineWorkerIds: [],
-            })
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
-            expect(mockRegisterTabPayload.mock.calls[0]?.[0]).toBe('w-1')
-            expect(ops.newBrowserTabDialog.value()).toBeNull()
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // An offline Worker is no choice: the hub reports one Worker online.
-      it('opens a tab at once when one Worker is online', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              onlineWorkerIds: ['w-1'],
-            })
-            ops.requestBrowserOpen()
-            await settle()
-            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
-            expect(ops.newBrowserTabDialog.value()).toBeNull()
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-    })
-
-    describe('openBrowserFromDialog', () => {
-      it('keeps the target\'s working directory on the target\'s Worker', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              onlineWorkerIds: ['w-1', 'w-2'],
-            })
-            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/srv/repo' })
-            ops.openBrowserFromDialog(
-              ops.newBrowserTabDialog.value()!,
-              {
-                hostWorkerId: 'w-1',
-                networkWorkerId: 'w-2',
-                url: 'http://localhost:5173',
-
-              },
-            )
-            await settle()
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-1')
-            expect(req).toMatchObject({
-              payload: {
-                workingDir: '/srv/repo',
-                kind: {
-                  case: 'browser',
-                  value: { url: 'http://localhost:5173', networkWorkerId: 'w-2' },
-                },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
-        })
-      })
-
-      // The target's directory is a path on its own machine, and means
-      // nothing on another Worker.
-      it('drops the target\'s working directory on another Worker', async () => {
-        await createRoot(async (dispose) => {
-          try {
-            const { ops } = setup(DEFAULT_SCROLL_STATE, () => true, {
-              onlineWorkerIds: ['w-1', 'w-2'],
-            })
-            ops.requestBrowserOpen({ workerId: 'w-1', workingDir: '/srv/repo' })
-            ops.openBrowserFromDialog(
-              ops.newBrowserTabDialog.value()!,
-              {
-                hostWorkerId: 'w-2',
-                networkWorkerId: '',
-                url: '',
-
-              },
-            )
-            await settle()
-            const [workerId, req] = mockRegisterTabPayload.mock.calls[0] ?? []
-            expect(workerId).toBe('w-2')
-            expect(req).toMatchObject({
-              payload: {
-                workingDir: '',
-                kind: {
-                  case: 'browser',
-                  value: { url: 'about:blank' },
-                },
-              },
-            })
-          }
-          finally {
-            dispose()
-          }
+          finally { dispose() }
         })
       })
     })
@@ -2040,6 +1787,34 @@ describe('useTabOperations', () => {
     })
   })
 
+  it('reports the retained path when the Worker confirms Scratch before the tab hydrates', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const onScratchClosed = vi.fn()
+        const { view, ops } = setup(undefined, undefined, { onScratchClosed })
+        const tab = view.getAgentTab('agent-a')!
+        expect(tab.scratchId).toBeUndefined()
+        mockListAgents.mockResolvedValueOnce({
+          agents: [
+            {
+              id: 'agent-a',
+              workerId: 'w-1',
+              scratchId: 'saved',
+              workingDir: '/saved',
+            },
+          ],
+        })
+        getCRDTBridge()!.commit = async () => ({ kind: 'committed' })
+        expect(await ops.handleTabClose(tab)).toBe(true)
+        expect(onScratchClosed).toHaveBeenCalledExactlyOnceWith('ws-test', 'w-1', '/saved')
+      }
+      finally {
+        mockListAgents.mockReset()
+        dispose()
+      }
+    })
+  })
+
   it('dialog cancel path: tab stays, handler not invoked, spinner cleared', async () => {
     await createRoot(async (dispose) => {
       try {
@@ -2064,6 +1839,119 @@ describe('useTabOperations', () => {
         expect(ops.closingTabKeys().has(key)).toBe(false)
       }
       finally {
+        dispose()
+      }
+    })
+  })
+
+  it.each([
+    'cancel',
+    'retry',
+    'changed',
+    'removed',
+    'replacement',
+    'cancel submitted',
+    'reinspect failed',
+    'opt-out',
+  ])('keeps one active pin choice through %s', async (scenario) => {
+    await createRoot(async (dispose) => {
+      try {
+        const held = deferred<{ kind: 'unknown', batchId: string, pinId: string }>()
+        const pins = {
+          preparePin: vi.fn(() => held.promise),
+          retryPinEdit: vi.fn(async () => ({ kind: 'committed' as const })),
+          hasPin: () => scenario !== 'removed',
+          forWorkspace: () => [],
+        }
+        const { view, ops, handleAgentClose } = setup(undefined, undefined, { pins })
+        const tab = view.getAgentTab('agent-a')!
+        const status = create(InspectLastTabCloseResponseSchema, { shouldPrompt: true, target: LastTabCloseTarget.WORKTREE, worktreePath: '/checkout' })
+        mockInspectLastTabClose.mockResolvedValueOnce(status).mockResolvedValueOnce(scenario === 'changed'
+          ? { ...status, headCommit: 'new' }
+          : status)
+        const close = ops.handleTabClose(tab)
+        await settle()
+        const dialog = ops.lastTabConfirmDialog.value()!
+        const first = dialog.keep!(true)
+        void dialog.keep!(true)
+        expect(pins.preparePin).toHaveBeenCalledOnce()
+        expect(ops.lastTabConfirmDialog.value()?.pinPending).toBe(true)
+        if (scenario === 'cancel')
+          dialog.resolve({ kind: 'cancel' })
+        if (scenario === 'opt-out')
+          held.reject(new Error('offline'))
+        else
+          held.resolve({ kind: 'unknown', batchId: 'batch', pinId: 'pin' })
+        await first
+        expect(handleAgentClose).not.toHaveBeenCalled()
+        if (scenario === 'cancel') {
+          expect(await close).toBe(false)
+          return
+        }
+        if (scenario === 'opt-out') {
+          expect(ops.lastTabConfirmDialog.value()?.pinError).toContain('offline')
+          await dialog.keep!(false)
+        }
+        else {
+          expect(ops.lastTabConfirmDialog.value()?.retryBatchId).toBe('batch')
+          const submitted = deferred<{ kind: 'committed' }>()
+          pins.retryPinEdit.mockReturnValueOnce(submitted.promise)
+          const retry = dialog.keep!(true)
+          void dialog.keep!(true)
+          dialog.resolve({ kind: 'close-anyway' })
+          expect(ops.lastTabConfirmDialog.value()?.pinPending).toBe(true)
+          expect(handleAgentClose).not.toHaveBeenCalled()
+          if (scenario === 'reinspect failed') {
+            mockInspectLastTabClose.mockReset().mockRejectedValueOnce(new Error('reinspection unavailable'))
+          }
+          if (scenario === 'cancel submitted')
+            dialog.resolve({ kind: 'cancel' })
+          if (scenario === 'replacement') {
+            const next = ops.handleTabClose(view.getAgentTab('agent-b')!)
+            await settle()
+            const replacement = ops.lastTabConfirmDialog.value()!
+            expect(replacement.tabId).toBe('agent-b')
+            expect(replacement.resolve).not.toBe(dialog.resolve)
+            const second = deferred<{ kind: 'unknown', batchId: string, pinId: string }>()
+            pins.preparePin.mockReturnValueOnce(second.promise)
+            const newKeep = replacement.keep!(true)
+            submitted.resolve({ kind: 'committed' })
+            await retry
+            expect(ops.lastTabConfirmDialog.value()?.pinPending).toBe(true)
+            expect(ops.lastTabConfirmDialog.value()?.resolve).toBe(replacement.resolve)
+            replacement.resolve({ kind: 'cancel' })
+            second.resolve({ kind: 'unknown', batchId: 'other', pinId: 'second' })
+            await newKeep
+            expect(await next).toBe(false)
+          }
+          submitted.resolve({ kind: 'committed' })
+          await retry
+          if (scenario === 'cancel submitted' || scenario === 'replacement') {
+            expect(await close).toBe(false)
+            expect(handleAgentClose).not.toHaveBeenCalled()
+            return
+          }
+          if (scenario === 'reinspect failed') {
+            expect(ops.lastTabConfirmDialog.value()?.pinError).toContain('reinspection unavailable')
+            expect(handleAgentClose).not.toHaveBeenCalled()
+            expect(mockCloseTab).not.toHaveBeenCalled()
+            dialog.resolve({ kind: 'cancel' })
+            expect(await close).toBe(false)
+            return
+          }
+          expect(pins.retryPinEdit).toHaveBeenCalledExactlyOnceWith('batch')
+        }
+        if (scenario === 'changed' || scenario === 'removed') {
+          expect(handleAgentClose).not.toHaveBeenCalled()
+          dialog.resolve({ kind: 'cancel' })
+          expect(await close).toBe(false)
+          return
+        }
+        expect(await close).toBe(true)
+        expect(handleAgentClose).toHaveBeenCalledTimes(1)
+      }
+      finally {
+        mockInspectLastTabClose.mockReset()
         dispose()
       }
     })
@@ -2635,6 +2523,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
       stores.metadata.patch(id, meta)
 
     const ops = useTabOperations({
+      openBrowserDraft: vi.fn(),
       view: stores.view,
       metadata: stores.metadata,
       selection: stores.selection,
@@ -2658,7 +2547,6 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
         checkMany: async () => ({ busyTabs: [], errors: [] }),
       },
       workerOnlineState: () => true,
-      onlineWorkerIds: () => ['w-1'],
       creation: createTestTabCreation(stores),
     })
 
@@ -2784,6 +2672,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
       layoutStore.setFocusedTile(focusTile)
 
       const ops = useTabOperations({
+        openBrowserDraft: vi.fn(),
         view,
         metadata,
         selection,
@@ -2810,7 +2699,6 @@ describe('useTabOperations.handleTabClose focus migration', () => {
           checkMany: async () => ({ busyTabs: [], errors: [] }),
         },
         workerOnlineState: () => true,
-        onlineWorkerIds: () => ['w-1'],
         creation: createTestTabCreation(stores),
       })
 
@@ -2850,6 +2738,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
       layoutStore.setFocusedTile(focusTile)
 
       const ops = useTabOperations({
+        openBrowserDraft: vi.fn(),
         view,
         metadata,
         selection,
@@ -2876,7 +2765,6 @@ describe('useTabOperations.handleTabClose focus migration', () => {
           checkMany: async () => ({ busyTabs: [], errors: [] }),
         },
         workerOnlineState: () => true,
-        onlineWorkerIds: () => ['w-1'],
         creation: createTestTabCreation(stores),
       })
 
@@ -2911,6 +2799,7 @@ function setupWithFloatingWindow() {
   const handleTerminalClose = vi.fn()
 
   const ops = useTabOperations({
+    openBrowserDraft: vi.fn(),
     view,
     metadata,
     selection,
@@ -2937,7 +2826,6 @@ function setupWithFloatingWindow() {
       checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState: () => true,
-    onlineWorkerIds: () => ['w-1'],
     creation: createTestTabCreation(stores),
   })
 
@@ -3660,6 +3548,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         const { view, ops, handleAgentClose } = setup()
         publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
         publisher.publish(TabType.AGENT, 'agent-b', { workerId: 'w-1', parentTabId: 'agent-a' })
+        publisher.publish(TabType.AGENT, 'unplaced', { workerId: 'w-1', nativeRootAgentId: 'agent-a', tileId: 'missing-leaf' })
+        expect(view.getAgentTab('unplaced')).toBeUndefined()
         const root = view.getById(TabType.AGENT, 'agent-a')!
         const child = view.getById(TabType.AGENT, 'agent-b')!
         const checkout = (tabId: string, path: string, token: string, dirty = false) => ({
@@ -3719,7 +3609,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         await expect(confirmation).resolves.toBeUndefined()
         await expect(flow).resolves.toBe(true)
         await settle()
-        expect(mockShowWarnToast).toHaveBeenCalledWith('The Worker refused to remove /slow. a tab that uses this checkout is still stopping')
+        expect(mockShowInfoToast).toHaveBeenCalledWith('The Hub confirmed a close request for 3 tabs.')
+        expect(mockShowWarnToast).toHaveBeenCalledWith(expect.stringMatching(/AGENT agent-a.*AGENT agent-b.*AGENT unplaced.*The Worker refused to remove \/slow.*still stopping/s))
         expect(mockShowWarnToast).not.toHaveBeenCalledWith('/slow was kept on disk. Worker cleanup failed.')
       }
       finally {
@@ -3953,6 +3844,41 @@ describe('useTabOperations.closeTabWithAction', () => {
       expect(commit).toHaveBeenCalledTimes(2)
       mockInspectTabsClose.mockReset()
       dispose()
+    })
+  })
+
+  it.each([true, false])('blocks pre-close even when force is %s and the second proof would succeed', async (force) => {
+    await createRoot(async (dispose) => {
+      try {
+        const { view, ops } = setup()
+        publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+        const root = view.getAgentTab('agent-a')!
+        const commit = vi.fn(async () => ({ kind: 'committed' } as const))
+        getCRDTBridge()!.commit = commit
+        mockInspectTabsClose.mockResolvedValue(makeReviewedCheckout(root.id))
+        mockInspectWorktreeRemoval.mockResolvedValueOnce({
+          liveTabs: [
+            { tabType: root.type, tabId: root.id },
+          ],
+          blockedReason: 'additional directory',
+        })
+          .mockResolvedValue({ blockedReason: '' })
+        const reviewed = ops.captureWorktreeTabReview([root])
+        expect(await ops.closeReviewedWorktree({
+          workerId: 'w-1',
+          path: '/reviewed',
+          selectionId: 'proof',
+          reviewed,
+          force,
+        })).toBe(false)
+        expect(commit).not.toHaveBeenCalled()
+        expect(mockShowWarnToast).toHaveBeenCalledWith('additional directory')
+      }
+      finally {
+        mockInspectWorktreeRemoval.mockReset()
+        mockInspectTabsClose.mockReset()
+        dispose()
+      }
     })
   })
 
@@ -4229,7 +4155,7 @@ describe('useTabOperations.closeTabWithAction', () => {
         else
           expect(mockShowInfoToast).not.toHaveBeenCalled()
         if (warn)
-          expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(warn)
+          expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(warn))
         else
           expect(mockShowWarnToast).not.toHaveBeenCalled()
       }
@@ -4554,6 +4480,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       stores.metadata.patch(id, meta)
 
     const ops = useTabOperations({
+      openBrowserDraft: vi.fn(),
       view: stores.view,
       metadata: stores.metadata,
       selection: stores.selection,
@@ -4576,7 +4503,6 @@ describe('useTabOperations.closeTabWithAction', () => {
         checkMany: async () => ({ busyTabs: [], errors: [] }),
       },
       workerOnlineState: () => true,
-      onlineWorkerIds: () => ['w-1'],
       creation: createTestTabCreation(stores),
     })
     return {
@@ -4662,6 +4588,7 @@ function setupForFocusMigration() {
   const handleAgentClose = vi.fn()
   const handleTerminalClose = vi.fn()
   const ops = useTabOperations({
+    openBrowserDraft: vi.fn(),
     view,
     metadata,
     selection,
@@ -4684,7 +4611,6 @@ function setupForFocusMigration() {
       checkMany: async () => ({ busyTabs: [], errors: [] }),
     },
     workerOnlineState: () => true,
-    onlineWorkerIds: () => ['w-1'],
     creation: createTestTabCreation(stores),
   })
   return {

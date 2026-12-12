@@ -132,6 +132,22 @@ func TestPublishTab_ResolvesInsertionAndSerializesConcurrentCalls(t *testing.T) 
 	assert.Greater(t, middle.GetPublished().GetPosition(), first.GetPublished().GetPosition())
 	assert.Less(t, middle.GetPublished().GetPosition(), last.GetPublished().GetPosition())
 	assert.Len(t, manager.Materialized(crdt.SubscriberFilter{}).GetTabs(), 3)
+	insert := func(tab, anchor string, where leapmuxv1.TabInsertion) *leapmuxv1.PublishTabResponse {
+		req := publicationRequest(tab)
+		req.Creation.Placement.RelativeTabId = anchor
+		req.Creation.Placement.Insertion = where
+		reply, err := manager.PublishTab(t.Context(), "worker", req, nil)
+		require.NoError(t, err)
+		return reply
+	}
+	require.NotNil(t, insert("missing", "unknown", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER).GetRejected())
+	require.NotNil(t, insert("second", "first", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER).GetPublished())
+	require.NotNil(t, insert("third", "middle", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE).GetPublished())
+	tabs := manager.Materialized(crdt.SubscriberFilter{}).GetTabs()
+	require.Len(t, tabs, 5)
+	for _, pair := range [][2]string{{"first", "second"}, {"second", "third"}, {"third", "middle"}, {"middle", "last"}} {
+		assert.Less(t, tabs[pair[0]].GetPosition().GetValue(), tabs[pair[1]].GetPosition().GetValue())
+	}
 }
 
 func TestPublishTab_FirstLeafUsesVisibleGridOrder(t *testing.T) {

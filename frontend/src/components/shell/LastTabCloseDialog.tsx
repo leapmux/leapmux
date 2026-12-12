@@ -50,6 +50,11 @@ export type LastTabCloseChoice
     | { kind: 'schedule-delete', expectedHeadCommit: string, force: boolean, reviewedForceReasons: string[] }
 
 export interface LastTabConfirmState extends InspectLastTabCloseResponse {
+  keep?: (pin: boolean) => Promise<void>
+  alreadyPinned?: boolean
+  pinPending?: boolean
+  retryBatchId?: string | undefined
+  pinError?: string | undefined
   workerId: string
   tabId: string
   tabType: TabTypeT
@@ -90,6 +95,9 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
 
   const isWorktree = () => props.state.target === LastTabCloseTarget.WORKTREE
   const [pushPending, setPushPending] = createSignal(false)
+  const [pinChoice, setPinChoice] = createSignal<LastTabConfirmState['resolve']>()
+  const pinChecked = () => pinChoice() === props.state.resolve || !!props.state.retryBatchId
+  const pinBusy = () => !!props.state.pinPending || !!props.state.retryBatchId
 
   // One predicate for the Delete button and for the notice that explains why it
   // is unavailable, THROUGH `isWorktree()` like every other site. Reading the
@@ -163,7 +171,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   }
 
   const handleScheduleDelete = () => {
-    if (pushPending() || removalBlockedReason() || (requiresForce() && !forceConfirm.confirmed()))
+    if (pushPending() || pinBusy() || removalBlockedReason() || (requiresForce() && !forceConfirm.confirmed()))
       return
     // The state follows every refreshed inspection (onStatusRefreshed), so the
     // pin is the commit of the response that the user saw last.
@@ -178,8 +186,12 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
     props.onDismiss()
   }
   const handleCloseAnyway = () => {
-    if (pushPending())
+    if (pushPending() || props.state.pinPending)
       return
+    if (props.state.keep) {
+      void props.state.keep(pinChecked())
+      return
+    }
     props.state.resolve({ kind: 'close-anyway' })
     props.onDismiss()
   }
@@ -263,6 +275,21 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
         <Show when={props.state.errorHint}>
           <div class={warningText}>{props.state.errorHint}</div>
         </Show>
+        <Show when={props.state.keep}>
+          <p>Close anyway keeps the files on disk.</p>
+          <Show when={!props.state.alreadyPinned} fallback={<p>Pinned in this workspace</p>}>
+            <label>
+              <input
+                type="checkbox"
+                checked={pinChecked()}
+                disabled={pushPending() || pinBusy()}
+                onChange={e => setPinChoice(() => e.currentTarget.checked ? props.state.resolve : undefined)}
+              />
+              Pin checkout in this workspace
+            </label>
+          </Show>
+          <Show when={props.state.pinError}>{error => <p role="alert">{error()}</p>}</Show>
+        </Show>
       </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" onClick={handleCancel} disabled={pushPending()}>
@@ -277,6 +304,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             workingDir={props.state.workingDir}
             gitState={props.state.gitState}
             onPushed={refreshStatus}
+            disabled={pinBusy()}
             onPendingChange={setPushPending}
           />
         </Show>
@@ -297,7 +325,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
               rather than twice. */}
           <ConfirmButton
             data-variant="danger"
-            disabled={pushPending() || Boolean(removalBlockedReason()) || (requiresForce() && !forceConfirm.confirmed())}
+            disabled={pushPending() || pinBusy() || Boolean(removalBlockedReason()) || (requiresForce() && !forceConfirm.confirmed())}
             {...(requiresForce()
               ? { confirmLabel: 'Confirm force delete?' }
               : {})}
@@ -316,8 +344,12 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
               : 'Delete worktree'}
           </ConfirmButton>
         </Show>
-        <ConfirmButton data-variant="danger" onClick={handleCloseAnyway} disabled={pushPending()}>
-          Close anyway
+        <ConfirmButton data-variant="danger" onClick={handleCloseAnyway} disabled={pushPending() || props.state.pinPending}>
+          {props.state.retryBatchId
+            ? 'Retry pin change'
+            : props.state.pinError && !pinChecked() && !props.state.alreadyPinned
+              ? 'Close without pinning'
+              : 'Close anyway'}
         </ConfirmButton>
       </footer>
     </Dialog>

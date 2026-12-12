@@ -44,6 +44,8 @@ interface BaseDialogState {
  * written twice.
  */
 interface AgentDialogState extends BaseDialogState {
+  scratch?: boolean
+  invalidDirectories?: boolean
   noProviders: boolean
   sessionIdError: string | null
 }
@@ -90,17 +92,20 @@ export function isGitModeInvalid(intent: GitModeIntent | undefined): boolean {
 // submission, missing worker selection, blank working directory, an empty or
 // over-long title, or an invalid git-mode payload always disables submit
 // regardless of the dialog-specific checks layered on top.
-function isBaseDialogInvalid(state: BaseDialogState): boolean {
+function isBaseDialogInvalid(state: BaseDialogState, scratch = false): boolean {
   return state.submitting
     || !!state.blockedReason
     || !state.workerId
-    || !state.workingDir.trim()
+    || (scratch
+      ? !!state.workingDir || (!!state.git && state.git.mode !== GitMode.Current)
+      : !state.workingDir.trim())
     || !!state.titleError
     || isGitModeInvalid(state.git)
 }
 
 export function isAgentCreateDisabled(state: AgentDialogState): boolean {
-  return isBaseDialogInvalid(state)
+  return isBaseDialogInvalid(state, state.scratch)
+    || !!state.invalidDirectories
     || state.noProviders
     || !!state.sessionIdError
 }

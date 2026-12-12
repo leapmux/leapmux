@@ -36,6 +36,8 @@ var workerAuthRoutes = map[string]struct{}{
 	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                     {},
 	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:           {},
 	leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure:          {},
+	leapmuxv1connect.WorkerConnectorServiceReserveCheckoutPinProcedure:             {},
+	leapmuxv1connect.WorkerConnectorServiceCheckPinRetirementProcedure:             {},
 	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:             {},
 	leapmuxv1connect.WorkerConnectorServicePlaceNativeAgentTabProcedure:            {},
 	leapmuxv1connect.WorkerConnectorServiceRetireNativeAgentTabsProcedure:          {},

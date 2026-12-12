@@ -108,6 +108,13 @@ message FloatingWindowRecord {
 message WorkspaceContentsRecord {
   string workspace_id = 1;
   string root_node_id = 2;  // SET-ONCE at workspace creation
+  map<string, CheckoutPin> pins = 3;
+}
+
+message CheckoutPin {
+  string worker_id = 1;
+  HLC added_at = 2;
+  HLC removed_at = 3;
 }
 
 // UserCrdtState is the full materialized state for one user. Stored as

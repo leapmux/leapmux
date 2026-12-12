@@ -50,7 +50,7 @@ func useSwappedKeystore(t *testing.T, ctx context.Context, st store.TestableStor
 }
 
 func (s *Suite) testEncryptionAtRest(t *testing.T) {
-	t.Run("no plaintext on disk across all 15 tables", func(t *testing.T) {
+	t.Run("no plaintext on disk across encrypted tables", func(t *testing.T) {
 		st := s.NewStore(t)
 		now := time.Now().UTC().Truncate(time.Second)
 
@@ -166,6 +166,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		gotWS, err := st.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, wsTitleNeedle, gotWS.Title)
+		original := addNeedle("workspace_creation_requests", "original_title", "needle-creation-original-title")
+		require.NoError(t, saveCreation(st, store.WorkspaceCreationRequest{OwnerUserID: uid, RequestID: id.Generate(), WorkspaceID: wsID, OriginalTitle: original}))
 
 		// Edge case: empty workspace title "".
 		emptyWSID := id.Generate()
@@ -533,7 +535,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		}
 	})
 
-	t.Run("key rotation and key maintenance across all 14 persistent tables and 1 transient table", func(t *testing.T) {
+	t.Run("key rotation and key maintenance across persistent and transient tables", func(t *testing.T) {
 		st := s.NewStore(t)
 		now := time.Now().UTC().Truncate(time.Second)
 
@@ -541,7 +543,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 
 		stV1 := useSwappedKeystore(t, ctx, st, ksV1, now)
 
-		// Seed 1 row in each of the 14 persistent tables under v1.
+		// Seed 1 row in each persistent table under v1.
 		userID := id.Generate()
 		uid := userid.MustNew(userID)
 		require.NoError(t, stV1.Users().Create(ctx, store.CreateUserParams{
@@ -581,6 +583,8 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			OwnerUserID: uid,
 			Title:       "rot-workspace",
 		}))
+		receipt := store.WorkspaceCreationRequest{OwnerUserID: uid, RequestID: id.Generate(), WorkspaceID: wsID, OriginalTitle: "rot-original"}
+		require.NoError(t, saveCreation(stV1, receipt))
 
 		secID := id.Generate()
 		require.NoError(t, stV1.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
@@ -768,6 +772,9 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		ws, err := stV2.Workspaces().GetByID(ctx, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, "rot-workspace", ws.Title)
+		gotReceipt, err := stV2.Workspaces().WorkspaceCreation(ctx, uid, receipt.RequestID)
+		require.NoError(t, err)
+		assert.Equal(t, &receipt, gotReceipt)
 
 		sec, err := stV2.WorkspaceSections().GetByID(ctx, secID)
 		require.NoError(t, err)

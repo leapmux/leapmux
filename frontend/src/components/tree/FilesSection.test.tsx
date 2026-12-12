@@ -9,6 +9,7 @@ import { workerFile } from '~/api/workerRpc'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { localStorageGet, localStorageSet, PREFIX_FILES_SORT_ORDER } from '~/lib/browserStorage'
 import { DEFAULT_FILE_SORT_ORDER } from '~/lib/fileSort'
+import { pickMenuValue } from '~/test-support/menu'
 import { findTreeRowByName, makeDirFixture } from '~/test-support/treeTestHelpers'
 import { FilesSection, FilesSectionHeaderActions } from './FilesSection'
 
@@ -728,4 +729,26 @@ describe('FilesSection directory reveal', () => {
     expect(document.activeElement).toBe(findTreeRowByName('workflows'))
     expect(findTreeRowByName('workflows')).toHaveAttribute('data-reveal-cue', 'true')
   })
+})
+
+it('offers only the primary and additional roots of this agent for inspection', () => {
+  const choose = vi.fn()
+  render(() => (
+    <FilesSection
+      workerId={WORKER_ID}
+      workingDir={WORKING_DIR}
+      homeDir="/home"
+      flavor="posix"
+      fileTreePath="/repo"
+      onFileSelect={vi.fn()}
+      gitStatusStore={fakeGitStore([])}
+      hasActiveFileTab={false}
+      roots={{
+        paths: ['/repo', '/other dir'],
+        choose,
+      }}
+    />
+  ))
+  pickMenuValue('files-root', '/other dir')
+  expect(choose).toHaveBeenCalledExactlyOnceWith('/other dir')
 })

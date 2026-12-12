@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { render, screen, within } from '@solidjs/testing-library'
@@ -7,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { sessionStorageClearForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { withTestBridge } from '~/test-support/crdtBridge'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
 
@@ -38,6 +41,7 @@ vi.mock('./WorkspaceTabTree', () => ({
 function noop() {}
 
 interface RenderOptions {
+  pins?: CheckoutPinsStore
   onSelect?: (workspaceId: string) => void
   renamingWorkspaceId?: string | null
   workspaceIds?: readonly string[]
@@ -56,7 +60,7 @@ function renderContent(options: RenderOptions = {}) {
   const activeWorkspaceId = options.activeWorkspaceId ?? (() => null)
   const getTabsForWorkspace = options.getTabsForWorkspace ?? (() => [])
 
-  render(() => (
+  const content = () => (
     <WorkspaceSectionContent
       workspaces={workspaces}
       sectionId="section-1"
@@ -84,12 +88,44 @@ function renderContent(options: RenderOptions = {}) {
       isWorkerStreamOnline={() => true}
       repoGitStore={createRepoGitStore()}
     />
-  ))
+  )
+  render(() => options.pins
+    ? <CheckoutPinsContext.Provider value={options.pins}>{content()}</CheckoutPinsContext.Provider>
+    : content())
 }
 
 describe('WorkspaceSectionContent', () => {
-  it('keeps the chevron at the indent edge and puts the drag grip after the title', () => {
+  it('binds an unresolved edit to its workspace and its exact batch', () => withTestBridge(() => {
+    const retryPinEdit = vi.fn(async () => ({ kind: 'committed' as const }))
+    const pins = createCheckoutPinsStore({
+      online: () => false,
+      visible: () => true,
+      repoGit: createRepoGitStore(),
+      retryPinEdit,
+      retryablePinEdits: () => [
+        { workspaceId: 'ws-1', batchId: 'retained' },
+        { workspaceId: 'ws-2', batchId: 'sibling' },
+      ],
+    })
+    const onSelect = vi.fn()
+    renderContent({ pins, onSelect })
+    screen.getByRole('button', { name: 'Retry pin change' }).click()
+    expect(retryPinEdit).toHaveBeenCalledExactlyOnceWith('retained')
+    expect(onSelect).not.toHaveBeenCalled()
+  }))
+
+  it('reserves an empty disclosure column without a false control', () => {
     renderContent()
+    expect(screen.queryByTestId('workspace-chevron-ws-1')).toBeNull()
+    expect(screen.getByTestId('workspace-title').closest('button')).not.toBeNull()
+  })
+
+  it('keeps the chevron at the indent edge and puts the drag grip after the title', () => {
+    renderContent({
+      getTabsForWorkspace: id => [
+        agentTab('a', id),
+      ],
+    })
 
     const row = screen.getByTestId('workspace-item-ws-1')
     const chevron = within(row).getByTestId('workspace-chevron-ws-1')
@@ -98,6 +134,25 @@ describe('WorkspaceSectionContent', () => {
 
     expect(chevron.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
     expect(title.compareDocumentPosition(grip) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  })
+
+  it('toggles disclosure with Space on a title without selecting the workspace', () => {
+    const onSelect = vi.fn()
+    renderContent({
+      onSelect,
+      getTabsForWorkspace: id => [
+        agentTab('agent', id),
+      ],
+    })
+    const label = screen.getByTestId('workspace-title').closest('button')!
+    const toggle = screen.getByTestId('workspace-chevron-ws-1')
+    for (const state of ['true', 'false']) {
+      const key = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+      label.dispatchEvent(key)
+      expect(key.defaultPrevented).toBe(true)
+      expect(toggle).toHaveAttribute('aria-expanded', state)
+    }
+    expect(onSelect).not.toHaveBeenCalled()
   })
 
   it('selects the workspace through a click on its title, which carries the title test id', () => {
@@ -111,7 +166,12 @@ describe('WorkspaceSectionContent', () => {
   })
 
   it('keeps the drag grip after the rename input', () => {
-    renderContent({ renamingWorkspaceId: 'ws-1' })
+    renderContent({
+      renamingWorkspaceId: 'ws-1',
+      getTabsForWorkspace: id => [
+        agentTab('a', id),
+      ],
+    })
 
     const row = screen.getByTestId('workspace-item-ws-1')
     const chevron = within(row).getByTestId('workspace-chevron-ws-1')

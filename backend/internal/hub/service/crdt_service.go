@@ -99,6 +99,7 @@ func (s *CRDTService) SubmitOps(
 		PrincipalID:             user.ID.String(),
 		OriginClient:            user.ID.String(),
 		WorkerScope:             submitWorkerBound(user, workerScope),
+		CanEditCheckoutPins:     !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE),
 		CanCloseArtifactViewers: canCloseArtifactViewers(user),
 		TabAuthorization:        tabAuthorization,
 	})

@@ -312,6 +312,33 @@ CREATE TABLE workspaces (
 CREATE INDEX idx_workspaces_owner_live ON workspaces(owner_user_id, deleted_at);
 CREATE INDEX idx_workspaces_deleted_at ON workspaces(deleted_at);
 
+CREATE TABLE workspace_creation_keys (
+    owner_user_id VARCHAR(255) NOT NULL,
+    request_id VARCHAR(255) NOT NULL,
+    PRIMARY KEY (owner_user_id, request_id),
+    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+) COLLATE=utf8mb4_bin;
+
+CREATE TABLE workspace_creation_requests (
+    owner_user_id VARCHAR(255) NOT NULL,
+    request_id VARCHAR(255) NOT NULL,
+    workspace_id VARCHAR(255) NOT NULL,
+    section_id VARCHAR(255) NOT NULL,
+    original_title BLOB NOT NULL,
+    PRIMARY KEY (owner_user_id, request_id),
+    FOREIGN KEY (owner_user_id, request_id) REFERENCES workspace_creation_keys(owner_user_id, request_id) ON DELETE CASCADE,
+    FOREIGN KEY (workspace_id, owner_user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+) COLLATE=utf8mb4_bin;
+
+CREATE TABLE checkout_pin_reservations (
+    pin_id VARCHAR(255) PRIMARY KEY,
+    owner_user_id VARCHAR(255) NOT NULL,
+    worker_id VARCHAR(255) NOT NULL,
+    expires_ms BIGINT NOT NULL,
+    FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE
+) COLLATE=utf8mb4_bin;
+CREATE INDEX idx_pin_expiry ON checkout_pin_reservations(expires_ms);
+
 -- Workspace-to-section placements. Workspace access is owner-only, so a
 -- workspace has at most one placement, keyed by workspace_id. The two
 -- composite foreign keys make a placement whose user differs from the
@@ -813,6 +840,9 @@ DROP TABLE IF EXISTS layout_event_heads;
 DROP TABLE IF EXISTS user_op_batches;
 DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
+DROP TABLE IF EXISTS checkout_pin_reservations;
+DROP TABLE IF EXISTS workspace_creation_requests;
+DROP TABLE IF EXISTS workspace_creation_keys;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
 DROP TABLE IF EXISTS workers;

@@ -93,6 +93,25 @@ function renderDialog(
 }
 
 describe('LastTabCloseDialog', () => {
+  it('leaves cancellation available but excludes Push, Keep and Delete while a pin is pending', () => {
+    const state = makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/wt',
+      worktreeId: 'id',
+      canPush: true,
+      unpushedCommitCount: 1,
+      keep: vi.fn(),
+      pinPending: true,
+    })
+    renderDialog(state)
+    expect(screen.getByRole('checkbox', { name: 'Pin checkout in this workspace' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Push' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Delete worktree/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Close anyway/ })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
+  })
+
   it('renders the worktree variant with its directory and a Delete worktree button', () => {
     renderDialog(makeState({
       target: LastTabCloseTarget.WORKTREE,

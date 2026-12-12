@@ -646,3 +646,20 @@ describe('isChangeBranchSubmitDisabled', () => {
     })
   })
 })
+
+describe('explicit Scratch', () => {
+  it('separates incomplete directory selection from a fresh Scratch allocation', () => {
+    const common = {
+      workerId: 'worker',
+      workingDir: '',
+      noProviders: false,
+      sessionIdError: null,
+      titleError: null,
+      submitting: false,
+    }
+    expect(isAgentCreateDisabled(common)).toBe(true)
+    expect(isAgentCreateDisabled({ ...common, scratch: true })).toBe(false)
+    expect(isAgentCreateDisabled({ ...common, scratch: true, workingDir: '/src' })).toBe(true)
+    expect(isAgentCreateDisabled({ ...common, workingDir: '/src', invalidDirectories: true })).toBe(true)
+  })
+})

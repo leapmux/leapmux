@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -10,7 +11,120 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func saveCreation(st store.Store, receipt store.WorkspaceCreationRequest) error {
+	return st.RunInTransaction(ctx, func(tx store.Store) error {
+		return tx.Workspaces().SaveWorkspaceCreation(ctx, receipt)
+	})
+}
+
 func (s *Suite) testWorkspaces(t *testing.T) {
+	t.Run("creation receipts belong to one owner and survive rename", func(t *testing.T) {
+		st := s.NewStore(t)
+		ws := st.Workspaces()
+		var receipts []store.WorkspaceCreationRequest
+		for _, title := range []string{"first", "second"} {
+			owner := SeedUser(t, st, title)
+			uid := userid.MustNew(owner.ID)
+			receipt := store.WorkspaceCreationRequest{OwnerUserID: uid, RequestID: "same", WorkspaceID: SeedWorkspace(t, st, owner.ID, title), SectionID: "section", OriginalTitle: title}
+			_, err := ws.WorkspaceCreation(ctx, uid, "same")
+			require.ErrorIs(t, err, store.ErrNotFound)
+			aborted := errors.New("abort creation")
+			err = st.RunInTransaction(ctx, func(tx store.Store) error {
+				if err := tx.Workspaces().SaveWorkspaceCreation(ctx, receipt); err != nil {
+					return err
+				}
+				return aborted
+			})
+			require.ErrorIs(t, err, aborted)
+			_, err = ws.WorkspaceCreation(ctx, uid, "same")
+			require.ErrorIs(t, err, store.ErrNotFound)
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			for range 2 {
+				go func() {
+					<-start
+					results <- saveCreation(st, receipt)
+				}()
+			}
+			close(start)
+			a, b := <-results, <-results
+			if a != nil {
+				a, b = b, a
+			}
+			require.NoError(t, a)
+			require.ErrorIs(t, b, store.ErrConflict)
+			got, err := ws.WorkspaceCreation(ctx, uid, "same")
+			require.NoError(t, err)
+			require.Equal(t, &receipt, got)
+			_, err = ws.Rename(ctx, store.RenameWorkspaceParams{OwnerUserID: uid, ID: receipt.WorkspaceID, Title: "changed"})
+			require.NoError(t, err)
+			receipts = append(receipts, receipt)
+		}
+		for i, want := range receipts {
+			mismatched := want
+			mismatched.RequestID = "foreign"
+			mismatched.WorkspaceID = receipts[1-i].WorkspaceID
+			require.Error(t, saveCreation(st, mismatched))
+			_, err := ws.WorkspaceCreation(ctx, want.OwnerUserID, mismatched.RequestID)
+			require.ErrorIs(t, err, store.ErrNotFound)
+			got, err := ws.WorkspaceCreation(ctx, want.OwnerUserID, "same")
+			require.NoError(t, err)
+			assert.Equal(t, &want, got)
+		}
+		_, err := ws.WorkspaceCreation(ctx, userid.UserID{}, "same")
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		require.ErrorIs(t, saveCreation(st, store.WorkspaceCreationRequest{}), store.ErrInvalidArgument)
+	})
+
+	t.Run("reservations expire and can be consumed once", func(t *testing.T) {
+		st := s.NewStore(t)
+		ws := st.Workspaces()
+		uid := userid.MustNew(SeedUser(t, st, "pin-owner").ID)
+		other := userid.MustNew(SeedUser(t, st, "other-owner").ID)
+		live := store.PinReservation{OwnerUserID: uid, WorkerID: "worker", PinID: "live", ExpiresMS: 1 << 40}
+		expired := store.PinReservation{OwnerUserID: uid, WorkerID: "worker", PinID: "expired", ExpiresMS: 100}
+		require.NoError(t, ws.ReservePin(ctx, live))
+		require.ErrorIs(t, ws.ReservePin(ctx, live), store.ErrConflict)
+		require.NoError(t, ws.ReservePin(ctx, expired))
+		pins, err := ws.LivePinReservations(ctx, uid, "worker", nil, 100)
+		require.NoError(t, err)
+		require.Empty(t, pins)
+		ids := []string{"expired", "live", "unknown"}
+		pins, err = ws.LivePinReservations(ctx, uid, "worker", ids, 100)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"live"}, pins)
+		pins, err = ws.LivePinReservations(ctx, other, "worker", ids, 100)
+		require.NoError(t, err)
+		require.Empty(t, pins)
+		pins, err = ws.LivePinReservations(ctx, uid, "other", ids, 100)
+		require.NoError(t, err)
+		require.Empty(t, pins)
+		consume := func(p store.PinReservation, want bool) {
+			t.Helper()
+			got, err := ws.ConsumePin(ctx, p)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		}
+		consume(expired, false)
+		consume(live, false)
+		live.ExpiresMS = 100
+		wrong := live
+		wrong.OwnerUserID = other
+		consume(wrong, false)
+		wrong = live
+		wrong.WorkerID = "other"
+		consume(wrong, false)
+		require.NoError(t, ws.ExpirePinReservations(ctx, 100))
+		expired.ExpiresMS = 0
+		consume(expired, false)
+		consume(live, true)
+		consume(live, false)
+		require.ErrorIs(t, ws.ReservePin(ctx, store.PinReservation{}), store.ErrInvalidArgument)
+		_, err = ws.ConsumePin(ctx, store.PinReservation{})
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+		_, err = ws.LivePinReservations(ctx, userid.UserID{}, "worker", ids, 100)
+		require.ErrorIs(t, err, store.ErrInvalidArgument)
+	})
 	// Every ownership predicate here is a `WHERE owner_user_id = ?` bind, and a
 	// zero caller id unwraps to "" -- which does NOT fail to match, it matches
 	// every blank-owner row. TWO independent things stop that, and this pins

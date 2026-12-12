@@ -1,3 +1,4 @@
+import type { DraftTabStore } from './draftTabs.store'
 import type { CrdtOp } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import type { CRDTBridge } from '~/lib/crdt'
 import { NodeKind } from '~/generated/proto/leapmux/v1/user_crdt_pb'
@@ -18,7 +19,8 @@ import {
   tombstoneFloatingWindow,
   withBridgeAndState,
 } from '~/lib/crdt'
-import { buildCloseSubtreeOps, buildCloseTileOps, buildReplaceNonRootGridWithLeafOps } from './tileOps'
+import { emitCloseTile, emitReplaceGridWithLeaf, remapRemovedLeaves, submitLayout } from './layoutOps'
+import { buildCloseSubtreeOps } from './tileOps'
 
 /**
  * floatingWindowOps owns the CRDT op-batch builders for floating-
@@ -85,7 +87,7 @@ export function emitAddFloatingWindow(
  * Tombstones every live tab in the subtree, then every non-root
  * descendant leaves-first, then the root, then the window.
  */
-export function emitRemoveFloatingWindow(bridge: CRDTBridge, windowId: string): void {
+export function emitRemoveFloatingWindow(bridge: CRDTBridge, windowId: string, drafts?: DraftTabStore, destination?: string): void {
   withBridgeAndState(bridge, (ctx, state) => {
     const fw = state.floatingWindows[windowId]
     if (!fw || !hlcIsZero(fw.tombstoneAt))
@@ -95,7 +97,9 @@ export function emitRemoveFloatingWindow(bridge: CRDTBridge, windowId: string): 
       ? buildCloseSubtreeOps(ctx, state, rootId, { tombstoneRoot: true })
       : []
     ops.push(tombstoneFloatingWindow(ctx, windowId))
-    bridge.enqueue(newBatch(ops))
+    submitLayout(bridge, ops, drafts, destination
+      ? remapRemovedLeaves(ops, destination)
+      : new Map())
   }, undefined as void)
 }
 
@@ -141,22 +145,10 @@ export function emitUpdateOpacity(bridge: CRDTBridge, windowId: string, opacity:
  * root, the caller must use `emitRemoveFloatingWindow` instead — the
  * validator rejects `root_node_protected` for direct root tombstones.
  */
-export function emitFwCloseTile(bridge: CRDTBridge, tileId: string): void {
-  withBridgeAndState(bridge, (ctx, state) => {
-    bridge.enqueue(newBatch(buildCloseTileOps(ctx, state, tileId)))
-  }, undefined as void)
-}
+export const emitFwCloseTile = emitCloseTile
 
-/**
- * replaceGridWithLeaf on an inner-tree grid.
- */
-export function emitFwReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string): string | null {
-  return withBridgeAndState(bridge, (ctx, state) => {
-    const parentId = parentOf(state, gridId)
-    if (parentId === '')
-      return null
-    const { ops, newLeafId } = buildReplaceNonRootGridWithLeafOps(ctx, state, gridId, parentId)
-    bridge.enqueue(newBatch(ops))
-    return newLeafId
-  }, null)
+export function emitFwReplaceGridWithLeaf(bridge: CRDTBridge, gridId: string, drafts?: DraftTabStore): string | null {
+  return withBridgeAndState(bridge, (_, state) => parentOf(state, gridId) === ''
+    ? null
+    : emitReplaceGridWithLeaf(bridge, gridId, drafts), null)
 }

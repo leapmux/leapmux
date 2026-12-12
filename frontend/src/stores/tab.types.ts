@@ -100,6 +100,8 @@ export interface BaseTab {
  * tab is the single source of truth for every per-agent reader.
  */
 export interface AgentTab extends BaseTab {
+  scratchId?: string | undefined
+  additionalDirs?: string[] | undefined
   type: TabType.AGENT
   agentProvider?: AgentProvider | undefined
   agentStatus?: AgentStatus | undefined

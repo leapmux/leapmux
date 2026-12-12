@@ -10,8 +10,8 @@ import { channelManager } from '~/api/workerRpc'
 import { CLOSE_REASON_TOO_MANY_CONNECTIONS } from '~/generated/contracts/wire'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { HLCSchema, TabRecordSchema, UserCrdtStateSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
-import { OpBatchSchema, SubmitOpsResponseSchema, WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
-import { KEY_CLIENT_ID, sessionStorageSet, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { OpBatchSchema, ResumeDeltaSchema, SubmitOpsResponseSchema, WatchUserEventSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
+import { KEY_CLIENT_ID, resetBrowserStorageForTests, sessionStorageSet, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { getCRDTBridge, PendingOpsManager, setCRDTBridge } from '~/lib/crdt'
 import { fullCheckpointDelta } from '~/lib/crdt/checkpointChunks'
 import { CHECKPOINT_OP_LOG_THRESHOLD } from '~/lib/crdt/checkpointRecorder'
@@ -25,6 +25,9 @@ import {
   writeCheckpointAndTruncateOpLog,
 } from '~/lib/crdt/checkpointStore'
 
+import { HLCClock } from '~/lib/crdt/hlc'
+import { addCheckoutPin, generateId, newBatch } from '~/lib/crdt/ops'
+import { stageCheckoutPinBatch } from '~/lib/crdt/outbox'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { deferred } from '~/test-support/async'
 import { createOpLogAppender } from '~/test-support/opLog'
@@ -46,6 +49,7 @@ const opLog = createOpLogAppender()
 // suite has no business driving -- stub it out and expose the gate so the tests
 // can observe exactly what `hydrated` does.
 const userEventsSpy = vi.hoisted(() => ({
+  setBootstrapped: null as null | ((ready: boolean) => void),
   ready: null as null | (() => boolean),
   // Captured so a test can fire a terminal close and assert WHICH message the
   // runtime chose. The hook itself already carries the close reason to here;
@@ -75,8 +79,10 @@ vi.mock('./useUserEvents', () => ({
     userEventsSpy.onWorkspaceLifecycleChanged = opts.onWorkspaceLifecycleChanged ?? null
     userEventsSpy.userId = opts.userId
     userEventsSpy.pending = opts.pending
+    const [bootstrapped, setBootstrapped] = createSignal(false)
+    userEventsSpy.setBootstrapped = setBootstrapped
     return {
-      bootstrapped: () => false,
+      bootstrapped,
       clock: () => null,
       reconnect: () => {},
       relayId: () => 0,
@@ -321,6 +327,58 @@ describe('useCrdtRuntime hydration gate', () => {
     _resetCheckpointStoreForTest()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it.each(['initial', 'delta'])('restores pins once after accepting the %s bootstrap', async (mode) => {
+    const account = accountOf('user-a')
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('user-a')
+    const workspaceId = generateId()
+    const batch = newBatch([
+      addCheckoutPin({
+        clock: new HLCClock(CLIENT),
+        originClientId: CLIENT,
+      }, workspaceId, generateId(), generateId()),
+    ])
+    batch.epoch = 1n
+    expect(await stageCheckoutPinBatch(batch).durable).toBe(true)
+    const submit = vi.spyOn(userCRDTClient, 'submitOps').mockRejectedValue(new Error('offline'))
+    const h = mountRuntime(() => account)
+    try {
+      await settleUntil(() => userEventsSpy.ready!())
+      const pending = userEventsSpy.pending!()!
+      const snapshot = create(UserCrdtStateSchema, {
+        userId: 'user-a',
+        currentEpoch: 1n,
+        workspaces: {
+          [workspaceId]: { workspaceId, rootNodeId: 'root' },
+        },
+      })
+      pending.bootstrap({ ...snapshot, maxHlc: WM })
+      if (mode === 'delta')
+        pending.applyDelta(create(ResumeDeltaSchema, { currentEpoch: 1n, maxHlc: WM }))
+      expect(submit).not.toHaveBeenCalled()
+      expect(pending.state.pendingBatches).toEqual([])
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout'],
+      })
+      userEventsSpy.setBootstrapped!(true)
+      await vi.waitFor(() => expect(pending.state.pendingBatches).toHaveLength(1))
+      userEventsSpy.setBootstrapped!(false)
+      userEventsSpy.setBootstrapped!(true)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(submit).toHaveBeenCalledTimes(6)
+      expect(h.runtime.retryablePinEdits()).toEqual([
+        { batchId: batch.batchId, workspaceId },
+      ])
+      h.endAccount(account)
+      expect(h.runtime.retryablePinEdits()).toEqual([])
+    }
+    finally {
+      vi.useRealTimers()
+      h.dispose()
+      resetBrowserStorageForTests()
+    }
   })
 
   // Regression guard for a hydration-invalidation token compared against the

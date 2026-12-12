@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -19,6 +21,26 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
+
+func TestWorkspaceTemplateDirectories(t *testing.T) {
+	t.Parallel()
+	for _, fields := range []string{"working_dir: ''", "working_dir: null", "working_dir: 42", "scratch: 'true'", "scratch: null", "scratch: true, working_dir: /a", "scratch: true, worktree: topic", "additional_dirs: [/b]", "additional_dirs: null", "working_dir: /a, additional_dirs: [3]", "working_dir: /a, additional_dirs: [/b,/b]", "working_dir: /a, additional_dirs: [/a]", "working_dir: /a, additional_dirs: [' ']"} {
+		_, err := parseWorkspaceTemplate([]byte("tabs: [{type: agent}, {type: agent, " + fields + "}]"))
+		require.Error(t, err, fields)
+	}
+	for _, bad := range []string{"{type: terminal, scratch: false}", "{type: file, path: /a, additional_dirs: []}"} {
+		_, err := parseWorkspaceTemplate([]byte("tabs: [" + bad + "]"))
+		require.Error(t, err)
+	}
+	for _, raw := range []string{"tabs: [{type: agent, scratch: true}, {type: agent, working_dir: /a, additional_dirs: ['/b,c', '/d e ']}]", `{"tabs":[{"type":"agent","scratch":true},{"type":"agent","working_dir":"/a","additional_dirs":["/b,c","/d e "]}]}`} {
+		tmpl, err := parseWorkspaceTemplate([]byte(raw))
+		require.NoError(t, err)
+		data, err := json.Marshal(tmpl)
+		require.NoError(t, err)
+		require.Contains(t, string(data), `"scratch":true`)
+		require.Contains(t, string(data), `"additional_dirs":["/b,c","/d e "]`)
+	}
+}
 
 func TestParseWorkspaceTemplate_RejectsUnknownFields(t *testing.T) {
 	cases := []struct {
@@ -318,6 +340,25 @@ func (d *exportPayloadDispatcher) DispatchWith(_ context.Context, _ channel.Call
 			},
 		},
 	})
+}
+
+func TestWorkspaceExportScratchOmitsLocalDetails(t *testing.T) {
+	root, agentID := fullTestID("root"), fullTestID("scratch")
+	state := newStateBuilder().workspace("ws-1", root).leafNode(root, "", "a0").tabOnWorker(agentID, root, "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).st
+	hub := &recordingHub{workers: workerRows("worker-A"), materialized: state}
+	startSpawnIPC(t, hub, &codedWorkerDispatcher{fn: func(method string, _ []byte) (proto.Message, error) {
+		if method != leapmuxv1connect.WorkerAgentServiceListAgentsProcedure {
+			return nil, assert.AnError
+		}
+		return &leapmuxv1.ListAgentsResponse{Agents: []*leapmuxv1.AgentInfo{{Id: agentID, WorkerId: "worker-A", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ScratchId: "private", WorkingDir: "/scratch/private"}}}, nil
+	}})
+	data := runControl(t, "workspace", "export", "id:ws-1").Data(t)
+	tabs := data["tabs"].([]any)
+	require.Len(t, tabs, 1)
+	tab := tabs[0].(map[string]any)
+	require.Equal(t, true, tab["scratch"])
+	require.NotContains(t, tab, "working_dir")
+	require.NotContains(t, tab, "scratch_id")
 }
 
 func TestWorkspaceExport_UsesCRDTSnapshotAndSingleWorkerPass(t *testing.T) {

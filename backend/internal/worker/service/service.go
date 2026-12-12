@@ -86,6 +86,8 @@ type Service struct {
 	// while removing the swapped-argument one.
 	Config
 
+	scratchMu           sync.Mutex
+	scratchBaseID       worktreeDirectoryID
 	creations           *tabCreationCoordinator
 	archiveObservations archiveObservationTracker
 	semanticEvents      semanticEventCapture
@@ -114,6 +116,8 @@ type Service struct {
 	startBackgroundAgentFn func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error)
 	startTerminalFn        func(context.Context, terminal.Options, terminal.OutputHandler, terminal.ExitHandler) error
 	scanTerminalProcesses  func(context.Context, []string) ([]terminal.TerminalProcesses, error)
+	// commitCreationFn lets tests lose the response after SQLite commits.
+	commitCreationFn func(*sql.Tx) error
 	// beforeAgentCloseTeardownFn holds a close after admission closes in tests.
 	beforeAgentCloseTeardownFn func(string)
 	// beforeAgentRetirementFn holds a close before the subtree transaction in tests.
@@ -741,6 +745,8 @@ type Config struct {
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
 	PublishTab            func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
 	CancelTabPublication  func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error)
+	ReserveCheckoutPin    func(context.Context) (*leapmuxv1.ReserveCheckoutPinResponse, error)
+	CheckPinRetirement    func(context.Context, []string) (*leapmuxv1.CheckPinRetirementResponse, error)
 	CheckTabRetirement    func(context.Context, []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error)
 	PlaceNativeAgentTab   func(context.Context, *leapmuxv1.PlaceNativeAgentTabRequest) (*leapmuxv1.PublishedTab, error)
 	RetireNativeAgentTabs func(context.Context, *leapmuxv1.TabIdent) error
@@ -888,6 +894,7 @@ func New(cfg Config) *Service {
 	// string exists -- rather than inside the setter.
 	if seed, ok := userid.New(cfg.SeedRegisteredBy); ok {
 		svc.SetRegisteredBy(seed)
+		svc.inspectScratchInventory(setupContext)
 	}
 	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
 	svc.browserTabs = newBrowserTabState()
@@ -1040,6 +1047,9 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	}
 	if !live || svc.AgentStartup.closing(opts.AgentID) {
 		return nil, errAgentClosedDuringLaunch
+	}
+	if err := svc.verifyAgentDirectories(ctx, agentDirectories{WorkingDir: opts.WorkingDir, AdditionalDirs: opts.AdditionalDirs, ScratchID: opts.ScratchID}); err != nil {
+		return nil, err
 	}
 	if err := svc.verifyTabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT, opts.AgentID, opts.WorkingDir); err != nil {
 		return nil, err

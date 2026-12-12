@@ -42,7 +42,7 @@ func (svc *Service) prepareApprovedPlanContext(item inputqueue.DispatchItem, inp
 	}
 	restarted := errors.Is(err, agent.ErrContextClearUnsupported) || errors.Is(err, agent.ErrAgentNotFound)
 	if restarted {
-		sessionID, err = svc.restartPlanContextLocked(item.AgentID, item.TargetMode, current)
+		sessionID, err = svc.restartPlanContextLocked(item.AgentID, item.TargetMode)
 	}
 	if sessionID == "" {
 		if err != nil {

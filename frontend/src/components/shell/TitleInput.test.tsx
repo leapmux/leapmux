@@ -103,6 +103,21 @@ describe('TitleInput', () => {
 })
 
 describe('TitleInput error accessibility', () => {
+  it('links each open launcher to its own title error', () => {
+    renderTitleInput()
+    renderTitleInput()
+    const titles = screen.getAllByLabelText('Title')
+    for (const input of titles) {
+      fireEvent.input(input, {
+        target: { value: '' },
+      })
+    }
+    const ids = titles.map(input => input.getAttribute('aria-describedby'))
+    expect(new Set(ids).size).toBe(2)
+    for (const id of ids)
+      expect(document.getElementById(id!)).toHaveTextContent('Name must not be empty')
+  })
+
   // The error also DISABLES Create, so a user who cannot see the red text gets
   // a dead button and no reason. The input must therefore report itself
   // invalid and point at the message.

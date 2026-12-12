@@ -3,6 +3,7 @@ package qwen
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/coder/quartz"
@@ -53,14 +54,23 @@ const qwenSkipUpdateCheckEnv = "QWEN_CODE_SKIP_UPDATE_CHECK_ONCE=true"
 // handling mode, model and reasoning_effort alone), so a change restarts the
 // agent.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+	args := append([]string{"--acp", "--approval-mode", launchApprovalMode(opts.PermissionMode())}, qwenOutputStyleArgs(opts.Get(OptionOutputStyle))...)
+	// Qwen rejects tools.executionSandbox with ACP itself. Keep that failure visible.
+	for _, dir := range opts.AdditionalDirs {
+		if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
+			return nil, errors.New("qwen cannot preserve an additional directory with commas or surrounding whitespace")
+		}
+		args = append(args, "--include-directories", dir)
+	}
 	return acp.Start(ctx, opts, sink, acp.StartSpec[Agent]{
-		Registration:  Registration(),
-		ProviderName:  "qwen",
-		BaseArgs:      append([]string{"--acp", "--approval-mode", launchApprovalMode(opts.PermissionMode())}, qwenOutputStyleArgs(opts.Get(OptionOutputStyle))...),
-		PinnedEnv:     []string{qwenNoRelaunchEnv, qwenDisableCronEnv, qwenSkipUpdateCheckEnv},
-		SessionConfig: acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionResume},
-		NewAgent:      func() *Agent { return &Agent{} },
-		Base:          func(a *Agent) *acp.Base { return &a.Base },
+		AdditionalDirsInArgs: true,
+		Registration:         Registration(),
+		ProviderName:         "qwen",
+		BaseArgs:             args,
+		PinnedEnv:            []string{qwenNoRelaunchEnv, qwenDisableCronEnv, qwenSkipUpdateCheckEnv},
+		SessionConfig:        acp.SessionConfig{NewMethod: acp.MethodSessionNew, ResumeMethod: acp.MethodSessionResume},
+		NewAgent:             func() *Agent { return &Agent{} },
+		Base:                 func(a *Agent) *acp.Base { return &a.Base },
 		Configure: func(a *Agent, _ agent.ProviderServices) acp.Hooks {
 			return a.configure(quartz.NewReal())
 		},

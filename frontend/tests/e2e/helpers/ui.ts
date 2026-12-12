@@ -2094,7 +2094,7 @@ export function branchGroupRow(root: Page | Locator): Locator {
 }
 
 function branchMenuTrigger(row: Locator): Locator {
-  return row.locator('[aria-expanded]').first()
+  return row.locator('[data-dropdown-trigger]').first()
 }
 
 /**
@@ -2278,7 +2278,7 @@ export async function waitForWorkspaceReady(page: Page) {
     // Its current-tab chip proves that the workspace shell rendered the tabs.
     if (await isMaybeVisible(page.locator('[data-testid="tab-chip"]').first()))
       return true
-    if (await isMaybeVisible(page.locator('[data-testid="empty-tile-actions"]').first()))
+    if (await isMaybeVisible(page.locator('[data-testid="tab-launcher"]:visible').first()))
       return true
     return isMaybeVisible(page.locator('[data-testid="empty-tile-hint"]').first())
   }).toBe(true)
@@ -2471,6 +2471,19 @@ export async function gotoWorkspace(page: Page, token: string, workspaceId: stri
   await openWorkspace(page, workspaceId)
   // Wait for the first tile to mount before the caller changes the layout.
   await tiles(page).first().waitFor()
+}
+
+// The tab button owns selection and its accessible name. The row owns the
+// tab ID and the adjacent Close button.
+export function selectedTabRow(page: Page, name?: string): Locator {
+  return visibleOnly(page.getByTestId('tab')).filter({
+    has: page.getByRole('tab', {
+      selected: true,
+      ...(name === undefined
+        ? {}
+        : { name, exact: true }),
+    }),
+  })
 }
 
 /** Locate a tab by its hub-side `tab_id`. */
@@ -2666,39 +2679,48 @@ export async function openNewWorkspaceDialog(page: Page) {
   else {
     await createBtn.click()
   }
-  await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible()
 }
 
-/**
- * Open the "New Agent" dialog from within a workspace via the tab menu.
- */
-export async function openNewAgentDialog(page: Page) {
-  await openTabMenuDialog(page, 'New agent...', 'New Agent')
+export function visibleLauncher(page: Page): Locator {
+  return page.locator('[data-testid="tab-launcher"]:visible')
 }
 
-/**
- * Open the "New Terminal" dialog from within a workspace via the tab menu.
- */
-export async function openNewTerminalDialog(page: Page) {
-  await openTabMenuDialog(page, 'New terminal...', 'New Terminal')
-}
-
-/** Click one item of the tab bar's `+` menu, and wait for the heading of the dialog that it opens. */
-async function openTabMenuDialog(page: Page, item: string, heading: string): Promise<void> {
-  await page.locator('[data-testid="tab-more-menu"]').first().click()
+async function openTabLauncher(page: Page, item: string): Promise<Locator> {
+  await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
   await page.getByRole('menuitem', { name: item }).click()
-  await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+  const launcher = visibleLauncher(page)
+  await expect(launcher).toBeVisible()
+  const options = launcher.locator('details').filter({
+    has: page.locator('summary', { hasText: /^Options$/ }),
+  })
+  await expect(options).toBeAttached()
+  if (!await options.evaluate(el => (el as HTMLDetailsElement).open))
+    await options.locator('summary').first().click()
+  return launcher
 }
 
-/**
- * Sign in, open the app home, open the New Workspace dialog, wait for a Worker, and set the working directory to
- * `dir`. The dialog then shows the git options of `dir`.
- */
-export async function openNewWorkspaceDialogAt(page: Page, token: string, dir: string): Promise<void> {
+export function openAgentLauncher(page: Page) {
+  return openTabLauncher(page, 'New agent...')
+}
+
+export function openTerminalLauncher(page: Page) {
+  return openTabLauncher(page, 'New terminal...')
+}
+
+export async function createEmptyWorkspaceViaUI(page: Page, title = 'Launcher workspace') {
+  await openNewWorkspaceDialog(page)
+  await fillWorkspaceTitle(page, title)
+  await submitNewWorkspaceDialog(page, title)
+  await expect(visibleLauncher(page)).toBeVisible()
+  await expect(page.getByTestId('tab')).toHaveCount(0)
+}
+
+export async function createWorkspaceAndOpenLauncherAt(page: Page, token: string, dir: string, title?: string): Promise<void> {
   await loginViaToken(page, token)
   await page.goto('/')
   await waitForAppPageReady(page)
-  await openNewWorkspaceDialog(page)
+  await createEmptyWorkspaceViaUI(page, title)
   await waitForWorker(page)
   await setWorkingDir(page, dir)
 }
@@ -2718,7 +2740,7 @@ export async function fillWorkspaceTitle(page: Page, title: string): Promise<voi
  * The options appear only after the Worker reports the git state of the working directory, so the label is awaited first.
  */
 export async function chooseGitMode(page: Page, label: string): Promise<void> {
-  const option = page.getByRole('dialog').getByText(label, { exact: true })
+  const option = visibleLauncher(page).getByText(label, { exact: true })
   await expect(option).toBeVisible()
   await option.click()
 }
@@ -2737,7 +2759,7 @@ export async function submitNewWorkspaceDialog(page: Page, title: string): Promi
 
 /** Wait for a worker to be available (retry with backoff). */
 export async function waitForWorker(page: Page) {
-  const dialog = page.getByRole('dialog')
+  const dialog = visibleLauncher(page)
   // The worker picker is a menu. Its TRIGGER shows only the selected worker,
   // where the `<select>` this replaced held every option's text at once -- so
   // this reads the trigger, which is the worker the dialog would actually use.
@@ -2764,12 +2786,15 @@ export async function waitForWorker(page: Page) {
  * the SolidJS signal updates before pressing Enter.
  */
 export async function setWorkingDir(page: Page, dirPath: string) {
-  const dialog = page.getByRole('dialog')
+  const dialog = visibleLauncher(page)
   const pathInput = dialog.getByPlaceholder('Enter path...')
+  await dialog.getByTestId('choose-primary').click()
   await pathInput.click()
   await pathInput.evaluate((el: HTMLInputElement, value: string) => {
     el.value = value
     el.dispatchEvent(new InputEvent('input', { bubbles: true }))
   }, dirPath)
   await pathInput.press('Enter')
+  await dialog.getByRole('button', { name: 'Use folder', exact: true }).click()
+  await expect(dialog.getByTestId('primary-directory')).toHaveText(dirPath)
 }

@@ -18,7 +18,7 @@ import { selectedAgentTabId } from './helpers/nativeScenario'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
-import { assistantBubbles, tabById, tiles, visibleOnly } from './helpers/ui'
+import { assistantBubbles, selectedTabRow, tabById, tiles, visibleOnly } from './helpers/ui'
 import { decodeUserEventsFrame } from './helpers/userEventsWatch'
 import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -38,7 +38,7 @@ async function openSample(page: Page, script: Parameters<typeof sendScriptedMark
   await sendScriptedMarkdownTurn(page, script, { prompt: 'Show the close fixture.', answer: `Saved close fixture\n\n\`\`\`csv\n${SOURCE}\n\`\`\`` })
   await assistantBubbles(page).filter({ hasText: 'Saved close fixture' }).getByRole('button', { name: 'Turn into artifact' }).click()
   await expect(viewer(page).getByRole('cell', { name: '042' })).toBeVisible()
-  const tab = page.getByRole('tab', { name: `${VIEWER_TITLE} Close tab`, selected: true, exact: true })
+  const tab = selectedTabRow(page, VIEWER_TITLE)
   const [viewerTabId, revisionId] = await Promise.all([
     tab.getAttribute('data-tab-id'),
     viewer(page).getAttribute('data-artifact-revision'),

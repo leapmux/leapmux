@@ -14,6 +14,7 @@ import {
   commitTabTopology,
   inspectCheckoutSet,
   refreshCloseState,
+  reportCloseRequest,
   startCheckoutRemoval,
 } from './tabCloseTopology'
 
@@ -41,9 +42,11 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     const bridge = getCRDTBridge()
     const account = closeState()?.userId
     let liveTabs
+    let blockedReason
     try {
       const response = await workerGit.inspectWorktreeRemoval(workerId, { path, includeLiveTabs: true })
       liveTabs = response.liveTabs
+      blockedReason = response.blockedReason
     }
     catch {
       showWarnToast('The Worker could not check the tabs for this checkout.')
@@ -67,7 +70,8 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
       }
       directTabIds.push(record.tabId)
     }
-    return buildWorktreeTabReview(view, fresh, directTabIds)
+    const review = buildWorktreeTabReview(view, fresh, directTabIds)
+    return review && { ...review, blockedReason }
   }
 
   async function refreshWorktreeReview(workerId: string, path: string, onRefresh?: RefreshWorktreeReview, previous?: WorktreeTabReview) {
@@ -116,6 +120,11 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     if (!plan)
       return false
     const ordinaryIds = new Set(plan.topology.ordinary.map(tab => tab.tabId))
+    if (plan.blockedReason) {
+      onRefresh?.(plan)
+      showWarnToast(plan.blockedReason)
+      return false
+    }
     const checkoutSet = await inspectCheckoutSet(plan.tabs.filter(tab => ordinaryIds.has(tab.id)), false)
     const checkout = checkoutSet.checkouts.find(row => row.workerId === workerId && row.review.checkoutPath === path)
     if (checkout?.review.disposition === TabCloseCheckoutDisposition.STILL_IN_USE) {
@@ -153,17 +162,13 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
       showWarnToast(outcome.error)
       return false
     }
-    if (plan.tabs.length) {
-      showInfoToast(`Closed ${plan.tabs.length} ${plan.tabs.length === 1
-        ? 'tab'
-        : 'tabs'}.`)
-    }
+    reportCloseRequest(outcome)
     // The Worker waits for the closing tabs, so the dialog closes once the
     // Hub committed the close, and the removal reports with its own toast.
     if (outcome.isCurrent()) {
       startCheckoutRemoval(workerId, path, selectionId, checkout
         ? [...checkout.review.tabs]
-        : [], force)
+        : [], force, outcome)
     }
     return true
   }

@@ -48,9 +48,9 @@ Prerequisites: install at least one supported coding-agent CLI (for example `cla
 Guide the user through these steps:
 
 1. **Start LeapMux:** Launch **LeapMux Desktop** and select **Solo**, or run `leapmux up` (same as `leapmux daemon solo start`) and open `http://127.0.0.1:4327`.
-2. **Create a workspace:** Open the **`⋯` actions menu** on **In progress** in the left sidebar and choose **New workspace...**. Pick the Worker, an installed coding-agent provider, and the repository directory.
-3. **Isolate in a git worktree:** Under **Git options**, select **Create new worktree** so the agent runs on its own branch and linked worktree. Creating the workspace automatically opens its first agent.
-4. **Add a second parallel agent:** Click **`+`** on the tab bar, choose **New agent...**, pick the same repository with **Create new worktree** on a second branch, and split the tile so both agents sit side by side.
+2. **Create a workspace.** Choose **New workspace...** from the **In progress** section menu. Confirm the title. The workspace opens with no tabs.
+3. **Start an agent.** In **Agent**, choose the Worker, provider and repository. Under **Git options**, select **Create new worktree**. Choose a branch, then click **Open without sending** or enter a prompt and click **Send**.
+4. **Add a second parallel agent.** Click **+**, choose the same repository and create a second worktree on a different branch. Split the tile to see both agents.
 5. **Adjust settings mid-session:** Change the model, reasoning effort, or provider-specific mode (such as **Permission Mode** in Claude Code) from the composer's status-bar chips or **`[+]`** menu.
 6. **Install Agent Skills (optional):** Run `leapmux setup agents` (or `leapmux skill install --all`) or turn on **Coding agents** in **Preferences → Developer tools**.
 

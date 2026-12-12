@@ -1761,6 +1761,7 @@ export const DOM_SHARED_TEST_FILES = [
   'src/stores/chatToolProgress.test.ts',
   'src/stores/chatTurnRetryOffer.test.ts',
   'src/stores/clearStaleKeys.test.ts',
+  'src/stores/draftStrip.test.ts',
   'src/stores/control.store.test.ts',
   'src/stores/floatingWindow.store.crdt.test.ts',
   'src/stores/focusedBrowserPane.store.test.ts',

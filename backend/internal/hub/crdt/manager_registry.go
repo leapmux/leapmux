@@ -315,6 +315,16 @@ func (r *Registry) loaded(userID string) (*Manager, bool) {
 	return m, ok
 }
 
+// BroadcastWorkspaceArchiveChanged refreshes connected clients after commit.
+func (r *Registry) BroadcastWorkspaceArchiveChanged(userID, workspaceID string) {
+	if r == nil {
+		return
+	}
+	if m, ok := r.loaded(userID); ok {
+		m.BroadcastWorkspaceArchiveChanged(workspaceID)
+	}
+}
+
 // BroadcastWorkersChanged wakes any WorkerInventoryWake waiters for userID and
 // tells every live /ws/userevents subscriber of userID whose credential holds
 // worker:read that the user's worker list changed (see

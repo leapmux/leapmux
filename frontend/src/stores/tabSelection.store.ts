@@ -41,7 +41,7 @@ export interface TabSelectionState {
   activeByTile: Record<string, string | null>
 }
 
-export function createTabSelectionStore(view: TabView, metadata: TabMetadataStore) {
+export function createTabSelectionStore(view: TabView, metadata: TabMetadataStore, onSelect?: (tileId: string) => void) {
   const [state, setState] = createStore<TabSelectionState>({
     activeByWorkspace: {},
     activeByTile: {},
@@ -160,6 +160,8 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
      * to position order) or without dismissing the badge the user just read.
      */
     setActive(tab: Tab) {
+      if (tab.tileId)
+        onSelect?.(tab.tileId)
       const key = tabKey(tab)
       setState(produce((s) => {
         s.activeByWorkspace[tab.workspaceId] = key

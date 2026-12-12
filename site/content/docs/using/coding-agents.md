@@ -19,23 +19,25 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 
 ## Opening an agent
 
-{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog showing Placement, Worker, Agent Provider, Title, Working Directory, Resume session, and Create new worktree Git options" caption="The New agent dialog sets placement, provider, working directory, and Git options. It can also resume an existing session." >}}
+Click **+** and choose **Agent**, or press `⇧⌘N` / `Ctrl+Shift+N`. The focused tile of an empty workspace already shows the launcher. Choose an online Worker, an installed provider and a folder. Review the suggested path, especially after switching Workers.
 
-Press `⌘N` / `Ctrl+N` (or click a provider button in the tab bar) to quick-open an agent in the active tab's Worker and directory using your most recent provider. Press `⇧⌘N` / `Ctrl+Shift+N` (or double-click empty space in the tab bar) to open the full **New agent** dialog.
+{{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt, provider and working folder" caption="Write a first message or open an agent with an empty prompt." >}}
 
-| Field | What it does |
-| --- | --- |
-| **Worker** | Selects the machine that runs the agent and supplies its installed providers and filesystem. |
-| **Agent Provider** | Picks the CLI backend. LeapMux remembers and pre-selects your most recently used provider on that Worker. |
-| **Working Directory** | Browses the Worker's filesystem or accepts a typed path, with a **Go to home directory** button and a drive selector on Windows Workers. |
-| **Provider startup options** | Shown for providers that expose launch-time choices (for example, Muse Code's **Workspace trust**). |
-| **Resume an existing session** | Optional. Picks an earlier session for the selected provider and directory, or **Enter a session ID…** to paste a handle directly. Leave on **Start a new session** for a clean conversation. |
-| **Title** | Pre-filled with a random `Agent <Name>`; click the refresh icon for another suggestion or type your own. |
-| **Git options** | Shown inside git repositories to keep the current branch, switch branches, or create a branch or linked worktree. See [Worktrees & Branches](/docs/using/worktrees-and-branches/). |
+**Send** starts the agent with the text you entered. The text is a message, even if it looks like a command or URL. Leave the prompt blank to choose **Open without sending**. For a quick launch in the active tab's directory, use a provider button or `⌘N` / `Ctrl+N`.
 
-{{< callout type="info" >}}
-Model, reasoning effort, and permission mode are not in the **New agent** dialog. New sessions inherit your CLI's defaults and start in a safe approval mode; change them anytime from the composer status bar after launch.
-{{< /callout >}}
+Expand **Options** to set a title, choose a parent or resume a session. Startup options depend on your provider. For example, Muse Code can ask about workspace trust. Check the provider's active settings in the composer after launch. Choose a branch or worktree under [Git options](/docs/using/worktrees-and-branches/).
+
+### Working folders
+
+Choose **Add folder** to request access to another directory. One folder is always **Primary**. It determines the working directory, Git actions, session list and sidebar row. **Make primary** exchanges two roles. Make another folder primary before removing the current primary.
+
+{{< screenshot src="agent-directories" alt="Primary and additional folders with Make primary and Remove controls" caption="Check the full path of every folder before giving it to an agent." >}}
+
+Support can differ for a new session, a resumed session and a fork. Some providers check support at startup. If a provider cannot accept the folders, choose another provider or **Use primary only**. Permissions still apply. A provider can ask before reading an additional folder or refuse a write.
+
+### Scratch folders
+
+Choose **Scratch** to start in a new folder on this Worker. Switching to Scratch clears the selected folders after confirmation. You cannot combine it with Git setup, resume or a history fork. Files stay on the Worker after you close the agent or delete its workspace. Use **View folders** in the close notice or **Previous Scratch folders** in the launcher to reopen a folder. Use **Files** to save a copy elsewhere.
 
 ### Resuming sessions
 
@@ -45,13 +47,13 @@ Most resumption happens automatically: tabs and transcripts survive Hub restarts
 
 ### Forking sessions
 
-Open the source tab's context menu and choose **Fork agent…**. Choose **Conversation history** when the source supports native forks and its work has settled. Choose **Settings only** for a fresh session. The parent chooser is independent of the fork source.
+Open the source agent's menu and choose **Fork agent…**. **Conversation history** requires a supported, idle source on the same Worker. **Settings only** starts a fresh session. Select any additional directories explicitly. A fork cannot also resume another session. Choose the parent separately.
 
 Run `leapmux agent fork <agent>` to branch a conversation into a new agent tab. On providers that support native session forking (see [Supported Agents & Feature Matrix](/docs/reference/supported-agents/)), LeapMux clones both the provider's native session history and the Worker transcript so the new tab keeps the conversation context and prompt cache.
 
 Pass `--fresh` to copy only the provider, model, startup options, and working directory into a clean empty session instead of cloning history. Because `--fresh` does not clone native session state, it works across Workers (`--worker`) and while the source agent is mid-turn.
 
-Session forking is currently available through the CLI (`leapmux agent fork`). See [Control Command Reference — Agents](/docs/reference/commands/agents/) for all flags, including `--worktree` and `--message`.
+For every CLI flag, including `--worktree`, `--add-dir` and `--message`, see [Control Command Reference — Agents](/docs/reference/commands/agents/).
 
 ## Chatting with an agent
 

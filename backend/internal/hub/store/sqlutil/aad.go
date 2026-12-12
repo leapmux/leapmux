@@ -49,6 +49,11 @@ func WorkspaceTitleAAD(workspaceID string) []byte {
 	return keystore.ColumnAAD("workspaces", "title", workspaceID)
 }
 
+// WorkspaceCreationTitleAAD binds the original title to its workspace.
+func WorkspaceCreationTitleAAD(workspaceID string) []byte {
+	return keystore.ColumnAAD("workspace_creation_requests", "original_title", workspaceID)
+}
+
 // WorkspaceSectionNameAAD returns the AAD for workspace_sections.name.
 func WorkspaceSectionNameAAD(sectionID string) []byte {
 	return keystore.ColumnAAD("workspace_sections", "name", sectionID)

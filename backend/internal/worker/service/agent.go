@@ -1283,6 +1283,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, dispatchTracked,
 		svc.handleRegisterTabPayload)
 
+	registerCheckoutPinHandlers(d, svc)
+	registerScratchHandlers(d, svc)
+
 	// GetTabPayload is a synchronous read-only handler: the response is
 	// the only side effect, so the inbound dispatcher ctx is threaded
 	// through the store lookup to fail-fast on disconnect.
@@ -1337,7 +1340,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		}
 		available := make([]*leapmuxv1.AvailableAgentProvider, 0, len(providers))
 		for _, provider := range providers {
+			reg, _ := registry.Registration(provider)
 			available = append(available, &leapmuxv1.AvailableAgentProvider{
+				SupportsAdditionalDirs: reg.Directories.Fresh, ChecksAdditionalDirsAtStart: reg.Directories.CheckAtStart,
+				SupportsAdditionalDirsOnResume: reg.Directories.Resume, SupportsAdditionalDirsOnFork: reg.Directories.Fork,
 				Provider: provider, PermissionPresets: registry.PermissionPresetKinds(provider),
 			})
 		}
@@ -1896,6 +1902,20 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 		info.AcceptsMessages = true
 		info.AcceptsInterrupt = true
 		info.RootAgentId = a.ID
+	}
+
+	root := a
+	if a.ParentAgentID.Valid {
+		if row, err := svc.Queries.GetAgentByID(bgCtx(), info.RootAgentId); err == nil {
+			root = &row
+		}
+	}
+	roots, err := storedAgentDirectories(*root)
+	if err != nil {
+		info.StartupError = err.Error()
+	} else {
+		info.ScratchId = roots.ScratchID
+		info.AdditionalDirs = roots.AdditionalDirs
 	}
 
 	// The hydration path of the activity state AgentActivityChanged pushes. A
@@ -3333,7 +3353,11 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		}
 		resumeSessionID = svc.resolveResumeSessionIDForAgent(agentID, current)
 		options := optionsFor(current)
-		agentOpts := svc.baseAgentOptions(agentID, current.WorkingDir, current.AgentProvider)
+		roots, err := storedAgentDirectories(current)
+		if err != nil {
+			return nil, false, err
+		}
+		agentOpts := svc.launchOptionsForAgent(current, roots)
 		agentOpts.Session = agent.ResumeSession(resumeSessionID)
 		agentOpts.Options = options
 		agentOpts.RequiredPermissionPreset = preset
@@ -3901,6 +3925,10 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 		return nil, err
 	}
 
+	roots, err := storedAgentDirectories(dbAgent)
+	if err != nil {
+		return nil, err
+	}
 	// Broadcast STARTING so frontends gate the thinking indicator and
 	// startup panel correctly while the process is bouncing. Without this,
 	// an agent whose status was non-ACTIVE before /clear (e.g. INACTIVE
@@ -3950,7 +3978,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	// The launch never resumes: launchOptions carries a fresh Session. That
 	// is what makes a clear the recovery from a refused native resume, which a
 	// repeated resume could damage further.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(agentID, dbAgent.WorkingDir, dbAgent.AgentProvider), &dbAgent)
+	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	promptHandle := recovery.handle
 	launchCtx := recovery.launchContext()
 	if promptHandle == nil {
@@ -4301,6 +4329,10 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	}
 	// From the row read above, under the lock and after the join: a session ID
 	// that a caller resolved earlier can predate a startup that moved it.
+	roots, err := storedAgentDirectories(dbAgent)
+	if err != nil {
+		return err
+	}
 	resumeSessionID := resume.sessionID(svc, dbAgent)
 	// Register the start before anything can observe it. The registry is what
 	// makes this cold start reachable: a client that connects mid-start replays
@@ -4349,7 +4381,7 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// open path's env vars belonged to a process that is gone (or to a previous
 	// worker process, after a restart). Without this the auto-started agent
 	// comes up with no `leapmux control` at all.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(agentID, dbAgent.WorkingDir, dbAgent.AgentProvider), &dbAgent)
+	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	launchOptions.Session = agent.ResumeSession(resumeSessionID)
 	if priority != backgroundStart {
 		launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
@@ -4635,24 +4667,27 @@ func (svc *Service) enqueuePlanExecution(agentID, targetMode, inputID string) er
 
 // initiatePlanExecutionRestart performs a full stop-and-restart to clear
 // context for providers that don't support in-place clearing (e.g. Claude Code).
-func (svc *Service) initiatePlanExecutionRestart(agentID, targetMode string, dbAgent db.Agent) error {
+func (svc *Service) initiatePlanExecutionRestart(agentID, targetMode string) error {
 	if err := svc.awaitAgentCreationCheckpoint(agentID); err != nil {
 		return err
 	}
 	unlock := svc.Agents.LockAgent(agentID)
 	defer unlock()
-	_, err := svc.restartPlanContextLocked(agentID, targetMode, dbAgent)
+	_, err := svc.restartPlanContextLocked(agentID, targetMode)
 	return err
 }
 
 // restartPlanContextLocked returns the created session even if later settings persistence fails.
 // The caller holds the lifecycle lock.
-func (svc *Service) restartPlanContextLocked(agentID, targetMode string, dbAgent db.Agent) (string, error) {
-	current, err := svc.readOpenAgentForLaunch(agentID)
+func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string, error) {
+	dbAgent, err := svc.readOpenAgentForLaunch(agentID)
 	if err != nil {
 		return "", err
 	}
-	dbAgent = current
+	roots, err := storedAgentDirectories(dbAgent)
+	if err != nil {
+		return "", err
+	}
 	// Hold the startup before the stop, and announce the outcome after the entry
 	// is back.
 	hold := svc.holdRelaunch(agentID, dbAgent.AgentProvider)
@@ -4678,7 +4713,7 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string, dbAgent
 	// Restart agent with plan content. Use svc.startAgent — the
 	// test-injectable wrapper that forwards to svc.Agents.StartAgent in
 	// production — so unit tests can stub the restart out.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.baseAgentOptions(agentID, dbAgent.WorkingDir, dbAgent.AgentProvider), &dbAgent)
+	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
 	// Plan execution forces the target permission mode (e.g. acceptEdits).
 	// applyDBSettingsToAgentOptions populated a fresh Options map, so writing the
 	// key here is safe (no shared aliasing).

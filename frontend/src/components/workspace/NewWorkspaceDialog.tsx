@@ -1,184 +1,114 @@
 import type { Component } from 'solid-js'
-import type { WorkspaceStartPoint } from './workspaceStartPoint'
-import type { WorkspaceCreationSubmission } from '~/components/shell/useTabCreation'
-import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { WorkspaceCreationInput } from '~/components/shell/useWorkspaceCreation'
 import { generateSlug } from 'random-word-slugs'
-import { openAgentRequestOptions } from '~/components/chat/providers/registry'
-import { DialogColumns, DialogTopRow, DialogTopSection } from '~/components/common/Dialog'
-import { AgentProviderSelector } from '~/components/shell/AgentProviderSelector'
-import { isAgentCreateDisabled } from '~/components/shell/dialogValidation'
-import { DirectorySelector } from '~/components/shell/DirectorySelector'
-import { WorkerGitOptionsSection } from '~/components/shell/GitOptionsLoader'
-import { ResumeSessionField } from '~/components/shell/ResumeSessionField'
+import { createSignal, Show } from 'solid-js'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { Dialog } from '~/components/common/Dialog'
 import { TitleInput } from '~/components/shell/TitleInput'
-import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
-import { DialogFormFooter } from '~/components/shell/WorkerDialogShell'
-import { WorkerSelector } from '~/components/shell/WorkerSelector'
-import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
-import { createSessionIdState } from '~/hooks/createSessionIdState'
 import { createTitleState } from '~/hooks/createTitleState'
-import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelection'
-import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
-import { useWorkerDialog } from '~/hooks/useWorkerDialog'
-import { formatErrorMessage } from '~/lib/errors'
-import {
-  gitModeStickyKey,
-  readStickyGitMode,
-  rememberStickyGitMode,
-  startPointDialogSetup,
-} from './workspaceStartPoint'
+import { workerInfoStore } from '~/stores/workerInfo.store'
+import { errorText } from '~/styles/shared.css'
 
-interface NewWorkspaceDialogProps {
-  onCreate: (input: WorkspaceCreationSubmission) => Promise<boolean>
+interface NewWorkspaceDialogProps extends Omit<WorkspaceCreationInput, 'title' | 'pin'> {
+  onCreate: (input: WorkspaceCreationInput) => Promise<boolean>
   onClose: () => void
-  /**
-   * Where the workspace starts from. Read ONCE at mount -- the dialog's `<Show>`
-   * is keyed, so a different start point remounts the whole form rather than
-   * mutating a half-filled one under the user.
-   */
-  startPoint: WorkspaceStartPoint
-  repoGitStore: ReturnType<typeof createRepoGitStore>
+  onRefresh: () => void
+  sectionName: string
+  submitting: boolean
+  uncertain: boolean
+  error: string | null
 }
 
 export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) => {
-  // Read once: `useWorkerDialog`'s sub-hooks take their seeds as plain
-  // one-time values, and the keyed `<Show>` at the call site remounts this
-  // component whenever the start point changes.
-  // eslint-disable-next-line solid/reactivity -- one-time initial values
-  const setup = startPointDialogSetup(props.startPoint)
-  const seededMode = readStickyGitMode(setup.stickyKey)
-
-  const { submit: { submitting, error, setError, formHandler }, worker, gitMode, pathInfo } = useWorkerDialog({
-    submit: { fallback: 'Failed to create workspace' },
-    worker: {
-      ...(setup.workerId !== undefined
-        ? { preselectedWorkerId: setup.workerId }
-        : {}),
-      ...(setup.workingDir !== undefined
-        ? { defaultWorkingDir: setup.workingDir }
-        : {}),
-    },
-    // The mode this repository was last started with, so the form opens on the
-    // answer the user gave last time rather than on `Use current state`.
-    // `GitOptions` clamps a seed outside its enabled set, and this dialog
-    // enables all five, so any stored mode survives. The spread keeps
-    // `gitMode` absent when no stored mode exists, rather than passing an
-    // explicit undefined into an optional prop.
-    ...(seededMode !== undefined
-      ? {
-          gitMode: {
-            initialIntent: initialIntentForMode(seededMode),
-          },
-        }
-      : {}),
-    // A seeded snapshot, so `GitOptionsLoader` mounts `GitOptions` on the first
-    // paint instead of showing the "Loading branch info" spinner while the
-    // probe confirms what the menu already knew.
-    ...(setup.pathInfoSeed !== undefined
-      ? {
-          pathInfo: { seed: setup.pathInfoSeed },
-        }
-      : {}),
-  })
-  const tree = createDirectoryTreeState()
-  // A word slug, not the worker's tab-name pool: a workspace carries no
-  // "Agent "/"Terminal " prefix, so a lone pooled first name would read as an
-  // unfinished label.
   const title = createTitleState(() => generateSlug(3, { format: 'title' }))
-
-  const { agentProvider, recordProviderUse, noProviders, picker } = useWorkerAgentProviderSelection(worker.workerId)
-
-  const sessionId = createSessionIdState(agentProvider)
-
-  const submitDisabled = () => isAgentCreateDisabled({
-    submitting: submitting.loading(),
-    workerId: worker.workerId(),
-    workingDir: worker.workingDir(),
-    noProviders: noProviders(),
-    titleError: title.error(),
-    sessionIdError: sessionId.error(),
-    git: gitMode.currentIntent(),
-  })
-
-  const handleSubmit = formHandler(submitDisabled, async () => {
-    const provider = agentProvider()
-    if (provider === undefined)
-      throw new Error('No agent provider available')
-    const workerId = worker.workerId()
-    const workingDir = worker.workingDir()
-    const rememberMode = pathInfo.showGitOptions()
-    const mode = gitMode.gitMode()
-    await props.onCreate({
-      title: title.cleaned(),
-      workerId,
-      seedGitFromActiveTab: mode === GitMode.Current,
-      request: {
-        agentProvider: provider,
-        workingDir,
-        ...openAgentRequestOptions(provider),
-        gitSetup: gitMode.toGitSetup(),
-        ...(sessionId.trimmed()
-          ? {
-              sessionSource: {
-                case: 'resumeSessionId' as const,
-                value: sessionId.trimmed(),
-              },
-            }
-          : {}),
-      },
-      onCommitted: () => {
-        recordProviderUse(provider)
-        if (rememberMode)
-          rememberStickyGitMode(gitModeStickyKey(workerId, workingDir), mode)
-      },
-      onError: error => setError(formatErrorMessage(error, 'Failed to create workspace')),
-    })
-  })
-
+  const [pin, setPin] = createSignal(false)
+  const [abandon, setAbandon] = createSignal(false)
+  let field!: HTMLInputElement
+  const close = () => {
+    if (props.uncertain) {
+      setAbandon(true)
+      return false
+    }
+    props.onClose()
+    return true
+  }
   return (
-    <WorkerCreationDialogShell
-      title="New workspace"
-      worker={worker}
-      submitting={submitting.loading()}
-      error={error()}
-      onSubmit={handleSubmit}
-      onClose={() => props.onClose()}
-      footer={(
-        <DialogFormFooter
-          submitting={submitting.loading()}
-          submitDisabled={submitDisabled()}
-          submitLabel="Create"
-          submittingLabel="Creating..."
-          onClose={() => props.onClose()}
-        />
-      )}
-    >
-      <DialogTopSection>
-        <DialogTopRow>
-          <WorkerSelector state={worker} />
-          <AgentProviderSelector {...picker} />
-        </DialogTopRow>
-        <TitleInput state={title} />
-      </DialogTopSection>
-      <DialogColumns
-        left={<DirectorySelector state={worker} tree={tree} repoGitStore={props.repoGitStore} />}
-        right={(
-          <>
-            <ResumeSessionField
-              state={sessionId}
-              workerId={worker.workerId()}
-              workingDir={worker.workingDir()}
-              agentProvider={agentProvider()}
+    <Dialog title="New workspace" busy={props.submitting} onClose={close} initialFocus={() => field}>
+      <form
+        on:keydown={(event) => {
+          if (event.key === 'Enter' && (event.isComposing || event.repeat))
+            event.preventDefault()
+        }}
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (props.submitting || title.error() || abandon())
+            return
+          void props.onCreate({
+            title: title.cleaned(),
+            targetSectionId: props.targetSectionId,
+            startPoint: props.startPoint,
+            mode: props.mode,
+            pin: pin(),
+          })
+        }}
+      >
+        <section class="vstack gap-3">
+          <div>{props.sectionName}</div>
+          <fieldset disabled={props.submitting || props.uncertain}>
+            <TitleInput
+              state={title}
+              inputRef={(el) => {
+                field = el
+                el.addEventListener('focus', () => el.select(), { once: true })
+              }}
             />
-            <WorkerGitOptionsSection
-              worker={worker}
-              pathInfo={pathInfo}
-              gitMode={gitMode}
-              tree={tree}
-            />
-          </>
-        )}
-      />
-    </WorkerCreationDialogShell>
+            <small>The Hub can read this title.</small>
+            <Show when={props.startPoint.kind === 'repo' && props.startPoint} keyed>
+              {repo => (
+                <>
+                  <div>
+                    {repo.gitToplevel}
+                    {' '}
+                    on
+                    {' '}
+                    {workerInfoStore.getName(repo.workerId) || repo.workerId}
+                  </div>
+                  <label>
+                    <input type="checkbox" checked={pin()} onChange={event => setPin(event.currentTarget.checked)} />
+                    {' '}
+                    Pin this checkout
+                  </label>
+                </>
+              )}
+            </Show>
+          </fieldset>
+          <Show when={props.error}><div role="alert" class={errorText}>{props.error}</div></Show>
+          <Show when={abandon()}>
+            <p role="alert">The Hub may have created this workspace. Closing loses the option to retry the same request.</p>
+          </Show>
+        </section>
+        <footer class={actionsFooter}>
+          <Show
+            when={!abandon()}
+            fallback={(
+              <>
+                <button type="button" class="outline" onClick={() => setAbandon(false)}>Keep editing</button>
+                <button type="button" class="outline" data-variant="danger" onClick={() => props.onClose()}>Abandon retry</button>
+              </>
+            )}
+          >
+            <button type="button" class="outline" disabled={props.submitting} onClick={close}>Cancel</button>
+            <Show when={props.uncertain}>
+              <button type="button" class="outline" onClick={() => props.onRefresh()}>Refresh list</button>
+            </Show>
+            <button type="submit" disabled={props.submitting || Boolean(title.error())}>
+              {props.submitting
+                ? 'Creating...'
+                : props.uncertain ? 'Retry same creation' : 'Create'}
+            </button>
+          </Show>
+        </footer>
+      </form>
+    </Dialog>
   )
 }

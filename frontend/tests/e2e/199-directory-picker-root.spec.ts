@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { openAppAs, openNewWorkspaceDialog } from './helpers/ui'
+import { createEmptyWorkspaceViaUI, openAppAs } from './helpers/ui'
 
 /**
  * The directory picker is rooted at the FILESYSTEM ROOT, not the home
@@ -17,7 +17,7 @@ import { openAppAs, openNewWorkspaceDialog } from './helpers/ui'
 test.describe('Directory picker root', () => {
   test('roots the tree at the filesystem root', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     const rootNode = page.locator('[data-testid="tree-root-node"]:visible')
     await expect(rootNode).toBeVisible()
@@ -26,7 +26,7 @@ test.describe('Directory picker root', () => {
 
   test('can browse to a directory outside the home directory', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
 
@@ -55,7 +55,7 @@ test.describe('Directory picker root', () => {
 
   test('reveals the home directory without a click', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
 
@@ -76,7 +76,7 @@ test.describe('Directory picker root', () => {
 
   test('the home button selects the home directory', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await openNewWorkspaceDialog(page)
+    await createEmptyWorkspaceViaUI(page)
 
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
     // The dialog opens unarmed -- the test above states why.

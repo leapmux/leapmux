@@ -10,6 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/leapmux/leapmux/util/pathutil"
+
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -140,7 +142,10 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 		return fixturePublishTab(ctx, r)
 	}
 	workingDir := t.TempDir()
-	_, request := testProcessCreation(leapmuxv1.TabType_TAB_TYPE_AGENT, generated, workingDir)
+	request := &leapmuxv1.OpenAgentRequest{
+		Creation: creationIntent(generated), WorkingDir: workingDir,
+		AdditionalDirs: []string{pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())}, InitialMessage: new("Inspect both folders"),
+	}
 	first := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, first)
 	require.Empty(t, first.rejections())
@@ -171,11 +176,20 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 	storedAgentIDs, err := svc.Queries.ListAllAgentIDs(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []string{generated}, storedAgentIDs, "the repeated dispatch stores no second agent")
-	altered := &leapmuxv1.OpenAgentRequest{Creation: creationIntent(generated), WorkingDir: t.TempDir()}
+	altered := proto.CloneOf(request)
+	altered.AdditionalDirs[0], altered.AdditionalDirs[1] = altered.AdditionalDirs[1], altered.AdditionalDirs[0]
 	alteredWriter := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, altered, alteredWriter)
 	require.Len(t, alteredWriter.rejections(), 1, "an altered request with the same ID fails")
 	assert.Contains(t, alteredWriter.rejections()[0].message, "different creation request")
+	assert.Zero(t, alteredWriter.rejections()[0].reason)
+	assert.EqualValues(t, 1, startupCount.Load())
+	assert.EqualValues(t, 1, publishCount.Load())
+	queue, err := svc.InputQueue.Snapshot(t.Context(), generated)
+	require.NoError(t, err)
+	require.Len(t, queue.Items, 1)
+	assert.Equal(t, request.GetInitialMessage(), queue.Items[0].TextPreview)
+	assert.Equal(t, request.AdditionalDirs, secondResult.GetAgent().GetAdditionalDirs())
 }
 
 func TestTabCreation_PreservesTerminalResizeAcrossPublication(t *testing.T) {

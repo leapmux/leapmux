@@ -41,6 +41,7 @@ export interface StructuralClose {
 }
 
 export interface WorktreeTabReview {
+  blockedReason?: string | undefined
   topology: TabCloseTopology
   tabs: Tab[]
   directTabIds: readonly string[]
@@ -267,9 +268,23 @@ export async function commitTabTopology(
         },
       ]
     : [])
+  // The batch includes native descendants that can have no display row.
+  const labels = new Map(tabs.map(tab => [
+    tab.id,
+    tabDisplayLabel(tab),
+  ]))
+  const closeTargets = batch.ops.flatMap(({ body }) => {
+    if (body.case !== 'tombstoneTab' || !body.value.tab)
+      return []
+    const { tabId, tabType } = body.value.tab
+    return [
+      { tabId, tabType, label: labels.get(tabId) ?? '' },
+    ]
+  })
   if (!batch.ops.length) {
     return {
       status: 'committed' as const,
+      closeTargets,
       results: new Map<string, Promise<TabCloseOutcome | undefined>>(),
       isCurrent: () => getCRDTBridge() === bridge,
     }
@@ -322,8 +337,23 @@ export async function commitTabTopology(
   ] as const))
   return {
     status: 'committed' as const,
+    closeTargets,
     results,
     isCurrent: () => getCRDTBridge() === bridge && closeState()?.userId === topologyAccount,
+  }
+}
+
+interface CloseReport {
+  closeTargets: readonly { tabType: TabType, tabId: string, label: string }[]
+  isCurrent: () => boolean
+}
+
+export function reportCloseRequest(report: CloseReport) {
+  const count = report.closeTargets.length
+  if (count && report.isCurrent()) {
+    showInfoToast(`The Hub confirmed a close request for ${count} ${count === 1
+      ? 'tab'
+      : 'tabs'}.`)
   }
 }
 
@@ -343,8 +373,15 @@ export function startCheckoutRemoval(
   path: string,
   removalSelectionId: string,
   closingTabs: MessageInitShape<typeof TabIdentSchema>[],
-  force = false,
+  force: boolean,
+  report: CloseReport,
 ): void {
+  const targets = report.closeTargets.map(t => `${TabType[t.tabType]} ${t.tabId}${t.label
+    ? ` (${t.label})`
+    : ''}`)
+  const prefix = targets.length
+    ? `The Hub confirmed a close request for ${targets.join(', ')}. `
+    : ''
   void (async () => {
     try {
       const result = await workerGit.removeReviewedWorktree(workerId, {
@@ -353,6 +390,8 @@ export function startCheckoutRemoval(
         closingTabs,
         force,
       }, { waitWhileConnected: true, retryUnavailable: false })
+      if (!report.isCurrent())
+        return
       if (result.outcome === ReviewedWorktreeRemovalOutcome.CONFIRMED) {
         const cleanup = result.branchCleanup
         showInfoToast(cleanup && !cleanup.keptReason
@@ -361,16 +400,17 @@ export function startCheckoutRemoval(
         warnKeptBranch(cleanup)
       }
       else if (result.outcome === ReviewedWorktreeRemovalOutcome.REFUSED) {
-        showWarnToast(`The Worker refused to remove ${path}. ${result.errorHint}`.trim())
+        showWarnToast(`${prefix}The Worker refused to remove ${path}. ${result.errorHint}`.trim())
       }
       else {
-        showWarnToast(`The Worker could not confirm removal of ${path}. ${result.errorHint}`.trim())
+        showWarnToast(`${prefix}The Worker could not confirm removal of ${path}. ${result.errorHint}`.trim())
       }
       if (result.cleanupWarning)
         showWarnToast(result.cleanupWarning)
     }
     catch {
-      showWarnToast(`The Worker could not confirm removal of ${path}.`)
+      if (report.isCurrent())
+        showWarnToast(`${prefix}The Worker could not confirm removal of ${path}.`)
     }
   })()
 }

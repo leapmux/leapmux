@@ -255,6 +255,19 @@ describe('useWorkspaceLoader', () => {
     expect(workspaceStore.state.workspaces.map(w => w.id)).toEqual(['new'])
   })
 
+  it('retains the latest section failure until a successful retry', async () => {
+    const old = deferred<{ sections: never[], items: never[] }>()
+    mockListSections.mockReturnValueOnce(old.promise).mockRejectedValueOnce(new Error('offline'))
+    const { loader, sectionStore, dispose } = mount()
+    await loader.loadSections()
+    old.resolve({ sections: [], items: [] })
+    await settle()
+    expect(sectionStore.state.error).toContain('offline')
+    await loader.loadSections()
+    expect(sectionStore.state.error).toBeNull()
+    dispose()
+  })
+
   it('keeps the newer section list when an older load answers last', async () => {
     const first = deferred<{ sections: never[], items: never[] }>()
     const second = deferred<{ sections: never[], items: never[] }>()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,6 +14,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/util/pathutil"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -60,9 +62,10 @@ type Agent struct {
 	// selection was "": the configured level, or the level that Codex clamped it to
 	// for the model. It is observed, never the selection. A model change, a new
 	// thread or a selection change resets it. Guarded by Mu.
-	echoedEffort string
-	workingDir   string
-	sink         agent.ProviderServices
+	echoedEffort   string
+	workingDir     string
+	additionalDirs []string
+	sink           agent.ProviderServices
 	// resumingThread is true only while a thread/resume handshake is in flight.
 	//
 	// It is what tells a goal RESTATEMENT from a goal EVENT. Codex marks the
@@ -296,7 +299,9 @@ func (a *Agent) applyThreadResult(result codexThreadResult) {
 }
 
 type codexThreadResponse struct {
-	Thread struct {
+	Cwd                   string   `json:"cwd"`
+	RuntimeWorkspaceRoots []string `json:"runtimeWorkspaceRoots"`
+	Thread                struct {
 		ID          string `json:"id"`
 		HistoryMode string `json:"historyMode"`
 		Ephemeral   *bool  `json:"ephemeral"`
@@ -312,6 +317,16 @@ type codexThreadResponse struct {
 func (a *Agent) sendThreadRequest(
 	method string, params map[string]interface{}, timeout time.Duration,
 ) (codexThreadResult, error) {
+	// Codex restores saved extras when this field is absent, even after
+	// the caller changes cwd. Send the primary for a single-root launch.
+	cwd, _ := params["cwd"].(string)
+	if cwd == "" {
+		cwd = a.workingDir
+	}
+	roots := append([]string{cwd}, a.additionalDirs...)
+	params = maps.Clone(params)
+	params["cwd"] = cwd
+	params["runtimeWorkspaceRoots"] = roots
 	paramsJSON, err := json.Marshal(params)
 	if err != nil {
 		return codexThreadResult{}, fmt.Errorf("marshal %s params: %w", method, err)
@@ -320,7 +335,21 @@ func (a *Agent) sendThreadRequest(
 	if err != nil {
 		return codexThreadResult{}, err
 	}
-	return parseCodexThreadResponse(method, resp)
+	var response codexThreadResponse
+	if err := json.Unmarshal(resp, &response); err != nil {
+		return codexThreadResult{}, fmt.Errorf("codex %s: failed to parse response: %w", method, err)
+	}
+	result, err := parseCodexThreadResponse(method, response)
+	if err == nil && (!sameRoot(cwd, response.Cwd) || !slices.EqualFunc(roots, response.RuntimeWorkspaceRoots, sameRoot)) {
+		err = fmt.Errorf("codex %s returned different workspace roots", method)
+	}
+	if err != nil {
+		if response.Thread.ID != "" && response.Thread.ID != a.currentThreadID() && response.Thread.ID != params["threadId"] {
+			a.unsubscribeCodexThread(response.Thread.ID)
+		}
+		return codexThreadResult{}, err
+	}
+	return result, nil
 }
 
 // resumeThread sends `thread/resume` and returns the thread ID and effective
@@ -369,16 +398,16 @@ func (a *Agent) startThread(threadParams map[string]interface{}, timeout time.Du
 	return a.sendThreadRequest("thread/start", params, timeout)
 }
 
-func parseCodexThreadResponse(method string, raw json.RawMessage) (codexThreadResult, error) {
-	var response codexThreadResponse
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return codexThreadResult{}, fmt.Errorf("codex %s: failed to parse response %q: %w", method, string(raw), err)
-	}
+func sameRoot(want, got string) bool {
+	return want != "" && got != "" && pathutil.SamePath(pathutil.Canonicalize(want), pathutil.Canonicalize(got))
+}
+
+func parseCodexThreadResponse(method string, response codexThreadResponse) (codexThreadResult, error) {
 	if response.Thread.ID == "" {
-		return codexThreadResult{}, fmt.Errorf("codex %s: response %q carried no thread ID", method, string(raw))
+		return codexThreadResult{}, fmt.Errorf("codex %s: response carried no thread ID", method)
 	}
 	if response.Model == "" {
-		return codexThreadResult{}, fmt.Errorf("codex %s: response %q carried no effective model", method, string(raw))
+		return codexThreadResult{}, fmt.Errorf("codex %s: response carried no effective model", method)
 	}
 	result, err := newCodexThreadResult(response)
 	result.retrySupported = method == "thread/start" && response.Thread.HistoryMode == "paginated" && response.Thread.Ephemeral != nil && !*response.Thread.Ephemeral

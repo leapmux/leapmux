@@ -38,7 +38,7 @@ func testFreshLaunchClearsGoal(t *testing.T, planRestart, withGoal bool) {
 			})
 	}
 	if planRestart {
-		_, err = svc.restartPlanContextLocked(agentID, "acceptEdits", before)
+		_, err = svc.restartPlanContextLocked(before.ID, "acceptEdits")
 		require.NoError(t, err)
 	} else {
 		finish, err := svc.prepareClearContext(agentID)

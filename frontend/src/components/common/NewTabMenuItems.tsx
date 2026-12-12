@@ -25,15 +25,14 @@ export interface NewTabMenuItemsProps {
   defaultShell?: string
   /** Open an agent with this provider now, without a dialog. */
   onNewAgent: (provider: AgentProvider) => void
-  /** Open the New agent dialog, pre-filled for the target. */
+  /** Open the Agent launcher with the fields set for the target. */
   onNewAgentAdvanced: () => void
   /** Open a terminal with this shell now, without a dialog. */
   onNewTerminalWithShell: (shell: string) => void
-  /** Open the New terminal dialog, pre-filled for the target. */
+  /** Open the Terminal launcher with the fields set for the target. */
   onNewTerminalAdvanced: () => void
   /**
-   * Open a Browser tab on the target Worker, or the New browser tab dialog
-   * when the account has more than one online Worker to choose from.
+   * Open the Browser launcher even when only one Worker is online.
    */
   onNewBrowser: () => void
   /**
@@ -44,11 +43,11 @@ export interface NewTabMenuItemsProps {
    */
   browserInfo?: WorkerBrowserInfo | undefined
   /**
-   * Show the app-level keyboard-shortcut hints on the two dialog items.
+   * Show the app-level keyboard-shortcut hints on the two launcher items.
    *
    * True only where the items act on the CURRENT tab context, which is what
    * those shortcuts do. A branch row's menu acts on that branch instead, so a
-   * hint there would name a key that opens a different dialog.
+   * hint there would suggest a shortcut for a different location.
    */
   shortcuts?: boolean
   /**
@@ -82,7 +81,7 @@ function browserUnavailableReason(info: WorkerBrowserInfo | undefined): string |
  *
  * When the target Worker cannot host a browser, the item stays enabled if
  * another online Worker can host one (or has not reported yet), because
- * clicking Browser opens the multi-Worker dialog where the user can pick that
+ * clicking Browser opens the launcher where the user can pick that
  * host Worker. Only disable when no online Worker can host a browser.
  */
 export function resolveBrowserMenuInfo(

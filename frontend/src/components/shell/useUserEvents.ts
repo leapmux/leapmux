@@ -632,14 +632,7 @@ function dispatchEvent(
       opts.activeClient.update(e.value.workspaceId, e.value.activeClientId)
       break
     case 'created':
-      // Surface a window-level event so awaiters (e.g.
-      // `seedTabIntoNewWorkspace` in `NewWorkspaceDialog`) can react
-      // to the new workspace becoming visible without polling the
-      // speculative state. Dispatched BEFORE the lifecycle-changed
-      // callback so awaiters fire in the same microtask the sidebar
-      // refresh kicks off — order matters because seed-tab batches
-      // need to land before the registry refresh re-renders an empty
-      // workspace.
+      // Notify listeners before starting the sidebar refresh.
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('leapmux:workspace-created', {
           detail: {
@@ -651,13 +644,10 @@ function dispatchEvent(
       }
       opts.onWorkspaceLifecycleChanged?.()
       break
+    case 'workspaceArchiveChanged':
     case 'renamed':
     case 'deleted':
-      // Workspace-lifecycle events trigger a sidebar refresh; the
-      // pending manager doesn't need to act on them itself. AppShell
-      // hands us a refresh callback that re-runs `listWorkspaces` so
-      // the sidebar picks up the new workspace's title without
-      // requiring a reconnect.
+      // The shell refreshes both lists, including workspaces without tabs.
       opts.onWorkspaceLifecycleChanged?.()
       break
     case 'workersChanged':

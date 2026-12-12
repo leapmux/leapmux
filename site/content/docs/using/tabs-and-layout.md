@@ -26,24 +26,25 @@ Each tile displays a **tab bar** along the top and shows one active tab at a tim
 
 ### Opening tabs
 
-New tabs open at the top level. In the New agent, New terminal, or Fork agent dialog, choose **Child tab** under **Placement**. Select an **agent** or **terminal** parent in the workspace (viewer tabs — files, images, and artifacts — can be children, never parents). The picker starts with the tab you were using when you opened the dialog. An agent or terminal tab's context menu also offers **New child tab…**.
+Click **+** or double-click empty tab-bar space to open the launcher in this tile. Choose **Agent**, **Terminal** or **Browser**. The arrow beside **+** opens the menu. A provider or shell button can launch directly when the Worker and folder are known.
+
+In **Options**, choose **Child tab** and select a parent agent or terminal. The parent's **New child tab…** action also offers **File**. File, image, artifact and provider-native transcript tabs cannot be parents.
 
 A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar keeps the child nested under its parent and displays an interactive checkout or folder pill on the child row instead of creating a duplicate checkout group. The child keeps its own checkout and tile.
 
 In any active (non-archived) workspace, open tabs from the tile's tab bar or keyboard:
 
-- **Recent agent buttons** — up to two buttons for your most recently used providers appear directly in the tab bar. Press `⌘N` / `Ctrl+N` to open an agent in the active tab's directory (or open **New workspace** when no workspace is active).
-- **New terminal button** — opens a terminal at the active tab's working directory (or opens the dialog when none is in scope). Shortcut: `⌘T` / `Ctrl+T`.
-- **More options (`+`)** — opens a menu with these sections:
-  - **Agents:** every available provider, and **New agent...** (`⇧⌘N` / `Ctrl+Shift+N`).
-  - **Terminals:** **New terminal...** (`⇧⌘T` / `Ctrl+Shift+T`), and every detected shell, with the Worker's default marked **(default)**.
-  - **Browser:** **Browser**, which opens a [browser tab](/docs/using/browser/) on the active tab's Worker.
-  - **Advanced:** the toggles **Expand agent thoughts** and **Show hidden messages**.
-- **Empty tab-bar space** — double-click empty space in the tab bar to open the **New agent** dialog.
+The tab strip includes local drafts. Use the arrow keys, **Home** or **End** to move focus and **Enter** or **Space** to select. **Delete** closes the focused tab. You can also use the numbered tab shortcuts. A draft covers the existing tab without sending keystrokes to its agent, shell or browser.
 
-{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, Browser, and Advanced toggles" caption="The tab bar's + menu launches detected coding agents, shells, and a browser tab directly, or opens the full New agent and New terminal dialogs." >}}
+{{< screenshot src="tab-bar-more-menu" alt="Tab bar with the menu beside the New tab button open" caption="Open a provider or shell directly, or choose a mode to configure the next tab." >}}
 
-On narrow tiles, the tab bar collapses its controls into a single **`+`** button or a **`…`** overflow menu that also holds the tile's split, grid, and close actions.
+### Drafts and pending launches
+
+Drafts belong to this window. They keep your choices when you switch tabs, workspaces or modes. Opening a tab can discard edits in its other modes, so review the confirmation first. Copy important text before reloading, closing the window or signing out.
+
+A split or grid keeps drafts with the original content. When closing a tile or floating window, move edited drafts to a surviving tile, discard them or cancel. If another device closes the tile, review the new destination before launching.
+
+A lost reply can leave a tab already running. Find **Pending launches** in the launcher and choose **Retry same launch** to check the original request without repeating its initial input. Closing a pending draft leaves this option available in the current window. If the tab appears with a startup error, use the recovery controls on that tab.
 
 Use **Open in tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open interactive preview** for the same tab. Use **Back to message** in the artifact tab to return to its exact source when that message is still available.
 
@@ -143,11 +144,7 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 
 ## Empty tiles, sidebars, and mobile layout
 
-An empty focused tile shows these quick buttons, and you can also drag tabs directly into it:
-
-- **Open a new agent tab...** (`⌘N` / `Ctrl+N`)
-- **Open a new terminal tab...** (`⌘T` / `Ctrl+T`)
-- **Open a new browser tab**
+A focused empty tile in a writable workspace shows the launcher. Editing adds a local draft to the tab strip or phone tab sheet. Use **Full view** for a narrow split and **Return to tile** to keep the same target. You can also drag a real tab into the tile.
 
 When no workspace is open, the canvas shows **Create a new workspace...** (`⌥⌘N` / `Ctrl+Alt+N`).
 

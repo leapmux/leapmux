@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/util/pathutil"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -201,6 +203,7 @@ func TestOpenAgentRejectsAnOpenNativeSession(t *testing.T) {
 			}
 			require.Len(t, writer.errors, 1)
 			assert.Equal(t, int32(codes.FailedPrecondition), writer.errors[0].code)
+			assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, writer.errors[0].reason)
 			assert.Contains(t, writer.errors[0].message, "already open")
 			assert.Equal(t, 1, countAgentRows(t, svc), "a refused handle creates no second agent")
 		})
@@ -213,15 +216,15 @@ func TestConcurrentManualResumesClaimOneNativeSession(t *testing.T) {
 	defer drainAllInFlight(svc)
 	releaseStartup := make(chan struct{})
 	defer close(releaseStartup)
-	started := make(chan struct{}, 2)
-	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
-		started <- struct{}{}
+	started := make(chan []string, 2)
+	svc.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		started <- opts.AdditionalDirs
 		<-releaseStartup
 		return nil, nil
 	}
 	workingDir := t.TempDir()
 	request := &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    workingDir,
+		WorkingDir: workingDir, AdditionalDirs: []string{t.TempDir()}, InitialMessage: new("Read this folder"),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session-a1"},
 	}
@@ -230,11 +233,13 @@ func TestConcurrentManualResumesClaimOneNativeSession(t *testing.T) {
 	require.Empty(t, first.errors)
 	require.Len(t, first.responses, 1)
 	select {
-	case <-started:
+	case dirs := <-started:
+		require.Equal(t, []string{pathutil.Canonicalize(request.AdditionalDirs[0])}, dirs)
 	case <-time.After(30 * time.Second):
 		t.Fatal("the first native startup never reached the held start function")
 	}
 
+	request.AdditionalDirs = []string{t.TempDir()}
 	second := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, second)
 	if len(second.responses) != 0 {
@@ -242,6 +247,7 @@ func TestConcurrentManualResumesClaimOneNativeSession(t *testing.T) {
 	}
 	require.Len(t, second.errors, 1)
 	assert.Equal(t, int32(codes.FailedPrecondition), second.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, second.errors[0].reason)
 	assert.Equal(t, 1, countAgentRows(t, svc))
 	select {
 	case <-started:

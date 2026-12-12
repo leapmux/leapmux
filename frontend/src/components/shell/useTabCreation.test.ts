@@ -7,6 +7,7 @@ import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentInfoSchema, AgentProvider, AgentStatus, AgentStatusChangeSchema, AvailableOptionGroupSchema, OpenAgentRequestSchema, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -25,12 +26,11 @@ import { deferred, settle } from '~/test-support/async'
 import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { useTabCreation } from './useTabCreation'
+import { isDefinitiveTabCreationError, useTabCreation } from './useTabCreation'
 
 const mockOpenAgent = vi.fn()
 const mockOpenTerminal = vi.fn()
 const mockRegisterPayload = vi.fn()
-const mockCreateWorkspace = vi.fn()
 const mockGetMaterialized = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
@@ -47,9 +47,6 @@ vi.mock('~/api/clients', () => ({
   userCRDTClient: {
     getMaterialized: (...args: unknown[]) => mockGetMaterialized(...args),
   },
-  workspaceClient: {
-    createWorkspace: (...args: unknown[]) => mockCreateWorkspace(...args),
-  },
 }))
 
 const disposers: Array<() => void> = []
@@ -57,7 +54,6 @@ beforeEach(() => {
   mockOpenAgent.mockReset()
   mockOpenTerminal.mockReset()
   mockRegisterPayload.mockReset()
-  mockCreateWorkspace.mockReset()
   mockGetMaterialized.mockReset()
 })
 afterEach(() => {
@@ -70,6 +66,8 @@ function setup(pendingAxes: () => ReadonlySet<string> = () => new Set()) {
   return createRoot((dispose) => {
     disposers.push(dispose)
     const harness = installTestBridge({ workspaceId: 'ws' })
+    // The publisher needs a projected destination before the first open.
+    seedWorkspace(harness, 'ws-new', 'new-root')
     const publisher = createCanonicalTabPublisher(harness)
     const stores = createTestTabStores('ws')
     const repoGitStore = createRepoGitStore()
@@ -194,26 +192,23 @@ describe('useTabCreation', () => {
     expect(await second).toBe(true)
   })
 
-  it('joins a committed workspace attempt while canonical delivery is pending', async () => {
+  it('joins a committed agent attempt while canonical delivery is pending', async () => {
     const s = setup()
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    mockCreateWorkspace.mockResolvedValue({ workspaceId: 'ws-new' })
     mockOpenAgent.mockImplementation((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request)))
-    const input = { ...s.origin, title: 'New workspace', request: s.request }
-    const first = s.coordinator.openWorkspace(input)
+    const input = { ...s.origin, workspaceId: 'ws-new', request: s.request }
+    const first = s.coordinator.openAgent(input)
     await settle()
-    const second = s.coordinator.openWorkspace(input)
+    const second = s.coordinator.openAgent(input)
     await settle()
-    expect(mockCreateWorkspace).toHaveBeenCalledOnce()
     expect(mockOpenAgent).toHaveBeenCalledOnce()
     const request = sentAgent()
-    expect(request.creation?.placement?.destination.case).toBe('firstLeaf')
+    expect(request.creation?.placement?.destination).toMatchObject({ case: 'tileId', value: 'new-root' })
     s.publisher.publish(TabType.AGENT, request.creation!.tabId, { workerId: 'worker', workspaceId: 'ws-new', tileId: 'new-root' })
     expect(await first).toBe(true)
     expect(await second).toBe(true)
   })
 
-  it('captures the source tab before awaiting workspace creation', async () => {
+  it('captures the source tab before awaiting agent publication', async () => {
     const s = setup()
     for (const [id, workerId, branch] of [
       ['source-a', 'worker-a', 'original'],
@@ -224,14 +219,10 @@ describe('useTabCreation', () => {
       s.repoGitStore.upsert(repoKey(workerId!, '/repo'), { workerId: workerId!, toplevel: '/repo', branch: branch! })
     }
     s.selection.setActive(s.view.getAgentTab('source-a')!)
-    const held = deferred<{ workspaceId: string }>()
-    mockCreateWorkspace.mockReturnValueOnce(held.promise)
     mockOpenAgent.mockReturnValue(new Promise(() => {}))
-    void s.coordinator.openWorkspace({ ...s.origin, title: 'New workspace', request: s.request })
+    void s.coordinator.openAgent({ ...s.origin, workspaceId: 'ws-new', request: s.request })
     await settle()
     s.selection.setActive(s.view.getAgentTab('source-b')!)
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    held.resolve({ workspaceId: 'ws-new' })
     await settle()
     expect(mockOpenAgent).toHaveBeenCalledOnce()
     expect(s.repoGitStore.get(repoKey('worker', '/repo'))?.branch).toBe('original')
@@ -562,15 +553,12 @@ describe('useTabCreation retry identity', () => {
 
   it('reuses the workspace and tab identities after an unknown agent result', async () => {
     const s = setup()
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    mockCreateWorkspace.mockResolvedValue({ workspaceId: 'ws-new' })
     mockOpenAgent.mockRejectedValueOnce(new ChannelError('transport', 'unknown outcome'))
-    const input = { ...s.origin, title: 'Workspace', request: s.request }
-    expect(await s.coordinator.openWorkspace(input)).toBe(false)
+    const input = { ...s.origin, workspaceId: 'ws-new', request: s.request }
+    expect(await s.coordinator.openAgent(input)).toBe(false)
     const original = sentAgent()
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
-    expect(await s.coordinator.openWorkspace(input)).toBe(true)
-    expect(mockCreateWorkspace).toHaveBeenCalledOnce()
+    expect(await s.coordinator.openAgent(input)).toBe(true)
     expect(sentAgent(1)).toEqual(original)
   })
 })
@@ -1172,54 +1160,6 @@ describe('useTabCreation terminal identity', () => {
   })
 })
 
-describe('useTabCreation workspace admission', () => {
-  it.each(['reject', 'missing-id'] as const)('retires failed workspace preparation after %s', async (failure) => {
-    const s = setup()
-    const held = deferred<{ workspaceId: string }>()
-    mockCreateWorkspace.mockReturnValueOnce(held.promise)
-    const [view, setView] = createSignal<unknown>({})
-    const obsoleteError = vi.fn()
-    const otherError = vi.fn()
-    const input = { ...s.origin, title: 'Workspace', request: s.request }
-    const first = s.coordinator.openWorkspace(input)
-    const second = s.coordinator.openWorkspace({ ...input, onError: otherError })
-    const obsolete = s.coordinator.openWorkspace({ ...input, viewIdentity: view, onError: obsoleteError })
-    await settle()
-    setView({})
-    if (failure === 'reject')
-      held.reject(new Error('workspace refused'))
-    else
-      held.resolve({ workspaceId: '' })
-    expect(await first).toBe(false)
-    expect(await second).toBe(false)
-    expect(await obsolete).toBe(false)
-    expect(mockCreateWorkspace).toHaveBeenCalledOnce()
-    expect(mockOpenAgent).not.toHaveBeenCalled()
-    expect(s.onError).toHaveBeenCalledOnce()
-    expect(otherError).toHaveBeenCalledOnce()
-    expect(obsoleteError).not.toHaveBeenCalled()
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    mockCreateWorkspace.mockResolvedValueOnce({ workspaceId: 'ws-new' })
-    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
-    expect(await s.coordinator.openWorkspace(input)).toBe(true)
-    expect(mockCreateWorkspace).toHaveBeenCalledTimes(2)
-  })
-
-  it('refuses a missing Worker before creating a workspace', async () => {
-    const s = setup()
-    mockCreateWorkspace.mockResolvedValue({ workspaceId: 'should-not-exist' })
-    expect(await s.coordinator.openWorkspace({
-      ...s.origin,
-      workerId: '',
-      title: 'Workspace',
-      request: s.request,
-    })).toBe(false)
-    expect(mockCreateWorkspace).not.toHaveBeenCalled()
-    expect(mockOpenAgent).not.toHaveBeenCalled()
-    expect(s.onError).toHaveBeenCalledExactlyOnceWith(new Error('Choose a Worker for the new tab.'))
-  })
-})
-
 describe('useTabCreation captured origin', () => {
   it('keeps the initiating callback and destination when the caller changes its object', async () => {
     const s = setup()
@@ -1240,29 +1180,6 @@ describe('useTabCreation captured origin', () => {
     expect(replacement).not.toHaveBeenCalled()
     expect(s.selection.state.activeByWorkspace.ws).toBeDefined()
   })
-
-  it('keeps the original Worker while workspace creation waits', async () => {
-    const s = setup()
-    const held = deferred<{ workspaceId: string }>()
-    mockCreateWorkspace.mockReturnValueOnce(held.promise)
-    mockOpenAgent.mockReturnValue(new Promise(() => {}))
-    const input = {
-      ...s.origin,
-      title: 'Captured workspace',
-      request: s.request,
-      seedGitFromActiveTab: false,
-    }
-    const result = s.coordinator.openWorkspace(input)
-    await settle()
-    input.workerId = 'different-worker'
-    input.seedGitFromActiveTab = true
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    held.resolve({ workspaceId: 'ws-new' })
-    await settle()
-    expect(mockOpenAgent.mock.calls[0]?.[0]).toBe('worker')
-    s.dispose()
-    expect(await result).toBe(false)
-  })
 })
 
 describe('useTabCreation captured placement', () => {
@@ -1270,16 +1187,11 @@ describe('useTabCreation captured placement', () => {
   // corrected request under a new tab identity instead of replaying the refusal.
   it.each([
     { target: 'existing', code: Code.InvalidArgument, refusal: 'an invalid branch' },
-    { target: 'new', code: Code.InvalidArgument, refusal: 'an invalid branch' },
     { target: 'existing', code: Code.NotFound, refusal: 'a missing worktree' },
-  ] as const)('uses corrected Agent inputs after $refusal is refused (workspace $target)', async ({ target, code, refusal }) => {
+  ] as const)('uses corrected Agent inputs after $refusal is refused (workspace $target)', async ({ code, refusal }) => {
     const s = setup()
     const dialog = {}
     const viewIdentity = () => dialog
-    if (target === 'new') {
-      seedWorkspace(s.harness, 'ws-new', 'new-root')
-      mockCreateWorkspace.mockResolvedValue({ workspaceId: 'ws-new' })
-    }
     const open = (name: string) => {
       const request = {
         ...s.request,
@@ -1291,9 +1203,7 @@ describe('useTabCreation captured placement', () => {
         }),
       }
       const input = { ...s.origin, request, viewIdentity }
-      return target === 'new'
-        ? s.coordinator.openWorkspace({ ...input, title: 'Workspace' })
-        : s.coordinator.openAgent(input)
+      return s.coordinator.openAgent(input)
     }
 
     mockOpenAgent.mockRejectedValueOnce(new ChannelError('rpc', refusal, { code }))
@@ -1307,9 +1217,6 @@ describe('useTabCreation captured placement', () => {
       value: { name: 'available' },
     })
     expect(sentAgent(1).creation?.placement?.workspaceId).toBe(sentAgent(0).creation?.placement?.workspaceId)
-    expect(mockCreateWorkspace).toHaveBeenCalledTimes(target === 'new'
-      ? 1
-      : 0)
     // A refused input says nothing about the parent, so the Hub is not asked to recheck it.
     expect(mockGetMaterialized).not.toHaveBeenCalled()
   })
@@ -1460,89 +1367,16 @@ describe('useTabCreation acceptsEarlyMetadata', () => {
 })
 
 describe('useTabCreation operation transitions', () => {
-  it('joins callers while workspace preparation waits', async () => {
-    const s = setup()
-    const held = deferred<{ workspaceId: string }>()
-    mockCreateWorkspace.mockReturnValueOnce(held.promise)
-    mockOpenAgent.mockImplementation((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
-    const input = { ...s.origin, title: 'Workspace', request: s.request }
-    const first = s.coordinator.openWorkspace(input)
-    const second = s.coordinator.openWorkspace(input)
-    await settle()
-    expect(mockCreateWorkspace).toHaveBeenCalledOnce()
-    expect(mockOpenAgent).not.toHaveBeenCalled()
-    expect(s.coordinator.acceptsEarlyMetadata('unprepared', TabType.AGENT, 'worker')).toBe(false)
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    held.resolve({ workspaceId: 'ws-new' })
-    expect(await first).toBe(true)
-    expect(await second).toBe(true)
-    expect(mockOpenAgent).toHaveBeenCalledOnce()
-  })
-
   it('retains the known workspace after definitive resource rejection', async () => {
     const s = setup()
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    mockCreateWorkspace.mockResolvedValue({ workspaceId: 'ws-new' })
     mockOpenAgent.mockRejectedValueOnce(new ChannelError('rpc', 'rejected creation', { code: Code.Aborted }))
-    const input = { ...s.origin, title: 'Workspace', request: s.request }
-    expect(await s.coordinator.openWorkspace(input)).toBe(false)
+    const input = { ...s.origin, workspaceId: 'ws-new', request: s.request }
+    expect(await s.coordinator.openAgent(input)).toBe(false)
     const first = sentAgent()
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
-    expect(await s.coordinator.openWorkspace(input)).toBe(true)
-    expect(mockCreateWorkspace).toHaveBeenCalledOnce()
+    expect(await s.coordinator.openAgent(input)).toBe(true)
     expect(sentAgent(1).creation!.tabId).not.toBe(first.creation!.tabId)
     expect(sentAgent(1).creation!.placement!.workspaceId).toBe('ws-new')
-  })
-
-  it.each(['account', 'aba', 'disposal'] as const)('stops old workspace continuations after %s', async (ending) => {
-    const s = setup()
-    const held = deferred<{ workspaceId: string }>()
-    mockCreateWorkspace.mockReturnValueOnce(held.promise)
-    const result = s.coordinator.openWorkspace({ ...s.origin, title: 'Workspace', request: s.request })
-    await settle()
-    if (ending === 'disposal') {
-      s.dispose()
-    }
-    else {
-      setStorageAccountForTests('other')
-      s.setUserId('other')
-      if (ending === 'aba') {
-        setStorageAccountForTests(s.harness.userId)
-        s.setUserId(s.harness.userId)
-      }
-    }
-    held.resolve({ workspaceId: 'old-account-workspace' })
-    expect(await result).toBe(false)
-    expect(mockCreateWorkspace.mock.calls[0]?.[1].signal.aborted).toBe(true)
-    expect(mockOpenAgent).not.toHaveBeenCalled()
-    expect(s.onError).not.toHaveBeenCalled()
-  })
-
-  it('finishes account-owned creation after the initiating dialog disappears', async () => {
-    const s = setup()
-    const held = deferred<{ workspaceId: string }>()
-    const [view, setView] = createSignal<unknown>({})
-    const onObserved = vi.fn()
-    const onCommitted = vi.fn()
-    mockCreateWorkspace.mockReturnValueOnce(held.promise)
-    mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
-    const result = s.coordinator.openWorkspace({
-      ...s.origin,
-      title: 'Workspace',
-      request: s.request,
-      viewIdentity: view,
-      onObserved,
-      onCommitted,
-    })
-    await settle()
-    setView(null)
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    held.resolve({ workspaceId: 'ws-new' })
-    expect(await result).toBe(false)
-    await settle()
-    expect(onCommitted).toHaveBeenCalledOnce()
-    expect(onObserved).not.toHaveBeenCalled()
-    expect(s.onError).not.toHaveBeenCalled()
   })
 
   it.each(['account', 'aba', 'disposal'] as const)('keeps committed bookkeeping valid after cache retirement until %s', async (ending) => {
@@ -1573,37 +1407,6 @@ describe('useTabCreation operation transitions', () => {
 })
 
 describe('useTabCreation operation isolation', () => {
-  it.each(['title', 'worker', 'configuration'] as const)('separates workspace operations with different %s', async (change) => {
-    const s = setup()
-    const firstReply = deferred<{ workspaceId: string }>()
-    const secondReply = deferred<{ workspaceId: string }>()
-    mockCreateWorkspace.mockReturnValueOnce(firstReply.promise).mockReturnValueOnce(secondReply.promise)
-    const input = { ...s.origin, title: 'Workspace', request: s.request }
-    const first = s.coordinator.openWorkspace(input)
-    const second = s.coordinator.openWorkspace({
-      ...input,
-      ...(change === 'title'
-        ? { title: 'Other' }
-        : {}),
-      ...(change === 'worker'
-        ? { workerId: 'other' }
-        : {}),
-      ...(change === 'configuration'
-        ? {
-            request: { ...s.request, workingDir: '/different' },
-          }
-        : {}),
-    })
-    await settle()
-    expect(mockCreateWorkspace).toHaveBeenCalledTimes(2)
-    s.dispose()
-    firstReply.resolve({ workspaceId: 'first' })
-    secondReply.resolve({ workspaceId: 'second' })
-    expect(await first).toBe(false)
-    expect(await second).toBe(false)
-    expect(mockOpenAgent).not.toHaveBeenCalled()
-  })
-
   for (const kind of ['agent', 'terminal', 'file', 'image'] as const) {
     it.each(['close', 'reassignment'] as const)(`ignores a late ${kind} reply after canonical %s`, async (ending) => {
       const s = setup()
@@ -1634,25 +1437,22 @@ describe('useTabCreation operation isolation', () => {
 
   it.each(['transport', 'definitive'] as const)('keeps a synchronous workspace retry after %s failure', async (failure) => {
     const s = setup()
-    seedWorkspace(s.harness, 'ws-new', 'new-root')
-    mockCreateWorkspace.mockResolvedValueOnce({ workspaceId: 'ws-new' })
     const transport = holdAgentRetry(failure)
     let retry: Promise<boolean> | undefined
     let retryFinished = false
     const committed = vi.fn()
-    const input = { ...s.origin, title: 'Workspace', request: s.request }
+    const input = { ...s.origin, workspaceId: 'ws-new', request: s.request }
     const onError = vi.fn(() => {
       if (onError.mock.calls.length === 1) {
-        retry = s.coordinator.openWorkspace({ ...input, onError, onCommitted: committed }).then((value) => {
+        retry = s.coordinator.openAgent({ ...input, onError, onCommitted: committed }).then((value) => {
           retryFinished = true
           return value
         })
       }
     })
-    expect(await s.coordinator.openWorkspace({ ...input, onError })).toBe(false)
+    expect(await s.coordinator.openAgent({ ...input, onError })).toBe(false)
     await settle()
     expect(onError).toHaveBeenCalledOnce()
-    expect(mockCreateWorkspace).toHaveBeenCalledOnce()
     transport.expectRetryIdentity()
     expect(retryFinished).toBe(false)
     transport.held.resolve(s.agentReply(sentAgent(1), true))
@@ -1673,5 +1473,71 @@ describe('useTabCreation operation isolation', () => {
     s.publisher.publish(TabType.AGENT, 'existing', { workerId: 'worker', workspaceId: 'missing', tileId: 'missing-root' })
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent(input)).toBe(true)
+  })
+})
+
+describe('draft creation', () => {
+  it('releases only a proven refusal, even when both waits end with the same message', () => {
+    const code = Code.FailedPrecondition
+    expect(isDefinitiveTabCreationError(new ChannelError('rpc', 'stopped', { code }))).toBe(false)
+    expect(isDefinitiveTabCreationError(new ChannelError('rpc', 'stopped', { code, reason: RpcErrorReason.TAB_CREATION_REFUSED }))).toBe(true)
+  })
+
+  it('separates equal prompts and retries only the original immutable launch', async () => {
+    const s = setup()
+    const onPrepared = vi.fn()
+    const draft = (id: string) => ({
+      ...s.origin,
+      request: {
+        ...s.request,
+        initialMessage: 'first',
+        additionalDirs: ['/second'],
+      },
+      draftOrigin: {
+        id,
+        tileId: s.harness.rootTileId,
+        isCurrent: () => true,
+        onPrepared,
+      },
+    })
+    mockOpenAgent.mockRejectedValue(new ChannelError('transport', 'lost reply'))
+    const first = draft('a')
+    const one = s.coordinator.openAgent(first)
+    const joined = s.coordinator.openAgent(first)
+    const two = s.coordinator.openAgent(draft('b'))
+    await Promise.all([one, joined, two])
+    expect(mockOpenAgent).toHaveBeenCalledTimes(2)
+    expect(onPrepared).toHaveBeenCalledTimes(2)
+    expect(sentAgent().initialMessageId).toMatch(ID_FORMAT)
+    expect(sentAgent().initialMessageId).not.toBe(sentAgent(1).initialMessageId)
+    expect(sentAgent().creation?.tabId).not.toBe(sentAgent(1).creation?.tabId)
+    first.request.additionalDirs.push('/changed')
+    await onPrepared.mock.calls[0]![3]()
+    expect(sentAgent(2)).toEqual(sentAgent())
+    expect(sentAgent(2).additionalDirs).toEqual(['/second'])
+  })
+
+  it('anchors before a surviving right neighbor and never focuses a hidden draft', async () => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'right', { workerId: 'worker', workspaceId: 'ws', tileId: s.harness.rootTileId })
+    const onObserved = vi.fn()
+    mockOpenAgent.mockImplementationOnce((_w, req) => s.agentReply(req, true))
+    await s.coordinator.openAgent({
+      ...s.origin,
+      request: s.request,
+      onObserved,
+      draftOrigin: {
+        id: 'a',
+        tileId: s.harness.rootTileId,
+        leftId: 'removed',
+        rightId: 'right',
+        isCurrent: () => false,
+        onPrepared: vi.fn(),
+      },
+    })
+    expect(sentAgent().creation?.placement).toMatchObject({ insertion: TabInsertion.BEFORE, relativeTabId: 'right' })
+    expect(onObserved).toHaveBeenCalledOnce()
+    expect(s.selection.state.activeByTile[s.harness.rootTileId]).toBeUndefined()
+    expect(s.focusEditor).not.toHaveBeenCalled()
   })
 })

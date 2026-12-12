@@ -160,7 +160,7 @@ function stubProps(stores: Stores) {
     layoutStore: {},
     isActiveWorkspaceMutatable: () => true,
     activeWorkspace: () => null,
-    newAgentDialog: {},
+    openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: () => {},
     repoGitStore: createRepoGitStore(),
     releaseAgentComposerActionState: () => {},

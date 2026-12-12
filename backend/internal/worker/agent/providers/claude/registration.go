@@ -57,6 +57,7 @@ var claudeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Agen
 // any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		Plugin:        claudeProvider{},
 		Start:         Start,

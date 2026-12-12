@@ -1,9 +1,8 @@
 import type { ComponentProps } from 'solid-js'
 import type { AppShellDialogStates } from './AppShellDialogs'
 import type { TabBusyProbe } from './tabBusyProbe'
-import type { AgentCreationSubmission, TerminalCreationSubmission } from './useTabCreation'
+import type { TerminalCreationSubmission } from './useTabCreation'
 import type { ActiveCloseTree, useTabOperations } from './useTabOperations'
-import type { NewBrowserTabChoice, NewBrowserTabDialogProps } from '~/components/browser/NewBrowserTabDialog'
 import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { OpenAgentRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Tab } from '~/stores/tab.types'
@@ -16,9 +15,9 @@ import { showWarnToast } from '~/components/common/Toast'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentInfoSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { GitMode } from '~/hooks/useGitModeState'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
@@ -56,45 +55,6 @@ vi.mock('~/components/common/Toast', () => ({
   showInfoToast: vi.fn(),
   showWarnToast: vi.fn(),
   showErrorToast: vi.fn(),
-}))
-
-// These stubs submit captured configuration through the same callbacks as the forms.
-vi.mock('~/components/shell/NewAgentDialog', () => ({
-  NewAgentDialog: (props: {
-    blockedReason?: () => string | undefined
-    defaultWorkerId?: string
-    defaultWorkingDir?: string
-    onCreate: (input: AgentCreationSubmission) => Promise<boolean>
-  }) => {
-    const submit = (seedGitFromActiveTab: boolean) => props.onCreate({
-      workerId: props.defaultWorkerId ?? 'w1',
-      request: { workingDir: props.defaultWorkingDir ?? '/repo', agentProvider: 1 },
-      seedGitFromActiveTab,
-      onError: vi.fn(),
-    })
-    return (
-      <>
-        <div data-testid="new-agent-stub">{props.blockedReason?.() ?? ''}</div>
-        <div data-testid="new-agent-target">{`${props.defaultWorkerId ?? ''}|${props.defaultWorkingDir ?? ''}`}</div>
-        <button type="button" data-testid="new-agent-created" disabled={Boolean(props.blockedReason?.())} onClick={() => submit(true)}>create</button>
-        <button type="button" data-testid="new-agent-created-worktree" disabled={Boolean(props.blockedReason?.())} onClick={() => submit(false)}>create in a worktree</button>
-      </>
-    )
-  },
-}))
-
-vi.mock('~/components/shell/NewTerminalDialog', () => ({
-  NewTerminalDialog: (props: {
-    blockedReason?: () => string | undefined
-    defaultWorkerId?: string
-    defaultWorkingDir?: string
-    onClose: () => void
-  }) => (
-    <>
-      <div data-testid="new-terminal-stub">{props.blockedReason?.() ?? ''}</div>
-      <div data-testid="new-terminal-target">{`${props.defaultWorkerId ?? ''}|${props.defaultWorkingDir ?? ''}`}</div>
-    </>
-  ),
 }))
 
 // This stub replaces the ChangeBranch slot, so a test can fire its callbacks
@@ -137,27 +97,6 @@ vi.mock('~/components/workspace/ChangeBranchDialog', () => ({
   ),
 }))
 
-// This stub states what the shell hands the New browser tab dialog, and
-// answers through the same two callbacks as the real form. `mounts` counts
-// each mount, so a case can see the keyed <Show> remount the dialog.
-const newBrowserTabDialog = vi.hoisted(() => ({
-  mounts: 0,
-  choice: undefined as undefined | NewBrowserTabChoice,
-}))
-vi.mock('~/components/browser/NewBrowserTabDialog', () => ({
-  NewBrowserTabDialog: (props: NewBrowserTabDialogProps) => {
-    newBrowserTabDialog.mounts += 1
-    return (
-      <>
-        <div data-testid="new-browser-initial">{props.initialWorkerId}</div>
-        <div data-testid="new-browser-workers">{props.workers().map(w => w.id).join(',')}</div>
-        <button type="button" data-testid="new-browser-open" onClick={() => props.onOpen(newBrowserTabDialog.choice!)}>open</button>
-        <button type="button" data-testid="new-browser-close" onClick={() => props.onClose()}>close</button>
-      </>
-    )
-  },
-}))
-
 function makeTab(): Tab {
   return {
     type: TabType.AGENT,
@@ -173,8 +112,6 @@ function makeTab(): Tab {
 
 function makeDialogs(): AppShellDialogStates {
   return {
-    newAgent: createDialogState(),
-    newTerminal: createDialogState(),
     newWorkspace: createDialogState(),
     confirmDeleteWs: createDialogState(),
     confirmArchiveWs: createDialogState(),
@@ -184,15 +121,12 @@ function makeDialogs(): AppShellDialogStates {
     confirmDeleteSection: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),
     busyTabConfirm: createDialogState(),
-    newBrowserTab: createDialogState(),
     keyPinConfirm: createDialogState(),
     changeBranch: createDialogState(),
     deleteBranch: createDialogState(),
     setGoal: createDialogState(),
     reparentTab: createDialogState(),
-    newChildTab: createDialogState(),
     openChildFile: createDialogState(),
-    forkAgent: createDialogState(),
   }
 }
 
@@ -218,7 +152,6 @@ function renderDialogs(
     retryArtifactOpen: vi.fn(async () => true),
     hasUnresolvedArtifactOpen: () => false,
     registerPayload: vi.fn(async () => true),
-    openWorkspace: vi.fn(async () => true),
   }
   const closeReviewedWorktree = vi.fn().mockResolvedValue(true)
   const closeWorktreeTabsKeeping = vi.fn().mockResolvedValue(true)
@@ -248,14 +181,22 @@ function renderDialogs(
   // other dialog's props stay unread. The alternative constructs eight
   // operational stores (agentOps / termOps / view / metadata / …) that the
   // closed dialogs never ask for.
-  const openBrowserFromDialog = vi.fn()
   const tabOps = {
     closeWorktreeTabsKeeping,
     closeReviewedWorktree,
-    openBrowserFromDialog,
-  } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsKeeping' | 'closeReviewedWorktree' | 'openBrowserFromDialog'>
+  } satisfies Pick<ReturnType<typeof useTabOperations>, 'closeWorktreeTabsKeeping' | 'closeReviewedWorktree'>
   const repoGitStore = createRepoGitStore()
+  const createWorkspace = vi.fn(async () => true)
   const props = {
+    workspaceCreation: {
+      createWorkspace,
+      submitting: () => false,
+      error: () => null,
+      uncertain: () => false,
+      cancel: vi.fn(),
+      refresh: vi.fn(),
+    },
+    sectionStore: createSectionStore(),
     creation,
     dialogs,
     onBranchChanged,
@@ -267,7 +208,11 @@ function renderDialogs(
     } satisfies Pick<TabBusyProbe, 'checkMany'>,
     activeWorkspace,
     isWorkspaceMutatable: () => opts.mutatable ?? true,
-    layoutStore: { placementTileId, firstLeafIdFor } as unknown as ComponentProps<typeof AppShellDialogs>['layoutStore'],
+    layoutStore: {
+      placementTileId,
+      firstLeafIdFor,
+      hasProjectedTreeFor: (id: string) => !!firstLeafIdFor(id),
+    } as unknown as ComponentProps<typeof AppShellDialogs>['layoutStore'],
     repoGitStore,
     getCurrentTabContext: () => ({
       workerId: 'w1',
@@ -282,11 +227,11 @@ function renderDialogs(
     ? <WorkerRegistryProvider registry={registry}>{dialogsTree()}</WorkerRegistryProvider>
     : dialogsTree())
   return {
+    createWorkspace,
     creation,
     dialogs,
     onBranchChanged,
     closeReviewedWorktree,
-    openBrowserFromDialog,
     placementTileId,
     firstLeafIdFor,
   }
@@ -300,6 +245,20 @@ async function chooseSwitchToAndConfirm(branch: string) {
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
   fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 }
+
+describe('AppShellDialogs workspace invitation', () => {
+  it('waits for confirmation and carries the section, mode and Worker without opening a tab', async () => {
+    const h = renderDialogs()
+    const startPoint = { kind: 'directory' as const, workerId: 'invited' }
+    h.dialogs.newWorkspace.open({ startPoint, targetSectionId: 'section', mode: 'terminal' })
+    const submit = await screen.findByRole('button', { name: 'Create' })
+    expect(h.createWorkspace).not.toHaveBeenCalled()
+    fireEvent.click(submit)
+    expect(h.createWorkspace).toHaveBeenCalledWith(expect.objectContaining({ startPoint, targetSectionId: 'section', mode: 'terminal' }))
+    expect(h.creation.openAgent).not.toHaveBeenCalled()
+    expect(h.creation.openTerminal).not.toHaveBeenCalled()
+  })
+})
 
 describe('AppShellDialogs branch dialogs', () => {
   beforeEach(() => {
@@ -607,113 +566,14 @@ describe('AppShellDialogs branch dialogs', () => {
 
     expect(await screen.findByTestId('change-branch-blocked')).toHaveTextContent(/^$/)
   })
-
-  // The parent supplies destination-readiness reasons to the creation dialogs.
-  // These cases verify each unavailable destination before dispatch.
-  describe('new-tab guard reason', () => {
-    it('tells the dialogs to block creation when there is no workspace at all', async () => {
-      const { dialogs } = renderDialogs(() => null)
-      dialogs.newAgent.open({})
-
-      expect(await screen.findByTestId('new-agent-stub')).toHaveTextContent(/create a workspace first/i)
-    })
-
-    it('blocks while the active workspace has no projected tree yet', async () => {
-      // placementTileId '' — the tree never arrived, so nothing can take a tab.
-      const { dialogs } = renderDialogs(() => ({ id: 'ws1' }), { placementTileId: '' })
-      dialogs.newTerminal.open({})
-
-      expect(await screen.findByTestId('new-terminal-stub')).toHaveTextContent(/not ready yet/i)
-    })
-
-    it('blocks when the active workspace is archived', async () => {
-      // An archived workspace keeps its tree, so only the mutatability case
-      // fires — the same refusal every quick-action path applies.
-      const { dialogs } = renderDialogs(() => ({ id: 'ws1' }), { placementTileId: 'tile-1', mutatable: false })
-      dialogs.newAgent.open({})
-
-      expect(await screen.findByTestId('new-agent-stub')).toHaveTextContent(/archived/i)
-    })
-
-    it('follows the current tab context for an empty target', async () => {
-      const { dialogs } = renderDialogs(() => ({ id: 'ws1' }), { placementTileId: 'tile-1' })
-      dialogs.newAgent.open({})
-      dialogs.newTerminal.open({})
-
-      // The tab bar and the shortcuts open with `{}`, and both dialogs must
-      // then start where the focused tab is.
-      expect(await screen.findByTestId('new-agent-target')).toHaveTextContent('w1|/repo')
-      expect(await screen.findByTestId('new-terminal-target')).toHaveTextContent('w1|/repo')
-    })
-
-    it('prefills the branch\'s own checkout when the target identifies one', async () => {
-      const { dialogs } = renderDialogs(() => ({ id: 'ws1' }), { placementTileId: 'tile-1' })
-      dialogs.newAgent.open({ workerId: 'w2', workingDir: '/other/worktree' })
-      dialogs.newTerminal.open({ workerId: 'w2', workingDir: '/other/worktree' })
-
-      // The branch row is often on a different machine than the focused tab,
-      // so neither field may fall back to the tab context here.
-      expect(await screen.findByTestId('new-agent-target')).toHaveTextContent('w2|/other/worktree')
-      expect(await screen.findByTestId('new-terminal-target')).toHaveTextContent('w2|/other/worktree')
-    })
-
-    it('re-points an already-open dialog at a second target', async () => {
-      // The keyed <Show> is what makes this work: an unkeyed one would keep the
-      // first payload's dialog mounted and the user would type into a form
-      // pointed at the branch they no longer picked.
-      const { dialogs } = renderDialogs(() => ({ id: 'ws1' }), { placementTileId: 'tile-1' })
-      dialogs.newAgent.open({ workerId: 'w2', workingDir: '/first' })
-      expect(await screen.findByTestId('new-agent-target')).toHaveTextContent('w2|/first')
-
-      dialogs.newAgent.open({ workerId: 'w3', workingDir: '/second' })
-      expect(await screen.findByTestId('new-agent-target')).toHaveTextContent('w3|/second')
-    })
-
-    it('passes no reason once the workspace can take a tab', async () => {
-      const { dialogs } = renderDialogs(
-        () => ({ id: 'ws1' }),
-        { placementTileId: 'tile-1' },
-      )
-      dialogs.newAgent.open({})
-
-      expect(await screen.findByTestId('new-agent-stub')).toHaveTextContent(/^$/)
-    })
-  })
 })
 
-/**
- * What the parent writes when the New Agent dialog reports a created agent.
- *
- * This one needs the operational stores the suite above deliberately leaves
- * unfilled, because the assertion is about the tab that `openTabInFocusedTile`
- * actually places. It gets its own render helper rather than widening
- * `renderDialogs`, so the branch-dialog tests keep paying nothing for it.
- */
-describe('AppShellDialogs agent creation', () => {
+describe('launcher publication', () => {
   function renderForCreate() {
     const harness = installTestBridge({ workspaceId: 'ws1' })
     const stores = createTestTabStores('ws1')
     const publisher = createCanonicalTabPublisher(harness)
     const repoGitStore = createRepoGitStore()
-    const dialogs = makeDialogs()
-    const props = {
-      dialogs,
-      activeWorkspace: () => ({ id: 'ws1' }),
-      isWorkspaceMutatable: () => true,
-      layoutStore: stores.layoutStore,
-      view: stores.view,
-      metadata: stores.metadata,
-      selection: stores.selection,
-      repoGitStore,
-      // Called unguarded from the created-agent handler, on the next frame.
-      focusEditor: vi.fn(),
-      getCurrentTabContext: () => ({
-        workerId: 'w1',
-        workingDir: '/repo',
-        homeDir: '/home/u',
-        gitToplevel: '/repo',
-      }),
-    }
     mockOpenAgent.mockImplementation(async (workerId: string, request: OpenAgentRequest) => ({
       agent: create(AgentInfoSchema, {
         id: request.creation!.tabId,
@@ -724,12 +584,22 @@ describe('AppShellDialogs agent creation', () => {
       }),
       publication: publisher.publishCreation(TabType.AGENT, workerId, request.creation),
     }))
-    render(() => {
-      const creation = createTestTabCreation(stores, repoGitStore)
-      return <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} creation={creation} />
+    const drafts = createDraftTabStore()
+    const draft = drafts.openDraft({ workspaceId: 'ws1', tileId: harness.rootTileId })
+    const creation = createTestTabCreation(stores, repoGitStore)
+    const launch = (seedGitFromActiveTab = true) => creation.openAgent({
+      workspaceId: 'ws1',
+      workerId: 'w1',
+      retryKey: 'launcher',
+      draftOrigin: drafts.originFor(draft),
+      request: { workingDir: '/repo', agentProvider: 1 },
+      seedGitFromActiveTab,
+      onObserved: () => drafts.remove(draft.id),
+      onError: vi.fn(),
     })
     return {
-      dialogs,
+      drafts,
+      launch,
       repoGitStore,
       ...stores,
       rootTileId: harness.rootTileId,
@@ -768,10 +638,8 @@ describe('AppShellDialogs agent creation', () => {
   // it carries `hydrated: true`, and it writes no repo entry because the
   // OpenAgent response carries no git status.
   it('marks the placed agent hydrated and writes no repo entry', async () => {
-    const { dialogs, repoGitStore, view, metadata } = renderForCreate()
-    dialogs.newAgent.open({})
-
-    fireEvent.click(await screen.findByTestId('new-agent-created'))
+    const { launch, repoGitStore, view, metadata } = renderForCreate()
+    await launch()
 
     await waitFor(() => expect(view.getAgentTab(mockOpenAgent.mock.calls.at(-1)?.[1].creation.tabId)).toBeDefined())
     // `isHydrated` reads the metadata row, not the assembled tab.
@@ -791,9 +659,7 @@ describe('AppShellDialogs agent creation', () => {
   it('seeds the branch from the active tab when the agent opens in place', async () => {
     const stores = renderForCreate()
     seedActiveTabOnOtherWorker(stores)
-    stores.dialogs.newAgent.open({})
-
-    fireEvent.click(await screen.findByTestId('new-agent-created'))
+    await stores.launch()
 
     await waitFor(() => expect(stores.view.getAgentTab(mockOpenAgent.mock.calls.at(-1)?.[1].creation.tabId)).toBeDefined())
     expect(
@@ -811,21 +677,17 @@ describe('AppShellDialogs agent creation', () => {
   it('seeds nothing when the agent is redirected into a worktree', async () => {
     const stores = renderForCreate()
     seedActiveTabOnOtherWorker(stores)
-    stores.dialogs.newAgent.open({})
-
-    fireEvent.click(await screen.findByTestId('new-agent-created-worktree'))
+    await stores.launch(false)
 
     await waitFor(() => expect(stores.view.getAgentTab(mockOpenAgent.mock.calls.at(-1)?.[1].creation.tabId)).toBeDefined())
     expect(stores.repoGitStore.get(repoKey('w1', '/repo'))).toBeUndefined()
   })
 
-  it('closes the dialog once the agent is placed', async () => {
-    const { dialogs } = renderForCreate()
-    dialogs.newAgent.open({})
+  it('retires the local draft once the agent is placed', async () => {
+    const { drafts, launch } = renderForCreate()
+    await launch()
 
-    fireEvent.click(await screen.findByTestId('new-agent-created'))
-
-    await waitFor(() => expect(dialogs.newAgent.value()).toBeNull())
+    await waitFor(() => expect(drafts.all()).toHaveLength(0))
   })
 })
 
@@ -939,153 +801,5 @@ describe('AppShellDialogs close tree and child dialogs', () => {
     })
 
     expect(await screen.findByRole('dialog', { name: 'Close tabs' })).toBeInTheDocument()
-  })
-
-  it('routes newChildTab into newAgent or warns when the parent tab left the workspace', async () => {
-    const dialogs = makeDialogs()
-    const parent: Tab = {
-      ...makeTab(),
-      workspaceId: 'ws1',
-    }
-    let liveParent: Tab | undefined = parent
-    const props = {
-      creation: {
-        acceptsEarlyMetadata: () => false,
-        openAgent: vi.fn(async () => true),
-        openTerminal: vi.fn(async () => true),
-        retryFileOpen: vi.fn(async () => true),
-        hasUnresolvedFileOpen: () => false,
-        registerPayload: vi.fn(async () => true),
-        openWorkspace: vi.fn(async () => true),
-      },
-      dialogs,
-      activeWorkspace: () => ({ id: 'ws1' }),
-      isWorkspaceMutatable: () => true,
-      layoutStore: {
-        firstLeafIdFor: () => 'tile-1',
-      },
-      getCurrentTabContext: () => ({
-        workerId: 'w1',
-        workingDir: '/repo',
-        homeDir: '/home/u',
-        gitToplevel: '/repo',
-      }),
-      tabView: {
-        get: () => liveParent,
-        forWorkspace: () => (liveParent
-          ? [liveParent]
-          : []),
-      },
-      sectionStore: createSectionStore(),
-      loadSections: async () => {},
-    }
-    render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
-
-    dialogs.newChildTab!.open(parent)
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
-    expect(dialogs.newChildTab!.value()).toBeNull()
-    expect(dialogs.newAgent.value()).toEqual({
-      parentTabId: parent.id,
-      workspaceId: 'ws1',
-      workerId: 'w1',
-      workingDir: '/repo',
-    })
-
-    // Parent disappeared from the workspace before clicking Continue.
-    liveParent = undefined
-    dialogs.newChildTab!.open(parent)
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
-    expect(showWarnToast).toHaveBeenCalledWith('The parent tab is no longer in this workspace. Choose an open tab.')
-    expect(dialogs.newChildTab!.value()).toBe(parent)
-  })
-})
-
-describe('AppShellDialogs new browser tab', () => {
-  beforeEach(() => {
-    newBrowserTabDialog.mounts = 0
-    newBrowserTabDialog.choice = undefined
-  })
-
-  function registryOf(workers: Array<{ id: string, online: boolean }>): WorkerRegistry {
-    return {
-      workers: () => workers.map(w => create(WorkerSchema, w)),
-      sshGatewayWorkers: () => [],
-      loaded: () => true,
-      error: () => null,
-      refetch: vi.fn().mockResolvedValue(undefined),
-      openRegisterWorker: vi.fn(),
-      openConnectSsh: vi.fn(),
-    }
-  }
-
-  const origin = {
-    workspaceId: 'ws',
-    isCurrent: () => true,
-    registerPayload: vi.fn(),
-  }
-
-  it('renders nothing until the dialog opens', () => {
-    renderDialogs()
-    expect(screen.queryByTestId('new-browser-initial')).toBeNull()
-    expect(newBrowserTabDialog.mounts).toBe(0)
-  })
-
-  // The dialog's answer goes back WITH the state that opened it: the target's
-  // working directory applies on the target's Worker only, and only the shell
-  // knows the target.
-  it('opens the chosen tab with the state that opened the dialog', async () => {
-    const { dialogs, openBrowserFromDialog } = renderDialogs()
-    const state = { hostWorkerId: 'w2', workingDir: '/srv/repo', origin }
-    dialogs.newBrowserTab.open(state)
-    expect(await screen.findByTestId('new-browser-initial')).toHaveTextContent('w2')
-
-    const choice = {
-      hostWorkerId: 'w1',
-      networkWorkerId: 'w2',
-      url: 'http://localhost:5173/',
-      profile: 'work',
-    }
-    newBrowserTabDialog.choice = choice
-    fireEvent.click(screen.getByTestId('new-browser-open'))
-    expect(openBrowserFromDialog).toHaveBeenCalledExactlyOnceWith(state, choice)
-  })
-
-  it('closes the dialog from its own close', async () => {
-    const { dialogs, openBrowserFromDialog } = renderDialogs()
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
-    fireEvent.click(await screen.findByTestId('new-browser-close'))
-    expect(dialogs.newBrowserTab.value()).toBeNull()
-    await waitFor(() => expect(screen.queryByTestId('new-browser-initial')).toBeNull())
-    expect(openBrowserFromDialog).not.toHaveBeenCalled()
-  })
-
-  // Read once by the dialog, so another target must remount it instead of
-  // moving the choice under the user.
-  it('remounts the dialog for another target', async () => {
-    const { dialogs } = renderDialogs()
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
-    await screen.findByTestId('new-browser-initial')
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w2', workingDir: '/srv/repo', origin })
-    await waitFor(() => expect(screen.getByTestId('new-browser-initial')).toHaveTextContent('w2'))
-    expect(newBrowserTabDialog.mounts).toBe(2)
-  })
-
-  // An offline Worker can neither run the browser nor carry its network.
-  it('offers the online Workers of the registry only', async () => {
-    const { dialogs } = renderDialogs(() => null, {
-      workerRegistry: registryOf([
-        { id: 'w1', online: true },
-        { id: 'w2', online: false },
-        { id: 'w3', online: true },
-      ]),
-    })
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
-    expect(await screen.findByTestId('new-browser-workers')).toHaveTextContent('w1,w3')
-  })
-
-  it('offers no Worker without a registry', async () => {
-    const { dialogs } = renderDialogs()
-    dialogs.newBrowserTab.open({ hostWorkerId: 'w1', workingDir: '/repo', origin })
-    expect(await screen.findByTestId('new-browser-workers')).toBeEmptyDOMElement()
   })
 })

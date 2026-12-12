@@ -8,6 +8,7 @@ import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { dragSidebarLeafTo } from './helpers/drag'
+import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, tabById, treeRow, workspaceChildren } from './helpers/ui'
@@ -31,12 +32,15 @@ async function fileTabs(cli: CLIConfigDir, workspaceId: string): Promise<ListedT
 
 /** Open the File form from a tab's menu and fill in `path`. The form starts on that tab as the parent. */
 async function openFileFormFrom(page: Page, sourceId: string, path: string): Promise<Locator> {
-  const dialog = page.getByRole('dialog', { name: 'New child tab' })
+  const dialog = page.locator('[data-testid="tab-launcher"]:visible')
   const file = page.getByRole('dialog', { name: 'Open file', exact: true })
-  await tabById(page, sourceId).click({ button: 'right' })
+  const source = tabById(page, sourceId)
+  // Center the source before the context menu anchors to the pointer.
+  await source.evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }))
+  await settleFrames(page)
+  await source.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'New child tab…' }).click()
   await dialog.getByRole('radio', { name: 'File', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Continue' }).click()
   await file.getByRole('textbox', { name: 'File', exact: true }).fill(path)
   return file
 }
@@ -253,7 +257,7 @@ test('places a child in a different repository and changes its parent without re
   const layout = await runCLI(cli, ['layout', 'get', workspaceId]) as { tree: { children: { node_id: string }[] } }
   const beforeLayoutDrop = (await readTabs()).tabs.find(tab => tab.id === childId)!
   const destinationTile = layout.tree.children.find(tile => tile.node_id !== beforeLayoutDrop.tile_id)!.node_id
-  const emptyStrip = page.locator(`[data-tile-id=${cssAttributeValue(destinationTile)}]`).getByTestId('tab-list')
+  const emptyStrip = page.locator(`[data-tile-id="${cssAttributeValue(destinationTile)}"]`).getByTestId('tab-list')
   await dragSidebarLeafTo(childRow, emptyStrip)
   await expect.poll(async () => (await readTabs()).tabs.find(tab => tab.id === childId)).toMatchObject({
     tile_id: destinationTile,
@@ -263,12 +267,12 @@ test('places a child in a different repository and changes its parent without re
   await tabById(page, otherParent.id).click()
   await tabById(page, forkSource.id).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Fork agent…' }).click()
-  const fork = page.getByRole('dialog', { name: 'Fork agent' })
+  const fork = page.locator('[data-testid="tab-launcher"]:visible')
   await expect(fork.getByText(/Separate fork source/)).toBeVisible()
   await fork.getByRole('radio', { name: 'Settings only' }).click()
   await fork.getByRole('radio', { name: 'Child tab' }).click()
   await expect(fork.getByRole('button', { name: /Parent tab, Other shell/ })).toBeVisible()
-  await fork.getByRole('button', { name: 'Fork agent', exact: true }).click()
+  await fork.getByTestId('launch-agent').click()
   await expect(fork).toBeHidden()
   const afterFork = await readTabs()
   const forked = afterFork.tabs.find(tab => !initial.tabs.some(original => original.id === tab.id))

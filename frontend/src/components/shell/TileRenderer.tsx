@@ -6,6 +6,7 @@ import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
+import type { Launcher } from './useLauncher'
 import type { PayloadOpenOrigin } from './useTabCreation'
 import type { BrowserOpen, StructuralClose } from './useTabOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
@@ -20,7 +21,6 @@ import type { BranchMenuActions, BranchRefActions } from '~/components/workspace
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { PathFlavor } from '~/lib/paths'
@@ -61,7 +61,9 @@ import { createMessageContextResolver } from '~/components/chat/messageContextRe
 import { pluginFor } from '~/components/chat/providers/registry'
 import { readWorkerImage, readWorkerImageSize } from '~/components/chat/readWorkerImage'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { Dialog } from '~/components/common/Dialog'
 import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
@@ -97,6 +99,7 @@ import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
 import { renameTab } from './renameTab'
 import { createSelectionDestinationResolver } from './selectionDestination'
 import { TabBar } from './TabBar'
+import { TabLauncher } from './TabLauncher'
 import { Tile } from './Tile'
 import { cleanupAfterWindowDisposal, focusTile as focusTileShared } from './tileLifecycle'
 
@@ -178,18 +181,18 @@ interface TileRendererOpts {
   }
   /** New-tab loading flags + dialog handles. */
   newTab: {
+    launcher?: Launcher
     newAgentLoadingProvider: () => AgentProvider | null
     newTerminalLoading: () => boolean
     newShellLoading: () => boolean
-    newAgentDialog: DialogState<NewTabTarget>
-    newTerminalDialog: DialogState<NewTabTarget>
+    openAgentDraft: (target: NewTabTarget) => void
+    openTerminalDraft: (target: NewTabTarget) => void
     /**
-     * Open a Browser tab, or the New browser tab dialog when there is a Worker
-     * to choose. An empty target follows the current tab context, as the agent
-     * and terminal actions do; see `requestBrowserOpen`.
+     * Open the Browser launcher. An empty target follows the current tab
+     * context, as the Agent and Terminal launchers do.
      */
     openBrowser: (target?: NewTabTarget) => void
-    /** Online Worker IDs eligible to host a browser in the multi-Worker dialog. */
+    /** Online Workers to check for an available browser host. */
     onlineWorkerIds?: () => readonly string[]
   }
   /** Shell chrome state and the mobile overlay owner. */
@@ -290,6 +293,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
     repoGitStore,
     workerOnline,
   } = opts.stores
+  const drafts = layoutStore.drafts
+  const launcher = opts.newTab.launcher
+  const [draftClose, setDraftClose] = createSignal<{ count: number, choose: (discard: boolean) => void }>()
   const { agentOps, termOps } = opts.ops
   const mruEditorDeps = opts.mruEditorDeps
   const openBrowserPage = opts.openInSystemBrowser
@@ -352,8 +358,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
     newAgentLoadingProvider,
     newTerminalLoading,
     newShellLoading,
-    newAgentDialog,
-    newTerminalDialog,
+    openAgentDraft,
+    openTerminalDraft,
     openBrowser,
   } = opts.newTab
   const { isMobileLayout, mobileOverlay } = opts.chrome
@@ -376,7 +382,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
   const focusedTab = () => {
     const tileId = layoutStore.focusedTileId()
-    return tileId
+    return tileId && !drafts?.selected(tileId)
       ? selection.activeTabForTile(tileId)
       : undefined
   }
@@ -537,7 +543,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
         ]
     const agentIds = new Set<string>()
     for (const tileId of tileIds) {
-      const tab = selection.activeTabForTile(tileId)
+      const tab = drafts?.selected(tileId)
+        ? undefined
+        : selection.activeTabForTile(tileId)
       if (tab?.type === TabType.AGENT)
         agentIds.add(tab.id)
     }
@@ -555,7 +563,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
   })
 
   const getActiveTabForTile = (tileId: string): Tab | null =>
-    selection.activeTabForTile(tileId) ?? null
+    drafts?.selected(tileId)
+      ? null
+      : selection.activeTabForTile(tileId) ?? null
 
   const getWindowIdForTile = (tileId: string) => floatingWindowStore?.getWindowForTile(tileId) ?? null
 
@@ -683,62 +693,95 @@ export function createTileRenderer(opts: TileRendererOpts) {
       showWarnToast('The layout is unavailable. Reopen the close action to try again.')
       return
     }
-    void opts.tab.closeTabTree(tabs, {
-      workspaceId,
-      build: (ctx, state) => {
-        const floating = kind === 'window'
-          ? state.floatingWindows[id]
-          : kind === 'grid' && !state.nodes[id]?.parentId
-            ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id && hlcIsZero(window.tombstoneAt))
-            : undefined
-        const root = floating?.rootNodeId ?? id
-        const node = state.nodes[root]
-        if (!node || !hlcIsZero(node.tombstoneAt) || tabWorkspaces(state)(root) !== workspaceId
-          || (kind === 'window' && (!floating || !hlcIsZero(floating.tombstoneAt)))
-          || (kind === 'grid' && node.kind?.value !== NodeKind.GRID)
-          || (kind === 'tile' && (node.kind?.value !== NodeKind.LEAF || !node.parentId))) {
-          return undefined
+    const affected = new Set(state && initialRoot
+      ? descendantsLeavesFirst(state, initialRoot)
+      : [])
+    const local = drafts?.all().filter(d => affected.has(d.tileId)) ?? []
+    const edited = local.filter(d => d.dirty && d.phase === 'editing')
+    const generation = drafts?.generation()
+    const proceed = (discard: boolean) => {
+      setDraftClose(undefined)
+      if (generation !== drafts?.generation())
+        return
+      const settleDrafts = (promoted?: Map<string, string>) => {
+        if (!drafts || generation !== drafts.generation())
+          return
+        for (const [from, to] of promoted ?? [])
+          drafts.remap(from, to)
+        for (const draft of local) {
+          if (draft.phase !== 'editing')
+            drafts.closeDraft(draft.id)
+          else if (discard && edited.includes(draft))
+            drafts.remove(draft.id)
         }
-        const keepMainRoot = kind === 'grid' && !node.parentId && !floating
-        const ops = kind === 'tile'
-          ? buildCloseTileOps(ctx, state, id)
-          : buildCloseSubtreeOps(ctx, state, root, { tombstoneRoot: !keepMainRoot })
-        if (floating) {
-          const tileIds = descendantsLeavesFirst(state, root)
-          ops.push(tombstoneFloatingWindow(ctx, floating.windowId))
-          return {
-            target: { case: 'floatingWindowId', value: floating.windowId },
-            ops,
-            onCommitted: () => cleanupAfterWindowDisposal(layoutStore, tileIds),
+      }
+      void opts.tab.closeTabTree(tabs, {
+        workspaceId,
+        build: (ctx, state) => {
+          const floating = kind === 'window'
+            ? state.floatingWindows[id]
+            : kind === 'grid' && !state.nodes[id]?.parentId
+              ? Object.values(state.floatingWindows).find(window => window.rootNodeId === id && hlcIsZero(window.tombstoneAt))
+              : undefined
+          const root = floating?.rootNodeId ?? id
+          const node = state.nodes[root]
+          if (!node || !hlcIsZero(node.tombstoneAt) || tabWorkspaces(state)(root) !== workspaceId
+            || (kind === 'window' && (!floating || !hlcIsZero(floating.tombstoneAt)))
+            || (kind === 'grid' && node.kind?.value !== NodeKind.GRID)
+            || (kind === 'tile' && (node.kind?.value !== NodeKind.LEAF || !node.parentId))) {
+            return undefined
           }
-        }
-        if (keepMainRoot)
-          ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
-        const ownerWindowId = getWindowIdForTile(root)
-        const closedTileIds = ownerWindowId
-          ? new Set(descendantsLeavesFirst(state, root))
-          : undefined
-        return {
-          target: { case: 'nodeId', value: root },
-          ops,
-          ...(ownerWindowId && closedTileIds
-            ? {
-                onCommitted: () => {
-                  if (closedTileIds.has(layoutStore.focusedTileId())) {
-                    const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
-                      ?? layoutStore.owner().firstLeafId()
-                    if (replacementTileId)
-                      layoutStore.setFocusedTile(replacementTileId)
-                  }
-                },
+          const keepMainRoot = kind === 'grid' && !node.parentId && !floating
+          const promoted = new Map<string, string>()
+          const ops = kind === 'tile'
+            ? buildCloseTileOps(ctx, state, id, undefined, promoted)
+            : buildCloseSubtreeOps(ctx, state, root, { tombstoneRoot: !keepMainRoot })
+          if (floating) {
+            const tileIds = descendantsLeavesFirst(state, root)
+            ops.push(tombstoneFloatingWindow(ctx, floating.windowId))
+            return {
+              target: { case: 'floatingWindowId', value: floating.windowId },
+              ops,
+              onCommitted: () => {
+                settleDrafts()
+                cleanupAfterWindowDisposal(layoutStore, tileIds)
+              },
+            }
+          }
+          if (keepMainRoot)
+            ops.push(setNodeKind(ctx, root, NodeKind.LEAF))
+          const ownerWindowId = getWindowIdForTile(root)
+          const closedTileIds = ownerWindowId
+            ? new Set(descendantsLeavesFirst(state, root))
+            : undefined
+          return {
+            target: { case: 'nodeId', value: root },
+            ops,
+            onCommitted: () => {
+              settleDrafts(promoted)
+              if (ownerWindowId && closedTileIds?.has(layoutStore.focusedTileId())) {
+                const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
+                  ?? layoutStore.owner().firstLeafId()
+                if (replacementTileId)
+                  layoutStore.setFocusedTile(replacementTileId)
               }
-            : {}),
-        }
-      },
-      ...(onMove
-        ? { onMove }
-        : {}),
-    })
+            },
+          }
+        },
+        ...(onMove
+          ? {
+              onMove: () => {
+                settleDrafts()
+                onMove()
+              },
+            }
+          : {}),
+      })
+    }
+    if (edited.length)
+      setDraftClose({ count: edited.length, choose: proceed })
+    else
+      proceed(false)
   }
 
   const requestCloseTile = (tileId: string) => {
@@ -1070,11 +1113,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
       // at, so both dialogs follow the current tab context.
       onNewAgentAdvanced: () => {
         activateTile(tileId)
-        newAgentDialog.open({})
+        openAgentDraft({})
       },
       onNewTerminalAdvanced: () => {
         activateTile(tileId)
-        newTerminalDialog.open({})
+        openTerminalDraft({})
       },
       onNewBrowser: () => {
         activateTile(tileId)
@@ -1120,6 +1163,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return (
       <TabBar
         tileId={tileId}
+        launcher={launcher}
         tabs={view.forTile(tileId)}
         isWorkerStreamOnline={workerOnline.isOnline}
         activeTabKey={selection.activeKeyForTile(tileId)}
@@ -1181,6 +1225,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
   }
 
   const renderTileContent = (tileId: string) => {
+    const draft = createMemo(() => {
+      const workspaceId = activeWorkspace()?.id
+      if (!workspaceId || !drafts || !launcher)
+        return undefined
+      const selected = drafts.selected(tileId)
+      if (selected)
+        return selected
+      if (isActiveWorkspaceArchived() || layoutStore.focusedTileId() !== tileId || view.forTile(tileId).length || !layoutStore.hasProjectedTreeFor(workspaceId))
+        return undefined
+      return untrack(() => drafts.empty({ workspaceId, tileId }))
+    })
     // Memoised so the per-tile JSX bindings below can read `tab()` (and the
     // discriminated wrappers) many times per render without re-resolving the
     // tile's active tab through the projection on each access.
@@ -1322,743 +1377,742 @@ export function createTileRenderer(opts: TileRendererOpts) {
 
     return (
       <>
-        <For each={tileAgentTabIds()}>
-          {(agentId) => {
-            const agent = createMemo(() => view.getAgentTab(agentId))
-            const requireWorkerId = (): string => {
-              const wid = agent()?.workerId ?? ''
-              if (!wid)
-                throw new Error('The worker is unavailable')
-              return wid
-            }
-            const messages = () => messageContext(agent()?.workerId ?? '', agentId)
-            const timelineLabelFor = (seq: bigint) =>
-              landmarkLabels.get(agentId, seq, chatStore.getLoadedMessageRevision(agentId, seq))
-            let pendingLabelRequests: LabelRequest[] = []
-            const runWarmLabels = (requests: readonly LabelRequest[]): Promise<void> => {
-              const resolver = messages()
-              const workerId = agent()?.workerId ?? ''
-              if (resolver === undefined || !workerId) {
-                pendingLabelRequests = [
-                  ...pendingLabelRequests,
-                  ...requests,
-                ]
-                return Promise.resolve()
+        <div class={styles.realPanels} hidden={!!drafts?.selected(tileId)} inert={!!drafts?.selected(tileId)}>
+          <For each={tileAgentTabIds()}>
+            {(agentId) => {
+              const agent = createMemo(() => view.getAgentTab(agentId))
+              const requireWorkerId = (): string => {
+                const wid = agent()?.workerId ?? ''
+                if (!wid)
+                  throw new Error('The worker is unavailable')
+                return wid
               }
-              return landmarkLabels.warm(agentId, requests, {
-                peek: seq => resolver.peek(seq),
-                loadedEndingAt: (seq, count) => chatStore.getLoadedMessagesEndingAt(agentId, seq, count),
-                fetchMessages: async (lookups) => {
-                  const resp = await workerAgent.getAgentMessages(requireWorkerId(), { agentId, lookups })
-                  return { messages: resp.messages, servedLookups: resp.servedLookups }
+              const messages = () => messageContext(agent()?.workerId ?? '', agentId)
+              const timelineLabelFor = (seq: bigint) =>
+                landmarkLabels.get(agentId, seq, chatStore.getLoadedMessageRevision(agentId, seq))
+              let pendingLabelRequests: LabelRequest[] = []
+              const runWarmLabels = (requests: readonly LabelRequest[]): Promise<void> => {
+                const resolver = messages()
+                const workerId = agent()?.workerId ?? ''
+                if (resolver === undefined || !workerId) {
+                  pendingLabelRequests = [
+                    ...pendingLabelRequests,
+                    ...requests,
+                  ]
+                  return Promise.resolve()
+                }
+                return landmarkLabels.warm(agentId, requests, {
+                  peek: seq => resolver.peek(seq),
+                  loadedEndingAt: (seq, count) => chatStore.getLoadedMessagesEndingAt(agentId, seq, count),
+                  fetchMessages: async (lookups) => {
+                    const resp = await workerAgent.getAgentMessages(requireWorkerId(), { agentId, lookups })
+                    return { messages: resp.messages, servedLookups: resp.servedLookups }
+                  },
+                })
+              }
+              const flushPendingLabels = () => {
+                const resolver = messages()
+                const workerId = agent()?.workerId ?? ''
+                if (resolver === undefined || !workerId || pendingLabelRequests.length === 0)
+                  return
+                const batch = pendingLabelRequests
+                pendingLabelRequests = []
+                untrack(() => {
+                  void runWarmLabels(batch)
+                })
+              }
+              createEffect(flushPendingLabels)
+              // One evaluation per change, and one stable array identity.
+              //
+              // `agentLifecycle` below is a plain object literal, so Solid treats
+              // it as ONE reactive unit: every read re-evaluates every field,
+              // including the live progress counters. Without the memo, every
+              // progress update walked the parent chain and
+              // re-filtered the whole registry, and each fresh array identity
+              // defeated BackgroundTaskList's own sort-and-group memo.
+              const chipTasks = createMemo(() => chipTasksForTab(agentId))
+              // The ROOT registry, unfiltered. `chipTasks` above is chip-scoped --
+              // a child tab sees only the rows IT spawned -- so a SendMessage card
+              // in a subagent transcript could not resolve a sibling or the parent.
+              // Memoized because bgRootFor walks the parent chain on every call.
+              /**
+               * The ROOT's goal surface, or nothing.
+               *
+               * Memoized for the reason its two neighbours are: `agentLifecycle`
+               * below is one reactive unit, so every read re-ran all four store
+               * lookups and three parent-chain walks and minted a fresh object.
+               * `ThinkingIndicator` reads this prop three times in one expression.
+               *
+               * The worker's goal state and supported actions determine visibility.
+               */
+              const goalSurface = createMemo<GoalSurface | undefined>(() => {
+                const rootId = bgRootFor(agentId)
+                const surface: GoalSurface = {
+                  agentId: rootId,
+                  ...(pluginFor(view.getAgentTab(rootId)?.agentProvider)?.session?.goalStatusUnconfirmed
+                    ? { statusUnconfirmed: true as const }
+                    : {}),
+                  // `current` is optional without undefined; the goal store
+                  // answering undefined means the agent has none.
+                  ...optionalProp('current', goalFor(agentId)),
+                  progress: goalProgressFor(agentId),
+                  actions: goalActionsFor(agentId),
+                  // Absent, not undefined: the field is optional without
+                  // undefined, and absence is what makes the surface read-only.
+                  ...(onGoalAction !== undefined
+                    ? {
+                        onAction: (action: GoalAction) => onGoalAction(rootId, action),
+                      }
+                    : {}),
+                }
+                return hasGoalSurface(surface)
+                  ? surface
+                  : undefined
+              })
+
+              // A named const with GETTERS, not an inline object literal in the
+              // JSX. Solid compiles a literal passed as a prop into ONE getter for
+              // the whole object, so any reader that touches one field inside a
+              // tracking scope subscribes to every field, including the live
+              // progress and activity fields. A
+              // bare identifier compiles to a STATIC prop instead, so each getter
+              // below is its own reactive read. `renderContext` in MessageBubble is
+              // the same pattern for the same reason.
+              const agentLifecycle: AgentLifecycleProps = {
+                get liveCompaction() { return chatStore.getLiveCompaction(agentId) },
+                get liveModelAPIRetry() { return agentSessionStore.getModelAPIRetry(agentId) },
+                get agentWorking() { return agentThinking(agentId) },
+                get thinkingTokens() { return agentSessionStore.getProgress(agentId).thinkingTokens },
+                get outputBytes() { return agentSessionStore.getProgress(agentId).output?.bytes },
+                get outputBytesMinimum() { return agentSessionStore.getProgress(agentId).output?.minimum },
+                get agentStatus() { return agent()?.agentStatus },
+                get startupError() { return agent()?.startupError },
+                get startupMessage() { return agent()?.startupMessage },
+                get onOpenStartupPrompt() {
+                  return actionableStartupPrompt(agent()) !== undefined
+                    ? () => activateTile(tileId)
+                    : undefined
                 },
-              })
-            }
-            const flushPendingLabels = () => {
-              const resolver = messages()
-              const workerId = agent()?.workerId ?? ''
-              if (resolver === undefined || !workerId || pendingLabelRequests.length === 0)
-                return
-              const batch = pendingLabelRequests
-              pendingLabelRequests = []
-              untrack(() => {
-                void runWarmLabels(batch)
-              })
-            }
-            createEffect(flushPendingLabels)
-            // One evaluation per change, and one stable array identity.
-            //
-            // `agentLifecycle` below is a plain object literal, so Solid treats
-            // it as ONE reactive unit: every read re-evaluates every field,
-            // including the live progress counters. Without the memo, every
-            // progress update walked the parent chain and
-            // re-filtered the whole registry, and each fresh array identity
-            // defeated BackgroundTaskList's own sort-and-group memo.
-            const chipTasks = createMemo(() => chipTasksForTab(agentId))
-            // The ROOT registry, unfiltered. `chipTasks` above is chip-scoped --
-            // a child tab sees only the rows IT spawned -- so a SendMessage card
-            // in a subagent transcript could not resolve a sibling or the parent.
-            // Memoized because bgRootFor walks the parent chain on every call.
-            /**
-             * The ROOT's goal surface, or nothing.
-             *
-             * Memoized for the reason its two neighbours are: `agentLifecycle`
-             * below is one reactive unit, so every read re-ran all four store
-             * lookups and three parent-chain walks and minted a fresh object.
-             * `ThinkingIndicator` reads this prop three times in one expression.
-             *
-             * The worker's goal state and supported actions determine visibility.
-             */
-            const goalSurface = createMemo<GoalSurface | undefined>(() => {
-              const rootId = bgRootFor(agentId)
-              const surface: GoalSurface = {
-                agentId: rootId,
-                ...(pluginFor(view.getAgentTab(rootId)?.agentProvider)?.session?.goalStatusUnconfirmed
-                  ? { statusUnconfirmed: true as const }
-                  : {}),
-                // `current` is optional without undefined; the goal store
-                // answering undefined means the agent has none.
-                ...optionalProp('current', goalFor(agentId)),
-                progress: goalProgressFor(agentId),
-                actions: goalActionsFor(agentId),
-                // Absent, not undefined: the field is optional without
-                // undefined, and absence is what makes the surface read-only.
-                ...(onGoalAction !== undefined
+                get providerLabel() { return agentProviderLabel(agent()?.agentProvider) },
+                get backgroundTasks() { return chipTasks() },
+                // A getter keeps the goal reactive. Absence means that the
+                // provider has no session-goal feature, or that the card could
+                // hold nothing -- the same rule the sidebar applies, through the
+                // same helper. See goalSurface above for why it is a memo.
+                get goal() { return goalSurface() },
+                // Both callbacks stay omitted when the shell wired none: the
+                // prop types take no explicit undefined.
+                ...(onOpenBackgroundTask !== undefined
                   ? {
-                      onAction: (action: GoalAction) => onGoalAction(rootId, action),
+                      onOpenSubagent: (item: BackgroundTaskItem) => onOpenBackgroundTask(item, bgRootFor(agentId)),
                     }
                   : {}),
-              }
-              return hasGoalSurface(surface)
-                ? surface
-                : undefined
-            })
-
-            // A named const with GETTERS, not an inline object literal in the
-            // JSX. Solid compiles a literal passed as a prop into ONE getter for
-            // the whole object, so any reader that touches one field inside a
-            // tracking scope subscribes to every field, including the live
-            // progress and activity fields. A
-            // bare identifier compiles to a STATIC prop instead, so each getter
-            // below is its own reactive read. `renderContext` in MessageBubble is
-            // the same pattern for the same reason.
-            const agentLifecycle: AgentLifecycleProps = {
-              get liveCompaction() { return chatStore.getLiveCompaction(agentId) },
-              get liveModelAPIRetry() { return agentSessionStore.getModelAPIRetry(agentId) },
-              get agentWorking() { return agentThinking(agentId) },
-              get thinkingTokens() { return agentSessionStore.getProgress(agentId).thinkingTokens },
-              get outputBytes() { return agentSessionStore.getProgress(agentId).output?.bytes },
-              get outputBytesMinimum() { return agentSessionStore.getProgress(agentId).output?.minimum },
-              get agentStatus() { return agent()?.agentStatus },
-              get startupError() { return agent()?.startupError },
-              get startupMessage() { return agent()?.startupMessage },
-              get onOpenStartupPrompt() {
-                return actionableStartupPrompt(agent()) !== undefined
-                  ? () => activateTile(tileId)
-                  : undefined
-              },
-              get providerLabel() { return agentProviderLabel(agent()?.agentProvider) },
-              get backgroundTasks() { return chipTasks() },
-              // A getter keeps the goal reactive. Absence means that the
-              // provider has no session-goal feature, or that the card could
-              // hold nothing -- the same rule the sidebar applies, through the
-              // same helper. See goalSurface above for why it is a memo.
-              get goal() { return goalSurface() },
-              // Both callbacks stay omitted when the shell wired none: the
-              // prop types take no explicit undefined.
-              ...(onOpenBackgroundTask !== undefined
-                ? {
-                    onOpenSubagent: (item: BackgroundTaskItem) => onOpenBackgroundTask(item, bgRootFor(agentId)),
-                  }
-                : {}),
-              // The WORKER travels with the agent, from the tab that owns this
-              // transcript. Reading it from the focused tile instead would take
-              // it from a different tab: a click lands on this button before the
-              // tile's own `onFocus` runs, because that handler sits on the tile
-              // and fires on the bubble. The image would then be registered
-              // against a worker that has no such agent.
-              ...(onOpenChatImage !== undefined
-                ? {
-                    onOpenImage: (image: { seq: bigint, index: number, filePath?: string, title: string }) => {
-                      activateTile(tileId)
-                      onOpenChatImage({
-                        ...image,
-                        agentId,
-                        workerId: agent()?.workerId ?? '',
-                        workingDir: agent()?.workingDir ?? '',
-                      })
-                    },
-                  }
-                : {}),
-              get todos() { return todosFor(agentId) },
-              // A getter, so the control follows the agent. Only a running root agent
-              // takes the approval: a stopped agent has no process to record it, and
-              // Codex refuses it for a Multi-Agent V2 subagent.
-              get onApproveAutoReviewDenial() {
-                const current = agent()
-                if (current === undefined || isSubagentTab(current) || current.agentStatus !== AgentStatus.ACTIVE)
-                  return undefined
-                return (messageId: string, reviewId: string) => agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
-              },
-            }
-
-            const readPositionGet = async () => {
-              const resp = await workerAgent.getAgentReadPosition(requireWorkerId(), { agentId })
-              const parsed = resp.readAt
-                ? Date.parse(resp.readAt)
-                : Number.NaN
-              return {
-                seq: resp.seq,
-                readAtMs: Number.isFinite(parsed)
-                  ? parsed
-                  : undefined,
-              }
-            }
-            const readPositionAdvance = async (seq: bigint) => {
-              await workerAgent.advanceAgentReadPosition(requireWorkerId(), { agentId, seq })
-            }
-            const timelineReadPosition = createMemo(() => ({
-              get: readPositionGet,
-              advance: readPositionAdvance,
-              enabled: !isActiveWorkspaceArchived(),
-            }))
-            const timelineProps = createMemo<ChatTimelineProps>(() => ({
-              ...chatStore.getTimelineData(agentId),
-              labelFor: timelineLabelFor,
-              warmLabels: runWarmLabels,
-              readPosition: timelineReadPosition(),
-            }))
-            const selectionDestination = createMemo(() => {
-              const source = agent()
-              return source && resolveSelectionDestination({ ...source, agentId })
-            })
-            const agentLocalLinkContext = buildLocalLinkContext({
-              workerId: () => agent()?.workerId ?? '',
-              baseDir: () => agent()?.workingDir ?? '',
-              workingDir: () => agent()?.workingDir ?? '',
-              homeDir: () => workerInfoStore.getHomeDir(agent()?.workerId ?? ''),
-              activateSource: () => activateTabSource(agent()),
-            })
-            let releaseViewportReader: (() => void) | undefined
-            onCleanup(() => {
-              releaseViewportReader?.()
-              agentScrollStates.delete(agentId)
-              agentScrollToBottoms.delete(agentId)
-              chatHandlers.delete(agentId)
-            })
-            return (
-              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: agentTab()?.id !== agentId }}>
-                <Show
-                  when={agent()}
-                  fallback={<div class={styles.placeholder}>Agent not found.</div>}
-                >
-                  <MarkdownLocalLinkProvider value={agentLocalLinkContext}>
-                    <ChatView
-                      agentId={agentId}
-                      artifactWorkerId={agent()?.workerId}
-                      artifactWorkspaceId={agent()?.workspaceId}
-                      artifactWorkspaceArchived={isActiveWorkspaceArchived()}
-                      onOpenArtifact={(address, mode) => {
-                        const origin = agent()
-                        if (origin?.workerId)
-                          opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, mode)
-                      }}
-                      onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
-                        ? (address, title, mode) => {
-                            const origin = agent()
-                            if (origin?.workerId)
-                              opts.onOpenArtifactAsChild?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, title, mode)
-                          }
-                        : undefined}
-                      isChildTranscript={isSubagentTab(agent())}
-                      messages={chatStore.getMessages(agentId)}
-                      messageVersion={chatStore.getMessageVersion(agentId)}
-                      tabActive={agentTab()?.id === agentId}
-                      {...optionalProp('workingDir', agent()?.workingDir)}
-                      homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
-                      pagination={{
-                        hasOlderMessages: chatStore.hasOlderMessages(agentId),
-                        fetchingOlder: chatStore.isFetchingOlder(agentId),
-                        onLoadOlderMessages: purpose => chatStore.loadOlderMessages(agent()?.workerId ?? '', agentId, purpose),
-                        onTrimOldMessages: minKeep => chatStore.trimOldestToViewport(agentId, minKeep),
-                        hasNewerMessages: chatStore.hasNewerMessages(agentId),
-                        fetchingNewer: chatStore.isFetchingNewer(agentId),
-                        onSetLandingRefillPages: pages => chatStore.landingRefillPages.set(agentId, pages),
-                        atWindowCeiling: chatStore.atWindowCeiling(agentId),
-                        onLoadNewerMessages: purpose => chatStore.loadNewerPage(agent()?.workerId ?? '', agentId, purpose),
-                        onJumpToLatest: signal => chatStore.jumpToLatestMessages(agent()?.workerId ?? '', agentId, signal),
-                        onJumpToOldest: signal => chatStore.jumpToOldestMessages(agent()?.workerId ?? '', agentId, signal),
-                        onJumpToSeq: (seq, signal) => chatStore.jumpToMessagesAroundSeq(agent()?.workerId ?? '', agentId, seq, signal),
-                      }}
-                      landingRefillPages={chatStore.landingRefillPages.get(agentId)}
-                      timeline={timelineProps()}
-                      {...optionalProp('savedViewportScroll', chatStore.viewportScroll.get(agentId))}
-                      onClearSavedViewportScroll={() => chatStore.viewportScroll.clear(agentId)}
-                      // Unmount save (tile split/merge, workspace switch): keep the
-                      // reading position for the remount's restoreOnMount. The store gates
-                      // the write on the agent's chat window still being live, so an
-                      // agent-close unmount (which reaps the store first) can't leak an
-                      // entry back for a dead agent, while a workspace switch-away (which
-                      // only scopes the tab out) still saves. See saveViewportScrollForRemount.
-                      onSaveViewportScroll={state => chatStore.saveViewportScrollForRemount(agentId, state)}
-                      onViewportChange={(height, followRequested) => chatStore.reportViewport(agentId, height, followRequested)}
-                      onScrollApiReady={(api) => {
-                        releaseViewportReader?.()
-                        releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
-                        agentScrollStates.set(agentId, api.getScrollState)
-                        agentScrollToBottoms.set(agentId, api.forceScrollToBottom)
-                        chatHandlers.set(agentId, {
-                          pageScroll: api.pageScroll,
-                          step: api.step,
-                          toggleOutline: api.toggleOutline,
-                          isOutlineOpen: api.isOutlineOpen,
-                          navigateBack: api.navigateBack,
-                          noteReaderInput: api.noteReaderInput,
-                          jumpToMessage: api.jumpToMessage,
+                // The WORKER travels with the agent, from the tab that owns this
+                // transcript. Reading it from the focused tile instead would take
+                // it from a different tab: a click lands on this button before the
+                // tile's own `onFocus` runs, because that handler sits on the tile
+                // and fires on the bubble. The image would then be registered
+                // against a worker that has no such agent.
+                ...(onOpenChatImage !== undefined
+                  ? {
+                      onOpenImage: (image: { seq: bigint, index: number, filePath?: string, title: string }) => {
+                        activateTile(tileId)
+                        onOpenChatImage({
+                          ...image,
+                          agentId,
+                          workerId: agent()?.workerId ?? '',
+                          workingDir: agent()?.workingDir ?? '',
                         })
-                        if (artifactOriginSeek()?.agentId === agentId)
-                          setScrollApiVersion(value => value + 1)
-                        if (agentTab()?.id === agentId) {
-                          getScrollStateRef.set(api.getScrollState)
-                          forceScrollToBottomRef.set(api.forceScrollToBottom)
-                        }
-                      }}
-                      {...optionalProp('messageContext', messages())}
-                      tabTitle={agentTabTitle}
-                      onFocusBrowserTab={(tabId) => {
-                        const existing = view.getBrowserTab(tabId)
-                        if (!existing) {
-                          showWarnToast('Browser tab is closed', 'The originating browser tab is no longer open.')
-                          return
-                        }
-                        revealTab(existing)
-                      }}
-                      {...(!isActiveWorkspaceArchived()
-                        ? {
-                            onSavePickCrop: async (tabId: string, pickId: string) => {
-                              const existing = view.getBrowserTab(tabId)
-                              const targetWorkerId = existing?.workerId
-                              if (!existing || !targetWorkerId) {
-                                showWarnToast('Cannot save element crop', 'The originating browser tab is no longer open.')
-                                return
-                              }
-                              const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
-                              await publishBrowserCaptureArtifact({
-                                workerId: targetWorkerId,
-                                tabId,
-                                pageId: '',
-                                workingDir: existing.workingDir ?? '',
-                                capture: { case: 'pickId', value: pickId },
-                                toastMessage: 'Saved element crop to Artifacts',
-                                errorTitle: 'Cannot save element crop',
-                                onOpenArtifact: opts.onOpenArtifact
-                                  ? (address, title) => openTileArtifact(targetWorkerId, cropWorkspaceId, address, { title })
-                                  : undefined,
-                              })
-                            },
+                      },
+                    }
+                  : {}),
+                get todos() { return todosFor(agentId) },
+                // A getter, so the control follows the agent. Only a running root agent
+                // takes the approval: a stopped agent has no process to record it, and
+                // Codex refuses it for a Multi-Agent V2 subagent.
+                get onApproveAutoReviewDenial() {
+                  const current = agent()
+                  if (current === undefined || isSubagentTab(current) || current.agentStatus !== AgentStatus.ACTIVE)
+                    return undefined
+                  return (messageId: string, reviewId: string) => agentOps.handleApproveAutoReviewDenial(agentId, messageId, reviewId)
+                },
+              }
+
+              const readPositionGet = async () => {
+                const resp = await workerAgent.getAgentReadPosition(requireWorkerId(), { agentId })
+                const parsed = resp.readAt
+                  ? Date.parse(resp.readAt)
+                  : Number.NaN
+                return {
+                  seq: resp.seq,
+                  readAtMs: Number.isFinite(parsed)
+                    ? parsed
+                    : undefined,
+                }
+              }
+              const readPositionAdvance = async (seq: bigint) => {
+                await workerAgent.advanceAgentReadPosition(requireWorkerId(), { agentId, seq })
+              }
+              const timelineReadPosition = createMemo(() => ({
+                get: readPositionGet,
+                advance: readPositionAdvance,
+                enabled: !isActiveWorkspaceArchived(),
+              }))
+              const timelineProps = createMemo<ChatTimelineProps>(() => ({
+                ...chatStore.getTimelineData(agentId),
+                labelFor: timelineLabelFor,
+                warmLabels: runWarmLabels,
+                readPosition: timelineReadPosition(),
+              }))
+              const selectionDestination = createMemo(() => {
+                const source = agent()
+                return source && resolveSelectionDestination({ ...source, agentId })
+              })
+              const agentLocalLinkContext = buildLocalLinkContext({
+                workerId: () => agent()?.workerId ?? '',
+                baseDir: () => agent()?.workingDir ?? '',
+                workingDir: () => agent()?.workingDir ?? '',
+                homeDir: () => workerInfoStore.getHomeDir(agent()?.workerId ?? ''),
+                activateSource: () => activateTabSource(agent()),
+              })
+              let releaseViewportReader: (() => void) | undefined
+              onCleanup(() => {
+                releaseViewportReader?.()
+                agentScrollStates.delete(agentId)
+                agentScrollToBottoms.delete(agentId)
+                chatHandlers.delete(agentId)
+              })
+              return (
+                <div role="tabpanel" id={`panel-${agentId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: agentTab()?.id !== agentId }}>
+                  <Show
+                    when={agent()}
+                    fallback={<div class={styles.placeholder}>Agent not found.</div>}
+                  >
+                    <MarkdownLocalLinkProvider value={agentLocalLinkContext}>
+                      <ChatView
+                        agentId={agentId}
+                        artifactWorkerId={agent()?.workerId}
+                        artifactWorkspaceId={agent()?.workspaceId}
+                        artifactWorkspaceArchived={isActiveWorkspaceArchived()}
+                        onOpenArtifact={(address, mode) => {
+                          const origin = agent()
+                          if (origin?.workerId)
+                            opts.onOpenArtifact?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, mode)
+                        }}
+                        onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
+                          ? (address, title, mode) => {
+                              const origin = agent()
+                              if (origin?.workerId)
+                                opts.onOpenArtifactAsChild?.(address, { workerId: origin.workerId, workspaceId: origin.workspaceId, tileId }, title, mode)
+                            }
+                          : undefined}
+                        isChildTranscript={isSubagentTab(agent())}
+                        messages={chatStore.getMessages(agentId)}
+                        messageVersion={chatStore.getMessageVersion(agentId)}
+                        tabActive={agentTab()?.id === agentId}
+                        {...optionalProp('workingDir', agent()?.workingDir)}
+                        homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
+                        pagination={{
+                          hasOlderMessages: chatStore.hasOlderMessages(agentId),
+                          fetchingOlder: chatStore.isFetchingOlder(agentId),
+                          onLoadOlderMessages: purpose => chatStore.loadOlderMessages(agent()?.workerId ?? '', agentId, purpose),
+                          onTrimOldMessages: minKeep => chatStore.trimOldestToViewport(agentId, minKeep),
+                          hasNewerMessages: chatStore.hasNewerMessages(agentId),
+                          fetchingNewer: chatStore.isFetchingNewer(agentId),
+                          onSetLandingRefillPages: pages => chatStore.landingRefillPages.set(agentId, pages),
+                          atWindowCeiling: chatStore.atWindowCeiling(agentId),
+                          onLoadNewerMessages: purpose => chatStore.loadNewerPage(agent()?.workerId ?? '', agentId, purpose),
+                          onJumpToLatest: signal => chatStore.jumpToLatestMessages(agent()?.workerId ?? '', agentId, signal),
+                          onJumpToOldest: signal => chatStore.jumpToOldestMessages(agent()?.workerId ?? '', agentId, signal),
+                          onJumpToSeq: (seq, signal) => chatStore.jumpToMessagesAroundSeq(agent()?.workerId ?? '', agentId, seq, signal),
+                        }}
+                        landingRefillPages={chatStore.landingRefillPages.get(agentId)}
+                        timeline={timelineProps()}
+                        {...optionalProp('savedViewportScroll', chatStore.viewportScroll.get(agentId))}
+                        onClearSavedViewportScroll={() => chatStore.viewportScroll.clear(agentId)}
+                        // Unmount save (tile split/merge, workspace switch): keep the
+                        // reading position for the remount's restoreOnMount. The store gates
+                        // the write on the agent's chat window still being live, so an
+                        // agent-close unmount (which reaps the store first) can't leak an
+                        // entry back for a dead agent, while a workspace switch-away (which
+                        // only scopes the tab out) still saves. See saveViewportScrollForRemount.
+                        onSaveViewportScroll={state => chatStore.saveViewportScrollForRemount(agentId, state)}
+                        onViewportChange={(height, followRequested) => chatStore.reportViewport(agentId, height, followRequested)}
+                        onScrollApiReady={(api) => {
+                          releaseViewportReader?.()
+                          releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
+                          agentScrollStates.set(agentId, api.getScrollState)
+                          agentScrollToBottoms.set(agentId, api.forceScrollToBottom)
+                          chatHandlers.set(agentId, {
+                            pageScroll: api.pageScroll,
+                            step: api.step,
+                            toggleOutline: api.toggleOutline,
+                            isOutlineOpen: api.isOutlineOpen,
+                            navigateBack: api.navigateBack,
+                            noteReaderInput: api.noteReaderInput,
+                            jumpToMessage: api.jumpToMessage,
+                          })
+                          if (artifactOriginSeek()?.agentId === agentId)
+                            setScrollApiVersion(value => value + 1)
+                          if (agentTab()?.id === agentId) {
+                            getScrollStateRef.set(api.getScrollState)
+                            forceScrollToBottomRef.set(api.forceScrollToBottom)
                           }
-                        : {})}
-                      selectionDestination={selectionDestination()}
-                      agentLifecycle={agentLifecycle}
-                    />
-                  </MarkdownLocalLinkProvider>
-                </Show>
+                        }}
+                        {...optionalProp('messageContext', messages())}
+                        tabTitle={agentTabTitle}
+                        onFocusBrowserTab={(tabId) => {
+                          const existing = view.getBrowserTab(tabId)
+                          if (!existing) {
+                            showWarnToast('Browser tab is closed', 'The originating browser tab is no longer open.')
+                            return
+                          }
+                          revealTab(existing)
+                        }}
+                        {...(!isActiveWorkspaceArchived()
+                          ? {
+                              onSavePickCrop: async (tabId: string, pickId: string) => {
+                                const existing = view.getBrowserTab(tabId)
+                                const targetWorkerId = existing?.workerId
+                                if (!existing || !targetWorkerId) {
+                                  showWarnToast('Cannot save element crop', 'The originating browser tab is no longer open.')
+                                  return
+                                }
+                                const cropWorkspaceId = agentTab()?.workspaceId ?? activeWorkspace()?.id ?? existing.workspaceId ?? ''
+                                await publishBrowserCaptureArtifact({
+                                  workerId: targetWorkerId,
+                                  tabId,
+                                  pageId: '',
+                                  workingDir: existing.workingDir ?? '',
+                                  capture: { case: 'pickId', value: pickId },
+                                  toastMessage: 'Saved element crop to Artifacts',
+                                  errorTitle: 'Cannot save element crop',
+                                  onOpenArtifact: opts.onOpenArtifact
+                                    ? (address, title) => openTileArtifact(targetWorkerId, cropWorkspaceId, address, { title })
+                                    : undefined,
+                                })
+                              },
+                            }
+                          : {})}
+                        selectionDestination={selectionDestination()}
+                        agentLifecycle={agentLifecycle}
+                      />
+                    </MarkdownLocalLinkProvider>
+                  </Show>
+                </div>
+              )
+            }}
+          </For>
+
+          <Show when={hasTerminals()}>
+            <MarkdownLocalLinkProvider value={terminalLocalLinkContext}>
+              <div
+                role="tabpanel"
+                id={terminalTab()
+                  ? `panel-${terminalTab()!.id}`
+                  : undefined}
+                class={styles.realPanels}
+              >
+                <TileTerminalPane
+                  terminals={tileTerminals()}
+                  activeTerminalId={terminalTab()?.id ?? null}
+                  visible={!!terminalTab()}
+                  tileFocused={layoutStore.focusedTileId() === tileId}
+                />
               </div>
-            )
-          }}
-        </For>
+            </MarkdownLocalLinkProvider>
+          </Show>
 
-        <Show when={hasTerminals()}>
-          <MarkdownLocalLinkProvider value={terminalLocalLinkContext}>
-            <TileTerminalPane
-              terminals={tileTerminals()}
-              activeTerminalId={terminalTab()?.id ?? null}
-              visible={!!terminalTab()}
-              tileFocused={layoutStore.focusedTileId() === tileId}
-            />
-          </MarkdownLocalLinkProvider>
-        </Show>
-
-        <For each={tileFileTabIds()}>
-          {(fileTabId) => {
+          <For each={tileFileTabIds()}>
+            {(fileTabId) => {
             // Resolved reactively from the id (see tileFileTabIds): the row must
             // survive a metadata change instead of remounting the viewer on one.
-            const ft = createMemo(() => view.getFileTab(fileTabId))
-            const filePath = () => ft()?.filePath ?? ''
-            // Copy relative path uses the file tab's working directory.
-            // The parent covers file tabs whose metadata is still loading.
-            const fileRootPath = () => ft()?.workingDir || parentDirectory(filePath())
-            const selectionSource = createMemo(() => {
-              const source = ft()
-              if (!source)
-                return undefined
-              const workingDir = parentDirectory(filePath())
-              const location = { workerId: source.workerId, workingDir }
-              const checkoutAtFile = tabGitToplevelForKey(location, repoGitStore)
-              const tabCheckout = source.gitToplevel
-              const gitToplevel = checkoutAtFile || (tabCheckout && relativeUnder(workingDir, tabCheckout, detectFlavor(tabCheckout)) !== null
-                ? tabCheckout
-                : undefined)
-              return { ...location, gitToplevel }
-            })
-            const selectionDestination = createMemo(() => {
-              const source = selectionSource()
-              return source && resolveSelectionDestination(source)
-            })
-            const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
-            const fileLocalLinkContext = buildLocalLinkContext({
-              workerId: () => ft()?.workerId ?? '',
-              baseDir: flavor => parentDirectory(filePath(), flavor),
-              workingDir: fileRootPath,
-              homeDir: fileHomeDir,
-              activateSource: () => activateTabSource(ft()),
-            })
-            // Single lookup shared by `gitFileStatus` and
-            // `hasStagedAndUnstaged` so both props read from one memo
-            // cell instead of walking the file-status map on every
-            // reactive tick.
-            const gitEntry = createMemo(() => repoGitStore.getFileStatus(filePath()))
-            const hasStagedAndUnstaged = createMemo(() => {
-              const entry = gitEntry()
-              if (!entry)
-                return false
-              return entry.stagedStatus !== GitFileStatusCode.UNSPECIFIED
-                && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
-            })
-            return (
-              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}>
-                <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
-                  <FileViewer
-                    workerId={ft()?.workerId ?? ''}
-                    filePath={filePath()}
-                    visible={fileTab()?.id === fileTabId}
-                    rootPath={fileRootPath()}
-                    homeDir={fileHomeDir()}
-                    workspaceId={ft()?.workspaceId ?? ''}
-                    tileId={tileId}
-                    workspaceArchived={isActiveWorkspaceArchived()}
-                    onOpenArtifact={(address) => {
-                      const current = ft()
-                      if (current?.workerId)
-                        openTileArtifact(current.workerId, current.workspaceId, address, { parentTabId: current.parentTabId || undefined })
-                    }}
-                    {...optionalProp('displayMode', ft()?.displayMode)}
-                    onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
-                    selectionDestination={selectionDestination()}
-                    selectionCheckout={selectionSource()?.gitToplevel}
-                    allowMention={!isActiveWorkspaceArchived()}
-                    {...optionalProp('fileViewMode', ft()?.fileViewMode)}
-                    {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
-                    {...optionalProp('gitFileStatus', gitEntry())}
-                    navigationTarget={metadata.get(fileTabId)?.fileTarget ?? undefined}
-                    onNavigationConsumed={(nonce) => {
-                      if (metadata.get(fileTabId)?.fileTarget?.nonce === nonce)
-                        metadata.patch(fileTabId, { fileTarget: null })
-                    }}
-                    hasStagedAndUnstaged={hasStagedAndUnstaged()}
-                    onFileViewModeChange={mode => metadata.patch(fileTabId, { fileViewMode: mode })}
-                    onFileDiffBaseChange={base => metadata.patch(fileTabId, { fileDiffBase: base })}
-                  />
-                </MarkdownLocalLinkProvider>
-              </div>
-            )
-          }}
-        </For>
+              const ft = createMemo(() => view.getFileTab(fileTabId))
+              const filePath = () => ft()?.filePath ?? ''
+              // Copy relative path uses the file tab's working directory.
+              // The parent covers file tabs whose metadata is still loading.
+              const fileRootPath = () => ft()?.workingDir || parentDirectory(filePath())
+              const selectionSource = createMemo(() => {
+                const source = ft()
+                if (!source)
+                  return undefined
+                const workingDir = parentDirectory(filePath())
+                const location = { workerId: source.workerId, workingDir }
+                const checkoutAtFile = tabGitToplevelForKey(location, repoGitStore)
+                const tabCheckout = source.gitToplevel
+                const gitToplevel = checkoutAtFile || (tabCheckout && relativeUnder(workingDir, tabCheckout, detectFlavor(tabCheckout)) !== null
+                  ? tabCheckout
+                  : undefined)
+                return { ...location, gitToplevel }
+              })
+              const selectionDestination = createMemo(() => {
+                const source = selectionSource()
+                return source && resolveSelectionDestination(source)
+              })
+              const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
+              const fileLocalLinkContext = buildLocalLinkContext({
+                workerId: () => ft()?.workerId ?? '',
+                baseDir: flavor => parentDirectory(filePath(), flavor),
+                workingDir: fileRootPath,
+                homeDir: fileHomeDir,
+                activateSource: () => activateTabSource(ft()),
+              })
+              // Single lookup shared by `gitFileStatus` and
+              // `hasStagedAndUnstaged` so both props read from one memo
+              // cell instead of walking the file-status map on every
+              // reactive tick.
+              const gitEntry = createMemo(() => repoGitStore.getFileStatus(filePath()))
+              const hasStagedAndUnstaged = createMemo(() => {
+                const entry = gitEntry()
+                if (!entry)
+                  return false
+                return entry.stagedStatus !== GitFileStatusCode.UNSPECIFIED
+                  && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
+              })
+              return (
+                <div role="tabpanel" id={`panel-${fileTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}>
+                  <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
+                    <FileViewer
+                      workerId={ft()?.workerId ?? ''}
+                      filePath={filePath()}
+                      visible={fileTab()?.id === fileTabId}
+                      rootPath={fileRootPath()}
+                      homeDir={fileHomeDir()}
+                      workspaceId={ft()?.workspaceId ?? ''}
+                      tileId={tileId}
+                      workspaceArchived={isActiveWorkspaceArchived()}
+                      onOpenArtifact={(address) => {
+                        const current = ft()
+                        if (current?.workerId)
+                          openTileArtifact(current.workerId, current.workspaceId, address, { parentTabId: current.parentTabId || undefined })
+                      }}
+                      {...optionalProp('displayMode', ft()?.displayMode)}
+                      onDisplayModeChange={mode => metadata.patch(fileTabId, { displayMode: mode })}
+                      selectionDestination={selectionDestination()}
+                      selectionCheckout={selectionSource()?.gitToplevel}
+                      allowMention={!isActiveWorkspaceArchived()}
+                      {...optionalProp('fileViewMode', ft()?.fileViewMode)}
+                      {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
+                      {...optionalProp('gitFileStatus', gitEntry())}
+                      navigationTarget={metadata.get(fileTabId)?.fileTarget ?? undefined}
+                      onNavigationConsumed={(nonce) => {
+                        if (metadata.get(fileTabId)?.fileTarget?.nonce === nonce)
+                          metadata.patch(fileTabId, { fileTarget: null })
+                      }}
+                      hasStagedAndUnstaged={hasStagedAndUnstaged()}
+                      onFileViewModeChange={mode => metadata.patch(fileTabId, { fileViewMode: mode })}
+                      onFileDiffBaseChange={base => metadata.patch(fileTabId, { fileDiffBase: base })}
+                    />
+                  </MarkdownLocalLinkProvider>
+                </div>
+              )
+            }}
+          </For>
 
-        <For each={tileImageTabIds()}>
-          {(imageTabId) => {
+          <For each={tileImageTabIds()}>
+            {(imageTabId) => {
             // Resolved reactively from the id, for the same reason the FILE
             // pane above is: the row must survive a metadata change instead of
             // remounting the viewer -- and remounting here would re-fetch the
             // message and reset the zoom.
-            const it = createMemo(() => view.getImageTab(imageTabId))
-            return (
-              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: imageTab()?.id !== imageTabId }}>
-                {/* A fallback, because every other pane kind states something
+              const it = createMemo(() => view.getImageTab(imageTabId))
+              return (
+                <div role="tabpanel" id={`panel-${imageTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: imageTab()?.id !== imageTabId }}>
+                  {/* A fallback, because every other pane kind states something
                     while it waits. `ChatImageViewer` owns the right sentence
                     already, but the payload has to arrive before it can mount:
                     the reference IS its input. Without this the pane is an empty
                     rectangle for as long as the tab's worker is unreachable. */}
-                <Show
-                  when={it()?.imageAgentId && it()?.imageSeq !== undefined}
-                  fallback={<div class={styles.placeholder}>Loading image…</div>}
-                >
-                  <ChatImageViewer
-                    workerId={it()?.workerId ?? ''}
-                    agentId={it()?.imageAgentId ?? ''}
-                    seq={it()?.imageSeq ?? 0n}
-                    imageIndex={it()?.imageIndex ?? 0}
-                    {...optionalProp('title', it()?.title)}
-                    messages={messageContext(it()?.workerId ?? '', it()?.imageAgentId ?? '')}
-                  />
-                </Show>
-              </div>
-            )
-          }}
-        </For>
+                  <Show
+                    when={it()?.imageAgentId && it()?.imageSeq !== undefined}
+                    fallback={<div class={styles.placeholder}>Loading image…</div>}
+                  >
+                    <ChatImageViewer
+                      workerId={it()?.workerId ?? ''}
+                      agentId={it()?.imageAgentId ?? ''}
+                      seq={it()?.imageSeq ?? 0n}
+                      imageIndex={it()?.imageIndex ?? 0}
+                      {...optionalProp('title', it()?.title)}
+                      messages={messageContext(it()?.workerId ?? '', it()?.imageAgentId ?? '')}
+                    />
+                  </Show>
+                </div>
+              )
+            }}
+          </For>
 
-        <For each={tileArtifactTabIds()}>
-          {(artifactTabId) => {
-            const artifact = () => view.getArtifactTab(artifactTabId)
-            const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
-            const [originAgentId, setOriginAgentId] = createSignal('')
-            const artifactWorkingDir = () => {
-              const origin = originAgentId()
-              if (origin) {
-                const dir = view.getAgentTab(origin)?.workingDir
-                if (dir)
-                  return dir
+          <For each={tileArtifactTabIds()}>
+            {(artifactTabId) => {
+              const artifact = () => view.getArtifactTab(artifactTabId)
+              const visible = () => tab()?.type === TabType.ARTIFACT && tab()?.id === artifactTabId
+              const [originAgentId, setOriginAgentId] = createSignal('')
+              const artifactWorkingDir = () => {
+                const origin = originAgentId()
+                if (origin) {
+                  const dir = view.getAgentTab(origin)?.workingDir
+                  if (dir)
+                    return dir
+                }
+                const current = artifact()
+                if (current?.workingDir)
+                  return current.workingDir
+                if (current?.workspaceId && current.workerId) {
+                  return view.forWorkspace(current.workspaceId).find(
+                    candidate => candidate.workerId === current.workerId && candidate.workingDir,
+                  )?.workingDir ?? ''
+                }
+                return ''
               }
-              const current = artifact()
-              if (current?.workingDir)
-                return current.workingDir
-              if (current?.workspaceId && current.workerId) {
-                return view.forWorkspace(current.workspaceId).find(
-                  candidate => candidate.workerId === current.workerId && candidate.workingDir,
-                )?.workingDir ?? ''
-              }
-              return ''
-            }
-            const artifactLocalLinkContext = buildLocalLinkContext({
-              workerId: () => artifact()?.workerId ?? '',
-              baseDir: artifactWorkingDir,
-              workingDir: artifactWorkingDir,
-              homeDir: () => workerInfoStore.getHomeDir(artifact()?.workerId ?? ''),
-              activateSource: () => activateTabSource(artifact()),
-            })
-            return (
-              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
-                <Show
-                  when={artifact()?.artifactAddress}
-                  keyed
-                  fallback={(
-                    <div class={styles.placeholder}>
-                      {metadata.get(artifactTabId)?.hydrated
-                        ? 'The saved artifact reference is unavailable.'
-                        : 'Loading revision…'}
-                    </div>
-                  )}
-                >
-                  {address => (
-                    <MarkdownLocalLinkProvider value={artifactLocalLinkContext}>
-                      <ArtifactTabView
-                        workerId={artifact()?.workerId ?? ''}
-                        workspaceId={artifact()?.workspaceId ?? ''}
-                        workspaceArchived={isActiveWorkspaceArchived()}
-                        address={address}
-                        visible={visible()}
-                        viewMode={metadata.get(artifactTabId)?.artifactViewMode}
-                        onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
-                        onRevisionMeta={(meta) => {
-                          setOriginAgentId(meta.originAgentId)
-                          metadata.patch(artifactTabId, {
-                            title: meta.title,
-                            ...(meta.originAgentId
-                              ? { artifactOriginAgentId: meta.originAgentId }
-                              : {}),
-                            ...(meta.ordinal > 0n
-                              ? { artifactRevisionOrdinal: meta.ordinal }
-                              : {}),
-                          })
-                        }}
-                        onRevision={(next) => {
-                          const origin = artifact()
-                          if (origin?.workerId)
-                            openTileArtifact(origin.workerId, origin.workspaceId, next, { parentTabId: origin.parentTabId || undefined })
-                        }}
-                        backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
-                        onOpenProvenanceInBrowser={(prov) => {
-                          const existing = prov.tabId
-                            ? view.getBrowserTab(prov.tabId)
-                            : undefined
-                          if (existing) {
-                            revealTab(existing)
-                            return
-                          }
-                          if (isSyntheticOfflineDocumentUrl(prov.sanitizedUrl)) {
-                            showWarnToast(
-                              'Cannot reopen offline preview',
-                              'The originating offline preview tab is closed.',
-                            )
-                            return
-                          }
-                          const current = artifact()
-                          if (current?.workerId) {
-                            opts.onOpenBrowserTab?.({
-                              hostWorkerId: current.workerId,
-                              workingDir: artifactWorkingDir(),
-                              ...(prov.sanitizedUrl
-                                ? { url: prov.sanitizedUrl }
+              const artifactLocalLinkContext = buildLocalLinkContext({
+                workerId: () => artifact()?.workerId ?? '',
+                baseDir: artifactWorkingDir,
+                workingDir: artifactWorkingDir,
+                homeDir: () => workerInfoStore.getHomeDir(artifact()?.workerId ?? ''),
+                activateSource: () => activateTabSource(artifact()),
+              })
+              return (
+                <div role="tabpanel" id={`panel-${artifactTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                  <Show
+                    when={artifact()?.artifactAddress}
+                    keyed
+                    fallback={(
+                      <div class={styles.placeholder}>
+                        {metadata.get(artifactTabId)?.hydrated
+                          ? 'The saved artifact reference is unavailable.'
+                          : 'Loading revision…'}
+                      </div>
+                    )}
+                  >
+                    {address => (
+                      <MarkdownLocalLinkProvider value={artifactLocalLinkContext}>
+                        <ArtifactTabView
+                          workerId={artifact()?.workerId ?? ''}
+                          workspaceId={artifact()?.workspaceId ?? ''}
+                          workspaceArchived={isActiveWorkspaceArchived()}
+                          address={address}
+                          visible={visible()}
+                          viewMode={metadata.get(artifactTabId)?.artifactViewMode}
+                          onViewModeChange={artifactViewMode => metadata.patch(artifactTabId, { artifactViewMode })}
+                          onRevisionMeta={(meta) => {
+                            setOriginAgentId(meta.originAgentId)
+                            metadata.patch(artifactTabId, {
+                              title: meta.title,
+                              ...(meta.originAgentId
+                                ? { artifactOriginAgentId: meta.originAgentId }
+                                : {}),
+                              ...(meta.ordinal > 0n
+                                ? { artifactRevisionOrdinal: meta.ordinal }
                                 : {}),
                             })
-                          }
-                        }}
-                        onOpenInOfflineBrowserTab={(info) => {
-                          const current = artifact()
-                          const address = info?.address ?? current?.artifactAddress
-                          if (current?.workerId && address)
-                            openOfflineArtifactTab(current.workerId, artifactWorkingDir(), address, info?.title)
-                        }}
-                        closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
-                        selectionDestination={(agentId) => {
-                          const source = artifact()
-                          const workingDir = artifactWorkingDir()
-                          return source?.workerId
-                            ? resolveSelectionDestination({
-                                workerId: source.workerId,
-                                ...(agentId
-                                  ? { agentId }
-                                  : {}),
-                                ...(workingDir
-                                  ? { workingDir }
+                          }}
+                          onRevision={(next) => {
+                            const origin = artifact()
+                            if (origin?.workerId)
+                              openTileArtifact(origin.workerId, origin.workspaceId, next, { parentTabId: origin.parentTabId || undefined })
+                          }}
+                          backToMessage={(...source) => backToArtifactMessage(artifactTabId, ...source)}
+                          onOpenProvenanceInBrowser={(prov) => {
+                            const existing = prov.tabId
+                              ? view.getBrowserTab(prov.tabId)
+                              : undefined
+                            if (existing) {
+                              revealTab(existing)
+                              return
+                            }
+                            if (isSyntheticOfflineDocumentUrl(prov.sanitizedUrl)) {
+                              showWarnToast(
+                                'Cannot reopen offline preview',
+                                'The originating offline preview tab is closed.',
+                              )
+                              return
+                            }
+                            const current = artifact()
+                            if (current?.workerId) {
+                              opts.onOpenBrowserTab?.({
+                                hostWorkerId: current.workerId,
+                                workingDir: artifactWorkingDir(),
+                                ...(prov.sanitizedUrl
+                                  ? { url: prov.sanitizedUrl }
                                   : {}),
                               })
-                            : undefined
-                        }}
-                      />
-                    </MarkdownLocalLinkProvider>
-                  )}
-                </Show>
-              </div>
-            )
-          }}
-        </For>
+                            }
+                          }}
+                          onOpenInOfflineBrowserTab={(info) => {
+                            const current = artifact()
+                            const address = info?.address ?? current?.artifactAddress
+                            if (current?.workerId && address)
+                              openOfflineArtifactTab(current.workerId, artifactWorkingDir(), address, info?.title)
+                          }}
+                          closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
+                          selectionDestination={(agentId) => {
+                            const source = artifact()
+                            const workingDir = artifactWorkingDir()
+                            return source?.workerId
+                              ? resolveSelectionDestination({
+                                  workerId: source.workerId,
+                                  ...(agentId
+                                    ? { agentId }
+                                    : {}),
+                                  ...(workingDir
+                                    ? { workingDir }
+                                    : {}),
+                                })
+                              : undefined
+                          }}
+                        />
+                      </MarkdownLocalLinkProvider>
+                    )}
+                  </Show>
+                </div>
+              )
+            }}
+          </For>
 
-        <For each={tileArtifactsTabIds()}>
-          {(libraryTabId) => {
-            const libraryTab = () => view.getArtifactsTab(libraryTabId)
-            const visible = () => tab()?.type === TabType.ARTIFACTS && tab()?.id === libraryTabId
-            const usesSharedArtifacts = () => opts.artifacts !== undefined && libraryTab()?.workspaceId === activeWorkspace()?.id
-            const libraryWorkspaceTabs = () => {
-              if (usesSharedArtifacts())
-                return []
-              const wsId = libraryTab()?.workspaceId
-              return wsId
-                ? view.forWorkspace(wsId)
-                : []
-            }
-            const fallbackWorkers = createWorkspaceArtifactWorkers({
-              tabs: libraryWorkspaceTabs,
-              fallbackWorkerId: () => libraryTab()?.workerId,
-              fallbackWorkingDir: () => libraryTab()?.workingDir,
-              isWorkerOnline: opts.branch?.isWorkerKnownOnline,
-              workerNameFn: wId => workerInfoStore.workerInfo(wId)?.name,
-            })
-            const fallbackOpenArtifacts = createOpenArtifactTabsIndex(
-              libraryWorkspaceTabs,
-              () => {
+          <For each={tileArtifactsTabIds()}>
+            {(libraryTabId) => {
+              const libraryTab = () => view.getArtifactsTab(libraryTabId)
+              const visible = () => tab()?.type === TabType.ARTIFACTS && tab()?.id === libraryTabId
+              const usesSharedArtifacts = () => opts.artifacts !== undefined && libraryTab()?.workspaceId === activeWorkspace()?.id
+              const libraryWorkspaceTabs = () => {
                 if (usesSharedArtifacts())
-                  return null
+                  return []
                 const wsId = libraryTab()?.workspaceId
-                const active = wsId
-                  ? selection.activeTabForWorkspace(wsId)
-                  : undefined
-                return active
-                  ? tabKey(active)
-                  : null
-              },
-            )
-            const libraryWorkers = () => usesSharedArtifacts()
-              ? opts.artifacts!.workers()
-              : fallbackWorkers()
-            const libraryOpenArtifacts = () => usesSharedArtifacts()
-              ? opts.artifacts!.openArtifacts()
-              : fallbackOpenArtifacts()
-            return (
-              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
-                <ArtifactsLibraryTabView
-                  workers={libraryWorkers()}
-                  workspaceId={libraryTab()?.workspaceId ?? ''}
-                  workspaceArchived={isActiveWorkspaceArchived()}
-                  visible={visible()}
-                  openArtifacts={libraryOpenArtifacts()}
-                  onOpenArtifact={(workerId, address, title) => {
-                    const current = libraryTab()
-                    if (current?.workspaceId && workerId)
-                      openTileArtifact(workerId, current.workspaceId, address, { title })
-                  }}
-                  onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
-                    ? (workerId, address, title) => {
-                        const current = libraryTab()
-                        if (current?.workspaceId && workerId)
-                          opts.onOpenArtifactAsChild?.(address, { workerId, workspaceId: current.workspaceId, tileId }, title)
-                      }
-                    : undefined}
-                  onRevealOrigin={(wId, agentId, messageSeq, messageId) =>
-                    runManagedArtifactReveal(libraryTabId, wId, agentId, messageSeq, messageId)}
-                />
-              </div>
-            )
-          }}
-        </For>
+                return wsId
+                  ? view.forWorkspace(wsId)
+                  : []
+              }
+              const fallbackWorkers = createWorkspaceArtifactWorkers({
+                tabs: libraryWorkspaceTabs,
+                fallbackWorkerId: () => libraryTab()?.workerId,
+                fallbackWorkingDir: () => libraryTab()?.workingDir,
+                isWorkerOnline: opts.branch?.isWorkerKnownOnline,
+                workerNameFn: wId => workerInfoStore.workerInfo(wId)?.name,
+              })
+              const fallbackOpenArtifacts = createOpenArtifactTabsIndex(
+                libraryWorkspaceTabs,
+                () => {
+                  if (usesSharedArtifacts())
+                    return null
+                  const wsId = libraryTab()?.workspaceId
+                  const active = wsId
+                    ? selection.activeTabForWorkspace(wsId)
+                    : undefined
+                  return active
+                    ? tabKey(active)
+                    : null
+                },
+              )
+              const libraryWorkers = () => usesSharedArtifacts()
+                ? opts.artifacts!.workers()
+                : fallbackWorkers()
+              const libraryOpenArtifacts = () => usesSharedArtifacts()
+                ? opts.artifacts!.openArtifacts()
+                : fallbackOpenArtifacts()
+              return (
+                <div role="tabpanel" id={`panel-${libraryTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                  <ArtifactsLibraryTabView
+                    workers={libraryWorkers()}
+                    workspaceId={libraryTab()?.workspaceId ?? ''}
+                    workspaceArchived={isActiveWorkspaceArchived()}
+                    visible={visible()}
+                    openArtifacts={libraryOpenArtifacts()}
+                    onOpenArtifact={(workerId, address, title) => {
+                      const current = libraryTab()
+                      if (current?.workspaceId && workerId)
+                        openTileArtifact(workerId, current.workspaceId, address, { title })
+                    }}
+                    onOpenArtifactAsChild={!isActiveWorkspaceArchived() && opts.onOpenArtifactAsChild
+                      ? (workerId, address, title) => {
+                          const current = libraryTab()
+                          if (current?.workspaceId && workerId)
+                            opts.onOpenArtifactAsChild?.(address, { workerId, workspaceId: current.workspaceId, tileId }, title)
+                        }
+                      : undefined}
+                    onRevealOrigin={(wId, agentId, messageSeq, messageId) =>
+                      runManagedArtifactReveal(libraryTabId, wId, agentId, messageSeq, messageId)}
+                  />
+                </div>
+              )
+            }}
+          </For>
 
-        <For each={tileBrowserTabIds()}>
-          {(browserTabId) => {
+          <For each={tileBrowserTabIds()}>
+            {(browserTabId) => {
             // Resolved reactively from the id, for the reason the FILE pane
             // gives: the pane must survive a metadata change -- a new page
             // URL, a binding -- instead of remounting, which would drop its
             // stream and its drawn frame.
-            const bt = createMemo(() => view.getBrowserTab(browserTabId))
-            const networkWorkerId = () => bt()?.networkWorkerId || bt()?.workerId || ''
-            const agents = createBrowserAgentDirectory({
-              view,
-              repoGitStore,
-              agentActivityStore,
-              // The tile of the Browser tab takes the new agent, and its tab
-              // context fills a target that the tab leaves open. The Browser
-              // tab stays on screen, so its pick popover stays too.
-              openAgent: (target) => {
-                activateTile(tileId)
-                return agentOps.handleOpenAgent(undefined, target, { select: false })
-              },
-            }, bt)
-            const browserOnScreen = () => isTabOnScreen(bt(), activeWorkspace()?.id ?? null, selection.activeKeyForTile)
-            return (
-              <div class={styles.tilePane} classList={{ [styles.tilePaneHidden]: browserTab()?.id !== browserTabId }}>
-                <BrowserPane
-                  tabId={browserTabId}
-                  workspaceId={bt()?.workspaceId ?? ''}
-                  workingDir={bt()?.workingDir}
-                  workerId={bt()?.workerId ?? ''}
-                  networkWorkerId={networkWorkerId()}
-                  ownerTabId={bt()?.ownerTabId ?? ''}
-                  boundAgentId={bt()?.boundAgentId ?? ''}
-                  onScreen={browserOnScreen()}
-                  archived={isActiveWorkspaceArchived()}
-                  offline={bt()?.offline ?? false}
-                  resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
-                  agents={agents}
-                  onShowAgent={(id) => {
-                    const agent = view.getAgentTab(id)
-                    if (agent && browserOnScreen())
-                      revealTab(agent)
-                  }}
-                  onOpenOfflineArtifact={(summary) => {
-                    const current = bt()
-                    const rev = summary.latest?.revision
-                    const ref = rev?.ref
-                    if (current?.workerId && ref?.artifactId && ref.revisionId) {
-                      openOfflineArtifactTab(
-                        current.workerId,
-                        current.workingDir ?? '',
-                        libraryArtifactAddress(ref.artifactId, ref.revisionId),
-                        rev?.title,
-                      )
-                    }
-                  }}
-                  onOpenArtifact={(workerId, address, title) => {
-                    const current = bt()
-                    if (current?.workspaceId && workerId)
-                      openTileArtifact(workerId, current.workspaceId, address, { title })
-                  }}
-                  onOpenInSystemBrowser={openBrowserPage === undefined
-                    ? undefined
-                    : page => openBrowserPage({
-                      workerId: networkWorkerId(),
-                      ...page,
-                    })}
-                />
-              </div>
-            )
-          }}
-        </For>
+              const bt = createMemo(() => view.getBrowserTab(browserTabId))
+              const networkWorkerId = () => bt()?.networkWorkerId || bt()?.workerId || ''
+              const agents = createBrowserAgentDirectory({
+                view,
+                repoGitStore,
+                agentActivityStore,
+                // The tile of the Browser tab takes the new agent, and its tab
+                // context fills a target that the tab leaves open. The Browser
+                // tab stays on screen, so its pick popover stays too.
+                openAgent: (target) => {
+                  activateTile(tileId)
+                  return agentOps.handleOpenAgent(undefined, target, { select: false })
+                },
+              }, bt)
+              const browserOnScreen = () => !drafts?.selected(tileId) && isTabOnScreen(bt(), activeWorkspace()?.id ?? null, selection.activeKeyForTile)
+              return (
+                <div role="tabpanel" id={`panel-${browserTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: browserTab()?.id !== browserTabId }}>
+                  <BrowserPane
+                    tabId={browserTabId}
+                    workspaceId={bt()?.workspaceId ?? ''}
+                    workingDir={bt()?.workingDir}
+                    workerId={bt()?.workerId ?? ''}
+                    networkWorkerId={networkWorkerId()}
+                    ownerTabId={bt()?.ownerTabId ?? ''}
+                    boundAgentId={bt()?.boundAgentId ?? ''}
+                    onScreen={browserOnScreen()}
+                    archived={isActiveWorkspaceArchived()}
+                    offline={bt()?.offline ?? false}
+                    resolveTab={id => view.getAgentTab(id) ?? view.getTerminalTab(id)}
+                    agents={agents}
+                    onShowAgent={(id) => {
+                      const agent = view.getAgentTab(id)
+                      if (agent && browserOnScreen())
+                        revealTab(agent)
+                    }}
+                    onOpenOfflineArtifact={(summary) => {
+                      const current = bt()
+                      const rev = summary.latest?.revision
+                      const ref = rev?.ref
+                      if (current?.workerId && ref?.artifactId && ref.revisionId) {
+                        openOfflineArtifactTab(
+                          current.workerId,
+                          current.workingDir ?? '',
+                          libraryArtifactAddress(ref.artifactId, ref.revisionId),
+                          rev?.title,
+                        )
+                      }
+                    }}
+                    onOpenArtifact={(workerId, address, title) => {
+                      const current = bt()
+                      if (current?.workspaceId && workerId)
+                        openTileArtifact(workerId, current.workspaceId, address, { title })
+                    }}
+                    onOpenInSystemBrowser={openBrowserPage === undefined
+                      ? undefined
+                      : page => openBrowserPage({
+                        workerId: networkWorkerId(),
+                        ...page,
+                      })}
+                  />
+                </div>
+              )
+            }}
+          </For>
+        </div>
         <Show when={!tab() && activeWorkspace()}>
-          <EmptyTilePlaceholder
-            archived={isActiveWorkspaceArchived()}
-            showActions={!layoutStore.hasMultipleTiles() || layoutStore.focusedTileId() === tileId}
-            onOpenAgent={() => {
-              focusTile(tileId)
-              agentOps.handleOpenAgent()
-            }}
-            onOpenTerminal={() => {
-              focusTile(tileId)
-              termOps.handleOpenTerminal()
-            }}
-            onOpenBrowser={() => {
-              focusTile(tileId)
-              openBrowser()
-            }}
-          />
+          <EmptyTilePlaceholder archived={isActiveWorkspaceArchived() && !drafts?.selected(tileId)} showActions={!!draft() || layoutStore.focusedTileId() === tileId}>
+            <Show when={draft()} keyed>
+              {item => <TabLauncher draft={item} launcher={launcher!} repoGitStore={repoGitStore} view={view} activity={id => agentActivityStore.publishedStateIfKnown(id)} />}
+            </Show>
+          </EmptyTilePlaceholder>
         </Show>
       </>
     )
@@ -2428,6 +2482,22 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // Keep its DOM outside responsive shell updates while retaining shell state.
     RecoveryDialog: () => (
       <Portal>
+        <Show when={draftClose()} keyed>
+          {review => (
+            <Dialog title="Edited drafts in this layout" onClose={() => { setDraftClose(undefined) }}>
+              <p>
+                {review.count}
+                {' '}
+                edited drafts will lose their tile. Pending launches stay available for recovery.
+              </p>
+              <div class={actionsFooter}>
+                <button type="button" onClick={() => setDraftClose(undefined)}>Cancel</button>
+                <button type="button" onClick={() => review.choose(true)}>Discard edited drafts</button>
+                <button type="button" onClick={() => review.choose(false)}>Move drafts to surviving tile</button>
+              </div>
+            </Dialog>
+          )}
+        </Show>
         <Show when={inputRecoveryTarget()} keyed>
           {target => <AgentInputRecoveryDialog current={target} actions={inputRecoveryOps} onClose={() => setInputRecoveryTarget()} />}
         </Show>

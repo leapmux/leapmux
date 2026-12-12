@@ -43,6 +43,10 @@ permission mode, provider options, and working directory) into a fresh empty
 session without copying conversation history. --fresh also allows launching
 the clone on another Worker with --worker.
 
+The fork requests access to the primary directory only. Repeat --add-dir
+for each additional directory on the target Worker. Use --fresh --scratch
+to start with a new folder and no history.
+
 Pass --worktree <branch> to fork the agent directly into a fresh git worktree,
 or override individual settings (--model, --effort, --permission-mode,
 --permissions, --option, --dir, --title).
@@ -86,6 +90,7 @@ agent's settings for the axes that the preset sets.`,
 			}
 			fs.String("dir", "", "override working directory (default: source agent's working directory)")
 			cli.SetFlagGroup(fs, "dir", "Git & Directory")
+			addAgentDirectoryFlags(fs)
 			addGitSetupFlags(fs)
 			addPlacementFlags(fs)
 		},
@@ -127,6 +132,10 @@ func clonedAgentOptions(groups []*leapmuxv1.AvailableOptionGroup) map[string]str
 }
 
 func runAgentFork(inv *cli.Invocation) (any, error) {
+	fresh := boolFlag(inv, "fresh")
+	if !fresh && boolFlag(inv, "scratch") {
+		return nil, cli.Usagef("--scratch requires --fresh when forking")
+	}
 	flags, err := parseAgentLaunchFlags(inv)
 	if err != nil {
 		return nil, err
@@ -150,7 +159,6 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
-	fresh := boolFlag(inv, "fresh")
 	if !fresh && p.WorkerID != srcTarget.WorkerID {
 		return nil, cli.Usagef("cannot fork native conversation history across Workers (pass --fresh to clone settings on another Worker)")
 	}
@@ -199,7 +207,7 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			}
 		} else if inv.Changed("dir") {
 			dir = stringFlag(inv, "dir")
-		} else {
+		} else if !flags.scratch {
 			dir = info.GetWorkingDir()
 		}
 		return launchTitle, opts, dir, nil
@@ -238,6 +246,18 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 				return inputErr
 			}
 		}
+		if len(flags.additionalDirs) > 0 {
+			if strings.TrimSpace(dir) == "" {
+				return cli.Usagef("--add-dir requires a primary directory")
+			}
+			providers, err := listAvailableProviders(timed.ctx, w.Call)
+			if err != nil {
+				return err
+			}
+			if _, err = directoryProvider(providers, srcInfo.GetAgentProvider(), false, !fresh); err != nil {
+				return err
+			}
+		}
 		var forkSource *leapmuxv1.AgentForkSource
 		if !fresh {
 			forkSource = &leapmuxv1.AgentForkSource{SourceAgentId: srcTarget.ID}
@@ -253,12 +273,13 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 			Options:          opts,
 			PermissionPreset: flags.permissionPreset,
 			WorkingDir:       dir,
-			InitialMessage:   flags.atomicInitialMsg,
-			ForkSource:       forkSource,
-			GitSetup:         flags.setup,
-			Position:         p.Position,
-			RequestID:        flags.requestID,
-			RequestScope:     requestScopeAgentFork,
+			Scratch:          flags.scratch, AdditionalDirs: flags.additionalDirs,
+			InitialMessage: flags.atomicInitialMsg,
+			ForkSource:     forkSource,
+			GitSetup:       flags.setup,
+			Position:       p.Position,
+			RequestID:      flags.requestID,
+			RequestScope:   requestScopeAgentFork,
 			BeforeSend: func(request *leapmuxv1.OpenAgentRequest) error {
 				return launchReceipt.freeze(inv, request, p, flags, srcTarget.ID)
 			},

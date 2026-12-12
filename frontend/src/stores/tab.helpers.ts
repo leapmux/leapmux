@@ -187,6 +187,8 @@ export function protoToAgentTabFields(
   const fields: Partial<AgentTab> = {
     workerId,
     workingDir: agent.workingDir,
+    scratchId: agent.scratchId,
+    additionalDirs: [...agent.additionalDirs],
     agentProvider: agent.agentProvider,
     agentStatus: agent.status,
     startupPrompt: agent.startupPrompt ?? null,
@@ -527,6 +529,10 @@ export function agentTabToInfo(tab: Tab | undefined): AgentInfo | undefined {
     status: tab.agentStatus ?? AgentStatus.UNSPECIFIED,
     agentSessionId: tab.agentSessionId ?? '',
     resumeHandle: tab.resumeHandle ?? '',
+    scratchId: tab.scratchId ?? '',
+    additionalDirs: [
+      ...tab.additionalDirs ?? [],
+    ],
     optionGroups: agentTabOptionGroups(tab),
     permissionPresets: tab.permissionPresets ?? [],
     gitStatus: undefined,

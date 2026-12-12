@@ -5,7 +5,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLILocalText, runCLIText } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, composerEditor, PLATFORM_MOD, readAttached, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
+import { agentTabs, assistantBubbles, composerEditor, PLATFORM_MOD, readAttached, selectedTabRow, tabById, userBubbles, visibleOnly, waitForEditorDraft } from './helpers/ui'
 
 const sample = [
   'Saved build diagrams and data',
@@ -132,7 +132,7 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await csv.getByRole('button', { name: 'Open in tab' }).click()
   expect(await page.getByTestId('tab-list').and(page.locator(':visible')).count()).toBe(tileCount)
   await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
-  const originalTabID = await page.getByRole('tab', { name: 'CSV table', selected: true }).getAttribute('data-tab-id')
+  const originalTabID = await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')
   if (!originalTabID)
     throw new Error('The original CSV tab has no identity.')
   const originalRevisionId = await viewer.getAttribute('data-artifact-revision')
@@ -199,7 +199,7 @@ test('opens inline visuals and quotes and promotes an exact CSV revision without
   await dialog.getByRole('button', { name: 'Save revision', exact: true }).click()
   await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
   await expect(viewer.getByRole('cell', { name: '0044' })).toBeVisible()
-  const promotedTabID = await page.getByRole('tab', { name: 'CSV table', selected: true }).getAttribute('data-tab-id')
+  const promotedTabID = await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')
   if (!promotedTabID || promotedTabID === originalTabID)
     throw new Error('The promoted CSV needs its own revision tab.')
   await page.reload()

@@ -32,6 +32,8 @@ type openAgentArgs struct {
 	PermissionPreset          leapmuxv1.PermissionPresetKind
 	PreferredPermissionPreset leapmuxv1.PermissionPresetKind
 	WorkingDir                string
+	Scratch                   bool
+	AdditionalDirs            []string
 	InitialMessage            *string
 	// SessionID resumes the agent's earlier session (`--resume`).
 	SessionID string
@@ -162,8 +164,9 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 		PreferredPermissionPreset: args.PreferredPermissionPreset,
 		Title:                     args.Title,
 		WorkingDir:                args.WorkingDir,
-		GitSetup:                  args.GitSetup,
-		InitialMessage:            args.InitialMessage,
+		Scratch:                   args.Scratch, AdditionalDirs: args.AdditionalDirs,
+		GitSetup:       args.GitSetup,
+		InitialMessage: args.InitialMessage,
 	}
 	switch {
 	case args.ForkSource != nil:

@@ -12,8 +12,9 @@ import { FloatingWindowRecordSchema, HLCSchema, NodeRecordSchema, TabRecordSchem
 import { BatchRejectionReason, BatchResultSchema, EntityRemovedSchema, OpBatchSchema, TabClosePlanSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { flushStorageWrites, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { HLCClock } from '~/lib/crdt/hlc'
-import { newBatch, setFloatingX, setTabParent, setTabTileId, tombstoneTab } from '~/lib/crdt/ops'
-import { loadCrdtOutbox, storeCrdtOutbox } from '~/lib/crdt/outbox'
+import { addCheckoutPin, generateId, newBatch, removeCheckoutPin, setFloatingX, setTabParent, setTabTileId, tombstoneTab } from '~/lib/crdt/ops'
+import * as outbox from '~/lib/crdt/outbox'
+import { loadCrdtOutbox, readCheckoutPinBatches, stageCheckoutPinBatch, storeCrdtOutbox } from '~/lib/crdt/outbox'
 import { PendingOpsManager } from '~/lib/crdt/pendingOps'
 import { deferred } from '~/test-support/async'
 import { createOpsSubmitter } from './useOpsSubmitter'
@@ -1017,6 +1018,196 @@ describe('createOpsSubmitter durable outbox', () => {
 
     expect(submitOps).not.toHaveBeenCalled()
     expect(otherPending.state.pendingBatches).toEqual([])
+  })
+
+  function pinFixture() {
+    const workspaceId = generateId()
+    const pinId = generateId()
+    const workerId = generateId()
+    const pending = pendingAtEpoch(7n, create(UserCrdtStateSchema, {
+      workspaces: {
+        [workspaceId]: {
+          workspaceId,
+          rootNodeId: 'root',
+          pins: {
+            [pinId]: { workerId },
+          },
+        },
+      },
+    }))
+    const context = { clock: pending.clock, originClientId: 'client' }
+    const add = newBatch([
+      addCheckoutPin(context, workspaceId, workerId, generateId()),
+    ])
+    const remove = newBatch([
+      removeCheckoutPin(context, workspaceId, pinId),
+    ])
+    const submitOps = vi.fn()
+    function open(manager = pending) {
+      return createOpsSubmitter({
+        pending: () => manager,
+        storageAccount: () => account,
+        client: { submitOps } as never,
+      })
+    }
+    return {
+      pending,
+      add,
+      remove,
+      submitOps,
+      open,
+      workspaceId,
+    }
+  }
+
+  it('persists each window independently before sending and leaves unresolved edits on disk', async () => {
+    const { open, submitOps, add, remove, pending } = pinFixture()
+    const a = open()
+    const b = open(pendingAtEpoch(7n, pending.state.confirmedState))
+    await Promise.all([
+      a.restoreOutbox(),
+      b.restoreOutbox(),
+    ])
+    const held = deferred<ReturnType<typeof guardedCommit>>()
+    const started = deferred<void>()
+    let stored: OpBatch[] = []
+    submitOps.mockImplementationOnce(async () => {
+      stored = await readCheckoutPinBatches()
+      started.resolve()
+      return held.promise
+    }).mockImplementation(({ batches }: { batches: OpBatch[] }) => guardedCommit(batches[0]!))
+    const first = a.enqueueAndWait(add)
+    const sending = a.flush()
+    await started.promise
+    expect(stored).toEqual([
+      { ...add, epoch: 7n },
+    ])
+    const second = b.enqueueAndWait(remove)
+    await b.flush()
+    expect(await second).toEqual({ kind: 'committed' })
+    b.enqueue(durableBatch(pending))
+    await b.flush()
+    expect(await readCheckoutPinBatches()).toEqual(stored)
+    expect(await loadCrdtOutbox()).toEqual([])
+    const reloaded = open(pendingAtEpoch(7n, pending.state.confirmedState))
+    const previous = submitOps.mock.calls.length
+    await reloaded.restoreOutbox()
+    await reloaded.flush()
+    expect(submitOps).toHaveBeenCalledTimes(previous)
+    await reloaded.restoreCheckoutPinBatches()
+    await reloaded.flush()
+    expect(submitOps).toHaveBeenCalledTimes(previous + 1)
+    expect(submitOps.mock.calls[previous]![0].batches).toEqual(stored)
+    expect(await readCheckoutPinBatches()).toEqual([])
+    held.resolve(guardedCommit(add))
+    await sending
+    expect(await first).toEqual({ kind: 'committed' })
+    expect(await readCheckoutPinBatches()).toEqual([])
+  })
+
+  it.each(['add', 'remove'] as const)('restores an exhausted %s once and joins manual retries', async (kind) => {
+    const fixture = pinFixture()
+    const candidate = fixture[kind]
+    candidate.epoch = 7n
+    const bytes = toBinary(OpBatchSchema, candidate)
+    await stageCheckoutPinBatch(candidate).durable
+    const submitter = fixture.open()
+    fixture.submitOps.mockRejectedValue(new Error('offline'))
+    await submitter.restoreOutbox()
+    await submitter.flush()
+    expect(fixture.submitOps).not.toHaveBeenCalled()
+    await Promise.all([
+      submitter.restoreCheckoutPinBatches(),
+      submitter.restoreCheckoutPinBatches(),
+    ])
+    await submitter.flush()
+    await vi.runAllTimersAsync()
+    expect(fixture.submitOps).toHaveBeenCalledTimes(6)
+    expect(submitter.retryablePinEdits()).toEqual([
+      { batchId: candidate.batchId, workspaceId: fixture.workspaceId },
+    ])
+    expect(await readCheckoutPinBatches()).toEqual([candidate])
+    fixture.submitOps.mockResolvedValue(guardedCommit(candidate))
+    const first = submitter.retryPinEdit(candidate.batchId)
+    const second = submitter.retryPinEdit(candidate.batchId)
+    expect(first).toBe(second)
+    await submitter.flush()
+    expect(await first).toEqual({ kind: 'committed' })
+    expect(fixture.submitOps).toHaveBeenCalledTimes(7)
+    for (const [request] of fixture.submitOps.mock.calls)
+      expect(toBinary(OpBatchSchema, request.batches[0])).toEqual(bytes)
+    expect(submitter.retryablePinEdits()).toEqual([])
+    expect(await readCheckoutPinBatches()).toEqual([])
+  })
+
+  it('keeps a pin on a local processing failure and ignores an overlapping restore', async () => {
+    const { open, pending, submitOps, add, workspaceId } = pinFixture()
+    const submitter = open()
+    const delayed = deferred<OpBatch[]>()
+    const read = vi.spyOn(outbox, 'readCheckoutPinBatches').mockReturnValueOnce(delayed.promise)
+    const restoring = submitter.restoreCheckoutPinBatches()
+    submitOps.mockImplementation(({ batches }: { batches: OpBatch[] }) => guardedCommit(batches[0]!))
+    const consume = vi.spyOn(pending, 'consumeBatchCommitted').mockImplementationOnce(() => {
+      throw new Error('lost local result')
+    })
+    const first = submitter.enqueueAndWait(add)
+    await submitter.flush()
+    expect(await first).toEqual({ kind: 'unknown' })
+    expect(submitter.retryablePinEdits()).toEqual([
+      { batchId: add.batchId, workspaceId },
+    ])
+    const saved = await readCheckoutPinBatches()
+    expect(saved).toHaveLength(1)
+    consume.mockRestore()
+    const retry = submitter.retryPinEdit(add.batchId)
+    await submitter.flush()
+    expect(await retry).toEqual({ kind: 'committed' })
+    delayed.resolve(saved)
+    await restoring
+    await submitter.flush()
+    expect(submitOps).toHaveBeenCalledTimes(2)
+    expect(await readCheckoutPinBatches()).toEqual([])
+    read.mockRestore()
+  })
+
+  it('rejects an incomplete pin receipt and cancels retry on account replacement', async () => {
+    const { open, pending, submitOps, add, workspaceId } = pinFixture()
+    const submitter = open()
+    const malformed = guardedCommit(add)
+    const result = malformed.results[0]!.outcome
+    if (result.case !== 'committed')
+      throw new Error('Missing test receipt')
+    result.value.committed[0]!.canonicalHlc = undefined
+    submitOps.mockResolvedValue(malformed)
+    const first = submitter.enqueueAndWait(add)
+    await submitter.flush()
+    await vi.runAllTimersAsync()
+    expect(await first).toEqual({ kind: 'unknown' })
+    expect(Object.keys(pending.state.confirmedState.workspaces[workspaceId]!.pins)).toHaveLength(1)
+    expect(await readCheckoutPinBatches()).toHaveLength(1)
+    submitter.endAccount()
+    expect(submitter.retryablePinEdits()).toEqual([])
+    expect(await submitter.retryPinEdit(add.batchId)).toEqual({ kind: 'unknown' })
+    expect(submitOps).toHaveBeenCalledTimes(6)
+  })
+
+  it('holds an unstored pin until an explicit retry can save the same batch', async () => {
+    const { open, submitOps, add } = pinFixture()
+    const write = vi.spyOn(outbox, 'stageCheckoutPinBatch').mockReturnValueOnce({
+      durable: Promise.resolve(false),
+    })
+    const submitter = open()
+    const attempt = submitter.enqueueAndWait(add)
+    await submitter.flush()
+    expect(await attempt).toEqual({ kind: 'unknown' })
+    expect(submitOps).not.toHaveBeenCalled()
+    submitOps.mockResolvedValue(guardedCommit(add))
+    const retry = submitter.retryPinEdit(add.batchId)
+    await submitter.flush()
+    expect(await retry).toEqual({ kind: 'committed' })
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write.mock.calls[0]?.[0]).toEqual(write.mock.calls[1]?.[0])
+    write.mockRestore()
   })
 
   it('merges a concurrent enqueue after restored batches and persists both before submit', async () => {

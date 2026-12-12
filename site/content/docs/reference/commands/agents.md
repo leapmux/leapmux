@@ -85,6 +85,10 @@ leapmux agent get 87a19d5f --options
 
 Start a new agent in a new tab.
 
+Use `--scratch` to create a separate folder on the Worker. Its files stay there after close. Do not combine it with `--dir`, Git options, `--resume` or `--add-dir`. For a project, use `--dir` for the primary directory and repeat `--add-dir` for up to 32 distinct additional directories. Keep the same order on retry. A changed directory list conflicts with the original request ID.
+
+Check "agent providers" on the target Worker. Some providers must confirm support during startup. Unsupported requests fail without dropping folders. The provider's permission rules still apply to every directory.
+
 `--resume` continues an earlier session of the provider in the new tab. "agent sessions" lists the sessions that it takes, for the same `--provider`, `--worker` and `--dir`.
 
 `--permissions` selects a standard permission preset, the same Smart or Bypass setting that the composer menu offers, whatever the provider calls it:
@@ -124,6 +128,8 @@ leapmux agent open [prompt] [flags]
 | `--wait` | wait until the agent settles (and print its reply when a message was sent) |
 | `--all` | with `--wait` and a message, print every reply, not only the last one |
 | `--dir string` | working directory of the agent (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--scratch` | create a new retained Scratch folder on the Worker |
+| `--add-dir string` | request access to another absolute directory on this Worker (repeat for each directory) (repeatable) |
 | `--worktree string` | create a git worktree on this new branch and start in it |
 | `--use-worktree string` | start in an existing git worktree by path, path:&lt;path&gt;, or branch:&lt;branch&gt; |
 | `--checkout string` | check out this existing branch first |
@@ -144,6 +150,9 @@ leapmux agent open [prompt] [flags]
 _Common: `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
+leapmux agent open --scratch
+leapmux agent open --dir /src/api --add-dir '/src/ui kit' --add-dir /src/docs
+
 # Start an agent beside this tab and keep its id.
 A=$(leapmux agent open --provider claude --message "Run the tests" -q)
 
@@ -1282,6 +1291,8 @@ Fork an existing agent into a new agent tab, cloning its provider session histor
 
 Pass `--fresh` to clone only the agent's settings (provider, model, effort, permission mode, provider options, and working directory) into a fresh empty session without copying conversation history. `--fresh` also allows launching the clone on another Worker with `--worker`.
 
+The fork requests access to the primary directory only. Repeat `--add-dir` for each additional directory on the target Worker. Use `--fresh` `--scratch` to start with a new folder and no history.
+
 Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git worktree, or override individual settings (`--model`, `--effort`, `--permission-mode`, `--permissions`, `--option`, `--dir`, `--title`).
 
 `--permissions` selects a standard permission preset in place of the source agent's settings for the axes that the preset sets.
@@ -1310,6 +1321,8 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--wait` | wait until the forked agent settles (and print its reply when a message was sent) |
 | `--all` | with `--wait` and a message, print every reply, not only the last one |
 | `--dir string` | override working directory (default: source agent's working directory) |
+| `--scratch` | create a new retained Scratch folder on the Worker |
+| `--add-dir string` | request access to another absolute directory on this Worker (repeat for each directory) (repeatable) |
 | `--worktree string` | create a git worktree on this new branch and start in it |
 | `--use-worktree string` | start in an existing git worktree by path, path:&lt;path&gt;, or branch:&lt;branch&gt; |
 | `--checkout string` | check out this existing branch first |

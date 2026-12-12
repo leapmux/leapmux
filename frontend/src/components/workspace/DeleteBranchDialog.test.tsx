@@ -360,6 +360,13 @@ describe('DeleteBranchDialog', () => {
     expect(screen.queryByText(/file will be closed/)).toBeNull()
   })
 
+  it('explains why a pushable pinned checkout needs an owned tab', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({ isWorktree: true, canPush: true, unpushedCommitCount: 1 }))
+    renderDialog({ tabs: [] })
+    expect(await screen.findByText('Open a tab in this checkout to push changes.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Push' })).toBeNull()
+  })
+
   it('disables worktree deletion until Push and its refresh have settled', async () => {
     const push = deferred<Awaited<ReturnType<typeof workerGit.pushBranch>>>()
     const refresh = deferred<InspectBranchDeletionResponse>()

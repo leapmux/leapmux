@@ -103,6 +103,7 @@ import {
 } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { cleanupOnFailure, finishCleanup } from './cleanup'
 import { encodeDesktopRelayRead, installDesktopBridgeMock } from './desktopProxyMock'
+import { xdgBaseDirectories } from './mockAgentEnvironment'
 import { stopProcess } from './process'
 import { spawnTestProcess } from './processRegistry'
 import { getGlobalState, hubSpawnEnv } from './server'
@@ -940,6 +941,9 @@ export async function startDesktopSidecarFixture(
     const sidecarBin = buildDesktopSidecarBinary(workDir)
     const rawEnv = hubSpawnEnv({
       HOME: workDir,
+      // hubSpawnEnv supplies the shared suite's XDG paths. Each Solo sidecar
+      // needs its own database and SSH inventory as well as its own HOME.
+      ...xdgBaseDirectories(workDir),
       USERPROFILE: workDir,
       ZDOTDIR: workDir,
       ...sshtestd.workerEnv,

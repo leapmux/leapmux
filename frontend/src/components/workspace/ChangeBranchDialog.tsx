@@ -37,6 +37,7 @@ type WorktreeTabType = TabType.AGENT | TabType.TERMINAL
 const log = createLogger('ChangeBranchDialog')
 
 interface ChangeBranchDialogProps {
+  checkoutPinId?: string | undefined
   workerId: string
   /**
    * `git rev-parse --show-toplevel` of the branch group's working dir.
@@ -122,6 +123,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
   // dirty-tree warning. The pathInfo accessor supplies GitOptions, and
   // preloadedBranches prevents a separate ListGitBranches request.
   const inspect = useChangeBranchInspect({
+    checkoutPinId: props.checkoutPinId,
     workerId: props.workerId,
     gitToplevel: props.gitToplevel,
     branchName: props.branchName,
@@ -212,6 +214,9 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
 
   const dispatchMode = async (): Promise<boolean> => {
     const baseArgs = {
+      ...(props.checkoutPinId
+        ? { checkoutPinId: props.checkoutPinId }
+        : {}),
       path: props.gitToplevel,
     }
     const intent = gitMode.currentIntent()
@@ -247,6 +252,9 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
       case GitMode.CreateWorktree: {
         // Capture the worktree configuration before handing creation to the parent.
         const worktreeArgs = {
+          ...(props.checkoutPinId
+            ? { checkoutPinId: props.checkoutPinId }
+            : {}),
           workingDir: props.gitToplevel,
           gitSetup: setupForCreateWorktree(intent),
         }

@@ -144,6 +144,12 @@ globalStyle(`${item}${itemActive}::after`, {
 // sized to its content (shrinking with ellipsis when the row is narrow)
 // so the tooltip centers over the visible label, not trailing empty space.
 export const itemLabel = style({
+  background: 'transparent',
+  border: 'none',
+  padding: 0,
+  textAlign: 'left',
+  minHeight: 0,
+
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
@@ -249,3 +255,18 @@ export const dragOverlay = style([
     maxWidth: '200px',
   },
 ])
+
+export const disclosureSpace = style({ width: 14, flexShrink: 0 })
+export const disclosure = style([
+  disclosureSpace,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 0,
+    border: 0,
+    background: 'transparent',
+    minHeight: 0,
+  },
+])
+export const emptyHint = style({ color: 'var(--muted-foreground)', fontSize: 'var(--text-8)', whiteSpace: 'nowrap' })

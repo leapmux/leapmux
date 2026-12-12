@@ -208,7 +208,7 @@ test.describe('mobile drawers (phone)', () => {
     const geometry = await row.evaluate((rowEl, workspaceId) => {
       const chevron = rowEl.querySelector(`[data-testid="workspace-chevron-${workspaceId}"]`)
       const grip = rowEl.querySelector('[data-testid="workspace-drag-handle"]')
-      if (!(chevron instanceof SVGElement) || !(grip instanceof HTMLElement))
+      if (!(chevron instanceof HTMLButtonElement) || !(grip instanceof HTMLElement))
         return null
 
       const follows = (first: Node, second: Node) =>

@@ -138,6 +138,8 @@ export const KEY_WORKSPACE_SORT = 'workspace-sort'
 export const KEY_USER_EVENTS_RELAY_SEQ = 'user-events-relay-seq'
 export const KEY_CHANNEL_RELAY_SEQ = 'channel-relay-seq'
 export const KEY_CRDT_OUTBOX = 'crdt-outbox'
+export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
+export const PREFIX_CHECKOUT_PIN_BATCH = 'checkout-pin-batch:'
 /** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_MRU = 'tab-mru'
 
@@ -351,10 +353,22 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: Number.POSITIVE_INFINITY,
     access: 'async',
   },
+  [PREFIX_LAUNCH_DIRECTORY]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'async',
+  },
   // Unacknowledged CRDT batches staged before unload. The exact account
   // namespace prevents a Hub or user switch from replaying another identity's
   // edits. Seven days caps abandoned batches without expiring an ordinary
   // offline weekend.
+  [PREFIX_CHECKOUT_PIN_BATCH]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 7 * DAY_MS,
+    access: 'async',
+  },
   [KEY_CRDT_OUTBOX]: {
     match: 'exact',
     scope: 'account',
@@ -1990,6 +2004,23 @@ export function localStorageStoreMany(entries: readonly StorageEntryWrite[]): St
 export function localStorageDrop(name: AsyncLocalKey): StorageWrite {
   const { key } = resolveLocalKey(name, 'async')
   return enqueueKvDelete(key, { publish: false })
+}
+
+export async function loadCheckoutPinBatches(): Promise<[string, Uint8Array][]> {
+  const { key } = resolveLocalKey(PREFIX_CHECKOUT_PIN_BATCH, 'async')
+  await flushKvWrites()
+  const rows = await readKvPrefix(key)
+  const now = Date.now()
+  const entries: [string, Uint8Array][] = []
+  for (const row of rows) {
+    if (row.e > now && row.v instanceof Uint8Array) {
+      entries.push([
+        row.k.slice(key.length),
+        row.v,
+      ])
+    }
+  }
+  return entries
 }
 
 /**

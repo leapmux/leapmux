@@ -10,7 +10,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
 import { withExtraClients } from './helpers/multiClient'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, archiveWorkspaceViaUI, assistantBubbles, loginViaToken, openWorkspace, submitLoginForm, tabById, visibleOnly } from './helpers/ui'
+import { agentTabs, archiveWorkspaceViaUI, assistantBubbles, loginViaToken, openWorkspace, selectedTabRow, submitLoginForm, tabById, visibleOnly } from './helpers/ui'
 
 for (const temporarilyUnavailable of [false, true]) {
   test(temporarilyUnavailable
@@ -158,7 +158,7 @@ test('waits for refreshed workspace authority before opening a link queued durin
   await assistantBubbles(page).filter({ hasText: 'Source sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0110' })).toBeVisible()
-  const selected = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
+  const selected = selectedTabRow(page, 'CSV table')
   const viewerId = (await selected.getAttribute('data-tab-id'))!
   expect(viewerId).toBeTruthy()
   const cli = await mintCLITokenForAdmin(leapmuxServer)
@@ -236,7 +236,7 @@ test('reveals the exact pinned viewer from another workspace after archive witho
   await assistantBubbles(page).filter({ hasText: 'Archive sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0030' })).toBeVisible()
-  const selected = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
+  const selected = selectedTabRow(page, 'CSV table')
   const viewerId = (await selected.getAttribute('data-tab-id'))!
   expect(viewerId).toBeTruthy()
   const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click()))
@@ -264,7 +264,7 @@ test('confirms the exact viewer close when another client already closed it', as
     answer: 'Dock queue\n\n```csv\nDock,Wait\nNorth,0012\n```',
   })
   await assistantBubbles(page).filter({ hasText: 'Dock queue' }).getByRole('button', { name: 'Turn into artifact' }).click()
-  const viewer = page.getByRole('tab', { name: 'CSV table Close tab', selected: true })
+  const viewer = selectedTabRow(page, 'CSV table')
   const viewerId = await viewer.getAttribute('data-tab-id')
   if (!viewerId)
     throw new Error('The opened viewer has no tab ID.')

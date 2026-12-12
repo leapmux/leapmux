@@ -931,6 +931,22 @@ func (c *Client) CancelTabPublication(ctx context.Context, token string, request
 	return response.GetOutcome(), err
 }
 
+func (c *Client) ReserveCheckoutPin(ctx context.Context, token string) (*leapmuxv1.ReserveCheckoutPinResponse, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return c.connector.ReserveCheckoutPin(ctx, &leapmuxv1.ReserveCheckoutPinRequest{})
+}
+
+func (c *Client) CheckPinRetirement(ctx context.Context, token string, ids []string) (*leapmuxv1.CheckPinRetirementResponse, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return c.connector.CheckPinRetirement(ctx, &leapmuxv1.CheckPinRetirementRequest{PinIds: ids})
+}
+
 func (c *Client) CheckTabRetirement(ctx context.Context, token string, tabs []*leapmuxv1.TabIdent) ([]*leapmuxv1.TabIdent, error) {
 	ctx, err := withWorkerCredential(ctx, token)
 	if err != nil {

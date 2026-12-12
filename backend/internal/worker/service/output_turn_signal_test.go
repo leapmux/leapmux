@@ -179,12 +179,15 @@ func TestSuccessfulStartAbandonsATurnReportedDuringHandshake(t *testing.T) {
 					t.Fatal("the selected startup path used the other starter")
 					return nil, nil
 				}
+				row, err := svc.Queries.GetAgentByID(ctx, agentID)
+				require.NoError(t, err)
+				opts := agent.Options{AgentID: agentID, WorkingDir: row.WorkingDir}
 				if background {
 					svc.startBackgroundAgentFn, svc.startAgentFn = start, wrongStart
-					_, err = svc.startBackgroundAgent(ctx, agent.Options{AgentID: agentID}, sink)
+					_, err = svc.startBackgroundAgent(ctx, opts, sink)
 				} else {
 					svc.startAgentFn, svc.startBackgroundAgentFn = start, wrongStart
-					_, err = svc.startAgent(ctx, agent.Options{AgentID: agentID}, sink)
+					_, err = svc.startAgent(ctx, opts, sink)
 				}
 				if fails {
 					require.ErrorIs(t, err, assert.AnError)

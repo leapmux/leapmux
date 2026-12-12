@@ -9,7 +9,7 @@ import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
-import { agentTabs, applyPermissionPreset, expectSettingsOptionChosen, tabById, visibleOnly, waitForSettingsHydrated } from '../helpers/ui'
+import { agentTabs, applyPermissionPreset, expectSettingsOptionChosen, selectedTabRow, tabById, visibleOnly, waitForSettingsHydrated } from '../helpers/ui'
 import { codexExecContext } from './scenarios'
 
 const report = {
@@ -176,7 +176,7 @@ codexTest('reviews a native report with pointer and keyboard and pauses playback
   await graph.getByRole('button', { name: 'Restart' }).press('Enter')
   await graph.getByRole('button', { name: 'Next' }).press('Enter')
   await expect(graph.getByRole('status')).toContainText('Assign')
-  const reportTab = visibleOnly(page.getByRole('tab', { selected: true })).and(page.locator('[data-tab-type="artifact"]'))
+  const reportTab = selectedTabRow(page).and(page.locator('[data-tab-type="artifact"]'))
   await expect(reportTab).toContainText(report.title)
   const reportTabId = await reportTab.getAttribute('data-tab-id')
   if (!reportTabId)

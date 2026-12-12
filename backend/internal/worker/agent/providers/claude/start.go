@@ -156,6 +156,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		cancel()
 		return nil, err
 	}
+	for _, dir := range opts.AdditionalDirs {
+		baseArgs = append(baseArgs, "--add-dir", dir)
+	}
 	baseArgs = append(baseArgs, sessionArgs...)
 
 	// opts.Model() is the raw stored/operator-default value, which may be a legacy

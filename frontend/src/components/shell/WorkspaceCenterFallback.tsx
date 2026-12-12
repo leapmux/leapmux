@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { LayoutRetry } from './useWorkspaceCreation'
 import Plus from 'lucide-solid/icons/plus'
 import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
@@ -14,18 +15,13 @@ interface WorkspaceCenterFallbackProps {
   noWorkspace: boolean
   /** The watchdog fired and the bootstrap still has not delivered a workspace. */
   bootstrapTimedOut: boolean
+  layoutRetry?: LayoutRetry | undefined
   onNewWorkspace: () => void
 }
 
 /**
- * What the center panel shows when there is no workspace to tile: the
- * no-workspace empty state (a create-workspace affordance), or — for a
- * workspace whose state never arrived — the bootstrap watchdog's report.
- * With neither flag set nothing renders: silence is only right while the
- * workspace can still arrive.
- *
- * Extracted from DesktopLayout's fallback arm so the mobile shell can
- * render the identical states instead of a blank panel.
+ * Both layouts show the same welcome state and bootstrap failures. Only
+ * this window has the receipt for a creation it just confirmed.
  */
 export const WorkspaceCenterFallback: Component<WorkspaceCenterFallbackProps> = (props) => {
   const themeBinding = useThemeChooser()
@@ -33,15 +29,30 @@ export const WorkspaceCenterFallback: Component<WorkspaceCenterFallbackProps> = 
     <Show
       when={props.noWorkspace}
       fallback={(
-        <Show when={props.bootstrapTimedOut}>
-          <div class={styles.emptyTileActions} data-testid="workspace-bootstrap-failed">
-            <StartupErrorBody
-              title="Couldn't load this workspace"
-              error="The workspace's state never arrived. Check your connection to the hub, then reload."
-            />
-            <button class="outline" onClick={() => window.location.reload()}>
-              <span class={styles.emptyTileActionContent}><span>Reload</span></span>
-            </button>
+        <Show when={props.layoutRetry || props.bootstrapTimedOut}>
+          <div class={styles.emptyTileActions}>
+            <Show when={props.bootstrapTimedOut}>
+              <div data-testid="workspace-bootstrap-failed">
+                <StartupErrorBody
+                  title="Couldn't load this workspace"
+                  error={props.layoutRetry
+                    ? 'The workspace\'s state never arrived. Check your connection to the Hub, then retry or reload.'
+                    : 'The workspace\'s state never arrived. Check your connection to the Hub, then reload.'}
+                />
+                <button class="outline" onClick={() => window.location.reload()}>
+                  <span class={styles.emptyTileActionContent}><span>Reload</span></span>
+                </button>
+              </div>
+            </Show>
+            <Show when={props.layoutRetry}>
+              {retry => (
+                <>
+                  <Show when={!props.bootstrapTimedOut}><span role="status">Workspace created. Waiting for its layout.</span></Show>
+                  <Show when={retry().error()}>{message => <span role="alert">{message()}</span>}</Show>
+                  <button class="outline" disabled={retry().busy()} onClick={() => void retry().run()}>Retry load</button>
+                </>
+              )}
+            </Show>
           </div>
         </Show>
       )}

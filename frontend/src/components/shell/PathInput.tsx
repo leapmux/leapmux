@@ -55,21 +55,23 @@ export const PathInput: Component<PathInputProps> = (props) => {
   })
 
   const submitPath = (raw: string) => {
-    const value = raw.trim()
+    const value = isAbsolute(raw, props.flavor)
+      ? raw
+      : raw.trim()
     if (!value)
       return
     props.onSubmit(untildify(value, props.homeDir, props.flavor))
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing && !e.repeat && e.keyCode !== 229) {
       e.preventDefault()
       submitPath(inputValue())
     }
   }
 
   const handleBlur = () => {
-    const value = inputValue().trim()
+    const value = inputValue()
     if (!value)
       return
     // Avoid re-emitting the displayed tildified value.

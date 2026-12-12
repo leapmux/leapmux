@@ -212,6 +212,9 @@ type Hooks struct {
 	// another provider update. It runs before the update joins a conversation,
 	// so a provider can act on the metadata ahead of the update's own content.
 	SessionNotificationMetadata func(updateType string, metadata map[string]json.RawMessage)
+	// DeferredTool identifies a pending card that needs another prompt
+	// before it can finish. It has a transcript row but runs no work.
+	DeferredTool func(ToolCallEnvelope) bool
 	// SubagentFromToolCall and SubagentFromToolCallUpdate translate a tool_call
 	// and a tool_call_update into a neutral SubagentObservation. The
 	// observation drives the background-task registry and the child transcripts.

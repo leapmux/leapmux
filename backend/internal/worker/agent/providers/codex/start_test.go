@@ -193,9 +193,14 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 		case "config/read":
 			send(request.ID, "result", `{"config":{}}`)
 		case "thread/start":
+			cwd, err := os.Getwd()
+			require.NoError(t, err)
+			rootJSON, err := json.Marshal(cwd)
+			require.NoError(t, err)
+			prefix := fmt.Sprintf(`{"cwd":%s,"runtimeWorkspaceRoots":[%s],`, rootJSON, rootJSON)
 			if marker != "" {
 				require.NoError(t, os.WriteFile(marker, nil, 0o600))
-				send(request.ID, "result", `{"thread":{"id":"thread-1"},"model":"account-model","approvalPolicy":"on-request","activePermissionProfile":{"id":":danger-full-access"}}`)
+				send(request.ID, "result", prefix+`"thread":{"id":"thread-1"},"model":"account-model","approvalPolicy":"on-request","activePermissionProfile":{"id":":danger-full-access"}}`)
 				send(modelID, "result", `{"data":[],"nextCursor":null}`)
 			} else if os.Getenv("LEAPMUX_TEST_CODEX_THREAD_REFUSED") == "true" {
 				send(request.ID, "error", `{"code":-32000,"message":"thread refused"}`)
@@ -204,7 +209,7 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 				// first turn/start.
 				send(request.ID, "error", `{"code":-32602,"message":"thread/start stated an effort"}`)
 			} else {
-				send(request.ID, "result", `{"thread":{"id":"thread-1"},"model":"account-model"`+threadEffort+`}`)
+				send(request.ID, "result", prefix+`"thread":{"id":"thread-1"},"model":"account-model"`+threadEffort+`}`)
 				send(modelID, "result", catalog)
 			}
 		default:

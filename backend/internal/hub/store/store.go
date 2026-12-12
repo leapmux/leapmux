@@ -353,6 +353,15 @@ type RegistrationKeyStore interface {
 
 type WorkspaceStore interface {
 	Create(ctx context.Context, p CreateWorkspaceParams) error
+	// SaveWorkspaceCreation must run in the transaction that creates the workspace.
+	SaveWorkspaceCreation(ctx context.Context, p WorkspaceCreationRequest) error
+	// WorkspaceCreation returns ErrNotFound for unused keys and an empty workspace ID after purge.
+	WorkspaceCreation(ctx context.Context, owner userid.UserID, requestID string) (*WorkspaceCreationRequest, error)
+	ReservePin(ctx context.Context, p PinReservation) error
+	// ConsumePin removes the reservation only when its expiration exceeds p.ExpiresMS.
+	ConsumePin(ctx context.Context, p PinReservation) (bool, error)
+	LivePinReservations(ctx context.Context, owner userid.UserID, workerID string, pinIDs []string, cutoffMS int64) ([]string, error)
+	ExpirePinReservations(ctx context.Context, cutoffMS int64) error
 	GetByID(ctx context.Context, id string) (*Workspace, error)
 	GetByIDIncludeDeleted(ctx context.Context, id string) (*Workspace, error)
 	// LockForArtifactViewer requires a transaction and includes deleted rows.

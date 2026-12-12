@@ -11,6 +11,7 @@ import { basename } from '~/lib/paths'
 const log = createLogger('useChangeBranchInspect')
 
 export interface UseChangeBranchInspectArgs {
+  checkoutPinId?: string | undefined
   workerId: string
   gitToplevel: string
   /** Branch label the calling row already knows; used to seed the pre-RPC paint. */
@@ -124,6 +125,9 @@ export function useChangeBranchInspect(args: UseChangeBranchInspectArgs): Change
   const fetcher = createGuardedFetch<void, InspectBranchChangeResponse>({
     fetch: (_args, signal) => workerGit.inspectBranchChange(args.workerId, {
       path: args.gitToplevel,
+      ...(args.checkoutPinId
+        ? { checkoutPinId: args.checkoutPinId }
+        : {}),
     }, { signal }),
     // Suppress the loading flag while the seed already paints the form
     // (every dialog opens against a known repo root). This matches

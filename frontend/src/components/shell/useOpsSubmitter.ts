@@ -4,14 +4,14 @@ import type { PendingOpsManager } from '~/lib/crdt'
 import type { LayoutBatchOutcome, LayoutCommitOptions } from '~/lib/crdt/bridge'
 import { clone } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { userCRDTClient, userCRDTUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
 import { BatchRejectionReason, OpBatchSchema } from '~/generated/proto/leapmux/v1/user_ops_pb'
 import { coalesceQueuedBatches, supersededParkedBatchIds } from '~/lib/crdt/coalesce'
-import { guardedClose, writesTabParent } from '~/lib/crdt/ops'
-import { loadCrdtOutbox, outboxBatchIsStale, storeCrdtOutbox } from '~/lib/crdt/outbox'
+import { guardedClose, isPinBatch, pinWorkspaceId, writesTabParent } from '~/lib/crdt/ops'
+import { finishCheckoutPinBatch, loadCrdtOutbox, outboxBatchIsStale, readCheckoutPinBatches, stageCheckoutPinBatch, storeCrdtOutbox } from '~/lib/crdt/outbox'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff } from '~/lib/retry'
 
@@ -98,7 +98,7 @@ function estimateBatchBytes(batch: OpBatch): number {
 }
 
 function requiresExactReceipt(batch: OpBatch): boolean {
-  return guardedClose(batch) || writesTabParent(batch)
+  return guardedClose(batch) || writesTabParent(batch) || isPinBatch(batch)
 }
 
 export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
@@ -150,6 +150,10 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   let outboxDurability: Promise<boolean> | null = null
   let outboxGeneration = 0
   const outboxBatches = new Map<string, OpBatch>()
+  const [retryablePinEdits, setRetryablePinEdits] = createSignal<{ batchId: string, workspaceId: string }[]>([])
+  const pinWrites = new Map<string, Promise<boolean>>()
+  const pinRetries = new Map<string, Promise<LayoutBatchOutcome>>()
+  let pinRestore: { manager: PendingOpsManager, completed?: Set<string>, read: Promise<void> } | undefined
   const batchWaiters = new Map<string, {
     resolve: (outcome: LayoutBatchOutcome) => void
     reportRejection: boolean
@@ -160,6 +164,14 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
 
   /** Settle the caller and report whether it handles its own rejection message. */
   function settleBatchWaiter(batchId: string, outcome: LayoutBatchOutcome): boolean {
+    const batch = outboxBatches.get(batchId)
+    const workspaceId = batch && pinWorkspaceId(batch)
+    if (workspaceId && outcome.kind === 'unknown') {
+      setRetryablePinEdits(edits => [
+        ...edits.filter(edit => edit.batchId !== batchId),
+        { batchId, workspaceId },
+      ])
+    }
     const waiter = batchWaiters.get(batchId)
     batchWaiters.delete(batchId)
     waiter?.resolve(outcome)
@@ -176,6 +188,8 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     const account = currentAccount()
     activateOutbox(account)
     if (disposed || !opts.pending() || (opts.storageAccount && !account))
+      return Promise.resolve({ kind: 'unknown' })
+    if (isPinBatch(batch) && (!account || !opts.pending()?.state.currentEpoch || batchWaiters.has(batch.batchId)))
       return Promise.resolve({ kind: 'unknown' })
     return new Promise((resolve) => {
       batchWaiters.set(batch.batchId, { resolve, reportRejection: options?.reportRejection ?? false })
@@ -203,6 +217,10 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     restoringAccount = null
     restorePromise = null
     outboxDurability = null
+    pinRestore = undefined
+    pinWrites.clear()
+    pinRetries.clear()
+    setRetryablePinEdits([])
     outboxBatches.clear()
   }
 
@@ -218,6 +236,13 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   }
 
   function stageOutbox(batch: OpBatch): void {
+    if (isPinBatch(batch)) {
+      if (!outboxBatches.has(batch.batchId))
+        outboxBatches.set(batch.batchId, clone(OpBatchSchema, batch))
+      if (!pinWrites.has(batch.batchId))
+        pinWrites.set(batch.batchId, stageCheckoutPinBatch(batch).durable)
+      return
+    }
     const account = outboxAccount
     if (!account)
       return
@@ -231,8 +256,72 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   function finishOutboxBatch(batchId: string, account = outboxAccount): void {
     if (!account || outboxAccount !== account || opts.storageAccount?.() !== account)
       return
+    const batch = outboxBatches.get(batchId)
+    if (batch && isPinBatch(batch)) {
+      outboxBatches.delete(batchId)
+      pinRestore?.completed?.add(batchId)
+      pinWrites.delete(batchId)
+      setRetryablePinEdits(edits => edits.filter(edit => edit.batchId !== batchId))
+      void finishCheckoutPinBatch(batchId).durable.then((stored) => {
+        if (!stored)
+          log.warn('Could not remove the completed pin edit from storage')
+      })
+      return
+    }
     if (outboxBatches.delete(batchId))
       persistOutbox(account)
+  }
+
+  function restoreCheckoutPinBatches(): Promise<void> {
+    const account = currentAccount()
+    activateOutbox(account)
+    const manager = opts.pending()
+    if (!account || !manager || disposed || !manager.state.currentEpoch)
+      return Promise.resolve()
+    if (pinRestore?.manager === manager)
+      return pinRestore.read
+    const completed = new Set<string>()
+    const generation = outboxGeneration
+    const read = readCheckoutPinBatches().then((stored) => {
+      if (disposed || generation !== outboxGeneration || account !== currentAccount() || manager !== opts.pending())
+        return
+      for (const batch of stored) {
+        const id = batch.batchId
+        if (completed.has(id) || outboxBatches.has(id))
+          continue
+        if (outboxBatchIsStale(batch, manager.state.confirmedState, manager.state.currentEpoch)) {
+          finishCheckoutPinBatch(id)
+          continue
+        }
+        outboxBatches.set(id, batch)
+        pinWrites.set(id, Promise.resolve(true))
+        submitPending(manager, batch)
+        rescheduleForWireRetry([batch])
+      }
+    }).finally(() => {
+      if (pinRestore?.completed === completed)
+        delete pinRestore.completed
+    })
+    pinRestore = { manager, read, completed }
+    return read
+  }
+
+  function retryPinEdit(batchId: string): Promise<LayoutBatchOutcome> {
+    activateOutbox(currentAccount())
+    const retry = pinRetries.get(batchId)
+    if (retry)
+      return retry
+    const edit = retryablePinEdits().find(candidate => candidate.batchId === batchId)
+    const batch = outboxBatches.get(batchId)
+    const manager = opts.pending()
+    if (!edit || !manager || !batch || !manager.state.confirmedState.workspaces[edit.workspaceId])
+      return Promise.resolve({ kind: 'unknown' })
+    const result = enqueueAndWait(clone(OpBatchSchema, batch)).finally(() => {
+      if (pinRetries.get(batchId) === result)
+        pinRetries.delete(batchId)
+    })
+    pinRetries.set(batchId, result)
+    return result
   }
 
   function restoreOutbox(): Promise<void> {
@@ -478,7 +567,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     // can survive the merge anywhere, so the earlier ones are pure wire,
     // storage and fan-out cost. See coalesceQueuedBatches for the two
     // structural rules that keep this behaviour-preserving.
-    const { batches, droppedBatchIds, droppedOps } = coalesceQueuedBatches(queue)
+    const { batches: outgoing, droppedBatchIds, droppedOps } = coalesceQueuedBatches(queue)
     queue = []
     // A batch that coalesced away entirely is never sent, so no BatchResult
     // will ever arrive to clear its pending entry. Drop it here or the
@@ -497,13 +586,29 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     // reached the hub, so its eventual retry would commit with a canonical HLC
     // NEWER than what we are about to send and win LWW with a stale value.
     // Cancel any whose every register this flush rewrites.
-    for (const batchId of supersededParkedBatchIds(parked.values(), batches)) {
+    for (const batchId of supersededParkedBatchIds(parked.values(), outgoing)) {
       dropTransportRetryCounter(batchId)
       dropRejectionRetryCounter(batchId)
       pending.revertPendingBatch(batchId)
       finishOutboxBatch(batchId)
       settleBatchWaiter(batchId, { kind: 'unknown' })
       log.debug('cancelled a parked retry superseded by a newer write', { batchId })
+    }
+    const batches: OpBatch[] = []
+    for (const batch of outgoing) {
+      if (isPinBatch(batch)) {
+        const durable = await pinWrites.get(batch.batchId)
+        if (!isCurrent() || opts.pending() !== pending)
+          return
+        if (!durable) {
+          pinWrites.delete(batch.batchId)
+          pending.revertPendingBatch(batch.batchId)
+          settleBatchWaiter(batch.batchId, { kind: 'unknown' })
+          showWarnToast('Could not save the pin change. Retry before reloading or you may lose it.')
+          continue
+        }
+      }
+      batches.push(batch)
     }
     if (batches.length === 0)
       return
@@ -564,7 +669,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
           case 'committed': {
             if (requiresExactReceipt(original)) {
               const confirmed = new Set(outcome.value.committed.filter(op => op.canonicalHlc).map(op => op.opId))
-              if (confirmed.size !== original.ops.length || original.ops.some(op => !confirmed.has(op.opId)))
+              if (outcome.value.committed.length !== original.ops.length || confirmed.size !== original.ops.length || original.ops.some(op => !confirmed.has(op.opId)))
                 break
             }
             requested.delete(result.batchId)
@@ -691,7 +796,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         pending.revertPendingBatch(batch.batchId)
         dropTransportRetryCounter(batch.batchId)
         dropRejectionRetryCounter(batch.batchId)
-        if (!guardedClose(batch))
+        if (!guardedClose(batch) && !isPinBatch(batch))
           finishOutboxBatch(batch.batchId, account)
         settleBatchWaiter(batch.batchId, { kind: 'unknown' })
       }
@@ -730,7 +835,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
         // rejection: nothing may treat a transport give-up as the server having
         // refused the change. Surface a toast so the failure isn't silent.
         pending.consumeBatchRejected(batch.batchId, { $typeName: 'leapmux.v1.BatchRejection', reason: 0, offendingOpId: '' })
-        if (!guardedClose(batch))
+        if (!guardedClose(batch) && !isPinBatch(batch))
           finishOutboxBatch(batch.batchId, account)
         settleBatchWaiter(batch.batchId, { kind: 'unknown' })
         showWarnToast(`Connection failed — couldn't reach the server after ${MAX_TRANSPORT_RETRIES} retries.`, err)
@@ -745,6 +850,7 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
     createEffect(() => activateOutbox(currentAccount()))
 
   onCleanup(() => {
+    activateOutbox(null)
     disposed = true
     outboxGeneration++
     if (timer !== undefined)
@@ -758,6 +864,10 @@ export function createOpsSubmitter(opts: CreateOpsSubmitterOpts) {
   return {
     enqueue,
     enqueueAndWait,
+    restoreCheckoutPinBatches,
+    retryablePinEdits,
+    retryPinEdit,
+    endAccount: () => activateOutbox(null),
     restoreOutbox,
     submitConfirmed,
     /**

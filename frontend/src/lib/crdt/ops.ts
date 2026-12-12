@@ -6,8 +6,10 @@ import { customAlphabet } from 'nanoid'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { DoubleListSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import {
+  AddCheckoutPinOpSchema,
   CrdtOpSchema,
   OpBatchSchema,
+  RemoveCheckoutPinOpSchema,
   ReviveTabOpSchema,
   SetFloatingWindowRegisterOpSchema,
   SetNodeRegisterOpSchema,
@@ -82,6 +84,8 @@ export function opTarget(op: CrdtOp): OpTarget {
       return { case: 'entity', kind: 'fw', id: body.value.windowId }
     case 'tombstoneFloatingWindow':
       return { case: 'entity', kind: 'fw', id: body.value.windowId }
+    case 'addCheckoutPin':
+    case 'removeCheckoutPin':
     case 'createWorkspace':
       return { case: 'entity', kind: 'ws', id: body.value.workspaceId }
     case 'tombstoneWorkspace':
@@ -94,6 +98,22 @@ export function opTarget(op: CrdtOp): OpTarget {
       return { case: 'unknown' }
     }
   }
+}
+
+export function validPinId(value: string): boolean {
+  return /^[A-Z0-9]{48}$/i.test(value)
+}
+
+export function isPinBatch(batch: OpBatch): boolean {
+  const kind = batch.ops[0]?.body.case
+  return kind === 'addCheckoutPin' || kind === 'removeCheckoutPin'
+}
+
+export function pinWorkspaceId(batch: OpBatch): string | undefined {
+  const body = batch.ops[0]?.body
+  if (body?.case === 'addCheckoutPin' || body?.case === 'removeCheckoutPin')
+    return body.value.workspaceId
+  return undefined
 }
 
 /**
@@ -111,6 +131,10 @@ export function opTarget(op: CrdtOp): OpTarget {
 export function opHasIdentity(op: CrdtOp): boolean {
   const body = op.body
   switch (body.case) {
+    case 'addCheckoutPin':
+      return validPinId(body.value.workerId) && validPinId(body.value.workspaceId) && validPinId(body.value.pinId)
+    case 'removeCheckoutPin':
+      return validPinId(body.value.workspaceId) && validPinId(body.value.pinId)
     case 'setTabRegister':
     case 'tombstoneTab':
     case 'reviveTab': {
@@ -202,6 +226,20 @@ function setFloatingRegister(ctx: OpBuilderCtx, windowId: string, field: SetFloa
   return buildOp(ctx, {
     case: 'setFloatingWindowRegister',
     value: create(SetFloatingWindowRegisterOpSchema, { windowId, field }),
+  })
+}
+
+export function addCheckoutPin(ctx: OpBuilderCtx, workspaceId: string, workerId: string, pinId: string): CrdtOp {
+  return buildOp(ctx, {
+    case: 'addCheckoutPin',
+    value: create(AddCheckoutPinOpSchema, { workspaceId, workerId, pinId }),
+  })
+}
+
+export function removeCheckoutPin(ctx: OpBuilderCtx, workspaceId: string, pinId: string): CrdtOp {
+  return buildOp(ctx, {
+    case: 'removeCheckoutPin',
+    value: create(RemoveCheckoutPinOpSchema, { workspaceId, pinId }),
   })
 }
 

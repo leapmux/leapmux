@@ -26,7 +26,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 			open := func(extra ...string) map[string]any {
 				args := []string{
 					"agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
-					"--worker", "worker-A", "--dir", "/src/app", "--message", "Review the diff",
+					"--worker", "worker-A", "--dir", "/src/app", "--add-dir", "/one,two", "--add-dir", "/three four ", "--message", "Review the diff",
 				}
 				args = append(args, testHubArgs(hubFlag)...)
 				return runControl(t, append(args, extra...)...).Data(t)
@@ -42,6 +42,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 			require.Len(t, calls, 2)
 			firstOpen, retriedOpen := calls[0].in.(*leapmuxv1.OpenAgentRequest), calls[1].in.(*leapmuxv1.OpenAgentRequest)
 			assert.Equal(t, wantTab, firstOpen.GetCreation().GetTabId())
+			require.Equal(t, []string{"/one,two", "/three four "}, firstOpen.GetAdditionalDirs())
 			assert.True(t, proto.Equal(firstOpen, retriedOpen), "the retry repeats the creation exactly:\nfirst %v\nretry %v", firstOpen, retriedOpen)
 			require.NotNil(t, firstOpen.InitialMessage)
 			assert.Equal(t, "Review the diff", firstOpen.GetInitialMessage())
@@ -55,6 +56,20 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 			assert.Len(t, distinct, 4, "another request id, or none, opens another agent")
 		})
 	}
+}
+
+func TestAgentOpenDirectories(t *testing.T) {
+	for _, args := range [][]string{{"--dir", " "}, {"--scratch", "--dir", "/app"}, {"--scratch", "--worktree", "new"}, {"--scratch", "--add-dir", "/other"}, {"--scratch", "--resume", "saved"}, {"--dir", "/app", "--add-dir", ""}, {"--add-dir", "/other"}, {"--dir", "/app", "--add-dir", "/app"}} {
+		runControl(t, append([]string{"agent", "open"}, args...)...).requireFailure(t, cli.CodeUsage)
+	}
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	hub, worker := &recordingHub{workers: workerRows("worker-A"), materialized: state}, &creationPublicationDispatcher{}
+	startSpawnIPC(t, hub, worker)
+	runControl(t, "agent", "open", "--scratch", "--provider", "claude", "--workspace", "ws-1", "--worker", "worker-A").Data(t)
+	require.Len(t, worker.recorded(), 1)
+	req := worker.recorded()[0].in.(*leapmuxv1.OpenAgentRequest)
+	require.True(t, req.GetScratch())
+	require.Empty(t, req.GetWorkingDir())
 }
 
 func TestAgentOpenRejectsAnExplicitlyBlankMessage(t *testing.T) {

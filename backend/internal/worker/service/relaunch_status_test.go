@@ -150,7 +150,7 @@ func TestListAgents_ReportsStartingWhileAProcessIsReplaced(t *testing.T) {
 			finish()
 		}, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE},
 		{"a plan execution restart", func(t *testing.T, rig *processChangeRig, row db.Agent) {
-			require.NoError(t, rig.svc.initiatePlanExecutionRestart(rig.id, "acceptEdits", row))
+			require.NoError(t, rig.svc.initiatePlanExecutionRestart(row.ID, "acceptEdits"))
 		}, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE},
 		{"a relaunch for a settings change made during startup", func(t *testing.T, rig *processChangeRig, row db.Agent) {
 			opts := rig.svc.baseAgentOptions(rig.id, row.WorkingDir, row.AgentProvider)
@@ -200,7 +200,7 @@ func TestListAgents_ReportsNoStartingAfterAProcessChangeFails(t *testing.T) {
 			require.Error(t, err)
 		}, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED},
 		{"a plan execution restart", func(t *testing.T, rig *processChangeRig, row db.Agent) {
-			require.Error(t, rig.svc.initiatePlanExecutionRestart(rig.id, "acceptEdits", row))
+			require.Error(t, rig.svc.initiatePlanExecutionRestart(row.ID, "acceptEdits"))
 		}, leapmuxv1.AgentStatus_AGENT_STATUS_INACTIVE},
 		{"a relaunch for a settings change made during startup", func(t *testing.T, rig *processChangeRig, row db.Agent) {
 			opts := rig.svc.baseAgentOptions(rig.id, row.WorkingDir, row.AgentProvider)

@@ -3541,6 +3541,12 @@ describe('createMockModelServer', () => {
       '"id":"leapmux-e2e"',
     ],
     [
+      'current account profile',
+      'api.qoder.sh',
+      '/api/v1/userinfo',
+      '"id":"leapmux-e2e"',
+    ],
+    [
       'model catalog',
       QODER_BOOTSTRAP_HOSTS[1],
       '/algo/api/v2/model/list',

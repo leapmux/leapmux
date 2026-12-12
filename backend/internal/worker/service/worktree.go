@@ -86,7 +86,9 @@ const (
 // validateGitMode. It is consumed later by executeGitMode on the async
 // startup goroutine, which performs the (potentially slow) mutations.
 type gitModePlan struct {
-	Mode gitModeKind
+	// Retain the verified source across publication even if the user unpins it.
+	PinnedSource *pinnedLocation `json:",omitempty"`
+	Mode         gitModeKind
 
 	// WorkingDir is the input directory, with tilde expanded. It is the
 	// dir the user picked; for createWorktree it is the parent repo.
@@ -536,6 +538,9 @@ func (svc *Service) executeGitMode(ctx context.Context, plan gitModePlan) (gitMo
 	case gitModeCheckoutBranch:
 		return svc.executeCheckoutBranch(ctx, plan)
 	default:
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return gitModeResult{}, err
+		}
 		return svc.executeUseCurrent(ctx, plan)
 	}
 }
@@ -571,6 +576,9 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 	// worktree add in the same repository would otherwise make one of the two
 	// fail outright on index.lock rather than wait.
 	addErr := svc.withGitIndexLock(plan.RepoGitDir, func() error {
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return err
+		}
 		if plan.StartPoint == "" {
 			return errors.New("worktree startup requires an initial commit")
 		}
@@ -668,6 +676,9 @@ func (svc *Service) executeUseWorktree(ctx context.Context, plan gitModePlan) (g
 	var result gitModeResult
 	var inserted *db.Worktree
 	err := svc.withGitIndexLock(plan.RepoGitDir, func() error {
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return err
+		}
 		info, err := plan.readSelectedWorktree(ctx)
 		if err != nil {
 			return err
@@ -703,6 +714,9 @@ func (svc *Service) executeCreateBranch(ctx context.Context, plan gitModePlan) (
 	}
 	var result gitModeResult
 	err = svc.withRepoIndexLockForDir(ctx, plan.WorkingDir, func(current *gitPathInfo) error {
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return err
+		}
 		if plan.RepoGitDir != "" && !pathutil.SamePath(plan.RepoGitDir, current.CommonDir) {
 			return errors.New("the planned checkout belongs to a different git repository")
 		}
@@ -763,6 +777,9 @@ func (svc *Service) executeCreateBranch(ctx context.Context, plan gitModePlan) (
 func (svc *Service) executeCheckoutBranch(ctx context.Context, plan gitModePlan) (gitModeResult, error) {
 	result := gitModeResult{WorkingDir: plan.WorkingDir}
 	err := svc.withRepoIndexLockForDir(ctx, plan.WorkingDir, func(current *gitPathInfo) error {
+		if err := plan.PinnedSource.verify(ctx); err != nil {
+			return err
+		}
 		if plan.RepoGitDir != "" && !pathutil.SamePath(plan.RepoGitDir, current.CommonDir) {
 			return errors.New("the planned checkout belongs to a different git repository")
 		}

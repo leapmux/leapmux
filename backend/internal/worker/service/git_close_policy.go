@@ -56,6 +56,11 @@ func (svc *Service) hasOtherLiveWorktreeTab(ctx context.Context, target string, 
 	if err != nil {
 		return false, err
 	}
+	retiring, err := svc.retiringWorktreeTabs(ctx)
+	if err != nil {
+		return false, err
+	}
+	tabs = append(tabs, retiring...)
 	var dirs []string
 	for _, tab := range tabs {
 		if tab.key == closing {
@@ -64,7 +69,7 @@ func (svc *Service) hasOtherLiveWorktreeTab(ctx context.Context, target string, 
 		if tab.err != nil {
 			return false, tab.err
 		}
-		dirs = append(dirs, tab.workingDir, tab.linkDir)
+		dirs = append(dirs, tab.referenceDirs()...)
 	}
 	seen := make(map[string]struct{}, len(dirs))
 	for _, dir := range dirs {
@@ -82,7 +87,7 @@ func (svc *Service) hasOtherLiveWorktreeTab(ctx context.Context, target string, 
 
 // closeRemovalRefusal checks the live tab before startup cancellation or teardown.
 func (svc *Service) closeRemovalRefusal(ctx context.Context, key ownedTabKey, dir string) string {
-	rows, err := svc.Queries.ListLiveTabWorkingDirs(ctx)
+	rows, err := svc.Queries.ListLiveTabWorkingDirs(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	if err != nil {
 		return fmt.Sprintf("Cannot read live tabs: %v", err)
 	}

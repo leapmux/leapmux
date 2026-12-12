@@ -88,6 +88,7 @@ func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 		AdvertisedSteerMethod: func(response []byte) string {
 			return diracAdvertisedSteerMethod(response)
 		},
+		DeferredTool:           deferredPlan,
 		PromptParams:           diracPromptParams,
 		ExtraMethod:            a.handleExtraMethod,
 		SessionMetadataHandler: a.observeDiracNotice,

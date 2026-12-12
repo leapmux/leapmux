@@ -55,8 +55,9 @@ test.describe('a Browser tab on a touch screen', () => {
     // The touch picker: a first tap marks the element under it and offers Use this element, and a tap on that
     // makes the pick. A finger has no hover, so one tap cannot both aim and choose.
     await browserEval(cli, tabId, 'window.scrollTo(0, 0)')
-    await pane.getByTestId('browser-pick').tap()
-    await expect(pane.getByTestId('browser-pick'), 'the picker is on').toHaveAttribute('aria-pressed', 'true')
+    await pane.getByTestId('browser-more-menu-trigger').tap()
+    await pane.getByRole('menuitem', { name: 'Select element', exact: true }).tap()
+    await expect(pane.getByText('Click an element to select it. Esc cancels.'), 'the picker is on').toBeVisible()
     await touchTap(page, screenBoxCenter(await pageElementBoxOnScreen(page, cli, tabId, 'css=button[type="submit"]')))
     const useElement = pane.getByTestId('browser-use-element')
     await expect(useElement).toBeVisible()

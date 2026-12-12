@@ -54,7 +54,7 @@ export const tab = style({
     backgroundColor: 'var(--lm-bg-translucent)',
   },
   'selectors': {
-    '&[aria-selected="true"]': {
+    '&[data-selected="true"]': {
       color: 'var(--foreground)',
       borderBottomColor: 'var(--primary)',
     },
@@ -443,7 +443,7 @@ export const sheetRow = style({
   fontSize: 'var(--text-7)',
   cursor: 'pointer',
   selectors: {
-    '&[aria-selected="true"]': {
+    '&[data-selected="true"]': {
       color: 'var(--foreground)',
       backgroundColor: 'var(--secondary)',
     },
@@ -457,4 +457,15 @@ export const sheetEmpty = style({
   padding: 'var(--space-4)',
   color: 'var(--muted-foreground)',
   textAlign: 'center',
+})
+
+export const selectTab = style({
+  'all': 'unset',
+  'display': 'inline-flex',
+  'flex': '1 1 auto',
+  'alignItems': 'center',
+  'gap': 'inherit',
+  'minWidth': 0,
+  'cursor': 'pointer',
+  ':focus-visible': { outline: '2px solid var(--ring)', outlineOffset: '-2px' },
 })

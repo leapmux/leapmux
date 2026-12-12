@@ -193,6 +193,7 @@ func TestOpenAgent_ClearsStartupErrorOnSuccess(t *testing.T) {
 	dbAgent, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 	svc.runAgentStartup(ctx, dbAgent, gitModePlan{Mode: gitModeUseCurrent}, agent.Options{
+		WorkingDir:    dbAgent.WorkingDir,
 		AgentID:       agentID,
 		Options:       map[string]string{agent.OptionIDModel: "sonnet", agent.OptionIDEffort: "high"},
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,

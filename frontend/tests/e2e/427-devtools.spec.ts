@@ -2,7 +2,6 @@ import type { Page } from '@playwright/test'
 import { existsSync } from 'node:fs'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import process from 'node:process'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { TAURI_IPC_HEADER_SESSION_BINDING } from '../../src/generated/contracts/desktop'
@@ -166,9 +165,8 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       expect(await readFile(secondReviewSkill, 'utf8')).toBe(originalContent)
 
       // Confirm Restore original saved a timestamped backup containing the local edit.
-      const devToolsStateRoot = process.platform === 'win32'
-        ? join(second.home, 'localdata', 'LeapMux', 'devtools')
-        : join(second.home, '.local', 'share', 'leapmux', 'devtools')
+      // The setup fixture sets XDG_STATE_HOME on every platform.
+      const devToolsStateRoot = join(second.home, '.local', 'state', 'leapmux', 'devtools')
       async function findFiles(dir: string): Promise<string[]> {
         const entries = await readdir(dir, { withFileTypes: true })
         const out: string[] = []

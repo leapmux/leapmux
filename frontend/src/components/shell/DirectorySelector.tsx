@@ -19,6 +19,7 @@ import { filesystemRoot, flavorFromOs } from '~/lib/paths'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { emptyState } from '~/styles/shared.css'
+import { style as pickerStyle } from './DirectorySelector.css'
 import { DriveSelector } from './DriveSelector'
 import { PathInput } from './PathInput'
 
@@ -164,7 +165,7 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
 
   return (
     <LabeledField
-      class="vstack gap-1"
+      class={`vstack gap-1 ${pickerStyle}`}
       label="Working Directory"
       actions={(
         <>

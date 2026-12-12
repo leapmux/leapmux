@@ -7,7 +7,6 @@ import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { DialogState } from '~/hooks/createDialogState'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -17,8 +16,8 @@ import type { createControlStore } from '~/stores/control.store'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
-
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
+
 import { workerAgent } from '~/api/workerRpc'
 import { forgetAgentAttachments } from '~/components/chat/attachments'
 import { forgetAgentScheduleDrafts } from '~/components/chat/composer/scheduleDrafts'
@@ -37,6 +36,7 @@ import { getMruProviders, touchMruProvider } from '~/lib/mruAgentProviders'
 import { goalActionToProto } from '~/stores/chatGoal'
 import { setOptionValue } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
+import { resolveLaunchSeed } from './useLauncher'
 import '~/components/chat/providers'
 
 export interface UseAgentOperationsProps {
@@ -57,7 +57,7 @@ export interface UseAgentOperationsProps {
   isActiveWorkspaceMutatable: () => boolean
   activeWorkspace: () => Workspace | null
   getCurrentTabContext: () => Pick<TabContext, 'workerId' | 'workingDir'>
-  newAgentDialog: DialogState<NewTabTarget>
+  openAgentDraft: (target: NewTabTarget) => void
   setNewAgentLoadingProvider: (provider: AgentProvider | null) => void
   focusEditor?: () => void
   forceScrollToBottom?: () => void
@@ -66,6 +66,7 @@ export interface UseAgentOperationsProps {
 
 /** An agent for `openAgentInWorkspace` to open, and where. */
 export interface WorkspaceAgentOpen {
+  checkoutPinId?: string | undefined
   workspaceId: string
   workerId: string
   workingDir: string
@@ -124,6 +125,9 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       request: {
         agentProvider: open.agentProvider,
         workingDir: open.workingDir,
+        ...(open.checkoutPinId
+          ? { checkoutPinId: open.checkoutPinId }
+          : {}),
         ...openAgentRequestOptions(open.agentProvider),
         ...(open.sessionId
           ? {
@@ -171,16 +175,19 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     const ws = props.activeWorkspace()
     if (!ws)
       return undefined
-    const ctx = props.getCurrentTabContext()
-    const workerId = target?.workerId || ctx.workerId
-    const workingDir = target?.workingDir || ctx.workingDir
+    const { workerId, workingDir } = resolveLaunchSeed(target ?? {}, props.getCurrentTabContext())
     if (!workerId || !workingDir) {
-      props.newAgentDialog.open(target ?? {})
+      props.openAgentDraft({
+        ...target,
+        ...(providerOverride === undefined
+          ? {}
+          : { provider: providerOverride }),
+      })
       return undefined
     }
     const provider = providerOverride ?? resolvePreferredProvider(workerId)
     if (provider === null) {
-      props.newAgentDialog.open(target ?? {})
+      props.openAgentDraft(target ?? {})
       return undefined
     }
     const requestGeneration = ++openGeneration
@@ -189,6 +196,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       // Only a successful open counts as a use: a refused or failed open
       // records nothing, so the MRU list keeps reflecting real usage.
       return await openAgentInWorkspace({
+        checkoutPinId: target?.checkoutPinId,
         workspaceId: ws.id,
         workerId,
         workingDir,

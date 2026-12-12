@@ -36,7 +36,7 @@ See [Compare](/compare/) for a page about each of these tools, including where i
 
 ## Three quick adjustments
 
-1. **Let LeapMux create your worktrees.** Instead of running `git worktree add` in a shell before starting an agent, pick **Create new worktree** in the **New workspace** or **New agent** dialog (or pass `--worktree <branch>` to `leapmux agent open`). LeapMux groups tabs by repository and branch in the sidebar and prompts before deleting uncommitted work on close.
+1. **Create worktrees when opening a tab.** Confirm the workspace title. In the Agent launcher choose your repository, then **Git options → Create new worktree**. You can also pass `--worktree <branch>` to `leapmux agent open`. Each linked worktree has its own checkout row.
 2. **Resume existing CLI sessions without starting over.** Already have an active Claude Code or Codex conversation started inside `tmux`? Open **New agent...**, pick the same directory and provider, and select that conversation under **Resume an existing session**.
 3. **Replace `tmux send-keys` scripts with `leapmux` control commands.** Inside a LeapMux terminal or agent tab, `leapmux` (and its short alias `lmx` on macOS and Linux) is automatically placed on `PATH` and authenticated to the local Worker — except when running the Linux `.AppImage` desktop package (which bundles no CLI; use `.deb` or the standalone binary) or when tab remote control is disabled on the Worker. Use `leapmux terminal attach <id>` when you want an interactive terminal view from your native shell.
 

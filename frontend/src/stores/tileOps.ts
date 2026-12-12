@@ -63,6 +63,7 @@ export function buildCloseTileOps(
   state: UserCrdtState,
   tileId: string,
   childIndex?: Map<string, NodeRecord[]>,
+  promoted?: Map<string, string>,
 ): CrdtOp[] {
   const ops: CrdtOp[] = []
   for (const t of liveTabsOnTile(state, tileId))
@@ -135,6 +136,7 @@ export function buildCloseTileOps(
     curNode = up
   }
 
+  promoted?.set(siblingId, destId)
   const sibTabs = liveTabsOnTile(state, siblingId)
   for (let i = 0; i < sibTabs.length; i++) {
     const t = sibTabs[i]

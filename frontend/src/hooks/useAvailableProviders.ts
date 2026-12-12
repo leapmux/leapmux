@@ -1,5 +1,5 @@
 import type { Accessor } from 'solid-js'
-import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AvailableAgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createEffect, createMemo, on, onCleanup, untrack, useContext } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { workerAgent } from '~/api/workerRpc'
@@ -7,7 +7,7 @@ import { showWarnToastUnlessDisconnected } from '~/components/common/Toast'
 import { createStableContext } from '~/lib/createStableContext'
 
 interface WorkerProviders {
-  providers: AgentProvider[] | undefined
+  records: AvailableAgentProvider[] | undefined
   request: AbortController | undefined
 }
 
@@ -29,30 +29,30 @@ export function createAvailableProvidersStore() {
       return
 
     const previous = untrack(() => workers[workerId])
-    const providers = previous?.providers
+    const records = previous?.records
     if (previous?.request) {
       if (!refresh)
         return
       previous.request.abort()
     }
     const request = new AbortController()
-    setWorkers(workerId, { providers, request })
+    setWorkers(workerId, { records, request })
 
-    let discovered: AgentProvider[]
+    let discovered: AvailableAgentProvider[]
     try {
       const response = await workerAgent.listAvailableProviders(workerId, {}, { signal: request.signal })
-      discovered = response.providers.map(available => available.provider)
+      discovered = response.providers
     }
     catch (error) {
       if (!request.signal.aborted) {
-        setWorkers(workerId, { providers, request: undefined })
+        setWorkers(workerId, { records, request: undefined })
         showWarnToastUnlessDisconnected('Failed to load available agent providers', error)
       }
       return
     }
 
     if (!request.signal.aborted)
-      setWorkers(workerId, { providers: discovered, request: undefined })
+      setWorkers(workerId, { records: discovered, request: undefined })
   }
 
   const observe = (workerId: string): (() => void) => {
@@ -77,13 +77,14 @@ export function createAvailableProvidersStore() {
       const entry = untrack(() => workers[workerId])
       if (entry?.request) {
         entry.request.abort()
-        setWorkers(workerId, { providers: entry.providers, request: undefined })
+        setWorkers(workerId, { records: entry.records, request: undefined })
       }
     }
   }
 
   return {
-    providers: (workerId: string) => workers[workerId]?.providers,
+    records: (workerId: string) => workers[workerId]?.records,
+    providers: (workerId: string) => workers[workerId]?.records?.map(item => item.provider),
     loading: (workerId: string) => workers[workerId]?.request !== undefined,
     observe,
     refresh: (workerId: string) => scan(workerId, true),
@@ -107,7 +108,8 @@ export function useAvailableProviders(
   }))
 
   return {
-    providers: () => store.providers(selectedWorkerId()),
+    records: () => store.records(selectedWorkerId()),
+    providers: createMemo(() => store.providers(selectedWorkerId())),
     loading: () => store.loading(selectedWorkerId()),
     refresh: () => store.refresh(selectedWorkerId()),
   }

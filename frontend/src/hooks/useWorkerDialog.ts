@@ -91,7 +91,12 @@ export function useWorkerDialog(options: UseWorkerDialogOptions = {}) {
   const pi = options.pathInfo
   const pathInfo = useGitPathInfo(worker.workerId, worker.workingDir, {
     ...(pi?.remapWorktreeRoot === true
-      ? { remapWorktreeRoot: worker.setWorkingDir }
+      ? {
+          remapWorktreeRoot: (root: string) => {
+            if (!options.worker?.exact)
+              worker.setWorkingDir(root)
+          },
+        }
       : {}),
     ...(pi?.seed !== undefined
       ? { seed: pi.seed }

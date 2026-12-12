@@ -21,7 +21,7 @@ import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, selectedTabRow, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 import { commitFile, git, initGitRepo } from './helpers/worktree'
 
@@ -391,7 +391,7 @@ test('runs the published artifact through the same preview and disposes it when 
   const closingWorker = await closingWorkerReady
   await reader.getByRole('button', { name: 'Run preview' }).click()
   await expect(preview.getByText('Isolated script is ready')).toBeVisible()
-  const selectedTab = page.getByRole('tab', { name: `${artifactTitle} Close tab`, exact: true, selected: true })
+  const selectedTab = selectedTabRow(page, artifactTitle)
   const tabId = await selectedTab.getAttribute('data-tab-id')
   if (tabId === null)
     throw new Error('The selected artifact tab has no ID.')

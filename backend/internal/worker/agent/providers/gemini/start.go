@@ -2,6 +2,8 @@ package gemini
 
 import (
 	"context"
+	"errors"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -16,10 +18,17 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if model := opts.Model(); model != "" {
 		args = append(args, "--model", model)
 	}
+	for _, dir := range opts.AdditionalDirs {
+		if strings.Contains(dir, ",") || strings.TrimSpace(dir) != dir {
+			return nil, errors.New("gemini cannot preserve an additional directory with commas or surrounding whitespace")
+		}
+		args = append(args, "--include-directories", dir)
+	}
 	return acp.Start(ctx, opts, sink, acp.StartSpec[Agent]{
-		Registration: Registration(),
-		ProviderName: "gemini",
-		BaseArgs:     args,
+		AdditionalDirsInArgs: true,
+		Registration:         Registration(),
+		ProviderName:         "gemini",
+		BaseArgs:             args,
 		// Gemini's relauncher adds a process and swallows stop signals.
 		// The Worker must own the process that serves ACP.
 		PinnedEnv: []string{"GEMINI_CLI_NO_RELAUNCH=1"},

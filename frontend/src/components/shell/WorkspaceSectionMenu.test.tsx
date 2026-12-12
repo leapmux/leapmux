@@ -244,6 +244,16 @@ describe('WorkspaceSectionMenu', () => {
       expect(screen.queryByText('New workspace in')).not.toBeInTheDocument()
     })
 
+    it('limits suggestions to eight checkouts', () => {
+      const { store, tabs } = tabsAndStore(Array.from({ length: 12 }, (_, index) => `/home/me/repo-${index}`))
+      renderMenu({
+        getTabs: () => tabs,
+        repoGitStore: store,
+      })
+      openMenu()
+      expect(screen.getAllByTestId('sidebar-new-workspace-repo')).toHaveLength(8)
+    })
+
     it('offers one row per repository, and reports its start point', () => {
       const { store, tabs } = tabsAndStore(['/home/me/leapmux', '/home/me/api'])
       const onNewWorkspace = vi.fn()
@@ -254,7 +264,8 @@ describe('WorkspaceSectionMenu', () => {
       })
       openMenu()
 
-      expect(inProgressItems()).toEqual(expect.arrayContaining(['leapmux', 'api']))
+      expect(screen.getAllByTestId('sidebar-new-workspace-repo')).toHaveLength(2)
+      expect(screen.getByText('api')).toBeInTheDocument()
 
       fireEvent.click(screen.getByText('leapmux'))
       expect(onNewWorkspace).toHaveBeenCalledWith({
@@ -287,7 +298,21 @@ describe('WorkspaceSectionMenu', () => {
         .toContain('Create new worktree')
     })
 
-    it('shows NO detail for a repository nothing is remembered for', () => {
+    it('keeps the path in the label without repeating it in the suggestion', () => {
+      const { store, tabs } = tabsAndStore(['/home/me/one/api', '/home/me/two/api'])
+      renderMenu({
+        getTabs: () => tabs,
+        repoGitStore: store,
+      })
+      openMenu()
+      const entries = screen.getAllByTestId('sidebar-new-workspace-repo')
+      expect(entries).toHaveLength(2)
+      for (const entry of entries)
+        expect(entry.textContent).toContain('Opens with api selected')
+      expect(entries[0]?.textContent).not.toBe(entries[1]?.textContent)
+    })
+
+    it('describes the selected checkout without implying a launch', () => {
       // A row that says "Use current state" for a repository nobody has started
       // a workspace in states a default as though it were a memory.
       const { store, tabs } = tabsAndStore(['/home/me/leapmux'])
@@ -298,7 +323,7 @@ describe('WorkspaceSectionMenu', () => {
       openMenu()
 
       expect(screen.getByRole('menuitem', { name: /leapmux/, hidden: true }).textContent?.trim())
-        .toBe('leapmux')
+        .toContain('Opens with leapmux selected')
     })
 
     it('omits a repository whose worker is offline', () => {

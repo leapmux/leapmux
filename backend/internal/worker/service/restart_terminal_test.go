@@ -81,7 +81,7 @@ func TestLateTerminalWritesPreserveConcurrentClose(t *testing.T) {
 			} else {
 				assert.Equal(t, "Updated title", row.Title)
 			}
-			live, err := queries.ListLiveTabWorkingDirs(ctx)
+			live, err := queries.ListLiveTabWorkingDirs(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT)
 			require.NoError(t, err)
 			assert.Empty(t, live)
 			svc.Queries = queries

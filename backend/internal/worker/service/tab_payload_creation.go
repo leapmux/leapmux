@@ -110,6 +110,10 @@ func (svc *Service) handleRegisterTabPayload(ctx context.Context, caller channel
 		sendPermissionDenied(sender, "scope required for this tab kind")
 		return
 	}
+	if r.GetCheckoutPinId() != "" && kind != leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		sendInvalidArgument(sender, "only a Browser payload accepts a checkout pin")
+		return
+	}
 	if kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 		if err := svc.authorizeBrowserPayload(caller, r.GetPayload()); err != nil {
 			sendBrowserError(sender, err)
@@ -144,6 +148,11 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 	if op.record == nil {
 		request := op.request.(*leapmuxv1.RegisterTabPayloadRequest)
 		stored := proto.CloneOf(request.GetPayload())
+		pin, err := svc.verifyCheckoutPin(op.coordinator.ctx, op.caller.UserID, request.GetCheckoutPinId(), stored.WorkingDir)
+		if err != nil {
+			sendCreationRefused(sender, err.Error())
+			return
+		}
 		var stagedDoc *stagedBrowserDoc
 		if payload := stored.GetBrowser(); payload != nil {
 			if svc.refuseBrowsersDisabled(sender) {
@@ -175,19 +184,29 @@ func (svc *Service) preparePayloadCreation(op *creationOperation, sender channel
 			}
 			payload.Revision = 1
 		}
-		workingDir, err := resolveTabPayloadWorkingDir(stored)
-		if err != nil {
-			sendInvalidArgument(sender, err.Error())
-			return
+		if pin != nil {
+			// A trailing space can identify a different directory. The ordinary
+			// payload resolver trims spaces when it supplies a default.
+			stored.WorkingDir = pin.Path
+		} else {
+			stored.WorkingDir, err = resolveTabPayloadWorkingDir(stored)
+			if err != nil {
+				sendInvalidArgument(sender, err.Error())
+				return
+			}
 		}
-		stored.WorkingDir = workingDir
 		if !tabcreation.TabTypeParticipatesInGit(op.publication.GetTabType()) {
 			err = svc.persistPayloadCreation(op, stored, stagedDoc)
 		} else {
 			var release func()
-			release, err = svc.worktreeLifecycle.admit(workingDir, tabPayloadLinkDir(stored))
+			release, err = svc.worktreeLifecycle.admit(stored.WorkingDir, tabPayloadLinkDir(stored))
 			if err != nil {
-				sendFailedPrecondition(sender, err.Error())
+				sendCreationRefused(sender, err.Error())
+				return
+			}
+			if err := pin.verify(op.coordinator.ctx); err != nil {
+				release()
+				sendCreationRefused(sender, err.Error())
 				return
 			}
 			err = svc.persistPayloadCreation(op, stored, stagedDoc)

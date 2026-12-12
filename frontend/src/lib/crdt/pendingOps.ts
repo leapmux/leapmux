@@ -27,7 +27,7 @@ import { BatchRejectionReason, WatchUserEventSchema } from '~/generated/proto/le
 import { applyOp, newState } from './apply'
 import { entityKey, entityMapFor, TOMBSTONED_CHUNK_KINDS } from './checkpointChunks'
 import { hlcClone, hlcCmp, hlcIsZero, hlcMax } from './hlc'
-import { guardedClose, opTarget, opTargetKey, writesTabParent } from './ops'
+import { guardedClose, isPinBatch, opTarget, opTargetKey, writesTabParent } from './ops'
 
 /**
  * PendingOpsState captures the local layered view: confirmed (from
@@ -780,6 +780,14 @@ export class PendingOpsManager {
       this.notify?.()
       return
     }
+    // A newer live-only snapshot can omit a pin that was both added and
+    // removed before the snapshot. Replaying its receipt would restore it.
+    if (isPinBatch(batch) && committed.committed.length === batch.ops.length
+      && committed.committed.every(op => op.canonicalHlc && hlcCmp(op.canonicalHlc, this.state.resumeWatermark) <= 0)) {
+      this.awaitingConfirmation.delete(batchId)
+      this.revertPendingBatch(batchId)
+      return
+    }
     // An RPC receipt can arrive after a visibility change. The Hub's event
     // stream carries the filtered canonical ops for the tabs we can still see.
     if (writesTabParent(batch) && !parentBatchTargetsAreVisible(this.state.confirmedState, batch)) {
@@ -1219,6 +1227,8 @@ function cloneStateForBatches(state: UserCrdtState, batches: OpBatch[]): UserCrd
           }
           break
         }
+        case 'addCheckoutPin':
+        case 'removeCheckoutPin':
         case 'createWorkspace': {
           const id = body.value.workspaceId
           // The root a create carries is set-once via applyOp; if rootNodeId
@@ -1226,7 +1236,7 @@ function cloneStateForBatches(state: UserCrdtState, batches: OpBatch[]): UserCrd
           // would be wasted work. Only clone when the slot is empty. An
           // absent record is created in the shallow-copied map, which needs
           // no pre-clone.
-          if (!clonedWss.has(id) && workspaces[id] && workspaces[id].rootNodeId === '') {
+          if (!clonedWss.has(id) && workspaces[id] && (body.case !== 'createWorkspace' || workspaces[id].rootNodeId === '')) {
             workspaces[id] = clone(WorkspaceContentsRecordSchema, workspaces[id])
             clonedWss.add(id)
           }

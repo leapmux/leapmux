@@ -10,13 +10,14 @@
  */
 import type { PathFlavor } from '~/lib/paths'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { RepoGitStore } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
-import { repoGitView } from '~/stores/repoGit'
+import { repoGitView, repoKey } from '~/stores/repoGit'
 import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, isBrowserTab, isFileTab, isTerminalTab } from '~/stores/tab.types'
 import {
@@ -27,8 +28,10 @@ import {
   directoryPlaceKey,
   directorySegmentCount,
   disambiguateTrailingSegments,
+  formatGitOriginUrl,
   isLocalRepoKey,
   repoKeyAndLabel,
+  repoKeyForLocal,
   shortRepoLabel,
   tabBranchKey,
   tabGitToplevelForKey,
@@ -105,6 +108,9 @@ export function tabBuildKey(t: Tab, store: RepoGitStore): string {
       ? t.nativeRootAgentId ?? ''
       : '',
     t.workerId ?? '',
+    isAgentTab(t)
+      ? t.scratchId ?? ''
+      : '',
     t.workingDir ?? '',
     isTerminalTab(t)
       ? t.shellStartDir ?? ''
@@ -172,6 +178,7 @@ export interface TabNode {
  * cross-repo children anchored under another root.
  */
 export interface BranchRef {
+  checkoutPinId?: string | undefined
   workspaceId: string
   workerId: string
   gitToplevel: string
@@ -182,6 +189,7 @@ export interface BranchRef {
 
 /** Shared checkout metadata carried by both `CheckoutPlace` rows and `ChildContext` pills. */
 export interface CheckoutDescriptor {
+  pinIds?: string[] | undefined
   workerId: string
   gitToplevel: string
   repoKey: string
@@ -201,6 +209,7 @@ export interface CheckoutDescriptor {
 
 /** Shared directory metadata carried by both `DirectoryPlace` rows and `ChildContext` pills. */
 export interface DirectoryDescriptor {
+  pinIds?: string[] | undefined
   workerId: string
   dir: string
   displayLabel: string
@@ -240,7 +249,24 @@ export interface PendingPlace {
   nodes: TabNode[]
 }
 
-export type PlaceGroup = CheckoutPlace | DirectoryPlace | ViewersPlace | PendingPlace
+export interface UnavailablePinPlace {
+  kind: 'unavailable'
+  workerId: string
+  key: string
+  pinIds: string[]
+  displayLabel: string
+  nodes: TabNode[]
+}
+
+export interface ScratchPlace {
+  kind: 'scratch'
+  key: string
+  workerId: string
+  displayLabel: string
+  nodes: TabNode[]
+}
+
+export type PlaceGroup = ScratchPlace | UnavailablePinPlace | CheckoutPlace | DirectoryPlace | ViewersPlace | PendingPlace
 
 export interface TabTree {
   places: PlaceGroup[]
@@ -277,7 +303,7 @@ export function flattenTabNodes(nodes: readonly TabNode[]): Tab[] {
  */
 export function buildBranchRef(
   workspaceId: string,
-  checkout: Pick<CheckoutPlace, 'workerId' | 'gitToplevel' | 'isWorktree' | 'branchName'>,
+  checkout: Pick<CheckoutPlace, 'pinIds' | 'workerId' | 'gitToplevel' | 'isWorktree' | 'branchName'>,
   allLiveWorkspaceTabs: readonly Tab[],
   store: RepoGitStore,
 ): BranchRef {
@@ -296,6 +322,9 @@ export function buildBranchRef(
     gitToplevel: checkout.gitToplevel,
     isWorktree: checkout.isWorktree,
     branchName: checkout.branchName,
+    ...(checkout.pinIds?.[0]
+      ? { checkoutPinId: checkout.pinIds[0] }
+      : {}),
     tabs: matching,
   }
 }
@@ -489,6 +518,7 @@ export function buildTree(
   tileOrder?: readonly string[],
   workerInfoFn?: (id: string) => WorkerInfo | null,
   isWorkerKnownOnline?: (workerId: string) => boolean,
+  pins: readonly ResolvedPin[] = [],
 ): TabTree {
   const tileIndex = new Map<string, number>()
   if (tileOrder) {
@@ -533,8 +563,25 @@ export function buildTree(
   const viewerNodes: TabNode[] = []
   const pendings = new Map<string, RawPending>()
 
+  const scratch = new Map<string, ScratchPlace>()
+  const unavailable: UnavailablePinPlace[] = []
+  const pinIds = new Map<string, string[]>()
   for (const root of roots) {
     const tab = root.tab
+    if (isAgentTab(tab) && tab.scratchId && tab.workerId) {
+      const workerId = tab.workerId
+      const key = compositeKey('scratch', workerId)
+      const group: ScratchPlace = scratch.get(key) ?? {
+        kind: 'scratch',
+        key,
+        workerId,
+        displayLabel: `Scratch · ${workerInfoFn?.(workerId)?.name || workerId}`,
+        nodes: [],
+      }
+      group.nodes.push(root)
+      scratch.set(key, group)
+      continue
+    }
     // 1. Inline viewers (Artifact, Image) always live in the Viewers Place.
     if (isViewerPlaceTab(tab)) {
       viewerNodes.push(root)
@@ -611,6 +658,47 @@ export function buildTree(
       pendings.set(pKey, pBucket)
     }
     pBucket.nodes.push(root)
+  }
+
+  for (const pin of pins) {
+    const { workerId, path, gitToplevel, pinId } = pin
+    if (pin.state !== 'ready' || !path) {
+      const status = pin.state === 'offline'
+        ? 'Worker offline'
+        : pin.state.charAt(0).toUpperCase() + pin.state.slice(1)
+      unavailable.push({
+        kind: 'unavailable',
+        key: compositeKey('pin', pinId),
+        pinIds: [pinId],
+        workerId,
+        nodes: [],
+        displayLabel: `${path || 'Pinned location'} · ${status}`,
+      })
+      continue
+    }
+    const key = gitToplevel
+      ? checkoutPlaceKey(workerId, gitToplevel)
+      : directoryPlaceKey(workerId, path)
+    const ids = pinIds.get(key) ?? []
+    ids.push(pinId)
+    pinIds.set(key, ids)
+    if (gitToplevel && !checkouts.has(key)) {
+      checkouts.set(key, {
+        key,
+        workerId,
+        gitToplevel,
+        nodes: [],
+        repoKey: pin.originUrl || repoKeyForLocal(pin.repoRoot || path),
+        repoLabel: pin.originUrl
+          ? formatGitOriginUrl(pin.originUrl)
+          : pin.repoLabel || path,
+        isWorktree: !!pin.isWorktree,
+        branchName: pin.branchName || null,
+      })
+    }
+    else if (!gitToplevel && !directories.has(key)) {
+      directories.set(key, { key, workerId, dir: path, nodes: [] })
+    }
   }
 
   // --- Finalize Checkout Places ---
@@ -703,6 +791,12 @@ export function buildTree(
           break
         }
       }
+      const cached = store.peek?.(repoKey(c.workerId, c.gitToplevel))
+      if (!c.nodes.length && cached?.gitStatusSeen && !cached.errorHint) {
+        diffAdded = cached.diffAdded
+        diffDeleted = cached.diffDeleted
+        diffUntracked = cached.diffUntracked
+      }
       const shortRepo = shortRepoByCheckout.get(c)!
       const branchLabel = c.branchName ?? NO_BRANCH_LABEL
       const baseKey = compositeKey(shortRepo, branchLabel)
@@ -738,6 +832,11 @@ export function buildTree(
         diffAdded,
         diffDeleted,
         diffUntracked,
+        ...(pinIds.has(c.key)
+          ? {
+              pinIds: pinIds.get(c.key),
+            }
+          : {}),
         nodes: c.nodes,
       }
     })
@@ -786,6 +885,11 @@ export function buildTree(
         homeDir: info?.homeDir ?? '',
         flavor: workerPathFlavor(info),
         workerLabel,
+        ...(pinIds.has(raw.key)
+          ? {
+              pinIds: pinIds.get(raw.key),
+            }
+          : {}),
         nodes: raw.nodes,
       }
     })
@@ -841,6 +945,8 @@ export function buildTree(
     places: [
       ...checkoutPlaces,
       ...directoryPlaces,
+      ...scratch.values(),
+      ...unavailable,
       ...viewerPlaces,
       ...pendingPlaces,
     ],

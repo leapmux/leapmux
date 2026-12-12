@@ -227,8 +227,7 @@ export interface DropdownMenuProps {
    * single row. Only a caller that knows the shape of its own trigger asks --
    * `LoadingMenu` does, and nothing else should without being one.
    *
-   * The HEIGHT clamp needs no flag: it follows the dialog, and every menu
-   * belongs inside whatever box holds it.
+   * Height follows the enclosing dialog or inline menu container.
    */
   'matchTriggerWidth'?: boolean
 
@@ -509,16 +508,16 @@ export function DropdownMenu(props: DropdownMenuProps) {
    */
   const isMenuShaped = () => props.as === undefined || props.as === 'menu' || props.as === 'div'
 
+  const menuContainer = () => getAnchorElement()?.closest('dialog, [data-menu-container]')
+
   /**
-   * Measure the caps a menu popover follows: the trigger's width, and the height
-   * of the dialog that holds it. See `popoverMenuClamp`.
+   * Measure the trigger width and the height of its enclosing dialog or
+   * inline menu container. See `popoverMenuClamp`.
    *
    * Measured rather than inherited, because the popover is in the top layer: it
    * is positioned against the viewport and its size answers to nothing in the
-   * form the trigger sits in. The dialog is found FROM the trigger, so the box a
-   * menu belongs to is a fact about where that trigger sits and not something
-   * each call site has to declare -- and a menu no dialog holds writes nothing,
-   * leaving the stylesheet's viewport fallback.
+   * form that holds the trigger. Without a container, the stylesheet limits
+   * the menu to the viewport.
    */
   const applyCaps = () => {
     if (!popoverEl || !isMenuShaped())
@@ -534,9 +533,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
     const nextTriggerWidth = props.matchTriggerWidth
       ? `${anchor.getBoundingClientRect().width}px`
       : undefined
-    const dialog = anchor.closest('dialog')
-    const nextDialogHeight = dialog
-      ? `${dialog.getBoundingClientRect().height}px`
+    const container = menuContainer()
+    const nextDialogHeight = container
+      ? `${container.getBoundingClientRect().height}px`
       : undefined
     if (nextTriggerWidth !== undefined && popoverEl.style.getPropertyValue(TRIGGER_WIDTH_VAR) !== nextTriggerWidth)
       popoverEl.style.setProperty(TRIGGER_WIDTH_VAR, nextTriggerWidth)
@@ -667,7 +666,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     window.addEventListener('scroll', repositionOnExternalScroll, true)
     unsubscribeViewport = subscribeVisualViewport(handleViewportChange)
 
-    // Re-anchor whenever the popover, its trigger, or its enclosing dialog
+    // Re-anchor whenever the popover, its trigger, or its enclosing container
     // changes size. Routing deliveries into `relayoutCoalescer` defers DOM
     // writes to the next animation frame (avoiding ResizeObserver loop errors)
     // and coalesces with concurrent viewport hub notifications.
@@ -677,9 +676,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
       const anchor = getAnchorElement()
       if (anchor)
         resizeObserver.observe(anchor)
-      const dialog = anchor?.closest('dialog')
-      if (dialog)
-        resizeObserver.observe(dialog)
+      const container = menuContainer()
+      if (container)
+        resizeObserver.observe(container)
     }
   }
 

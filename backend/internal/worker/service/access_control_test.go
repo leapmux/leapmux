@@ -464,6 +464,15 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure, leapmuxv1connect.WorkerTabServiceGetAgentLaunchStatusProcedure, func() proto.Message {
 			return &leapmuxv1.GetAgentLaunchStatusRequest{AttemptedAgentId: "agent"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, func() proto.Message {
+			return &leapmuxv1.PrepareCheckoutPinRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, func() proto.Message {
+			return &leapmuxv1.ResolveCheckoutPinsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, func() proto.Message {
+			return &leapmuxv1.ListScratchFoldersRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.GetTabPayloadRequest{TabId: "tab-1"}
 		}},

@@ -13,11 +13,11 @@ For how workspaces relate to Hubs, Workers, tiles, and tabs, see [Concepts & Top
 
 - You view one workspace at a time, while all other non-archived workspaces remain live in the background.
 - Workspaces are strictly owner-only: only your account can view, edit, or delete them.
-- Agent transcripts, terminal sessions, and file contents stay on the Worker and travel over an end-to-end encrypted (E2EE) channel. The Hub stores only workspace metadata (titles, sections, tab positions, and layout geometry) so it can sync your layout without reading your code or conversations. See [Security & Authentication](/docs/admin/security-and-auth/).
+- Agent transcripts, terminal sessions, and files stay on the Worker. The Hub can read workspace titles and layout metadata, including the Worker and opaque ID of a pin. Your client retrieves the pinned path from the Worker over an encrypted channel. See [Security & Authentication](/docs/admin/security-and-auth/).
 
 ## Creating a workspace
 
-{{< screenshot src="new-workspace-dialog" alt="LeapMux New workspace dialog showing Worker, Agent Provider, Title, Working Directory tree, Resume session, and Git options" caption="The New workspace dialog selects the Worker, coding-agent provider, working directory, optional session to resume, and git mode." >}}
+{{< screenshot src="new-workspace-dialog" alt="New workspace with the title and destination section" caption="Create the workspace before choosing what to run." >}}
 
 Open the **New workspace** dialog in one of three ways:
 
@@ -25,16 +25,25 @@ Open the **New workspace** dialog in one of three ways:
 2. Open that same **`⋯`** menu and pick a repository under **New workspace in** to pre-fill the Worker, path, and last-used git mode for a recent repository.
 3. Press `⌥⌘N` / `Ctrl+Alt+N` when no dialog is open (or click **Create a new workspace...** on the empty canvas).
 
-| Field | What it does |
-| --- | --- |
-| **Worker** | Picks the machine that hosts the workspace's first agent (local, standalone remote, or connected [SSH host](/docs/using/ssh-hosts/) with an **SSH** badge). Offline saved SSH hosts appear under **SAVED SSH HOSTS** with an inline **Connect** button, and **+ Connect SSH host...** at the bottom opens **Connect SSH host** directly. See [Managing Workers](/docs/admin/managing-workers/). |
-| **Agent provider** | Picks the coding-agent CLI (for example, Claude Code or Codex). Use the refresh button to re-query available providers on the Worker. |
-| **Title** | Sets the workspace title. Pre-filled with a random three-word title; click **Generate random name** to pick another, or type your own. |
-| **Working Directory** | Browses the Worker's filesystem or accepts a typed path. Includes a **Go to home directory** button, a hidden-files toggle, a refresh button, and a drive selector on Windows Workers. |
-| **Resume an existing session** | Optional. Reopens a recent conversation for the chosen provider and directory instead of starting fresh. See [Coding Agents](/docs/using/coding-agents/#resuming-sessions). |
-| **Git options** | Appears once you select a git repository on a Worker. Lets you stay on the current branch, switch branches, or create a new branch or linked worktree. See [Worktrees & Branches](/docs/using/worktrees-and-branches/). |
+Keep the suggested title or enter a nonblank title. Choose **Create** to add an empty workspace to the selected section. The title is visible to the Hub. Keep private paths and prompts out of it.
 
-Click **Create** to launch the first agent and switch into the new workspace. If the initial agent fails to start, LeapMux rolls back workspace creation automatically so you are not left with an empty workspace.
+You can do this with no Worker online. Type a draft while you connect a Worker. A recent repository supplies a private starting location for the launcher. You can also choose to pin it. LeapMux waits for you to confirm the launch before starting a process.
+
+If the Hub does not confirm creation, retry the same request. Check the workspace list before abandoning an uncertain request. The first attempt might already have succeeded.
+
+If the Hub confirms creation but the layout has not arrived, choose **Retry load**. LeapMux asks for the same workspace again. You can launch a tab when its layout appears.
+
+### Pin a checkout or folder
+
+Choose **Pin checkout** or **Pin folder** from the location's menu. A pin keeps the row available after its last tab closes. Use **New tab here** to start from that exact location. Choose **Inspect changes** to check a pinned checkout without starting an agent. Pins grant no filesystem access to agents.
+
+{{< screenshot src="checkout-pins" alt="Pinned checkout in the workspace sidebar with its location actions" caption="A pin keeps the checkout in this workspace when you close its last tab." >}}
+
+If the Worker disconnects, the row may show its last known path. A new client shows **Pinned location · Worker offline**. Reconnect and choose **Retry**. If the folder was replaced, check the replacement and pin it explicitly. **Unpin** removes the shortcut even when the Worker is offline. It leaves files and running tabs alone.
+
+The Worker checks the directory's identity each time it resolves the pin. On filesystems without a directory creation time, it relies on the file ID. If the filesystem reuses that ID after deletion, the Worker may be unable to distinguish a replacement at the same path.
+
+Use **Retry pin change** when the Hub has not confirmed an edit. A second device can add another pin independently. Unpinning removes the pins you saw when you chose the action.
 
 ## Organizing workspaces in the sidebar
 
@@ -56,7 +65,7 @@ Every workspace section header — including **Archived** — has a **`⋯`** ac
 | Action | Availability | What it does |
 | --- | --- | --- |
 | **New workspace...** | Non-archived sections | Opens the **New workspace** dialog targeting this section. |
-| **New workspace in** | Non-archived sections with recent repos | Quick-launches **New workspace** pre-filled for a recent repository with its remembered git mode. |
+| **New workspace in** | Non-archived sections with recent repositories | Suggests a repository for the launcher after title confirmation. |
 | **Filter workspaces** | All sections | Shows or hides a per-section filter input to narrow visible workspaces by title. |
 | **Sort by** | All sections | Sets the sort criterion and direction (ascending or descending) for workspace sections. |
 | **Collapse all** / **Expand all** | All non-empty sections | Collapses or expands every workspace tab tree in the section. |
@@ -69,11 +78,11 @@ Every workspace section header — including **Archived** — has a **`⋯`** ac
 
 ### Workspace rows and tab trees
 
-Each workspace row displays an expand chevron, the workspace title (falling back to **Untitled**), a repository diff-stats badge summarizing added, deleted, and untracked changes across its tabs, and an accent bar when active.
+A workspace with no tabs or pins shows **Empty**. A workspace with only pins shows **No tabs**. Only rows with children have a disclosure button. The title selects the workspace independently of that button.
 
 - **Click** a row to switch to that workspace.
 - **Double-click** an active (non-archived) workspace row to rename it inline.
-- **Click the chevron** to expand its per-workspace tab tree, grouped as **Repository → Branch → Tabs**. Tabs without git metadata appear ungrouped.
+- Press **Space** to toggle disclosure, **Right** to expand or enter the tree, and **Left** to return or collapse it. Use **F2** to rename and **Shift+F10** for the menu.
 - **Drag** a workspace row to reorder it or move it into another section. Dragging into **Archived** opens the archive confirmation dialog.
 
 Clicking a tab inside an inactive workspace switches to that workspace and activates the tab. Double-click an agent or terminal leaf to rename it inline; middle-click or click **×** to close it (when the workspace is not archived).
@@ -99,7 +108,7 @@ Archiving freezes a workspace as a read-only record without deleting its transcr
 
 ### Deleting a workspace
 
-Confirming **Delete** removes the workspace, stops its agents and terminals, and lets the Worker's housekeeping pass reclaim any linked git worktree that no other workspace uses. Worktrees containing uncommitted changes or unpushed commits are left untouched on disk. If a Worker is offline during deletion, it stops those processes and cleans up unused worktrees the next time it connects.
+Confirming **Delete** removes the workspace, its pins and its tabs. An offline Worker retires its tabs when it reconnects. Linked checkouts and Scratch folders stay on disk. Use the reviewed [worktree deletion](/docs/using/worktrees-and-branches/#deleting-a-branch-or-worktree) action to remove a checkout.
 
 {{< callout type="warning" >}}
 Deletion is permanent and cannot be undone. Use **Archive** when you want to stop running processes while keeping transcripts and layout history intact.
@@ -107,7 +116,7 @@ Deletion is permanent and cannot be undone. Use **Archive** when you want to sto
 
 ## Switching workspaces
 
-Click any workspace row in the sidebar to switch immediately. Because every non-archived workspace stays live in the background, tab titles, agent activity, and diff badges are already current when you switch in.
+Select a workspace title to switch. A local draft keeps its text across switches. Archiving keeps pins and draft text but prevents launch. After deletion, copy any recovered text before reloading or discarding it.
 
 Your browser remembers the last active workspace per account and restores it on reload. If that workspace was deleted from another device, LeapMux falls back to your first non-archived workspace.
 
@@ -122,7 +131,7 @@ LeapMux keeps every open workspace in sync across all browsers and desktop apps 
 ### What syncs and what stays local
 
 | Syncs across your clients | Stays local to each client |
-| --- | --- |
+| Workspace creation, renaming, sections, archiving, deletion and pin membership | Focus, local launch drafts and pending launch controls |
 | Workspace creation, renaming, sections, archiving, and deletion | Which workspace, tile, or tab is currently focused |
 | Tiling splits, grids, divider ratios, and tab order | Draft text typed into a chat composer before sending |
 | Floating window position, size, opacity, and inner layout | Floating window stacking order (front-to-back) |

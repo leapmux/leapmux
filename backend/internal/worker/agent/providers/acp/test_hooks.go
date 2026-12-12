@@ -361,7 +361,7 @@ func BuildModelsForTest(models []ModelInfo, currentModelID string, normalize fun
 
 // BuildSessionRequestForTest builds the session/new or the resume request.
 func BuildSessionRequestForTest(resumeSessionID, workingDir, newMethod, resumeMethod string) (method string, params []byte) {
-	return buildACPSessionRequest(resumeSessionID, workingDir, newMethod, resumeMethod, nil)
+	return buildACPSessionRequest(resumeSessionID, workingDir, newMethod, resumeMethod, nil, nil)
 }
 
 // BuildConfigOptionSelectForTest builds the option list and the current value of

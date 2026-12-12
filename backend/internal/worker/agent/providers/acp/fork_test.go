@@ -34,7 +34,8 @@ func TestReadSessionCapabilities(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		gotClose, gotFork := readSessionCapabilities([]byte(tc.response))
+		gotClose, gotFork, dirs := readSessionCapabilities([]byte(tc.response))
+		assert.False(t, dirs)
 		assert.Equal(t, tc.wantClose, gotClose, tc.response)
 		assert.Equal(t, tc.wantFork, gotFork, tc.response)
 	}

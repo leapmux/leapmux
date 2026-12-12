@@ -3,7 +3,7 @@ import type { GitCommitComparison } from '../../../src/generated/proto/leapmux/v
 import type { TabCloseOutcome } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import type { AgentServer } from './api'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
-import { fromJson } from '@bufbuild/protobuf'
+import { create, fromJson, toJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { TAB_CLOSE_CLIENT_WAIT_MS } from '../../../src/generated/contracts/tab-close'
 import {
@@ -18,9 +18,14 @@ import {
   TerminalStatus,
   WorkerTerminalService,
 } from '../../../src/generated/proto/leapmux/v1/terminal_pb'
+import { UserCrdtStateSchema } from '../../../src/generated/proto/leapmux/v1/user_crdt_pb'
+import { GetMaterializedResponseSchema, SubmitOpsRequestSchema, SubmitOpsResponseSchema } from '../../../src/generated/proto/leapmux/v1/user_ops_pb'
 import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { ListTabsResponseSchema } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
+import { HLCClock } from '../../../src/lib/crdt/hlc'
+import { generateId } from '../../../src/lib/crdt/ops'
+import { guardedTabCloseBatch, planTabClose } from '../../../src/lib/crdt/tabHierarchy'
 import { API_POLL_INTERVAL_MS, callHub, getTestChannel } from './api'
 import { nativeAgentById } from './nativeScenario'
 import { retryUntilPass } from './retryUntilPass'
@@ -90,6 +95,40 @@ export interface CloseTabVerdict {
   failureDetail: string
 }
 
+// The Worker verifies retirement on the Hub before touching a live process.
+// A direct provider test must submit the same guarded close as the browser.
+async function retireTestTab(hubUrl: string, cookie: string, workerId: string, tabType: TabType, tabId: string) {
+  const { state } = fromJson(GetMaterializedResponseSchema, await callHub<JsonValue>(hubUrl, 'UserCRDT/GetMaterialized', {}, { cookie, operation: 'read the tab before closing it' }))
+  if (!state)
+    throw new Error('The Hub returned no state before tab retirement.')
+  const tab = state.tabs[tabId]
+  if (!tab)
+    return
+  if (tab.workerId?.value !== workerId || tab.tabType !== tabType)
+    throw new Error('The selected tab has another Worker or type.')
+  const topology = planTabClose(create(UserCrdtStateSchema, { ...state, $typeName: 'leapmux.v1.UserCrdtState' }), [tabId], true)
+  if (topology.ordinary.length > 1)
+    throw new Error('Use the reviewed tree close for an agent with child tabs.')
+  const originClientId = generateId()
+  const batch = guardedTabCloseBatch({
+    originClientId,
+    clock: new HLCClock(originClientId),
+  }, topology, [])
+  if (!batch.ops.length)
+    return
+  batch.epoch = state.currentEpoch
+  const request = toJson(SubmitOpsRequestSchema, create(SubmitOpsRequestSchema, {
+    batches: [batch],
+  }))
+  const { results } = fromJson(SubmitOpsResponseSchema, await callHub<JsonValue>(hubUrl, 'UserCRDT/SubmitOps', request, { cookie, operation: 'retire the selected test tab' }))
+  const result = results[0]
+  if (result?.batchId !== batch.batchId || result.outcome.case !== 'committed') {
+    throw new Error(`The Hub did not retire ${tabId}. ${result?.outcome.case === 'rejected'
+      ? result.outcome.value.reason
+      : 'No matching commit receipt.'}`)
+  }
+}
+
 /**
  * Close one tab via E2EE channel through the Worker's one close RPC, and wait
  * for its outcome. Pass `worktreeAction` to remove the worktree after the
@@ -111,6 +150,7 @@ export async function closeTabViaAPI(
   worktreeAction: WorktreeAction,
 ): Promise<CloseTabVerdict> {
   const channel = await getTestChannel(hubUrl, token)
+  await retireTestTab(hubUrl, token, workerId, tabType, tabId)
   const closeId = crypto.randomUUID()
   const channelId = await channel.getOrOpenChannel(workerId)
   const events = channel.stream(channelId, WorkerPrivateService.method.watchWorkerPrivateEvents, {})

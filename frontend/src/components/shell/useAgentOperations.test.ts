@@ -182,11 +182,7 @@ function setup(storeWorkspaceId: string = 'ws-1', getWorkerId: () => string = ()
       workerId: getWorkerId(),
       workingDir: '/tmp',
     }),
-    newAgentDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
+    openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: vi.fn(),
     releaseAgentComposerActionState,
   })
@@ -527,12 +523,24 @@ describe('useAgentOperations', () => {
         isActiveWorkspaceMutatable: () => true,
         activeWorkspace: () => ({ id: 'ws-1' } as Workspace),
         getCurrentTabContext: () => ctx,
-        newAgentDialog,
+        openAgentDraft: newAgentDialog.open,
         setNewAgentLoadingProvider: vi.fn(),
         releaseAgentComposerActionState: vi.fn(),
       })
       return { ops, newAgentDialog }
     }
+
+    it('never opens on another Worker with the directory from the current tab', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, newAgentDialog } = opsWithContext({ workerId: 'original', workingDir: '/private/current' })
+          await ops.handleOpenAgent(AgentProvider.CODEX, { workerId: 'second' })
+          expect(mockOpenAgent).not.toHaveBeenCalled()
+          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({ workerId: 'second', provider: AgentProvider.CODEX })
+        }
+        finally { dispose() }
+      })
+    })
 
     it('opens the dialog when the working directory is unknown', async () => {
       await createRoot(async (dispose) => {

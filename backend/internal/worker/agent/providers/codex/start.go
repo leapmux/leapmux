@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/envutil"
@@ -142,6 +143,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		model:             opts.Model(),
 		effort:            opts.Effort(),
 		workingDir:        opts.WorkingDir,
+		additionalDirs:    slices.Clone(opts.AdditionalDirs),
 		sink:              sink,
 		permissionMode:    cmp.Or(opts.PermissionMode(), DefaultPermissionMode),
 		permissionProfile: cmp.Or(opts.Options[contracts.CodexOptionPermissionProfile], contracts.CodexOptionDefaultPermissionProfile),

@@ -1,26 +1,45 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { frontendRoot } from '~/test-support/sourceTree'
-import { AgentStatus } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { WS_USER_EVENTS_ROUTE } from '../../src/generated/contracts/wire'
+import { AgentProvider, AgentStatus } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { ListSectionsResponseSchema, SectionType } from '../../src/generated/proto/leapmux/v1/section_pb'
 import { WorkerTerminalService } from '../../src/generated/proto/leapmux/v1/terminal_pb'
+import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
 import { withCleanup } from './helpers/cleanup'
+import { withExtraClients } from './helpers/multiClient'
+import { bashToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
+import { quotePosixShellArgument } from './helpers/shellArguments'
 import { sendActiveTerminalInput, typeInTerminal, waitForTerminalText } from './helpers/terminal'
 import {
   agentTabs,
+  answerControl,
   archiveWorkspaceViaUI,
   clickWorkspaceMenuItem,
+  expandSidebarSection,
   expectAssistantAnswer,
+  expectNoControlBanner,
+  loginViaToken,
   openTerminalViaUI,
   openTreeContextMenu,
+  openWorkspace,
   openWorkspaceRowMenu,
+  savedControlAnswer,
+  sendMessage,
   sidebarSectionHeader,
   terminalTabs,
   treeRow,
+  waitForControlBanner,
   workspaceMenuItem,
   workspaceRow,
 } from './helpers/ui'
+import { decodeUserEventsFrame } from './helpers/userEventsWatch'
 import { waitForAgentStatusViaAPI, waitForTerminalExitViaAPI } from './helpers/workerTabs'
 import { ensureWorkerOnline, processTest, restartWorker, stopWorker, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -155,6 +174,92 @@ test.describe('workspace archive', () => {
 
     // Editor panel should be hidden for archived workspaces
     await expect(page.locator('[data-testid="agent-editor-panel"]')).not.toBeVisible()
+  })
+
+  test('keeps a resumed permission request while an older archive refresh finishes', async ({ browser, page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+    const { workspaceId, agentId } = authenticatedWorkspace
+    await sendScriptedTurn(page, modelScript)
+    await withExtraClients(browser, leapmuxServer, 1, async ([archiver]) => {
+      let holding = false
+      const sectionReply = deferred<void>()
+      const captured = deferred<void>()
+      const delivered = deferred<void>()
+      const heldHints: Array<() => void> = []
+      await archiver.routeWebSocket(url => url.pathname === WS_USER_EVENTS_ROUTE, (client) => {
+        const hub = client.connectToServer()
+        hub.onMessage((message) => {
+          const event = decodeUserEventsFrame(message)?.event
+          if (holding && event?.case === 'workspaceArchiveChanged' && event.value.workspaceId === workspaceId)
+            heldHints.push(() => client.send(message))
+          else
+            client.send(message)
+        })
+      })
+      await loginViaToken(archiver, leapmuxServer.adminToken)
+      await openWorkspace(archiver, workspaceId)
+      await expectAssistantAnswer(archiver)
+      await archiver.route('**/leapmux.v1.SectionService/ListSections', async (route) => {
+        const response = await route.fetch()
+        if (!holding) {
+          await route.fulfill({ response })
+          return
+        }
+        const bytes = await response.body()
+        const snapshot = response.headers()['content-type']?.includes('json')
+          ? fromJsonString(ListSectionsResponseSchema, bytes.toString('utf8'))
+          : fromBinary(ListSectionsResponseSchema, new Uint8Array(bytes))
+        const section = snapshot.items.find(item => item.workspaceId === workspaceId)?.sectionId
+        if (snapshot.sections.find(s => s.id === section)?.sectionType !== SectionType.WORKSPACES_ARCHIVED) {
+          await route.fulfill({ response })
+          return
+        }
+        captured.resolve()
+        await sectionReply.promise
+        await route.fulfill({ response })
+        delivered.resolve()
+      })
+      try {
+        holding = true
+        await clickWorkspaceMenuItem(archiver, workspaceId, 'Archive')
+        await archiver.getByRole('dialog').getByRole('button', { name: 'Archive' }).click()
+        await captured.promise
+        await waitForAgentStatusViaAPI(leapmuxServer, workspaceId, agentId, AgentStatus.INACTIVE)
+        await expandSidebarSection(sidebarSectionHeader(page, 'workspaces_archived'))
+        await clickWorkspaceMenuItem(page, workspaceId, 'Unarchive')
+        await waitForAgentStatusViaAPI(leapmuxServer, workspaceId, agentId, AgentStatus.ACTIVE)
+        await expect.poll(() => heldHints.length).toBe(2)
+        const path = join(createTestDirectory('archive-permission-'), 'approval.txt')
+        const step = await modelScript.queue({
+          toolCalls: [
+            bashToolCall(AgentProvider.CLAUDE_CODE, 'archive_permission', `printf approved > ${quotePosixShellArgument(path)}`),
+          ],
+        }, { text: 'The resumed permission request was answered.' })
+        await sendMessage(page, modelScript.prompt('Write the requested marker.'))
+        await waitForControlBanner(page)
+        expect(existsSync(path)).toBe(false)
+        // Archive hides the entire editor in this window. The other client
+        // proves the Worker has issued the request before the snapshot lands.
+        await expect(archiver.getByTestId('new-terminal-button')).toHaveCount(0)
+        sectionReply.resolve()
+        await delivered.promise
+        await expect(workspaceRow(archiver, workspaceId)).toBeVisible()
+        holding = false
+        for (const send of heldHints)
+          send()
+        await expect(archiver.getByTestId('new-terminal-button')).toBeVisible()
+        await waitForControlBanner(archiver)
+        await answerControl(archiver, 'allow')
+        await modelScript.waitForSteps(step + 2)
+        await expectNoControlBanner(page)
+        await expectNoControlBanner(archiver)
+        await expect(savedControlAnswer(archiver)).toHaveCount(1)
+        expect(readFileSync(path, 'utf8')).toBe('approved')
+      }
+      finally {
+        holding = false
+        sectionReply.resolve()
+      }
+    })
   })
 
   test('stops processes, preserves content, and resumes only the agent', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {

@@ -19,6 +19,15 @@ func TestGenerate_ValidCharacters(t *testing.T) {
 	assert.True(t, valid.MatchString(id), "id contains invalid characters: %q", id)
 }
 
+func TestIsGenerated(t *testing.T) {
+	t.Parallel()
+	value := Generate()
+	assert.True(t, IsGenerated(value))
+	for _, invalid := range []string{"", value[1:], value + "a", value[1:] + "_", value[:46] + "é"} {
+		assert.False(t, IsGenerated(invalid))
+	}
+}
+
 func TestGenerate_Unique(t *testing.T) {
 	a := Generate()
 	b := Generate()

@@ -339,3 +339,10 @@ export const bootSplashOverlay = style({
     },
   },
 })
+
+export const realPanels = style({
+  display: 'contents',
+  selectors: {
+    '&[hidden]': { display: 'none' },
+  },
+})

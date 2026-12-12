@@ -5,7 +5,7 @@ import { readJSONBody, writeMockJSON, writeResponseHeaders } from './mockHttp'
 import { createScenarioQuota } from './scenarioQuota'
 
 /** The public API hosts that Qoder can use before endpoint election finishes. */
-export const QODER_BOOTSTRAP_HOSTS = ['openapi.qoder.sh', 'api2.qoder.sh'] as const
+export const QODER_BOOTSTRAP_HOSTS = ['openapi.qoder.sh', 'api2.qoder.sh', 'api.qoder.sh'] as const
 
 export interface QoderSurfaceOptions {
   origin: () => string

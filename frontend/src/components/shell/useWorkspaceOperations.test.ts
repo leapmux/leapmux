@@ -18,6 +18,7 @@ import { CleanupWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/wor
 import { DeleteWorkspaceResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_WORKSPACE_MRU, localStorageClearForTests, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createSectionStore } from '~/stores/section.store'
+import { deferred, settle } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/crdtBridge'
 import { readWorkspaceMru } from './workspaceSwitcher'
 
@@ -636,6 +637,81 @@ describe('useWorkspaceOperations archive lifecycle', () => {
     vi.clearAllMocks()
   })
 
+  it('keeps a newer archive snapshot while the second bulk move waits', async () => {
+    const first = deferred<unknown>()
+    const second = deferred<unknown>()
+    mockMoveWorkspace.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const h = bulkHarness(['a', 'b'])
+    const moving = h.ops.unarchiveAll()
+    h.sectionStore.setItems([
+      item('a', 's-archived', 'p0'),
+      item('b', 's-archived', 'p1'),
+    ])
+    first.resolve({})
+    await settle()
+    expect(mockMoveWorkspace).toHaveBeenCalledTimes(2)
+    expect(h.ops.isWorkspaceArchived('a')).toBe(true)
+    second.resolve({})
+    await moving
+    h.dispose()
+  })
+
+  it('skips a queued bulk move when a peer already moved it', async () => {
+    const first = deferred<unknown>()
+    mockMoveWorkspace.mockReturnValueOnce(first.promise)
+    const h = bulkHarness(['a', 'b'])
+    const moving = h.ops.unarchiveAll()
+    h.sectionStore.setItems([
+      item('b', 'custom', 'a'),
+    ])
+    first.resolve({})
+    await moving
+    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
+    expect(h.sectionStore.getSectionForWorkspace('b')).toBe('custom')
+    h.dispose()
+  })
+
+  it('stops a bulk move across reset even with identical sections on login', async () => {
+    const first = deferred<unknown>()
+    const loadSections = vi.fn(async () => {})
+    mockMoveWorkspace.mockReturnValueOnce(first.promise)
+    const h = bulkHarness(['a', 'b'], { loadSections })
+    const sections = [...h.sectionStore.state.sections]
+    const moving = h.ops.unarchiveAll()
+    h.sectionStore.reset()
+    h.sectionStore.setSections(sections)
+    h.sectionStore.setItems([
+      item('b', 's-archived', 'p0'),
+    ])
+    first.resolve({})
+    await moving
+    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
+    expect(loadSections).not.toHaveBeenCalled()
+    expect(h.sectionStore.getSectionForWorkspace('a')).toBeUndefined()
+    expect(h.ops.isWorkspaceLoading('a')).toBe(false)
+    h.dispose()
+  })
+
+  it.each(['active', 'failed'])('skips archive expansion when the refresh result is %s', async (result) => {
+    const first = deferred<unknown>()
+    mockMoveWorkspace.mockReturnValueOnce(first.promise)
+    const expand = vi.fn()
+    const h = bulkHarness([], {
+      onPostArchiveWorkspace: expand,
+      loadSections: async () => {
+        if (result === 'failed')
+          h.sectionStore.setError('failed')
+        else
+          h.sectionStore.setItems([])
+      },
+    })
+    const moving = h.ops.archiveWorkspace('a')
+    first.resolve({})
+    await moving
+    expect(expand).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
   // The Worker fan-out belongs to the HUB. MoveWorkspace nudges
   // every Worker that hosts one of this workspace's tabs inside the call, and
   // the Worker applies the state through the same path its reconcile pass uses.
@@ -693,9 +769,7 @@ describe('useWorkspaceOperations archive lifecycle', () => {
     h.dispose()
   })
 
-  // No event tells this client that another device archived, unarchived or
-  // moved a workspace, so a refusal is how a stale sidebar learns it. The
-  // reload shows the state the Hub holds instead of the one it refused.
+  // A refusal requires a fresh read even when the archive event is delayed.
   it('reloads the sections when the hub refuses an archive', async () => {
     mockMoveWorkspace.mockRejectedValue(new Error('the workspace is already archived'))
     let reloads = 0
@@ -1571,6 +1645,22 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       },
     } as never)
   }
+
+  it('ignores a drag failure after reset and releases the original loading count', async () => {
+    const held = deferred<unknown>()
+    const reload = vi.fn(async () => {})
+    mockMoveWorkspace.mockReturnValueOnce(held.promise)
+    const h = dragHarness(reload)
+    drop(h, 'a', 's-progress', 'c', 's-other')
+    expect(h.ops.isWorkspaceLoading('a')).toBe(true)
+    h.sectionStore.reset()
+    held.reject(new Error('old account'))
+    await settle()
+    expect(h.ops.isWorkspaceLoading('a')).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
+    expect(mockShowWarnToast).not.toHaveBeenCalled()
+    h.dispose()
+  })
 
   it('reorders within a section under the default manual sort', () => {
     const h = dragHarness()

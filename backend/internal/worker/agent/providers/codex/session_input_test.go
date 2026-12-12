@@ -149,7 +149,7 @@ func TestCodexLateTurnStartRejectionMarksTheSharedProcess(t *testing.T) {
 			close(unsubscribed)
 		case "thread/start":
 			reply(agenttest.RPCReply{Result: json.RawMessage(
-				`{"thread":{"id":"new-thread","historyMode":"paginated","ephemeral":false},"model":"gpt-5.4"}`)})
+				`{"thread":{"id":"new-thread","historyMode":"paginated","ephemeral":false},"cwd":"/work","runtimeWorkspaceRoots":["/work"],"model":"gpt-5.4"}`)})
 		default:
 			reply(agenttest.RPCReply{Result: json.RawMessage(`{}`)})
 		}

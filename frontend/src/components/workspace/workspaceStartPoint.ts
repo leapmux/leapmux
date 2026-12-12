@@ -6,23 +6,13 @@ import { localStorageGet, localStorageSet, PREFIX_WORKSPACE_GIT_MODE } from '~/l
 import { basename } from '~/lib/paths'
 
 /**
- * Where a new workspace starts FROM.
- *
- * The section header menu picks one of these and hands it to the New workspace
- * dialog, which turns it into a pre-filled form. The point of the type is that
- * the menu never re-asks what the app already knows: starting a second agent on
- * a repository the user already has open should not mean picking the worker and
- * walking the directory tree again.
- *
- * Two more variants are designed for and NOT implemented: cloning a remote
- * repository, and creating an empty one. Neither has an RPC on any worker or
- * hub service today, so both are backend work. They are named here because the
- * shape has to hold them without a redesign -- see the note on why they cannot
- * be `GitMode` radios below.
+ * The section menu suggests a Worker or an exact checkout. The title dialog
+ * shows a repository suggestion and offers to pin it. The launcher receives
+ * the private location only after the workspace and its layout arrive.
  */
 export type WorkspaceStartPoint
   = | {
-    /** No repository target: the user picks the directory in the dialog. */
+    /** No repository target: the user picks the directory in the launcher. */
     kind: 'directory'
     /**
      * A worker to preselect while still leaving the directory to the user.
@@ -56,17 +46,11 @@ export type WorkspaceStartPoint
   // FUTURE: { kind: 'clone', workerId, remoteUrl, parentDir }
   // FUTURE: { kind: 'init',  workerId, directory }
   //
-  // Why neither can be a sixth `GitMode` radio, which is the obvious-looking
-  // place for them: `useGitPathInfo` computes
-  // `showGitOptions = isGitRepo && (isRepoRoot || isWorktreeRoot)`, and
-  // `GitOptionsLoader` mounts its children only on it. A clone target does not
-  // exist yet and an init target is not a repository, so both report
-  // `isGitRepo=false` and `GitOptions` never renders there at all. `GitFields`
-  // has no wire slot either -- it projects onto seven `OpenAgent`/`OpenTerminal`
-  // proto fields and there is no `clone_url` among them. The slot each needs is
-  // a new dialog COLUMN plus a submit PRELUDE that calls the future RPC and
-  // yields a directory, after which the existing `openAgent` call runs
-  // unchanged.
+  // Clone and init would require Worker operations before launch. Neither
+  // belongs in GitOptions, which requires an existing repository root.
+  // A clone target does not exist yet. An init target has no repository.
+  // Both need their own controls and a Worker RPC to prepare the directory
+  // before the launcher can call openAgent.
 
 /** The `repo` variant alone, for the surfaces that only produce that one. */
 export type WorkspaceRepoStartPoint = Extract<WorkspaceStartPoint, { kind: 'repo' }>
@@ -74,10 +58,7 @@ export type WorkspaceRepoStartPoint = Extract<WorkspaceStartPoint, { kind: 'repo
 /**
  * The storage key a repository's last-used git mode is remembered under.
  *
- * `(workerId, gitToplevel)` on BOTH sides, and that is the whole contract: the
- * menu holds the pair on its start point, and the dialog holds it as
- * `worker.workingDir()` while `pathInfo.showGitOptions()` is true -- which is
- * exactly the guarantee that the path is a repository root or a worktree root.
+ * Both the menu and the launcher use the exact Worker and checkout root.
  *
  * Do NOT key on the repo key (an origin URL) on one side and a path on the
  * other: they are different spaces and every read would miss. Do NOT key on
@@ -90,23 +71,20 @@ export function gitModeStickyKey(workerId: string, gitToplevel: string): string 
   return `${workerId}:${gitToplevel}`
 }
 
-/** What a start point pre-fills in the New workspace dialog. */
+/** Location and Git suggestions for the first tab. */
 export interface WorkspaceStartPointSetup {
-  /** Worker to preselect, or undefined to let the dialog pick. */
+  /** Worker to preselect, or undefined to let the launcher pick. */
   workerId?: string
-  /** Working directory to pre-fill, or undefined for the worker's default. */
+  /** Suggested directory, if the user chose a repository. */
   workingDir?: string
-  /**
-   * Pre-filled git-path snapshot, so `GitOptions` paints on the first render
-   * instead of showing the "Loading branch info" spinner while the probe runs.
-   */
+  /** Last known Git information. The launcher probes the Worker for current values. */
   pathInfoSeed?: GitPathInfoSeed
   /** Key for the remembered git mode, or undefined when nothing is remembered. */
   stickyKey?: string
 }
 
 /**
- * Project a start point onto the dialog's pre-fill.
+ * Derive launcher suggestions from the start point.
  *
  * There is deliberately NO `form` field and no render map. It would be
  * single-valued today, read by nobody, and a second place recording which forms
@@ -151,8 +129,8 @@ export function startPointDialogSetup(sp: WorkspaceStartPoint): WorkspaceStartPo
  * The git mode this repository was last started with, or undefined when
  * nothing is remembered (or what is remembered no longer identifies a mode).
  *
- * The menu shows it as the row's detail, and the dialog opens on it. Both read
- * THIS function, so the row cannot promise a mode the dialog then does not
+ * The menu shows it in the row and the launcher selects it. Both read
+ * THIS function, so the row cannot promise a mode the launcher does not
  * select.
  */
 export function readStickyGitMode(stickyKey: string | undefined): GitMode | undefined {
@@ -166,7 +144,7 @@ export function readStickyGitMode(stickyKey: string | undefined): GitMode | unde
  *
  * Called on a SUCCESSFUL submit only: a mode the user selected and then
  * abandoned is not what they work with, and remembering it would seed the next
- * dialog from a decision that was cancelled.
+ * launcher from a decision that was cancelled.
  */
 export function rememberStickyGitMode(stickyKey: string | undefined, mode: GitMode): void {
   if (!stickyKey)

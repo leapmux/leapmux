@@ -122,16 +122,8 @@ function makeProps() {
     termOps: {
       handleOpenTerminal: vi.fn(),
     },
-    newAgentDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
-    newTerminalDialog: {
-      open: vi.fn(),
-      close: vi.fn(),
-      value: () => null,
-    },
+    openAgentDraft: vi.fn(),
+    openTerminalDraft: vi.fn(),
     newWorkspaceDialog: {
       open: vi.fn(),
       close: vi.fn(),
@@ -326,15 +318,15 @@ describe('useShortcuts', () => {
       renderShortcuts(props)
 
       executeCommand('app.newAgent')
-      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({})
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'agent' })
       expect(props.agentOps.handleOpenAgent).not.toHaveBeenCalled()
 
       executeCommand('app.newAgentDialog')
       expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
-      expect(props.newAgentDialog.open).not.toHaveBeenCalled()
+      expect(props.openAgentDraft).not.toHaveBeenCalled()
     })
 
-    it('makes newTerminal and newTerminalDialog a no-op', () => {
+    it('retains terminal mode through workspace creation', () => {
       const props = makeNoWorkspaceProps()
 
       renderShortcuts(props)
@@ -343,8 +335,9 @@ describe('useShortcuts', () => {
       executeCommand('app.newTerminalDialog')
 
       expect(props.termOps.handleOpenTerminal).not.toHaveBeenCalled()
-      expect(props.newTerminalDialog.open).not.toHaveBeenCalled()
-      expect(props.newWorkspaceDialog.open).not.toHaveBeenCalled()
+      expect(props.openTerminalDraft).not.toHaveBeenCalled()
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledTimes(2)
+      expect(props.newWorkspaceDialog.open).toHaveBeenCalledWith({ mode: 'terminal' })
     })
   })
 

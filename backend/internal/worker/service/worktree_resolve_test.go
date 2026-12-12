@@ -270,3 +270,17 @@ func TestTerminalLaunchRechecksTheSelectedWorktreeBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestPlannedWorktreeKeepsAdditionalDirectory(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	root := initRepo(t)
+	plan, err := svc.validateGitMode(t.Context(), root, createWorktreeSetup("with-extra", ""))
+	require.NoError(t, err)
+	extra := pathutil.Canonicalize(t.TempDir())
+	dirs := agentDirectories{WorkingDir: plan.PlannedWorkingDir, AdditionalDirs: []string{extra}}
+	require.NoError(t, dirs.checkPlannedPrimary())
+	require.Equal(t, []string{extra}, dirs.AdditionalDirs)
+	require.NoError(t, os.Rename(extra, extra+"-moved"))
+	require.Error(t, dirs.checkPlannedPrimary())
+}

@@ -1,3 +1,4 @@
+import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -28,6 +29,7 @@ import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
 import { createControlStore } from '~/stores/control.store'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
@@ -169,6 +171,10 @@ vi.mock('~/components/chat/AgentEditorPanel', async (importOriginal) => {
     },
   }
 })
+
+vi.mock('./TabLauncher', () => ({
+  TabLauncher: () => <div data-testid="tab-launcher" />,
+}))
 
 vi.mock('./agentInputQueueOperations', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./agentInputQueueOperations')>()
@@ -313,6 +319,7 @@ type RendererSetup = ReturnType<typeof createTestTabStores> & {
 }
 
 interface RenderRendererOptions {
+  launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
   onOpenBrowserTab?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenBrowserTab']>
@@ -460,19 +467,14 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         closingTabKeys: () => new Set(),
       },
       newTab: {
+        ...(options.launcher
+          ? { launcher: options.launcher }
+          : {}),
         newAgentLoadingProvider: () => null,
         newTerminalLoading: () => false,
         newShellLoading: () => false,
-        newAgentDialog: {
-          open: options.onNewAgentAdvanced ?? (() => {}),
-          close: () => {},
-          value: () => null,
-        },
-        newTerminalDialog: {
-          open: options.onNewTerminalAdvanced ?? (() => {}),
-          close: () => {},
-          value: () => null,
-        },
+        openAgentDraft: options.onNewAgentAdvanced ?? (() => {}),
+        openTerminalDraft: options.onNewTerminalAdvanced ?? (() => {}),
         openBrowser: options.onNewBrowser ?? (() => {}),
         ...(options.onlineWorkerIds
           ? { onlineWorkerIds: options.onlineWorkerIds }
@@ -1057,14 +1059,28 @@ describe('TileRenderer browser panes', () => {
     expect(onNewBrowser).toHaveBeenCalledOnce()
   })
 
-  it('opens a Browser tab from an empty tile', async () => {
+  it('leaves a real terminal mounted and inert while a draft is selected', () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
-    const onNewBrowser = vi.fn()
-    renderRenderer(s, tileId, { onNewBrowser })
-    fireEvent.click(await screen.findByTestId('empty-tile-open-browser'))
-    expect(onNewBrowser).toHaveBeenCalledOnce()
-    expect(s.layoutStore.focusedTileId()).toBe(tileId)
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const tab = s.addTerminal('terminal', tileId)
+    s.selection.setActive(tab)
+    const launcher = {
+      drafts,
+      blocked: () => undefined,
+      bind: vi.fn(),
+      confirmation: () => undefined,
+    } as unknown as Launcher
+    renderRenderer(s, tileId, { launcher })
+    const terminal = screen.getByTestId('terminal-view')
+    drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    expect(terminal.isConnected).toBe(true)
+    expect(terminal.closest('[hidden]')).not.toBeNull()
+    expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
+    drafts.selectReal(tileId)
+    expect(screen.getByTestId('terminal-view')).toBe(terminal)
+    expect(terminal.closest('[hidden]')).toBeNull()
   })
 
   it('tells the pane that an archived workspace takes no action', async () => {

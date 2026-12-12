@@ -7,7 +7,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, sqliteTextLiteral } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { withNativeWorker } from './helpers/nativeWorker'
-import { expectToastRecorded } from './helpers/toast'
+import { expectToastRecorded, getRecordedToasts } from './helpers/toast'
 import { armTurnEndSound, expectDoorbellCount, observeSettledReceipts, sendToolUsingTurn, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import { branchGroupRow, clickBranchMenuItem, loginViaToken, openWorkspace, tabById, workspaceChildren } from './helpers/ui'
 import { waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
@@ -289,7 +289,10 @@ test('keeps the checkout with unconfirmed File cleanup and removes an independen
     await expect(dialog).toBeHidden()
     await expect(tabById(page, child.id)).toHaveCount(0)
     await expect(tabById(page, parent.id)).toHaveCount(0)
-    await expectToastRecorded(page, `The Worker refused to remove ${linked}. a tab that uses this checkout is still stopping`)
+    await expect.poll(async () => (await getRecordedToasts(page)).some(({ message }) =>
+      message.includes(linked) && message.includes(parent.id) && message.includes(child.id)
+      && message.includes('The Worker refused to remove') && message.includes('a tab that uses this checkout is still stopping'),
+    )).toBe(true)
     await waitForPathDeleted(independent)
     expect(readFileSync(filePath, 'utf8')).toBe(fileContents)
     expect(branchExists(repository, 'proof-linked')).toBe(true)

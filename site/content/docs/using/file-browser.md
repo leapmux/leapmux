@@ -17,7 +17,9 @@ The file viewer is strictly read-only. You can inspect, quote, mention, and down
 
 {{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="The right-hand Files sidebar filters modified files and opens unified or split diffs beside your agents." >}}
 
-The **Files** panel always tracks the **active tab**, updating automatically when you switch tabs, Workers, or directories. While a new tab is still creating a worktree, the panel displays `Starting…` until the directory exists.
+**Files** follows the active tab. For an agent with additional folders, use the root selector to switch **Files** and **Diff** together. This changes what you inspect in this tab. The agent's primary folder, terminal location and Git actions stay the same.
+
+During worktree creation the panel shows **Starting…** until the directory exists. A draft without a confirmed location shows **Choose a folder**. Use **Inspect changes** on a pinned checkout to view files without opening a process.
 
 ### Header controls
 
@@ -66,6 +68,7 @@ Opening a file from a git filter picks its initial viewer mode automatically:
 
 ## Viewing files
 
+To retrieve files from a closed Scratch agent, select its Worker in **Agent**, open **Previous Scratch folders**, select the retained path and open the tab. Use **Files** to browse the folder or save files.
 Use **Open as child…** in a file's context menu to choose its parent tab. Open the same file under a different parent or in a different diff mode when you want a separate tab.
 
 Clicking a file opens it as a tab in the focused tile (or activates the existing tab if already open on that Worker). File tab paths sync across your devices over the encrypted Worker channel; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices).

@@ -6,9 +6,8 @@ import type { TabBusyProbe, TabBusyReason } from './tabBusyProbe'
 import type { CommitTabTopologyDeps } from './tabCloseTopology'
 import type { TabContext } from './tabContext'
 import type { useAgentOperations } from './useAgentOperations'
-import type { PayloadOpenOrigin, TabCreationCoordinator } from './useTabCreation'
+import type { PayloadOpenOrigin, TabCreationCoordinator, TabCreationOrigin } from './useTabCreation'
 import type { useTerminalOperations } from './useTerminalOperations'
-import type { NewBrowserTabChoice } from '~/components/browser/NewBrowserTabDialog'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { LastTabCloseChoice, LastTabConfirmState } from '~/components/shell/LastTabCloseDialog'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
@@ -16,29 +15,36 @@ import type { BrowserArtifactDocumentSchema } from '~/generated/proto/leapmux/v1
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { createChatStore } from '~/stores/chat.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
+import type { DraftTab } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { equals } from '@bufbuild/protobuf'
 import { batch, createSignal } from 'solid-js'
 import { userCRDTClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
-import { workerGit } from '~/api/workerRpc'
+import { workerAgent, workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { reportWorktreeRemoval, warnWorktreeUnreachable } from '~/components/shell/closeResultToast'
 import { closeTabOnWorker, KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { InspectLastTabCloseResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { createDialogState, createUpdatableDialogState } from '~/hooks/createDialogState'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
 import { planTabClose } from '~/lib/crdt/tabHierarchy'
+import { formatErrorMessage } from '~/lib/errors'
+import { createLogger } from '~/lib/logger'
 import { browserTabPayload } from '~/lib/tabPayload'
 import { MAX_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isPayloadBackedTabType } from '~/stores/tab.types'
 import { emitRemoveTab, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
+import { lastTabStatus } from './lastTabStatus'
 import { commitTabTopology, refreshCloseState } from './tabCloseTopology'
 import { focusTile, removeEmptyFloatingWindow } from './tileLifecycle'
 import { usePayloadTabOpen } from './usePayloadTabOpen'
@@ -48,6 +54,7 @@ import { useWorktreeCloseReview } from './useWorktreeCloseReview'
 export type { ActiveCloseTree, StructuralClose, StructuralClosePlan, WorktreeTabReview } from './tabCloseTopology'
 
 interface UseTabOperationsOpts {
+  pins?: Pick<CheckoutPinsStore, 'forWorkspace' | 'preparePin' | 'retryPinEdit' | 'hasPin'> | undefined
   creation: TabCreationCoordinator
   view: TabView
   metadata: TabMetadataStore
@@ -74,11 +81,8 @@ interface UseTabOperationsOpts {
    * from reaching the path that retires a tab.
    */
   workerOnlineState: (workerId: string) => boolean | undefined
-  /**
-   * The Workers of the account that the hub reports online. With more than one,
-   * a new Browser tab asks where it runs (see `requestBrowserOpen`).
-   */
-  onlineWorkerIds: () => readonly string[]
+  openBrowserDraft: (target: NewTabTarget) => void
+  onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
   /** Answers "would closing this tab interrupt running work". */
   busyProbe: Pick<TabBusyProbe, 'probe' | 'checkMany'>
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
@@ -125,12 +129,26 @@ export type BrowserOpen
     networkWorkerId?: never
   }
 
-/** Where the New browser tab dialog starts: the target of the Browser item. */
-export interface NewBrowserTabDialogState {
-  hostWorkerId: string
-  /** The target's working directory, which applies on `hostWorkerId` only. */
-  workingDir: string
-  origin: PayloadOpenOrigin
+const log = createLogger('useTabOperations')
+
+// A close can precede ListAgents hydration after a reload. The extra read
+// supplies only the retained path and must never affect permission to close.
+async function retainedScratchPath(tab: Tab) {
+  if (tab.type !== TabType.AGENT || !tab.workerId)
+    return undefined
+  if (tab.scratchId !== undefined)
+    return tab.scratchId ? tab.workingDir : undefined
+  try {
+    const result = await workerAgent.listAgents(tab.workerId, {
+      tabIds: [tab.id],
+    })
+    const agent = result.agents.find(row => row.id === tab.id && row.workerId === tab.workerId)
+    return agent?.scratchId ? agent.workingDir : undefined
+  }
+  catch (error) {
+    log.warn('Cannot read the retained Scratch path before closing the agent', error)
+    return undefined
+  }
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -154,9 +172,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   const lastTabConfirmDialog = createUpdatableDialogState<LastTabConfirmState>()
   // Keyed <Show>, unlike lastTabConfirm: this payload is never patched in place.
   const busyTabConfirmDialog = createDialogState<BusyTabConfirmState>()
-  // Keyed as well: another target remounts the dialog.
-  const newBrowserTabDialog = createDialogState<NewBrowserTabDialogState>()
-
   /**
    * "A tab rename is open", per tile.
    *
@@ -278,7 +293,95 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     status: InspectLastTabCloseResponse,
     busyReason: TabBusyReason | null,
   ): Promise<LastTabCloseChoice> => {
-    return new Promise((resolve) => {
+    const tab = view.getById(tabType, tabId)
+    const pins = opts.pins
+    const path = status.worktreePath || status.repoRoot
+    const id = tab?.workspaceId
+    const existing = id && pins?.forWorkspace(id).find(p => p.state === 'ready' && p.workerId === workerId && p.path === path)
+    return new Promise((finish) => {
+      let pending = false
+      let ended = false
+      let batchId: string | undefined
+      let pinId = existing ? existing.pinId : undefined
+      const resolve = (choice: LastTabCloseChoice) => {
+        if (ended || (choice.kind !== 'cancel' && (pending || batchId)))
+          return
+        ended = true
+        finish(choice)
+      }
+      const current = () => !ended && lastTabConfirmDialog.value()?.resolve === resolve
+      const keep = async (pin: boolean) => {
+        if (!current() || pending || !id || !pins)
+          return
+        if (!pin && !batchId && !pinId) {
+          resolve({ kind: 'close-anyway' })
+          lastTabConfirmDialog.close()
+          return
+        }
+        pending = true
+        lastTabConfirmDialog.update({ pinPending: true, pinError: undefined })
+        try {
+          if (batchId) {
+            const result = await pins.retryPinEdit(batchId)
+            if (!current())
+              return
+            if (result.kind === 'unknown')
+              throw new Error('The Hub has not confirmed the pin change.')
+            batchId = undefined
+            lastTabConfirmDialog.update({ retryBatchId: undefined })
+            if (result.kind === 'rejected') {
+              pinId = undefined
+              throw new Error('The Hub refused the pin.')
+            }
+          }
+          if (!pinId) {
+            const result = await pins.preparePin(id, workerId, path, current)
+            if (!current() || result.kind === 'cancelled')
+              return
+            pinId = result.pinId
+            if (result.kind === 'unknown') {
+              batchId = result.batchId
+              lastTabConfirmDialog.update({ retryBatchId: batchId })
+              throw new Error('The Hub has not confirmed the pin change.')
+            }
+          }
+          const reviewed = lastTabConfirmDialog.value()!
+          const fresh = await workerGit.inspectLastTabClose(workerId, {
+            tab: { tabId, tabType },
+          })
+          if (!current())
+            return
+          if (!pins.hasPin(id, pinId)) {
+            pinId = undefined
+            lastTabConfirmDialog.update({ alreadyPinned: false })
+            throw new Error('The checkout is no longer pinned. Review your choice.')
+          }
+          lastTabConfirmDialog.update({ alreadyPinned: true })
+          const live = view.getById(tabType, tabId)
+          if (live?.workspaceId !== id || live.workerId !== workerId || !fresh.shouldPrompt || (fresh.worktreePath || fresh.repoRoot) !== path)
+            throw new Error('The tab or checkout changed. Cancel and review the close again.')
+          if (!equals(InspectLastTabCloseResponseSchema, reviewed, fresh)) {
+            lastTabConfirmDialog.update(lastTabStatus(fresh))
+            throw new Error('The checkout changed. Review the new status before closing.')
+          }
+          pending = false
+          resolve({ kind: 'close-anyway' })
+          lastTabConfirmDialog.close()
+        }
+        catch (error) {
+          if (current()) {
+            lastTabConfirmDialog.update({
+              pinError: formatErrorMessage(error, 'Could not pin this checkout'),
+            })
+          }
+        }
+        finally {
+          pending = false
+          if (current())
+            lastTabConfirmDialog.update({ pinPending: false })
+        }
+      }
+      lastTabConfirmDialog.value()?.resolve({ kind: 'cancel' })
       lastTabConfirmDialog.open({
         ...status,
         workerId,
@@ -286,6 +389,9 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         tabType,
         busyReason,
         resolve,
+        ...(pins && path && id
+          ? { keep, alreadyPinned: !!existing }
+          : {}),
       })
     })
   }
@@ -583,6 +689,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     let worktree: WorktreeCloseChoice = KEEP_WORKTREE
     // Hoisted out of the try because the outcome report below needs it after
     // the block, and `status` is scoped inside.
+    let scratchPath: string | undefined
     let trackedAtInspect = false
     try {
       const workerId = tab.workerId ?? ''
@@ -590,14 +697,18 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       // second round trip would double the click-to-dialog latency on every
       // terminal close. The busy probe fails open on its own, so it needs no
       // branch in the catch below.
-      const [status, busyReason] = await Promise.all([
+      const [status, busyReason, retained] = await Promise.all([
         workerGit.inspectLastTabClose(workerId, {
           tab: { tabType: tab.type, tabId: tab.id },
         }),
         closeOpts?.skipBusyConfirm
           ? Promise.resolve(null)
           : opts.busyProbe.probe(tab),
+        opts.onScratchClosed && topology && opts.workerOnlineState(workerId) === true
+          ? retainedScratchPath(tab)
+          : undefined,
       ])
+      scratchPath = retained
       trackedAtInspect = Boolean(status.worktreeId)
       // The two prompts are mutually exclusive, and the worktree one wins: a
       // single click must not answer two dialogs. But it wins by ABSORBING the
@@ -683,6 +794,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         showWarnToast(outcome.error)
         return false
       }
+      if (outcome.isCurrent() && scratchPath && tab.workerId)
+        opts.onScratchClosed?.(tab.workspaceId, tab.workerId, scratchPath)
       if (worktree.action === WorktreeAction.REMOVE)
         reportWorktreeRemoval(await outcome.results.get(tab.id), trackedAtInspect)
       return true
@@ -772,7 +885,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           docKey ?? '',
         ])
       : JSON.stringify([url, networkWorkerId])
-    payloadOpen.persistPayloadTab({
+    void payloadOpen.persistPayloadTab({
       key,
       workerId: open.hostWorkerId,
       payload: browserTabPayload({
@@ -792,56 +905,30 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     })
   }
 
-  /**
-   * Open the Browser tab that the New browser tab dialog chose. The target's
-   * working directory is a path on its own Worker, so a tab that runs on
-   * another Worker gets none.
-   */
-  const openBrowserFromDialog = (state: NewBrowserTabDialogState, choice: NewBrowserTabChoice) => {
-    handleBrowserOpen({
-      ...choice,
-      workingDir: choice.hostWorkerId === state.hostWorkerId
-        ? state.workingDir
-        : '',
-    }, state.origin)
+  const requestBrowserOpen = (target?: NewTabTarget) => {
+    const location = browserOpenContext(target)
+    opts.openBrowserDraft({
+      ...target,
+      ...location,
+    })
   }
 
-  /**
-   * The Browser item of a new-tab menu: open a Browser tab at once, or the New
-   * browser tab dialog when there is a choice to make. The dialog shows when
-   * the account has more than one online Worker, so the user chooses where the
-   * browser runs and whose network it reaches.
-   *
-   * `target` says WHERE the browser runs by default, as it does for a new agent
-   * or terminal: the branch and repository menus pass their checkout, and the
-   * tab bar and the empty tile omit it. Without one the tab follows the current
-   * tab context, then the most recently used tab of the active workspace. In
-   * an empty workspace it uses the first online Worker.
-   */
-  const requestBrowserOpen = (target?: NewTabTarget) => {
-    const ctx = browserOpenContext(target)
-    const onlineWorkerIds = opts.onlineWorkerIds()
-    const hostWorkerId = ctx.workerId || onlineWorkerIds[0]
-    if (!hostWorkerId) {
-      showWarnToast('Cannot open a browser tab: no Worker is online.')
-      return
-    }
-    let origin: PayloadOpenOrigin | undefined
-    try {
-      origin = opts.creation.capturePayloadOpenOrigin(getActiveWorkspaceId() ?? '')
-    }
-    catch (error) {
-      showWarnToast('Cannot open a browser tab', error)
-      return
-    }
-    if (!origin)
-      return
-    const dialog: NewBrowserTabDialogState = { hostWorkerId, workingDir: ctx.workingDir, origin }
-    if (onlineWorkerIds.length > 1) {
-      newBrowserTabDialog.open(dialog)
-      return
-    }
-    handleBrowserOpen({ hostWorkerId, workingDir: ctx.workingDir }, origin)
+  const submitBrowserDraft = (draft: DraftTab, origin: TabCreationOrigin) => {
+    const form = draft.forms.browser
+    return opts.creation.registerPayload({
+      ...origin,
+      request: {
+        checkoutPinId: form.checkoutPinId,
+        payload: browserTabPayload({
+          url: form.url || 'about:blank',
+          workingDir: form.workingDir,
+          boundAgentId: '',
+          networkWorkerId: form.networkWorkerId === form.workerId
+            ? ''
+            : form.networkWorkerId,
+        }),
+      },
+    })
   }
 
   return {
@@ -852,7 +939,6 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     closeTabTree: treeClose.closeTabTree,
     closeReviewedWorktree: worktreeClose.closeReviewedWorktree,
     captureWorktreeTabReview: worktreeClose.captureWorktreeTabReview,
-    newBrowserTabDialog,
     handleTabSelect,
     handleTabClose,
     closeTabWithAction,
@@ -870,7 +956,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     handleChatImageOpen: payloadOpen.handleChatImageOpen,
     requestBrowserOpen,
     handleBrowserOpen,
-    openBrowserFromDialog,
+    submitBrowserDraft,
     setIsTabEditing: (tileId: string, fn: () => boolean): (() => void) => {
       tabEditingByTile.set(tileId, fn)
       return () => {

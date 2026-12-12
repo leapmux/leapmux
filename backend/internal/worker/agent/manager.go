@@ -313,6 +313,9 @@ func (m *Manager) startAgent(ctx context.Context, opts Options, sink ProviderSer
 	if !ok {
 		return nil, fmt.Errorf("unsupported agent provider: %v", opts.AgentProvider)
 	}
+	if err := reg.Directories.Validate(opts.Session.Kind, opts.AdditionalDirs); err != nil {
+		return nil, err
+	}
 	return m.startAgentWith(ctx, opts, sink, reg.Start, background)
 }
 

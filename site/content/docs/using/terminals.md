@@ -25,11 +25,11 @@ New terminals receive a generated title (`Terminal <Name>`) that updates automat
 
 ## Opening a terminal
 
-- **Quick open (`⌘T` / `Ctrl+T` or the tab-bar terminal icon):** When an active tab already establishes a Worker and working directory, opens a terminal immediately in that directory using the Worker's default shell. Otherwise opens the full dialog.
-- **Specific shell (`+` tab-bar menu):** Under **Terminals**, pick any shell installed on the current Worker (the default is marked **(default)**) to open it immediately, or choose **New terminal...**.
-- **Full dialog (`⇧⌘T` / `Ctrl+Shift+T`):** Opens **New terminal** to choose every option explicitly.
+Press `⌘T` / `Ctrl+T` or click the terminal icon for a shell in the active tab's directory. You can pick a specific shell from the menu beside **+**. If the Worker or folder is unknown, LeapMux opens the launcher.
 
-{{< screenshot src="new-terminal-dialog" alt="LeapMux New terminal dialog showing Worker, Shell with default marker, Title, Working Directory tree, and Git options" caption="The New terminal dialog selects a Worker, shell binary, working directory, title, and optional git branch or worktree." >}}
+Click **+** and choose **Terminal**, or press `⇧⌘T` / `Ctrl+Shift+T`. Choose a Worker, a shell and a working folder. Expand **Options** for the title and parent. Review any Git action, then click **Open terminal**. Changing directories inside the shell leaves its launch checkout unchanged.
+
+{{< screenshot src="new-terminal-dialog" alt="Terminal launcher with a Worker, shell and working folder" caption="Review the directory and shell before selecting Open terminal." >}}
 
 | Field | What it does |
 | --- | --- |

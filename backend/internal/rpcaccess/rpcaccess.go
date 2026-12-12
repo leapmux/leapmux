@@ -30,6 +30,9 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure ||
+		procedure == leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure
 }
 

@@ -84,7 +84,7 @@ func TestReviewedPrimaryDeletionKeepsTheSnapshotErrorBeforeTheBranchList(t *test
 	repo := initRepo(t)
 	installGitFailureProgram(t, "snapshot")
 	svc, _, _ := setupTestService(t)
-	_, err := svc.inspectReviewedBranchDeletion(t.Context(), channel.LocalAgentCaller(svc.RegisteredBy()), repo)
+	_, err := svc.inspectReviewedBranchDeletion(t.Context(), channel.LocalAgentCaller(svc.RegisteredBy()), repo, nil)
 	require.ErrorContains(t, err, "status refused")
 	assert.NotContains(t, err.Error(), "branch list refused")
 }

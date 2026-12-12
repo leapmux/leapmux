@@ -8,7 +8,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createSignal } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { workerAgent, workerGit } from '~/api/workerRpc'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
 import { worktreeRemovalForceReasons } from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedPushOutcome } from '~/generated/proto/leapmux/v1/git_pb'
@@ -27,6 +27,7 @@ import {
   hasUnreviewableMember,
   inspectCheckoutSet,
   refreshCloseState,
+  reportCloseRequest,
   sameCheckoutReview,
   startCheckoutRemoval,
   topologyTabs,
@@ -286,9 +287,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           }
           setCloseTree(null)
           if (removals.length) {
-            showInfoToast(`Closed ${current.tabs.length} ${current.tabs.length === 1
-              ? 'tab'
-              : 'tabs'}.`)
+            reportCloseRequest(outcome)
             // The Worker waits for the closing tabs, so the guard against a
             // second tree close is released once the Hub committed this one.
             if (outcome.isCurrent()) {
@@ -299,6 +298,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
                   row.review.removalSelectionId,
                   [...row.review.tabs],
                   worktreeRemovalForceReasons(row.review.worktreeRemovalVerdict).length > 0,
+                  outcome,
                 )
               }
             }

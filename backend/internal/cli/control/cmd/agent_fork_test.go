@@ -16,6 +16,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
@@ -49,6 +50,19 @@ func startForkIPC(t *testing.T, hubFn func(string, []byte) (proto.Message, error
 	t.Helper()
 	startSpawnIPC(t, &recordingHub{}, &codedWorkerDispatcher{fn: workerFn}, func(r *controlipc.Router) {
 		r.Hub = &phase3bHub{fn: hubFn}
+		r.CrossWorker = &terminalPSCrossWorker{call: func(_ context.Context, target string, _ userid.UserID, req *leapmuxv1.InnerRpcRequest) ([]byte, error) {
+			if target != "worker-B" {
+				return nil, assert.AnError
+			}
+			msg, err := workerFn(req.GetMethod(), req.GetPayload())
+			if err != nil {
+				return nil, err
+			}
+			if resp, ok := msg.(*leapmuxv1.OpenAgentResponse); ok {
+				resp.Agent.WorkerId = target
+			}
+			return proto.Marshal(msg)
+		}}
 	})
 	t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
 }
@@ -86,13 +100,15 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 			},
 			func(method string, body []byte) (proto.Message, error) {
 				switch method {
+				case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+					return &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, SupportsAdditionalDirs: true, SupportsAdditionalDirsOnFork: true}}}, nil
 				case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 					return &leapmuxv1.ListAgentsResponse{
 						Agents: []*leapmuxv1.AgentInfo{{
-							Id:            srcID,
-							Title:         "Source",
-							WorkerId:      "worker-A",
-							WorkingDir:    "/repo/source",
+							Id:         srcID,
+							Title:      "Source",
+							WorkerId:   "worker-A",
+							WorkingDir: "/repo/source", AdditionalDirs: []string{"/private"},
 							AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 						}},
 					}, nil
@@ -116,6 +132,18 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		)
 	}
 
+	t.Run("only explicit additional directories reach each fork", func(t *testing.T) {
+		var captured []*leapmuxv1.OpenAgentRequest
+		makeEnv(t, &captured)
+		runControl(t, "agent", "fork", srcID, "--scratch").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "fork", srcID, "--add-dir", "/other", "--no-focus").Data(t)
+		runControl(t, "agent", "fork", srcID, "--fresh", "--worker", "worker-B", "--scratch", "--no-focus").Data(t)
+		require.Len(t, captured, 2)
+		require.Equal(t, []string{"/other"}, captured[0].GetAdditionalDirs())
+		require.Empty(t, captured[1].GetAdditionalDirs())
+		require.Empty(t, captured[1].GetWorkingDir())
+		require.True(t, captured[1].GetScratch())
+	})
 	t.Run("use-worktree path clears inherited source WorkingDir", func(t *testing.T) {
 		var captured []*leapmuxv1.OpenAgentRequest
 		makeEnv(t, &captured)

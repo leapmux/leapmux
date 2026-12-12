@@ -10,7 +10,7 @@ import { procedureOf } from '../../src/lib/rpcProcedure'
 import { testKeyPinHex } from '../../src/test-support/keyPins'
 import { test } from './fixtures'
 import { readEntry, writeEntry } from './helpers/storage'
-import { expectKeyMaterialPresentation, loginViaToken, openNewTerminalDialog, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
+import { expectKeyMaterialPresentation, loginViaToken, openTerminalLauncher, openWorkspace, waitForWorkspaceReady } from './helpers/ui'
 
 /**
  * The stored key-pins key for the signed-in account.
@@ -189,8 +189,8 @@ test.describe('Key Pinning', () => {
     await expect(dialog).not.toBeVisible()
 
     // The terminal dialog tries to load shells from the Worker.
-    await openNewTerminalDialog(page)
-    await expect(page.getByRole('dialog', { name: 'New terminal' })).toContainText('Worker public key rejected by user')
+    await openTerminalLauncher(page)
+    await expect(page.locator('[data-testid="tab-launcher"]:visible')).toContainText('Worker public key rejected by user')
     expect(openRequests).toHaveLength(0)
 
     const unchangedPin = await getKeyPin(page, account, workerId)

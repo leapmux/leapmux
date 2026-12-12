@@ -152,6 +152,8 @@ message LayoutWorkspaceChange {
 
 message CreateWorkspaceRequest {
   string title = 1;
+  string section_id = 2;
+  string request_id = 3;
 }
 
 message CreateWorkspaceResponse {

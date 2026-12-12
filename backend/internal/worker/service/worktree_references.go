@@ -21,15 +21,42 @@ import (
 )
 
 type liveWorktreeTab struct {
-	key        ownedTabKey
-	workingDir string
-	linkDir    string
-	err        error
+	additionalDirs []string
+	key            ownedTabKey
+	workingDir     string
+	linkDir        string
+	err            error
+}
+
+const secondaryCheckoutBlock = "an agent uses this checkout as an additional directory. Close that agent before removing the checkout"
+
+func (tab liveWorktreeTab) referenceDirs() []string {
+	dirs := []string{tab.workingDir}
+	if tab.linkDir != tab.workingDir {
+		dirs = append(dirs, tab.linkDir)
+	}
+	return append(dirs, tab.additionalDirs...)
+}
+
+func (tab liveWorktreeTab) touchesCheckout(matched map[string]bool) bool {
+	if matched[tab.workingDir] || matched[tab.linkDir] {
+		return true
+	}
+	for _, dir := range tab.additionalDirs {
+		if matched[dir] {
+			return true
+		}
+	}
+	return false
+}
+
+func (tab liveWorktreeTab) secondaryOnly(matched map[string]bool) bool {
+	return !matched[tab.workingDir] && !matched[tab.linkDir] && tab.touchesCheckout(matched)
 }
 
 // liveWorktreeTabs reads one snapshot of all tab types and both payload directories.
 func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, error) {
-	rows, err := svc.Queries.ListLiveTabWorkingDirs(ctx)
+	rows, err := svc.Queries.ListLiveTabWorkingDirs(ctx, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	if err != nil {
 		return nil, err
 	}
@@ -41,6 +68,9 @@ func (svc *Service) liveWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, er
 		tab := liveWorktreeTab{
 			key:        newOwnedTabKey(row.TabType, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
+		}
+		if row.TabType == leapmuxv1.TabType_TAB_TYPE_AGENT {
+			tab.additionalDirs, tab.err = decodeAdditionalDirs(row.AdditionalDirs)
 		}
 		if row.TabType == leapmuxv1.TabType_TAB_TYPE_FILE || row.TabType == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			payload, err := decodeTabPayload(row.Payload)
@@ -347,7 +377,7 @@ func relativeNestedGitPath(top, nested string) string {
 	return filepath.ToSlash(rel)
 }
 
-func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.UserID, path string) ([]*leapmuxv1.TabIdent, error) {
+func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.UserID, path string) (*leapmuxv1.InspectWorktreeRemovalResponse, error) {
 	info, err := queryGitPathInfo(ctx, path)
 	if err != nil {
 		return nil, err
@@ -373,13 +403,15 @@ func (svc *Service) inspectWorktreeLiveTabs(ctx context.Context, owner userid.Us
 	if err := errors.Join(err, observation.blocked); err != nil {
 		return nil, err
 	}
-	var tabs []*leapmuxv1.TabIdent
+	response := &leapmuxv1.InspectWorktreeRemovalResponse{}
 	for _, tab := range owned {
 		if observation.matched[tab.workingDir] || observation.matched[tab.linkDir] {
-			tabs = append(tabs, &leapmuxv1.TabIdent{TabId: tab.key.tabID, TabType: tab.key.tabType})
+			response.LiveTabs = append(response.LiveTabs, &leapmuxv1.TabIdent{TabId: tab.key.tabID, TabType: tab.key.tabType})
+		} else if tab.secondaryOnly(observation.matched) {
+			response.BlockedReason = secondaryCheckoutBlock
 		}
 	}
-	return tabs, nil
+	return response, nil
 }
 
 func (svc *Service) retiringWorktreeTabs(ctx context.Context) ([]liveWorktreeTab, error) {
@@ -398,6 +430,9 @@ func (svc *Service) retiringWorktreeTabs(ctx context.Context) ([]liveWorktreeTab
 		tab := liveWorktreeTab{
 			key:        newOwnedTabKey(kind, row.TabID, row.UserID),
 			workingDir: row.WorkingDir, linkDir: row.WorkingDir,
+		}
+		if kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+			tab.additionalDirs, tab.err = decodeAdditionalDirs(row.AdditionalDirs)
 		}
 		if kind == leapmuxv1.TabType_TAB_TYPE_FILE || kind == leapmuxv1.TabType_TAB_TYPE_BROWSER {
 			payload, err := decodeTabPayload(row.Payload)
@@ -424,7 +459,7 @@ func worktreeReferenceDirs(tabs []liveWorktreeTab) ([]string, error) {
 		if tab.err != nil {
 			return nil, tab.err
 		}
-		dirs = append(dirs, tab.workingDir, tab.linkDir)
+		dirs = append(dirs, tab.referenceDirs()...)
 	}
 	return dirs, nil
 }

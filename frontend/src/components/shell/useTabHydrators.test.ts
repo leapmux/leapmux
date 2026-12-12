@@ -78,6 +78,8 @@ function agentInfo(id: string, over: Record<string, unknown> = {}) {
     workerId: 'w1',
     title: 'Agent Olivia',
     workingDir: '/repo',
+    additionalDirs: [],
+    scratchId: '',
     agentProvider: 1,
     status: AgentStatus.ACTIVE,
     agentSessionId: '',
@@ -309,7 +311,9 @@ describe('useTabHydrators', () => {
     it('writes the fetched fields onto the tab', async () => {
       mockListAgents.mockResolvedValue({
         agents: [
-          agentInfo('a1'),
+          agentInfo('a1', {
+            additionalDirs: ['/next', '/other'],
+          }),
         ],
         verdicts: [],
       })
@@ -322,6 +326,8 @@ describe('useTabHydrators', () => {
       await flush()
       await flush()
 
+      expect(s.view.getAgentTab('a1')?.additionalDirs).toEqual(['/next', '/other'])
+      expect(s.view.getAgentTab('a1')?.scratchId).toBe('')
       expect(s.view.getAgentTab('a1')?.title).toBe('Agent Olivia')
       expect(s.view.getAgentTab('a1')?.agentStatus).toBe(AgentStatus.ACTIVE)
       d()

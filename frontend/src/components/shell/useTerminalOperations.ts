@@ -5,12 +5,11 @@ import type { TabCreationCoordinator } from './useTabCreation'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
-import type { DialogState } from '~/hooks/createDialogState'
 import type { InputQueueDrain } from '~/lib/inputQueue'
 import type { TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
-
 import type { TabView } from '~/stores/tabView'
+
 import { untrack } from 'solid-js'
 import { apiLoadingTimeoutMs } from '~/api/transport'
 import { workerTerminal } from '~/api/workerRpc'
@@ -27,6 +26,7 @@ import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS, ENTER_KEY_CR } from '~/li
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { emitRemoveTab } from '~/stores/tabOps'
+import { resolveLaunchSeed } from './useLauncher'
 
 // xterm emits Enter as a single CR byte on a non-modifier press.
 // We gate the EXITED-tab restart flow on exactly that one byte so a stray
@@ -65,7 +65,7 @@ export interface UseTerminalOperationsProps {
   activeWorkspace: Accessor<Workspace | null>
   isActiveWorkspaceMutatable: Accessor<boolean>
   getCurrentTabContext: () => Pick<TabContext, 'workerId' | 'workingDir'>
-  newTerminalDialog: DialogState<NewTabTarget>
+  openTerminalDraft: (target: NewTabTarget) => void
   setNewTerminalLoading: (v: boolean) => void
   setNewShellLoading: (v: boolean) => void
   /** Whether a terminal id is a quake companion rather than a tab. */
@@ -157,13 +157,14 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     const ws = props.activeWorkspace()
     if (!ws)
       return
-    const tabCtx = props.getCurrentTabContext()
-    const ctx = {
-      workerId: args.target?.workerId || tabCtx.workerId,
-      workingDir: args.target?.workingDir || tabCtx.workingDir,
-    }
+    const ctx = resolveLaunchSeed(args.target ?? {}, props.getCurrentTabContext())
     if (!ctx.workerId || !ctx.workingDir) {
-      props.newTerminalDialog.open(args.target ?? {})
+      props.openTerminalDraft({
+        ...args.target,
+        ...(args.shell
+          ? { shell: args.shell }
+          : {}),
+      })
       return
     }
     const version = (openVersions.get(args.setLoading) ?? 0) + 1
@@ -178,6 +179,9 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
           cols: DEFAULT_TERMINAL_COLS,
           rows: DEFAULT_TERMINAL_ROWS,
           workingDir: ctx.workingDir,
+          ...(args.target?.checkoutPinId
+            ? { checkoutPinId: args.target.checkoutPinId }
+            : {}),
           shell: args.shell,
           shellStartDir: args.shellStartDir ?? '',
         },

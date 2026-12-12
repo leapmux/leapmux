@@ -5,19 +5,21 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps } from '~/stores/tab.types'
+
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createMemo, For, Show } from 'solid-js'
+import { createEffect, createMemo, For, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Spinner } from '~/components/common/Spinner'
+import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WORKSPACE_DROP_PREFIX } from '~/components/shell/TabDragContext'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
+import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
@@ -99,6 +101,8 @@ export interface WorkspaceSectionContentProps {
 }
 
 export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = (props) => {
+  const pins = useContext(CheckoutPinsContext)
+  const hasChildren = (id: string) => props.getTabsForWorkspace(id).length > 0 || !!pins?.forWorkspace(id).length
   /* eslint-disable solid/reactivity -- stable identifier for createDroppable */
   const droppable = createDroppable(`section-${props.sectionId}`, {
     sectionId: props.sectionId,
@@ -122,26 +126,26 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   // sessionStorage write for all of them -- a per-instance signal wrote the
   // whole set back with no merge and erased every other instance's rows.
 
-  // The active workspace when it has a tab, and null otherwise. A memo, so the
+  // The active workspace when it has a tab or a pin, and null otherwise. A memo, so the
   // effect below runs only when this VALUE changes: another workspace becomes
-  // active, or the active one gains its first tab. `getTabsForWorkspace` reads
+  // active, or the active one gains its first child. `getTabsForWorkspace` reads
   // one tab projection for every workspace, and it returns a new list whenever
   // any tab changes -- an agent that reports its startup, a title, a git
   // state. An effect that read the list directly expanded the active row again
   // on each such change, and so undid the user's own collapse ("Collapse all",
   // the chevron) a moment after it.
-  const activeWorkspaceWithTabs = createMemo((): string | null => {
+  const activeWorkspaceWithChildren = createMemo((): string | null => {
     const activeId = props.activeWorkspaceId
     if (!activeId)
       return null
-    return props.getTabsForWorkspace(activeId).length > 0
+    return hasChildren(activeId)
       ? activeId
       : null
   })
 
-  // Auto-expand the active workspace when it changes (if it has tabs).
+  // Expand on the first child or a switch to a workspace with children.
   createEffect(() => {
-    const activeId = activeWorkspaceWithTabs()
+    const activeId = activeWorkspaceWithChildren()
     if (activeId)
       setWorkspacesExpanded([activeId], true)
   })
@@ -270,6 +274,35 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
 
               // The row element, for the right-click / long-press menu below.
               const [rowEl, setRowEl] = createContextMenuAnchor()
+              const expandable = () => hasChildren(id)
+              const expanded = () => expandable() && isWorkspaceExpanded(id)
+              const navigate = (e: KeyboardEvent) => {
+                if (e.key === 'F2') {
+                  props.onRename(workspace())
+                }
+                else if (e.key === ' ' && expandable()) {
+                  if (!e.repeat)
+                    toggleWorkspaceExpanded(id)
+                }
+                else if (e.shiftKey && e.key === 'F10') {
+                  rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-row-menu-trigger"]')?.click()
+                }
+                else if (e.key === 'ArrowRight' && expandable()) {
+                  if (expanded())
+                    rowEl()?.nextElementSibling?.querySelector<HTMLElement>('[tabindex],button')?.focus()
+                  else
+                    setWorkspacesExpanded([id], true)
+                }
+                else if (e.key === 'ArrowLeft' && expanded()) {
+                  setWorkspacesExpanded([id], false)
+                }
+                else {
+                  return
+                }
+                e.preventDefault()
+                e.stopPropagation()
+              }
+
               // Mouse-only activation on the row body; the grip carries the
               // raw handlers, so touch drags start there and nowhere else.
               attachDragActivators(() => rowEl(), dragRow.bodyActivators, { touch: 'block' })
@@ -310,21 +343,31 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     // Collapsing only sets `visibility: hidden` on the children
                     // wrapper, so the leaves stay in the DOM and counting them
                     // cannot tell expanded from collapsed. Expose the bit.
-                    data-expanded={isWorkspaceExpanded(id)
+                    data-expanded={expanded()
                       ? 'true'
                       : 'false'}
                   >
-                    <ChevronRight
-                      size={14}
-                      class={`${shared.chevron} ${isWorkspaceExpanded(id)
-                        ? shared.chevronExpanded
-                        : ''}`}
-                      data-testid={`workspace-chevron-${id}`}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        toggleWorkspaceExpanded(id)
-                      }}
-                    />
+                    <Show when={expandable()} fallback={<span class={styles.disclosureSpace} />}>
+                      <button
+                        type="button"
+                        class={styles.disclosure}
+                        aria-label={`Toggle ${title()}`}
+                        aria-expanded={expanded()}
+                        data-testid={`workspace-chevron-${id}`}
+                        onKeyDown={navigate}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          toggleWorkspaceExpanded(id)
+                        }}
+                      >
+                        <ChevronRight
+                          size={14}
+                          class={`${shared.chevron} ${expanded()
+                            ? shared.chevronExpanded
+                            : ''}`}
+                        />
+                      </button>
+                    </Show>
                     <Show
                       when={!isRenaming()}
                       fallback={(
@@ -352,19 +395,54 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                       )}
                     >
                       <Tooltip content={<LabelWithDiffStats label={title()} stats={stats()} />} showWhen="clipped">
-                        <span class={styles.itemLabel}>
+                        <button
+                          type="button"
+                          data-drag-row-body=""
+                          onKeyDown={navigate}
+                          aria-current={isActive()
+                            ? 'page'
+                            : undefined}
+                          class={styles.itemLabel}
+                        >
                           {/* The E2E suite clicks here to select the workspace. A long title makes the row wider than
                               the sidebar, and the center of such a row lies under the three-dot trigger, which
                               stays pinned to the visible edge. */}
                           <span class={styles.itemTitle} data-testid="workspace-title">{title()}</span>
                           <DiffStatsBadge stats={stats()} />
-                        </span>
+                          <Show when={pins?.known(id) && !tabsFor(id).length}>
+                            <span class={styles.emptyHint}>
+                              {expandable()
+                                ? 'No tabs'
+                                : 'Empty'}
+                            </span>
+                          </Show>
+                        </button>
                       </Tooltip>
                     </Show>
                     <RolledUpNotificationDot
                       folded={() => !isWorkspaceExpanded(id)}
                       tabs={() => tabsFor(id)}
                     />
+                    <Show when={pins?.pendingAddition(id)}>
+                      <span class={styles.emptyHint} role="status">Pin pending</span>
+                    </Show>
+                    <For each={pins?.retryablePinEdits().filter(edit => edit.workspaceId === id)}>
+                      {edit => (
+                        <button
+                          type="button"
+                          disabled={props.isArchived(id)}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void pins?.retryPinEdit(edit.batchId).then((outcome) => {
+                              if (outcome.kind !== 'committed')
+                                showWarnToast('The Hub did not confirm this pin change.')
+                            })
+                          }}
+                        >
+                          Retry pin change
+                        </button>
+                      )}
+                    </For>
                     <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
 
                     <div class={sidebarActions}>
@@ -404,7 +482,13 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                     </div>
                   </div>
                   <div
-                    class={`${shared.childrenWrapper} ${isWorkspaceExpanded(id)
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowLeft' && !e.defaultPrevented && !(e.target instanceof HTMLInputElement)) {
+                        e.preventDefault()
+                        rowEl()?.querySelector<HTMLElement>('[data-testid="workspace-title"]')?.closest('button')?.focus()
+                      }
+                    }}
+                    class={`${shared.childrenWrapper} ${expanded()
                       ? shared.childrenWrapperExpanded
                       : ''}`}
                     data-testid={`workspace-children-${id}`}

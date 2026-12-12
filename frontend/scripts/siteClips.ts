@@ -264,6 +264,10 @@ export async function captureAgentFleetClip(
         await sendToTile(p, tiles.nth(index), agent.earlier.prompt)
       for (const [index, agent] of FLEET_AGENTS.entries())
         await waitForTileAnswer(tiles.nth(index), agent.earlier.marker)
+      const detachedPanes = p.getByRole('button', { name: 'Scroll to bottom' })
+      // The final message can precede its layout and the scroll position
+      // update. Check both before recording and before the final hold.
+      await waitFor('all fleet panes follow their first answer', async () => await detachedPanes.count() === 0)
       // Frame 0 has the focus on the first agent and on its composer, where the clip types first,
       // so the first prompt needs no click.
       await activeTab(tiles.first()).click()
@@ -293,12 +297,12 @@ export async function captureAgentFleetClip(
           if (!await tileAnswered(tiles.nth(index), agent.marker))
             return false
         }
-        return true
+        return await detachedPanes.count() === 0
       }, 60_000, 200)
       await recorder.wait(2200)
       // Each pane follows its own output. A pane that left the bottom of its conversation shows
       // the "Scroll to bottom" button and hides the end of its answer, which is a defect of the app.
-      if (await p.getByRole('button', { name: 'Scroll to bottom' }).count() > 0)
+      if (await detachedPanes.count() > 0)
         throw new Error('A pane of the agent-fleet clip left the bottom of its conversation while its agent answered.')
 
       await finishClipRecording(recorder, outputs)
@@ -901,47 +905,40 @@ export async function captureRemoteWorkersClip(
       await recorder.wait(650)
       await recorder.clickLocator(newTermItem, 300)
 
-      const termDialog = p.getByRole('dialog').filter({
-        has: p.getByTestId('worker-select-menu-trigger'),
-      }).first()
-      await termDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      const launcher = p.locator('[data-testid="tab-launcher"]:visible')
+      await launcher.waitFor({ state: 'visible', timeout: 10_000 })
       await recorder.wait(450)
-      const termDialogBox = await requireBox(termDialog, 'new terminal dialog')
-      await recorder.zoomToRect(termDialogBox, {
+      const launcherBox = await requireBox(launcher, 'Terminal launcher')
+      await recorder.zoomToRect(launcherBox, {
         padding: 24,
         maxZoom: 1.25,
         transitionMs: 550,
         settleMs: 600,
       })
 
-      const workerTrigger = termDialog.getByTestId('worker-select-menu-trigger')
+      const workerTrigger = launcher.getByTestId('worker-select-menu-trigger')
       await recorder.clickLocator(workerTrigger, 320)
-      const mlOption = termDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: 'ml-train' }).first()
+      const mlOption = launcher.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: 'ml-train' }).first()
       await mlOption.waitFor({ state: 'visible', timeout: 10_000 })
       await recorder.wait(900)
       await recorder.clickLocator(mlOption, 300)
       await recorder.wait(600)
 
-      const titleInput = termDialog.getByTestId('title-input')
-      if (await titleInput.isVisible().catch(() => false)) {
-        await recorder.clickLocator(titleInput, 280)
-        await recorder.wait(200)
-        await p.keyboard.press(`${MOD_KEY}+a`)
-        await p.keyboard.type('train-shell', { delay: 75 })
-        await recorder.wait(450)
-      }
-
-      const homeBtn = termDialog.getByTestId('directory-selector-home')
+      const confirmation = p.getByRole('dialog', { name: 'Confirm draft change' })
+      if (await confirmation.isVisible())
+        await recorder.clickLocator(confirmation.getByRole('button', { name: 'Continue' }), 280)
+      const titleInput = launcher.getByTestId('title-input')
+      const homeBtn = launcher.getByTestId('directory-selector-home')
       await waitFor('ml-train home directory button enabled', async () => {
         return !(await homeBtn.isDisabled().catch(() => true))
       }, 15_000, 150)
       await recorder.clickLocator(homeBtn, 300)
-      const mlServiceDir = termDialog.getByText('ml-service', { exact: true }).first()
+      const mlServiceDir = launcher.getByText('ml-service', { exact: true }).first()
       await mlServiceDir.waitFor({ state: 'visible', timeout: 15_000 })
-      await termDialog.getByText('Loading...').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      await launcher.getByText('Loading...').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
       await recorder.wait(500)
       await recorder.clickLocator(mlServiceDir, 300)
-      const pathInput = termDialog.getByPlaceholder('Enter path...')
+      const pathInput = launcher.getByPlaceholder('Enter path...')
       await waitFor('ml-service selected as working directory', async () => {
         const val = await pathInput.inputValue().catch(() => '')
         if (val.includes('ml-service'))
@@ -951,8 +948,11 @@ export async function captureRemoteWorkersClip(
       }, 10_000, 200)
       await recorder.wait(700)
 
-      await recorder.clickLocator(termDialog.getByRole('button', { name: 'Create', exact: true }), 320)
-      await termDialog.waitFor({ state: 'hidden', timeout: 15_000 })
+      await recorder.clickLocator(launcher.getByRole('button', { name: 'Use folder', exact: true }), 300)
+      await recorder.clickLocator(launcher.locator('summary').filter({ hasText: 'Options' }), 280)
+      await titleInput.fill('train-shell')
+      await recorder.clickLocator(launcher.getByTestId('launch-terminal'), 320)
+      await launcher.waitFor({ state: 'hidden', timeout: 15_000 })
 
       const remotePane = firstTile.locator('[data-terminal-id][data-active="true"]').first()
       await remotePane.waitFor({ state: 'visible', timeout: 15_000 })

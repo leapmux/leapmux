@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -7,6 +8,7 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
@@ -362,7 +364,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     // Branch row's icon button is the only button inside the row.
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    const trigger = branchRow.querySelector('button') as HTMLButtonElement
+    const trigger = branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement
     await fireEvent.click(trigger)
 
     await fireEvent.click(screen.getByText('Switch to branch...'))
@@ -395,7 +397,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     for (const [label, mode] of [
       ['Switch to branch...', GitMode.SwitchBranch],
@@ -432,7 +434,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     await fireEvent.click(screen.getByText('New agent...'))
     await fireEvent.click(screen.getByText('New terminal...'))
@@ -466,7 +468,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Delete branch...'))
 
     expect(branchActions.onDeleteBranch).toHaveBeenCalledTimes(1)
@@ -499,7 +501,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     // Disabled, not hidden: the row keeps its menu so the absence of the
     // action is explained rather than looking like a missing feature.
@@ -536,7 +538,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
 
     const change = screen.getByText('Switch to branch...') as HTMLButtonElement
     expect(change.disabled).toBe(false)
@@ -569,7 +571,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Switch to branch...'))
     expect(branchActions.onChangeBranch).toHaveBeenCalledTimes(1)
   })
@@ -600,7 +602,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     expect((screen.getByText('Switch to branch...') as HTMLButtonElement).disabled).toBe(true)
 
     setOnline(true)
@@ -650,7 +652,7 @@ describe('WorkspaceTabTree interactions', () => {
     // counts still held.
     const disabledByBranch = new Map<string, boolean>()
     for (const row of rows) {
-      await fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+      await fireEvent.click(row.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
       const items = screen.getAllByText('Switch to branch...') as HTMLButtonElement[]
       const own = items.find(i => row.contains(i))
       expect(own, 'each row must render its own menu item').toBeTruthy()
@@ -698,7 +700,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     it('renders no branch menu at all', () => {
       const { branchRow } = renderArchived(true)
-      expect(branchRow.querySelector('button')).toBeNull()
+      expect(branchRow.querySelector('[data-dropdown-trigger]')).toBeNull()
       // Not merely the trigger: no item of any section may be reachable.
       for (const label of [
         'Switch to branch...',
@@ -721,7 +723,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     it('keeps the menu while the workspace is not archived', () => {
       const { branchRow } = renderArchived(false)
-      expect(branchRow.querySelector('button')).not.toBeNull()
+      expect(branchRow.querySelector('[data-dropdown-trigger]')).not.toBeNull()
       expect(screen.getByText('Switch to branch...')).toBeInTheDocument()
     })
   })
@@ -741,7 +743,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    expect(branchRow.querySelector('button')).toBeNull()
+    expect(branchRow.querySelector('[data-dropdown-trigger]')).toBeNull()
   })
 
   // A partially-wired caller has no test of its own any more, and cannot have
@@ -774,14 +776,14 @@ describe('WorkspaceTabTree interactions', () => {
     ))
 
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Switch to branch...'))
     const changeRef = callAt(branchActions.onChangeBranch.mock.calls)[0]
     expect(changeRef.workspaceId).toBe('ws-1')
     expect(changeRef.tabs.map((t: Tab) => t.id).toSorted()).toEqual(['a1', 'a2'])
     expect(changeRef.isWorktree).toBe(false)
 
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     await fireEvent.click(screen.getByText('Delete branch...'))
     const deleteRef = callAt(branchActions.onDeleteBranch.mock.calls)[0]
     expect(deleteRef.workspaceId).toBe('ws-1')
@@ -1071,7 +1073,7 @@ describe('WorkspaceTabTree interactions', () => {
       />
     ))
     const branchRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     // The menu names what it destroys, so a worktree row offers "Delete
     // worktree..." -- see BranchContextMenu.isWorktree.
     await fireEvent.click(screen.getByText('Delete worktree...'))
@@ -1200,7 +1202,7 @@ describe('WorkspaceTabTree interactions', () => {
     ))
     const row = screen.getByTestId('tab-tree-branch-group')
     expect(branchRowMenus()).toHaveLength(1)
-    await fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(row.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('Delete branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
@@ -1884,6 +1886,7 @@ describe('WorkspaceTabTree interactions', () => {
      * wrong set.
      */
     it('hands the branch dialogs the live tabs, not the cached ones', async () => {
+      seedRepo('w-1', '/repo', { branch: 'topic' })
       const branchActions = stubBranchRefActions()
       const [tabs, setTabs] = createSignal<Tab[]>([bareAgent])
       renderTree(() => (
@@ -1903,7 +1906,7 @@ describe('WorkspaceTabTree interactions', () => {
         { ...bareAgent, title: 'Agent Kiwi' } as Tab,
       ])
       const branchRow = screen.getByTestId('tab-tree-branch-group')
-      await fireEvent.click(branchRow.querySelector('button') as HTMLButtonElement)
+      await fireEvent.click(branchRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
       await fireEvent.click(screen.getByText('Delete branch...'))
 
       expect(branchActions.onDeleteBranch).toHaveBeenCalledTimes(1)
@@ -1947,7 +1950,7 @@ describe('WorkspaceTabTree interactions', () => {
   describe('the checkout row repository menu', () => {
     function openCheckoutMenu() {
       const row = screen.getByTestId('tab-tree-branch-group')
-      fireEvent.click(row.querySelector('button') as HTMLButtonElement)
+      fireEvent.click(row.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     }
 
     it('offers the repository block on the flattened checkout row', () => {
@@ -2582,7 +2585,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     ))
 
     const checkoutRow = screen.getByTestId('tab-tree-branch-group')
-    await fireEvent.click(checkoutRow.querySelector('button') as HTMLButtonElement)
+    await fireEvent.click(checkoutRow.querySelector('[data-dropdown-trigger]') as HTMLButtonElement)
     expect(screen.getByText('Switch to branch...').closest('button')).toBeDisabled()
     expect(screen.getByText('New agent...').closest('button')).not.toBeDisabled()
   })
@@ -2620,4 +2623,35 @@ describe('WorkspaceTabTree unified flat places', () => {
     setOnline(false)
     expect(screen.getByTestId('tab-tree-pending-group')).toHaveTextContent('Offline (RemoteBox)')
   })
+})
+
+it('keeps a pinned location actionable without fake children or a drop target', () => {
+  const pins = {
+    forWorkspace: () => [
+      {
+        workerId: 'worker',
+        pinId: 'pin',
+        path: '/docs',
+        state: 'ready',
+      },
+    ],
+  } as unknown as CheckoutPinsStore
+  renderTree(() => (
+    <CheckoutPinsContext.Provider value={pins}>
+      <WorkspaceTabTree
+        tabs={[]}
+        workspaceId="ws"
+        activeTabKey={null}
+        onTabClick={vi.fn()}
+        repoGitStore={repoGitStore}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+      />
+    </CheckoutPinsContext.Provider>
+  ))
+  const row = screen.getByTestId('tab-tree-directory-group')
+  expect(row).not.toHaveAttribute('aria-expanded')
+  expect(row).not.toHaveAttribute('data-detach-drop')
+  expect(row.nextElementSibling).toBeNull()
+  expect(screen.queryByTestId('tab-tree-leaf')).toBeNull()
 })

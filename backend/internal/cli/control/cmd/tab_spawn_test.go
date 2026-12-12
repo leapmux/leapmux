@@ -32,6 +32,9 @@ func (d *creationPublicationDispatcher) DispatchWith(_ context.Context, _ channe
 	var creation *leapmuxv1.TabCreation
 	var kind leapmuxv1.TabType
 	switch r.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+		writeProtoResponse(w, &leapmuxv1.ListAvailableProvidersResponse{Providers: []*leapmuxv1.AvailableAgentProvider{{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true}}})
+		return
 	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
 		request = &leapmuxv1.OpenAgentRequest{}
 		kind = leapmuxv1.TabType_TAB_TYPE_AGENT

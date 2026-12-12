@@ -100,6 +100,13 @@ func validateBatch(
 			return result, nil
 		}
 	}
+	if hasPinEdit(wireBatch) {
+		ws := pre.Workspaces[OpTarget(batch[0]).WorkspaceID]
+		if !validPinBatch(wireBatch) || ws == nil || (batch[0].GetAddCheckoutPin() != nil && ws.Pins[batch[0].GetAddCheckoutPin().GetPinId()] != nil) {
+			result.Reason = leapmuxv1.BatchRejectionReason_BATCH_REJECTION_VALUE_DOMAIN
+			return result, nil
+		}
+	}
 	var physicalTabs map[string]bool
 	if !internal {
 		reason, opID, err := validateTabAdmission(ctx, pre, wireBatch, admission)

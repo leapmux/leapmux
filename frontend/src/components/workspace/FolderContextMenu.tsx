@@ -14,6 +14,7 @@ import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 import { menuItem } from './workspaceMenuItem'
 
 export interface FolderContextMenuProps extends ContextMenuTargetProps {
+  'locationItems'?: JSX.Element
   'workerId': string
   'dir': string
   'isLocal': boolean
@@ -41,6 +42,7 @@ export const FolderContextMenu: Component<FolderContextMenuProps> = (props) => {
       onToggle={setMenuOpen}
       data-testid={props['data-testid'] ?? 'folder-context-menu'}
     >
+      {props.locationItems}
       <Show when={!props.archived && props.actions}>
         {actions => (
           <>

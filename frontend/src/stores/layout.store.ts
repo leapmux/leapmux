@@ -1,3 +1,4 @@
+import type { DraftTabStore } from './draftTabs.store'
 import type { LayoutOwner } from './layoutOwner'
 import type { Projection } from '~/lib/crdt'
 import { createEffect, createMemo, createSignal } from 'solid-js'
@@ -404,6 +405,7 @@ export type CloseTileResult
  * know which workspace a tile belongs to.
  */
 export interface CreateLayoutStoreOpts {
+  drafts?: DraftTabStore
   /** Which workspace `state.root` and `state.focusedTileId` answer for. */
   getWorkspaceId: () => string | null
   /**
@@ -556,7 +558,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     withBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return null
-      return emitSplitTile(bridge, tileId, direction)?.childB ?? null
+      return emitSplitTile(bridge, tileId, direction, opts.drafts)?.childB ?? null
     }, null)
 
   const makeGrid = (tileId: string, rows: number, cols: number): { gridId: string, cellTileIds: string[] } => {
@@ -564,12 +566,12 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     return withBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return empty
-      return emitMakeGrid(bridge, tileId, rows, cols) ?? empty
+      return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts) ?? empty
     }, empty)
   }
 
   const replaceGridWithLeaf = (gridId: string): string | null =>
-    withBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId), null)
+    withBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId, opts.drafts), null)
 
   const layoutOwner: LayoutOwner = {
     collectTileIdsInGrid: (gridId) => {
@@ -586,6 +588,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   }
 
   return {
+    drafts: opts.drafts,
     get state(): LayoutStoreState {
       return {
         get root() { return projectedRoot() },
@@ -779,7 +782,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
         const root = projectedRoot()
         if (root.id === tileId && !hasMultipleLeaves(root))
           return
-        emitCloseTile(bridge, tileId)
+        emitCloseTile(bridge, tileId, opts.drafts)
       }, undefined as void)
     },
 

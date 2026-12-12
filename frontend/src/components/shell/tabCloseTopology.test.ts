@@ -3,16 +3,26 @@ import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { workerGit } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { RemoveReviewedWorktreeResponseSchema, ReviewedWorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabRecordSchema } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import { getCRDTBridge } from '~/lib/crdt/bridge'
+import { deferred, settle } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { commitTabTopology } from './tabCloseTopology'
+import { commitTabTopology, reportCloseRequest, startCheckoutRemoval } from './tabCloseTopology'
 
+vi.mock('~/api/workerRpc', () => ({
+  workerGit: {
+    removeReviewedWorktree: vi.fn(),
+  },
+}))
+
+const mockShowInfoToast = vi.hoisted(() => vi.fn())
 const mockShowWarnToast = vi.hoisted(() => vi.fn())
 vi.mock('~/components/common/Toast', () => ({
-  showInfoToast: vi.fn(),
+  showInfoToast: mockShowInfoToast,
   showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
 }))
 
@@ -51,6 +61,7 @@ describe('commitTabTopology', () => {
             ordinary: [],
             native: [
               create(TabRecordSchema, { tabId: 'native-1', tabType: TabType.AGENT }),
+              create(TabRecordSchema, { tabId: 'hidden', tabType: TabType.AGENT }),
             ],
             plans: [],
           }, [tab])
@@ -58,6 +69,18 @@ describe('commitTabTopology', () => {
           expect(outcome.status).toBe('committed')
           if (outcome.status !== 'committed')
             return
+          expect(outcome.closeTargets).toEqual([
+            { tabId: 'native-1', tabType: TabType.AGENT, label: 'Native view' },
+            { tabId: 'hidden', tabType: TabType.AGENT, label: '' },
+          ])
+          reportCloseRequest({ ...outcome, closeTargets: [] })
+          reportCloseRequest({
+            ...outcome,
+            isCurrent: () => false,
+          })
+          expect(mockShowInfoToast).not.toHaveBeenCalled()
+          reportCloseRequest(outcome)
+          expect(mockShowInfoToast).toHaveBeenCalledExactlyOnceWith('The Hub confirmed a close request for 2 tabs.')
           await expect(outcome.results.get('native-1')).resolves.toBeUndefined()
           expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Closed Native view, but cleanup could not finish.', failure)
           await new Promise(resolve => setTimeout(resolve, 0))
@@ -71,5 +94,68 @@ describe('commitTabTopology', () => {
         dispose()
       }
     })
+  })
+})
+
+describe('startCheckoutRemoval', () => {
+  it.each([
+    'confirmed',
+    'refused',
+    'uncertain',
+    'disconnected',
+    'changed account',
+    'no tabs',
+  ])('reports only established facts on %s', async (scenario) => {
+    vi.clearAllMocks()
+    const response = create(RemoveReviewedWorktreeResponseSchema, {
+      outcome: scenario === 'confirmed'
+        ? ReviewedWorktreeRemovalOutcome.CONFIRMED
+        : scenario === 'refused'
+          ? ReviewedWorktreeRemovalOutcome.REFUSED
+          : ReviewedWorktreeRemovalOutcome.UNCERTAIN,
+      errorHint: scenario === 'refused'
+        ? 'another checkout user'
+        : 'no receipt',
+    })
+    const waiting = deferred<typeof response>()
+    vi.mocked(workerGit.removeReviewedWorktree).mockReturnValueOnce(waiting.promise)
+    let current = true
+    const targets = scenario === 'no tabs'
+      ? []
+      : [
+          { tabType: TabType.AGENT, tabId: 'one', label: 'Shared' },
+          { tabType: TabType.AGENT, tabId: 'two', label: 'Shared' },
+          { tabType: TabType.AGENT, tabId: 'absent', label: '' },
+        ]
+    startCheckoutRemoval('worker', '/work', 'selection', [], false, {
+      closeTargets: targets,
+      isCurrent: () => current,
+    })
+    expect(mockShowInfoToast).not.toHaveBeenCalled()
+    if (scenario === 'changed account')
+      current = false
+    if (scenario === 'disconnected')
+      waiting.reject(new Error('transport'))
+    else waiting.resolve(response)
+    await settle()
+    if (scenario === 'confirmed') {
+      expect(mockShowInfoToast).toHaveBeenCalledExactlyOnceWith('Deleted worktree /work.')
+      expect(mockShowWarnToast).not.toHaveBeenCalled()
+      return
+    }
+    expect(mockShowInfoToast).not.toHaveBeenCalled()
+    if (!current) {
+      expect(mockShowWarnToast).not.toHaveBeenCalled()
+      return
+    }
+    const outcome = scenario === 'refused'
+      ? 'The Worker refused to remove /work. another checkout user'
+      : scenario === 'disconnected'
+        ? 'The Worker could not confirm removal of /work.'
+        : 'The Worker could not confirm removal of /work. no receipt'
+    const prefix = scenario === 'no tabs'
+      ? ''
+      : 'The Hub confirmed a close request for AGENT one (Shared), AGENT two (Shared), AGENT absent. '
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(prefix + outcome)
   })
 })

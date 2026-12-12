@@ -45,7 +45,7 @@ interface UseAvailableShellsResult {
  *   different worker doesn't carry a stale shell selection across the
  *   worker change.
  * - `onError` and `onLoaded` come as a PAIR. A caller that reports a failed
- *   load somewhere durable — NewTerminalDialog writes the dialog's error
+ *   load somewhere durable — TerminalLaunchFields writes the dialog's error
  *   banner — must be able to withdraw the report when a later load succeeds,
  *   or the Refresh-shells button repopulates the menu and arms Create while
  *   the banner still says the load failed. `onLoaded` is that withdrawal.

@@ -69,6 +69,8 @@ export interface UseCrdtRuntimeOpts {
 }
 
 export interface CrdtRuntime {
+  retryablePinEdits: ReturnType<typeof createOpsSubmitter>['retryablePinEdits']
+  retryPinEdit: ReturnType<typeof createOpsSubmitter>['retryPinEdit']
   /** Raw user-wide CRDT state. `equals: false` — see the note above. */
   crdtState: () => UserCrdtState | null
   /** The projection derived from it, covering every workspace at once. */
@@ -209,16 +211,6 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     if (uid)
       void settled.then(() => clearCheckpointAndOpLog(uid))
   }
-
-  const stopAccountEnd = opts.onAccountEnd((account) => {
-    if (lastResumeUid !== account)
-      return
-    setPendingMgr(null)
-    setHydrated(false)
-    disposeRecorderAndClear(account)
-    lastResumeUid = null
-  })
-  onCleanup(stopAccountEnd)
 
   /**
    * Deadline on the persisted-checkpoint read. Generous -- this is a
@@ -647,6 +639,26 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     reconnect: () => userEvents.reconnect(),
   })
 
+  const stopAccountEnd = opts.onAccountEnd((account) => {
+    if (lastResumeUid !== account)
+      return
+    opsSubmitter.endAccount()
+    setPendingMgr(null)
+    setHydrated(false)
+    disposeRecorderAndClear(account)
+    lastResumeUid = null
+  })
+  onCleanup(stopAccountEnd)
+
+  // The hydrated checkpoint can predate another window's edit. Wait for
+  // the live bootstrap before deciding which stored pins are superseded.
+  createEffect(() => {
+    const manager = pendingMgr()
+    const account = opts.storageAccount()
+    if (manager && account && userEvents.bootstrapped())
+      void opsSubmitter.restoreCheckoutPinBatches()
+  })
+
   // Wire the global CRDT bridge so the imperative stores can emit op
   // batches without threading every dependency through their
   // constructors. Re-installed on every reactive change to the
@@ -695,6 +707,8 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
   })
   return {
     crdtState,
+    retryablePinEdits: opsSubmitter.retryablePinEdits,
+    retryPinEdit: opsSubmitter.retryPinEdit,
     projection,
     userEvents,
     effectiveClientId,

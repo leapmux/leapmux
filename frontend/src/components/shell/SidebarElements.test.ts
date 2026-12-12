@@ -56,7 +56,6 @@ const STATIC_PASSTHROUGHS = new Set([
   'onConfirmDelete',
   'onConfirmArchive',
   'onConfirmEmptyArchive',
-  'onPostArchiveWorkspace',
   // One bundle now, not three parallel fields. See `SectionActions`.
   'sectionActions',
   'getCurrentTabContext',
@@ -112,7 +111,6 @@ function trackedOpts() {
     onConfirmDelete: noop,
     onConfirmArchive: noop,
     onConfirmEmptyArchive: noop,
-    onPostArchiveWorkspace: noop,
     sectionActions: { onNew: noop, onRename: noop, onDelete: noop },
     getCurrentTabContext: tabContext,
     get fileTreePath() {
