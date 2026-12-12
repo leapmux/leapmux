@@ -7,7 +7,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/coder/quartz v0.3.1
 	github.com/coder/websocket v1.8.15
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/google/uuid v1.6.0
 	github.com/leapmux/leapmux v0.0.0-20260806144509-6b7d44fbd401
 	github.com/stretchr/testify v1.12.1

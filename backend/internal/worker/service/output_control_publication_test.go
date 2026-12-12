@@ -1531,6 +1531,7 @@ func TestClearBlockingControlsForCleanup_FastPathPreservesReplacementSinkActivit
 	// so clearBlockingControlsForCleanup takes its fast path (!hasBlockingControlsOrActiveMutation).
 	newSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	svc.Output.NoteAgentProcessStarted("agent-1")
+	svc.Output.WaitActivityRefreshes()
 	newSink.SetTurnState(agent.TurnState{Active: true}, 1)
 	require.False(t, svc.Output.hasBlockingControlsOrActiveMutation("agent-1"))
 	_, loadedBefore := svc.Output.activity.Load("agent-1")
@@ -1604,6 +1605,7 @@ func TestRetiredSinkControlCancelAndFinish_ActivityCleanup(t *testing.T) {
 
 		newSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 		svc.Output.NoteAgentProcessStarted("agent-1")
+		svc.Output.WaitActivityRefreshes()
 		newSink.SetTurnState(agent.TurnState{Active: true}, 1)
 
 		st, _, release := svc.Output.lockControlMutation("agent-1", "agent-1")
@@ -1723,6 +1725,7 @@ func TestClearBlockingControlsForCleanup_ReplacementSinkIsolation(t *testing.T) 
 
 	newSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	svc.Output.NoteAgentProcessStarted("agent-1")
+	svc.Output.WaitActivityRefreshes()
 	newSink.SetTurnState(agent.TurnState{Active: true}, 1)
 	require.NoError(t, newSink.PublishControlRequest(agent.ControlRequest{
 		RequestID: "req-new", Payload: []byte(`{"id":"req-new","method":"approve"}`),

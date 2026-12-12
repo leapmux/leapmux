@@ -74,6 +74,7 @@ func stopOwnershipFixture(t *testing.T) (*Service, testRPCDispatcher, agent.Prov
 	svc.Agents.PutAgentForTest("agent-1", provider)
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	svc.Output.NoteAgentProcessStarted("agent-1")
+	svc.Output.WaitActivityRefreshes()
 	sink.SetTurnState(agent.TurnState{Active: true}, 1)
 	return svc, dispatcher, sink, provider
 }
@@ -311,6 +312,7 @@ func TestEscalationDoesNotShareAnOldTurnResultWithANewTurn(t *testing.T) {
 	svc.Agents.PutAgentForTest("agent-1", newHeldStopAgent(t.Context(), 1))
 	sink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	svc.Output.NoteAgentProcessStarted("agent-1")
+	svc.Output.WaitActivityRefreshes()
 	sink.SetTurnState(agent.TurnState{Active: true}, 1)
 	target, err := svc.Agents.CaptureStopTarget("agent-1")
 	require.NoError(t, err)

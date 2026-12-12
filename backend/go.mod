@@ -14,7 +14,7 @@ require (
 	github.com/coder/quartz v0.3.1
 	github.com/coder/websocket v1.8.15
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 	github.com/descope/virtualwebauthn v1.0.5
 	github.com/ebitengine/purego v0.11.3
 	github.com/gitpod-io/xterm-go v0.0.0-20260907130418-dae5128cb6b3

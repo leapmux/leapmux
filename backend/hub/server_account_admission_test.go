@@ -23,8 +23,7 @@ func TestAccountInitializationRefusesUsersWithoutAnAdministratorAndReleasesLease
 	srv, err := NewServer(cfg, testHubLease(t, dataDir))
 	require.NoError(t, err)
 	storetest.SeedUser(t, srv.store, "missing-administrator")
-	ctx := testutil.DeadlineContext(t)
-	err = srv.Serve(ctx)
+	err = srv.Serve(testutil.WallClockContext(t))
 	require.ErrorContains(t, err, "users but no administrator")
 	assert.Contains(t, err.Error(), "leapmux recover create-admin")
 	select {
@@ -44,7 +43,9 @@ func TestAccountInitializationRefusesUsersWithoutAnAdministratorAndReleasesLease
 	repaired, err := NewServer(cfg, testHubLease(t, dataDir))
 	require.NoError(t, err)
 	hubtestutil.CreateTestAdmin(t, repaired.store)
-	serveCtx, cancel := context.WithCancel(ctx)
+	// Start the readiness budget after NewServer and password hashing finish.
+	readyCtx := testutil.WallClockContext(t)
+	serveCtx, cancel := context.WithCancel(readyCtx)
 	done := make(chan error, 1)
 	go func() { done <- repaired.Serve(serveCtx) }()
 	t.Cleanup(func() {
@@ -53,7 +54,7 @@ func TestAccountInitializationRefusesUsersWithoutAnAdministratorAndReleasesLease
 	})
 	select {
 	case <-repaired.Ready():
-	case <-ctx.Done():
-		t.Fatal("the repaired Hub did not become ready:", ctx.Err())
+	case <-readyCtx.Done():
+		t.Fatal("the repaired Hub did not become ready:", readyCtx.Err())
 	}
 }

@@ -68,15 +68,18 @@ func (s readinessEvents) AcquireHubRuntimeLease(ctx context.Context, p store.Acq
 func TestHubReadinessWaitsForRequiredInitializationAndRemainsOpenOnFailure(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint(fail), func(t *testing.T) {
-			ctx := testutil.DeadlineContext(t)
 			srv := newLeasedTestServer(t)
-			require.NoError(t, srv.revocationWatcher.Close(ctx))
+			require.NoError(t, srv.revocationWatcher.Close(t.Context()))
 			events := readinessEvents{RevocationEventStore: srv.store.RevocationEvents(), entered: make(chan struct{}), release: make(chan struct{})}
 			failure := errors.New("initial revocation cursor failed")
 			if fail {
 				events.failure = failure
 			}
 			srv.revocationWatcher = revocationwatcher.New(readinessStore{srv.store, events}, auth.NewCredentialLifecycleEffects(nil, nil, nil))
+			// Start the budget after NewServer finishes SQLite setup and listener
+			// binding: Serve runs real database initialization that can exceed
+			// DeadlineContext on a loaded runner.
+			ctx := testutil.WallClockContext(t)
 			serveCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			done := make(chan error, 1)

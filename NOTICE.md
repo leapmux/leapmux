@@ -30,7 +30,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/containerd/platforms v0.2.1](#githubcomcontainerdplatforms-v021)
 - [github.com/coreos/go-oidc/v3 v3.22.0](#githubcomcoreosgo-oidcv3-v3220)
 - [github.com/cpuguy83/dockercfg v0.3.2](#githubcomcpuguy83dockercfg-v032)
-- [github.com/creack/pty v1.1.24](#githubcomcreackpty-v1124)
+- [github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8](#githubcomcreackpty-v1125-020260601142114-9246436fffe8)
 - [github.com/descope/virtualwebauthn v1.0.5](#githubcomdescopevirtualwebauthn-v105)
 - [github.com/distribution/reference v0.6.0](#githubcomdistributionreference-v060)
 - [github.com/docker/go-connections v0.8.2](#githubcomdockergo-connections-v082)
@@ -2388,7 +2388,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/creack/pty v1.1.24
+### github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
 
 ```
 Copyright (c) 2011 Keith Rarick
