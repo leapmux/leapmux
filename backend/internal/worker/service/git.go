@@ -33,14 +33,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// gitFileStatusProbe holds the repository summary implementation for
-// GetGitFileStatus. Package tests may swap gitFileStatusProbe.status.
-var gitFileStatusProbe = struct {
-	status func(context.Context, string) *leapmuxv1.GitRepoStatus
-}{
-	status: gitutil.GetWorktreeStatusSummary,
-}
-
 // pushBranchTimeout caps the worker-side git push (and its preceding
 // `add` / `commit -m WIP`) so a credential helper, hung SSH passphrase
 // prompt, or unreachable remote can't leak a git subprocess after the
@@ -87,8 +79,8 @@ const wipCommitMessage = "WIP"
 // branchMutationTimeout and maps the result to an RPC response. On
 // success, `success` is sent back via sendProtoResponse. Anything
 // wrapping gitutil.ErrInvalidArgument (including gitutil.BranchNameError
-// via its Unwrap) becomes InvalidArgument; everything else becomes
-// Internal.
+// via its Unwrap) becomes InvalidArgument. An expired review returns
+// FailedPrecondition. Other failures return Internal.
 //
 // `parent` MUST be a detached background ctx (typically bgCtx()), NOT
 // the inbound RPC ctx. A client disconnect mid-mutation would SIGKILL
@@ -97,24 +89,17 @@ const wipCommitMessage = "WIP"
 // branch ref). The 30s branchMutationTimeout applied here is the only
 // bound; callers detach the parent on purpose so the mutation runs to
 // completion or its own timeout, regardless of client liveness.
-//
-// Use runBranchMutationCustom when the operation chains multiple git
-// subprocesses (e.g. deleteBranchInDir's checkout + branch -D pair):
-// sharing branchMutationTimeout across both phases lets the first one
-// drain the budget and leave the second with no time to run.
 func runBranchMutation(parent context.Context, sender channel.ResponseWriter, success proto.Message, fn func(ctx context.Context) error) {
-	runBranchMutationCustom(parent, branchMutationTimeout, sender, success, fn)
+	ctx, cancel := context.WithTimeout(parent, branchMutationTimeout)
+	defer cancel()
+	sendBranchMutationResult(sender, success, fn(ctx))
 }
 
-// runBranchMutationCustom is runBranchMutation with a caller-supplied
-// outer timeout. Multi-phase mutations pass a budget large enough that
-// each phase can apply its own per-subprocess timeout internally
-// without being starved by sibling phases.
-func runBranchMutationCustom(parent context.Context, timeout time.Duration, sender channel.ResponseWriter, success proto.Message, fn func(ctx context.Context) error) {
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	if err := fn(ctx); err != nil {
-		if errors.Is(err, gitutil.ErrInvalidArgument) {
+func sendBranchMutationResult(sender channel.ResponseWriter, success proto.Message, err error) {
+	if err != nil {
+		if errors.Is(err, errBranchReviewChanged) || errors.Is(err, errCheckoutChanged) {
+			sendFailedPrecondition(sender, err.Error())
+		} else if errors.Is(err, gitutil.ErrInvalidArgument) {
 			sendInvalidArgument(sender, err.Error())
 		} else {
 			sendInternalError(sender, err.Error())
@@ -259,6 +244,98 @@ func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
 	return blob, nil
 }
 
+func (svc *Service) handleGetGitFileStatus(
+	ctx context.Context,
+	r *leapmuxv1.GetGitFileStatusRequest,
+	sender channel.ResponseWriter,
+	summary func(context.Context, string) *leapmuxv1.GitRepoStatus,
+) {
+	dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
+	if err != nil {
+		sendPermissionDenied(sender, "access denied")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+	defer cancel()
+
+	probe, err := preflightGitRepository(ctx, dirPath)
+	var paths gitutil.WorktreePathsAndHead
+	if err == nil {
+		paths, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePathsAndHead)
+	}
+	if err != nil {
+		if hint, report := gitDiscoveryHint(err); report {
+			sendProtoResponse(sender, &leapmuxv1.GetGitFileStatusResponse{ErrorHint: hint})
+			return
+		}
+		sendInternalError(sender, err.Error())
+		return
+	}
+
+	// Git confirmed the checkout. Read its metadata and status concurrently.
+	var (
+		info      *gitPathInfo
+		infoErr   error
+		files     []*leapmuxv1.GitFileStatusEntry
+		filesErr  error
+		gitStatus *leapmuxv1.GitRepoStatus
+		originURL string
+	)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		info, infoErr = buildGitPathInfo(gctx, dirPath, probe.Directory, paths)
+		return nil
+	})
+	g.Go(func() error {
+		files, filesErr = getGitFileStatusEntries(gctx, dirPath)
+		return nil
+	})
+	g.Go(func() error {
+		gitStatus = summary(gctx, dirPath)
+		return nil
+	})
+	g.Go(func() error {
+		originURL = gitutil.GetOriginURL(gctx, dirPath)
+		return nil
+	})
+	_ = g.Wait()
+	if infoErr != nil {
+		sendInternalError(sender, infoErr.Error())
+		return
+	}
+
+	// Stat the changed files here rather than inside
+	// getGitFileStatusEntries: only this handler knows the working-tree
+	// root the status paths are relative to, and the unsaved-work caller
+	// of that function never reads these fields.
+	annotateFileStats(info.TopLevel, files)
+	// queryGitPathInfo canonicalizes its paths. Normalize the response path
+	// to native separators for comparison with agent.workingDir.
+	// `repo_root` is intentionally the main repo root (not TopLevel)
+	// — the sidebar groups worktree tabs with their parent repo so
+	// `is_worktree` describes the QUERIED dirPath (not repo_root). The
+	// frontend keys repo state by `toplevel` so a worktree refresh
+	// updates only that worktree's tabs.
+	//
+	// GetWorktreeStatusSummary may return nil or omit identity
+	// fields while path-info still succeeded. Backfill branch / origin /
+	// worktree / toplevel from path-info so a partial probe cannot wipe
+	// good frontend store state. Always canonicalize toplevel the same
+	// way as repo_root so repo keys do not split on /var vs /private/var.
+	status := mergeGitFileStatusFromPathInfo(gitStatus, info, originURL)
+	resp := &leapmuxv1.GetGitFileStatusResponse{
+		RepoRoot: pathutil.NormalizeNative(info.RepoRoot),
+		Files:    files,
+		Status:   status,
+	}
+	// Report file status failures while keeping verified repository metadata.
+	if filesErr != nil {
+		resp.ErrorHint = filesErr.Error()
+	}
+	sendProtoResponse(sender, resp)
+}
+
 // registerGitHandlers registers handlers for git operations on the local filesystem.
 func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetGitInfoRequest, sender channel.ResponseWriter) {
@@ -344,90 +421,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetGitFileStatusProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetGitFileStatusRequest, sender channel.ResponseWriter) {
-		dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
-		if err != nil {
-			sendPermissionDenied(sender, "access denied")
-			return
-		}
-
-		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
-		defer cancel()
-
-		probe, err := preflightGitRepository(ctx, dirPath)
-		var paths gitutil.WorktreePathsAndHead
-		if err == nil {
-			paths, err = queryDiscoveredRepository(ctx, dirPath, probe, gitutil.QueryWorktreePathsAndHead)
-		}
-		if err != nil {
-			if hint, report := gitDiscoveryHint(err); report {
-				sendProtoResponse(sender, &leapmuxv1.GetGitFileStatusResponse{ErrorHint: hint})
-				return
-			}
-			sendInternalError(sender, err.Error())
-			return
-		}
-
-		// Git confirmed the checkout. Read its metadata and status concurrently.
-		var (
-			info      *gitPathInfo
-			infoErr   error
-			files     []*leapmuxv1.GitFileStatusEntry
-			filesErr  error
-			gitStatus *leapmuxv1.GitRepoStatus
-			originURL string
-		)
-		g, gctx := errgroup.WithContext(ctx)
-		g.Go(func() error {
-			info, infoErr = buildGitPathInfo(gctx, dirPath, probe.Directory, paths)
-			return nil
-		})
-		g.Go(func() error {
-			files, filesErr = getGitFileStatusEntries(gctx, dirPath)
-			return nil
-		})
-		g.Go(func() error {
-			gitStatus = gitFileStatusProbe.status(gctx, dirPath)
-			return nil
-		})
-		g.Go(func() error {
-			originURL = gitutil.GetOriginURL(gctx, dirPath)
-			return nil
-		})
-		_ = g.Wait()
-		if infoErr != nil {
-			sendInternalError(sender, infoErr.Error())
-			return
-		}
-
-		// Stat the changed files here rather than inside
-		// getGitFileStatusEntries: only this handler knows the working-tree
-		// root the status paths are relative to, and the unsaved-work caller
-		// of that function never reads these fields.
-		annotateFileStats(info.TopLevel, files)
-		// queryGitPathInfo canonicalizes its paths. Normalize the response path
-		// to native separators for comparison with agent.workingDir.
-		// `repo_root` is intentionally the main repo root (not TopLevel)
-		// — the sidebar groups worktree tabs with their parent repo so
-		// `is_worktree` describes the QUERIED dirPath (not repo_root). The
-		// frontend keys repo state by `toplevel` so a worktree refresh
-		// updates only that worktree's tabs.
-		//
-		// GetWorktreeStatusSummary may return nil or omit identity
-		// fields while path-info still succeeded. Backfill branch / origin /
-		// worktree / toplevel from path-info so a partial probe cannot wipe
-		// good frontend store state. Always canonicalize toplevel the same
-		// way as repo_root so repo keys do not split on /var vs /private/var.
-		status := mergeGitFileStatusFromPathInfo(gitStatus, info, originURL)
-		resp := &leapmuxv1.GetGitFileStatusResponse{
-			RepoRoot: pathutil.NormalizeNative(info.RepoRoot),
-			Files:    files,
-			Status:   status,
-		}
-		// Report file status failures while keeping verified repository metadata.
-		if filesErr != nil {
-			resp.ErrorHint = filesErr.Error()
-		}
-		sendProtoResponse(sender, resp)
+		svc.handleGetGitFileStatus(ctx, r, sender, gitutil.GetWorktreeStatusSummary)
 	})
 
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ReadGitFileRequest, sender channel.ResponseWriter) {
@@ -875,34 +869,8 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 	})
 
-	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, dispatchTracked, func(_ context.Context, caller channel.Caller, r *leapmuxv1.DeleteBranchRequest, sender channel.ResponseWriter) {
-		dirPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
-		if err != nil {
-			sendPermissionDenied(sender, "access denied")
-			return
-		}
-
-		// Tracked (dispatchTracked above) so Shutdown
-		// waits for the checkout + branch -D pair to complete rather
-		// than returning between the two.
-
-		// Destructive two-step mutation (checkout switch-to → `git branch
-		// -D`). Use bgCtx() rather than the inbound request ctx so a
-		// dialog dismissed between the steps can't leave the working
-		// directory parked on `switchTo` with `branchToDelete` still
-		// alive — the shared rationale for dispatchTracked above.
-		// Give both phases room to apply their own branchMutationTimeout
-		// internally rather than starving the second phase by sharing a
-		// single budget with the first.
-		runBranchMutationCustom(bgCtx(), 2*branchMutationTimeout, sender, &leapmuxv1.DeleteBranchResponse{}, func(ctx context.Context) error {
-			// One index-lock hold spans the whole switch-then-delete: releasing
-			// between them would let another command interleave into the window
-			// where HEAD has moved off the doomed branch but it is not yet gone.
-			return svc.withRepoIndexLockForDir(ctx, dirPath, func(current *gitPathInfo) error {
-				return deleteBranchInDirWithInfo(ctx, dirPath, current, r.GetBranchToDelete(), r.GetSwitchToBranch())
-			})
-		})
-	})
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, dispatchTracked, svc.handleDeleteBranch)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure, dispatchPlain, svc.handleGetBranchDeletionStatus)
 
 	registerGitOpsHandlers(d, svc)
 }
@@ -1275,8 +1243,11 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 
 	resp := &leapmuxv1.InspectBranchDeletionResponse{
 		IsWorktree: info.IsWorktree,
-		BranchName: branchOrShortSHA(info),
+		BranchName: info.BranchName,
 		GitState:   snap.toProto(info.BranchName),
+	}
+	if info.BranchName == "" {
+		resp.DetachedHeadCommit = info.HeadSHA
 	}
 	if info.IsWorktree {
 		resp.WorktreePath = info.TopLevel
@@ -1299,6 +1270,9 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		}
 	} else {
 		resp.Branches = branches
+		if info.BranchName != "" {
+			resp.ReviewedTip = info.HeadSHA
+		}
 		if policy.statusSkipped {
 			resp.ErrorHint = policy.firstUninspectedReason()
 		}
@@ -1542,118 +1516,115 @@ func (s branchSnapshot) toProto(branchName string) *leapmuxv1.BranchGitState {
 	}
 }
 
-// checkoutBranchInDir runs `git checkout <branch>` (or
-// `git checkout -b <local> --track <remote>` for a remote-tracking ref
-// without a matching local branch) in the given working directory.
-// Returns a *gitutil.BranchNameError when branch is invalid — it unwraps
-// to gitutil.ErrInvalidArgument so runBranchMutation surfaces it as
-// InvalidArgument.
-//
-// Validate the input before probing Git. Validate a stripped local name only
-// when a remote ref requires substitution or creation. A remote could push
-// `refs/heads/--help` that fetch mirrors into `refs/remotes/origin/--help`,
-// so StripRemotePrefix output is not safe to forward as a positional arg
-// without a second ValidateBranchName pass.
-func checkoutBranchInDir(ctx context.Context, workingDir, branch string) error {
-	branch = strings.TrimSpace(branch)
-	if err := gitutil.ValidateBranchName(branch); err != nil {
-		return err
-	}
-	target := branch
+type branchCheckout struct {
+	local       string
+	trackingRef string
+	guess       bool
+}
 
-	// When the input looks like a remote ref ("origin/foo"), one
-	// `git show-ref refs/remotes/<target> refs/heads/<localName>` call
-	// resolves both the remote-exists and local-exists probes in a
-	// single fork instead of two sequential `git rev-parse --verify`s.
-	if strings.Contains(target, "/") {
-		localName := gitutil.StripRemotePrefix(target)
-		// `refs/heads/<target>` exists iff the user picked a LOCAL
-		// branch whose name happens to contain a slash (e.g. literal
-		// "feature/auth"). In that case the prefix-strip heuristic
-		// must NOT redirect to "auth": a non-origin remote
-		// ("upstream/auth") shares its name with the local branch's
-		// suffix, so silently substituting would land HEAD on the
-		// wrong branch. Probing this ref first lets us short-circuit
-		// the prefix-strip path when the user's pick is itself a
-		// local branch.
-		originalLocalRef := "refs/heads/" + target
-		remoteRef := "refs/remotes/" + target
-		localRef := "refs/heads/" + localName
-		// Surface HasRefs failures rather than silently falling through to
-		// `git checkout origin/foo`: with checkout.guess=false (set in some
-		// corporate/hardened installs) that bare command lands on a
-		// detached HEAD on the remote-tracking commit, and a user picking
-		// "origin/foo" from the branch dropdown silently starts working
-		// against dangling commits.
-		found, err := gitutil.HasRefs(ctx, workingDir, originalLocalRef, remoteRef, localRef)
-		if err != nil {
-			return fmt.Errorf("failed to resolve %q: %w", branch, err)
-		}
-		if !found[originalLocalRef] && found[remoteRef] {
-			if err := gitutil.ValidateBranchName(localName); err != nil {
-				return err
-			}
-			if found[localRef] {
-				// Verify the local branch isn't already tracking a
-				// DIFFERENT remote before substituting. Without this
-				// check, a repo with multiple remotes (origin + upstream
-				// + fork) silently lands the user on a same-named local
-				// that tracks a different remote. Example: local
-				// `feature/auth` tracks `origin/feature/auth`; user
-				// picks `upstream/feature/auth`; the substitution would
-				// put HEAD on the origin-tracking local even though the
-				// user explicitly chose upstream's branch.
-				//
-				// `branch.<localName>.remote` is the remote-name half
-				// of the upstream config (the other half is
-				// `branch.<localName>.merge`). We refuse substitution
-				// ONLY when the local tracks a remote that DOESN'T
-				// match the picked prefix. The "no upstream configured"
-				// case is intentionally permitted: the local was
-				// created without `--track` (common for branches the
-				// user made before adding a remote), and substituting
-				// onto it matches the historical UX (and what every
-				// existing call site relied on). The substituting-onto-
-				// a-divergent-tracking-branch case — the actual bug
-				// behind this gate — only happens when the config IS
-				// set and disagrees with the user's pick.
-				slash := strings.IndexByte(branch, '/')
-				if slash <= 0 {
-					// Defensive: StripRemotePrefix's `/`-presence check
-					// already guaranteed `branch` contains a `/` at a
-					// positive index. Unreachable in practice but cheap
-					// to gate.
-					return fmt.Errorf("internal: cannot compute remote prefix for %q", branch)
-				}
-				remotePrefix := branch[:slash]
-				cfg, configErr := readGitConfigRegexp(ctx, workingDir,
-					fmt.Sprintf(`^branch\.%s\.remote$`, regexp.QuoteMeta(localName)))
-				if configErr != nil {
-					return fmt.Errorf("read local branch tracking configuration: %w", configErr)
-				}
-				localRemote := strings.TrimSpace(cfg["branch."+localName+".remote"])
-				if localRemote != "" && localRemote != remotePrefix {
-					return fmt.Errorf(
-						"refusing to check out %q: a local branch %q already exists but tracks %q, not %q — rename the local or pick the remote-tracking variant explicitly",
-						branch, localName, localRemote, remotePrefix,
-					)
-				}
-				target = localName
-			} else {
-				stderr, err := gitutil.OutputStderr(ctx, workingDir, "checkout", "-b", localName, "--track", branch)
-				if err != nil {
-					return wrapGitErr("check out branch", stderr, err)
-				}
-				return nil
-			}
-		}
+// Resolve both the checkout and the optional deletion against one inventory.
+// An exact local spelling takes precedence for an unqualified CLI argument.
+func resolveBranchCheckout(ctx context.Context, dir, selection, deleting string) (branchCheckout, error) {
+	ref, expected, err := splitCheckoutSelection(selection)
+	if err != nil {
+		return branchCheckout{}, err
+	}
+	prefix, name := splitBranchRef(ref)
+	if err := gitutil.ValidateBranchName(name); err != nil {
+		return branchCheckout{}, err
+	}
+	if deleting == name {
+		return branchCheckout{}, fmt.Errorf("switch_to_branch must differ from branch_to_delete: %w", gitutil.ErrInvalidArgument)
+	}
+	local := branchCheckout{local: name}
+	if deleting == "" && prefix == localBranchPrefix {
+		return local, nil
+	}
+	if deleting == "" && prefix == "" && !strings.Contains(name, "/") {
+		return branchCheckout{local: name, guess: true}, nil
+	}
+	literalRef := localBranchPrefix + name
+	remoteRef := remoteBranchPrefix + name
+	refs := []string{literalRef, remoteRef}
+	if deleting != "" {
+		refs = append(refs, localBranchPrefix+deleting)
+	}
+	found, err := gitutil.HasRefs(ctx, dir, refs...)
+	if err != nil {
+		return branchCheckout{}, fmt.Errorf("failed to resolve %q: %w", name, err)
+	}
+	if deleting != "" && !found[localBranchPrefix+deleting] {
+		return branchCheckout{}, fmt.Errorf("local branch %q does not exist: %w", deleting, gitutil.ErrInvalidArgument)
+	}
+	if prefix == localBranchPrefix {
+		return local, nil
+	}
+	if prefix == remoteBranchPrefix && (!found[remoteRef] || found[literalRef]) {
+		return branchCheckout{}, errCheckoutChanged
+	}
+	if found[literalRef] || !found[remoteRef] {
+		return branchCheckout{local: name, guess: !found[literalRef]}, nil
 	}
 
-	stderr, err := gitutil.OutputStderr(ctx, workingDir, "checkout", target)
+	mappings, err := readFetchMappings(ctx, dir)
+	if err != nil {
+		return branchCheckout{}, err
+	}
+	source, err := mappings.source(remoteRef)
+	if err != nil {
+		return branchCheckout{}, err
+	}
+	if expected != "" && source.branch != expected {
+		return branchCheckout{}, errCheckoutChanged
+	}
+	if source.branch == deleting {
+		return branchCheckout{}, fmt.Errorf("switch_to_branch must differ from branch_to_delete: %w", gitutil.ErrInvalidArgument)
+	}
+	destination := localBranchPrefix + source.branch
+	locals, err := gitutil.HasRefs(ctx, dir, destination)
+	if err != nil {
+		return branchCheckout{}, fmt.Errorf("check local destination: %w", err)
+	}
+	if !locals[destination] {
+		return branchCheckout{local: source.branch, trackingRef: remoteRef}, nil
+	}
+	if prefix == remoteBranchPrefix {
+		return branchCheckout{}, errCheckoutChanged
+	}
+	// Only short CLI arguments may reuse an existing local branch. Refuse
+	// substitution when the branch already tracks a different remote.
+	cfg, err := readGitConfigRegexp(ctx, dir, fmt.Sprintf("^branch\\.%s\\.remote$", regexp.QuoteMeta(source.branch)))
+	if err != nil {
+		return branchCheckout{}, fmt.Errorf("read local branch tracking configuration: %w", err)
+	}
+	if tracking := cfg["branch."+source.branch+".remote"]; tracking != "" && tracking != source.remote {
+		return branchCheckout{}, fmt.Errorf("refusing to check out %q: a local branch %q already exists but tracks %q, not %q", name, source.branch, tracking, source.remote)
+	}
+	return branchCheckout{local: source.branch}, nil
+}
+
+func (target branchCheckout) apply(ctx context.Context, dir string) error {
+	// Branch-only switching cannot restore a file when a branch disappears.
+	args := []string{"switch", "--no-guess", target.local}
+	switch {
+	case target.trackingRef != "":
+		args = []string{"checkout", "-b", target.local, "--track", target.trackingRef}
+	case target.guess:
+		args = []string{"switch", target.local}
+	}
+	stderr, err := gitutil.OutputStderr(ctx, dir, args...)
 	if err != nil {
 		return wrapGitErr("check out branch", stderr, err)
 	}
 	return nil
+}
+
+func checkoutBranchInDir(ctx context.Context, dir, branch string) error {
+	target, err := resolveBranchCheckout(ctx, dir, branch, "")
+	if err != nil {
+		return err
+	}
+	return target.apply(ctx, dir)
 }
 
 // wrapGitErr formats a git subprocess failure as an error with the stderr
@@ -1674,47 +1645,6 @@ type gitOperationError struct {
 func (failure *gitOperationError) Error() string { return failure.message }
 func (failure *gitOperationError) Unwrap() error { return failure.cause }
 
-// switchToResolvesTo reports whether checkoutBranchInDir(switchTo) would
-// collapse onto `target` via the remote-prefix-strip rule. The rule
-// fires only when switchTo contains a `/`, the suffix after the first
-// `/` equals target, the input is NOT itself an existing local branch,
-// AND both `refs/remotes/<switchTo>` and `refs/heads/<target>` exist —
-// mirroring the same gate checkoutBranchInDir applies before substituting
-// localName. The probe is a single `git show-ref` fork.
-//
-// Returns (collides, err). The error path is fail-CLOSED: callers must
-// treat a non-nil err as "might collide, refuse" rather than silently
-// falling through to a destructive op. The probe runs under its own
-// per-call timeout so a wedged `git show-ref` can't starve the calling
-// branchMutationTimeout budget.
-func switchToResolvesTo(parent context.Context, workingDir, switchTo, target string) (bool, error) {
-	if !strings.Contains(switchTo, "/") {
-		return false, nil
-	}
-	if gitutil.StripRemotePrefix(switchTo) != target {
-		return false, nil
-	}
-	probeCtx, cancel := context.WithTimeout(parent, gitReadTimeout)
-	defer cancel()
-	// `refs/heads/<switchTo>` rules the prefix-strip path out: when the
-	// caller picked a literal local branch whose name happens to
-	// collide with `<remote>/<target>`, checkoutBranchInDir defers to
-	// the local. switchToResolvesTo must do the same so a delete with
-	// `switch_to = "feature/foo"` (local) against `branch_to_delete = "foo"`
-	// is not falsely rejected as a self-collision.
-	originalLocalRef := "refs/heads/" + switchTo
-	remoteRef := "refs/remotes/" + switchTo
-	localRef := "refs/heads/" + target
-	found, err := gitutil.HasRefs(probeCtx, workingDir, originalLocalRef, remoteRef, localRef)
-	if err != nil {
-		return false, err
-	}
-	if found[originalLocalRef] {
-		return false, nil
-	}
-	return found[remoteRef] && found[localRef], nil
-}
-
 // deleteBranchInDir force-deletes branchToDelete in workingDir. When switchTo
 // is non-empty, it checks out switchTo first. When switchTo is empty and
 // workingDir is not currently on branchToDelete (including detached HEAD), it
@@ -1724,7 +1654,7 @@ func switchToResolvesTo(parent context.Context, workingDir, switchTo, target str
 //
 // If checkout succeeds but deletion fails, it keeps the checkout and returns
 // the deletion error with the checkout result. Invalid arguments wrap gitutil.ErrInvalidArgument
-// so runBranchMutationCustom reports InvalidArgument.
+// so sendBranchMutationResult reports InvalidArgument.
 //
 // `parent` is expected to be a generous outer ctx (e.g. 2*branchMutationTimeout)
 // rather than a single branchMutationTimeout-limited ctx: each phase
@@ -1732,14 +1662,25 @@ func switchToResolvesTo(parent context.Context, workingDir, switchTo, target str
 // across checkout + delete would let a slow first phase starve the
 // second.
 func deleteBranchInDir(parent context.Context, workingDir, branchToDelete, switchTo string) error {
-	return deleteBranchInDirWithInfo(parent, workingDir, nil, branchToDelete, switchTo)
+	_, err := deleteBranchInDirWithInfo(parent, workingDir, nil, &leapmuxv1.DeleteBranchRequest{
+		BranchToDelete: branchToDelete,
+		SwitchToBranch: switchTo,
+	})
+	return err
 }
 
-func deleteBranchInDirWithInfo(parent context.Context, workingDir string, current *gitPathInfo, branchToDelete, switchTo string) error {
-	branchToDelete = strings.TrimSpace(branchToDelete)
-	switchTo = strings.TrimSpace(switchTo)
+var errBranchReviewChanged = errors.New("the checked out branch or its tip changed after review")
+
+// The boolean reports whether checkout completed before the deletion result.
+func deleteBranchInDirWithInfo(parent context.Context, workingDir string, current *gitPathInfo, request *leapmuxv1.DeleteBranchRequest) (bool, error) {
+	branchToDelete := gitutil.TrimRefPadding(request.GetBranchToDelete())
+	switchTo := gitutil.TrimRefPadding(request.GetSwitchToBranch())
+	if request.ReviewedTip != nil && (current == nil || current.IsWorktree || current.BranchName != branchToDelete ||
+		current.HeadSHA == "" || current.HeadSHA != request.GetReviewedTip()) {
+		return false, errBranchReviewChanged
+	}
 	if err := gitutil.ValidateBranchName(branchToDelete); err != nil {
-		return err
+		return false, err
 	}
 
 	if switchTo == "" {
@@ -1748,63 +1689,55 @@ func deleteBranchInDirWithInfo(parent context.Context, workingDir string, curren
 			info, err := queryGitPathInfo(probeCtx, workingDir)
 			cancel()
 			if err != nil {
-				return err
+				return false, err
 			}
 			current = info
 		}
 		if current.BranchName != branchToDelete {
 			deleteCtx, cancelDelete := context.WithTimeout(parent, branchMutationTimeout)
 			defer cancelDelete()
-			return gitutil.DeleteBranch(deleteCtx, workingDir, branchToDelete)
+			return false, gitutil.DeleteBranch(deleteCtx, workingDir, branchToDelete)
 		}
 		probeCtx, cancel := context.WithTimeout(parent, gitReadTimeout)
 		chosen, err := pickDefaultSwitchBranch(probeCtx, gitutil.Repository{GitDir: current.CommonDir}, branchToDelete)
 		cancel()
 		if err != nil {
-			return err
+			return false, err
 		}
-		switchTo = chosen
-	} else {
-		// Plain string equality is insufficient: checkoutBranchInDir
-		// transparently resolves a remote ref like `origin/main` to the
-		// local `main` when both refs exist, so picking `origin/main` while
-		// on `main` would slip past the guard, the checkout below would be
-		// a no-op, and `git branch -D main` would then fail with "cannot
-		// delete branch checked out at ...". Reject the resolved-collision
-		// case up front with the same InvalidArgument shape so the dialog
-		// surfaces a clear message instead of a downstream git error.
-		//
-		// Fail-CLOSED on probe error: a transient `git show-ref` failure
-		// (index.lock contention, slow disk, dubious-ownership) must NOT
-		// silently let the destructive op proceed. Returning the probe
-		// error here parks HEAD on its current branch and lets the user
-		// retry once the underlying issue clears.
-		if branchToDelete == switchTo {
-			return fmt.Errorf("switch_to_branch must differ from branch_to_delete: %w", gitutil.ErrInvalidArgument)
-		}
-		collides, probeErr := switchToResolvesTo(parent, workingDir, switchTo, branchToDelete)
-		if probeErr != nil {
-			return fmt.Errorf("failed to validate switch_to_branch: %w", probeErr)
-		}
-		if collides {
-			return fmt.Errorf("switch_to_branch must differ from branch_to_delete: %w", gitutil.ErrInvalidArgument)
-		}
+		switchTo = localBranchPrefix + chosen
+	}
+	probeCtx, cancelProbe := context.WithTimeout(parent, gitReadTimeout)
+	target, err := resolveBranchCheckout(probeCtx, workingDir, switchTo, branchToDelete)
+	cancelProbe()
+	if err != nil {
+		return false, err
 	}
 
 	checkoutCtx, cancelCheckout := context.WithTimeout(parent, branchMutationTimeout)
 	defer cancelCheckout()
-	if err := checkoutBranchInDir(checkoutCtx, workingDir, switchTo); err != nil {
-		return err
+	if err := target.apply(checkoutCtx, workingDir); err != nil {
+		return false, err
 	}
 
 	deleteCtx, cancelDelete := context.WithTimeout(parent, branchMutationTimeout)
 	defer cancelDelete()
+	// A hook or another Git process can move the branch during checkout.
+	// Keep Git's own checked-out-branch protection when deleting it.
+	if request.ReviewedTip != nil {
+		tip, err := exactRefFields(deleteCtx, workingDir, "refs/heads/"+branchToDelete, "%(objectname)")
+		if err != nil {
+			return true, fmt.Errorf("checkout succeeded, but Git could not verify the reviewed tip. %w", err)
+		}
+		if tip != request.GetReviewedTip() {
+			return true, fmt.Errorf("checkout succeeded, but deletion stopped because %w", errBranchReviewChanged)
+		}
+	}
 	if delErr := gitutil.DeleteBranch(deleteCtx, workingDir, branchToDelete); delErr != nil {
 		// Keep the completed checkout. The branch to delete may differ from
 		// the previous checkout, so switching back to it could misdirect the user.
-		return fmt.Errorf("checkout succeeded, but Git could not confirm deletion of branch %q. %w", branchToDelete, delErr)
+		return true, fmt.Errorf("checkout succeeded, but Git could not confirm deletion of branch %q. %w", branchToDelete, delErr)
 	}
-	return nil
+	return true, nil
 }
 
 // pickDefaultSwitchBranch chooses a local fallback branch to check out before
@@ -1849,15 +1782,14 @@ func pickDefaultSwitchBranch(ctx context.Context, repository gitutil.Repository,
 // validateBranchCreationArgs applies the Git ref rules to both arguments.
 // A flag such as --orphan in the base field would change the checkout command.
 func validateBranchCreationArgs(newBranch, baseBranch string) (string, string, error) {
-	newBranch = strings.TrimSpace(newBranch)
+	newBranch = gitutil.TrimRefPadding(newBranch)
 	if err := gitutil.ValidateBranchName(newBranch); err != nil {
 		return "", "", err
 	}
-	// Git forbids ASCII whitespace in refs. Other whitespace, such as a
-	// trailing nonbreaking space, can distinguish two bases in the picker.
-	baseBranch = strings.Trim(baseBranch, " \t\n\v\f\r")
+	baseBranch = gitutil.TrimRefPadding(baseBranch)
 	if baseBranch != "" {
-		if err := gitutil.ValidateBranchName(baseBranch); err != nil {
+		_, name := splitBranchRef(baseBranch)
+		if err := gitutil.ValidateBranchName(name); err != nil {
 			return "", "", err
 		}
 	}
@@ -1870,6 +1802,12 @@ func createBranchInDir(ctx context.Context, workingDir, newBranch, baseBranch st
 	newBranch, baseBranch, err := validateBranchCreationArgs(newBranch, baseBranch)
 	if err != nil {
 		return err
+	}
+	if prefix, _ := splitBranchRef(baseBranch); prefix != "" {
+		baseBranch, err = exactBranchCommit(ctx, workingDir, baseBranch)
+		if err != nil {
+			return err
+		}
 	}
 	args := []string{"checkout", "-b", newBranch}
 	if baseBranch != "" {
@@ -2680,8 +2618,8 @@ func readPushConfiguration(ctx context.Context, dir, branchName string) (pushSta
 		s.OriginExists = true
 	}
 	s.UpstreamExists = hasBranch &&
-		strings.TrimSpace(cfg["branch."+branchName+".remote"]) != "" &&
-		strings.TrimSpace(cfg["branch."+branchName+".merge"]) != ""
+		gitutil.TrimRefPadding(cfg["branch."+branchName+".remote"]) != "" &&
+		gitutil.TrimRefPadding(cfg["branch."+branchName+".merge"]) != ""
 	return s, nil
 }
 
@@ -3613,6 +3551,18 @@ func listRepositoryBranches(ctx context.Context, repository gitutil.Repository) 
 		}
 	}
 
+	if len(remoteBranches) > 0 {
+		mappings, err := readFetchMappings(ctx, repository.GitDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range remoteBranches {
+			// Unmapped and ambiguous refs remain available as creation bases.
+			if source, err := mappings.source(remoteBranchPrefix + entry.Name); err == nil {
+				entry.CheckoutBranch = proto.String(source.branch)
+			}
+		}
+	}
 	return append(localBranches, remoteBranches...), nil
 }
 

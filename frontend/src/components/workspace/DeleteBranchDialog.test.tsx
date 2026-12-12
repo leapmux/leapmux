@@ -4,6 +4,7 @@ import type { BusyTab } from '~/components/shell/tabBusyProbe'
 import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { Suspense } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,6 +17,7 @@ import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~
 import { ChannelError } from '~/lib/channelError'
 import { deferred, settle } from '~/test-support/async'
 import { makeBranches, makeInspectResp } from '~/test-support/gitBranchFixtures'
+import { checkoutCases } from '~/test-support/gitCheckoutChoices'
 import { menuOptionValues, menuTrigger, openMenu, pickMenuValue } from '~/test-support/menu'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
@@ -110,6 +112,7 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
     closeReviewedWorktree: vi.fn(async (_options: { workerId: string, path: string, selectionId: string, force: boolean }) => true),
     // Nothing running, unless a case says otherwise.
     checkActivity: async () => ({ busyTabs: [], errors: [] }),
+    onUncertainDeletion: vi.fn(),
     onClose: vi.fn(),
   }
   const merged = {
@@ -144,7 +147,11 @@ async function clickDelete() {
 function inventory(locals: string[], remotes: string[]): GitBranchEntry[] {
   return [
     ...makeBranches(locals),
-    ...makeBranches(remotes).map(branch => ({ ...branch, isRemote: true })),
+    ...makeBranches(remotes).map(branch => ({
+      ...branch,
+      isRemote: true,
+      checkoutBranch: branch.name.slice(branch.name.indexOf('/') + 1),
+    })),
   ]
 }
 
@@ -172,7 +179,7 @@ async function expectExpiredReview() {
 describe('DeleteBranchDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse' })
+    vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse', checkedOutBranch: '', deletionError: '' })
     vi.mocked(workerGit.pushBranch).mockResolvedValue(create(PushBranchResponseSchema))
   })
 
@@ -252,7 +259,7 @@ describe('DeleteBranchDialog', () => {
       )
       renderDialog({ isWorktree: false })
 
-      await waitFor(() => expect(screen.getByText(/Cannot delete the only branch/)).toBeInTheDocument())
+      await waitFor(() => expect(screen.getByText(/no local branch to delete/)).toBeInTheDocument())
       expect(screen.queryByTestId('branch-delete-consequence')).toBeNull()
     })
   })
@@ -766,10 +773,7 @@ describe('DeleteBranchDialog', () => {
     // refresh.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
-        branches: [
-          { $typeName: 'leapmux.v1.GitBranchEntry', name: 'main', isRemote: false },
-          { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/foo', isRemote: true },
-        ] as GitBranchEntry[],
+        branches: inventory(['main', 'doomed'], ['origin/foo']),
       }),
     )
     const onBranchChanged = vi.fn()
@@ -828,6 +832,63 @@ describe('DeleteBranchDialog', () => {
       throw new Error('expected the inspect call to have fired')
     const [, req] = inspectCall
     expect(req).toEqual({ path: '/repo', prepareWorktreeRemoval: true })
+  })
+
+  it('submits the refreshed tip after Push on the same branch', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion)
+      .mockResolvedValueOnce(makeInspectResp({
+        ...pushable,
+        reviewedTip: 'a'.repeat(40),
+      }))
+      .mockResolvedValueOnce(makeInspectResp({
+        reviewedTip: 'b'.repeat(40),
+      }))
+    renderDialog()
+    await selectSwitchTarget('main')
+    fireEvent.click(pushButton())
+    await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith('Branch pushed successfully'))
+    await clickDelete()
+    expect(vi.mocked(workerGit.deleteBranch).mock.calls[0]?.[1]).toMatchObject({
+      reviewedTip: 'b'.repeat(40),
+    })
+  })
+
+  it('locks the picker during Push and expires the review if the branch changes', async () => {
+    const refresh = deferred<ReturnType<typeof makeInspectResp>>()
+    const push = deferred<Awaited<ReturnType<typeof workerGit.pushBranch>>>()
+    vi.mocked(workerGit.pushBranch).mockReturnValueOnce(push.promise)
+    const snapshot = (branchName: string) => makeInspectResp({
+      ...pushable,
+      branchName,
+      branchNames: ['doomed', 'main', 'release'],
+    })
+    vi.mocked(workerGit.inspectBranchDeletion)
+      .mockResolvedValueOnce(snapshot('doomed'))
+      .mockReturnValueOnce(refresh.promise)
+    renderDialog()
+    await selectSwitchTarget('release')
+    fireEvent.click(pushButton())
+    expect.soft(menuTrigger(branchMenu)).toBeDisabled()
+    push.resolve(create(PushBranchResponseSchema))
+    await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2))
+    expect.soft(menuTrigger(branchMenu)).toBeDisabled()
+    refresh.resolve(snapshot('main'))
+    await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith('Branch pushed successfully'))
+    await expectExpiredReview()
+    expect(screen.getByText(/checkout changed/i)).toBeInTheDocument()
+    expect(workerGit.deleteBranch).not.toHaveBeenCalled()
+  })
+
+  it('blocks an unborn branch even with another checkout available', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      branchName: 'unborn',
+      branches: inventory(['main'], ['origin/other']),
+    }))
+    renderDialog()
+    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+    expect(deleteButton()).toBeDisabled()
+    expect(screen.queryByTestId(branchMenu)).toBeNull()
+    expect(screen.getByText(/no local branch to delete/i)).toBeInTheDocument()
   })
 
   it('re-runs inspect once and re-populates the branch list on refreshInspect after push', async () => {
@@ -919,9 +980,25 @@ describe('DeleteBranchDialog', () => {
     await waitFor(() => expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1))
     expect(vi.mocked(workerGit.deleteBranch).mock.calls[0]?.[1]).toMatchObject({
       branchToDelete: 'doomed',
-      switchToBranch: 'main',
+      switchToBranch: 'refs/heads/main',
       path: '/repo',
     })
+  })
+
+  it.each(checkoutCases.filter(c => c.deleting))('$why', async ({ branches, deleting, expected }) => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      branchName: deleting!,
+      branches,
+    }))
+    renderDialog()
+    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+    if (expected.length === 0) {
+      expect(screen.queryByTestId(branchMenu)).toBeNull()
+      expect(deleteButton()).toBeDisabled()
+    }
+    else {
+      expect(menuOptionValues(branchMenu)).toEqual(expected)
+    }
   })
 
   it('non-worktree variant filters out the current branch from the switch-to list', async () => {
@@ -940,7 +1017,7 @@ describe('DeleteBranchDialog', () => {
 
   it('only-branch case disables Delete and shows the explanatory copy', async () => {
     // Only the doomed branch in the candidate list ⇒ after filtering,
-    // the picker has no candidates ⇒ isOnlyBranch ⇒ disabled.
+    // the picker has no candidates and Delete stays disabled.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
         branchNames: ['doomed'],
@@ -987,7 +1064,8 @@ describe('DeleteBranchDialog', () => {
     }))
     renderDialog()
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
-    expect(screen.getByText(/Cannot delete the only branch/)).toBeInTheDocument()
+    const reason = locals.length ? /Cannot delete the only branch/ : /no local branch to delete/
+    expect(screen.getByText(reason)).toBeInTheDocument()
     expect(screen.queryByTestId('branch-delete-consequence')).toBeNull()
     expect(screen.queryByTestId(branchMenu)).toBeNull()
     expect(screen.queryByText(/will keep running|will be stopped/)).toBeNull()
@@ -1257,7 +1335,12 @@ describe('DeleteBranchDialog', () => {
         branches: [
           { $typeName: 'leapmux.v1.GitBranchEntry', name: 'main', isRemote: false },
           { $typeName: 'leapmux.v1.GitBranchEntry', name: 'doomed', isRemote: false },
-          { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/release', isRemote: true },
+          {
+            $typeName: 'leapmux.v1.GitBranchEntry',
+            name: 'origin/release',
+            isRemote: true,
+            checkoutBranch: 'release',
+          },
         ] as GitBranchEntry[],
       }),
     )
@@ -1309,7 +1392,9 @@ describe('DeleteBranchDialog', () => {
     expect(vi.mocked(workerGit.deleteBranch).mock.calls[0]?.[1]).toEqual({
       path: '/repo',
       branchToDelete: 'main',
-      switchToBranch: target,
+      reviewedTip: 'a'.repeat(40),
+      switchToBranch: `refs/heads/${target}`,
+      operationId: expect.any(String),
     })
   })
 
@@ -1358,6 +1443,17 @@ describe('DeleteBranchDialog', () => {
     attachedBranch,
   })
 
+  it('expires a refused review even when the branch still has the same name', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp(pushable))
+    vi.mocked(workerGit.deleteBranch).mockRejectedValueOnce(new ChannelError('rpc', 'The branch changed.', { code: Code.FailedPrecondition }))
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue(primary('doomed'))
+    renderDialog()
+    await selectSwitchTarget('main')
+    await clickDelete()
+    await waitFor(() => expect(workerGit.getGitInfo).toHaveBeenCalledOnce())
+    await expectExpiredReview()
+  })
+
   async function startDeletion(onBranchChanged = vi.fn()) {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp(pushable))
     const props = renderDialog({ onBranchChanged })
@@ -1366,6 +1462,21 @@ describe('DeleteBranchDialog', () => {
     expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
     return { onBranchChanged, onClose: props.onClose }
   }
+
+  it('reports a completed checkout without a second probe after partial deletion', async () => {
+    vi.mocked(workerGit.deleteBranch).mockResolvedValueOnce({
+      $typeName: 'leapmux.v1.DeleteBranchResponse',
+      checkedOutBranch: 'release',
+      deletionError: 'checkout succeeded, but Git refused to delete doomed',
+    })
+    const { onBranchChanged, onClose } = await startDeletion()
+    await waitFor(() => expect(onBranchChanged).toHaveBeenCalledWith('release'))
+    expect(workerGit.getGitInfo).not.toHaveBeenCalled()
+    expect(screen.getByText(/Git refused to delete doomed/)).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(showInfoToast).not.toHaveBeenCalled()
+    await expectExpiredReview()
+  })
 
   it('shows a deleteBranch failure inline and permits retry after a confirmed refusal on the original branch', async () => {
     const deletion = deferred<DeleteBranchResponse>()
@@ -1539,8 +1650,18 @@ describe('DeleteBranchDialog', () => {
   ])('blocks retries after $error.message with $attached attached', async ({ error, attached }) => {
     vi.mocked(workerGit.deleteBranch).mockRejectedValueOnce(error)
     vi.mocked(workerGit.getGitInfo).mockResolvedValueOnce(primary(attached))
-    const { onBranchChanged, onClose } = await startDeletion()
+    const onUncertainDeletion = vi.fn()
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp(pushable))
+    const { onBranchChanged, onClose } = renderDialog({
+      onUncertainDeletion,
+      onBranchChanged: vi.fn(),
+    })
+    await selectSwitchTarget('main')
+    await clickDelete()
     await settle()
+    const operationId = vi.mocked(workerGit.deleteBranch).mock.calls[0]?.[1].operationId
+    expect(operationId).toBeTruthy()
+    expect(onUncertainDeletion).toHaveBeenCalledExactlyOnceWith(operationId)
     expect.soft(document.body).toHaveTextContent(error.message)
     expect.soft(document.body).toHaveTextContent(/may still.*verif/i)
     expect(document.body).not.toHaveTextContent(/reopen/i)
@@ -1578,7 +1699,7 @@ describe('DeleteBranchDialog', () => {
     expect(onBranchChanged).not.toHaveBeenCalled()
     expect(showInfoToast).not.toHaveBeenCalled()
 
-    resolveDelete({ $typeName: 'leapmux.v1.DeleteBranchResponse' })
+    resolveDelete({ $typeName: 'leapmux.v1.DeleteBranchResponse', checkedOutBranch: '', deletionError: '' })
     await waitFor(() => expect(onBranchChanged).toHaveBeenCalledWith('main'))
     await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith('Branch deleted'))
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))

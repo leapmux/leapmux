@@ -1,15 +1,18 @@
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, WebSocketRoute } from '@playwright/test'
 import type { AgentServer } from './helpers/api'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
 import { deregisterWorkerViaAPI } from './helpers/api'
 import { requireBinary } from './helpers/binaryOnPath'
 import { finishCleanup, withCleanup } from './helpers/cleanup'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { withExtraClients } from './helpers/multiClient'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -411,6 +414,71 @@ test.describe('Branch context menu', () => {
     await expect(row.locator('[aria-expanded]')).toHaveCount(0)
   })
 
+  test('rejects a shadowed remote selection in the picker and CLI while accepting an explicit short name', async ({ page, leapmuxServer }) => {
+    const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'checkout-changed')
+    git(repoDir, ['update-ref', 'refs/remotes/origin/topic', 'HEAD'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Switch to branch...')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    await pickMenuOption(dialog, 'branch-select-menu', 'origin/topic')
+    git(repoDir, ['branch', 'origin/topic'])
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+    await expect(dialog.getByText(/checkout choices changed/)).toBeVisible()
+    await expectRepoBranch(repoDir, 'main')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const checkout = (target: string) => runCLI(cli, [
+      'git',
+      'checkout',
+      target,
+      '--dir',
+      repoDir,
+      '--worker',
+      leapmuxServer.workerId,
+    ])
+    await expect(checkout('refs/remotes/origin/topic:refs/heads/topic')).rejects.toThrow(/checkout choices changed/)
+    await expectRepoBranch(repoDir, 'main')
+    await checkout('origin/topic')
+    expect(git(repoDir, ['symbolic-ref', 'HEAD']).trim()).toBe('refs/heads/origin/topic')
+  })
+
+  test('uses the configured checkout destination for a nested remote in the sidebar', async ({ page, leapmuxServer }) => {
+    const repo = createGitRepo(leapmuxServer.dataDir, 'nested-remote')
+    git(repo, ['remote', 'add', 'group/origin', '.'])
+    git(repo, ['branch', 'origin/topic'])
+    git(repo, ['update-ref', 'refs/remotes/group/origin/topic', 'HEAD'])
+    git(repo, ['update-ref', 'refs/remotes/gone/topic', 'HEAD'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repo, 'Switch to branch...')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    const options = await menuOptionTexts(dialog, 'branch-select-menu')
+    expect(options).toContain('group/origin/topic')
+    expect(options).not.toContain('gone/topic')
+    await pickMenuOption(dialog, 'branch-select-menu', 'group/origin/topic')
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+    await expect(dialog).toBeHidden()
+    await expectRepoBranch(repo, 'topic')
+    expect(git(repo, ['config', 'branch.topic.remote']).trim()).toBe('group/origin')
+    await expect(branchGroupRow(page)).toContainText('topic')
+    await expect(branchGroupRow(page)).not.toContainText('origin/topic')
+  })
+
+  test('creates from the selected remote even when a literal local and a tag share its name', async ({ page, leapmuxServer }) => {
+    const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'ambiguous-base')
+    const remote = git(repoDir, ['rev-parse', 'refs/remotes/origin/main'])
+    commitFile(repoDir, 'later.txt', 'later', 'advance local main')
+    git(repoDir, ['branch', 'origin/main'])
+    git(repoDir, ['tag', 'origin/main'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Create new branch...')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    await pickMenuOption(dialog, 'branch-select-menu', 'refs/remotes/origin/main')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveText('origin/main (remote)')
+    await dialog.getByPlaceholder('feature-branch').fill('exact-remote')
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+    await expect(dialog).toBeHidden()
+    expect(git(repoDir, ['rev-parse', 'HEAD'])).toBe(remote)
+    expect(git(repoDir, ['rev-parse', 'refs/heads/origin/main'])).not.toBe(remote)
+  })
+
   test('creates a branch from origin/main through Change branch', async ({ page, leapmuxServer }) => {
     const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'change-remote-base')
     const remote = git(repoDir, ['rev-parse', 'refs/remotes/origin/main'])
@@ -423,8 +491,8 @@ test.describe('Branch context menu', () => {
     const trigger = dialog.getByTestId('branch-select-menu-trigger')
     await expect(trigger).toBeEnabled()
     expect(await menuOptionTexts(dialog, 'branch-select-menu')).toEqual(['main (current)', 'origin/main'])
-    await pickMenuOption(dialog, 'branch-select-menu', 'origin/main')
-    await expect(trigger).toHaveAttribute('data-value', 'origin/main')
+    await pickMenuOption(dialog, 'branch-select-menu', 'refs/remotes/origin/main')
+    await expect(trigger).toHaveAttribute('data-value', 'refs/remotes/origin/main')
     await dialog.getByPlaceholder('feature-branch').fill('feature-x')
     await dialog.getByRole('button', { name: 'Apply' }).click()
     await expect(dialog).toBeHidden()
@@ -433,6 +501,26 @@ test.describe('Branch context menu', () => {
     expect(git(repoDir, ['rev-parse', 'refs/heads/main'])).toBe(local)
     expect(git(repoDir, ['for-each-ref', '--format=%(refname)%09%(upstream)', 'refs/heads/feature-x'])).toBe('refs/heads/feature-x\t\n')
     await expect(branchGroupRow(page)).toContainText('feature-x')
+  })
+
+  test('keeps an unborn checkout in place and allows creation without a base', async ({ page, leapmuxServer }) => {
+    const repoDir = createGitRepo(leapmuxServer.dataDir, 'unborn-review')
+    git(repoDir, ['switch', '--orphan', 'unborn'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    await expect(dialog.getByText(/no local branch to delete/i)).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    expect(git(repoDir, ['symbolic-ref', 'HEAD']).trim()).toBe('refs/heads/unborn')
+
+    await clickBranchMenuItem(page, branchGroupRow(page), 'Create new branch...')
+    const trigger = dialog.getByTestId('branch-select-menu-trigger')
+    await expect(trigger).toBeEnabled()
+    await expect(trigger).toHaveAttribute('data-value', '')
+    await dialog.getByPlaceholder('feature-branch').fill('new-start')
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+    await expect(dialog).toBeHidden()
+    expect(git(repoDir, ['symbolic-ref', 'HEAD']).trim()).toBe('refs/heads/new-start')
+    expect(branchExists(repoDir, 'main')).toBe(true)
   })
 
   test('checks out the remote counterpart of an unborn branch', async ({ page, leapmuxServer }) => {
@@ -1136,6 +1224,54 @@ test.describe('Branch context menu', () => {
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expectRepoBranch(repoDir, 'main')
     expect(git(repoDir, ['rev-parse', 'HEAD'])).toBe(head)
+  })
+
+  test('recovers a lost deletion reply without deleting a replacement branch', async ({ browser, leapmuxServer }) => {
+    const repo = createGitRepo(leapmuxServer.dataDir, 'delete-lost-reply')
+    git(repo, ['branch', 'release'])
+    await withExtraClients(browser, leapmuxServer, 1, async ([client]) => {
+      const routes = new Set<WebSocketRoute>()
+      let drop = false
+      await client.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (route) => {
+        routes.add(route)
+        const server = route.connectToServer()
+        server.onMessage((message) => {
+          if (!drop)
+            route.send(message)
+        })
+      })
+      const dialog = await openPrimaryBranchDialog(client, leapmuxServer, repo, 'Delete branch...')
+      await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+      await pickMenuOption(dialog, 'branch-select-menu', 'release')
+      expect(routes.size).toBeGreaterThan(0)
+      drop = true
+      await confirmDelete(client, 'branch')
+      await expect.poll(() => branchExists(repo, 'main')).toBe(false)
+      git(repo, ['branch', 'main'])
+      const oldRoutes = [...routes]
+      drop = false
+      await Promise.all(oldRoutes.map(route => route.close({ code: 1012, reason: 'Discard the deletion reply' })))
+      await expectToastRecorded(client, 'Branch deleted in ')
+      await expect(branchGroupRow(client)).toContainText('release')
+      expect(branchExists(repo, 'main')).toBe(true)
+      await expectRepoBranch(repo, 'release')
+    })
+  })
+
+  test('refuses to delete a branch that advanced after review', async ({ page, leapmuxServer }) => {
+    const repoDir = createGitRepo(leapmuxServer.dataDir, 'delete-advanced')
+    git(repoDir, ['branch', 'release'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    await pickMenuOption(dialog, 'branch-select-menu', 'release')
+    commitFile(repoDir, 'new-work.txt', 'after review', 'advance the reviewed branch')
+    const tip = git(repoDir, ['rev-parse', 'HEAD'])
+    await confirmDelete(page, 'branch')
+    await expect(dialog.getByText(/tip changed after review/)).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expectRepoBranch(repoDir, 'main')
+    expect(git(repoDir, ['rev-parse', 'refs/heads/main'])).toBe(tip)
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
   })
 
   test('refreshes the sidebar after checkout succeeds but deletion fails', async ({ page, leapmuxServer }) => {

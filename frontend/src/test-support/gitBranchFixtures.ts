@@ -133,6 +133,9 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
     // tracked worktree from an untracked one; non-worktree leaves it empty.
     worktreeId: isWorktree ? 'wt-1' : '',
     branchName: 'doomed',
+    reviewedTip: isWorktree
+      ? ''
+      : 'a'.repeat(40),
     branches: branches ?? (branchNames
       ? makeBranches(branchNames)
       : defaultBranches),

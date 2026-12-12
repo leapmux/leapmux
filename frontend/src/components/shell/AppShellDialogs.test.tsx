@@ -305,7 +305,7 @@ describe('AppShellDialogs branch dialogs', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
-    vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse' })
+    vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse', checkedOutBranch: '', deletionError: '' })
   })
 
   // Regression: a delete of the checked-out branch left the deleted branch's

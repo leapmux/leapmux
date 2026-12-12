@@ -576,8 +576,8 @@ test.describe('Worktree Git Modes', () => {
     const trigger = dialog.getByTestId('branch-select-menu-trigger')
     await expect(trigger).toBeEnabled()
     expect(await menuOptionTexts(dialog, 'branch-select-menu')).toEqual(['main (current)', 'origin/main'])
-    await pickMenuOption(dialog, 'branch-select-menu', 'origin/main')
-    await expect(trigger).toHaveAttribute('data-value', 'origin/main')
+    await pickMenuOption(dialog, 'branch-select-menu', 'refs/remotes/origin/main')
+    await expect(trigger).toHaveAttribute('data-value', 'refs/remotes/origin/main')
     await dialog.getByPlaceholder('feature-branch').fill('remote-worktree')
     await submitNewWorkspaceDialog(page, 'Remote base')
 
@@ -622,10 +622,10 @@ test.describe('Worktree Git Modes', () => {
     // Select feature-ui-base as base branch, and confirm it stuck before
     // submitting: a Create that races the selection silently branches from the
     // default base, which surfaces only as a missing file much later.
-    await pickMenuOption(dialog, 'branch-select-menu', 'feature-ui-base')
+    await pickMenuOption(dialog, 'branch-select-menu', 'refs/heads/feature-ui-base')
     // The trigger reports the selection now; a menu has no `value`.
     await expect(dialog.getByTestId('branch-select-menu-trigger'))
-      .toHaveAttribute('data-value', 'feature-ui-base')
+      .toHaveAttribute('data-value', 'refs/heads/feature-ui-base')
 
     // Set a branch name and submit
     const branchInput = dialog.locator('input[type="text"][placeholder="feature-branch"]')

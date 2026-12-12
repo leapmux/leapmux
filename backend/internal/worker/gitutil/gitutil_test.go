@@ -731,6 +731,17 @@ func TestHasRefs(t *testing.T) {
 	})
 }
 
+func TestBranchOutputPreservesUnicodeWhitespace(t *testing.T) {
+	t.Parallel()
+	const branch = "\u2003topic\u00a0"
+	repo := initRepo(t)
+	require.NoError(t, Run(t.Context(), repo, "branch", "-m", branch))
+	summary := getGitStatusV1(t.Context(), repo)
+	require.NotNil(t, summary)
+	assert.Equal(t, branch, summary.Branch)
+	assert.Equal(t, []string{branch}, ParseLines("\t"+branch+"\r\n"))
+}
+
 func TestParseLines(t *testing.T) {
 	cases := []struct {
 		name string
@@ -830,27 +841,6 @@ func TestSplitNUL(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, SplitNUL(tc.in))
-		})
-	}
-}
-
-func TestStripRemotePrefix(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"bare local name", "main", "main"},
-		{"origin-prefixed", "origin/main", "main"},
-		{"upstream-prefixed", "upstream/feature", "feature"},
-		{"multi-segment ref keeps suffix after first slash", "origin/feature/foo", "feature/foo"},
-		{"empty string returns empty", "", ""},
-		{"leading slash drops the empty segment", "/main", "main"},
-		{"trailing slash returns empty suffix", "origin/", ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, StripRemotePrefix(tc.in))
 		})
 	}
 }

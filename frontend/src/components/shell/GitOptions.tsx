@@ -10,12 +10,12 @@ import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorktreeSelect } from '~/components/shell/WorktreeSelect'
-import { BranchSelect, createCheckoutSelection, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
+import { BranchSelect, createCheckoutSelection, partitionBranches, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { dirtyWarningCopy, GIT_MODE_LABELS, GitMode } from '~/hooks/useGitModeState'
 import { createLogger } from '~/lib/logger'
 import { detectFlavor, join, parentDirectory, tildify } from '~/lib/paths'
-import { stripRemotePrefix, validateBranchName } from '~/lib/validate'
+import { validateBranchName } from '~/lib/validate'
 import { warningText } from '~/styles/shared.css'
 
 const log = createLogger('GitOptions')
@@ -94,50 +94,16 @@ export interface BranchIndex {
   local: GitBranchEntry[]
   /** Remote branches, in original input order. */
   remote: GitBranchEntry[]
-  /**
-   * Every name that should count as a collision when the user types a
-   * new branch name. Local branches contribute their exact name; remote
-   * branches additionally contribute the FIRST `/`-separated suffix
-   * (mirroring `gitutil.StripRemotePrefix` and the frontend
-   * `stripRemotePrefix` helper, which both strip exactly one leading
-   * segment). A remote `origin/feature/foo` flags `feature/foo` but
-   * NOT `foo` — `foo` cannot collide via the worker's single-segment
-   * strip, and the earlier "expand every `/`" pass over-blocked
-   * legitimate names users wanted to type on repos with deep remote
-   * namespaces.
-   */
-  existingNames: Set<string>
-  /** Local branch names only — used to detect "this remote shadows an existing local". */
+  /** Only an existing local ref prevents creating a local branch. */
   localNames: Set<string>
 }
 
-/**
- * Walk `branches` once and produce the local/remote partition plus the
- * collision-name sets the dialog's validation needs. Exported so unit
- * tests can pin the remote suffix-expansion semantics without mounting
- * GitOptions.
- */
 export function indexBranches(branches: readonly GitBranchEntry[]): BranchIndex {
-  const local: GitBranchEntry[] = []
-  const remote: GitBranchEntry[] = []
-  const existingNames = new Set<string>()
-  const localNames = new Set<string>()
-  for (const b of branches) {
-    existingNames.add(b.name)
-    if (b.isRemote) {
-      remote.push(b)
-      existingNames.add(stripRemotePrefix(b.name))
-    }
-    else {
-      local.push(b)
-      localNames.add(b.name)
-    }
-  }
+  const { local, remote } = partitionBranches(branches)
   return {
     local,
     remote,
-    existingNames,
-    localNames,
+    localNames: new Set(local.map(branch => branch.name)),
   }
 }
 
@@ -221,8 +187,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   const [branchListFailed, setBranchListFailed] = createSignal(false)
   // Base branch picker. Shared between CreateBranch and CreateWorktree
   // for the same reason as branchName above.
-  const [selectedBaseBranch, setSelectedBaseBranch] = createSignal('')
-  const [baseSelectionExplicit, setBaseSelectionExplicit] = createSignal(false)
+  const [explicitBase, setExplicitBase] = createSignal<string>()
   const [listedAttachedBranch, setListedAttachedBranch] = createSignal<string | null>(null)
 
   // Worktree list for use-worktree mode. The main working tree is
@@ -243,7 +208,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       })
   const checkoutSelection = createCheckoutSelection(checkoutGroups)
 
-  const branchExists = (name: string) => branchIndex().existingNames.has(name)
+  const branchExists = (name: string) => branchIndex().localNames.has(name)
 
   const branchError = createMemo(() => {
     const formatErr = validateBranchName(branchName())
@@ -292,11 +257,14 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // Preserve the pick during a refresh, but withhold it from submission.
   const checkoutTarget = () => branchesLoading()
     ? ''
-    : checkoutSelection.value()
+    : checkoutSelection.ref()
+  const attachedBranch = () => props.preloadedBranches
+    ? props.gitInfo.info().attachedBranch
+    : listedAttachedBranch() ?? props.gitInfo.info().attachedBranch
   const checkoutBranchNoopNotice = createMemo(() => {
-    const target = checkoutTarget()
+    const target = checkoutSelection.value()
     // An unborn attachment has no local ref. Its remote can create that ref.
-    return target && target === props.gitInfo.info().attachedBranch && branchIndex().localNames.has(target)
+    return !branchesLoading() && target && target === attachedBranch() && branchIndex().localNames.has(target)
       ? 'Working directory is already on this branch.'
       : null
   })
@@ -313,15 +281,13 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     await branchFetcher.run({ wid: props.workerId, path: props.selectedPath })
   }
 
-  // Only authoritative attachment seeds an automatic base. An explicit choice
-  // survives refresh; a detached response clears an automatic previous base.
-  createEffect(() => {
-    if (baseSelectionExplicit())
-      return
-    const attached = props.preloadedBranches
-      ? props.gitInfo.info().attachedBranch
-      : listedAttachedBranch() ?? props.gitInfo.info().attachedBranch
-    setSelectedBaseBranch(attached)
+  // Omit the automatic base on an unborn or detached HEAD. A selected
+  // base retains its namespace even after it disappears from the list.
+  const selectedBaseBranch = createMemo(() => {
+    const attached = attachedBranch()
+    return explicitBase() ?? (branchIndex().localNames.has(attached)
+      ? `refs/heads/${attached}`
+      : '')
   })
 
   const worktreeFetcher = createGuardedFetch<{ wid: string, path: string }, Awaited<ReturnType<typeof workerGit.listGitWorktrees>>>({
@@ -407,9 +373,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       setWorktrees([])
       setBranchListFailed(false)
       checkoutSelection.select('')
-      setBaseSelectionExplicit(false)
+      setExplicitBase(undefined)
       setListedAttachedBranch(null)
-      setSelectedBaseBranch('')
       setSelectedWorktreePath('')
       setRawMode(defaultMode())
       setResetGeneration(generation => generation + 1)
@@ -501,12 +466,15 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     showCurrent?: boolean
   }) => (
     <BranchSelect
+      {...(activeMode() === GitMode.SwitchBranch
+        ? {}
+        : { baseLocalNames: branchIndex().localNames })}
       value={selectProps.value}
       onChange={selectProps.onChange}
       local={pickerGroups().local}
       remote={pickerGroups().remote}
       loading={branchesLoading()}
-      currentBranch={props.gitInfo.info().attachedBranch}
+      currentBranch={attachedBranch()}
       {...(selectProps.showCurrent !== undefined
         ? { showCurrent: selectProps.showCurrent }
         : {})}
@@ -543,10 +511,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       <LabeledField label="Base Branch">
         {renderBranchSelect({
           value: selectedBaseBranch(),
-          onChange: (value) => {
-            setBaseSelectionExplicit(true)
-            setSelectedBaseBranch(value)
-          },
+          onChange: setExplicitBase,
           showCurrent: true,
         })}
       </LabeledField>

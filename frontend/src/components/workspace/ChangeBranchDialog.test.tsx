@@ -54,10 +54,20 @@ vi.mock('~/api/workerRpc', () => ({
 const branches: GitBranchEntry[] = [
   { $typeName: 'leapmux.v1.GitBranchEntry', name: 'main', isRemote: false },
   { $typeName: 'leapmux.v1.GitBranchEntry', name: 'feature', isRemote: false },
-  { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/remote-only', isRemote: true },
+  {
+    $typeName: 'leapmux.v1.GitBranchEntry',
+    name: 'origin/remote-only',
+    isRemote: true,
+    checkoutBranch: 'remote-only',
+  },
 ]
 
-const originMain: GitBranchEntry = { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/main', isRemote: true }
+const originMain: GitBranchEntry = {
+  $typeName: 'leapmux.v1.GitBranchEntry',
+  name: 'origin/main',
+  isRemote: true,
+  checkoutBranch: 'main',
+}
 
 function inspectAttachedBranch(attachedBranch: string, entries: GitBranchEntry[]) {
   vi.mocked(workerGit.inspectBranchChange).mockResolvedValue({
@@ -301,7 +311,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[0]).toBe('w1')
     expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[1]).toMatchObject({
       path: '/repo',
-      branch: 'main',
+      branch: 'refs/heads/main',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
     await waitFor(() => expect(props.onClose).toHaveBeenCalled())
@@ -331,12 +341,7 @@ describe('ChangeBranchDialog', () => {
   })
 
   it('switch-branch: preserves a local branch name that contains "/" instead of stripping the prefix', async () => {
-    // Regression: stripRemotePrefix used to run unconditionally on the
-    // selected target, so a local branch like `feature/auth` was stamped
-    // as `auth` on every tab in the group — bucketing them under a
-    // non-existent branch until the next status refresh repaired it.
-    // The fix consults the BranchSelect entry's isRemote flag and only
-    // strips the prefix for genuinely remote refs.
+    // A slash in a local name must survive the sidebar update.
     vi.mocked(workerGit.inspectBranchChange).mockResolvedValue({
       $typeName: 'leapmux.v1.InspectBranchChangeResponse',
       repoRoot: '/repo',
@@ -386,7 +391,7 @@ describe('ChangeBranchDialog', () => {
     await waitFor(() => expect(workerGit.createBranch).toHaveBeenCalledTimes(1))
     expect(vi.mocked(workerGit.createBranch).mock.calls[0]?.[1]).toMatchObject({
       newBranch: 'shiny-new',
-      baseBranch: 'feature',
+      baseBranch: 'refs/heads/feature',
       path: '/repo',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
@@ -396,7 +401,7 @@ describe('ChangeBranchDialog', () => {
     inspectAttachedBranch('main', [...branches, originMain])
     renderDialog({ initialMode: GitMode.CreateBranch })
     await waitFor(() => expect(menuTrigger('branch-select-menu')).toBeEnabled())
-    pickMenuValue('branch-select-menu', 'origin/main')
+    pickMenuValue('branch-select-menu', 'refs/remotes/origin/main')
     fireEvent.input(screen.getByPlaceholderText('feature-branch'), {
       target: { value: 'feature-x' },
     })
@@ -405,7 +410,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerGit.createBranch).mock.calls[0]?.[1]).toEqual({
       path: '/repo',
       newBranch: 'feature-x',
-      baseBranch: 'origin/main',
+      baseBranch: 'refs/remotes/origin/main',
     })
     expect(workerGit.checkoutBranch).not.toHaveBeenCalled()
     expect(workerGit.inspectBranchChange).toHaveBeenCalledTimes(1)
@@ -473,7 +478,7 @@ describe('ChangeBranchDialog', () => {
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[1].gitSetup).toEqual({
       mode: {
         case: 'createWorktree',
-        value: { branch: 'wt-feature', baseBranch: 'feature' },
+        value: { branch: 'wt-feature', baseBranch: 'refs/heads/feature' },
       },
     })
     await waitFor(() => expect(props.createAgent).toHaveBeenCalled())
@@ -607,7 +612,7 @@ describe('ChangeBranchDialog', () => {
     fireEvent.click(apply)
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalledWith('main'))
     expect(workerGit.checkoutBranch).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[1]).toEqual({ path: '/repo', branch: 'origin/main' })
+    expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[1]).toEqual({ path: '/repo', branch: 'refs/remotes/origin/main:refs/heads/main' })
   })
 
   it('switch-branch: picking a non-current branch enables Apply (positive control for the no-op gate)', async () => {

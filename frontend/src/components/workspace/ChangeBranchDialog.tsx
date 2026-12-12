@@ -224,13 +224,8 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
       case GitMode.SwitchBranch: {
         const target = intent.checkoutBranch
         await workerGit.checkoutBranch(props.workerId, { ...baseArgs, branch: target })
-        // checkoutBranchInDir on the worker resolves a remote ref like
-        // "origin/foo" to the local branch "foo" before/while creating
-        // it; the sidebar should reflect the local name. Look up the
-        // selected entry's isRemote flag — a local branch whose name
-        // contains `/` (e.g. `feature/auth`) must NOT have its prefix
-        // stripped, or the sidebar stamps the wrong label.
-        const stamped = resolveStampedBranch(target, inspect.branches())
+        // The request pins the namespace even if the inventory changes.
+        const stamped = resolveStampedBranch(target)
         safeCallback('onBranchChanged', props.onBranchChanged, stamped)
         return true
       }

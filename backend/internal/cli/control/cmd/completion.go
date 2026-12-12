@@ -18,7 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
-	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
@@ -93,19 +92,7 @@ func completeShellFlag(cmd *cobra.Command, _ []string, word string) ([]string, c
 }
 
 func completeGitBranchFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
-	return completeGitBranches(cmd, word, (*leapmuxv1.ListGitBranchesResponse).GetBranches)
-}
-
-func completeGitCheckoutFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
-	return completeGitBranches(cmd, word, gitCheckoutCandidates(""))
-}
-
-func completeGitSwitchToFlag(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
-	var deleting string
-	if len(args) > 0 {
-		deleting = strings.TrimSpace(args[0])
-	}
-	return completeGitBranches(cmd, word, gitCheckoutCandidates(deleting))
+	return completeGitBranches(cmd, word, nil)
 }
 
 func completeGitWorktreeFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
@@ -163,8 +150,10 @@ func tabPositionFlagCompletions() map[string]cobra.CompletionFunc {
 
 func gitSetupFlagCompletions() map[string]cobra.CompletionFunc {
 	return map[string]cobra.CompletionFunc{
-		"base":         completeGitBranchFlag,
-		"checkout":     completeGitCheckoutFlag,
+		"base": completeGitBranchFlag,
+		"checkout": func(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
+			return completeGitBranches(cmd, word, gitCheckoutCandidates(""))
+		},
 		"use-worktree": completeGitWorktreeFlag,
 	}
 }
@@ -415,9 +404,8 @@ func completeWorkerShells(cmd *cobra.Command, word string) ([]string, cobra.Shel
 	})
 }
 
-// Checkout prefers an exact local branch and otherwise strips one remote
-// prefix. Check both spellings before matching the shell prefix, since a
-// local outside that prefix can still make a remote choice redundant.
+// Filter against every local name before matching the shell prefix.
+// A remote needs a unique destination from the Worker's fetch mappings.
 func gitCheckoutCandidates(deleting string) func(*leapmuxv1.ListGitBranchesResponse) []*leapmuxv1.GitBranchEntry {
 	return func(list *leapmuxv1.ListGitBranchesResponse) []*leapmuxv1.GitBranchEntry {
 		local := make(map[string]bool)
@@ -432,7 +420,7 @@ func gitCheckoutCandidates(deleting string) func(*leapmuxv1.ListGitBranchesRespo
 		var choices []*leapmuxv1.GitBranchEntry
 		for _, branch := range list.GetBranches() {
 			name := branch.GetName()
-			if name == deleting || (branch.GetIsRemote() && (local[name] || local[gitutil.StripRemotePrefix(name)])) {
+			if name == deleting || (branch.GetIsRemote() && (branch.GetCheckoutBranch() == "" || local[name] || local[branch.GetCheckoutBranch()])) {
 				continue
 			}
 			choices = append(choices, branch)
@@ -452,10 +440,26 @@ func completeGitBranches(cmd *cobra.Command, word string, candidates func(*leapm
 			return nil
 		}
 		var out []string
-		for _, b := range candidates(&resp) {
-			clean := termsanitize.SingleLine(b.GetName())
-			if clean != "" && strings.HasPrefix(clean, word) {
-				out = append(out, formatCompletionCandidate(clean, ""))
+		branches := resp.GetBranches()
+		if candidates != nil {
+			branches = candidates(&resp)
+		}
+		for _, b := range branches {
+			// Cobra trims suggestions. Omit any ref that trimming or
+			// terminal sanitization would turn into a different argument.
+			name := b.GetName()
+			if name == "" || strings.TrimSpace(name) != name {
+				continue
+			}
+			value := "refs/heads/" + name
+			if b.IsRemote {
+				value = "refs/remotes/" + name
+				if candidates != nil {
+					value += ":refs/heads/" + b.GetCheckoutBranch()
+				}
+			}
+			if (strings.HasPrefix(name, word) || strings.HasPrefix(value, word)) && strings.TrimSpace(value) == value && termsanitize.SingleLine(value) == value {
+				out = append(out, value)
 			}
 		}
 		return out

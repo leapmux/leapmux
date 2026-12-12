@@ -15,7 +15,7 @@ import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabById } from './helpers/ui'
-import { branchExists, commitFile, initGitRepo } from './helpers/worktree'
+import { branchExists, commitFile, git, initGitRepo } from './helpers/worktree'
 
 test.describe('control CLI files, git, and worktrees', () => {
   test('browses, reads, searches, globs, opens, and configures file tabs on a worker', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -113,6 +113,69 @@ test.describe('control CLI files, git, and worktrees', () => {
       'keep',
     ])
     await expect(tabById(page, opened.id)).toHaveCount(0)
+  })
+
+  test('preserves Unicode whitespace in Git refs across CLI commands', async ({ leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const repo = createTestDirectory('cli-unicode-refs-')
+    const command = (...args: string[]) => runCLI(cli, [
+      ...args,
+      '--dir',
+      repo,
+      '--worker',
+      leapmuxServer.workerId,
+    ])
+    const base = 'topic\u00A0'
+    const branch = '\u2003new\u00A0'
+    initGitRepo(repo)
+    commitFile(repo, 'initial.txt', 'first', 'first')
+    const initial = git(repo, ['rev-parse', 'HEAD']).trim()
+    git(repo, ['branch', base])
+    commitFile(repo, 'later.txt', 'later', 'later')
+    git(repo, ['branch', 'topic'])
+    const diff = await command('git', 'diff', '--base', base) as { diff: string }
+    expect(diff.diff).toContain('later.txt')
+    const log = await command('git', 'log', '--ref', base) as { commits: Array<{ hash: string }> }
+    expect(log.commits.map(commit => commit.hash)).toEqual([initial])
+    const created = await command('worktree', 'create', branch, '--base', base) as { path: string }
+    expect(git(created.path, ['rev-parse', 'HEAD']).trim()).toBe(initial)
+    const selector = `branch:${branch}`
+    expect(await command('worktree', 'get', selector)).toMatchObject({ branch, path: created.path })
+    expect(await command('worktree', 'inspect', selector)).toMatchObject({ branch_name: branch })
+    await command('worktree', 'remove', selector)
+    expect(existsSync(created.path)).toBe(false)
+    await command('git', 'checkout', base)
+    expect(git(repo, ['symbolic-ref', 'HEAD'])).toBe(`refs/heads/${base}\n`)
+    await command('git', 'branch', 'delete', base, '--switch-to', 'main')
+    expect(branchExists(repo, base)).toBe(false)
+    expect(branchExists(repo, 'topic')).toBe(true)
+  })
+
+  test('distinguishes detached commits from branch names in both inspections', async ({ leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const repo = createTestDirectory('cli-detached-')
+    initGitRepo(repo)
+    commitFile(repo, 'README.md', 'initial', 'first')
+    const commit = git(repo, ['rev-parse', 'HEAD']).trim()
+    git(repo, [
+      'branch',
+      commit.slice(0, 7),
+    ])
+    git(repo, ['switch', '--detach', 'HEAD'])
+    for (const command of [
+      ['git', 'branch', 'inspect'],
+      ['worktree', 'inspect'],
+    ]) {
+      const result = await runCLI(cli, [
+        ...command,
+        '--dir',
+        repo,
+        '--worker',
+        leapmuxServer.workerId,
+      ])
+      expect(result).not.toHaveProperty('branch_name')
+      expect(result).toMatchObject({ detached_head_commit: commit, has_uncommitted_changes: false })
+    }
   })
 
   test('exercises all git and worktree commands against a real repository and bare remote', async ({ authenticatedWorkspace, leapmuxServer }) => {
@@ -316,8 +379,9 @@ test.describe('control CLI files, git, and worktrees', () => {
       'inspect',
       wtCreated.path,
       ...gitFlags,
-    ]) as { path?: string, branch?: string }
-    expect(wtInspect).toBeTruthy()
+    ]) as { path: string, branch_name: string }
+    expect(wtInspect.path).toBe(wtCreated.path)
+    expect(wtInspect.branch_name).toBe('feat/cli-wt')
 
     // The branch has no commit of its own, so it is merged into HEAD, and the
     // plain command deletes it with the worktree.

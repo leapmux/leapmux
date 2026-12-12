@@ -102,17 +102,6 @@ func (executor *gitStatusBatchExecutor) run(ctx context.Context, directory strin
 	}
 }
 
-// StripRemotePrefix strips the remote prefix from a branch ref so the
-// local-branch name remains: "origin/foo" -> "foo". A bare local name
-// (no "/") is returned unchanged. Mirrors the frontend
-// stripRemotePrefix helper in src/lib/validate.ts.
-func StripRemotePrefix(ref string) string {
-	if i := strings.IndexByte(ref, '/'); i >= 0 {
-		return ref[i+1:]
-	}
-	return ref
-}
-
 // ResolveGitDir returns the directory whose git status represents a
 // terminal/agent tab's repo state: shellStartDir when set, otherwise
 // workingDir. The frontend `effectiveGitDir` helper in tab.store.ts
@@ -412,7 +401,7 @@ func getGitStatusV1(ctx context.Context, dir string) *leapmuxv1.GitRepoStatus {
 			} else {
 				// No tracking branch, just branch name.
 				// Could include markers like " [ahead N]" at the end.
-				status.Branch = strings.TrimSpace(header)
+				status.Branch = TrimRefPadding(header)
 			}
 			continue
 		}
@@ -890,6 +879,12 @@ func branchNameErrorf(format string, args ...any) *BranchNameError {
 // bytes. The browser copy states the same number and counts the same unit.
 const BranchNameByteLimit = contracts.BranchByteLimit
 
+// TrimRefPadding removes ASCII padding, which Git forbids in ref names.
+// Unicode whitespace can distinguish two refs and must survive unchanged.
+func TrimRefPadding(ref string) string {
+	return strings.Trim(ref, " \t\n\v\f\r")
+}
+
 // ValidateBranchName validates a git branch name according to
 // git-check-ref-format rules.
 //
@@ -1010,14 +1005,14 @@ func deleteBranchCommand(ctx context.Context, cmd *exec.Cmd, branchName string) 
 	return nil
 }
 
-// ParseLines splits git output by newlines, trimming whitespace and
+// ParseLines splits Git output by newlines, trimming ASCII padding and
 // dropping empty lines. Use for newline-terminated `for-each-ref` /
 // `branch --list` / similar text output.
 func ParseLines(output string) []string {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
+	lines := strings.Split(output, "\n")
 	var result []string
 	for _, l := range lines {
-		l = strings.TrimSpace(l)
+		l = TrimRefPadding(l)
 		if l != "" {
 			result = append(result, l)
 		}

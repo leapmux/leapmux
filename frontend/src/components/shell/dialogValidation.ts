@@ -55,7 +55,7 @@ interface TerminalDialogState extends BaseDialogState {
 /**
  * Returns true when the active Git mode lacks a required field. CreateBranch
  * and CreateWorktree require a valid new branch name. The base is optional.
- * GitOptions uses `attachedBranch` as the default base. When HEAD is detached,
+ * GitOptions defaults to the attached branch if its local ref exists. On detach,
  * `currentBranch` holds a short commit ID for display and `attachedBranch`
  * is empty. The Worker uses HEAD if the user leaves the base empty.
  *

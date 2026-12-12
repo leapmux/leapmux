@@ -8,132 +8,48 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { GitMode } from '~/hooks/useGitModeState'
 import { deferred, settle } from '~/test-support/async'
-import { menuOptions, menuTrigger, pickMenuValue } from '~/test-support/menu'
+import { checkoutCases } from '~/test-support/gitCheckoutChoices'
+import { menuOptions, menuOptionValues, menuTrigger, pickMenuValue } from '~/test-support/menu'
 import { isGitModeInvalid } from './dialogValidation'
 import { GitOptions, indexBranches } from './GitOptions'
 
-function existingNames(branches: readonly GitBranchEntry[]): Set<string> {
-  return indexBranches(branches).existingNames
-}
-
 function entry(name: string, isRemote = false): GitBranchEntry {
-  return { $typeName: 'leapmux.v1.GitBranchEntry', name, isRemote } as GitBranchEntry
+  return {
+    $typeName: 'leapmux.v1.GitBranchEntry',
+    name,
+    isRemote,
+    ...(isRemote
+      ? {
+          checkoutBranch: name.slice(name.indexOf('/') + 1),
+        }
+      : {}),
+  }
 }
-
-describe('indexBranches.existingNames', () => {
-  // The set avoids a branch scan on every keystroke.
-  // Preserve the suffix rules from gitutil.StripRemotePrefix and stripRemotePrefix: remove exactly one leading remote segment.
-
-  it('returns an empty set for an empty input', () => {
-    expect(existingNames([])).toEqual(new Set())
-  })
-
-  it('local branches contribute only their exact name', () => {
-    // A local branch such as feature/foo must not add foo. Only remote branches lose their first segment.
-    const set = existingNames([
-      entry('main'),
-      entry('feature/foo'),
-    ])
-    expect([...set].toSorted()).toEqual(['feature/foo', 'main'])
-  })
-
-  it('remote branches contribute the full ref + the single first-segment strip', () => {
-    // origin/feature/foo adds itself and feature/foo. It must not add foo.
-    // The worker removes only one segment, so foo cannot conflict through that conversion.
-    // Adding foo would incorrectly reject valid branch names in deeper remote namespaces.
-    const set = existingNames([
-      entry('origin/feature/foo', true),
-    ])
-    expect([...set].toSorted()).toEqual(['feature/foo', 'origin/feature/foo'])
-    expect(set.has('foo')).toBe(false)
-  })
-
-  it('shallow remote refs add only the post-prefix name', () => {
-    // "origin/foo" → adds "origin/foo" and "foo" (single segment strip).
-    const set = existingNames([
-      entry('origin/foo', true),
-    ])
-    expect([...set].toSorted()).toEqual(['foo', 'origin/foo'])
-  })
-
-  it('merges local and remote contributions into one collision set', () => {
-    // A remote origin/foo must add itself and foo even when a local foo already exists.
-    const set = existingNames([
-      entry('foo'),
-      entry('origin/foo', true),
-    ])
-    expect([...set].toSorted()).toEqual(['foo', 'origin/foo'])
-  })
-
-  it('local branch with a slash does NOT cause suffix-based collisions', () => {
-    // Regression guard: only remote branches participate in the suffix
-    // strip. A local "feature/foo" must not flag "foo".
-    const set = existingNames([
-      entry('feature/foo'),
-    ])
-    expect(set.has('feature/foo')).toBe(true)
-    expect(set.has('foo')).toBe(false)
-  })
-
-  it('handles consecutive slashes in a malformed remote ref by stripping only the first segment', () => {
-    // A malformed branch reference can contain //. Remove only one segment even for this invalid input.
-    const set = existingNames([
-      entry('origin//x', true),
-    ])
-    expect(set.has('origin//x')).toBe(true)
-    expect(set.has('/x')).toBe(true)
-    expect(set.has('x')).toBe(false)
-  })
-
-  it('a trailing slash adds the empty suffix (best-effort, harmless in practice)', () => {
-    // validateBranchName rejects empty input before this lookup, so an empty entry cannot cause a false conflict.
-    // Keep this case to prevent an empty-string special case from removing valid suffixes.
-    const set = existingNames([
-      entry('origin/', true),
-    ])
-    expect(set.has('origin/')).toBe(true)
-    expect(set.has('')).toBe(true)
-  })
-
-  it('is idempotent on duplicate inputs', () => {
-    // A refresh can supply duplicate entries. The set must count each branch only once.
-    const set = existingNames([
-      entry('main'),
-      entry('main'),
-      entry('origin/main', true),
-      entry('origin/main', true),
-    ])
-    expect([...set].toSorted()).toEqual(['main', 'origin/main'])
-  })
-
-  it('does not match across branches (single-segment strip is per-ref)', () => {
-    // Each remote branch contributes its own first-segment removal. Do not derive deeper suffixes from other references.
-    const set = existingNames([
-      entry('origin/a/foo', true),
-      entry('upstream/b/foo', true),
-    ])
-    // "origin/a/foo" → "a/foo"; "upstream/b/foo" → "b/foo".
-    expect(set.has('a/foo')).toBe(true)
-    expect(set.has('b/foo')).toBe(true)
-    // A deep remote suffix alone must not mark the local name foo as a conflict.
-    expect(set.has('foo')).toBe(false)
-    expect(set.has('origin/b/foo')).toBe(false)
-  })
-})
 
 describe('indexBranches', () => {
-  // indexBranches computes these results in one pass:
-  // - The local and remote branch lists.
-  // - The set of existing branch names.
-  // - The local names used to warn about remote conflicts.
-  // Check every result to prevent a partial optimization.
+  it.each([
+    'origin/feature/foo',
+    'origin/foo',
+    'origin//x',
+    'origin/',
+    'group/origin/topic',
+  ])('reserves only local names with remote %s', (remote) => {
+    const index = indexBranches([
+      entry('feature/auth'),
+      entry('feature/auth'),
+      entry(remote, true),
+      entry(remote, true),
+    ])
+    expect([...index.localNames]).toEqual(['feature/auth'])
+    expect(index.localNames.has(remote)).toBe(false)
+    expect(index.localNames.has('auth')).toBe(false)
+  })
 
   it('returns empty sets and empty arrays for empty input', () => {
     const idx = indexBranches([])
     expect(idx.local).toEqual([])
     expect(idx.remote).toEqual([])
     expect(idx.localNames).toEqual(new Set())
-    expect(idx.existingNames).toEqual(new Set())
   })
 
   it('preserves input order within each partition', () => {
@@ -157,25 +73,6 @@ describe('indexBranches', () => {
       entry('origin/main', true),
     ])
     expect([...idx.localNames].toSorted()).toEqual(['feature/foo', 'main'])
-  })
-
-  it('partition + localNames coexist with existingNames in one pass', () => {
-    // All outputs must agree:
-    // - Every localNames entry also belongs to existingNames.
-    // - Every local entry has isRemote=false.
-    // - Every remote entry has isRemote=true.
-    const idx = indexBranches([
-      entry('main'),
-      entry('feature/x'),
-      entry('origin/main', true),
-      entry('origin/feature/y', true),
-    ])
-    for (const name of idx.localNames)
-      expect(idx.existingNames.has(name)).toBe(true)
-    for (const b of idx.local)
-      expect(b.isRemote).toBe(false)
-    for (const b of idx.remote)
-      expect(b.isRemote).toBe(true)
   })
 })
 
@@ -1109,8 +1006,8 @@ describe('GitOptions attached branch identity', () => {
 
   const createModes = [GitMode.CreateBranch, GitMode.CreateWorktree]
   const expectedBase = (mode: GitMode) => mode === GitMode.CreateBranch
-    ? { createBranchBase: 'origin/other' }
-    : { worktreeBaseBranch: 'origin/other' }
+    ? { createBranchBase: 'refs/remotes/origin/other' }
+    : { worktreeBaseBranch: 'refs/remotes/origin/other' }
 
   it.each(createModes.flatMap(mode => [false, true].map(preloaded => ({ mode, preloaded }))))('offers remote counterparts as creation bases with %j', async ({ mode, preloaded }) => {
     vi.mocked(workerGit.listGitBranches).mockResolvedValue(response())
@@ -1130,8 +1027,8 @@ describe('GitOptions attached branch identity', () => {
     ])
     expect(screen.getByText('Local')).toBeInTheDocument()
     expect(screen.getByText('Remote')).toBeInTheDocument()
-    pickMenuValue(menu, 'origin/main')
-    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'origin/main')
+    pickMenuValue(menu, 'refs/remotes/origin/main')
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'refs/remotes/origin/main')
     for (const value of [
       'main',
       'origin/main',
@@ -1142,10 +1039,98 @@ describe('GitOptions attached branch identity', () => {
         target: { value },
       })
       expect(latest()).toMatchObject(mode === GitMode.CreateBranch
-        ? { createBranchBase: 'origin/main', createBranch: value }
-        : { worktreeBaseBranch: 'origin/main', worktreeBranch: value })
-      expect(isGitModeInvalid(latest())).toBe(value !== 'feature-x')
+        ? { createBranchBase: 'refs/remotes/origin/main', createBranch: value }
+        : { worktreeBaseBranch: 'refs/remotes/origin/main', worktreeBranch: value })
+      expect(isGitModeInvalid(latest())).toBe(value === 'main')
     }
+  })
+
+  it('uses the refreshed attachment for the current marker and no-op check', async () => {
+    const branches = [
+      entry('main'),
+      entry('release'),
+    ]
+    vi.mocked(workerGit.listGitBranches)
+      .mockResolvedValueOnce(response(branches))
+      .mockResolvedValueOnce({
+        ...response(branches),
+        currentBranch: 'release',
+        attachedBranch: 'release',
+      })
+    const { latest, refresh } = observeMode(GitMode.SwitchBranch)
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    pickMenuValue(menu, 'main')
+    expect(latest()).toMatchObject({ checkoutBranchError: 'Working directory is already on this branch.' })
+    refresh()
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    expect.soft(latest()).toMatchObject({ checkoutBranch: 'refs/heads/main', checkoutBranchError: null })
+    expect(menuOptions(menu)).toEqual(['main', 'release (current)'])
+    pickMenuValue(menu, 'release')
+    expect(latest()).toMatchObject({ checkoutBranchError: 'Working directory is already on this branch.' })
+  })
+
+  it.each([false, true])('omits an unborn automatic base with remote present %s', async (remote) => {
+    const branches = remote
+      ? [
+          entry('origin/main', true),
+        ]
+      : []
+    vi.mocked(workerGit.listGitBranches).mockResolvedValue(response(branches))
+    const { latest } = observeMode(GitMode.CreateBranch)
+    await settle()
+    expect(workerGit.listGitBranches).toHaveBeenCalledOnce()
+    expect(latest()).toMatchObject({ createBranchBase: '' })
+    if (remote) {
+      pickMenuValue(menu, 'refs/remotes/origin/main')
+      expect(latest()).toMatchObject({ createBranchBase: 'refs/remotes/origin/main' })
+    }
+  })
+
+  it.each(checkoutCases.filter(c => !c.deleting))('$why', ({ branches, expected }) => {
+    observeMode(GitMode.SwitchBranch, {
+      preloadedBranches: () => branches,
+    })
+    expect(menuOptionValues(menu)).toEqual(expected)
+  })
+
+  it.each(createModes)('keeps same-spelling creation bases distinct in mode %s', (mode) => {
+    const { latest } = observeMode(mode, {
+      preloadedBranches: () => [
+        entry('origin/topic'),
+        entry('origin/topic', true),
+      ],
+    })
+    for (const ref of ['refs/heads/origin/topic', 'refs/remotes/origin/topic']) {
+      pickMenuValue(menu, ref)
+      if (ref.startsWith('refs/remotes/'))
+        expect(menuTrigger(menu)).toHaveTextContent('origin/topic (remote)')
+      expect(menuTrigger(menu)).toHaveAttribute('data-value', ref)
+      expect(latest()).toMatchObject(mode === GitMode.CreateBranch
+        ? { createBranchBase: ref }
+        : { worktreeBaseBranch: ref })
+    }
+  })
+
+  it('uses the mapped destination and forgets it when the mapping changes', () => {
+    const [destination, setDestination] = createSignal('topic')
+    const { latest } = observeMode(GitMode.SwitchBranch, {
+      preloadedBranches: () => [
+        entry('origin/topic'),
+        {
+          ...entry('group/origin/topic', true),
+          checkoutBranch: destination(),
+        },
+        {
+          ...entry('gone/topic', true),
+          checkoutBranch: '',
+        },
+      ],
+    })
+    expect(menuOptionValues(menu)).toEqual(['origin/topic', 'group/origin/topic'])
+    pickMenuValue(menu, 'group/origin/topic')
+    expect(latest()).toMatchObject({ checkoutBranch: 'refs/remotes/group/origin/topic:refs/heads/topic' })
+    setDestination('other')
+    expect(latest()).toMatchObject({ checkoutBranch: '' })
   })
 
   it('limits switch choices to distinct checkout targets', () => {
@@ -1167,7 +1152,11 @@ describe('GitOptions attached branch identity', () => {
     const { latest } = observeMode(GitMode.SwitchBranch, { preloadedBranches: branches })
     pickMenuValue(menu, 'origin/other')
     setBranches(initial.map(branch => ({ ...branch })))
-    expect(latest()).toMatchObject({ checkoutBranch: 'origin/other' })
+    expect(latest()).toMatchObject({
+      checkoutBranch: replacement === 'reverse'
+        ? 'refs/heads/origin/other'
+        : 'refs/remotes/origin/other:refs/heads/other',
+    })
     setBranches(replacement === 'suffix'
       ? [
           ...inventory,
@@ -1182,7 +1171,11 @@ describe('GitOptions attached branch identity', () => {
     expect(menuTrigger(menu)).toHaveAttribute('data-value', '')
     expect(latest()).toMatchObject({ checkoutBranch: '' })
     pickMenuValue(menu, 'origin/other')
-    expect(latest()).toMatchObject({ checkoutBranch: 'origin/other' })
+    expect(latest()).toMatchObject({
+      checkoutBranch: replacement === 'reverse'
+        ? 'refs/heads/origin/other'
+        : 'refs/remotes/origin/other:refs/heads/other',
+    })
   })
 
   it.each(['unchanged', 'literal', 'failure'])('suspends switch submission during refresh with %s result', async (outcome) => {
@@ -1219,7 +1212,9 @@ describe('GitOptions attached branch identity', () => {
       ? 'origin/other'
       : ''
     expect(menuTrigger(menu)).toHaveAttribute('data-value', value)
-    expect(latest()).toMatchObject({ checkoutBranch: value })
+    expect(latest()).toMatchObject({
+      checkoutBranch: value ? 'refs/remotes/origin/other:refs/heads/other' : '',
+    })
     pickMenuValue(menu, 'origin/other')
     expect(isGitModeInvalid(latest())).toBe(false)
   })
@@ -1247,7 +1242,7 @@ describe('GitOptions attached branch identity', () => {
     expect(workerGit.listGitBranches).toHaveBeenCalledTimes(3)
     expect(menuTrigger(menu)).toBeEnabled()
     expect(menuTrigger(menu)).toHaveAttribute('data-value', 'fork/other')
-    expect(latest()).toMatchObject({ checkoutBranch: 'fork/other', checkoutBranchError: null })
+    expect(latest()).toMatchObject({ checkoutBranch: 'refs/remotes/fork/other:refs/heads/other', checkoutBranchError: null })
   })
 
   it('suspends switch submission during a preloaded refresh', () => {
@@ -1262,7 +1257,7 @@ describe('GitOptions attached branch identity', () => {
     expect.soft(latest()).toMatchObject({ checkoutBranch: '' })
     expect.soft(isGitModeInvalid(latest())).toBe(true)
     setLoading(false)
-    expect(latest()).toMatchObject({ checkoutBranch: 'origin/other' })
+    expect(latest()).toMatchObject({ checkoutBranch: 'refs/remotes/origin/other:refs/heads/other' })
   })
 
   it.each(createModes)('keeps the chosen base and collision checks after a list failure in mode %s', async (mode) => {
@@ -1272,14 +1267,14 @@ describe('GitOptions attached branch identity', () => {
     ])).mockRejectedValueOnce(new Error('list failed'))
     const { latest, refresh } = observeMode(mode)
     await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
-    pickMenuValue(menu, 'origin/other')
+    pickMenuValue(menu, 'refs/remotes/origin/other')
     fireEvent.input(screen.getByLabelText('Branch Name'), {
-      target: { value: 'other' },
+      target: { value: 'main' },
     })
     refresh()
     await settle()
     expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2)
-    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'origin/other')
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'refs/remotes/origin/other')
     expect(menuOptions(menu)).toEqual(['main (current)', 'origin/other'])
     expect(latest()).toMatchObject(expectedBase(mode))
     expect(screen.getByText('A branch with this name already exists')).toBeInTheDocument()
@@ -1324,7 +1319,7 @@ describe('GitOptions attached branch identity', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: selected }))
     await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({
       mode: GitMode.SwitchBranch,
-      checkoutBranch: selected,
+      checkoutBranch: remote ? 'refs/remotes/upstream/a1b2c3d:refs/heads/a1b2c3d' : 'refs/heads/a1b2c3d',
       checkoutBranchError: null,
     })))
   })
@@ -1356,8 +1351,8 @@ describe('GitOptions attached branch identity', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: label }))
     await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining(
       mode === GitMode.CreateBranch
-        ? { createBranchBase: label }
-        : { worktreeBaseBranch: label },
+        ? { createBranchBase: 'refs/heads/a1b2c3d' }
+        : { worktreeBaseBranch: 'refs/heads/a1b2c3d' },
     )))
   })
 
@@ -1378,7 +1373,7 @@ describe('GitOptions attached branch identity', () => {
       preloadedBranches: () => branches,
       onGitModeChange,
     })
-    await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: 'main' })))
+    await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: 'refs/heads/main' })))
     setSnapshot(current => ({
       ...current,
       currentBranch: 'a1b2c3d',
@@ -1392,7 +1387,7 @@ describe('GitOptions attached branch identity', () => {
       currentBranch: 'main',
       attachedBranch: 'main',
     }))
-    await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: 'other' })))
+    await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: 'refs/heads/other' })))
   })
 })
 
@@ -1437,7 +1432,7 @@ describe('GitOptions automatic base selection', () => {
     const [refresh, setRefresh] = createSignal(0)
     const onGitModeChange = vi.fn()
     render(() => <GitOptions workerId="w1" selectedPath="/repo" gitInfo={makeGitInfo()} gitMode={() => GitMode.CreateBranch} onGitModeChange={onGitModeChange} refreshKey={refresh()} />)
-    await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: 'main' })))
+    await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: 'refs/heads/main' })))
     setRefresh(1)
     await waitFor(() => expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(onGitModeChange).toHaveBeenLastCalledWith(expect.objectContaining({ createBranchBase: '' })))

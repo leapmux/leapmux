@@ -114,6 +114,7 @@ import { createWorkspaceStore } from '~/stores/workspace.store'
 import { srOnly } from '~/styles/shared.css'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
+import { createBranchDeletionRecovery } from './branchDeletionRecovery'
 import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
 import { DesktopLayout } from './DesktopLayout'
@@ -350,6 +351,7 @@ export const AppShell: Component = () => {
   })
   useFocusInvariant({ layoutStore, floatingWindowStore })
   const repoGitStore = createRepoGitStore()
+  const recoverBranchDeletion = createBranchDeletionRecovery(workerOnline.isOnline, (workerId, path) => repoGitStore.refresh(workerId, path))
   const [fileTreePath, setFileTreePath] = createSignal('')
   // The watchdog gave up waiting for the bootstrap. Distinct from "not ready":
   // it only says the wait is over, never that the workspace arrived.
@@ -2642,6 +2644,7 @@ export const AppShell: Component = () => {
                   onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
                   busyProbe={busyProbe}
                   loadSections={loadSections}
+                  onUncertainDeletion={recoverBranchDeletion}
                   onBranchChanged={(repo, newBranch) => handleBranchChanged(
                     { repoGitStore },
                     repo,

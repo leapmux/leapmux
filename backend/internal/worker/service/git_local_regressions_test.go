@@ -57,6 +57,7 @@ func TestCheckoutBranch_RejectsInvalidSuffixOnlyForRemoteResolution(t *testing.T
 	for _, suffix := range []string{"--help", "@"} {
 		t.Run(suffix, func(t *testing.T) {
 			dir := initRepo(t)
+			run(t, dir, "git", "remote", "add", "origin", ".")
 			run(t, dir, "git", "update-ref", "refs/remotes/origin/"+suffix, "HEAD")
 			err := checkoutBranchInDir(t.Context(), dir, "origin/"+suffix)
 			require.Error(t, err)

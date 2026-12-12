@@ -191,8 +191,9 @@ type Service struct {
 	// closeOutcomes keeps the outcome of each close that a client requested
 	// with a close_id, and publishes it on PrivateEvents. Always non-nil after
 	// New.
-	closeOutcomes *tabCloseOutcomes
-	notifications recentNotifications
+	closeOutcomes   *tabCloseOutcomes
+	branchDeletions *branchDeletionOutcomes
+	notifications   recentNotifications
 	// sendInputReceipts deduplicates keyed WorkerTerminalService/SendInput
 	// retries per (terminal_id, request_id) with payload-fingerprint checks.
 	sendInputReceipts terminalSendInputReceipts
@@ -895,6 +896,7 @@ func New(cfg Config) *Service {
 	svc.devServers = svc.newDevServerLister(cfg.Clock, machineDevServerSources())
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
 	svc.TabTunnels = NewTabTunnelStore(svc.PrivateEvents)
+	svc.branchDeletions = &branchDeletionOutcomes{}
 	svc.closeOutcomes = newTabCloseOutcomes(svc.Clock, svc.PrivateEvents)
 	if cfg.SshEnabled {
 		svc.sshSupervisor = newWorkerSshSupervisor(svc)

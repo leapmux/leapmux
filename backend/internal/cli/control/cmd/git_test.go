@@ -171,6 +171,7 @@ type gitTestDispatcher struct {
 	mu           sync.Mutex
 	methods      []string
 	checkoutReqs []*leapmuxv1.CheckoutBranchRequest
+	createReqs   []*leapmuxv1.CreateBranchRequest
 	deleteReqs   []*leapmuxv1.DeleteBranchRequest
 	pushReqs     []*leapmuxv1.PushBranchRequest
 	commitReqs   []*leapmuxv1.GitCommitRequest
@@ -201,6 +202,16 @@ func (d *gitTestDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, 
 		d.checkoutReqs = append(d.checkoutReqs, &in)
 		d.mu.Unlock()
 		writeProtoResponse(w, &leapmuxv1.CheckoutBranchResponse{})
+	case leapmuxv1connect.WorkerGitServiceCreateBranchProcedure:
+		var in leapmuxv1.CreateBranchRequest
+		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			return
+		}
+		d.mu.Lock()
+		d.createReqs = append(d.createReqs, &in)
+		d.mu.Unlock()
+		writeProtoResponse(w, &leapmuxv1.CreateBranchResponse{})
 	case leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure:
 		var in leapmuxv1.DeleteBranchRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -504,6 +515,40 @@ func TestGitCommands_OptionalDirLocalCwdAndWriteCommands(t *testing.T) {
 		}
 		assert.Empty(t, disp.calledMethods())
 	})
+}
+
+func TestGitRefArgumentsPreserveUnicodeWhitespace(t *testing.T) {
+	disp := &gitTestDispatcher{}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.WorkingDirVariable, "/repo")
+
+	const name = "topic\u00a0"
+	const target = "\u2003keep"
+	runControl(t, "git", "checkout", " "+name+"\t").Data(t)
+	runControl(t, "git", "branch", "delete", name, "--switch-to", target).Data(t)
+	runControl(t, "git", "branch", "create", name, "--base", "origin/"+name).Data(t)
+	require.Len(t, disp.checkoutReqs, 1)
+	require.Len(t, disp.deleteReqs, 1)
+	require.Len(t, disp.createReqs, 1)
+	assert.Equal(t, name, disp.checkoutReqs[0].Branch)
+	assert.Equal(t, name, disp.deleteReqs[0].BranchToDelete)
+	assert.Equal(t, target, disp.deleteReqs[0].SwitchToBranch)
+	assert.Equal(t, name, disp.createReqs[0].NewBranch)
+	assert.Equal(t, "origin/"+name, disp.createReqs[0].BaseBranch)
+}
+
+func TestGitBranchDelete_PartialFailure(t *testing.T) {
+	dispatcher := funcDispatcher(func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		writeProtoResponse(w, &leapmuxv1.DeleteBranchResponse{
+			CheckedOutBranch: "keep", DeletionError: "checkout succeeded, but deletion failed",
+		})
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	failure := runControl(t, "git", "branch", "delete", "main", "--switch-to", "keep", "--dir", "/repo").requireFailure(t, cli.CodeInternal)
+	assert.Contains(t, failure.Message, "keep")
+	assert.Contains(t, failure.Message, "deletion failed")
 }
 
 func TestGitBranchDelete_OptionalSwitchTo(t *testing.T) {

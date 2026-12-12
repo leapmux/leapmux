@@ -64,7 +64,7 @@ func (svc *Service) handleGetGitDiff(ctx context.Context, _ channel.Caller, r *l
 		sendInvalidArgument(sender, "limit must not be negative")
 		return
 	}
-	baseRef := strings.TrimSpace(r.GetBaseRef())
+	baseRef := gitutil.TrimRefPadding(r.GetBaseRef())
 	if strings.HasPrefix(baseRef, "-") {
 		sendInvalidArgument(sender, "base_ref must not start with '-'")
 		return
@@ -176,7 +176,7 @@ func (svc *Service) handleGetGitLog(ctx context.Context, _ channel.Caller, r *le
 		sendInvalidArgument(sender, err.Error())
 		return
 	}
-	ref := strings.TrimSpace(r.GetRef())
+	ref := gitutil.TrimRefPadding(r.GetRef())
 	if strings.HasPrefix(ref, "-") {
 		sendInvalidArgument(sender, "ref must not start with '-'")
 		return
@@ -324,12 +324,12 @@ func (svc *Service) handleCreateGitWorktree(_ context.Context, _ channel.Caller,
 		sendPermissionDenied(sender, "access denied")
 		return
 	}
-	branch := strings.TrimSpace(r.GetBranch())
+	branch := gitutil.TrimRefPadding(r.GetBranch())
 	if branch == "" {
 		sendInvalidArgument(sender, "branch is required")
 		return
 	}
-	baseBranch := strings.TrimSpace(r.GetBaseBranch())
+	baseBranch := gitutil.TrimRefPadding(r.GetBaseBranch())
 	if strings.HasPrefix(baseBranch, "-") {
 		sendInvalidArgument(sender, "base_branch must not start with '-'")
 		return

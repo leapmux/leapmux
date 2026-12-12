@@ -101,8 +101,7 @@ type gitModePlan struct {
 	RepoRoot   string
 	RepoGitDir string
 
-	// BranchName is the new branch to be created (createWorktree or
-	// createBranch). Pre-validated with gitutil.ValidateBranchName.
+	// BranchName is the expected local attachment after creation or checkout.
 	BranchName string
 
 	// BaseBranch is the starting point for branch/worktree creation. May
@@ -176,6 +175,23 @@ func probeRef(ctx context.Context, g *errgroup.Group, dir, ref string, out *refE
 		if err == nil {
 			out.Local, out.Remote = local, remote
 		}
+		return nil
+	})
+}
+
+func probeCreationBase(ctx context.Context, g *errgroup.Group, dir, ref string, out *refExistence) {
+	prefix, name := splitBranchRef(ref)
+	if prefix == "" {
+		probeRef(ctx, g, dir, name, out)
+		return
+	}
+	g.Go(func() error {
+		refs, err := gitutil.HasRefs(ctx, dir, ref)
+		if err != nil {
+			return err
+		}
+		out.Local = prefix == localBranchPrefix && refs[ref]
+		out.Remote = prefix == remoteBranchPrefix && refs[ref]
 		return nil
 	})
 }
@@ -304,7 +320,7 @@ func (svc *Service) validateCreateWorktree(ctx context.Context, opts createWorkt
 		return nil
 	})
 	if baseBranch != "" {
-		probeRef(gctx, g, workingDir, baseBranch, &baseRef)
+		probeCreationBase(gctx, g, workingDir, baseBranch, &baseRef)
 	}
 	if err := g.Wait(); err != nil {
 		return gitModePlan{}, err
@@ -334,7 +350,7 @@ func (svc *Service) validateCreateWorktree(ctx context.Context, opts createWorkt
 	startPoint := "HEAD"
 	if baseBranch != "" {
 		if !baseRef.Local && !baseRef.Remote {
-			if !allowBaseCommit {
+			if prefix, _ := splitBranchRef(baseBranch); !allowBaseCommit || prefix != "" {
 				return gitModePlan{}, fmt.Errorf("base branch %q does not exist", baseBranch)
 			}
 			// Resolve checkout-relative commit specs (e.g. HEAD~1) in workingDir
@@ -349,7 +365,7 @@ func (svc *Service) validateCreateWorktree(ctx context.Context, opts createWorkt
 			startPoint = baseBranch
 		}
 	} else if info.BranchName != "" {
-		startPoint = info.BranchName
+		startPoint = localBranchPrefix + info.BranchName
 	}
 
 	// The worktree path follows a stable formula (<repo-parent>/<repo>-worktrees/<branch>)
@@ -435,9 +451,11 @@ func (svc *Service) validateCreateBranch(ctx context.Context, workingDir, branch
 	probeIsRepo(gctx, g, workingDir, &isRepo)
 	probeRef(gctx, g, workingDir, branch, &branchRef)
 	if base != "" {
-		probeRef(gctx, g, workingDir, base, &baseRef)
+		probeCreationBase(gctx, g, workingDir, base, &baseRef)
 	}
-	_ = g.Wait()
+	if err := g.Wait(); err != nil {
+		return gitModePlan{}, err
+	}
 
 	// Surface ctx cancellation before interpreting the probe out-vars:
 	// probeIsRepo/probeRef swallow their own errors and leave the
@@ -475,7 +493,13 @@ func (svc *Service) validateCheckoutBranch(ctx context.Context, workingDir, bran
 	)
 	g, gctx := errgroup.WithContext(ctx)
 	probeIsRepo(gctx, g, workingDir, &isRepo)
-	probeRef(gctx, g, workingDir, branch, &branchRef)
+	ref, _, err := splitCheckoutSelection(branch)
+	if err != nil {
+		_ = g.Wait()
+		return gitModePlan{}, err
+	}
+	prefix, name := splitBranchRef(ref)
+	probeRef(gctx, g, workingDir, name, &branchRef)
 	_ = g.Wait()
 
 	// See validateCreateBranch: ctx.Err() takes precedence so a
@@ -486,14 +510,28 @@ func (svc *Service) validateCheckoutBranch(ctx context.Context, workingDir, bran
 	if !isRepo {
 		return gitModePlan{}, fmt.Errorf("%s is not inside a git repository", workingDir)
 	}
-	if !branchRef.Local && !branchRef.Remote {
+	if (!branchRef.Local || prefix == remoteBranchPrefix) && (!branchRef.Remote || prefix == localBranchPrefix) {
 		return gitModePlan{}, fmt.Errorf("branch %q does not exist", branch)
+	}
+	expected := name
+	if prefix == remoteBranchPrefix || (!branchRef.Local && branchRef.Remote) {
+		target, err := resolveBranchCheckout(ctx, workingDir, branch, "")
+		if err != nil {
+			return gitModePlan{}, err
+		}
+		expected = target.local
+		if target.trackingRef != "" {
+			branch = target.trackingRef + ":" + localBranchPrefix + expected
+		} else {
+			branch = localBranchPrefix + expected
+		}
 	}
 	return gitModePlan{
 		Mode:              gitModeCheckoutBranch,
 		WorkingDir:        workingDir,
 		PlannedWorkingDir: workingDir,
 		CheckoutTarget:    branch,
+		BranchName:        expected,
 	}, nil
 }
 
@@ -576,7 +614,9 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 		}
 		var resolved string
 		var err error
-		if plan.StartPoint == "HEAD" {
+		if prefix, _ := splitBranchRef(plan.StartPoint); prefix != "" {
+			resolved, err = exactBranchCommit(ctx, plan.RepoGitDir, plan.StartPoint)
+		} else if plan.StartPoint == "HEAD" {
 			// HEAD belongs to the selected checkout. Other refs, including the
 			// immutable durable intent's object ID, use the common repository.
 			resolved, err = gitutil.Output(ctx, plan.WorkingDir, "rev-parse", "--verify", plan.StartPoint+"^{commit}")
@@ -720,7 +760,7 @@ func (svc *Service) executeCreateBranch(ctx context.Context, plan gitModePlan) (
 		}
 		initialCommit := current.HeadSHA
 		if base != "" {
-			resolved, err := gitutil.Output(ctx, plan.WorkingDir, "rev-parse", "--verify", base+"^{commit}")
+			resolved, err := creationCommit(ctx, plan.WorkingDir, base)
 			if err != nil {
 				return fmt.Errorf("resolve the new branch's initial commit: %w", err)
 			}
@@ -1606,7 +1646,7 @@ func branchMergeTarget(ctx context.Context, repository gitutil.Repository, branc
 	upstream, err := repository.Output(ctx, "rev-parse", "--verify", "--quiet", "--abbrev-ref", branch+"@{upstream}")
 	switch {
 	case err == nil:
-		target = strings.TrimSpace(upstream)
+		target = gitutil.TrimRefPadding(upstream)
 	case nativeGitExit(err) == nil:
 		return "", false, fmt.Errorf("read the upstream of branch %q: %w", branch, err)
 	default:
