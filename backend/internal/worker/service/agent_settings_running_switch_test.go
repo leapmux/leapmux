@@ -497,3 +497,58 @@ func TestUpdateAgentSettings_RunningModelSwitchBroadcastsTheObservedEffort(t *te
 		})
 	}
 }
+
+// TestUpdateAgentSettings_ClaudeUnknownAndAccountDefaultModelClearEffort pins
+// the Worker contract for Claude Code when a model switch targets a model whose
+// effort tiers the catalog cannot confirm: an unknown model (live switch) and
+// the account-default placeholder (relaunch). In both cases the Worker clears
+// effort before invoking the provider, and neither the settled write nor a
+// subsequent PersistSettingsRefresh restores it.
+func TestUpdateAgentSettings_ClaudeUnknownAndAccountDefaultModelClearEffort(t *testing.T) {
+	t.Parallel()
+
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+
+	t.Run("unknown model live switch", func(t *testing.T) {
+		t.Parallel()
+		svc, _, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{effort: "low"})
+
+		switchTo("claude-future-preview")
+
+		updates := starter.process().updates
+		require.NotEmpty(t, updates)
+		assert.NotContains(t, updates[len(updates)-1], agent.OptionIDEffort, "Worker clears effort before calling UpdateSettings")
+		stored := storedOptions(t, svc, provider)
+		assert.Equal(t, "claude-future-preview", stored[agent.OptionIDModel])
+		assert.Empty(t, stored[agent.OptionIDEffort], "stored row clears effort on unknown model switch")
+
+		// A settings refresh without effort (what claude.refreshSettingsFromAgent emits
+		// after ending chosenEffort) must leave effort absent in the stored row.
+		sink := svc.Output.sinkForAgent("agent-1")
+		require.NotNil(t, sink)
+		sink.PersistSettingsRefresh(optionmap.Map{agent.OptionIDModel: "claude-future-preview"})
+		stored = storedOptions(t, svc, provider)
+		assert.Equal(t, "claude-future-preview", stored[agent.OptionIDModel])
+		assert.Empty(t, stored[agent.OptionIDEffort], "stored row stays without effort after settings refresh")
+	})
+
+	t.Run("account default model relaunches without effort", func(t *testing.T) {
+		t.Parallel()
+		svc, _, switchTo, starter := runningSwitchFixture(t, provider, runningSwitchSetup{
+			effort:          "low",
+			relaunchOnModel: true,
+		})
+
+		switchTo(agent.DefaultModelSentinel)
+
+		starter.mu.Lock()
+		launches := slices.Clone(starter.launches)
+		starter.mu.Unlock()
+		require.Len(t, launches, 1, "switching to account-default triggers a relaunch")
+		assert.Equal(t, agent.DefaultModelSentinel, launches[0].Model())
+		assert.Empty(t, launches[0].Effort(), "relaunch carries no cleared effort")
+		stored := storedOptions(t, svc, provider)
+		assert.Equal(t, agent.DefaultModelSentinel, stored[agent.OptionIDModel])
+		assert.Empty(t, stored[agent.OptionIDEffort], "stored row has no effort after account-default relaunch")
+	})
+}

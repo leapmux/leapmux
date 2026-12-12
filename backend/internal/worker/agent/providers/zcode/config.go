@@ -528,11 +528,11 @@ func zcodeModelInfo(composite, providerLabel, modelID string, model zcodeConfigM
 		for _, v := range r.Variants {
 			efforts = append(efforts, zcodeEffortTier(v, "", ""))
 		}
-		// Auto first -- LeapMux's choice of the model's own default level --
-		// then the variants strongest first, because `config.json` states them in
-		// no order at all: ZCode ships GLM-5.3 as `["low", "max", "high"]`, and a
-		// menu built in that order led with the weakest level.
-		info.SupportedEfforts = zcodeEffortsWithAuto(efforts)
+		// Auto first when the model declares a defaultVariant, then the variants
+		// strongest first, because `config.json` states them in no order at all:
+		// ZCode ships GLM-5.3 as `["low", "max", "high"]`, and a menu built in that
+		// order led with the weakest level.
+		info.SupportedEfforts = zcodeThoughtLevels(efforts, r.DefaultVariant)
 		// The declared default, or none. Auto is a choice, not the default of a model.
 		info.DefaultEffort = r.DefaultVariant
 	}

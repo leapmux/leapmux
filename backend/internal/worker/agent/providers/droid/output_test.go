@@ -74,6 +74,7 @@ func TestNotificationVerdicts(t *testing.T) {
 		{"empty native queue", `{"type":"queued_messages_changed","messages":[]}`, false},
 		{"populated native queue", `{"type":"queued_messages_changed","messages":[{"requestId":"queued","queuePlacement":"next","text":"guidance","imageCount":0,"fileCount":0}]}`, false},
 		{"script oracle", `{"type":"script_oracle_changed","scriptToolUseId":"call","oracle":{"callCount":0,"rows":[]}}`, false},
+		{"session program status", `{"type":"session_program_status_changed","status":{"state":"idle"}}`, false},
 		{"hook start", `{"type":"hook_execution_started","hookEventName":"UserPromptSubmit"}`, false},
 		{"hook success", `{"type":"hook_execution_completed","hookStatus":"completed","hookResults":[{"exitCode":0}]}`, false},
 		{"hidden hook failure", `{"type":"hook_execution_completed","hookStatus":"error","hiddenFromUserViews":true}`, false},

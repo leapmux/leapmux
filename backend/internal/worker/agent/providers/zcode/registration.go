@@ -55,21 +55,25 @@ var zcodeAutoEffort = &agent.EffortInfo{
 	Description: "Use the model's default thought level, not the level in your ZCode configuration",
 }
 
-// zcodeEffortsWithAuto orders a model's thought levels for the menu: Auto first,
-// then the rest strongest first. It sorts `levels` in place and returns the new
-// slice.
+// zcodeThoughtLevels orders a model's thought levels for the menu: Auto first when the
+// model declares a default level, then the concrete levels strongest first. It sorts
+// `levels` in place and returns the resulting slice.
 //
-// One function for the two places that build such a list -- the configured
-// catalog (zcodeModelInfo) and the live snapshot that REPLACES it for the
-// running model (applySettingsSnapshotLocked). Built separately, the two ordered
-// the same levels differently and the menu reordered itself under the reader the
-// moment the first snapshot landed.
+// One function serves all three places that build such a list: the configured catalog
+// (zcodeModelInfo), the live model list (mergeZCodeLiveModelsLocked), and the live
+// snapshot that replaces the catalog entry for the running model
+// (applySettingsSnapshotLocked). Built separately, they could order levels differently
+// or disagree about whether Auto is offered.
 //
-// It also discharges providerkit.SortEffortsDescending's one caller obligation. Auto is not
-// a strength -- it means "the model's own default level" -- so it must not reach the
-// sort, and putting it back afterwards is the step a caller can forget.
-func zcodeEffortsWithAuto(levels []*agent.EffortInfo) []*agent.EffortInfo {
+// Auto runs the model's declared default level. A model that declares no default has no
+// level that Auto could send, so it omits Auto. This helper also discharges
+// providerkit.SortEffortsDescending's caller obligation by sorting concrete levels before
+// prepending Auto.
+func zcodeThoughtLevels(levels []*agent.EffortInfo, defaultLevel string) []*agent.EffortInfo {
 	providerkit.SortEffortsDescending(levels)
+	if defaultLevel == "" {
+		return levels
+	}
 	// A fresh slice with room for both, rather than a prepend onto the caller's:
 	// `append` to a one-element literal reallocates anyway, and a caller sized
 	// for the levels alone.

@@ -2,6 +2,7 @@ package droid
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -146,4 +147,15 @@ func droidModelDefaultEffort(models []droidModel, modelID string) string {
 		return model.defaultEffort
 	}
 	return ""
+}
+
+// droidModelOffersEffort reports whether modelID's effort ladder offers level,
+// matching the options that droidEffortGroup builds.
+func droidModelOffersEffort(models []droidModel, modelID, level string) bool {
+	if model := droidFindModel(models, modelID); model != nil && len(model.efforts) > 0 {
+		return slices.Contains(model.efforts, level)
+	}
+	return slices.ContainsFunc(droidEffortLevels, func(o *leapmuxv1.AvailableOption) bool {
+		return o.GetId() == level
+	})
 }

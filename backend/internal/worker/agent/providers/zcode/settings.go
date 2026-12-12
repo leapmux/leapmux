@@ -293,17 +293,18 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 	}
 	if tl := snap.ThoughtLevel; tl != nil {
 		a.thoughtLevelObserved = false
-		// The model offers no thought level at all. Auto alone keeps the axis
-		// selectable-but-inert rather than showing a level the model would refuse.
-		// No level runs, so the session reports none. The selection stays: a
-		// snapshot changes the running level only.
+		// The model offers no thought level at all. A non-nil empty slice overrides any
+		// configured catalog entry in zcodeModelsForUI so EffortGroupForModel hides the
+		// axis instead of listing an Auto option that sends nothing. No level runs, so
+		// the session reports none. The selection stays: a snapshot changes the running
+		// level only.
 		//
 		// Checked BEFORE the list is built, because this branch discards it: the
 		// build, the sort and the prepend all ran under a.Mu for a result nothing
 		// read. The `available` half cannot move up with it -- it counts the
 		// non-empty values, which only the loop knows.
 		offAxis := func() {
-			a.observedThoughtLevels = []*agent.EffortInfo{zcodeAutoEffort}
+			a.observedThoughtLevels = []*agent.EffortInfo{}
 			a.thoughtLevel = ""
 		}
 		if !tl.Enabled {
@@ -327,12 +328,11 @@ func (a *Agent) applySettingsSnapshotLocked(snap *zcodeSettingsSnapshot) {
 			offAxis()
 			return
 		}
-		// Auto first, then the levels strongest first, exactly as the configured
-		// catalog orders them (zcodeModelInfo). The app-server reports the levels
-		// in the order the model's own configuration lists them, which is the
-		// order this replaces -- so without the same sort the menu reordered
-		// itself the moment the agent reported its first snapshot.
-		a.observedThoughtLevels = zcodeEffortsWithAuto(levels)
+		// Auto first when the model declares a default level, then the levels strongest
+		// first, matching the configured and live catalogs. The app-server reports the
+		// levels in the model's own configured order, so sorting here keeps the menu
+		// stable when the first snapshot lands.
+		a.observedThoughtLevels = zcodeThoughtLevels(levels, a.zcodeDefaultThoughtLevelLocked(a.model))
 		switch {
 		case tl.Current != "" && available[tl.Current]:
 			a.thoughtLevel = tl.Current
@@ -461,7 +461,7 @@ func (a *Agent) mergeZCodeLiveModelsLocked(available []zcodeAvailableModel, curr
 				}
 			}
 			if len(levels) > 0 {
-				info.SupportedEfforts = zcodeEffortsWithAuto(levels)
+				info.SupportedEfforts = zcodeThoughtLevels(levels, wire.Reasoning.DefaultLevel)
 				// The declared default, or none. Auto is a choice, not the default of a model.
 				info.DefaultEffort = wire.Reasoning.DefaultLevel
 			}
@@ -640,7 +640,10 @@ func (a *Agent) zcodeModelsForUI() ([]*agent.ModelInfo, string, string) {
 	models := a.zcodeSelectableModelsLocked()
 	a.Mu.Unlock()
 
-	if len(observed) == 0 || current == "" {
+	// A nil slice means no live thought-level snapshot has arrived yet; a non-nil empty
+	// slice means the live snapshot reported no thought levels and must override the
+	// catalog entry so the axis stays hidden.
+	if observed == nil || current == "" {
 		return models, current, level
 	}
 	out := make([]*agent.ModelInfo, 0, len(models))
@@ -889,19 +892,21 @@ func (a *Agent) settleZCodeModelSnapshot(identity zcodeSettingsRequestIdentity, 
 // sends the model's own default, which the model list states as reasoning.defaultLevel:
 // the request requires a level, and the snapshot's thoughtLevel.defaultLevel restates the
 // current level, not the model's default. A model that declares no default has no level
-// that Auto could send, so Auto becomes the selection with no request, and stated is
-// false.
+// that Auto could send, so this sends no request, leaves the selection unchanged, and
+// returns stated == false.
 func (a *Agent) applyZCodeThoughtLevelAxis(value string, timeout time.Duration) (stated bool, err error) {
 	level := value
 	if value == agent.EffortAuto {
 		a.Mu.Lock()
-		level = resolveZCodeThoughtLevel(agent.EffortAuto, a.zcodeDefaultThoughtLevelLocked(a.model), nil)
+		model := a.model
+		level = resolveZCodeThoughtLevel(agent.EffortAuto, a.zcodeDefaultThoughtLevelLocked(model), nil)
 		a.Mu.Unlock()
+		if level == "" {
+			slog.Warn("zcode model states no default thought level for Auto", "agent_id", a.AgentID(), "model", model)
+			return false, nil
+		}
 	}
 	if level == "" {
-		a.Mu.Lock()
-		a.selectedThoughtLevel = value
-		a.Mu.Unlock()
 		return false, nil
 	}
 	err = a.stateThoughtLevelSelection(value, func() error { return a.applyZCodeThoughtLevel(level, timeout) })
@@ -989,15 +994,20 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		if combinedEdit {
 			selection = effort
 		}
-		// D1: a chosen level that the new model does not offer leaves the selection.
-		// The Worker clears such a held level, so the edit carries no effort, and an
-		// edit that asks for one is dropped the same way. The configuration of ZCode
-		// then decides the level.
+		// D1: a chosen level that the new model does not offer, or Auto when the new model
+		// declares no default level, ends the selection. ZCode is not in Registry.ManagesEffort,
+		// so the Worker sends the full option map including the held effort; comparing effort
+		// against curEffort above tells a held selection apart from a combined edit, and both
+		// drop an unsupported selection here.
 		a.Mu.Lock()
 		resolved, _ := a.resolveZCodeModelIDLocked(model)
 		offered := a.zcodeThoughtLevelsLocked(resolved)
+		defaultLevel := a.zcodeDefaultThoughtLevelLocked(resolved)
 		a.Mu.Unlock()
-		if selection != "" && selection != agent.EffortAuto && !zcodeOffersLevel(offered, selection) {
+		switch {
+		case selection == agent.EffortAuto && defaultLevel == "":
+			selection = ""
+		case selection != "" && selection != agent.EffortAuto && !zcodeOffersLevel(offered, selection):
 			selection = ""
 		}
 		// ZCode refuses a selection without a level, so an empty selection states the

@@ -1,10 +1,27 @@
 import { expect } from '@playwright/test'
 import { diracTest } from '../dirac-fixtures'
 import { DIRAC_ALT_MODEL_ID } from '../helpers/mockAgentEnvironment'
-import { exerciseModelSwitchKeepsOption, exerciseNativeOption } from '../helpers/nativeSettings'
-import { chooseSettingsOption, expectSettingsChip, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { sendNativeAnswer } from '../helpers/nativeConversation'
+import { exerciseModelSwitchKeepsOption, exerciseNativeOption, waitForUnsetEffort } from '../helpers/nativeSettings'
+import { chooseSettingsOption, expectSettingsChip, expectUnsetEffortChip, waitForNativeSettingsHydrated, waitForSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 
 diracTest.describe('Dirac settings apply', () => {
+  // A new Dirac agent with no chosen effort stores none: Dirac starts at Medium, the ACP base reports Medium as the
+  // observed value, the chip shows it as configured, and a turn plus reload never persist it as a user choice.
+  diracTest('stores no effort for a new agent and observes the level that Dirac reports', async ({ native, page }) => {
+    await waitForNativeSettingsHydrated(page)
+    await waitForUnsetEffort(native, 'medium', 'reasoning_effort')
+    await expectUnsetEffortChip(page, 'Medium')
+
+    const request = await sendNativeAnswer(native, 'Reply once at the default Dirac effort.', 'Dirac answered at its default effort.')
+    expect(request.body).toMatchObject({ reasoning_effort: 'medium' })
+
+    await page.reload()
+    await waitForNativeSettingsHydrated(page)
+    await waitForUnsetEffort(native, 'medium', 'reasoning_effort')
+    await expectUnsetEffortChip(page, 'Medium')
+  })
+
   diracTest('switches the mode and the effort, and keeps them after reload', async ({ authenticatedDiracWorkspace, page }) => {
     void authenticatedDiracWorkspace
     await waitForSettingsHydrated(page)

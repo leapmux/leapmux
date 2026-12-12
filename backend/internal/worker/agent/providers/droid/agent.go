@@ -148,8 +148,9 @@ const (
 	// droidEffortUnchosen: nobody chose an effort. The user's Droid settings
 	// decide, and the level that Droid reports is only observed, never stored.
 	droidEffortUnchosen droidEffortChoice = iota
-	// droidEffortLevel: someone chose a level. The level that Droid reports is
-	// the effort, also when Droid clamps the choice on a model switch.
+	// droidEffortLevel: someone chose a level. The level stays chosen across a
+	// model switch only when the new model's ladder offers it; otherwise D1 ends
+	// the choice and Droid's clamped level is observed instead of stored.
 	droidEffortLevel
 	// droidEffortAuto: someone chose Auto, and Droid accepted the model's default
 	// that LeapMux stated for it. Droid reports that default as a concrete level,

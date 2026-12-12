@@ -231,16 +231,18 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 	//     the model that it runs under, as the request states it. A request that states no
 	//     effort, such as one for a session stuck on the account-default placeholder (see
 	//     updateFlagSettings), leaves the choice as it is.
-	//   - A model switch without an effort ends a choice that the new model does not offer
-	//     (D1): the worker cleared it from the request, LeapMux states no level of its own,
-	//     and the readback reports the level that then runs as the observed value.
+	//   - A model switch without an effort ends a choice that the active model catalog
+	//     cannot confirm for the new model (D1): the worker cleared it from the request
+	//     (clearEffortUnsupportedByModel clears whenever ModelEffortKnown is false or the
+	//     model lacks the tier), LeapMux states no level of its own, and the readback
+	//     reports the level that then runs as the observed value.
 	//   - Any other request without an effort keeps the choice, because a missing effort
 	//     does not mean a cleared one: a plan carries only its own options
 	//     (applyPlanOptionsLocked).
 	chosenEffort := held.chosen
 	switch {
 	case reqEffort == "":
-		if modelChanged && held.chosen != "" && !resolver.supports(targetModel, held.chosen) {
+		if modelChanged && held.chosen != "" && !a.catalogConfirmsEffort(targetModel, held.chosen) {
 			chosenEffort = ""
 		}
 	case len(effortSettings) > 0:
@@ -595,6 +597,22 @@ func (a *Agent) runningEffortLocked() string {
 		return a.reportedEffort
 	}
 	return a.chosenEffort
+}
+
+// catalogConfirmsEffort reports whether the active model catalog exposed by
+// OptionGroups describes modelID and offers effort. It matches the Worker's
+// ModelEffortKnown and EffortSupportedByModel rules so a model switch whose
+// effort the Worker cleared never leaves a stale chosenEffort behind for
+// refreshSettingsFromAgent or SettingsSnapshot to persist again.
+func (a *Agent) catalogConfirmsEffort(modelID, effort string) bool {
+	if agent.UsesAccountDefaultModel(modelID) {
+		return false
+	}
+	model := agent.FindAvailableModel(a.availableModelCatalog(), modelID)
+	if model == nil {
+		return false
+	}
+	return effortListContains(model.SupportedEfforts, effort)
 }
 
 // heldEffortLocked returns the effort that a live change starts from. The caller

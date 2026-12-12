@@ -127,12 +127,12 @@ export async function expectEffortHiddenForModel(
  */
 export interface ObservedEffortOutcome {
   /** The level that the agent runs, as the catalog reports it in `observedValue`. */
-  observed: string
+  observed: string | RegExp
   /**
    * The text of the effort chip, such as "Low (configured)". Omit it for a provider whose chip cannot name the
    * observed level.
    */
-  chip?: string
+  chip?: string | RegExp
 }
 
 /**

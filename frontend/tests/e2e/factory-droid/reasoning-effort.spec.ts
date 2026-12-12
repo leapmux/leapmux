@@ -163,21 +163,24 @@ droidTest.describe('Factory Droid model switch', () => {
 
   // The static effort group lists Auto and Droid's four levels until the running agent reports the live ladder of each
   // model (`droid/catalog.go`). A built-in model adds Xhigh and Max to the ladder of a custom model, and each model that
-  // states a default offers Auto. The menu of the built-in model must be the same before and after a trip through a
-  // custom model, which lacks Max, so Droid settles the custom model's default, High, and keeps it on the way back.
-  droidTest('keeps one effort menu over a round trip through a model without the chosen level', async ({ native }) => {
+  // states a default offers Auto. The round trip passes through a custom model that lacks Max, so D1 ends the choice
+  // instead of storing whatever Droid settles on: older Droid releases clamp to High and newer ones keep Max on the
+  // session, while the Worker stores no effort and reports the running level as configured.
+  droidTest('keeps one effort menu and stores no effort after a round trip through a model without the chosen level', async ({ native }) => {
     await exerciseEffortModelRoundTrip(native, {
       effortGroupId: 'effort',
       model: BUILT_IN_MODEL,
       chosen: 'max',
       via: DROID_MOCK_MODEL_IDS.alternate,
       viaEfforts: ['auto', 'off', 'low', 'medium', 'high'],
-      settled: 'high',
+      settled: { observed: /^(?:high|max)$/, chip: /^(?:High|max) \(configured\)$/ },
       nativeProof: (request) => {
         expect(request.path).toBe(BUILT_IN_ROUTE)
         expect(request.body).toMatchObject({
           model: BUILT_IN_MODEL,
-          output_config: { effort: 'high' },
+          output_config: {
+            effort: expect.stringMatching(/^(?:high|max)$/),
+          },
         })
       },
     })

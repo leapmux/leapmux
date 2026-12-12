@@ -230,11 +230,11 @@ func (a *Agent) openSessionState(resumeID string, timeout time.Duration) (zcodeS
 // for. Each step is best-effort and reports what the app-server settled on.
 //
 // A chosen thought level is the selection, and the model selection states it; Auto
-// states the model's default level. An empty selection states the level that the
-// session already runs, which ZCode's configuration chose, because ZCode refuses a
-// model selection without a level. That level stays observed. A choice that no
-// request states stays the selection, unresolved, so the Worker keeps it and nothing
-// confirms a level that does not run.
+// states the model's default level. A stored Auto on a model that declares no default
+// counts as no choice. An empty selection states the level that the session already runs,
+// which ZCode's configuration chose, because ZCode refuses a model selection without a
+// level. That level stays observed. A choice that no request states stays the selection,
+// unresolved, so the Worker keeps it and nothing confirms a level that does not run.
 func (a *Agent) applyStartupSettings(req zcodeSettingsRequest, timeout time.Duration) {
 	// Opening a session reports its own settings. The request remains local until
 	// a setter succeeds, so a refused request cannot replace those observations.
@@ -250,6 +250,18 @@ func (a *Agent) applyStartupSettings(req zcodeSettingsRequest, timeout time.Dura
 		// context clear keeps.
 		selection = req.ThoughtLevel
 		a.selectedThoughtLevel = selection
+	}
+	if selection == agent.EffortAuto {
+		target := model
+		if target != "" {
+			if resolved, ok := a.resolveZCodeModelIDLocked(target); ok {
+				target = resolved
+			}
+		}
+		if a.zcodeDefaultThoughtLevelLocked(target) == "" {
+			selection = ""
+			a.selectedThoughtLevel = ""
+		}
 	}
 	a.Mu.Unlock()
 	stated := selection
