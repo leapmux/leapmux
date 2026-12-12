@@ -793,10 +793,9 @@ fn build_tray(app: &AppHandle) -> Result<TrayIcon<tauri::Wry>, String> {
         .map_err(|err| format!("build the tray menu: {err}"))?;
 
     TrayIconBuilder::with_id(TRAY_ID)
-        .icon(tray_image())
-        // macOS recolours a template image to match the menu bar; elsewhere
-        // this is a no-op.
-        .icon_as_template(cfg!(target_os = "macos"))
+        // macOS recolours a template image to match the menu bar; on Windows
+        // and Linux `icon_templated` behaves the same as `icon`.
+        .icon_templated(tray_image())
         .tooltip("LeapMux")
         .menu(&menu)
         // macOS opens the menu on a left click, which is the platform
