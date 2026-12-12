@@ -17,7 +17,7 @@ static OBSERVER: OnceLock<SubscriptionGuard> = OnceLock::new();
 #[derive(Default)]
 struct ObserverState {
     closed: bool,
-    subscriptions: Vec<(gio::DBusConnection, Vec<gio::SignalSubscriptionId>)>,
+    subscriptions: Vec<gio::SignalSubscription>,
 }
 
 struct ObserverInner {
@@ -40,20 +40,14 @@ impl ObserverInner {
             .closed
     }
 
-    fn record_or_unsubscribe(
-        &self,
-        conn: gio::DBusConnection,
-        ids: Vec<gio::SignalSubscriptionId>,
-    ) {
+    fn record_or_unsubscribe(&self, subs: Vec<gio::SignalSubscription>) {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         if state.closed {
             drop(state);
-            for id in ids {
-                conn.signal_unsubscribe(id);
-            }
+            drop(subs);
             return;
         }
-        state.subscriptions.push((conn, ids));
+        state.subscriptions.extend(subs);
     }
 
     fn close(&self) {
@@ -63,11 +57,7 @@ impl ObserverInner {
             std::mem::take(&mut state.subscriptions)
         };
         self.cancellable.cancel();
-        for (conn, ids) in drained {
-            for id in ids {
-                conn.signal_unsubscribe(id);
-            }
-        }
+        drop(drained);
     }
 
     /// Starts asynchronous `gio::bus_get` registrations on the calling thread's
@@ -92,20 +82,20 @@ impl ObserverInner {
                         if inner.is_closed() {
                             return;
                         }
-                        let sub = system_bus.signal_subscribe(
+                        let sub = system_bus.subscribe_to_signal(
                             None,
                             Some("org.freedesktop.login1.Manager"),
                             Some("PrepareForSleep"),
                             Some("/org/freedesktop/login1"),
                             None,
                             gio::DBusSignalFlags::NONE,
-                            move |_, _, _, _, _, params| {
-                                if is_signal_active_true(params) {
+                            move |signal| {
+                                if is_signal_active_true(signal.parameters) {
                                     cb("sleep");
                                 }
                             },
                         );
-                        inner.record_or_unsubscribe(system_bus, vec![sub]);
+                        inner.record_or_unsubscribe(vec![sub]);
                     }
                     Err(err) if !inner.cancellable.is_cancelled() => {
                         crate::shell_log!("system D-Bus unavailable for sleep observation: {err}");
@@ -129,21 +119,21 @@ impl ObserverInner {
                         let mut subs = Vec::with_capacity(2);
                         for interface in ["org.freedesktop.ScreenSaver", "org.gnome.ScreenSaver"] {
                             let cb = Arc::clone(&cb);
-                            subs.push(session_bus.signal_subscribe(
+                            subs.push(session_bus.subscribe_to_signal(
                                 None,
                                 Some(interface),
                                 Some("ActiveChanged"),
                                 None,
                                 None,
                                 gio::DBusSignalFlags::NONE,
-                                move |_, _, _, _, _, params| {
-                                    if is_signal_active_true(params) {
+                                move |signal| {
+                                    if is_signal_active_true(signal.parameters) {
                                         cb("screen_lock");
                                     }
                                 },
                             ));
                         }
-                        inner.record_or_unsubscribe(session_bus, subs);
+                        inner.record_or_unsubscribe(subs);
                     }
                     Err(err) if !inner.cancellable.is_cancelled() => {
                         crate::shell_log!(

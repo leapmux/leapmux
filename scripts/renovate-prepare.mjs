@@ -11,8 +11,9 @@ import { dependencyIgnorePaths } from './renovate-inputs.mjs'
 import { bunIdentity, dependencyLockfile, parseBunLock, readLockedVersions, readWorkingFile } from './renovate-lockfile-versions.mjs'
 import { NPM_REGISTRY, readRegistryJson } from './renovate-registry.mjs'
 import { isPublishedBy, publishTimeCutoff, releaseAgeMs } from './renovate-release-age.mjs'
-import { planTauriTargets } from './renovate-tauri-graph.mjs'
-import { assertTauriCompatibility, readTauriVersions, tauriAuthorizedRoots, tauriPairs } from './renovate-tauri.mjs'
+import { planTauriTargets, tauriCrateRequirement } from './renovate-tauri-graph.mjs'
+import { eligibleTauriReleases, readTauriReleases } from './renovate-tauri-releases.mjs'
+import { assertTauriCompatibility, bareCargoRequirement, cargoAlignedRequirement, readTauriVersions, TAURI_ALIGNED_CRATES, tauriAuthorizedRoots, tauriPairs } from './renovate-tauri.mjs'
 
 const semver = requireRenovate('semver')
 
@@ -53,11 +54,16 @@ export function solidRefreshCompatibilityRule(packument, { currentVersion, plugi
   }
 }
 
-export function securityCompanions(targets, vulnerabilityAlerts) {
+function securityForce(vulnerabilityAlerts) {
   const force = { ...vulnerabilityAlerts }
   // vulnerabilityFixStrategy belongs only in vulnerabilityAlerts. The prepared exact
   // targets already select the lowest compatible fixed versions for companions.
   delete force.vulnerabilityFixStrategy
+  return force
+}
+
+export function securityCompanions(targets, vulnerabilityAlerts) {
+  const force = securityForce(vulnerabilityAlerts)
   // Match only the affected pair. Other Tauri packages retain routine major approval.
   return Object.entries(targets).map(([name, version]) => ({
     matchPackageNames: [name],
@@ -70,6 +76,80 @@ export function securityCompanions(targets, vulnerabilityAlerts) {
     isVulnerabilityAlert: true,
     force,
   }))
+}
+
+/**
+ * Emit prepared Cargo packageRules for direct crates in TAURI_ALIGNED_CRATES (such as gtk)
+ * when the next Tauri release that Renovate will propose requires a different requirement
+ * than Cargo.toml currently declares. Updating those crates alongside tauri before
+ * cargo.updateArtifacts runs avoids a Cargo links conflict (e.g., gtk-sys linking gtk-3
+ * twice) before postUpgradeTasks can align them.
+ */
+export async function prepareTauriAlignedRules({ baseline, cargoManifestText, securityTargets = {}, policy, request, now = Date.now() }) {
+  const currentTauri = baseline?.cargo?.tauri
+  if (!currentTauri)
+    return []
+  const declared = TAURI_ALIGNED_CRATES.flatMap((name) => {
+    const current = cargoAlignedRequirement(cargoManifestText, name)
+    return current === null
+      ? []
+      : [
+          { name, current },
+        ]
+  })
+  if (declared.length === 0)
+    return []
+  const securityTarget = securityTargets?.tauri && securityTargets.tauri !== currentTauri
+    ? securityTargets.tauri
+    : null
+  let targetTauri = securityTarget
+  if (!targetTauri) {
+    const currentMajor = Number(currentTauri.split('.')[0])
+    const releases = await readTauriReleases('tauri', request)
+    const eligible = eligibleTauriReleases(releases, currentTauri, {
+      name: 'tauri',
+      now,
+      minimumAgeMs: releaseAgeMs(policy),
+    })
+    targetTauri = eligible
+      .filter(release => Number(release.version.split('.')[0]) === currentMajor && Bun.semver.order(release.version, currentTauri) > 0)
+      .sort((a, b) => Bun.semver.order(b.version, a.version))[0]
+      ?.version ?? null
+  }
+  if (!targetTauri)
+    return []
+  const rules = []
+  for (const { name, current } of declared) {
+    const required = await tauriCrateRequirement(name, targetTauri, request)
+    if (!required || bareCargoRequirement(required) === current)
+      continue
+    if (securityTarget) {
+      rules.push({
+        matchManagers: ['cargo'],
+        matchFileNames: ['desktop/rust/Cargo.toml'],
+        matchPackageNames: [name],
+        enabled: true,
+        allowedVersions: required,
+        isVulnerabilityAlert: true,
+        force: securityForce(policy.vulnerabilityAlerts),
+      })
+    }
+    else {
+      rules.push({
+        matchManagers: ['cargo'],
+        matchFileNames: ['desktop/rust/Cargo.toml'],
+        matchPackageNames: [name],
+        enabled: true,
+        groupName: 'Tauri',
+        groupSlug: 'tauri',
+        groupSingleUpdates: true,
+        separateMajorMinor: false,
+        dependencyDashboardApproval: false,
+        allowedVersions: required,
+      })
+    }
+  }
+  return rules
 }
 
 export async function prepareTauriSecurity(alerts, config, baseline, { authorized = {}, request, now = Date.now() } = {}) {
@@ -168,6 +248,15 @@ if (import.meta.main) {
     const baseline = readTauriVersions(root)
     assertTauriCompatibility(baseline)
     const securityTargets = await prepareTauriSecurity(alerts, config, baseline, { authorized })
+    const cargoManifestText = readWorkingFile(root, 'desktop/rust/Cargo.toml')
+    const tauriAlignedRules = local
+      ? []
+      : await prepareTauriAlignedRules({
+          baseline,
+          cargoManifestText,
+          securityTargets,
+          policy: config,
+        })
     const listed = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     if (listed.status !== 0)
       throw new Error('Cannot enumerate tracked Go files.')
@@ -177,6 +266,7 @@ if (import.meta.main) {
     writeFileSync(resolve(root, '.tmp/renovate-prepared.json'), JSON.stringify({
       packageRules: [
         ...securityCompanions(securityTargets, config.vulnerabilityAlerts),
+        ...tauriAlignedRules,
         ...solidRefreshRules,
       ],
       securityTargets,

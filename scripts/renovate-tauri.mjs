@@ -15,7 +15,7 @@ const TAURI_LOCKFILES = Object.freeze(['frontend/bun.lock', 'desktop/rust/Cargo.
  * when our gtk requirement admits the gtk version that Tauri requires. Renovate never
  * raises these crates alone, and the plan sets them with the tauri crate.
  */
-const TAURI_ALIGNED_CRATES = Object.freeze(['gtk'])
+export const TAURI_ALIGNED_CRATES = Object.freeze(['gtk'])
 
 /** The characters of a Cargo version requirement, which the manifest stores in a string. */
 const CARGO_REQUIREMENT = /^[\w.*^~<>=,+ -]+$/
@@ -89,11 +89,27 @@ function replaceCargoRequirement(text, key, requirement) {
 }
 
 /** Remove the caret of a requirement with one caret comparator, which means the same without it. */
-function bareCargoRequirement(requirement) {
+export function bareCargoRequirement(requirement) {
   const trimmed = requirement.trim()
   return /^\^\s*[^\s,]+$/.test(trimmed)
     ? trimmed.replace(/^\^\s*/, '')
     : trimmed
+}
+
+/**
+ * Return the bare Cargo requirement of the one declaration of `name` in `text`, or null
+ * when `text` does not declare `name`.
+ */
+export function cargoAlignedRequirement(text, name) {
+  const declarations = cargoDeclarations(parseCargoManifest(text), name)
+  if (declarations.length === 0)
+    return null
+  if (declarations.length > 1)
+    throw new Error(`Expected one declaration of ${name} in Cargo.toml, but found ${declarations.length}.`)
+  const [declaration] = declarations
+  if (!declaration.requirement)
+    throw new Error(`Cannot locate the version requirement of ${name}.`)
+  return bareCargoRequirement(declaration.requirement)
 }
 
 /**
@@ -115,7 +131,7 @@ export function alignCargoRequirement(text, name, requirement) {
     : replaceCargoRequirement(text, declaration.key, target)
 }
 
-export function tauriVersions(bunText, cargoText, cargoManifestText) {
+export function tauriVersions(bunText, cargoText, cargoManifestText, { fallbackCargoManifestText } = {}) {
   const bun = parseBunLock(bunText)
   const cargo = parseCargoLock(cargoText)
   const resolved = Object.fromEntries(cargo.package.filter(pkg => pkg.name.startsWith('tauri')).map(pkg => [pkg.name, pkg.version]))
@@ -152,6 +168,9 @@ export function tauriVersions(bunText, cargoText, cargoManifestText) {
   const manifest = cargoManifestText
     ? parseCargoManifest(cargoManifestText)
     : null
+  const fallbackManifest = fallbackCargoManifestText
+    ? parseCargoManifest(fallbackCargoManifestText)
+    : null
   for (const name of Object.keys(npm).map(cargoCompanion).filter(Boolean)) {
     const versions = [
       ...new Set(cargo.package.filter(pkg => pkg.name === name).map(pkg => pkg.version)),
@@ -159,9 +178,17 @@ export function tauriVersions(bunText, cargoText, cargoManifestText) {
     if (versions.length <= 1 && !manifest)
       continue
     const requirement = cargoDeclaration(manifest, name)?.requirement
-    const matching = requirement
+    let matching = requirement
       ? versions.filter(version => matchesCargoRequirement(version, requirement))
       : []
+    // When Renovate edits Cargo.toml ahead of Cargo.lock (for example, before alignWithTauri
+    // updates gtk), Cargo.lock still holds the baseline version matching trusted Cargo.toml.
+    if (matching.length === 0 && fallbackManifest) {
+      const fallbackRequirement = cargoDeclaration(fallbackManifest, name)?.requirement
+      matching = fallbackRequirement
+        ? versions.filter(version => matchesCargoRequirement(version, fallbackRequirement))
+        : []
+    }
     if (matching.length !== 1)
       throw new Error(`Cannot identify the direct locked Tauri version for ${name}.`)
     resolved[name] = matching[0]
@@ -169,8 +196,8 @@ export function tauriVersions(bunText, cargoText, cargoManifestText) {
   return { npm, cargo: resolved, occurrences }
 }
 
-export function readTauriVersions(root) {
-  return tauriVersions(readFileSync(resolve(root, 'frontend/bun.lock'), 'utf8'), readFileSync(resolve(root, 'desktop/rust/Cargo.lock'), 'utf8'), readFileSync(resolve(root, 'desktop/rust/Cargo.toml'), 'utf8'))
+export function readTauriVersions(root, options) {
+  return tauriVersions(readFileSync(resolve(root, 'frontend/bun.lock'), 'utf8'), readFileSync(resolve(root, 'desktop/rust/Cargo.lock'), 'utf8'), readFileSync(resolve(root, 'desktop/rust/Cargo.toml'), 'utf8'), options)
 }
 
 export function tauriPairs(versions) {
@@ -227,8 +254,10 @@ async function alignWithTauri(text, version, request) {
 }
 
 export async function reconcileTauri({ root, trusted, run, security = false, upgrades = [], request }) {
-  const proposed = readTauriVersions(root)
   const baseline = readTauriVersions(trusted)
+  const proposed = readTauriVersions(root, {
+    fallbackCargoManifestText: readFileSync(resolve(trusted, 'desktop/rust/Cargo.toml'), 'utf8'),
+  })
   const prepared = JSON.parse(readFileSync(resolve(trusted, '.tmp/renovate-prepared.json'), 'utf8'))
   const policy = JSON.parse(readFileSync(resolve(trusted, 'renovate.json'), 'utf8'))
   if (security && !prepared.authorized)
