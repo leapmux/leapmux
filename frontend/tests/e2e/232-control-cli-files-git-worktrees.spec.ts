@@ -12,7 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabById } from './helpers/ui'
 import { branchExists, commitFile, initGitRepo } from './helpers/worktree'
@@ -173,22 +173,38 @@ test.describe('control CLI files, git, and worktrees', () => {
       'main',
       ...gitFlags,
     ])
-    const branches = await runCLI(cli, [
-      'git',
-      'branch',
-      'list',
-      ...gitFlags,
-    ]) as { branches: Array<{ name: string }> }
-    expect(branches.branches.some(b => b.name === 'feat/cli-e2e')).toBe(true)
-
+    const branches = await runCLI(cli, ['git', 'branch', 'list', ...gitFlags]) as {
+      current: string
+      attached: string
+      branches: Array<{ name: string, remote: boolean }>
+    }
     const inspected = await runCLI(cli, [
       'git',
       'branch',
       'inspect',
-      'feat/cli-e2e',
       ...gitFlags,
-    ]) as { branch_name: string }
+    ]) as {
+      branch_name: string
+      switch_branches: Array<{ name: string, remote: boolean }>
+    }
+    const quiet = await runCLIText(cli, [
+      'git',
+      'branch',
+      'list',
+      '--quiet',
+      ...gitFlags,
+    ])
     expect(inspected.branch_name).toBe('feat/cli-e2e')
+    expect(branches.current).toBe('feat/cli-e2e')
+    expect(branches.attached).toBe('feat/cli-e2e')
+    const expected = [
+      { name: 'feat/cli-e2e', remote: false },
+      { name: 'main', remote: false },
+      { name: 'origin/main', remote: true },
+    ]
+    expect.soft(branches.branches).toEqual(expected)
+    expect.soft(inspected.switch_branches).toEqual(expected)
+    expect.soft(quiet.stdout.trimEnd().split(/\r?\n/)).toEqual(expected.map(branch => branch.name))
 
     await runCLI(cli, [
       'git',

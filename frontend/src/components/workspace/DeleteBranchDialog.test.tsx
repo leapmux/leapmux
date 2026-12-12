@@ -11,11 +11,12 @@ import { workerGit, workerTerminal } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { createTabBusyProbe } from '~/components/shell/tabBusyProbe'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { PushBranchResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GetGitInfoResponseSchema, GitCheckoutDiscovery, PushBranchResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { deferred } from '~/test-support/async'
-import { makeInspectResp } from '~/test-support/gitBranchFixtures'
-import { menuOptionValues, pickMenuValue } from '~/test-support/menu'
+import { ChannelError } from '~/lib/channelError'
+import { deferred, settle } from '~/test-support/async'
+import { makeBranches, makeInspectResp } from '~/test-support/gitBranchFixtures'
+import { menuOptionValues, menuTrigger, pickMenuValue } from '~/test-support/menu'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
 
@@ -26,6 +27,7 @@ vi.mock('~/api/workerRpc', () => ({
   workerGit: {
     inspectBranchDeletion: vi.fn(),
     inspectWorktreeRemoval: vi.fn(),
+    getGitInfo: vi.fn(),
     deleteBranch: vi.fn(),
     pushBranch: vi.fn(),
   },
@@ -121,14 +123,15 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
 }
 
 /**
- * The submit button, whichever noun it carries.
+ * The submit button, including while the spinner still reads "Deleting..."
+ * after the request settles. The disabled state follows the request itself.
  *
  * It is named after what it destroys -- "Delete worktree" removes a directory,
  * "Delete branch" does not -- so a locator pinned to one spelling would fail on
  * half these tests. The tests that assert WHICH noun do so explicitly.
  */
 function deleteButton(): HTMLButtonElement {
-  return screen.getByRole('button', { name: /^Delete (?:branch|worktree)$/ }) as HTMLButtonElement
+  return screen.getByRole('button', { name: /^(?:Delete (?:branch|worktree)|Deleting\.\.\.)$/ }) as HTMLButtonElement
 }
 
 async function clickDelete() {
@@ -136,6 +139,34 @@ async function clickDelete() {
   fireEvent.click(deleteButton())
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument())
   fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
+}
+
+function inventory(locals: string[], remotes: string[]): GitBranchEntry[] {
+  return [
+    ...makeBranches(locals),
+    ...makeBranches(remotes).map(branch => ({ ...branch, isRemote: true })),
+  ]
+}
+
+const pushable = { canPush: true, unpushedCommitCount: 1 }
+const branchMenu = 'branch-select-menu'
+const pushButton = () => screen.getByRole('button', { name: 'Push' })
+const cancelButton = () => screen.getByRole('button', { name: 'Cancel' })
+
+async function selectSwitchTarget(target: string) {
+  await waitFor(() => expect(menuTrigger(branchMenu)).toBeEnabled())
+  pickMenuValue(branchMenu, target)
+  expect(menuTrigger(branchMenu)).toHaveAttribute('data-value', target)
+  expect(deleteButton()).toBeEnabled()
+}
+
+async function expectExpiredReview() {
+  await waitFor(() => expect(cancelButton()).toBeEnabled())
+  expect(deleteButton()).toBeDisabled()
+  expect(menuTrigger(branchMenu)).toBeDisabled()
+  expect(pushButton()).toBeDisabled()
+  fireEvent.click(deleteButton())
+  expect(screen.queryByRole('button', { name: 'Confirm?' })).toBeNull()
 }
 
 describe('DeleteBranchDialog', () => {
@@ -800,40 +831,54 @@ describe('DeleteBranchDialog', () => {
   })
 
   it('re-runs inspect once and re-populates the branch list on refreshInspect after push', async () => {
-    // Post-push refresh re-issues only the inspect RPC. The worker
-    // repopulates `branches` in the new response, so a new ref (e.g.
-    // `origin/<doomed>` created by the push) lands in the picker without
-    // a second RPC. This pins the consolidated single-RPC contract.
-    const second = makeInspectResp({
-      canPush: false,
-      unpushedCommitCount: 0,
-      branchNames: [
-        'main',
-        'feature',
-        'doomed',
-        'origin/doomed',
-      ],
-    })
     vi.mocked(workerGit.inspectBranchDeletion)
-      .mockResolvedValueOnce(makeInspectResp({ canPush: true, unpushedCommitCount: 1 }))
-      .mockResolvedValueOnce(second)
-
+      .mockResolvedValueOnce(makeInspectResp({
+        ...pushable,
+        branches: inventory(['doomed', 'main'], ['origin/release']),
+      }))
+      .mockResolvedValueOnce(makeInspectResp({
+        branches: inventory(['main', 'feature', 'doomed'], ['origin/doomed', 'origin/new']),
+      }))
     renderDialog({
       tabs: [
         makeTerminalTab('t1'),
       ],
     })
-    await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1))
+    await selectSwitchTarget('origin/release')
+    expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1)
+    fireEvent.click(pushButton())
+    await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith('Branch pushed successfully'))
+    expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2)
+    expect.soft(menuOptionValues(branchMenu)).toEqual(['main', 'feature', 'origin/new'])
+    expect.soft(menuTrigger(branchMenu)).toHaveAttribute('data-value', '')
+    expect.soft(deleteButton()).toBeDisabled()
+    await selectSwitchTarget('origin/new')
+  })
 
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Push' })).toBeEnabled())
-    fireEvent.click(screen.getByRole('button', { name: 'Push' }))
-    await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2))
-    // The newly-introduced remote ref is now in the picker.
-    await waitFor(() => {
-      const optionValues = menuOptionValues('branch-select-menu')
-      // doomed is filtered (it's the current branch); the rest survive in input order.
-      expect(optionValues).toEqual(['main', 'feature', 'origin/doomed'])
+  it.each([true, false])('checks switch identity across two refreshes with replacement %s', async (replace) => {
+    const target = 'origin/release'
+    const snapshot = (locals: string[]) => makeInspectResp({
+      ...pushable,
+      branches: inventory(locals, [target]),
     })
+    vi.mocked(workerGit.inspectBranchDeletion)
+      .mockResolvedValueOnce(snapshot(['doomed']))
+      .mockResolvedValueOnce(snapshot(replace
+        ? ['doomed', target]
+        : ['doomed']))
+      .mockResolvedValueOnce(snapshot(['doomed']))
+    renderDialog()
+    await selectSwitchTarget(target)
+    for (const count of [1, 2]) {
+      fireEvent.click(pushButton())
+      await waitFor(() => expect(showInfoToast).toHaveBeenCalledTimes(count))
+      expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(count + 1)
+      expect.soft(menuTrigger(branchMenu)).toHaveAttribute('data-value', replace ? '' : target)
+      expect.soft(deleteButton().disabled).toBe(replace)
+      expect(workerGit.deleteBranch).not.toHaveBeenCalled()
+    }
+    if (replace)
+      await selectSwitchTarget(target)
   })
 
   it('worktree response carries no branch list (worker contract: empty when isWorktree)', async () => {
@@ -858,6 +903,7 @@ describe('DeleteBranchDialog', () => {
     await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
     await clickDelete()
     await waitFor(() => expect(props.closeReviewedWorktree).toHaveBeenCalled())
+    expect(workerGit.getGitInfo).not.toHaveBeenCalled()
     expect(onBranchChanged).not.toHaveBeenCalled()
   })
 
@@ -908,6 +954,48 @@ describe('DeleteBranchDialog', () => {
     expect(del.disabled).toBe(true)
   })
 
+  it.each([
+    {
+      branchName: 'main',
+      locals: ['main'],
+      remotes: ['origin/main'],
+    },
+    {
+      branchName: 'main',
+      locals: ['main'],
+      remotes: ['origin/main', 'upstream/main'],
+    },
+    {
+      branchName: 'feature/auth',
+      locals: ['feature/auth'],
+      remotes: ['origin/feature/auth'],
+    },
+    {
+      branchName: 'main',
+      locals: [],
+      remotes: ['origin/main'],
+    },
+    {
+      branchName: 'origin/main',
+      locals: [],
+      remotes: ['origin/main'],
+    },
+  ])('blocks deletion when all other refs resolve to the current branch with %j', async ({ branchName, locals, remotes }) => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      branchName,
+      branches: inventory(locals, remotes),
+    }))
+    renderDialog()
+    await waitFor(() => expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument())
+    expect(screen.getByText(/Cannot delete the only branch/)).toBeInTheDocument()
+    expect(screen.queryByTestId('branch-delete-consequence')).toBeNull()
+    expect(screen.queryByTestId(branchMenu)).toBeNull()
+    expect(screen.queryByText(/will keep running|will be stopped/)).toBeNull()
+    expect(deleteButton()).toBeDisabled()
+    fireEvent.click(deleteButton())
+    expect(workerGit.deleteBranch).not.toHaveBeenCalled()
+  })
+
   it('only-branch case hides the affected-tabs line (delete cannot proceed)', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
@@ -949,9 +1037,8 @@ describe('DeleteBranchDialog', () => {
   })
 
   it('hides the Push button when canPush is true but the branch is already clean', async () => {
-    // canPush is a capability check (origin exists, valid branch name).
-    // A clean tree against an existing upstream has nothing to push, so
-    // the button must not render even though the capability is there.
+    // Even when the Worker allows Push, a clean tree whose fetched
+    // destination is up to date has nothing to publish.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
         canPush: true,
@@ -969,9 +1056,8 @@ describe('DeleteBranchDialog', () => {
   })
 
   it('shows the Push button when only upstream is missing (no other pending work)', async () => {
-    // Pins the !upstreamExists trigger of hasPushableWork in isolation —
-    // remoteBranchMissing is left at its default false so a regression
-    // that drops the upstream branch of the predicate fails here.
+    // With no upstream, the fixture reports a NOT_FETCHED destination.
+    // That publication state keeps Push available even on a clean tree.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
         canPush: true,
@@ -986,9 +1072,7 @@ describe('DeleteBranchDialog', () => {
   })
 
   it('shows the Push button when only the remote branch is missing (upstream still set)', async () => {
-    // Pre-push state: upstream metadata exists (e.g. tracking origin/<name>)
-    // but origin doesn't actually have the ref yet. Pins the
-    // remoteBranchMissing trigger of hasPushableWork in isolation.
+    // A missing remote branch also produces NOT_FETCHED, even with an upstream.
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
         canPush: true,
@@ -1185,6 +1269,50 @@ describe('DeleteBranchDialog', () => {
     expect(optionValues).toEqual(['main', 'origin/release'])
   })
 
+  it.each([
+    {
+      locals: ['main', 'origin/main', 'feature/main'],
+      remotes: [
+        'origin/main',
+        'upstream/main',
+        'origin/feature/main',
+        'origin/release',
+        'fork/topic/main',
+      ],
+      expected: [
+        'origin/main',
+        'feature/main',
+        'origin/release',
+        'fork/topic/main',
+      ],
+      target: 'origin/main',
+    },
+    {
+      locals: ['main', 'origin/literal'],
+      remotes: ['origin/literal'],
+      expected: ['origin/literal'],
+      target: 'origin/literal',
+    },
+  ])('preserves a literal local name and unrelated remote targets for $target', async ({ locals, remotes, expected, target }) => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      branchName: 'main',
+      branches: inventory(locals, remotes),
+    }))
+    const onBranchChanged = vi.fn()
+    renderDialog({ onBranchChanged })
+    await waitFor(() => expect(menuTrigger(branchMenu)).toBeEnabled())
+    expect(menuOptionValues(branchMenu)).toEqual(expected)
+    await selectSwitchTarget(target)
+    await clickDelete()
+    await waitFor(() => expect(onBranchChanged).toHaveBeenCalledWith(target))
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(workerGit.deleteBranch).mock.calls[0]?.[1]).toEqual({
+      path: '/repo',
+      branchToDelete: 'main',
+      switchToBranch: target,
+    })
+  })
+
   it('non-worktree variant says tabs will keep running, not stopped', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
     renderDialog({
@@ -1222,25 +1350,176 @@ describe('DeleteBranchDialog', () => {
     expect(screen.getByText('Branch')).toBeInTheDocument()
   })
 
-  it('non-worktree variant: a deleteBranch failure surfaces inline and keeps the dialog open', async () => {
-    // Branch deletion is synchronous: the dialog holds open under the busy
-    // overlay until DeleteBranch settles, so a failure renders the worker's
-    // message in the dialog's inline error row (not a toast) and onClose is
-    // never called — the user can pick a different switch-to or retry.
-    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
-    vi.mocked(workerGit.deleteBranch).mockRejectedValue(new Error('branch in use'))
-    const onBranchChanged = vi.fn()
+  const primary = (attachedBranch: string) => create(GetGitInfoResponseSchema, {
+    checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+    isGitRepo: true,
+    isRepoRoot: true,
+    currentBranch: attachedBranch || 'a1b2c3d',
+    attachedBranch,
+  })
 
+  async function startDeletion(onBranchChanged = vi.fn()) {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp(pushable))
     const props = renderDialog({ onBranchChanged })
-    await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
-    pickMenuValue('branch-select-menu', 'main')
-
+    await selectSwitchTarget('main')
     await clickDelete()
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
+    return { onBranchChanged, onClose: props.onClose }
+  }
 
+  it('shows a deleteBranch failure inline and permits retry after a confirmed refusal on the original branch', async () => {
+    const deletion = deferred<DeleteBranchResponse>()
+    vi.mocked(workerGit.deleteBranch).mockReturnValueOnce(deletion.promise)
+    vi.mocked(workerGit.getGitInfo).mockResolvedValue(primary('doomed'))
+    const { onBranchChanged, onClose } = await startDeletion()
+    expect.soft(vi.mocked(workerGit.deleteBranch).mock.calls[0]?.[2]).toEqual({ timeoutMs: 90_000, retryUnavailable: false })
+    expect(workerGit.getGitInfo).not.toHaveBeenCalled()
+    deletion.reject(new ChannelError('rpc', 'branch in use'))
     await waitFor(() => expect(screen.getByText('branch in use')).toBeInTheDocument())
-    expect(props.onClose).not.toHaveBeenCalled()
+    expect(workerGit.getGitInfo).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' })
+    expect(onClose).not.toHaveBeenCalled()
     expect(onBranchChanged).not.toHaveBeenCalled()
     expect(showInfoToast).not.toHaveBeenCalled()
+    await waitFor(() => expect(cancelButton()).toBeEnabled())
+    expect(deleteButton()).toBeEnabled()
+    expect(pushButton()).toBeEnabled()
+    await clickDelete()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(2)
+    expect(workerGit.getGitInfo).toHaveBeenCalledOnce()
+    expect(onBranchChanged).toHaveBeenCalledExactlyOnceWith('main')
+  })
+
+  it('expires a failed deletion without a sidebar callback when the checkout changed', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp(pushable))
+    vi.mocked(workerGit.deleteBranch).mockRejectedValueOnce(new ChannelError('rpc', 'branch in use'))
+    vi.mocked(workerGit.getGitInfo).mockResolvedValueOnce(primary('feature/auth'))
+    const { onClose } = renderDialog()
+    await selectSwitchTarget('main')
+    await clickDelete()
+    await expectExpiredReview()
+    expect(screen.getByText(/branch in use/)).toHaveTextContent(/close and reopen/i)
+    expect(screen.getByTestId('working-tree-rows')).toHaveTextContent('doomed')
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the sidebar without retargeting a failed deletion', async () => {
+    const query = deferred<ReturnType<typeof primary>>()
+    vi.mocked(workerGit.deleteBranch).mockRejectedValueOnce(new ChannelError('rpc', 'checkout succeeded but deletion failed'))
+    vi.mocked(workerGit.getGitInfo).mockReturnValueOnce(query.promise)
+    const { onBranchChanged, onClose } = await startDeletion()
+    await settle()
+    expect(workerGit.getGitInfo).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' })
+    expect(cancelButton()).toBeDisabled()
+    expect(deleteButton()).toBeDisabled()
+    fireEvent.click(deleteButton())
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
+    query.resolve(primary('release'))
+    await waitFor(() => expect(onBranchChanged).toHaveBeenCalledExactlyOnceWith('release'))
+    expect(screen.getByText(/checkout succeeded but deletion failed/)).toHaveTextContent(/close and reopen/i)
+    expect(screen.getByTestId('working-tree-rows')).toHaveTextContent('doomed')
+    await expectExpiredReview()
+    expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(1)
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
+    expect(showInfoToast).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { reason: 'failed query', result: null },
+    {
+      reason: 'no checkout',
+      result: {
+        ...primary('release'),
+        checkoutDiscovery: GitCheckoutDiscovery.NO_WORKTREE,
+      },
+    },
+    {
+      reason: 'unknown checkout',
+      result: {
+        ...primary('release'),
+        checkoutDiscovery: GitCheckoutDiscovery.INDETERMINATE,
+      },
+    },
+    {
+      reason: 'linked checkout',
+      result: {
+        ...primary('release'),
+        isRepoRoot: false,
+        isWorktree: true,
+        isWorktreeRoot: true,
+      },
+    },
+    {
+      reason: 'detached HEAD',
+      result: primary(''),
+    },
+    {
+      reason: 'sidebar failure',
+      result: primary('release'),
+    },
+  ])('keeps the deletion failure visible after $reason', async ({ reason, result }) => {
+    vi.mocked(workerGit.deleteBranch).mockRejectedValueOnce(new ChannelError('rpc', 'branch in use'))
+    if (result)
+      vi.mocked(workerGit.getGitInfo).mockResolvedValueOnce(result)
+    else
+      vi.mocked(workerGit.getGitInfo).mockRejectedValueOnce(new Error('query failed'))
+    const onBranchChanged = vi.fn(() => {
+      throw new Error('stamp failed')
+    })
+    const { onClose } = await startDeletion(onBranchChanged)
+    await waitFor(() => expect(screen.getByText(/branch in use/)).toBeInTheDocument())
+    const message = screen.getByText(/branch in use/)
+    if (reason === 'sidebar failure') {
+      expect(onBranchChanged).toHaveBeenCalledExactlyOnceWith('release')
+      expect(message).toHaveTextContent(/sidebar.*stamp failed/i)
+    }
+    else {
+      expect(onBranchChanged).not.toHaveBeenCalled()
+      expect(message).toHaveTextContent(/could not confirm.*checkout/i)
+      if (!result)
+        expect(message).toHaveTextContent('query failed')
+    }
+    expect(message).toHaveTextContent(/close and reopen/i)
+    await expectExpiredReview()
+    expect(onClose).not.toHaveBeenCalled()
+    expect(showInfoToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {
+      error: new ChannelError('client', 'request timed out'),
+      attached: 'doomed',
+    },
+    {
+      error: new ChannelError('transport', 'disconnected'),
+      attached: 'doomed',
+    },
+    {
+      error: new ChannelError('transport', 'disconnected'),
+      attached: 'release',
+    },
+    {
+      error: new Error('missing reply'),
+      attached: 'doomed',
+    },
+  ])('blocks retries after $error.message with $attached attached', async ({ error, attached }) => {
+    vi.mocked(workerGit.deleteBranch).mockRejectedValueOnce(error)
+    vi.mocked(workerGit.getGitInfo).mockResolvedValueOnce(primary(attached))
+    const { onBranchChanged, onClose } = await startDeletion()
+    await settle()
+    expect.soft(document.body).toHaveTextContent(error.message)
+    expect.soft(document.body).toHaveTextContent(/may still.*verif/i)
+    expect(document.body).not.toHaveTextContent(/reopen/i)
+    await expectExpiredReview()
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
+    expect(workerGit.getGitInfo).toHaveBeenCalledTimes(1)
+    if (attached === 'release')
+      expect(onBranchChanged).toHaveBeenCalledExactlyOnceWith('release')
+    else
+      expect(onBranchChanged).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it('non-worktree variant: holds the dialog open until deleteBranch resolves, then stamps and closes', async () => {
@@ -1260,6 +1539,7 @@ describe('DeleteBranchDialog', () => {
 
     await clickDelete()
 
+    expect(workerGit.getGitInfo).not.toHaveBeenCalled()
     // DeleteBranch is still pending: dialog stays open, nothing stamped.
     await waitFor(() => expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1))
     expect(props.onClose).not.toHaveBeenCalled()
@@ -1270,6 +1550,7 @@ describe('DeleteBranchDialog', () => {
     await waitFor(() => expect(onBranchChanged).toHaveBeenCalledWith('main'))
     await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith('Branch deleted'))
     await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1))
+    expect(workerGit.getGitInfo).not.toHaveBeenCalled()
   })
 
   it('non-worktree variant: a throwing onBranchChanged does not masquerade as a delete failure', async () => {
@@ -1298,13 +1579,9 @@ describe('DeleteBranchDialog', () => {
     expect(screen.queryByText('Delete failed')).toBeNull()
   })
 
-  // Regression: a successful post-push refreshInspect replaces info()
-  // with a new truthy value. Solid's <Show> render-prop callback only
-  // fires on truthy/falsy boundaries, so any code that captured a
-  // const data = i() snapshot would have rendered stale gitState in
-  // the body even though the footer's `info()?.gitState?.canPush`
-  // accessor saw the refresh. Verify the body's "N commits not pushed"
-  // line flips with the refreshed payload.
+  // After Push, inspect.refresh() replaces one truthy snapshot with another.
+  // Solid keeps the same <Show> children. Reading the snapshot only once
+  // would leave the old commit count in the body after the footer updates.
   it('body re-renders when refreshInspect replaces info() with a new truthy value', async () => {
     vi.mocked(workerGit.inspectBranchDeletion)
       .mockResolvedValueOnce(makeInspectResp({ canPush: true, unpushedCommitCount: 2 }))
@@ -1330,17 +1607,12 @@ describe('DeleteBranchDialog', () => {
     // through.
     await waitFor(() => expect(screen.getByText(/No uncommitted changes or commits ahead of the upstream/)).toBeInTheDocument())
     expect(screen.queryByText(/2 commits not pushed/)).toBeNull()
-    // The Push button disappears too (canPush flipped to false), which
-    // the footer's `info()?.gitState?.canPush` already read reactively
-    // — pin it so we don't regress the second reactive surface.
+    // The footer also reads the refreshed Git state through hasPushableWork.
     expect(screen.queryByRole('button', { name: /Commit and Push|^Push$/ })).toBeNull()
   })
 
-  // Regression: PushBranchButton used to read props.tabs[0].type without
-  // an empty-array guard, so a hasPushableWork=true response combined
-  // with an empty tabs snapshot crashed the dialog render. The Show
-  // gate must include tabs.length > 0 so the typed Tab[] contract is
-  // honored even at the empty edge.
+  // Reading the first tab used to crash on an empty snapshot. Without a
+  // working directory from a tab the dialog must omit Push.
   it('does not render the Push button when tabs is empty even if canPush is true', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({
@@ -1405,12 +1677,17 @@ describe('DeleteBranchDialog', () => {
     // Body rendered: the branch/directory rows and the switch-to picker.
     expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument()
 
-    // Push triggers handlePushed → refreshInspect → reject.
+    await selectSwitchTarget('main')
+    // Push succeeds, then inspect.refresh() fails.
     fireEvent.click(screen.getByRole('button', { name: 'Push' }))
     await waitFor(() => expect(screen.getByText('worker offline')).toBeInTheDocument())
     // The body must still be visible — error never replaces it.
     expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument()
     expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument()
+    await waitFor(() => expect(showInfoToast).toHaveBeenCalledWith('Branch pushed successfully'))
+    expect(screen.queryByTestId('delete-branch-refresh-indicator')).toBeNull()
+    await expectExpiredReview()
+    expect(workerGit.deleteBranch).not.toHaveBeenCalled()
   })
 
   describe('force delete worktree', () => {

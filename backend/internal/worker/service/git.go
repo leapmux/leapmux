@@ -49,10 +49,8 @@ var gitFileStatusProbe = struct {
 // enough that a hung helper bites cleanly.
 const pushBranchTimeout = 60 * time.Second
 
-// branchMutationTimeout limits local-only branch-mutation subprocesses
-// (`git checkout`, `git checkout -b`, `git branch -D`) so a stuck hook
-// or held lockfile can't leak past the frontend's RPC deadline. These
-// don't hit the network, so 30s is plenty.
+// branchMutationTimeout limits each local checkout or branch deletion.
+// The Worker can finish a mutation after the client stops waiting.
 const branchMutationTimeout = 30 * time.Second
 
 // gitReadTimeout limits read-only git probes (rev-parse, for-each-ref,
@@ -414,7 +412,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		// frontend keys repo state by `toplevel` so a worktree refresh
 		// updates only that worktree's tabs.
 		//
-		// GetGitStatus may return nil (porcelain failure) or omit identity
+		// GetWorktreeStatusSummary may return nil or omit identity
 		// fields while path-info still succeeded. Backfill branch / origin /
 		// worktree / toplevel from path-info so a partial probe cannot wipe
 		// good frontend store state. Always canonicalize toplevel the same
@@ -717,6 +715,10 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			resp, err = svc.inspectReviewedBranchDeletion(ctx, caller, dirPath)
 		} else {
 			resp, err = svc.inspectBranchDeletion(ctx, dirPath)
+		}
+		if errors.Is(err, errDetachedBranchDeletion) {
+			sendFailedPrecondition(sender, "HEAD is detached. Check out a branch before deleting it.")
+			return
 		}
 		if err != nil {
 			slog.Error("inspect branch deletion failed", "path", dirPath, "error", err)
@@ -1405,9 +1407,8 @@ func worktreeEntryFor(entries []*leapmuxv1.GitWorktreeEntry, path string) *leapm
 // repeating it in GetGitInfo and ListGitBranches. The dialog requests working-tree
 // state separately when the active mode needs a dirty-tree warning.
 //
-// Failure model mirrors inspectBranchDeletion: errNotGitRepo from the
-// path probe surfaces as "not a git repository"; any other goroutine's
-// failure aborts the rest via gctx and returns the raw error.
+// Either failure cancels the other probe. Map errNotGitRepo from path
+// discovery to "not a git repository" and propagate other errors.
 func (svc *Service) inspectBranchChange(ctx context.Context, dirPath string) (*leapmuxv1.InspectBranchChangeResponse, error) {
 	var (
 		info     *gitPathInfo
@@ -1425,9 +1426,8 @@ func (svc *Service) inspectBranchChange(ctx context.Context, dirPath string) (*l
 		return infoErr
 	})
 	g.Go(func() error {
-		// `git for-each-ref` works from any subdir; passing dirPath lets
-		// this race against queryGitPathInfo instead of waiting for the
-		// resolved RepoRoot.
+		// Resolve the common Git directory independently of the path probe
+		// so enumeration can run concurrently with checkout discovery.
 		b, err := listGitBranches(gctx, dirPath)
 		if err != nil {
 			return err
@@ -1461,9 +1461,9 @@ func (svc *Service) inspectBranchChange(ctx context.Context, dirPath string) (*l
 	}, nil
 }
 
-// snapshotStatsPath returns the directory for gatherBranchSnapshot's diff
-// and push probes. A linked worktree uses its already canonical info.TopLevel;
-// other paths use pathutil.Canonicalize(dirPath). Canonicalize resolves
+// snapshotStatsPath selects the directory for Git probes.
+// A linked worktree uses its already canonical info.TopLevel.
+// Other paths use pathutil.Canonicalize(dirPath). Canonicalize resolves
 // symlinks when possible and otherwise cleans the path, using the host's
 // native separators.
 func snapshotStatsPath(info *gitPathInfo, dirPath string) string {
@@ -1474,7 +1474,7 @@ func snapshotStatsPath(info *gitPathInfo, dirPath string) string {
 	return pathutil.Canonicalize(dirPath)
 }
 
-// branchSnapshot bundles the diff/push state captured by gatherBranchSnapshot.
+// branchSnapshot holds the diff and push state from reviewedCheckoutSnapshot.
 type branchSnapshot struct {
 	diffAdded     int32
 	diffDeleted   int32
@@ -1723,8 +1723,8 @@ func switchToResolvesTo(parent context.Context, workingDir, switchTo, target str
 // branch (main, master, or the sole remaining local branch) before deleting.
 //
 // If checkout succeeds but deletion fails, it keeps the checkout and returns
-// the deletion error. Invalid-argument returns wrap gitutil.ErrInvalidArgument
-// so runBranchMutation surfaces them as InvalidArgument.
+// the deletion error with the checkout result. Invalid arguments wrap gitutil.ErrInvalidArgument
+// so runBranchMutationCustom reports InvalidArgument.
 //
 // `parent` is expected to be a generous outer ctx (e.g. 2*branchMutationTimeout)
 // rather than a single branchMutationTimeout-limited ctx: each phase
@@ -1800,18 +1800,9 @@ func deleteBranchInDirWithInfo(parent context.Context, workingDir string, curren
 	deleteCtx, cancelDelete := context.WithTimeout(parent, branchMutationTimeout)
 	defer cancelDelete()
 	if delErr := gitutil.DeleteBranch(deleteCtx, workingDir, branchToDelete); delErr != nil {
-		// Do NOT roll back the checkout: the user explicitly picked
-		// `switch_to` (or a fallback branch) as their destination, so
-		// leaving HEAD on it is the least-surprising outcome on partial
-		// failure. An earlier revision tried to restore HEAD to
-		// `branchToDelete`, but that assumed the user was originally on
-		// `branchToDelete` — which only holds when DeleteBranch was
-		// invoked from a current-branch context. From the sidebar context
-		// menu the user can pick any branch, so restoring to
-		// `branchToDelete` parks them on a branch they may have never been
-		// on. Surface the delete error verbatim and let the dialog tell the
-		// user the switch succeeded but the delete didn't.
-		return delErr
+		// Keep the completed checkout. The branch to delete may differ from
+		// the previous checkout, so switching back to it could misdirect the user.
+		return fmt.Errorf("checkout succeeded, but Git could not confirm deletion of branch %q. %w", branchToDelete, delErr)
 	}
 	return nil
 }
@@ -1855,12 +1846,8 @@ func pickDefaultSwitchBranch(ctx context.Context, repository gitutil.Repository,
 	}
 }
 
-// createBranchInDir runs `git checkout -b <newBranch> [<baseBranch>]` in
-// the given working directory. Validates both newBranch and baseBranch
-// with the git-check-ref-format rules before invoking git — without the
-// baseBranch validation an authenticated caller can inject git flags
-// (`-f`, `--orphan`, `-c<k>=<v>`) through the base-branch field, since
-// it lands in argv as a positional after `-b <newBranch>`.
+// validateBranchCreationArgs applies the Git ref rules to both arguments.
+// A flag such as --orphan in the base field would change the checkout command.
 func validateBranchCreationArgs(newBranch, baseBranch string) (string, string, error) {
 	newBranch = strings.TrimSpace(newBranch)
 	if err := gitutil.ValidateBranchName(newBranch); err != nil {
@@ -1875,6 +1862,8 @@ func validateBranchCreationArgs(newBranch, baseBranch string) (string, string, e
 	return newBranch, baseBranch, nil
 }
 
+// createBranchInDir uses an explicit base only as a starting point, even
+// when branch.autoSetupMerge would configure an upstream for the new branch.
 func createBranchInDir(ctx context.Context, workingDir, newBranch, baseBranch string) error {
 	newBranch, baseBranch, err := validateBranchCreationArgs(newBranch, baseBranch)
 	if err != nil {
@@ -1882,7 +1871,7 @@ func createBranchInDir(ctx context.Context, workingDir, newBranch, baseBranch st
 	}
 	args := []string{"checkout", "-b", newBranch}
 	if baseBranch != "" {
-		args = append(args, baseBranch)
+		args = append(args, "--no-track", baseBranch)
 	}
 	stderr, err := gitutil.OutputStderr(ctx, workingDir, args...)
 	if err != nil {
@@ -2170,22 +2159,14 @@ func (svc *Service) loadGitContextForDir(ctx context.Context, workingDir string)
 	return tabCtx, nil
 }
 
-// errNoTabWorkingDir marks a tab that never had a working directory, as opposed
-// to one whose directory is unreadable. An IMAGE tab opened with no originating
-// tab stores a blank by design (see resolveTabPayloadWorkingDir), so no git state
-// was ever in scope for it -- a close that skips the inspection skipped nothing.
+// errNoTabWorkingDir distinguishes a tab without a working directory from
+// a tab whose directory is unreadable. Image and artifact tabs have none.
 var errNoTabWorkingDir = errors.New("tab has no working directory recorded")
 
-// getTabWorkingDir resolves the directory a tab's git questions are answered
-// from. Every tab type has one: agents and terminals carry it on their own row,
-// and a payload-backed tab (FILE or IMAGE) carries the working dir of the tab it
-// was opened from (see the worker_tab_payloads.working_dir column comment).
-//
-// userID is only consulted for payload-backed tabs -- FILE and IMAGE -- whose
-// ids are unique within a user
-// rather than globally — worker_tab_payloads is keyed by (user_id, tab_id), so the
-// owner is half the lookup. AGENT/TERMINAL ids are minted server-side and
-// globally unique, so their callers may pass "" HERE.
+// getTabWorkingDir resolves the directory for a tab's Git operations.
+// Agents and terminals store it on their own rows. File and browser tabs
+// store it in a payload keyed by user and tab ID, so they require userID.
+// Agent and terminal IDs are globally unique and allow an empty userID here.
 //
 // That latitude stops at this function. `hasOtherNonWorktreeTabOnBranch` takes
 // the same string and requires a real owner whatever the closing tab's type is,
@@ -2492,9 +2473,8 @@ func (p *branchInfoProbe) lookup(ctx context.Context, workingDir string) (*gitPa
 		}
 		// Inherited cancellation from another waiter: our own ctx is
 		// still alive, sf.Do's leader was someone else whose ctx died
-		// (their parent scan found a hit and cancelled). Retry once
-		// with our own ctx as the new leader. The cap defends against
-		// a pathological storm of cancelling siblings.
+		// (their parent scan found a hit and cancelled). Retry with our
+		// own context up to branchInfoProbeMaxRetries times.
 		isCtxErr := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 		if isCtxErr && ctx.Err() == nil && attempt < branchInfoProbeMaxRetries {
 			continue
@@ -3218,7 +3198,7 @@ func parseStatusV2Entry(entry string, pathField int) *leapmuxv1.GitFileStatusEnt
 	}
 }
 
-// nthField returns the content after the nth space in s (0-indexed).
+// nthField returns the content after the nth space in s, counting from one.
 func nthField(s string, n int) string {
 	count := 0
 	for i := 0; i < len(s); i++ {
@@ -3547,7 +3527,7 @@ func verifiedMainWorktreeRoot(ctx context.Context, selected gitutil.WorktreePath
 }
 
 // mergeGitFileStatusFromPathInfo backfills identity fields from path-info when
-// GetGitStatus returned nil or omitted them. Path-info is authoritative for
+// GetWorktreeStatusSummary returned nil or omitted them. Path-info is authoritative for
 // branch / toplevel / worktree / origin on the queried dir; porcelain-derived
 // counters on the input status are preserved.
 func mergeGitFileStatusFromPathInfo(
@@ -3587,18 +3567,8 @@ func shortCommit(sha string) string {
 	return sha[:shortSHALen]
 }
 
-// listGitBranches walks refs/heads + refs/remotes in one
-// `git for-each-ref` call (vs. the prior pair of `git branch --list`
-// invocations) and projects them onto GitBranchEntry. Remote-tracking
-// refs under `origin/` whose suffix already exists locally are skipped
-// — the caller would only use that remote variant to create a tracking
-// local branch, and the existing local already serves the same purpose
-// for the default-remote case. Refs under any other remote (upstream/,
-// fork/, …) are always preserved because a same-named local branch may
-// be tracking a different remote, and silently dropping the entry would
-// lock the user out of explicitly picking it. Remote HEAD pseudo-refs
-// ("origin/HEAD") and bare remote names (refs/remotes/origin) are
-// filtered out too.
+// listGitBranches returns local and remote-tracking branches in one query.
+// Each ref is a distinct creation base even when the two tips currently match.
 func listGitBranches(ctx context.Context, dir string) ([]*leapmuxv1.GitBranchEntry, error) {
 	paths, err := gitutil.QueryWorktreePaths(ctx, dir)
 	if err != nil {
@@ -3609,7 +3579,7 @@ func listGitBranches(ctx context.Context, dir string) ([]*leapmuxv1.GitBranchEnt
 
 func listRepositoryBranches(ctx context.Context, repository gitutil.Repository) ([]*leapmuxv1.GitBranchEntry, error) {
 	out, err := repository.Output(ctx, "for-each-ref",
-		"--format=%(refname)", "refs/heads", "refs/remotes")
+		"--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")
 	if err != nil {
 		return nil, err
 	}
@@ -3617,50 +3587,33 @@ func listRepositoryBranches(ctx context.Context, repository gitutil.Repository) 
 	const (
 		headsPrefix   = "refs/heads/"
 		remotesPrefix = "refs/remotes/"
-		// Only origin/* gets the local-counterpart dedup. Non-origin
-		// remotes are kept verbatim because StripRemotePrefix's
-		// first-`/` heuristic does not know which remote a local branch
-		// actually tracks, and dropping an entry on a name collision
-		// would silently make `upstream/main` (or `fork/main`)
-		// unselectable in any repo that also has a local `main`.
-		originPrefix = "origin/"
 	)
 	var (
 		localBranches  []*leapmuxv1.GitBranchEntry
 		remoteBranches []*leapmuxv1.GitBranchEntry
-		localSet       = make(map[string]bool)
 	)
-	for _, ref := range gitutil.ParseLines(out) {
+	for _, record := range gitutil.ParseLines(out) {
+		ref, symbolicTarget, _ := strings.Cut(record, "\x00")
 		switch {
 		case strings.HasPrefix(ref, headsPrefix):
 			name := ref[len(headsPrefix):]
 			if name == "" {
 				continue
 			}
-			localSet[name] = true
 			localBranches = append(localBranches, &leapmuxv1.GitBranchEntry{Name: name, IsRemote: false})
 		case strings.HasPrefix(ref, remotesPrefix):
 			name := ref[len(remotesPrefix):]
-			// Skip "origin/HEAD" pseudo-refs and bare remote names like
-			// "origin" — neither is a checkoutable branch.
-			if name == "" || strings.HasSuffix(name, "/HEAD") || !strings.Contains(name, "/") {
+			// A direct origin/feature/HEAD is a branch. A symbolic
+			// group/origin/HEAD can identify the default of a nested remote.
+			_, suffix, hasSlash := strings.Cut(name, "/")
+			if !hasSlash || suffix == "HEAD" || (symbolicTarget != "" && strings.HasSuffix(name, "/HEAD")) {
 				continue
 			}
 			remoteBranches = append(remoteBranches, &leapmuxv1.GitBranchEntry{Name: name, IsRemote: true})
 		}
 	}
 
-	// Dedup origin/<branch> against local <branch> only. The UI would
-	// otherwise show "main" and "origin/main" as separate options when
-	// checking out either lands on the same local branch.
-	branches := localBranches
-	for _, r := range remoteBranches {
-		if strings.HasPrefix(r.Name, originPrefix) && localSet[r.Name[len(originPrefix):]] {
-			continue
-		}
-		branches = append(branches, r)
-	}
-	return branches, nil
+	return append(localBranches, remoteBranches...), nil
 }
 
 // listGitWorktrees resolves a checkout before using explicit repository context.

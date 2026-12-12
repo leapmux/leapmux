@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { GitMode } from '~/hooks/useGitModeState'
 import { deferred, settle } from '~/test-support/async'
+import { menuOptions, menuTrigger, pickMenuValue } from '~/test-support/menu'
+import { isGitModeInvalid } from './dialogValidation'
 import { GitOptions, indexBranches } from './GitOptions'
 
 function existingNames(branches: readonly GitBranchEntry[]): Set<string> {
@@ -1075,6 +1077,215 @@ describe('GitOptions branch name field', () => {
 describe('GitOptions attached branch identity', () => {
   beforeEach(prepareGitMocks)
 
+  const menu = 'branch-select-menu'
+  const inventory = [
+    entry('main'),
+    entry('origin/main', true),
+    entry('upstream/main', true),
+    entry('origin/other', true),
+  ]
+  const response = (branches = inventory): Awaited<ReturnType<typeof workerGit.listGitBranches>> => ({
+    $typeName: 'leapmux.v1.ListGitBranchesResponse',
+    branches,
+    currentBranch: 'main',
+    attachedBranch: 'main',
+  })
+
+  function observeMode(mode: GitMode, preloaded?: Partial<Parameters<typeof GitOptions>[0]>) {
+    const [refresh, setRefresh] = createSignal(0)
+    const onGitModeChange = vi.fn<Parameters<typeof GitOptions>[0]['onGitModeChange']>()
+    renderGitOptions({
+      gitMode: () => mode,
+      gitInfo: makeGitInfo(),
+      onGitModeChange,
+      get refreshKey() { return refresh() },
+      ...preloaded,
+    })
+    return {
+      latest: () => onGitModeChange.mock.lastCall?.[0],
+      refresh: () => setRefresh(key => key + 1),
+    }
+  }
+
+  const createModes = [GitMode.CreateBranch, GitMode.CreateWorktree]
+  const expectedBase = (mode: GitMode) => mode === GitMode.CreateBranch
+    ? { createBranchBase: 'origin/other' }
+    : { worktreeBaseBranch: 'origin/other' }
+
+  it.each(createModes.flatMap(mode => [false, true].map(preloaded => ({ mode, preloaded }))))('offers remote counterparts as creation bases with %j', async ({ mode, preloaded }) => {
+    vi.mocked(workerGit.listGitBranches).mockResolvedValue(response())
+    const { latest } = observeMode(mode, preloaded
+      ? {
+          preloadedBranches: () => inventory,
+        }
+      : {})
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    expect(workerGit.listGitBranches).toHaveBeenCalledTimes(preloaded ? 0 : 1)
+    expect(menuTrigger(menu)).toHaveTextContent('main (current)')
+    expect(menuOptions(menu)).toEqual([
+      'main (current)',
+      'origin/main',
+      'upstream/main',
+      'origin/other',
+    ])
+    expect(screen.getByText('Local')).toBeInTheDocument()
+    expect(screen.getByText('Remote')).toBeInTheDocument()
+    pickMenuValue(menu, 'origin/main')
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'origin/main')
+    for (const value of [
+      'main',
+      'origin/main',
+      'other',
+      'feature-x',
+    ]) {
+      fireEvent.input(screen.getByLabelText('Branch Name'), {
+        target: { value },
+      })
+      expect(latest()).toMatchObject(mode === GitMode.CreateBranch
+        ? { createBranchBase: 'origin/main', createBranch: value }
+        : { worktreeBaseBranch: 'origin/main', worktreeBranch: value })
+      expect(isGitModeInvalid(latest())).toBe(value !== 'feature-x')
+    }
+  })
+
+  it('limits switch choices to distinct checkout targets', () => {
+    observeMode(GitMode.SwitchBranch, {
+      preloadedBranches: () => inventory,
+    })
+    expect(menuOptions(menu)).toEqual(['main (current)', 'origin/other'])
+  })
+
+  it.each(['suffix', 'literal', 'reverse'])('forgets a switch choice on %s replacement even if it returns', (replacement) => {
+    const literal = [
+      ...inventory,
+      entry('origin/other'),
+    ]
+    const initial = replacement === 'reverse'
+      ? literal
+      : inventory
+    const [branches, setBranches] = createSignal(initial)
+    const { latest } = observeMode(GitMode.SwitchBranch, { preloadedBranches: branches })
+    pickMenuValue(menu, 'origin/other')
+    setBranches(initial.map(branch => ({ ...branch })))
+    expect(latest()).toMatchObject({ checkoutBranch: 'origin/other' })
+    setBranches(replacement === 'suffix'
+      ? [
+          ...inventory,
+          entry('other'),
+        ]
+      : replacement === 'literal'
+        ? literal
+        : inventory)
+    expect.soft(menuTrigger(menu)).toHaveAttribute('data-value', '')
+    expect.soft(latest()).toMatchObject({ checkoutBranch: '' })
+    setBranches(initial)
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', '')
+    expect(latest()).toMatchObject({ checkoutBranch: '' })
+    pickMenuValue(menu, 'origin/other')
+    expect(latest()).toMatchObject({ checkoutBranch: 'origin/other' })
+  })
+
+  it.each(['unchanged', 'literal', 'failure'])('suspends switch submission during refresh with %s result', async (outcome) => {
+    const pending = deferred<ReturnType<typeof response>>()
+    vi.mocked(workerGit.listGitBranches).mockResolvedValue(response()).mockResolvedValueOnce(response()).mockReturnValueOnce(pending.promise)
+    const { latest, refresh } = observeMode(GitMode.SwitchBranch)
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    pickMenuValue(menu, 'origin/other')
+    expect(isGitModeInvalid(latest())).toBe(false)
+    refresh()
+    expect(menuTrigger(menu)).toHaveTextContent('Loading branches...')
+    expect.soft(latest()).toMatchObject({ checkoutBranch: '', checkoutBranchError: null })
+    expect.soft(isGitModeInvalid(latest())).toBe(true)
+    if (outcome === 'failure') {
+      pending.reject(new Error('list failed'))
+    }
+    else {
+      pending.resolve(response(outcome === 'literal'
+        ? [
+            ...inventory,
+            entry('origin/other'),
+          ]
+        : inventory.map(b => ({ ...b }))))
+    }
+    await settle()
+    if (outcome === 'failure') {
+      expect.soft(menuTrigger(menu)).toBeDisabled()
+      expect.soft(menuOptions(menu)).toEqual([])
+      expect.soft(latest()).toMatchObject({ checkoutBranch: '' })
+      refresh()
+      await settle()
+    }
+    const value = outcome === 'unchanged'
+      ? 'origin/other'
+      : ''
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', value)
+    expect(latest()).toMatchObject({ checkoutBranch: value })
+    pickMenuValue(menu, 'origin/other')
+    expect(isGitModeInvalid(latest())).toBe(false)
+  })
+
+  it('keeps a newer remote choice when a superseded branch refresh fails', async () => {
+    const slow = deferred<ReturnType<typeof response>>()
+    vi.mocked(workerGit.listGitBranches)
+      .mockResolvedValueOnce(response())
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(response([
+        ...inventory,
+        entry('fork/other', true),
+      ]))
+    const { latest, refresh } = observeMode(GitMode.SwitchBranch)
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    pickMenuValue(menu, 'origin/other')
+    refresh()
+    expect(menuTrigger(menu)).toBeDisabled()
+    refresh()
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    expect(menuOptions(menu)).toEqual(['main (current)', 'origin/other', 'fork/other'])
+    pickMenuValue(menu, 'fork/other')
+    slow.reject(new Error('superseded'))
+    await settle()
+    expect(workerGit.listGitBranches).toHaveBeenCalledTimes(3)
+    expect(menuTrigger(menu)).toBeEnabled()
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'fork/other')
+    expect(latest()).toMatchObject({ checkoutBranch: 'fork/other', checkoutBranchError: null })
+  })
+
+  it('suspends switch submission during a preloaded refresh', () => {
+    const [loading, setLoading] = createSignal(false)
+    const { latest } = observeMode(GitMode.SwitchBranch, {
+      preloadedBranches: () => inventory,
+      preloadedBranchesLoading: loading,
+    })
+    pickMenuValue(menu, 'origin/other')
+    setLoading(true)
+    expect(menuTrigger(menu)).toBeDisabled()
+    expect.soft(latest()).toMatchObject({ checkoutBranch: '' })
+    expect.soft(isGitModeInvalid(latest())).toBe(true)
+    setLoading(false)
+    expect(latest()).toMatchObject({ checkoutBranch: 'origin/other' })
+  })
+
+  it.each(createModes)('keeps the chosen base and collision checks after a list failure in mode %s', async (mode) => {
+    vi.mocked(workerGit.listGitBranches).mockResolvedValueOnce(response([
+      entry('main'),
+      entry('origin/other', true),
+    ])).mockRejectedValueOnce(new Error('list failed'))
+    const { latest, refresh } = observeMode(mode)
+    await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
+    pickMenuValue(menu, 'origin/other')
+    fireEvent.input(screen.getByLabelText('Branch Name'), {
+      target: { value: 'other' },
+    })
+    refresh()
+    await settle()
+    expect(workerGit.listGitBranches).toHaveBeenCalledTimes(2)
+    expect(menuTrigger(menu)).toHaveAttribute('data-value', 'origin/other')
+    expect(menuOptions(menu)).toEqual(['main (current)', 'origin/other'])
+    expect(latest()).toMatchObject(expectedBase(mode))
+    expect(screen.getByText('A branch with this name already exists')).toBeInTheDocument()
+    expect(isGitModeInvalid(latest())).toBe(true)
+  })
+
   it.each([
     { preloaded: false, remote: false },
     { preloaded: true, remote: false },
@@ -1086,9 +1297,10 @@ describe('GitOptions attached branch identity', () => {
       ? `upstream/${label}`
       : label
     const branches = [
-      entry(label),
       entry(`upstream/${label}`, true),
     ]
+    if (!remote)
+      branches.unshift(entry(label))
     vi.mocked(workerGit.listGitBranches).mockResolvedValue({
       $typeName: 'leapmux.v1.ListGitBranchesResponse',
       branches,

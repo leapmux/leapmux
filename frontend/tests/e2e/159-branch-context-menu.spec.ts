@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import type { AgentServer } from './helpers/api'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
@@ -25,6 +26,7 @@ import {
   clickBranchMenuItem,
   expectAgentTabCount,
   loginViaToken,
+  menuOptionTexts,
   openBranchMenu,
   openNewAgentDialog,
   openNewTerminalDialog,
@@ -40,7 +42,7 @@ import {
 } from './helpers/ui'
 import { listAgentsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git, waitForPathDeleted } from './helpers/worktree'
+import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git, initGitRepo, waitForPathDeleted } from './helpers/worktree'
 
 /**
  * ConfirmButton arms on the first click and fires on the second.
@@ -53,6 +55,17 @@ import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, creat
 async function confirmDelete(page: Page, kind: 'branch' | 'worktree') {
   await page.getByRole('button', { name: `Delete ${kind}` }).click()
   await page.getByRole('button', { name: 'Confirm?' }).click()
+}
+
+async function openPrimaryBranchDialog(page: Page, server: AgentServer, workingDir: string, item: string) {
+  const { workspaceId } = await createWorkspaceWithAgentsViaAPI(server, item, { workingDir })
+  await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, server.workerId, workspaceId)
+  await loginViaToken(page, server.adminToken)
+  await openWorkspace(page, workspaceId)
+  await clickBranchMenuItem(page, branchGroupRow(page), item)
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  return dialog
 }
 
 test.describe('Branch context menu', () => {
@@ -396,6 +409,51 @@ test.describe('Branch context menu', () => {
     await expect(row).toBeVisible()
     await expect(row).toContainText('archived-branch')
     await expect(row.locator('[aria-expanded]')).toHaveCount(0)
+  })
+
+  test('creates a branch from origin/main through Change branch', async ({ page, leapmuxServer }) => {
+    const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'change-remote-base')
+    const remote = git(repoDir, ['rev-parse', 'refs/remotes/origin/main'])
+    commitFile(repoDir, 'local.txt', 'local only', 'advance main')
+    const local = git(repoDir, ['rev-parse', 'refs/heads/main'])
+    expect(local).not.toBe(remote)
+    git(repoDir, ['config', 'branch.autoSetupMerge', 'true'])
+
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Create new branch...')
+    const trigger = dialog.getByTestId('branch-select-menu-trigger')
+    await expect(trigger).toBeEnabled()
+    expect(await menuOptionTexts(dialog, 'branch-select-menu')).toEqual(['main (current)', 'origin/main'])
+    await pickMenuOption(dialog, 'branch-select-menu', 'origin/main')
+    await expect(trigger).toHaveAttribute('data-value', 'origin/main')
+    await dialog.getByPlaceholder('feature-branch').fill('feature-x')
+    await dialog.getByRole('button', { name: 'Apply' }).click()
+    await expect(dialog).toBeHidden()
+    await expectRepoBranch(repoDir, 'feature-x')
+    expect(git(repoDir, ['rev-parse', 'HEAD'])).toBe(remote)
+    expect(git(repoDir, ['rev-parse', 'refs/heads/main'])).toBe(local)
+    expect(git(repoDir, ['for-each-ref', '--format=%(refname)%09%(upstream)', 'refs/heads/feature-x'])).toBe('refs/heads/feature-x\t\n')
+    await expect(branchGroupRow(page)).toContainText('feature-x')
+  })
+
+  test('checks out the remote counterpart of an unborn branch', async ({ page, leapmuxServer }) => {
+    const origin = createGitRepo(leapmuxServer.dataDir, 'unborn-origin')
+    const repoDir = join(leapmuxServer.dataDir, 'unborn-local')
+    initGitRepo(repoDir)
+    git(repoDir, ['remote', 'add', 'origin', origin])
+    git(repoDir, ['fetch', 'origin'])
+    const remote = git(repoDir, ['rev-parse', 'refs/remotes/origin/main'])
+    expect(branchExists(repoDir, 'main')).toBe(false)
+
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Switch to branch...')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    await pickMenuOption(dialog, 'branch-select-menu', 'origin/main')
+    const apply = dialog.getByRole('button', { name: 'Apply' })
+    await expect(apply).toBeEnabled()
+    await apply.click()
+    await expect(dialog).toBeHidden()
+    await expectRepoBranch(repoDir, 'main')
+    expect(git(repoDir, ['rev-parse', 'refs/heads/main'])).toBe(remote)
+    expect(git(repoDir, ['for-each-ref', '--format=%(upstream)', 'refs/heads/main']).trim()).toBe('refs/remotes/origin/main')
   })
 
   // The three items differ only in the radio the dialog opens on, and that is
@@ -1064,6 +1122,64 @@ test.describe('Branch context menu', () => {
     await waitForWorkerAgentsClosed({ leapmuxServer }, agents.map(agent => agent.id))
     expect(existsSync(worktreeDir)).toBe(true)
     expect(branchExists(repoDir, 'keep-locked-branch')).toBe(true)
+  })
+
+  test('blocks deletion when only remote aliases remain', async ({ page, leapmuxServer }) => {
+    const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'delete-aliases')
+    git(repoDir, ['update-ref', 'refs/remotes/upstream/main', 'HEAD'])
+    const head = git(repoDir, ['rev-parse', 'HEAD'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    await expect(dialog.getByTestId('working-tree-rows')).toBeVisible()
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveCount(0)
+    await expect(dialog.getByText(/Cannot delete the only branch/)).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expectRepoBranch(repoDir, 'main')
+    expect(git(repoDir, ['rev-parse', 'HEAD'])).toBe(head)
+  })
+
+  test('refreshes the sidebar after checkout succeeds but deletion fails', async ({ page, leapmuxServer }) => {
+    const repoDir = createGitRepo(leapmuxServer.dataDir, 'delete-partial')
+    git(repoDir, ['branch', 'release'])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeEnabled()
+    await pickMenuOption(dialog, 'branch-select-menu', 'release')
+    git(repoDir, [
+      'worktree',
+      'add',
+      '--force',
+      join(leapmuxServer.dataDir, 'hold-main'),
+      'main',
+    ])
+    await confirmDelete(page, 'branch')
+    await expectRepoBranch(repoDir, 'release')
+    expect(branchExists(repoDir, 'main')).toBe(true)
+    await expect(dialog.getByText(/git branch -D main/)).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+    await expect(dialog.getByText(/git branch -D main/)).toContainText('checkout succeeded')
+    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByTestId('working-tree-name')).toHaveText('main')
+    await expect(branchGroupRow(page)).toContainText('release')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+  })
+
+  test('refuses deletion on a detached primary checkout', async ({ page, leapmuxServer }) => {
+    const repoDir = createGitRepo(leapmuxServer.dataDir, 'delete-detached')
+    const original = git(repoDir, ['rev-parse', 'HEAD']).trim()
+    const label = original.slice(0, 7)
+    git(repoDir, ['checkout', '-b', label])
+    commitFile(repoDir, 'later.txt', 'later', 'advance hex branch')
+    const later = git(repoDir, ['rev-parse', 'HEAD']).trim()
+    git(repoDir, ['checkout', '--detach', original])
+    const dialog = await openPrimaryBranchDialog(page, leapmuxServer, repoDir, 'Delete branch...')
+    await expect(dialog.getByText(/HEAD is detached/)).toBeVisible()
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    expect(git(repoDir, ['branch', '--show-current'])).toBe('')
+    expect(git(repoDir, ['rev-parse', 'HEAD']).trim()).toBe(original)
+    expect(git(repoDir, ['rev-parse', 'refs/heads/main']).trim()).toBe(original)
+    expect(git(repoDir, ['rev-parse', `refs/heads/${label}`]).trim()).toBe(later)
   })
 
   test('delete branch (in-place variant) relabels the sidebar without a reload', async ({

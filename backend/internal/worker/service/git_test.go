@@ -267,9 +267,7 @@ func TestGetGitFileStatus_MainTreeToplevelEqualsRepoRoot(t *testing.T) {
 		"main-tree query must report toplevel == repo_root")
 }
 
-// TestGetGitFileStatus_ReturnsAheadBehind pins that the handler's
-// gitutil.GetGitStatus path surfaces upstream ahead/behind on the
-// GitRepoStatus envelope, not only in InspectBranchDeletion.
+// GetWorktreeStatusSummary supplies the upstream counts in GitRepoStatus.
 func TestGetGitFileStatus_ReturnsAheadBehind(t *testing.T) {
 	t.Parallel()
 
@@ -401,7 +399,7 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 	require.NoError(t, err)
 	require.True(t, wtInfo.IsWorktree)
 
-	// Simulate GetGitStatus wrongly reporting worktree on a main-tree probe.
+	// Simulate a status summary that incorrectly identifies a linked worktree.
 	wrongMain := &leapmuxv1.GitRepoStatus{IsWorktree: true, Branch: "stale"}
 	mergedMain := mergeGitFileStatusFromPathInfo(wrongMain, mainInfo, "")
 	assert.False(t, mergedMain.GetIsWorktree(),
@@ -411,7 +409,7 @@ func TestMergeGitFileStatusFromPathInfo_CorrectsWorktreeDisposition(t *testing.T
 	assert.Equal(t, pathutil.NormalizeNative(mainInfo.RepoRoot), mergedMain.GetRepoRoot(),
 		"path-info must backfill RepoRoot on main-tree status")
 
-	// Simulate GetGitStatus omitting worktree on a linked-worktree probe.
+	// Simulate a status summary that omits the linked worktree flag.
 	wrongWt := &leapmuxv1.GitRepoStatus{Branch: "stale"}
 	mergedWt := mergeGitFileStatusFromPathInfo(wrongWt, wtInfo, "")
 	assert.True(t, mergedWt.GetIsWorktree(),
@@ -1771,6 +1769,65 @@ func TestInspectReviewedBranchDeletionDiscoversPrimaryCheckoutOnce(t *testing.T)
 	assert.Empty(t, response.GetRemovalSelectionId(), "a primary checkout issues no worktree removal selection")
 }
 
+func TestInspectReviewedBranchDeletionKeepsUnbornPrimary(t *testing.T) {
+	t.Parallel()
+	repo := testutil.NewEmptyGitRepo(t)
+	run(t, repo, "git", "fetch", initRepo(t), "HEAD:refs/remotes/origin/main")
+
+	_, dispatcher, writer := setupTestService(t)
+	dispatchWithContext(dispatcher, creationOutcomeContext(t), leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure,
+		&leapmuxv1.InspectBranchDeletionRequest{Path: repo, PrepareWorktreeRemoval: true}, writer)
+	require.Empty(t, writer.rejections())
+	require.Len(t, writer.responsesSnapshot(), 1)
+	var response leapmuxv1.InspectBranchDeletionResponse
+	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
+	assert.Equal(t, "main", response.BranchName)
+	assert.False(t, response.IsWorktree)
+	assertBranchInventory(t, response.Branches, nil, []string{"origin/main"})
+	assert.Equal(t, "refs/heads/main", strings.TrimSpace(run(t, repo, "git", "symbolic-ref", "HEAD")))
+}
+
+func TestInspectReviewedBranchDeletionRefusesDetachedPrimary(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	a := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
+	label := a[:7]
+	run(t, repo, "git", "checkout", "-b", label)
+	run(t, repo, "git", "commit", "--allow-empty", "-m", "B")
+	b := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
+	run(t, repo, "git", "checkout", "--detach", a)
+
+	_, dispatcher, _ := setupTestService(t)
+	inspect := func(review bool) *testResponseWriter {
+		writer := newTestWriter()
+		dispatchWithContext(dispatcher, creationOutcomeContext(t), leapmuxv1connect.WorkerGitServiceInspectBranchDeletionProcedure,
+			&leapmuxv1.InspectBranchDeletionRequest{Path: repo, PrepareWorktreeRemoval: review}, writer)
+		return writer
+	}
+	writer := inspect(true)
+	assert.Empty(t, writer.responsesSnapshot())
+	if failures := writer.rejections(); assert.Len(t, failures, 1) {
+		assert.EqualValues(t, codes.FailedPrecondition, failures[0].code)
+		assert.Contains(t, failures[0].message, "HEAD is detached")
+	}
+	assert.Empty(t, run(t, repo, "git", "branch", "--show-current"))
+	assert.Equal(t, a, strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD")))
+	assert.Equal(t, b, strings.TrimSpace(run(t, repo, "git", "rev-parse", "refs/heads/"+label)))
+
+	for _, review := range []bool{false, true} {
+		if review {
+			run(t, repo, "git", "checkout", label)
+		}
+		writer := inspect(review)
+		require.Empty(t, writer.rejections())
+		require.Len(t, writer.responsesSnapshot(), 1)
+		var response leapmuxv1.InspectBranchDeletionResponse
+		require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))
+		assert.Equal(t, label, response.BranchName)
+		assertBranchInventory(t, response.Branches, []string{label, "main"}, nil)
+	}
+}
+
 func TestIsStandardMainWorktreeConfig(t *testing.T) {
 	t.Parallel()
 	writeRepo := func(t *testing.T, config string) string {
@@ -2689,10 +2746,16 @@ func TestPushBranch_NoOriginPreservesHeadAndIndex(t *testing.T) {
 	assert.Equal(t, status, run(t, repoDir, "git", "status", "--porcelain"))
 }
 
-// TestListGitBranches_LocalAndRemote walks a repo with a mix of local
-// branches, remote-tracking refs (some with local counterparts to be
-// deduped, some without), and origin/HEAD. Confirms the single
-// for-each-ref invocation returns the expected projection.
+func assertBranchInventory(t *testing.T, branches []*leapmuxv1.GitBranchEntry, locals, remotes []string) {
+	t.Helper()
+	require.Len(t, branches, len(locals)+len(remotes))
+	for i, name := range slices.Concat(locals, remotes) {
+		assert.Equal(t, name, branches[i].Name, "entry %d", i)
+		assert.Equal(t, i >= len(locals), branches[i].IsRemote, "entry %d (%s)", i, name)
+	}
+}
+
+// Keep real branches ending in HEAD while excluding remote default pointers.
 func TestListGitBranches_LocalAndRemote(t *testing.T) {
 	t.Parallel()
 
@@ -2701,46 +2764,71 @@ func TestListGitBranches_LocalAndRemote(t *testing.T) {
 	initBareRepo(t, bareDir)
 
 	seedDir := initRepo(t)
-	defaultBranch := strings.TrimSpace(captureRunOutput(t, seedDir, "git", "rev-parse", "--abbrev-ref", "HEAD"))
 	run(t, seedDir, "git", "remote", "add", "origin", bareDir)
 	run(t, seedDir, "git", "push", "-u", "origin", "HEAD")
 	run(t, seedDir, "git", "checkout", "-b", "remote-only")
 	run(t, seedDir, "git", "commit", "--allow-empty", "-m", "remote-only")
 	run(t, seedDir, "git", "push", "-u", "origin", "remote-only")
 
+	run(t, seedDir, "git", "push", "origin", "HEAD:refs/heads/feature/HEAD")
+
 	repoDir := initRepo(t)
 	run(t, repoDir, "git", "remote", "add", "origin", bareDir)
 	// Track all remote branches so origin/remote-only is fetched (default
 	// remote config from `git remote add` already does refs/heads/*).
 	run(t, repoDir, "git", "fetch", "origin", "refs/heads/*:refs/remotes/origin/*")
-	// Local counterpart to origin/<default> — the remote-tracking variant
-	// must be deduped because the local with the same stripped name already
-	// serves the same purpose.
-	if defaultBranchOf(t, repoDir) != defaultBranch {
-		run(t, repoDir, "git", "branch", defaultBranch)
-	}
+	run(t, repoDir, "git", "branch", "feature/HEAD")
 	run(t, repoDir, "git", "branch", "main-local-copy")
+	for _, pointer := range []string{"origin/HEAD", "group/origin/HEAD"} {
+		run(t, repoDir, "git", "symbolic-ref", "refs/remotes/"+pointer, "refs/remotes/origin/main")
+	}
+	run(t, repoDir, "git", "update-ref", "refs/remotes/standalone", "HEAD")
+	run(t, repoDir, "git", "update-ref", "refs/remotes/other/HEAD", "HEAD")
 
-	branches, err := listGitBranches(context.Background(), repoDir)
+	branches, err := listGitBranches(t.Context(), repoDir)
+	require.NoError(t, err)
+	assertBranchInventory(t, branches, []string{"feature/HEAD", "main", "main-local-copy"},
+		[]string{"origin/feature/HEAD", "origin/main", "origin/remote-only"})
+}
+
+func TestListRepositoryBranches_EnumerationFailure(t *testing.T) {
+	t.Parallel()
+	repository := gitutil.Repository{GitDir: t.TempDir()}
+	branches, err := listRepositoryBranches(t.Context(), repository)
+	require.Error(t, err)
+	assert.Nil(t, branches)
+}
+
+func TestListGitBranches_InspectionParity(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	run(t, repo, "git", "branch", "feature/auth")
+	run(t, repo, "git", "branch", "origin/feature/auth")
+	run(t, repo, "git", "update-ref", "refs/remotes/origin/feature/auth", "HEAD")
+	run(t, repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+	svc, dispatcher, writer := setupTestService(t)
+	dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceListGitBranchesProcedure, &leapmuxv1.ListGitBranchesRequest{Path: repo}, writer)
+	require.Empty(t, writer.rejections())
+	require.Len(t, writer.responsesSnapshot(), 1)
+	var listed leapmuxv1.ListGitBranchesResponse
+	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &listed))
+	change, err := svc.inspectBranchChange(t.Context(), repo)
+	require.NoError(t, err)
+	deletion, err := svc.inspectBranchDeletion(t.Context(), repo)
 	require.NoError(t, err)
 
-	var locals, remotes []string
-	for _, b := range branches {
-		if b.IsRemote {
-			remotes = append(remotes, b.Name)
-		} else {
-			locals = append(locals, b.Name)
-		}
-	}
-	assert.Contains(t, locals, defaultBranch)
-	assert.Contains(t, locals, "main-local-copy")
-	// Local-only counterpart of origin/<defaultBranch> dedups the remote.
-	assert.NotContains(t, remotes, "origin/"+defaultBranch)
-	// remote-only has no local, so it must surface.
-	assert.Contains(t, remotes, "origin/remote-only")
-	// origin/HEAD is a pseudo-ref — must be filtered.
-	for _, r := range remotes {
-		assert.False(t, strings.HasSuffix(r, "/HEAD"), "origin/HEAD must be filtered, got %q", r)
+	assert.Equal(t, "main", listed.CurrentBranch)
+	assert.Equal(t, "main", listed.AttachedBranch)
+	assert.Equal(t, "main", change.CurrentBranch)
+	assert.Equal(t, "main", change.AttachedBranch)
+	assert.Equal(t, "main", deletion.BranchName)
+	for route, branches := range map[string][]*leapmuxv1.GitBranchEntry{
+		"list": listed.Branches, "change": change.Branches, "delete": deletion.Branches,
+	} {
+		t.Run(route, func(t *testing.T) {
+			assertBranchInventory(t, branches, []string{"feature/auth", "main", "origin/feature/auth"},
+				[]string{"origin/feature/auth", "origin/main"})
+		})
 	}
 }
 
@@ -3857,7 +3945,7 @@ func TestCheckoutBranch_Missing(t *testing.T) {
 // TestCheckoutBranch_LocalSlashTakesPrecedenceOverRemoteCollision pins
 // the original-local-ref probe added to checkoutBranchInDir's prefix-
 // strip path. When a local branch ("feature/auth") shares its leading
-// component with a non-origin remote name ("upstream"), the remote ref
+// component with a non-origin remote name ("feature"), the remote ref
 // `refs/remotes/feature/auth` and the local ref `refs/heads/feature/auth`
 // can both exist. Without the originalLocalRef probe, the prefix-strip
 // heuristic would substitute the target to "auth" (the stripped local
@@ -3951,6 +4039,7 @@ func TestCreateBranch_OffBase(t *testing.T) {
 	require.NoError(t, err)
 	run(t, repoDir, "git", "checkout", "-")
 
+	run(t, repoDir, "git", "config", "branch.autoSetupMerge", "always")
 	require.NoError(t, createBranchInDir(context.Background(), repoDir, "off-base", "base"))
 
 	branch, err := gitutil.Output(context.Background(), repoDir, "rev-parse", "--abbrev-ref", "HEAD")
@@ -3960,6 +4049,37 @@ func TestCreateBranch_OffBase(t *testing.T) {
 	headSHA, err := gitutil.Output(context.Background(), repoDir, "rev-parse", "HEAD")
 	require.NoError(t, err)
 	assert.Equal(t, strings.TrimSpace(baseSHA), strings.TrimSpace(headSHA))
+	assertNoUpstream(t, repoDir, "off-base")
+}
+
+func assertNoUpstream(t *testing.T, repo, branch string) {
+	t.Helper()
+	ref := "refs/heads/" + branch
+	row := captureRunOutput(t, repo, "git", "for-each-ref", "--format=%(refname)%09%(upstream)", ref)
+	assert.Equal(t, ref+"\t", strings.TrimSuffix(row, "\n"))
+}
+
+func TestCreateBranch_RemoteBaseWithoutTracking(t *testing.T) {
+	t.Parallel()
+	repo, origin := initRepo(t), initRepo(t)
+	run(t, origin, "git", "commit", "--allow-empty", "-m", "remote only")
+	run(t, repo, "git", "remote", "add", "origin", origin)
+	run(t, repo, "git", "fetch", "origin")
+	run(t, repo, "git", "config", "branch.autoSetupMerge", "true")
+	tip := func(ref string) string {
+		return captureRunOutput(t, repo, "git", "rev-parse", ref)
+	}
+	local, remote := tip("main"), tip("origin/main")
+	require.NotEqual(t, local, remote)
+	_, dispatcher, writer := setupTestService(t)
+	dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceCreateBranchProcedure,
+		&leapmuxv1.CreateBranchRequest{Path: repo, NewBranch: "feature-x", BaseBranch: "origin/main"}, writer)
+	require.Empty(t, writer.rejections())
+	require.Len(t, writer.responsesSnapshot(), 1)
+	assert.Equal(t, "feature-x", defaultBranchOf(t, repo))
+	assert.Equal(t, remote, tip("HEAD"))
+	assert.Equal(t, local, tip("main"))
+	assertNoUpstream(t, repo, "feature-x")
 }
 
 func TestCreateBranch_Duplicate(t *testing.T) {
@@ -4088,6 +4208,10 @@ func TestDeleteBranch_DeleteFailureReturnsError(t *testing.T) {
 
 	err := deleteBranchInDir(context.Background(), repoDir, "doomed", "keep")
 	require.Error(t, err)
+	assert.ErrorContains(t, err, "checkout succeeded")
+	assert.ErrorContains(t, err, "git branch -D doomed")
+	var commandErr *gitutil.CommandError
+	assert.ErrorAs(t, err, &commandErr)
 
 	// The doomed branch must still exist on disk.
 	out, gitErr := gitutil.Output(context.Background(), repoDir, "branch", "--list", "doomed")
@@ -4099,7 +4223,7 @@ func TestDeleteBranch_DeleteFailureReturnsError(t *testing.T) {
 	// `doomed`, but that assumed the user was originally on the branch
 	// being deleted — a wrong assumption when the dialog can pick any
 	// branch from the sidebar. The current behavior leaves HEAD where
-	// the user asked it to go and surfaces only the delete error.
+	// the user asked it to go and reports both steps.
 	branch, err2 := gitutil.Output(context.Background(), repoDir, "rev-parse", "--abbrev-ref", "HEAD")
 	require.NoError(t, err2)
 	assert.Equal(t, "keep", strings.TrimSpace(branch),
@@ -4175,6 +4299,7 @@ func TestDeleteBranch_SwitchTargetMissing(t *testing.T) {
 
 	err := deleteBranchInDir(context.Background(), repoDir, "doomed", "does-not-exist")
 	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "checkout succeeded")
 
 	// We must still be on doomed: the checkout in step 1 failed, so we
 	// never even attempted the delete.
@@ -5508,9 +5633,7 @@ func TestParseStatusPorcelainCounts(t *testing.T) {
 	}
 }
 
-// diffStatsForPath against a clean repo returns all zeros and
-// hasChanges=false — the happy-path fast exit that
-// gatherBranchSnapshot relies on for "nothing to prompt about".
+// A clean repository has zero changes and no untracked files.
 func TestDiffStatsForPath_CleanRepo(t *testing.T) {
 	t.Parallel()
 
@@ -5610,18 +5733,14 @@ func TestListGitBranches_OnlyLocal(t *testing.T) {
 	assert.Contains(t, names, "beta")
 }
 
-// listGitBranches on a repo where every remote-tracking ref has a
-// matching local entry: the dedup must drop every remote entry, so the
-// result is local-only.
-func TestListGitBranches_RemoteDedupedAgainstLocal(t *testing.T) {
+func TestListGitBranches_KeepsRemoteCounterparts(t *testing.T) {
 	t.Parallel()
 
-	bareDir := filepath.Join(t.TempDir(), "all-deduped.git")
+	bareDir := filepath.Join(t.TempDir(), "counterparts.git")
 	require.NoError(t, os.MkdirAll(bareDir, 0o755))
 	initBareRepo(t, bareDir)
 
 	seedDir := initRepo(t)
-	defaultBranch := defaultBranchOf(t, seedDir)
 	run(t, seedDir, "git", "remote", "add", "origin", bareDir)
 	run(t, seedDir, "git", "push", "-u", "origin", "HEAD")
 	run(t, seedDir, "git", "checkout", "-b", "feat-a")
@@ -5631,37 +5750,23 @@ func TestListGitBranches_RemoteDedupedAgainstLocal(t *testing.T) {
 	repoDir := initRepo(t)
 	run(t, repoDir, "git", "remote", "add", "origin", bareDir)
 	run(t, repoDir, "git", "fetch", "origin", "refs/heads/*:refs/remotes/origin/*")
-	// Cover both remote refs with locals so dedup eliminates them all.
 	run(t, repoDir, "git", "branch", "feat-a", "origin/feat-a")
-	if defaultBranchOf(t, repoDir) != defaultBranch {
-		run(t, repoDir, "git", "branch", defaultBranch)
+	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "local main only")
+	tip := func(ref string) string {
+		return captureRunOutput(t, repoDir, "git", "rev-parse", ref)
 	}
+	require.Equal(t, tip("feat-a"), tip("origin/feat-a"))
+	require.NotEqual(t, tip("main"), tip("origin/main"))
 
-	branches, err := listGitBranches(context.Background(), repoDir)
+	branches, err := listGitBranches(t.Context(), repoDir)
 	require.NoError(t, err)
-	for _, b := range branches {
-		assert.False(t, b.IsRemote, "every remote ref should dedup to its local; got %q", b.Name)
-	}
+	assertBranchInventory(t, branches, []string{"feat-a", "main"}, []string{"origin/feat-a", "origin/main"})
 }
 
-// TestListGitBranches_NonOriginRemoteSurvivesLocalCollision pins the
-// multi-remote case where a non-origin remote like 'upstream/shared'
-// must stay selectable in the picker even when a local 'shared'
-// (tracking origin/shared, say) already exists. An earlier revision
-// deduped via StripRemotePrefix which split on the first '/' and
-// treated 'shared' as the local counterpart of 'upstream/shared' —
-// silently dropping the remote ref so the user could never switch to it
-// from the dialog.
+// Both remote bases remain available regardless of which one shared tracks.
 func TestListGitBranches_NonOriginRemoteSurvivesLocalCollision(t *testing.T) {
 	t.Parallel()
 
-	// Two separate bare remotes — origin and upstream — both carry a
-	// branch named 'shared'. The local 'shared' tracks origin; the user
-	// should still be able to pick 'upstream/shared' from the dialog.
-	// We use 'shared' rather than the default branch name to avoid the
-	// `git branch shared origin/shared` conflict when initRepo's
-	// init.defaultBranch happens to also be 'shared' (impossible here)
-	// or 'main' (irrelevant — the local doesn't yet have 'shared').
 	originBare := filepath.Join(t.TempDir(), "origin.git")
 	require.NoError(t, os.MkdirAll(originBare, 0o755))
 	initBareRepo(t, originBare)
@@ -5683,29 +5788,18 @@ func TestListGitBranches_NonOriginRemoteSurvivesLocalCollision(t *testing.T) {
 	run(t, repoDir, "git", "remote", "add", "upstream", upstreamBare)
 	run(t, repoDir, "git", "fetch", "origin", "refs/heads/*:refs/remotes/origin/*")
 	run(t, repoDir, "git", "fetch", "upstream", "refs/heads/*:refs/remotes/upstream/*")
-	// Local 'shared' tracking origin (not upstream).
-	run(t, repoDir, "git", "branch", "shared", "origin/shared")
-
-	branches, err := listGitBranches(context.Background(), repoDir)
-	require.NoError(t, err)
-	var names []string
-	for _, b := range branches {
-		names = append(names, b.Name)
-	}
-	// Local 'shared' present.
-	assert.Contains(t, names, "shared")
-	// origin/shared is deduped (origin is the default-remote convention).
-	assert.NotContains(t, names, "origin/shared")
-	// upstream/shared MUST remain selectable — the user opted into a
-	// second remote, and dropping the entry locks them out of an
-	// explicit pick from the dialog.
-	assert.Contains(t, names, "upstream/shared")
-	// upstream/shared must be flagged remote so resolveStampedBranch on
-	// the frontend strips the prefix when stamping.
-	for _, b := range branches {
-		if b.Name == "upstream/shared" {
-			assert.True(t, b.IsRemote)
-		}
+	run(t, repoDir, "git", "branch", "--track", "shared", "origin/shared")
+	for _, remote := range []string{"origin", "upstream"} {
+		t.Run(remote, func(t *testing.T) {
+			if remote == "upstream" {
+				run(t, repoDir, "git", "branch", "--set-upstream-to=upstream/shared", "shared")
+			}
+			upstream := captureRunOutput(t, repoDir, "git", "for-each-ref", "--format=%(upstream)", "refs/heads/shared")
+			require.Equal(t, "refs/remotes/"+remote+"/shared\n", upstream)
+			branches, err := listGitBranches(t.Context(), repoDir)
+			require.NoError(t, err)
+			assertBranchInventory(t, branches, []string{"main", "shared"}, []string{"origin/shared", "upstream/shared"})
+		})
 	}
 }
 

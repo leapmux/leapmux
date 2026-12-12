@@ -134,7 +134,7 @@ absolute path on the worker; the worker finds its repository.`,
 					fs.String("switch-to", "", "the branch to check out before deleting the current branch (default: keep HEAD if deleting another branch, else main/master)")
 				},
 				FlagComplete: map[string]cobra.CompletionFunc{
-					"switch-to": completeGitBranchFlag,
+					"switch-to": completeGitSwitchToFlag,
 				},
 				Run: runGitBranchDelete,
 			}),

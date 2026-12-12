@@ -10,7 +10,7 @@ import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorktreeSelect } from '~/components/shell/WorktreeSelect'
-import { BranchSelect } from '~/components/workspace/BranchSelect'
+import { BranchSelect, createCheckoutSelection, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { dirtyWarningCopy, GIT_MODE_LABELS, GitMode } from '~/hooks/useGitModeState'
 import { createLogger } from '~/lib/logger'
@@ -126,10 +126,7 @@ export function indexBranches(branches: readonly GitBranchEntry[]): BranchIndex 
     existingNames.add(b.name)
     if (b.isRemote) {
       remote.push(b)
-      const idx = b.name.indexOf('/')
-      if (idx !== -1) {
-        existingNames.add(b.name.slice(idx + 1))
-      }
+      existingNames.add(stripRemotePrefix(b.name))
     }
     else {
       local.push(b)
@@ -221,7 +218,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // that picks whichever source the dialog is using.
   const [internalBranches, setInternalBranches] = createSignal<GitBranchEntry[]>([])
   const branches = createMemo<GitBranchEntry[]>(() => props.preloadedBranches?.() ?? internalBranches())
-  const [selectedCheckoutBranch, setSelectedCheckoutBranch] = createSignal('')
+  const [branchListFailed, setBranchListFailed] = createSignal(false)
   // Base branch picker. Shared between CreateBranch and CreateWorktree
   // for the same reason as branchName above.
   const [selectedBaseBranch, setSelectedBaseBranch] = createSignal('')
@@ -234,13 +231,17 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   const [selectedWorktreePath, setSelectedWorktreePath] = createSignal('')
   const [workingTreeState, setWorkingTreeState] = createSignal<WorkingTreeState>({ kind: 'unrequested' })
 
-  // Single pass over branches() that yields the local/remote partition
-  // AND the existing-name / local-name sets every downstream check
-  // needs. The `local` / `remote` arrays feed every BranchSelect this
-  // dialog renders (one per Switch/CreateBase) so the picker doesn't
-  // re-partition on its own. See {@link indexBranches} for the exact
-  // remote suffix-expansion semantics.
+  // Creation bases and collision checks keep the last successful inventory.
+  // Switch requires a current list of distinct checkout targets.
   const branchIndex = createMemo(() => indexBranches(branches()))
+  const checkoutRemotes = createMemo(() => remoteCheckoutChoices(branchIndex().remote, branchIndex().localNames))
+  const checkoutGroups = createMemo(() => branchListFailed()
+    ? { local: [], remote: [] }
+    : {
+        local: branchIndex().local,
+        remote: checkoutRemotes(),
+      })
+  const checkoutSelection = createCheckoutSelection(checkoutGroups)
 
   const branchExists = (name: string) => branchIndex().existingNames.has(name)
 
@@ -265,48 +266,6 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     ], flavor)
   }
 
-  const localBranchNames = createMemo(() => branchIndex().localNames)
-
-  // Hint when the SwitchBranch destination would resolve to the branch
-  // the working directory is already on. The dialog also blocks submit
-  // via isChangeBranchSubmitDisabled / isSwitchBranchNoop — this memo
-  // is the user-facing copy that explains why Apply is disabled.
-  // Handles both a direct local match and a remote ref (e.g.
-  // `origin/main` while on `main`) whose strip-to-local equals current.
-  const checkoutBranchNoopNotice = createMemo(() => {
-    const selected = selectedCheckoutBranch()
-    if (!selected)
-      return null
-    const cur = props.gitInfo.info().attachedBranch
-    if (!cur)
-      return null
-    if (selected === cur)
-      return 'Working directory is already on this branch.'
-    const entry = branches().find(b => b.name === selected)
-    if (entry?.isRemote && stripRemotePrefix(selected) === cur)
-      return `Working directory is already on local branch "${cur}".`
-    return null
-  })
-
-  // Warn when a remote branch is selected but a local branch with the
-  // same name already exists AND that local isn't the current branch.
-  // The "current" overlap is surfaced by checkoutBranchNoopNotice with
-  // submit disabled — this warning is for the still-actionable case.
-  const checkoutBranchWarning = createMemo(() => {
-    const selected = selectedCheckoutBranch()
-    if (!selected)
-      return null
-    const entry = branches().find(b => b.name === selected)
-    if (!entry?.isRemote)
-      return null
-    const localName = stripRemotePrefix(selected)
-    if (!localBranchNames().has(localName))
-      return null
-    if (localName === props.gitInfo.info().attachedBranch)
-      return null
-    return `Local branch "${localName}" already exists and will be checked out instead.`
-  })
-
   // Lazy fetcher for switch-branch / create-branch / create-worktree
   // modes. The guarded helper batches the loading flag with the list
   // update on success, so <BranchSelect> never renders a list and a
@@ -319,12 +278,28 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   const branchFetcher = createGuardedFetch<{ wid: string, path: string }, Awaited<ReturnType<typeof workerGit.listGitBranches>>>({
     fetch: ({ wid, path }) => workerGit.listGitBranches(wid, { path }),
     applySuccess: (resp) => {
+      setBranchListFailed(false)
       setInternalBranches(resp.branches)
       setListedAttachedBranch(resp.attachedBranch)
     },
-    onError: err => log.warn('Failed to list git branches', err),
+    onError: (err) => {
+      log.warn('Failed to list git branches', err)
+      setBranchListFailed(true)
+    },
   })
   const branchesLoading = () => props.preloadedBranchesLoading?.() ?? branchFetcher.loading()
+
+  // Preserve the pick during a refresh, but withhold it from submission.
+  const checkoutTarget = () => branchesLoading()
+    ? ''
+    : checkoutSelection.value()
+  const checkoutBranchNoopNotice = createMemo(() => {
+    const target = checkoutTarget()
+    // An unborn attachment has no local ref. Its remote can create that ref.
+    return target && target === props.gitInfo.info().attachedBranch && branchIndex().localNames.has(target)
+      ? 'Working directory is already on this branch.'
+      : null
+  })
 
   const fetchBranches = async () => {
     // When the parent owns the branches list, refresh delegates back to
@@ -380,10 +355,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     await workingTreeFetcher.run({ wid: props.workerId, path: props.selectedPath })
   }
 
-  // Build the intent for a given mode using whatever typed values are
-  // live right now. Shared by the per-mode auto-emit effect, the radio
-  // click handler, and the (worker, path) reset — keeping all three in
-  // lockstep means a new mode variant only needs editing here.
+  // The emit effect builds the active mode's intent here after a radio
+  // change, a field edit or a reset of the worker or path.
   const intentFor = (mode: GitMode): GitModeIntent => {
     switch (mode) {
       case GitMode.Current:
@@ -391,7 +364,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       case GitMode.SwitchBranch:
         return {
           mode,
-          checkoutBranch: selectedCheckoutBranch(),
+          checkoutBranch: checkoutTarget(),
           checkoutBranchError: checkoutBranchNoopNotice(),
         }
       case GitMode.CreateBranch:
@@ -432,7 +405,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       setWorkingTreeState({ kind: 'unrequested' })
       setInternalBranches([])
       setWorktrees([])
-      setSelectedCheckoutBranch('')
+      setBranchListFailed(false)
+      checkoutSelection.select('')
       setBaseSelectionExplicit(false)
       setListedAttachedBranch(null)
       setSelectedBaseBranch('')
@@ -518,6 +492,9 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     </>
   )
 
+  const pickerGroups = () => activeMode() === GitMode.SwitchBranch
+    ? checkoutGroups()
+    : branchIndex()
   const renderBranchSelect = (selectProps: {
     value: string
     onChange: (v: string) => void
@@ -526,8 +503,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     <BranchSelect
       value={selectProps.value}
       onChange={selectProps.onChange}
-      local={branchIndex().local}
-      remote={branchIndex().remote}
+      local={pickerGroups().local}
+      remote={pickerGroups().remote}
       loading={branchesLoading()}
       currentBranch={props.gitInfo.info().attachedBranch}
       {...(selectProps.showCurrent !== undefined
@@ -623,8 +600,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
           <div class={radioSubContent}>
             {renderDirtyWarning(GitMode.SwitchBranch)}
             {renderBranchSelect({
-              value: selectedCheckoutBranch(),
-              onChange: setSelectedCheckoutBranch,
+              value: checkoutSelection.value(),
+              onChange: checkoutSelection.select,
               // Label the current branch with `(current)` so the user
               // can see which one is the no-op pick — paired with the
               // checkoutBranchNoopNotice + disabled Apply below.
@@ -632,9 +609,6 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
             })}
             <Show when={checkoutBranchNoopNotice()}>
               <div class={warningText}>{checkoutBranchNoopNotice()}</div>
-            </Show>
-            <Show when={checkoutBranchWarning()}>
-              <div class={warningText}>{checkoutBranchWarning()}</div>
             </Show>
           </div>
         </ModeRadio>

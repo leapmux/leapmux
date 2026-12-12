@@ -1,7 +1,8 @@
-import type { Component } from 'solid-js'
+import type { Accessor, Component } from 'solid-js'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
-import { createMemo } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
+import { stripRemotePrefix } from '~/lib/validate'
 
 /**
  * Walk `branches` once, separating local from remote entries. Exported
@@ -23,6 +24,42 @@ export function partitionBranches(branches: readonly GitBranchEntry[]): {
       local.push(b)
   }
   return { local, remote }
+}
+
+// Checkout prefers an exact local spelling, then resolves a remote to its
+// local suffix. Creation bases keep the full inventory instead.
+export function remoteCheckoutChoices(remote: readonly GitBranchEntry[], localNames: ReadonlySet<string>): GitBranchEntry[] {
+  return remote.filter(branch => !localNames.has(branch.name) && !localNames.has(stripRemotePrefix(branch.name)))
+}
+
+export function createCheckoutSelection(groups: Accessor<ReturnType<typeof partitionBranches>>) {
+  const [pick, setPick] = createSignal<GitBranchEntry>()
+  const select = (name: string) => {
+    const { local, remote } = groups()
+    const matches = (branch: GitBranchEntry) => branch.name === name
+    setPick(name
+      ? local.find(matches) ?? remote.find(matches)
+      : undefined)
+  }
+
+  // A refresh can replace a remote with a literal local of the same spelling.
+  // Invalidate the choice immediately and forget it even if the ref returns.
+  const value = createMemo(() => {
+    const selected = pick()
+    if (!selected)
+      return ''
+    const entries = selected.isRemote
+      ? groups().remote
+      : groups().local
+    return entries.some(branch => branch.name === selected.name)
+      ? selected.name
+      : ''
+  })
+  createEffect(() => {
+    if (pick() && !value())
+      setPick(undefined)
+  })
+  return { value, select }
 }
 
 interface BranchSelectProps {

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
-import { menuOptions, menuTriggerText, pickMenuValue } from '~/test-support/menu'
+import { menuOptions, menuTrigger, menuTriggerText, pickMenuValue } from '~/test-support/menu'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { ChangeBranchDialog } from './ChangeBranchDialog'
 
@@ -57,6 +57,20 @@ const branches: GitBranchEntry[] = [
   { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/remote-only', isRemote: true },
 ]
 
+const originMain: GitBranchEntry = { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/main', isRemote: true }
+
+function inspectAttachedBranch(attachedBranch: string, entries: GitBranchEntry[]) {
+  vi.mocked(workerGit.inspectBranchChange).mockResolvedValue({
+    $typeName: 'leapmux.v1.InspectBranchChangeResponse',
+    repoRoot: '/repo',
+    toplevel: '/repo',
+    isWorktree: false,
+    currentBranch: attachedBranch,
+    attachedBranch,
+    branches: entries,
+  })
+}
+
 function setupRpcMocks() {
   vi.mocked(workerGit.getGitWorkingTreeState).mockResolvedValue({
     $typeName: 'leapmux.v1.GetGitWorkingTreeStateResponse',
@@ -65,15 +79,7 @@ function setupRpcMocks() {
   // The dialog reads path info and branches with InspectBranchChange at mount;
   // the listGitBranches / getGitInfo mocks remain (unused) so the
   // shared workerRpc mock surface keeps a consistent shape.
-  vi.mocked(workerGit.inspectBranchChange).mockResolvedValue({
-    $typeName: 'leapmux.v1.InspectBranchChangeResponse',
-    repoRoot: '/repo',
-    toplevel: '/repo',
-    isWorktree: false,
-    currentBranch: 'feature',
-    attachedBranch: 'feature',
-    branches,
-  })
+  inspectAttachedBranch('feature', branches)
   vi.mocked(workerTerminal.listAvailableShells).mockResolvedValue({
     $typeName: 'leapmux.v1.ListAvailableShellsResponse',
     shells: ['/bin/zsh', '/bin/bash'],
@@ -313,7 +319,7 @@ describe('ChangeBranchDialog', () => {
 
   it('switch-branch: fires onBranchChanged with the local name when checking out a remote-tracking ref', async () => {
     // The worker creates a local branch named after the remote ref's
-    // last segment (e.g. "origin/remote-only" → local "remote-only").
+    // suffix after the first slash (e.g. "origin/remote-only" → local "remote-only").
     // The sidebar shows the local name, so onBranchChanged must too.
     const props = renderDialog()
     await awaitFormReady()
@@ -384,6 +390,26 @@ describe('ChangeBranchDialog', () => {
       path: '/repo',
     })
     await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalled())
+  })
+
+  it('submits the selected origin base unchanged', async () => {
+    inspectAttachedBranch('main', [...branches, originMain])
+    renderDialog({ initialMode: GitMode.CreateBranch })
+    await waitFor(() => expect(menuTrigger('branch-select-menu')).toBeEnabled())
+    pickMenuValue('branch-select-menu', 'origin/main')
+    fireEvent.input(screen.getByPlaceholderText('feature-branch'), {
+      target: { value: 'feature-x' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(workerGit.createBranch).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(workerGit.createBranch).mock.calls[0]?.[1]).toEqual({
+      path: '/repo',
+      newBranch: 'feature-x',
+      baseBranch: 'origin/main',
+    })
+    expect(workerGit.checkoutBranch).not.toHaveBeenCalled()
+    expect(workerGit.inspectBranchChange).toHaveBeenCalledTimes(1)
+    expect(workerGit.listGitBranches).not.toHaveBeenCalled()
   })
 
   it('create-branch: submits its own RPC without the user touching a radio', async () => {
@@ -552,29 +578,36 @@ describe('ChangeBranchDialog', () => {
     expect(screen.getByText(/already on this branch/i)).toBeInTheDocument()
   })
 
-  it('switch-branch: picking a remote ref that strips to the current branch also disables Apply', async () => {
-    // `origin/feature` while on `feature`: the worker would resolve
-    // both to local `feature` (no-op). Same outcome as picking
-    // `feature` directly — must also gate submit and show the
-    // already-on-local notice.
-    vi.mocked(workerGit.inspectBranchChange).mockResolvedValue({
-      $typeName: 'leapmux.v1.InspectBranchChangeResponse',
-      repoRoot: '/repo',
-      toplevel: '/repo',
-      isWorktree: false,
-      currentBranch: 'feature',
-      attachedBranch: 'feature',
-      branches: [
-        ...branches,
-        { $typeName: 'leapmux.v1.GitBranchEntry', name: 'origin/feature', isRemote: true },
-      ],
-    })
+  it('omits checkout aliases but keeps the current local disabled on Apply', async () => {
+    inspectAttachedBranch('feature', [
+      ...branches,
+      originMain,
+      { ...originMain, name: 'origin/feature' },
+    ])
     renderDialog()
-    await awaitFormReady()
-    pickMenuValue('branch-select-menu', 'origin/feature')
-    const apply = screen.getByRole('button', { name: 'Apply' }) as HTMLButtonElement
-    await waitFor(() => expect(apply.disabled).toBe(true))
-    expect(screen.getByText(/already on local branch "feature"/i)).toBeInTheDocument()
+    await waitFor(() => expect(menuTrigger('branch-select-menu')).toBeEnabled())
+    expect(menuOptions('branch-select-menu')).toEqual(['main', 'feature (current)', 'origin/remote-only'])
+    pickMenuValue('branch-select-menu', 'feature')
+    const apply = screen.getByRole('button', { name: 'Apply' })
+    expect(apply).toBeDisabled()
+    expect(screen.getByText(/already on this branch/i)).toBeInTheDocument()
+    expect(workerGit.checkoutBranch).not.toHaveBeenCalled()
+    pickMenuValue('branch-select-menu', 'main')
+    expect(apply).toBeEnabled()
+  })
+
+  it('allows checkout from an unborn branch', async () => {
+    inspectAttachedBranch('main', [originMain])
+    const props = renderDialog()
+    await waitFor(() => expect(menuTrigger('branch-select-menu')).toBeEnabled())
+    pickMenuValue('branch-select-menu', 'origin/main')
+    const apply = screen.getByRole('button', { name: 'Apply' })
+    expect.soft(screen.queryByText(/already on/i)).toBeNull()
+    expect(apply).toBeEnabled()
+    fireEvent.click(apply)
+    await waitFor(() => expect(props.onBranchChanged).toHaveBeenCalledWith('main'))
+    expect(workerGit.checkoutBranch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(workerGit.checkoutBranch).mock.calls[0]?.[1]).toEqual({ path: '/repo', branch: 'origin/main' })
   })
 
   it('switch-branch: picking a non-current branch enables Apply (positive control for the no-op gate)', async () => {

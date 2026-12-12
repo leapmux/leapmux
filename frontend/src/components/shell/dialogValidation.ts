@@ -53,18 +53,11 @@ interface TerminalDialogState extends BaseDialogState {
 }
 
 /**
- * Returns true when the active git mode is missing required fields. The
- * CreateBranch and CreateWorktree branches require a non-empty branch
- * name; the base branch is OPTIONAL because the worker's createBranchInDir
- * runs `git checkout -b <name>` against HEAD when no base is supplied.
- * That's the only sensible default in two cases the dialog can't seed
- * from `currentBranch`:
- *
- *   - Detached HEAD: `currentBranch` is empty, so the picker stays
- *     blank. A required-base gate locks the user out of creating a
- *     branch even though the server would have happily created one
- *     from HEAD (i.e. from the SHA they're sitting on).
- *   - Unborn HEAD (fresh `git init` with no commits yet): same shape.
+ * Returns true when the active Git mode lacks a required field. CreateBranch
+ * and CreateWorktree require a valid new branch name. The base is optional.
+ * GitOptions uses `attachedBranch` as the default base. When HEAD is detached,
+ * `currentBranch` holds a short commit ID for display and `attachedBranch`
+ * is empty. The Worker uses HEAD if the user leaves the base empty.
  *
  * When `intent` is undefined (dialog has no git options), every mode is
  * treated as valid — the dialog's own rule decides submitability.
@@ -136,19 +129,16 @@ interface ChangeBranchDialogState extends BaseDialogState {
 }
 
 /**
- * Submit gate for ChangeBranchDialog. The dialog renders only
- * `SwitchBranch` / `CreateBranch` / `CreateWorktree`, so any other mode
- * is treated as invalid defensively in case `state.gitMode()` hasn't
- * yet caught up with the initial intent seeded via
- * `useGitModeState(initial)`.
+ * ChangeBranchDialog accepts only `SwitchBranch`, `CreateBranch` and
+ * `CreateWorktree`. Reject any other mode in the initial or updated intent.
  *
- * SwitchBranch carries its own `checkoutBranchError` (mirroring
- * CreateBranch / CreateWorktree) so a destination that resolves to the
- * current branch — picked directly or via a remote ref that strips to
- * current — disables submit. Other dialogs (NewAgent / NewTerminal /
- * NewWorkspace) deliberately ignore this field: there, SwitchBranch is
- * a prep step before opening the new tab, so a no-op switch is still a
- * valid prefix to a real operation.
+ * For `SwitchBranch`, GitOptions sets `checkoutBranchError` only when the
+ * user selects the attached local branch. The picker omits remote aliases
+ * of existing local branches. If `main` is unborn, the user can select
+ * `origin/main` and click Apply to create and check out local `main`.
+ *
+ * NewAgent, NewTerminal and NewWorkspace ignore this error because opening
+ * a tab on the attached branch is valid.
  *
  * The CALLER decides whether a conditionally-rendered field applies, and
  * passes null when it does not — the title is rendered only in

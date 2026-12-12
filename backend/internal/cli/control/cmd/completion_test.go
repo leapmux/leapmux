@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -416,6 +418,97 @@ func TestControlCompletion_AdminCaptchaProviderUsesEnumNotAgentProviders(t *test
 		assert.NotContains(t, out.Stdout, "claude\n", "verb=%s", verb)
 		assert.NotContains(t, out.Stdout, "codex\n", "verb=%s", verb)
 	}
+}
+
+func TestControlCompletionGitBranchChoices(t *testing.T) {
+	response := &leapmuxv1.ListGitBranchesResponse{
+		CurrentBranch: "main", AttachedBranch: "main",
+		Branches: []*leapmuxv1.GitBranchEntry{
+			{Name: "main"}, {Name: "feature/auth"}, {Name: "origin/literal"}, {Name: "self"},
+			{Name: "origin/main", IsRemote: true}, {Name: "upstream/main", IsRemote: true},
+			{Name: "origin/feature/auth", IsRemote: true}, {Name: "origin/literal", IsRemote: true},
+			{Name: "origin/release", IsRemote: true},
+		},
+	}
+	requests := make(chan string, 1)
+	dispatcher := funcDispatcher(func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		var list leapmuxv1.ListGitBranchesRequest
+		if !assert.Equal(t, leapmuxv1connect.WorkerGitServiceListGitBranchesProcedure, req.GetMethod()) ||
+			!assert.NoError(t, proto.Unmarshal(req.GetPayload(), &list)) {
+			_ = w.SendError(int32(codes.InvalidArgument), "unexpected request")
+			return
+		}
+		select {
+		case requests <- list.Path:
+		default:
+			t.Error("completion requested the list twice")
+		}
+		switch list.Path {
+		case "/repo":
+			writeProtoResponse(w, response)
+		case "/failed":
+			_ = w.SendError(int32(codes.Internal), "list failed")
+		default:
+			t.Errorf("unexpected path %q", list.Path)
+			_ = w.SendError(int32(codes.InvalidArgument), "unexpected path")
+		}
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+
+	check := func(command, dir, flag, word string, want []string) {
+		t.Helper()
+		t.Run(strings.Join([]string{command, dir, flag, word}, " "), func(t *testing.T) {
+			args := append([]string{"__complete"}, strings.Fields(command)...)
+			out := runTree(t, NewCommand(), "", append(args, "--dir", dir, flag, word)...)
+			require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
+			select {
+			case path := <-requests:
+				assert.Equal(t, dir, path)
+			default:
+				t.Fatal("missing ListGitBranches request")
+			}
+			lines := strings.Split(strings.TrimSuffix(out.Stdout, "\n"), "\n")
+			assert.Equal(t, fmt.Sprintf(":%d", cobra.ShellCompDirectiveNoFileComp), lines[len(lines)-1])
+			assert.Equal(t, want, lines[:len(lines)-1])
+		})
+	}
+	const create = "git branch create feature-x"
+	for _, command := range []string{
+		create, "git diff", "worktree create feature-x", "agent open --new-branch feature-x",
+		"agent fork self --new-branch feature-x", "terminal open --new-branch feature-x",
+	} {
+		check(command, "/repo", "--base", "origin/m", []string{"origin/main"})
+	}
+	check(create, "/repo", "--base", "m", []string{"main"})
+	check(create, "/repo", "--base", "upstream/m", []string{"upstream/main"})
+	check(create, "/repo", "--base", "origin/feature/", []string{"origin/feature/auth"})
+	check(create, "/repo", "--base", "missing", []string{})
+
+	choices := []string{"feature/auth", "main", "origin/literal", "origin/release", "self"}
+	for _, command := range []string{"terminal open", "agent open main", "agent fork self"} {
+		check(command, "/repo", "--checkout", "", choices)
+	}
+	check("git branch delete feature/auth", "/repo", "--switch-to", "", choices[1:])
+	check("git branch delete release", "/repo", "--switch-to", "", []string{"feature/auth", "main", "origin/literal", "self"})
+	check("git branch delete origin/release", "/repo", "--switch-to", "", []string{"feature/auth", "main", "origin/literal", "self"})
+	check("git branch delete literal", "/repo", "--switch-to", "", choices)
+	check("git branch delete", "/repo", "--switch-to", "", choices)
+	check("terminal open", "/repo", "--checkout", "origin/m", []string{})
+	check("terminal open", "/repo", "--checkout", "origin/l", []string{"origin/literal"})
+	check("terminal open", "/failed", "--checkout", "", []string{})
+}
+
+func TestGitCheckoutCandidatesKeepsDistinctRemotesWithoutALocal(t *testing.T) {
+	t.Parallel()
+	origin := &leapmuxv1.GitBranchEntry{Name: "origin/feature/auth", IsRemote: true}
+	fork := &leapmuxv1.GitBranchEntry{Name: "fork/feature/auth", IsRemote: true}
+	list := &leapmuxv1.ListGitBranchesResponse{Branches: []*leapmuxv1.GitBranchEntry{origin, fork}}
+
+	assert.Equal(t, []*leapmuxv1.GitBranchEntry{origin, fork}, gitCheckoutCandidates("")(list))
+	assert.Equal(t, []*leapmuxv1.GitBranchEntry{fork}, gitCheckoutCandidates("origin/feature/auth")(list))
+	assert.Empty(t, gitCheckoutCandidates("feature/auth")(list))
+	assert.Empty(t, gitCheckoutCandidates("")(&leapmuxv1.ListGitBranchesResponse{}))
 }
 
 func TestControlCompletion_MigratedDomainFlagsRegistered(t *testing.T) {

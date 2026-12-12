@@ -12,7 +12,7 @@ import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
 import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { WorkerDialogShell } from '~/components/shell/WorkerDialogShell'
-import { BranchSelect, partitionBranches } from '~/components/workspace/BranchSelect'
+import { BranchSelect, createCheckoutSelection, partitionBranches, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
@@ -23,14 +23,20 @@ import {
   worktreeRemovalForceReasons,
 } from '~/components/workspace/WorktreeForceWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
+import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { flavorFromOs } from '~/lib/paths'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
+
+// Allow the Worker's two 30-second mutation steps and time for the reply.
+// A lost reply must still release the dialog even if the channel stays open.
+const BRANCH_DELETE_TIMEOUT_MS = 90_000
 
 type ActivityCheck
   = | { status: 'checking' }
@@ -72,12 +78,9 @@ interface DeleteBranchDialogProps {
   checkActivity: (tabs: readonly Tab[]) => Promise<TabActivityCheck>
 
   /**
-   * Notified after a non-worktree delete with the branch the working
-   * directory was switched to. Parents route this into AppShell's
-   * `onBranchChanged` handler, which stamps every tab in the same repo across
-   * every workspace (it carries the rationale).
-   * Not called for the worktree path (the app removes those tabs
-   * entirely).
+   * Reports the new local branch after an in-place deletion or a verified
+   * change of checkout on failure. The shell updates the shared sidebar
+   * label and refreshes Git status. Worktree removal closes the tabs instead.
    */
   onBranchChanged?: (newBranch: string) => void
   onClose: () => void
@@ -94,30 +97,34 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   //     coordinator proves the selection, commits the tab closes, waits
   //     for the Worker cleanup, and removes the checkout. A refusal keeps
   //     the dialog open.
-  //   - the branch path holds for the whole DeleteBranch RPC. It fails
-  //     when a dirty working tree stops the checkout, which no preflight
-  //     states in advance. Only this dialog can report that failure, and
-  //     the user corrects the switch-to target and tries again here.
+  //   - the branch path waits for DeleteBranch and, on failure, a checkout
+  //     query. A completed checkout can change the sidebar even if Git
+  //     refuses to delete the branch.
   //
   // `error`/`setError` also back the inspect RPC's error sink (see
   // useDeleteBranchInspect's onError below), which runs while open.
   const { submitting, pending, error, setError, run } = useDialogSubmit({ fallback: 'Delete failed' })
+  const [branchReviewExpired, setBranchReviewExpired] = createSignal(false)
   const [pushPending, setPushPending] = createSignal(false)
   const operationPending = () => pending() || pushPending()
 
-  // The inspect RPC fans out path-info + snapshot + branches concurrently
-  // inside the worker (errgroup), so one round trip returns everything
-  // the dialog needs. Post-push, `inspect.refresh()` re-issues only this
-  // RPC, picking up any new `origin/<branch>` ref the push created.
+  // The Worker discovers the checkout once and returns the snapshot and
+  // branch list together. Push refreshes that review through the same RPC.
   /* eslint-disable solid/reactivity -- dialog is locked to (workerId, gitToplevel) for its lifetime */
   const inspect = useDeleteBranchInspect({
     workerId: props.workerId,
     gitToplevel: props.gitToplevel,
-    onError: err => setError(formatErrorMessage(err, 'Failed to inspect branch')),
+    onError: handleInspectError,
   })
   /* eslint-enable solid/reactivity */
   const info = inspect.info
-  const [switchTo, setSwitchTo] = createSignal('')
+
+  function handleInspectError(err: unknown) {
+    // A failed refresh retains the previous snapshot for display only.
+    if (info()?.isWorktree === false)
+      setBranchReviewExpired(true)
+    setError(formatErrorMessage(err, 'Failed to inspect branch'))
+  }
 
   // The worktree disposition the whole dialog reads. The inspect response is
   // authoritative once it lands; until then the row's seed answers, so the
@@ -166,8 +173,16 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     const i = info()
     if (!i)
       return { local: [], remote: [] }
-    return partitionBranches(i.branches.filter(b => b.name !== i.branchName))
+    const { local, remote } = partitionBranches(i.branches)
+    const localNames = new Set(local.map(branch => branch.name))
+    // Even an absent local can be recreated by checking out its remote.
+    localNames.add(i.branchName)
+    return {
+      local: local.filter(branch => branch.name !== i.branchName),
+      remote: remoteCheckoutChoices(remote, localNames),
+    }
   })
+  const switchSelection = createCheckoutSelection(branchPartition)
 
   // props.tabs is a snapshot frozen at dialog-open time per the
   // DeleteBranchDialogProps contract, so a one-shot read is correct.
@@ -275,7 +290,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       return false
     if (i.isWorktree)
       return canCloseWorktreeTabs() && !removalBlockedReason() && (!requiresForce() || forceConfirm.confirmed())
-    return !isOnlyBranch() && switchTo() !== ''
+    return !branchReviewExpired() && switchSelection.value() !== ''
   }
 
   const handleCloseTabsKeepingWorktree = () => {
@@ -305,20 +320,65 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     })
   }
 
-  // Non-worktree branch delete keeps the tabs running on the switched-to
-  // branch, so there's nothing to close; the user is mid-decision (which
-  // branch to switch to). It runs through `run` so the dialog holds open
-  // under the busy overlay until DeleteBranch (checkout switch-to + branch
-  // -D) completes; a failure surfaces inline and the user can fix the
-  // switch-to target or retry without losing the dialog.
+  // Reinspecting deletion would replace the original target with the new
+  // checkout. Read only the actual attachment and keep the review intact.
+  const reconcileFailedBranchDelete = async (original: string, failure: unknown) => {
+    const refused = failure instanceof ChannelError && failure.source === 'rpc'
+    const messages = [
+      formatErrorMessage(failure, 'Delete failed'),
+    ]
+    let attached = ''
+    try {
+      const checkout = await workerGit.getGitInfo(props.workerId, { path: props.gitToplevel })
+      if (checkout.checkoutDiscovery === GitCheckoutDiscovery.WORKTREE_FOUND && checkout.isRepoRoot)
+        attached = checkout.attachedBranch
+    }
+    catch (err) {
+      messages.push(formatErrorMessage(err, 'Failed to read Git information.'))
+    }
+
+    if (refused && attached && attached === original) {
+      setError(messages.join(' '))
+      return
+    }
+
+    setBranchReviewExpired(true)
+    if (!attached) {
+      messages.push('Could not confirm the current checkout.')
+    }
+    else if (attached !== original) {
+      try {
+        props.onBranchChanged?.(attached)
+      }
+      catch (err) {
+        messages.push('Could not update the sidebar.', formatErrorMessage(err))
+      }
+    }
+
+    // A snapshot cannot establish completion after a timeout or disconnect.
+    messages.push(refused
+      ? 'Close and reopen the dialog to review the current checkout.'
+      : 'The Worker may still complete the deletion. Verify the result before trying another deletion.')
+    setError(messages.join(' '))
+  }
+
+  // In-place deletion keeps the tabs running on the switched checkout.
   const handleBranchDelete = (i: InspectBranchDeletionResponse) => {
+    const target = switchSelection.value()
+    if (!target)
+      return
     void run(async () => {
-      const target = switchTo()
-      await workerGit.deleteBranch(props.workerId, {
-        path: props.gitToplevel,
-        branchToDelete: i.branchName,
-        switchToBranch: target,
-      })
+      try {
+        await workerGit.deleteBranch(props.workerId, {
+          path: props.gitToplevel,
+          branchToDelete: i.branchName,
+          switchToBranch: target,
+        }, { timeoutMs: BRANCH_DELETE_TIMEOUT_MS, retryUnavailable: false })
+      }
+      catch (err) {
+        await reconcileFailedBranchDelete(i.branchName, err)
+        return
+      }
       // The delete succeeded on the worker. Surface success first, so the
       // user sees it even if the stamp below warns.
       showInfoToast('Branch deleted')
@@ -391,7 +451,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               gitState={info()?.gitState}
               onPushed={inspect.refresh}
               onPendingChange={setPushPending}
-              disabled={pending()}
+              disabled={pending() || branchReviewExpired()}
             />
           </Show>
           {/* The escape hatch for a refused or force-required removal, and the
@@ -521,10 +581,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             {/* Why the Delete button is unavailable. Visible text, not the
                 button's tooltip alone, because a greyed-out destructive
                 option with no stated reason looks like a defect.
-                The test id is what a caller matches on. The SAME reason also
-                reaches the button's tooltip, which renders it a second time as
-                an offscreen aria-describedby node, so a locator that matches on
-                the TEXT finds two elements and fails on strict mode. */}
+                The tooltip points aria-describedby at this visible reason
+                so screen readers have one description. */}
             <Show when={removalBlockedReason()}>
               <div id={blockedReasonId} class={warningText} data-testid="branch-delete-blocked-reason">
                 {removalBlockedReason()}
@@ -569,8 +627,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 <div>
                   <div class={labelRow}>Switch this working directory to:</div>
                   <BranchSelect
-                    value={switchTo()}
-                    onChange={setSwitchTo}
+                    value={switchSelection.value()}
+                    onChange={switchSelection.select}
+                    disabled={branchReviewExpired()}
                     local={branchPartition().local}
                     remote={branchPartition().remote}
                   />
