@@ -13,6 +13,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/setupfs"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
@@ -81,21 +82,232 @@ func detectProfileEOL(text string) string {
 	return "\n"
 }
 
-func profileHasIncludeLine(raw []byte, includeLine string) (bool, error) {
+type profileIncludeState struct {
+	hasManaged bool
+	needsSync  bool
+}
+
+func splitIdenticalPair(s, prefix, sep, suffix string) (string, bool) {
+	rest, ok := strings.CutPrefix(s, prefix)
+	if !ok {
+		return "", false
+	}
+	rest, ok = strings.CutSuffix(rest, suffix)
+	if !ok {
+		return "", false
+	}
+	if len(rest) < len(sep)+2 || (len(rest)-len(sep))%2 != 0 {
+		return "", false
+	}
+	half := (len(rest) - len(sep)) / 2
+	if rest[half:half+len(sep)] != sep {
+		return "", false
+	}
+	left, right := rest[:half], rest[half+len(sep):]
+	if left != right {
+		return "", false
+	}
+	return left, true
+}
+
+func unquotePOSIXManagedPath(expr string) (string, bool) {
+	if len(expr) >= 2 && expr[0] == '\'' && expr[len(expr)-1] == '\'' {
+		inner := expr[1 : len(expr)-1]
+		var b strings.Builder
+		b.Grow(len(inner))
+		for i := 0; i < len(inner); {
+			if inner[i] == '\'' {
+				if !strings.HasPrefix(inner[i:], `'\''`) {
+					return "", false
+				}
+				b.WriteByte('\'')
+				i += 4
+				continue
+			}
+			b.WriteByte(inner[i])
+			i++
+		}
+		return b.String(), true
+	}
+	if inner, ok := strings.CutPrefix(expr, `"$HOME/`); ok && strings.HasSuffix(inner, `"`) {
+		inner = inner[:len(inner)-1]
+		var b strings.Builder
+		b.Grow(len(inner) + 1)
+		b.WriteByte('/')
+		for i := 0; i < len(inner); {
+			switch inner[i] {
+			case '\\':
+				if i+1 >= len(inner) {
+					return "", false
+				}
+				switch inner[i+1] {
+				case '\\', '"', '$', '`':
+					b.WriteByte(inner[i+1])
+					i += 2
+				default:
+					return "", false
+				}
+			case '"', '$', '`':
+				return "", false
+			default:
+				b.WriteByte(inner[i])
+				i++
+			}
+		}
+		return b.String(), true
+	}
+	return "", false
+}
+
+func unquotePowerShellSingleQuoted(expr string) (string, bool) {
+	if len(expr) < 2 || expr[0] != '\'' || expr[len(expr)-1] != '\'' {
+		return "", false
+	}
+	runes := []rune(expr[1 : len(expr)-1])
+	var b strings.Builder
+	b.Grow(len(expr) - 2)
+	for i := 0; i < len(runes); {
+		r := runes[i]
+		switch r {
+		case '\'', '‘', '’', '‚', '‛':
+			if i+1 >= len(runes) || runes[i+1] != r {
+				return "", false
+			}
+			b.WriteRune(r)
+			i += 2
+		default:
+			b.WriteRune(r)
+			i++
+		}
+	}
+	return b.String(), true
+}
+
+func unquotePowerShellManagedPath(expr string) (string, bool) {
+	if inner, ok := strings.CutPrefix(expr, "(Join-Path $HOME "); ok && strings.HasSuffix(inner, ")") {
+		decoded, ok := unquotePowerShellSingleQuoted(inner[:len(inner)-1])
+		if !ok {
+			return "", false
+		}
+		return "/" + decoded, true
+	}
+	return unquotePowerShellSingleQuoted(expr)
+}
+
+func unquoteNuManagedPath(expr string) (string, bool) {
+	if len(expr) < 2 || expr[0] != '"' || expr[len(expr)-1] != '"' {
+		return "", false
+	}
+	inner := expr[1 : len(expr)-1]
+	var b strings.Builder
+	b.Grow(len(inner))
+	for i := 0; i < len(inner); {
+		switch inner[i] {
+		case '\\':
+			if i+1 >= len(inner) {
+				return "", false
+			}
+			switch inner[i+1] {
+			case '\\', '"':
+				b.WriteByte(inner[i+1])
+				i += 2
+			default:
+				return "", false
+			}
+		case '"':
+			return "", false
+		default:
+			b.WriteByte(inner[i])
+			i++
+		}
+	}
+	return b.String(), true
+}
+
+func isLeapMuxInitPath(rawPath, initFileName string, normalizeBackslashes, caseInsensitive bool) bool {
+	p := rawPath
+	if normalizeBackslashes {
+		p = strings.ReplaceAll(p, `\`, "/")
+	}
+	if caseInsensitive {
+		p = strings.ToLower(p)
+		initFileName = strings.ToLower(initFileName)
+	}
+	return strings.HasSuffix(p, "/leapmux/shell/"+initFileName) ||
+		strings.HasSuffix(p, "/leapmux/data/shell/"+initFileName)
+}
+
+// matchesManagedIncludeLine reports whether line is an unmodified LeapMux
+// include line for shell — either matching currentIncludeLine verbatim or
+// using another LeapMux-generated spelling (such as a literal home path or a
+// previous XDG_DATA_HOME location) for the same shell init file. User-edited
+// lines (for example, lines with trailing comments) return false.
+func matchesManagedIncludeLine(shell pb.SetupShell, line, currentIncludeLine string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return false
+	}
+	want := strings.TrimSpace(currentIncludeLine)
+	if want != "" && trimmed == want {
+		return true
+	}
+	switch shell {
+	case pb.SetupShell_SETUP_SHELL_BASH:
+		expr, ok := splitIdenticalPair(trimmed, "if [ -f ", " ]; then . ", "; fi")
+		if !ok {
+			return false
+		}
+		path, ok := unquotePOSIXManagedPath(expr)
+		return ok && isLeapMuxInitPath(path, "init.bash", false, false)
+	case pb.SetupShell_SETUP_SHELL_ZSH:
+		expr, ok := splitIdenticalPair(trimmed, "if [ -f ", " ]; then . ", "; fi")
+		if !ok {
+			return false
+		}
+		path, ok := unquotePOSIXManagedPath(expr)
+		return ok && isLeapMuxInitPath(path, "init.zsh", false, false)
+	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
+		expr, ok := splitIdenticalPair(trimmed, "if (Test-Path -LiteralPath ", ") { . ", " }")
+		if !ok {
+			return false
+		}
+		path, ok := unquotePowerShellManagedPath(expr)
+		return ok && isLeapMuxInitPath(path, "init.ps1", true, true)
+	case pb.SetupShell_SETUP_SHELL_NUSHELL:
+		expr, ok := strings.CutPrefix(trimmed, "source ")
+		if !ok {
+			return false
+		}
+		path, ok := unquoteNuManagedPath(expr)
+		return ok && isLeapMuxInitPath(path, "init.nu", true, false)
+	default:
+		return false
+	}
+}
+
+func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) (profileIncludeState, error) {
 	if len(raw) == 0 {
-		return false, nil
+		return profileIncludeState{needsSync: true}, nil
 	}
 	text, _, err := decodeProfile(raw)
 	if err != nil {
-		return false, err
+		return profileIncludeState{}, err
 	}
 	want := strings.TrimSpace(includeLine)
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		if strings.TrimSpace(line) == want {
-			return true, nil
+	matches := 0
+	allExact := true
+	for _, line := range splitProfileLines(text) {
+		if matchesManagedIncludeLine(shell, line.body, want) {
+			matches++
+			if strings.TrimSpace(line.body) != want {
+				allExact = false
+			}
 		}
 	}
-	return false, nil
+	return profileIncludeState{
+		hasManaged: matches > 0,
+		needsSync:  matches != 1 || !allExact,
+	}, nil
 }
 
 type profileLine struct {
@@ -125,36 +337,75 @@ func splitProfileLines(text string) []profileLine {
 	return lines
 }
 
-// appendProfileInclude appends the one-line comment + include line at EOF if
-// the include line is not already present, preserving BOM and existing line endings.
-func appendProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) {
+// syncProfileInclude ensures the profile contains one canonical LeapMux include
+// line for shell. If none exist, it appends the opt-out comment and include
+// line at EOF. If an unmodified LeapMux include line already exists with a
+// different spelling (or duplicates exist), it updates the first match in place
+// and removes the extra managed lines (and their preceding opt-out comments),
+// preserving BOM and existing line endings.
+func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]byte, bool, error) {
 	text, enc, err := decodeProfile(raw)
 	if err != nil {
 		return nil, false, err
 	}
 	eol := detectProfileEOL(text)
 	want := strings.TrimSpace(includeLine)
-	for _, line := range splitProfileLines(text) {
-		if strings.TrimSpace(line.body) == want {
-			return slices.Clone(raw), false, nil
+	lines := splitProfileLines(text)
+
+	matches := 0
+	allExact := true
+	for _, line := range lines {
+		if matchesManagedIncludeLine(shell, line.body, want) {
+			matches++
+			if strings.TrimSpace(line.body) != want {
+				allExact = false
+			}
 		}
 	}
-	var b strings.Builder
-	b.WriteString(text)
-	if len(text) > 0 && !strings.HasSuffix(text, "\n") {
-		b.WriteString(eol)
+	if matches == 1 && allExact {
+		return slices.Clone(raw), false, nil
 	}
-	b.WriteString(managedLineComment)
-	b.WriteString(eol)
-	b.WriteString(want)
-	b.WriteString(eol)
+	if matches == 0 {
+		var b strings.Builder
+		b.WriteString(text)
+		if len(text) > 0 && !strings.HasSuffix(text, "\n") {
+			b.WriteString(eol)
+		}
+		b.WriteString(managedLineComment)
+		b.WriteString(eol)
+		b.WriteString(want)
+		b.WriteString(eol)
+		return enc.encode(b.String()), true, nil
+	}
+
+	out := make([]profileLine, 0, len(lines))
+	kept := false
+	for _, line := range lines {
+		if matchesManagedIncludeLine(shell, line.body, want) {
+			if !kept {
+				out = append(out, profileLine{body: want, eol: line.eol})
+				kept = true
+				continue
+			}
+			if len(out) > 0 && strings.TrimSpace(out[len(out)-1].body) == managedLineComment {
+				out = out[:len(out)-1]
+			}
+			continue
+		}
+		out = append(out, line)
+	}
+	var b strings.Builder
+	for _, line := range out {
+		b.WriteString(line.body)
+		b.WriteString(line.eol)
+	}
 	return enc.encode(b.String()), true, nil
 }
 
-// removeProfileInclude removes the exact unmodified include line (and its
-// immediately preceding LeapMux opt-out comment, if present), leaving any
-// user-edited lines and existing line endings untouched.
-func removeProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) {
+// removeProfileInclude removes every unmodified LeapMux include line for shell
+// (and each line's immediately preceding LeapMux opt-out comment, if present),
+// leaving any user-edited lines and existing line endings untouched.
+func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]byte, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
 	}
@@ -167,7 +418,7 @@ func removeProfileInclude(raw []byte, includeLine string) ([]byte, bool, error) 
 	out := make([]profileLine, 0, len(lines))
 	changed := false
 	for _, line := range lines {
-		if strings.TrimSpace(line.body) == want {
+		if matchesManagedIncludeLine(shell, line.body, want) {
 			changed = true
 			if len(out) > 0 && strings.TrimSpace(out[len(out)-1].body) == managedLineComment {
 				out = out[:len(out)-1]

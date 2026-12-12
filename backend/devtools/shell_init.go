@@ -129,13 +129,15 @@ func renderShellInit(shell pb.SetupShell, binDir, completionsDir string, script 
 		b.WriteString("  *) path=(" + qBin + " $path) ;;\n")
 		b.WriteString("esac\n")
 		if len(script) > 0 {
-			compFile := filepath.Join(completionsDir, "_leapmux")
-			b.WriteString("if (( $+functions[compdef] )); then\n")
-			b.WriteString("  source " + shellquote.POSIX.Quote(compFile) + "\n")
-			b.WriteString("  compdef _leapmux leapmux lmx\n")
-			b.WriteString("else\n")
-			b.WriteString("  fpath=(" + shellquote.POSIX.Quote(completionsDir) + " $fpath)\n")
-			b.WriteString("  autoload -Uz compinit && compinit\n")
+			qComp := shellquote.POSIX.Quote(filepath.Join(completionsDir, "_leapmux"))
+			b.WriteString("if [[ -o interactive && -f " + qComp + " ]]; then\n")
+			b.WriteString("  if (( ! $+functions[compdef] )); then\n")
+			b.WriteString("    autoload -Uz compinit && compinit -D -i\n")
+			b.WriteString("  fi\n")
+			b.WriteString("  if (( $+functions[compdef] )); then\n")
+			b.WriteString("    source " + qComp + "\n")
+			b.WriteString("    compdef _leapmux leapmux lmx\n")
+			b.WriteString("  fi\n")
 			b.WriteString("fi\n")
 		}
 	case pb.SetupShell_SETUP_SHELL_BASH:
@@ -280,8 +282,7 @@ func (h *Host) inspectShells(a Account, state AccountState, inv shelldiscovery.I
 
 		hasLine := false
 		if exists {
-			var parseErr error
-			hasLine, parseErr = profileHasIncludeLine(raw, includeLine)
+			incState, parseErr := inspectProfileInclude(raw, target.shell, includeLine)
 			if parseErr != nil {
 				if state.TerminalEnabled {
 					out.notes = append(out.notes, manualProfileNote(
@@ -294,6 +295,7 @@ func (h *Host) inspectShells(a Account, state AccountState, inv shelldiscovery.I
 				out.shells = append(out.shells, status)
 				continue
 			}
+			hasLine = incState.hasManaged
 		}
 
 		if hasLine {
@@ -527,15 +529,15 @@ func (h *Host) syncShellProfile(
 		// Symlink or unreadable rc file: leave untouched; inspectShells emits PROFILE_MANUAL.
 		return nil, nil
 	}
-	hasLine := false
+	var incState profileIncludeState
 	if exists {
 		var parseErr error
-		hasLine, parseErr = profileHasIncludeLine(raw, includeLine)
+		incState, parseErr = inspectProfileInclude(raw, target.shell, includeLine)
 		if parseErr != nil {
 			return nil, nil
 		}
 	}
-	if hasLine {
+	if incState.hasManaged && !incState.needsSync {
 		if !dryRun {
 			state.Shells[key] = ShellRecord{
 				Shell:       shellNames[target.shell],
@@ -548,7 +550,7 @@ func (h *Host) syncShellProfile(
 
 	// User deleted a previously added line.
 	noteID := shellNoteID(target.shell, target.profilePath)
-	if hasRec && rec.LineAdded {
+	if !incState.hasManaged && hasRec && rec.LineAdded {
 		if !allowDotfileEdit || (!force && !resolveIDs[noteID]) {
 			return nil, nil
 		}
@@ -564,7 +566,7 @@ func (h *Host) syncShellProfile(
 		return nil, nil
 	}
 
-	updated, changed, err := appendProfileInclude(raw, includeLine)
+	updated, changed, err := syncProfileInclude(raw, target.shell, includeLine)
 	if err != nil || !changed {
 		return nil, nil
 	}
@@ -593,9 +595,13 @@ func (h *Host) syncShellProfile(
 			LineAdded:   true,
 		}
 	}
+	summary := fmt.Sprintf("Add LeapMux line to %s", target.profilePath)
+	if incState.hasManaged {
+		summary = fmt.Sprintf("Update LeapMux line in %s", target.profilePath)
+	}
 	return &pb.SetupPlannedChange{
 		Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-		Summary:    fmt.Sprintf("Add LeapMux line to %s", target.profilePath),
+		Summary:    summary,
 		Paths:      []string{target.profilePath},
 		BackupPath: backupPath,
 	}, nil
@@ -743,7 +749,7 @@ func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelld
 		if !exists {
 			continue
 		}
-		updated, changed, parseErr := removeProfileInclude(raw, includeLine)
+		updated, changed, parseErr := removeProfileInclude(raw, entry.shell, includeLine)
 		if parseErr != nil {
 			markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
 			continue

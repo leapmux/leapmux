@@ -68,8 +68,10 @@ func TestZshInit_FreshAndOhMyZsh(t *testing.T) {
 
 			initBytes, err := os.ReadFile(initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH))
 			require.NoError(t, err)
+			assert.Contains(t, string(initBytes), "[[ -o interactive && -f ")
 			assert.Contains(t, string(initBytes), "(( $+functions[compdef] ))")
-			assert.Contains(t, string(initBytes), "autoload -Uz compinit && compinit")
+			assert.Contains(t, string(initBytes), "autoload -Uz compinit && compinit -D -i")
+			assert.NotContains(t, string(initBytes), "fpath=(")
 		})
 	}
 }
@@ -747,4 +749,251 @@ func TestIncludeLineFor_RealPOSIXShells(t *testing.T) {
 			assert.Empty(t, string(outMissing))
 		})
 	}
+}
+
+func TestZshInit_DoesNotClobberZcompdumpOrPolluteFpath(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix zsh execution test")
+	}
+	zshPath, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not installed")
+	}
+
+	h, a := setupShellTestHost(t, []string{zshPath})
+	// Emit a minimal real zsh completion function so we can verify _leapmux is
+	// defined in memory rather than left as an autoload stub.
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Format(), "#compdef leapmux lmx\n_leapmux() { print -r -- completed; }\n")
+
+	on := true
+	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+
+	initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+	compDir := filepath.Join(managedShellDir(a), "completions")
+	compFile := filepath.Join(compDir, "_leapmux")
+	require.FileExists(t, initPath)
+	require.FileExists(t, compFile)
+
+	t.Run("interactive shell without prior compinit preserves existing zcompdump and registers completions", func(t *testing.T) {
+		t.Parallel()
+		zdotdir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
+		dumpPath := filepath.Join(zdotdir, ".zcompdump")
+		sentinelDump := "# sentinel zcompdump content\n"
+		require.NoError(t, os.WriteFile(dumpPath, []byte(sentinelDump), 0o644))
+
+		cmd := exec.CommandContext(
+			testutil.WallClockContext(t),
+			zshPath, "-i", "-c",
+			`source "$1" || exit 1
+			 print -r -- "comps=${_comps[leapmux]}:${_comps[lmx]}"
+			 print -r -- "whence=$(whence -w _leapmux)"
+			 if (( ${fpath[(Ie)$2]} )); then print -r -- "fpath_has_compdir=yes"; else print -r -- "fpath_has_compdir=no"; fi`,
+			"zsh-test", initPath, compDir,
+		)
+		cmd.Env = []string{"HOME=" + zdotdir, "ZDOTDIR=" + zdotdir, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "zsh failed: %s", string(out))
+		assert.Contains(t, string(out), "comps=_leapmux:_leapmux")
+		assert.Contains(t, string(out), "whence=_leapmux: function")
+		assert.Contains(t, string(out), "fpath_has_compdir=no")
+
+		gotDump, err := os.ReadFile(dumpPath)
+		require.NoError(t, err)
+		assert.Equal(t, sentinelDump, string(gotDump), "init.zsh must not overwrite an existing .zcompdump")
+	})
+
+	t.Run("fresh shell without any zcompdump registers completions without creating zcompdump", func(t *testing.T) {
+		t.Parallel()
+		zdotdir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
+
+		cmd := exec.CommandContext(
+			testutil.WallClockContext(t),
+			zshPath, "-i", "-c",
+			`setopt NO_UNSET ERR_EXIT
+			 source "$1"
+			 print -r -- "comps=${_comps[leapmux]}:${_comps[lmx]}"
+			 print -r -- "invoke=$(_leapmux)"`,
+			"zsh-test", initPath,
+		)
+		cmd.Env = []string{"HOME=" + zdotdir, "ZDOTDIR=" + zdotdir, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "zsh failed under strict options: %s", string(out))
+		assert.Contains(t, string(out), "comps=_leapmux:_leapmux")
+		assert.Contains(t, string(out), "invoke=completed")
+		assert.NoFileExists(t, filepath.Join(zdotdir, ".zcompdump"))
+	})
+
+	t.Run("shell with compdef already loaded does not call compinit again and replaces stale autoload stub", func(t *testing.T) {
+		t.Parallel()
+		zdotdir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
+
+		cmd := exec.CommandContext(
+			testutil.WallClockContext(t),
+			zshPath, "-i", "-c",
+			`setopt NO_UNSET ERR_EXIT
+			 typeset -A _comps
+			 compdef() { _comps[$2]=$1; _comps[$3]=$1; }
+			 compinit() { print -u2 "unexpected compinit call"; return 1; }
+			 autoload -Uz _leapmux
+			 source "$1"
+			 print -r -- "comps=${_comps[leapmux]}:${_comps[lmx]}"
+			 print -r -- "invoke=$(_leapmux)"`,
+			"zsh-test", initPath,
+		)
+		cmd.Env = []string{"HOME=" + zdotdir, "ZDOTDIR=" + zdotdir, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "zsh failed when compdef was already loaded: %s", string(out))
+		assert.Contains(t, string(out), "comps=_leapmux:_leapmux")
+		assert.Contains(t, string(out), "invoke=completed")
+		assert.NoFileExists(t, filepath.Join(zdotdir, ".zcompdump"))
+	})
+
+	t.Run("non-interactive shell updates PATH without running compinit", func(t *testing.T) {
+		t.Parallel()
+		zdotdir := t.TempDir()
+		cmd := exec.CommandContext(
+			testutil.WallClockContext(t),
+			zshPath, "-f", "-c",
+			`source "$1" || exit 1
+			 print -r -- "has_compdef=$(( $+functions[compdef] ))"
+			 print -r -- "path0=${path[1]}"`,
+			"zsh-test", initPath,
+		)
+		cmd.Env = []string{"HOME=" + zdotdir, "ZDOTDIR=" + zdotdir, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "zsh failed: %s", string(out))
+		assert.Contains(t, string(out), "has_compdef=0")
+		assert.Contains(t, string(out), "path0="+userCommandDir(a))
+		assert.NoFileExists(t, filepath.Join(zdotdir, ".zcompdump"))
+	})
+
+	t.Run("missing completion file stays silent when compdef is already loaded", func(t *testing.T) {
+		t.Parallel()
+		zdotdir := t.TempDir()
+		missingCompDir := filepath.Join(zdotdir, "missing-completions")
+		rendered := renderShellInit(pb.SetupShell_SETUP_SHELL_ZSH, userCommandDir(a), missingCompDir, []byte("#compdef leapmux\n"))
+		missingInit := filepath.Join(zdotdir, "init.zsh")
+		require.NoError(t, os.WriteFile(missingInit, rendered, 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(zdotdir, ".zshrc"), nil, 0o644))
+
+		cmd := exec.CommandContext(
+			testutil.WallClockContext(t),
+			zshPath, "-i", "-c",
+			`compdef() { :; }; source "$1"`,
+			"zsh-test", missingInit,
+		)
+		cmd.Env = []string{"HOME=" + zdotdir, "ZDOTDIR=" + zdotdir, "PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "init.zsh must not fail when _leapmux is absent: %s", string(out))
+		assert.Empty(t, strings.TrimSpace(string(out)))
+	})
+}
+
+func TestShellInit_UpdatesAndDeduplicatesManagedLines(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix zsh profile test")
+	}
+
+	t.Run("replaces literal-path managed line in place without duplicating", func(t *testing.T) {
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+		oldLine := "if [ -f '" + initPath + "' ]; then . '" + initPath + "'; fi"
+		initial := "export A=1\n" + managedLineComment + "\n" + oldLine + "\nexport B=2\n"
+		require.NoError(t, os.WriteFile(zshrc, []byte(initial), 0o644))
+
+		on := true
+		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+
+		wantLine := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, a.Home, initPath)
+		got, err := os.ReadFile(zshrc)
+		require.NoError(t, err)
+		assert.Equal(t, "export A=1\n"+managedLineComment+"\n"+wantLine+"\nexport B=2\n", string(got))
+	})
+
+	t.Run("collapses duplicate managed lines into one canonical block and removes cleanly", func(t *testing.T) {
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+		wantLine := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, a.Home, initPath)
+		oldLine := "if [ -f '" + initPath + "' ]; then . '" + initPath + "'; fi"
+		duplicated := "export A=1\n" +
+			managedLineComment + "\n" + wantLine + "\n" +
+			managedLineComment + "\n" + oldLine + "\n"
+		require.NoError(t, os.WriteFile(zshrc, []byte(duplicated), 0o644))
+
+		on := true
+		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+
+		got, err := os.ReadFile(zshrc)
+		require.NoError(t, err)
+		assert.Equal(t, "export A=1\n"+managedLineComment+"\n"+wantLine+"\n", string(got))
+
+		// Re-seed duplicates and confirm turning Terminal off removes both blocks.
+		require.NoError(t, os.WriteFile(zshrc, []byte(duplicated), 0o644))
+		off := false
+		_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+		require.NoError(t, err)
+
+		afterOff, err := os.ReadFile(zshrc)
+		require.NoError(t, err)
+		assert.Equal(t, "export A=1\n", string(afterOff))
+	})
+
+	t.Run("stale managed line is not reported as LINE_REMOVED and RefreshOnStartup leaves dotfiles untouched", func(t *testing.T) {
+		h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+		zshrc := filepath.Join(a.Home, ".zshrc")
+		on := true
+		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+
+		// Replace the managed line with an older literal-path spelling while state.Shells records LineAdded=true.
+		initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+		oldLine := "if [ -f '" + initPath + "' ]; then . '" + initPath + "'; fi"
+		staleContent := "export A=1\n" + managedLineComment + "\n" + oldLine + "\n"
+		require.NoError(t, os.WriteFile(zshrc, []byte(staleContent), 0o644))
+
+		// Get must treat the shell as managed and NOT emit a false LINE_REMOVED opt-out note.
+		getResp, err := h.Get(t.Context(), &pb.GetDevtoolsRequest{})
+		require.NoError(t, err)
+		require.Len(t, getResp.GetStatus().GetTerminal().GetShells(), 1)
+		assert.True(t, getResp.GetStatus().GetTerminal().GetShells()[0].GetLineManaged())
+		for _, n := range getResp.GetStatus().GetTerminal().GetNotes() {
+			assert.NotEqual(t, pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED, n.GetKind())
+		}
+
+		// RefreshOnStartup must not edit user dotfiles even when a stale managed line is present.
+		require.NoError(t, h.RefreshOnStartup(t.Context()))
+		afterRefresh, err := os.ReadFile(zshrc)
+		require.NoError(t, err)
+		assert.Equal(t, staleContent, string(afterRefresh))
+
+		// Explicit Set(terminal=true) updates the stale line in place without requiring Force,
+		// backs up the profile, and reports an update change; a second Set is a no-op.
+		updResp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		wantLine := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, a.Home, initPath)
+		afterSet, err := os.ReadFile(zshrc)
+		require.NoError(t, err)
+		assert.Equal(t, "export A=1\n"+managedLineComment+"\n"+wantLine+"\n", string(afterSet))
+		var sawUpdate bool
+		for _, ch := range updResp.GetChanges() {
+			if strings.HasPrefix(ch.GetSummary(), "Update LeapMux line in ") {
+				sawUpdate = true
+				assert.NotEmpty(t, ch.GetBackupPath())
+			}
+		}
+		assert.True(t, sawUpdate, "updating an existing managed line should report an update change with backup")
+
+		secondResp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+		require.NoError(t, err)
+		assert.Empty(t, secondResp.GetChanges(), "second Set after update must be idempotent")
+	})
 }

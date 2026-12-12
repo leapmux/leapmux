@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"testing"
 
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,26 +15,26 @@ func TestProfileEdit_AppendAndRemoveIdempotent(t *testing.T) {
 	line := `if [ -f '/tmp/init.zsh' ]; then . '/tmp/init.zsh'; fi`
 
 	// Append to existing file without trailing newline.
-	updated, changed, err := appendProfileInclude([]byte("export FOO=1"), line)
+	updated, changed, err := syncProfileInclude([]byte("export FOO=1"), pb.SetupShell_SETUP_SHELL_ZSH, line)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, "export FOO=1\n"+managedLineComment+"\n"+line+"\n", string(updated))
 
 	// Appending a second time is a no-op.
-	again, changed, err := appendProfileInclude(updated, line)
+	again, changed, err := syncProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line)
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.Equal(t, string(updated), string(again))
 
 	// Removing restores original content and removes the managed comment.
-	removed, changed, err := removeProfileInclude(updated, line)
+	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, "export FOO=1\n", string(removed))
 
 	// Edited include line is left untouched on remove.
 	edited := []byte("export FOO=1\n" + managedLineComment + "\n" + line + " # custom\n")
-	kept, changed, err := removeProfileInclude(edited, line)
+	kept, changed, err := removeProfileInclude(edited, pb.SetupShell_SETUP_SHELL_ZSH, line)
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.Equal(t, string(edited), string(kept))
@@ -43,13 +44,13 @@ func TestProfileEdit_PreservesBOMAndCRLF(t *testing.T) {
 	line := `if (Test-Path -LiteralPath 'C:\init.ps1') { . 'C:\init.ps1' }`
 	orig := append([]byte{0xef, 0xbb, 0xbf}, []byte("$x = 1\r\n")...)
 
-	updated, changed, err := appendProfileInclude(orig, line)
+	updated, changed, err := syncProfileInclude(orig, pb.SetupShell_SETUP_SHELL_POWERSHELL, line)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, []byte{0xef, 0xbb, 0xbf}, updated[:3])
 	assert.Contains(t, string(updated[3:]), "\r\n"+managedLineComment+"\r\n"+line+"\r\n")
 
-	removed, changed, err := removeProfileInclude(updated, line)
+	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_POWERSHELL, line)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, orig, removed)
@@ -92,4 +93,189 @@ func TestProfileSafeIO_RefusesSymlinkAndReadOnlyAndPreservesMode(t *testing.T) {
 	info, err := os.Stat(priv)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestMatchesManagedIncludeLine_ShellFormatsAndRejections(t *testing.T) {
+	t.Parallel()
+
+	currentZsh := `if [ -f "$HOME/.local/share/leapmux/shell/init.zsh" ]; then . "$HOME/.local/share/leapmux/shell/init.zsh"; fi`
+	currentBash := `if [ -f "$HOME/.local/share/leapmux/shell/init.bash" ]; then . "$HOME/.local/share/leapmux/shell/init.bash"; fi`
+	currentPS := `if (Test-Path -LiteralPath (Join-Path $HOME '.local\share\leapmux\shell\init.ps1')) { . (Join-Path $HOME '.local\share\leapmux\shell\init.ps1') }`
+	currentNu := `source "/Users/alice/.local/share/leapmux/shell/init.nu"`
+
+	for _, tc := range []struct {
+		name    string
+		shell   pb.SetupShell
+		current string
+		line    string
+		want    bool
+	}{
+		{
+			name: "zsh exact match", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: currentZsh, want: true,
+		},
+		{
+			name: "zsh literal home path", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/Users/alice/.local/share/leapmux/shell/init.zsh' ]; then . '/Users/alice/.local/share/leapmux/shell/init.zsh'; fi`, want: true,
+		},
+		{
+			name: "zsh literal path with apostrophe", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/Users/O'\''Brien/.local/share/leapmux/shell/init.zsh' ]; then . '/Users/O'\''Brien/.local/share/leapmux/shell/init.zsh'; fi`, want: true,
+		},
+		{
+			name: "zsh $HOME path with escaped metacharacters", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f "$HOME/dir \"\$X\" \` + "`id\\` \\\\x/leapmux/shell/init.zsh\" ]; then . \"$HOME/dir \\\"\\$X\\\" \\`id\\` \\\\x/leapmux/shell/init.zsh\"; fi", want: true,
+		},
+		{
+			name: "zsh direct $HOME/leapmux/shell path", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f "$HOME/leapmux/shell/init.zsh" ]; then . "$HOME/leapmux/shell/init.zsh"; fi`, want: true,
+		},
+		{
+			name: "zsh rejects trailing comment", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/Users/alice/.local/share/leapmux/shell/init.zsh' ]; then . '/Users/alice/.local/share/leapmux/shell/init.zsh'; fi # custom`, want: false,
+		},
+		{
+			name: "zsh rejects mismatched pair", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/a/leapmux/shell/init.zsh' ]; then . '/b/leapmux/shell/init.zsh'; fi`, want: false,
+		},
+		{
+			name: "zsh rejects bash init file", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/Users/alice/.local/share/leapmux/shell/init.bash' ]; then . '/Users/alice/.local/share/leapmux/shell/init.bash'; fi`, want: false,
+		},
+		{
+			name: "zsh rejects unrelated init.zsh path", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/Users/alice/my-scripts/init.zsh' ]; then . '/Users/alice/my-scripts/init.zsh'; fi`, want: false,
+		},
+		{
+			name: "zsh rejects unescaped single quote breakout", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f '/a' && true '/leapmux/shell/init.zsh' ]; then . '/a' && true '/leapmux/shell/init.zsh'; fi`, want: false,
+		},
+		{
+			name: "zsh rejects unescaped double quote in $HOME expr", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f "$HOME/a" && true "/leapmux/shell/init.zsh" ]; then . "$HOME/a" && true "/leapmux/shell/init.zsh"; fi`, want: false,
+		},
+		{
+			name: "zsh rejects unescaped dollar in $HOME expr", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f "$HOME/$OTHER/leapmux/shell/init.zsh" ]; then . "$HOME/$OTHER/leapmux/shell/init.zsh"; fi`, want: false,
+		},
+		{
+			name: "zsh rejects unknown escape in $HOME expr", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: `if [ -f "$HOME/\n/leapmux/shell/init.zsh" ]; then . "$HOME/\n/leapmux/shell/init.zsh"; fi`, want: false,
+		},
+		{
+			name: "bash literal path matches bash", shell: pb.SetupShell_SETUP_SHELL_BASH, current: currentBash,
+			line: `if [ -f '/opt/xdg/leapmux/shell/init.bash' ]; then . '/opt/xdg/leapmux/shell/init.bash'; fi`, want: true,
+		},
+		{
+			name: "powershell literal Windows data path with typographic quote", shell: pb.SetupShell_SETUP_SHELL_POWERSHELL, current: currentPS,
+			line: `if (Test-Path -LiteralPath 'C:\Users\O’’Brien\AppData\Local\leapmux\data\shell\init.ps1') { . 'C:\Users\O’’Brien\AppData\Local\leapmux\data\shell\init.ps1' }`, want: true,
+		},
+		{
+			name: "powershell Join-Path alternate spelling", shell: pb.SetupShell_SETUP_SHELL_POWERSHELL, current: currentPS,
+			line: `if (Test-Path -LiteralPath (Join-Path $HOME 'AppData\Local\leapmux\data\shell\init.ps1')) { . (Join-Path $HOME 'AppData\Local\leapmux\data\shell\init.ps1') }`, want: true,
+		},
+		{
+			name: "powershell rejects undoubled typographic quote", shell: pb.SetupShell_SETUP_SHELL_POWERSHELL, current: currentPS,
+			line: `if (Test-Path -LiteralPath 'C:\Users\O’Brien\leapmux\shell\init.ps1') { . 'C:\Users\O’Brien\leapmux\shell\init.ps1' }`, want: false,
+		},
+		{
+			name: "powershell rejects trailing comment", shell: pb.SetupShell_SETUP_SHELL_POWERSHELL, current: currentPS,
+			line: currentPS + " # custom", want: false,
+		},
+		{
+			name: "nushell alternate Windows escaped path", shell: pb.SetupShell_SETUP_SHELL_NUSHELL, current: currentNu,
+			line: `source "C:\\Users\\alice\\AppData\\Local\\leapmux\\data\\shell\\init.nu"`, want: true,
+		},
+		{
+			name: "nushell rejects trailing comment", shell: pb.SetupShell_SETUP_SHELL_NUSHELL, current: currentNu,
+			line: currentNu + " # custom", want: false,
+		},
+		{
+			name: "nushell rejects unescaped quote", shell: pb.SetupShell_SETUP_SHELL_NUSHELL, current: currentNu,
+			line: `source "/a" "/leapmux/shell/init.nu"`, want: false,
+		},
+		{
+			name: "elvish matches exact use leapmux only", shell: pb.SetupShell_SETUP_SHELL_ELVISH, current: "use leapmux",
+			line: "use leapmux", want: true,
+		},
+		{
+			name: "elvish rejects customized line", shell: pb.SetupShell_SETUP_SHELL_ELVISH, current: "use leapmux",
+			line: "use leapmux # custom", want: false,
+		},
+		{
+			name: "empty line never matches", shell: pb.SetupShell_SETUP_SHELL_ZSH, current: currentZsh,
+			line: "   ", want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, matchesManagedIncludeLine(tc.shell, tc.line, tc.current))
+		})
+	}
+}
+
+func TestProfileEdit_SyncDeduplicatesAndPreservesStructure(t *testing.T) {
+	t.Parallel()
+
+	currentZsh := `if [ -f "$HOME/.local/share/leapmux/shell/init.zsh" ]; then . "$HOME/.local/share/leapmux/shell/init.zsh"; fi`
+	oldZsh := `if [ -f '/Users/alice/.local/share/leapmux/shell/init.zsh' ]; then . '/Users/alice/.local/share/leapmux/shell/init.zsh'; fi`
+	xdgZsh := `if [ -f '/opt/xdg/leapmux/shell/init.zsh' ]; then . '/opt/xdg/leapmux/shell/init.zsh'; fi`
+
+	t.Run("back-to-back duplicate lines under one comment keep the single comment", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte("export A=1\n" + managedLineComment + "\n" + oldZsh + "\n" + currentZsh + "\n")
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, "export A=1\n"+managedLineComment+"\n"+currentZsh+"\n", string(got))
+	})
+
+	t.Run("three duplicates separated by user lines collapse to first position", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(
+			"export A=1\n" +
+				managedLineComment + "\n" + oldZsh + "\n" +
+				"export MID=1\n" +
+				managedLineComment + "\n" + xdgZsh + "\n" +
+				"export END=1\n" +
+				managedLineComment + "\n" + currentZsh + "\n",
+		)
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t,
+			"export A=1\n"+managedLineComment+"\n"+currentZsh+"\nexport MID=1\nexport END=1\n",
+			string(got),
+		)
+	})
+
+	t.Run("powershell BOM and CRLF preserved when replacing literal path and removing duplicates", func(t *testing.T) {
+		t.Parallel()
+		currentPS := `if (Test-Path -LiteralPath (Join-Path $HOME '.local\share\leapmux\shell\init.ps1')) { . (Join-Path $HOME '.local\share\leapmux\shell\init.ps1') }`
+		oldPS := `if (Test-Path -LiteralPath 'C:\Users\alice\AppData\Local\leapmux\data\shell\init.ps1') { . 'C:\Users\alice\AppData\Local\leapmux\data\shell\init.ps1' }`
+		body := "$x = 1\r\n" + managedLineComment + "\r\n" + oldPS + "\r\n" + managedLineComment + "\r\n" + currentPS + "\r\n"
+		raw := append([]byte{0xef, 0xbb, 0xbf}, []byte(body)...)
+
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_POWERSHELL, currentPS)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, []byte{0xef, 0xbb, 0xbf}, got[:3])
+		assert.Equal(t, "$x = 1\r\n"+managedLineComment+"\r\n"+currentPS+"\r\n", string(got[3:]))
+	})
+
+	t.Run("empty and invalid encodings report accurate state and errors", func(t *testing.T) {
+		t.Parallel()
+		st, err := inspectProfileInclude(nil, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		require.NoError(t, err)
+		assert.False(t, st.hasManaged)
+		assert.True(t, st.needsSync)
+
+		invalid := []byte{0xff, 0x00, 0xfe}
+		_, err = inspectProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		require.Error(t, err)
+		_, _, err = syncProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		require.Error(t, err)
+		_, _, err = removeProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		require.Error(t, err)
+	})
 }
