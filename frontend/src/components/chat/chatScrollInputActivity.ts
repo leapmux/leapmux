@@ -1,5 +1,6 @@
+import type { ScrollDrag } from './chatScrollOverscrollDrag'
 import { onCleanup, onMount } from 'solid-js'
-import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
+import { createOverscrollDrag } from './chatScrollOverscrollDrag'
 
 // ---------------------------------------------------------------------------
 // Pointer and touch activity on the chat list
@@ -13,15 +14,18 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 // browser that takes the up, an unmount during a gesture) would leave such a counter above
 // 0 for the session, and the scroller would never rest again.
 //
-// - The pointer map is keyed by pointerId, so a second down of one pointer changes nothing.
-//   It holds the pointerType of each pointer. A PRIMARY pointer starts a fresh gesture, so
-//   its down clears the map first. The window listeners below end each pointer.
-// - The touch state is `event.touches.length` of the last touch event, so a missed end
+// - The pointer map keeps one entry per pointerId, even after a duplicate down.
+//   Each pointer type has its own primary. A new primary replaces stale pointers
+//   of that type. The window listeners below end each pointer.
+// - Only touches that started inside the list keep it active. A missed end
 //   corrects itself on the next touch event, and a gesture of several fingers stays active
 //   while a finger remains.
 // ---------------------------------------------------------------------------
 
 export interface ScrollInputActivityDeps {
+  onInputStarted: () => void
+  getList: () => HTMLElement | undefined
+  loadAtEdge: (target: EventTarget | null, direction: -1 | 1) => boolean
   /**
    * The last pointer or finger went up, or a window listener ended it, and no other input
    * stays down. Called from an event listener, never from a reactive computation.
@@ -32,33 +36,27 @@ export interface ScrollInputActivityDeps {
 export interface ScrollInputActivity {
   /** A pointer or a finger is down on the list. */
   isActive: () => boolean
-  /** The `pointerdown` handler of the list. The window listeners end the pointer. */
-  onPointerDown: (event: PointerEvent) => void
-  /** The `touchstart` handler of the list. */
-  onTouchStart: (event: TouchEvent) => void
+  /** Return true for a fresh press, false for the other stream of the same finger. */
+  onPointerDown: (event: PointerEvent) => boolean
+  onPointerEnd: (event: PointerEvent) => void
+  /** Record finger coordinates even when touch events deliver the drag intent. */
+  onPointerMove: (event: PointerEvent) => void
+  /** Apply the same pairing rule when the pointer arrives first. */
+  onTouchStart: (event: TouchEvent) => boolean
   /** The `touchend` and the `touchcancel` handler of the list. */
   onTouchEnd: (event: TouchEvent) => void
   /**
-   * One finger moved vertically more than PRESS_SLOP_PX, and more than it moved
-   * horizontally, since the count of fingers last changed. A horizontal swipe on a wide
-   * code block and a pinch are no vertical drag.
+   * Return the list direction after a vertical drag past the slop. A horizontal
+   * swipe or a pinch returns zero.
    */
-  isVerticalDrag: (event: TouchEvent) => boolean
+  onTouchMove: (event: TouchEvent) => -1 | 0 | 1
+  resetOrigin: () => void
 }
 
-interface Point {
-  x: number
-  y: number
-}
-
-/** The point of the one finger of `event`, or null when no finger or two or more fingers touch. */
-function oneFingerPoint(event: TouchEvent): Point | null {
-  const touch = event.touches.length === 1
+function soleTouch(event: TouchEvent): Touch | undefined {
+  return event.touches.length === 1
     ? event.touches[0]
     : undefined
-  return touch
-    ? { x: touch.clientX, y: touch.clientY }
-    : null
 }
 
 /**
@@ -67,12 +65,10 @@ function oneFingerPoint(event: TouchEvent): Point | null {
  * removes them at the cleanup of the owner.
  */
 export function createScrollInputActivity(deps: ScrollInputActivityDeps): ScrollInputActivity {
-  const pointers = new Map<number, string>()
+  const pointers = new Map<number, { type: string, drag: ScrollDrag | undefined }>()
   let touchActive = false
-  // Where the one finger of the current touch was when the count of fingers last changed,
-  // or null while no finger or two or more fingers touch. isVerticalDrag measures the
-  // travel from there.
-  let oneFingerStart: Point | null = null
+  let touchPointerId: number | undefined
+  let finger: ScrollDrag | undefined
 
   const isActive = () => pointers.size > 0 || touchActive
   const endIfIdle = () => {
@@ -80,17 +76,30 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
       deps.onInputEnded()
   }
 
-  // End the pointers that `ended` selects, and report the end when no input stays down.
-  const endPointers = (ended: (pointerId: number, pointerType: string) => boolean) => {
+  // Replacement retires stale pointers without reporting a release between gestures.
+  const removePointers = (ended: (pointerId: number, pointerType: string) => boolean) => {
     let any = false
-    for (const [pointerId, pointerType] of pointers) {
-      if (ended(pointerId, pointerType)) {
+    for (const [pointerId, { type }] of pointers) {
+      if (ended(pointerId, type)) {
         pointers.delete(pointerId)
+        if (touchPointerId === pointerId) {
+          touchPointerId = undefined
+          if (!touchActive)
+            finger = undefined
+        }
         any = true
       }
     }
-    if (any)
+    return any
+  }
+
+  const endPointers = (ended: (pointerId: number, pointerType: string) => boolean) => {
+    if (removePointers(ended))
       endIfIdle()
+  }
+
+  const onPointerEnd = (event: PointerEvent) => {
+    endPointers(pointerId => pointerId === event.pointerId)
   }
 
   // The window listeners own the end of each pointer that went down in the list. A press
@@ -107,9 +116,6 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
   onMount(() => {
     if (typeof window === 'undefined')
       return
-    const onPointerEnd = (event: PointerEvent) => {
-      endPointers(pointerId => pointerId === event.pointerId)
-    }
     const onLostPointerCapture = (event: PointerEvent) => {
       if (event.buttons === 0)
         onPointerEnd(event)
@@ -134,32 +140,98 @@ export function createScrollInputActivity(deps: ScrollInputActivityDeps): Scroll
     })
   })
 
-  const noteTouches = (event: TouchEvent) => {
-    touchActive = event.touches.length > 0
-    oneFingerStart = oneFingerPoint(event)
+  // TouchEvent.touches includes fingers outside this list. Their releases
+  // target other elements, so the list will never see them lift.
+  const hasListTouch = (event: TouchEvent) => {
+    const list = deps.getList()
+    return Array.from(event.touches).some(touch => !(touch.target instanceof Node) || list?.contains(touch.target))
   }
 
   return {
     isActive,
-    onPointerDown: (event) => {
-      if (event.isPrimary)
-        pointers.clear()
-      pointers.set(event.pointerId, event.pointerType)
+    onPointerEnd,
+    onPointerDown(event) {
+      const { pointerId, pointerType: type, isPrimary } = event
+      if (isPrimary)
+        removePointers((_, previousType) => previousType === type)
+      const starts = !isActive()
+      const paired = type === 'touch' && isPrimary && touchActive
+      if (type === 'touch') {
+        touchPointerId = isPrimary ? pointerId : undefined
+        if (!paired) {
+          finger = isPrimary
+            ? createOverscrollDrag(event)
+            : undefined
+        }
+      }
+      const drag = type !== 'mouse' && type !== 'touch' && isPrimary && event.buttons
+        ? createOverscrollDrag(event)
+        : undefined
+      pointers.set(pointerId, { type, drag })
+      if (starts)
+        deps.onInputStarted()
+      return !paired
     },
-    onTouchStart: noteTouches,
-    onTouchEnd: (event) => {
-      // event.touches holds the touches that are STILL down after this one lifted: none
-      // for the last finger, and more while another finger remains.
-      noteTouches(event)
+    onPointerMove(event) {
+      const pointer = pointers.get(event.pointerId)
+      if (!pointer || pointer.type !== event.pointerType)
+        return
+      if (!event.buttons) {
+        // A hovering pen has already lifted, even if its release was lost.
+        if (pointer.type === 'pen')
+          onPointerEnd(event)
+        return
+      }
+      if (event.pointerId === touchPointerId) {
+        if (touchActive)
+          finger?.trackPointer(event)
+        else
+          finger?.move(event, event.target, deps.loadAtEdge)
+      }
+      else {
+        pointer.drag?.move(event, event.target, deps.loadAtEdge)
+      }
+    },
+    onTouchStart(event) {
+      const touch = soleTouch(event)
+      const paired = !touchActive && touchPointerId !== undefined && !!touch
+      const starts = !isActive() || (touchActive && !!touch)
+      touchActive = hasListTouch(event)
+      if (!touch)
+        touchPointerId = undefined
+      if (!paired) {
+        finger = touch
+          ? createOverscrollDrag(touch)
+          : undefined
+      }
+      if (starts && touchActive)
+        deps.onInputStarted()
+      return !paired
+    },
+    onTouchEnd(event) {
+      touchActive = hasListTouch(event)
+      touchPointerId = undefined
+      const touch = touchActive && soleTouch(event)
+      // A remaining finger may move the list but cannot page after a pinch.
+      finger = touch
+        ? createOverscrollDrag(touch, false)
+        : undefined
       endIfIdle()
     },
-    isVerticalDrag: (event) => {
-      const start = oneFingerStart
-      const now = oneFingerPoint(event)
-      if (!start || !now)
-        return false
-      const dy = Math.abs(now.y - start.y)
-      return dy > PRESS_SLOP_PX && dy > Math.abs(now.x - start.x)
+    resetOrigin() {
+      finger?.resetOrigin()
+      for (const pointer of pointers.values())
+        pointer.drag?.resetOrigin()
+    },
+    onTouchMove(event) {
+      const touch = soleTouch(event)
+      if (!touch) {
+        finger = undefined
+        return 0
+      }
+      return touchActive && finger
+        ? finger.move(touch, event.target, deps.loadAtEdge)
+        : 0
     },
   }
 }

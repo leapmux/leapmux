@@ -1,13 +1,20 @@
-/** Format a byte count as a human-readable string (e.g. "5 B", "1.2 KB", "3.4 MB", "1.1 GB"). */
+const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
+
+/** Select the binary unit before rounding. Keep large file sizes exact. */
 export function formatBytes(bytes: number | bigint): string {
-  const n = typeof bytes === 'bigint'
-    ? Number(bytes)
-    : bytes
-  if (n < 1024)
-    return `${n} B`
-  if (n < 1024 * 1024)
-    return `${(n / 1024).toFixed(1)} KB`
-  if (n < 1024 * 1024 * 1024)
-    return `${(n / (1024 * 1024)).toFixed(1)} MB`
-  return `${(n / (1024 * 1024 * 1024)).toFixed(1)} GB`
+  if (bytes < 0 || (typeof bytes === 'number' && !Number.isFinite(bytes)))
+    return '0 B'
+  const count = typeof bytes === 'bigint'
+    ? bytes
+    : BigInt(Math.trunc(bytes))
+  let divisor = 1n
+  let unit = 0
+  while (unit < BYTE_UNITS.length - 1 && count >= divisor * 1024n) {
+    divisor *= 1024n
+    unit++
+  }
+  if (unit === 0)
+    return `${count} ${BYTE_UNITS[0]}`
+  const tenths = (count * 10n + divisor / 2n) / divisor
+  return `${tenths / 10n}.${tenths % 10n} ${BYTE_UNITS[unit]}`
 }

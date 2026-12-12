@@ -183,12 +183,19 @@ describe('AgentInputQueue', () => {
               size: 4n,
               order: 0,
             },
+            {
+              $typeName: 'leapmux.v1.QueuedAgentInputAttachment',
+              filename: 'b.txt',
+              mimeType: 'text/plain',
+              size: 1536n,
+              order: 1,
+            },
           ],
         }),
       ],
     })
     expect(screen.getByText('/compact')).toBeInTheDocument()
-    expect(screen.getByText(/Compact context · Queued · a\.txt \(4 B\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Compact context · Queued · a\.txt \(4 B\), b\.txt \(1\.5 KiB\)/)).toBeInTheDocument()
   })
 
   it('renders the Answer label for a question answer input', () => {

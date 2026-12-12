@@ -1844,7 +1844,8 @@ describe('agent editor panel', () => {
     }
     setAttachments('a1', [attachment])
     let finishEnqueue: (() => void) | undefined
-    let send: (() => void) | undefined
+    const cleared = vi.fn()
+    let send: (() => void | Promise<void>) | undefined
     const onSendMessage = vi.fn(() => new Promise<void>((resolve) => {
       finishEnqueue = resolve
     }))
@@ -1855,6 +1856,7 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
+          onSubmittedDraftCleared={cleared}
           triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
@@ -1862,11 +1864,13 @@ describe('agent editor panel', () => {
     await waitFor(() => expect(send).toBeTypeOf('function'))
     expect(screen.getByTestId('send-button')).not.toBeDisabled()
 
-    send?.()
+    const sending = send?.()
 
     expect(onSendMessage).toHaveBeenCalledWith('', [attachment], '')
     expect(screen.getByTestId('file-input')).toBeDisabled()
     finishEnqueue?.()
+    await sending
+    expect(cleared).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByTestId('file-input')).not.toBeDisabled())
   })
 
@@ -1930,6 +1934,7 @@ describe('agent editor panel', () => {
   })
 
   it('clears only the submitted draft after an agent switch', async () => {
+    const onSubmittedDraftCleared = vi.fn()
     vi.useRealTimers()
     const [agentId, setAgentId] = createSignal('a1')
     const attachment = (id: string) => ({
@@ -1958,6 +1963,7 @@ describe('agent editor panel', () => {
           agent={agent()}
           repoGitStore={createRepoGitStore()}
           onSendMessage={onSendMessage}
+          onSubmittedDraftCleared={onSubmittedDraftCleared}
           triggerSendRef={(value) => { send = value }}
         />
       </PreferencesProvider>
@@ -1991,6 +1997,7 @@ describe('agent editor panel', () => {
     expect(document.querySelector('[data-testid="composer-editor"] .ProseMirror')).toHaveTextContent('draft b')
     expect((await loadDraft('a2')).content).toBe('draft b')
     expect(getAttachments('a1')).toEqual([])
+    expect(onSubmittedDraftCleared).not.toHaveBeenCalled()
     expect(getAttachments('a2')).toEqual([attachmentB])
   })
 

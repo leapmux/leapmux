@@ -26,6 +26,7 @@ import { AgentInputKind, AgentInputState } from '~/generated/proto/leapmux/v1/ag
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
+import { formatBytes } from '~/lib/formatBytes'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import * as styles from './AgentInputQueue.css'
 import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadIndex, queueRowAction, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
@@ -112,7 +113,7 @@ function stateLabel(state: AgentInputState): string {
 
 function attachmentLabel(item: QueuedAgentInput): string {
   return item.attachments
-    .map(attachment => `${attachment.filename} (${attachment.size.toLocaleString()} B)`)
+    .map(attachment => `${attachment.filename} (${formatBytes(attachment.size)})`)
     .join(', ')
 }
 

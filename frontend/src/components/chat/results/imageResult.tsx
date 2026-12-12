@@ -6,8 +6,9 @@ import type { ImageResultSource, ImageSkipReason } from '~/lib/imageBlocks'
 import { batch, createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { embeddedImageArtifactLocator } from '~/components/artifacts/artifactDiscovery'
 import { ArtifactOccurrence } from '~/components/artifacts/ArtifactOccurrence'
-import { ArtifactRaster } from '~/components/artifacts/ArtifactRaster'
-import { inspectArtifactRaster, isArtifactRasterMediaType, withinRasterLimits } from '~/components/artifacts/artifactRasterSource'
+import { AnimationPlaybackLimit, ArtifactRaster } from '~/components/artifacts/ArtifactRaster'
+import { isArtifactRasterMediaType, withinRasterLimits } from '~/components/artifacts/artifactRasterSource'
+import { artifactPanZoomInline } from '~/components/artifacts/artifacts.css'
 import { artifactViewState } from '~/components/artifacts/artifactViewState'
 import { decodeImageBytes, imageRenderInfo, imageSkipPlaceholder, parseDataImageUrl } from '~/lib/imageBlocks'
 import { sniffImageDimensionsFromBase64, sniffImageDimensionsFromDataUrl } from '~/lib/imageDimensions'
@@ -15,6 +16,7 @@ import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { useRequestReadiness } from '../renderReadiness'
 import { TOOL_IMAGE_MAX_HEIGHT_PX, toolImage, toolImageBox, toolImageBoxFailed, toolImageButton, toolImageRow, toolInputSummary } from '../toolStyles.css'
 import { createFileImageHeaderSize } from './fileImageHeaderSize'
+import { rowAnimation } from './rowImages'
 
 interface FileImageDisplay {
   path: string | undefined
@@ -473,15 +475,20 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
       : undefined
   }
   const visible = () => !props.premeasure && props.artifact?.visible() === true
+  const animation = () => rowAnimation(props.source)
   const hiddenRaster = createMemo(() => {
     if (props.artifact === undefined || locator() === undefined || visible())
       return undefined
+    const playback = animation()
+    if (playback)
+      return { playback, dimensions: undefined }
     const inline = parseDataImageUrl(imageRenderInfo(props.source).src)
     if (!inline || !isArtifactRasterMediaType(inline.mimeType))
       return undefined
     // Hidden copies reserve the raster's box without decoding its payload or scanning animation frames.
     const dimensions = props.source.dimensions ?? sniffImageDimensionsFromBase64(inline.base64)
     return {
+      playback: undefined,
       dimensions: dimensions && withinRasterLimits(dimensions.width, dimensions.height)
         ? dimensions
         : undefined,
@@ -490,11 +497,13 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
   const useRasterViewer = createMemo(() => {
     if (!visible() || locator() === undefined)
       return undefined
-    const image = decodeImageBytes(props.source)
-    if (!image || !isArtifactRasterMediaType(image.mimeType))
+    const playback = animation()
+    if (!playback)
       return undefined
-    const inspected = inspectArtifactRaster(image.content, image.mimeType)
-    return inspected?.animated ? inspected : undefined
+    const image = decodeImageBytes(props.source)
+    return image
+      ? { ...playback, bytes: image.content }
+      : undefined
   })
   const fallbackActions = (): ImageRenderActions | undefined => {
     const actions = props.actions
@@ -527,14 +536,26 @@ export function ArtifactImageResultView(props: ComponentProps<typeof ImageResult
         )}
       >
         {raster => (
-          <div class={toolImageRow}>
-            <Show when={raster().dimensions}>
-              {dimensions => <div aria-hidden="true" style={imageReservationStyle(dimensions())} />}
-            </Show>
-            <Show when={props.source.description}>
-              <div class={toolInputSummary}>{props.source.description}</div>
-            </Show>
-          </div>
+          <Show
+            when={raster().playback}
+            fallback={(
+              <div class={toolImageRow}>
+                <Show when={raster().dimensions}>
+                  {dimensions => <div class={toolImageBox} aria-hidden="true" style={imageReservationStyle(dimensions())} />}
+                </Show>
+                <Show when={props.source.description}>
+                  <div class={toolInputSummary}>{props.source.description}</div>
+                </Show>
+              </div>
+            )}
+          >
+            {playback => (
+              <>
+                <div class={artifactPanZoomInline} aria-hidden="true" />
+                <Show when={!playback().canPlay}><AnimationPlaybackLimit /></Show>
+              </>
+            )}
+          </Show>
         )}
       </Show>
     </ArtifactOccurrence>

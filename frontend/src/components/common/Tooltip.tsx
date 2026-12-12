@@ -298,7 +298,7 @@ function clipsOverflow(el: Element): boolean {
  * so it can over-report for `position: fixed` targets nested inside an
  * overflow-hidden container that doesn't actually clip them.
  */
-function clipsOwnContent(el: Element): boolean {
+export function clipsOwnContent(el: Element): boolean {
   // `<input>` and `<textarea>` always clip overflowing value/text regardless
   // of their computed overflow (which browsers typically report as `visible`).
   const intrinsicallyClips = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement

@@ -201,7 +201,7 @@ describe('BrowserDownloadsMenu', () => {
     expect(item('d1')).toHaveTextContent('report.pdf')
     expect(item('d1')).toHaveTextContent('5 B')
     expect(item('d1')).toBeEnabled()
-    expect(item('d2')).toHaveTextContent('Downloading… 2.0 KB')
+    expect(item('d2')).toHaveTextContent('Downloading… 2.0 KiB')
     expect(item('d2')).toBeDisabled()
   })
 

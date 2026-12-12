@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
-import { Tooltip } from '~/components/common/Tooltip'
+import { createEffect, on, onCleanup } from 'solid-js'
+import { clipsOwnContent, Tooltip } from '~/components/common/Tooltip'
 import { clippedText } from '~/styles/shared.css'
 import { detailLine } from './ClippedText.css'
 
@@ -28,6 +29,8 @@ export interface ClippedTextProps {
   class?: string
   /** `data-testid` for the span, so a test can select the label itself. */
   testId?: string
+  /** Let keyboard users reveal truncated text outside a focusable control. */
+  focusWhenClipped?: boolean
 }
 
 /**
@@ -54,6 +57,27 @@ export interface ClippedTextProps {
  * single direct element child of its wrapper and disables itself otherwise.
  */
 export function ClippedText(props: ClippedTextProps) {
+  const watchClipping = (element: HTMLSpanElement) => {
+    if (!('focusWhenClipped' in props))
+      return
+    const update = () => {
+      if (clipsOwnContent(element))
+        element.tabIndex = 0
+      else
+        element.removeAttribute('tabindex')
+    }
+    createEffect(() => {
+      if (!props.focusWhenClipped)
+        return
+      const observer = new ResizeObserver(update)
+      observer.observe(element)
+      onCleanup(() => {
+        observer.disconnect()
+        element.removeAttribute('tabindex')
+      })
+      createEffect(on(() => props.text, update))
+    })
+  }
   const spanClass = () => (props.class
     ? `${clippedText} ${props.class}`
     : clippedText)
@@ -79,7 +103,7 @@ export function ClippedText(props: ClippedTextProps) {
         ? 'always'
         : 'clipped')}
     >
-      <span class={spanClass()} data-testid={props.testId}>
+      <span ref={el => watchClipping(el)} class={spanClass()} data-testid={props.testId}>
         {props.text}
       </span>
     </Tooltip>

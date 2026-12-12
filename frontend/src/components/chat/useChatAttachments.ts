@@ -4,6 +4,7 @@ import type { AttachmentCapabilities } from './providers/registry'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
+import { formatBytes } from '~/lib/formatBytes'
 import {
   buildAcceptAttribute,
   clearAttachments,
@@ -19,6 +20,8 @@ import {
   totalAttachmentSize,
 } from './attachments'
 import { providerFor } from './providers/registry'
+
+const ATTACHMENT_SIZE_WARNING = `One message accepts at most ${formatBytes(MAX_TOTAL_ATTACHMENT_SIZE)} of text and attachments`
 
 export interface UseChatAttachmentsOptions {
   agentId: Accessor<string>
@@ -96,7 +99,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
   const readFiles = async (
     files: FileList | File[] | PendingAttachmentFile[],
     draft: ReturnType<typeof captureDraft>,
-    isPastedImage?: boolean,
+    options: { isPastedImage?: boolean | undefined, sizeLimitHit?: boolean },
   ): Promise<number> => {
     if (!ownsDraft(draft))
       return 0
@@ -104,8 +107,8 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
 
     const accepted: FileAttachment[] = []
     const rejectionReasons = new Map<string, number>()
-    let sizeLimitHit = false
-    // Sequential reads to avoid I/O burst; parallelism isn't needed given the 10 MB cap.
+    let sizeLimitHit = options.sizeLimitHit ?? false
+    // Read files in sequence to avoid a burst of I/O under the 10 MiB cap.
     for (const item of [...files]) {
       if (!ownsDraft(draft))
         return 0
@@ -116,7 +119,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         sizeLimitHit = true
         break
       }
-      const filename = isPastedImage
+      const filename = options.isPastedImage
         ? `${nextPastedImageName(draft.key)}.${file.type.split('/')[1] || 'png'}`
         : (item instanceof File
             ? undefined
@@ -172,12 +175,12 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         : `${reason} (${count} files)`)
     }
     if (sizeLimitHit)
-      showWarnToast(`One message accepts at most ${MAX_TOTAL_ATTACHMENT_SIZE / 1024 / 1024} MiB of text and attachments`)
+      showWarnToast(ATTACHMENT_SIZE_WARNING)
 
     return additions.length
   }
 
-  const addFiles = (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => readFiles(files, captureDraft(), isPastedImage)
+  const addFiles = (files: FileList | File[] | PendingAttachmentFile[], isPastedImage?: boolean) => readFiles(files, captureDraft(), { isPastedImage })
 
   const removeAttachment = (id: string) => {
     const updated = attachments().filter(a => a.id !== id)
@@ -230,9 +233,7 @@ export function useChatAttachments(opts: UseChatAttachmentsOptions): UseChatAtta
         ? `: ${paths.join(', ')}`
         : ''}`)
     }
-    if (sizeLimitHit)
-      showWarnToast(`One message accepts at most ${MAX_TOTAL_ATTACHMENT_SIZE / 1024 / 1024} MiB of text and attachments`)
-    return readFiles(files, draft)
+    return readFiles(files, draft, { sizeLimitHit })
   }
 
   return {

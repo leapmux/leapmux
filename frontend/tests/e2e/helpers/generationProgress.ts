@@ -100,6 +100,14 @@ declare global {
   }
 }
 
+const BYTE_SCALES: Record<string, number> = {
+  B: 1,
+  KIB: 1024,
+  MIB: 1024 ** 2,
+  GIB: 1024 ** 3,
+  TIB: 1024 ** 4,
+}
+
 /** Read only counter labels in the generation indicator. */
 export function parseGenerationCounters(text: string): GenerationCounters {
   const counters: GenerationCounters = {}
@@ -114,15 +122,9 @@ export function parseGenerationCounters(text: string): GenerationCounters {
     if (!Number.isFinite(counters.tokens))
       throw new TypeError('The generation token counter is invalid.')
   }
-  const bytes = text.match(/(\d+(?:\.\d+)?)\s*(B|KB|MB)\b/i)
-  if (bytes?.[1]) {
-    const unit = bytes[2]?.toUpperCase()
-    const scale = unit === 'MB'
-      ? 1024 ** 2
-      : unit === 'KB'
-        ? 1024
-        : 1
-    counters.bytes = Number(bytes[1]) * scale
+  const bytes = text.match(/(\d+(?:\.\d+)?)\s*(B|KiB|MiB|GiB|TiB)\b/i)
+  if (bytes?.[1] && bytes[2]) {
+    counters.bytes = Number(bytes[1]) * BYTE_SCALES[bytes[2].toUpperCase()]!
     if (!Number.isFinite(counters.bytes))
       throw new TypeError('The generation byte counter is invalid.')
   }

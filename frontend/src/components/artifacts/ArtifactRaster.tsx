@@ -16,6 +16,10 @@ import { blobBytes, useManagedImageUrl } from './artifactRasterUrl'
 import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
 import { createArtifactViewState } from './artifactViewState'
 
+export function AnimationPlaybackLimit() {
+  return <p role="status">Animation exceeds the playback limit.</p>
+}
+
 export function ArtifactRaster(props: {
   source: InspectedArtifactRaster | undefined
   title: string
@@ -152,7 +156,7 @@ export function ArtifactRaster(props: {
         )}
       </Show>
       <Show when={animated() && !preview()?.canPlay}>
-        <p role="status">Animation exceeds the playback limit.</p>
+        <AnimationPlaybackLimit />
       </Show>
     </>
   )

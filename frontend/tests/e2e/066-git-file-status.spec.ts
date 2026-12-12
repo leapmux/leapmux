@@ -419,7 +419,7 @@ test.describe('git file versions past the read limit', () => {
   /** 31,000 lines of 35 bytes each, with the newline: 1,085,000 bytes, past the read limit of 1,048,576 bytes. */
   const longLines = Array.from({ length: 31_000 }, (_, index) => `line ${String(index).padStart(6, '0')} of a long tracked file`)
   const linesText = (lines: string[]) => `${lines.join('\n')}\n`
-  const stopNotice = /^The diff stops where the viewer stops reading one of the versions\. It reads only the first 1(\.0)? MB of each version\.$/
+  const stopNotice = /^The diff stops where the viewer stops reading one of the versions\. It reads only the first 1\.0 MiB of each version\.$/
 
   /**
    * The viewer reads at most 1 MiB of the working copy, and of the HEAD and staged versions too: the worker cuts a
@@ -440,7 +440,7 @@ test.describe('git file versions past the read limit', () => {
       await showWorkspaceWithAgents(page, leapmuxServer, 'Long Git File', { workingDir: dir })
       await openFileInDiffMode(page, 'changed', 'long.txt')
 
-      const truncated = page.getByText(/Truncated at 1(\.0)? MB/i).filter({ visible: true })
+      const truncated = page.getByText(/Truncated at 1\.0 MiB/i).filter({ visible: true })
       await expect(visibleText(page, 'changed first line')).toBeVisible()
       await expect(truncated).toBeVisible()
       await expect(page.getByTestId('diff-stop-notice').filter({ visible: true })).toHaveText(stopNotice)

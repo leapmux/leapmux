@@ -371,7 +371,7 @@ describe('ArtifactInline', () => {
       />
     ))
 
-    expect(screen.getByText(/Signed Linux tarball · release\.tar\.gz · application\/gzip/u)).toBeVisible()
+    expect(screen.getByText(/Signed Linux tarball · release\.tar\.gz · application\/gzip · 2\.0 KiB/u)).toBeVisible()
   })
 
   it('holds RenderReadiness while fetching inline body and releases once loaded', async () => {

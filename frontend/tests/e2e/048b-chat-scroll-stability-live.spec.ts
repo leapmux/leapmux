@@ -1,13 +1,17 @@
 import type { Page } from '@playwright/test'
 import type { ModelScript } from './helpers/modelScriptFixture'
+import { rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
+import { nativeUserStrings } from './helpers/attachmentModelProbe'
 import {
   expectAtBottom,
   expectRowHeld,
   markedParagraphs,
   readScrollHeight,
+  readViewportHeight,
   requireTopRow,
   sendLongTurn,
   waitForScrollRest,
@@ -15,9 +19,12 @@ import {
   watchRow,
   wheelChatUp,
 } from './helpers/chatScrollStability'
-import { updateTodosToolCall } from './helpers/providerToolCalls'
+import { finishCleanup, withCleanup } from './helpers/cleanup'
+import { readToolCall, updateTodosToolCall } from './helpers/providerToolCalls'
+import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
-import { chatScrollContainer, sendMessage, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
+import { expectSteerAccepted, queuedInputRow } from './helpers/steer'
+import { assistantBubbles, chatScrollContainer, closeComposerMenus, enterMessageText, focusComposer, openPlusMenu, PLATFORM_MOD, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
 
 /**
  * The chat view keeps a reader who does not follow the tail in place while the agent's output arrives, and keeps a
@@ -201,6 +208,180 @@ test.describe('chat scroll stability while the agent works', () => {
       })
       await expectAtBottom(page, `after the answer to message ${send}`)
       await expect(scrollToBottomButton(page), `the reader still follows the tail after message ${send}`).toBeHidden()
+    }
+  })
+
+  test.describe('multiline Send and steer', () => {
+    test.use({
+      deviceScaleFactor: 2,
+      reducedMotion: 'no-preference',
+      // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument.
+      agentWorkingDir: async ({}, use) => {
+        const dir = createTestDirectory('steer-report-')
+        await withCleanup(async () => {
+          await writeFile(join(dir, 'report.txt'), 'Report outline.')
+          await use(dir)
+        }, () => rm(dir, { recursive: true, force: true }))
+      },
+    })
+
+    async function withHeldMultilineSteer(page: Page, script: ModelScript, directory: string, lines: string[], readHistory = false) {
+      await seedEarlierAnswer(page, script)
+      const first = 'before-steer'
+      const second = 'after-steer'
+      await withCleanup(async () => {
+        // Claude Code can defer its steer echo until the response ends. A file
+        // read keeps the turn running while the tall answer waits for inspection.
+        const start = await script.queue(
+          { text: 'First answer.', gate: first },
+          {
+            toolCalls: [
+              readToolCall(AgentProvider.CLAUDE_CODE, 'steer-report', join(directory, 'report.txt')),
+            ],
+          },
+          { text: TALL_ANSWER, gate: second },
+        )
+        await sendMessage(page, script.prompt('Start the report.'))
+        await script.waitForGate(first)
+        await waitForThinkingIndicator(page)
+        const menu = await openPlusMenu(page)
+        await menu.getByRole('menuitemcheckbox', { name: 'Send and steer' }).click()
+        await closeComposerMenus(page)
+        const composer = visibleOnly(page.getByTestId('composer-box'))
+        const settlePadding = () => composer.evaluate(async (box) => {
+          await Promise.all(box.getAnimations({ subtree: true })
+            .filter(animation => animation instanceof CSSTransition && animation.transitionProperty === 'padding-bottom')
+            .map(animation => animation.finished))
+        })
+        const height = await readViewportHeight(page)
+        const editor = await focusComposer(page)
+        // Keep the scenario marker on the last line without adding blank paragraphs.
+        const prompt = script.prompt(lines.join('\n')).replace('\n\n', ' ')
+        await enterMessageText(page, prompt, 'insert')
+        await expect(composer).toHaveAttribute('data-expanded')
+        await settlePadding()
+        expect(await readViewportHeight(page)).toBeLessThan(height)
+        if (await scrollToBottomButton(page).isVisible())
+          await scrollToBottomButton(page).click()
+        await expectAtBottom(page, 'before steering')
+        await editor.press(`${PLATFORM_MOD}+Enter`)
+        await expect(editor).toHaveText('')
+        await expect(composer).not.toHaveAttribute('data-expanded')
+        const queued = queuedInputRow(page, lines[0]!)
+        await expectSteerAccepted(page, queued)
+        await script.releaseGate(first)
+        await script.waitForGate(second)
+        await settlePadding()
+        const request = await script.requestAt(start + 1)
+        const native = nativeUserStrings(request.body).join('\n')
+        await expect(queued).toHaveCount(0)
+        const bubble = userBubbles(page).filter({ hasText: lines[0]! })
+        await expect(bubble).toHaveCount(1)
+        for (const line of lines) {
+          expect(native).toContain(line)
+          await expect(bubble).toContainText(line)
+        }
+        await waitForThinkingIndicator(page)
+        await expectAtBottom(page, 'while the steered answer waits')
+        await expect(scrollToBottomButton(page)).toBeHidden()
+        const list = chatScrollContainer(page)
+        const indicator = visibleOnly(list.getByTestId('thinking-indicator'))
+        await expect(indicator).toBeInViewport({ ratio: 1 })
+        const box = (await list.boundingBox())!
+        const row = (await bubble.boundingBox())!
+        const before = await readScrollHeight(page)
+        expect(row.y).toBeGreaterThanOrEqual(box.y - 2)
+        expect(row.y + row.height).toBeLessThanOrEqual(box.y + box.height + 2)
+        await test.info().attach('held-steer', { body: await page.screenshot(), contentType: 'image/png' })
+        if (readHistory) {
+          await wheelChatUp(page, box.height / 2)
+          await expect(scrollToBottomButton(page)).toBeVisible()
+        }
+        const anchor = readHistory
+          ? await requireTopRow(page)
+          : undefined
+        const watch = anchor && await watchRow(page, anchor.seq)
+        await script.releaseGate(second)
+        await script.waitForSteps(start + 3)
+        await waitForAgentIdle(page)
+        await waitForScrollRest(page)
+        const growth = await readScrollHeight(page) - before
+        expect(growth).toBeGreaterThan(TALL_ANSWER_MIN_PX)
+        if (anchor && watch) {
+          await watch.expectStill('during the steered answer')
+          await expectRowHeld(page, anchor, 'after steering')
+          await expect(scrollToBottomButton(page)).toBeVisible()
+          await scrollToBottomButton(page).click()
+        }
+        await expectAtBottom(page, 'after the steered answer')
+        const finalParagraph = assistantBubbles(page).locator('p').filter({ hasText: /^T39: /u })
+        await expect(finalParagraph).toBeInViewport({ ratio: 1 })
+        await expect(scrollToBottomButton(page)).toBeHidden()
+        const gap = await list.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)
+        await test.info().attach('steer-geometry', {
+          body: JSON.stringify({ box, row, growth, readHistory, gap }),
+          contentType: 'application/json',
+        })
+        await test.info().attach('final-tail', { body: await page.screenshot(), contentType: 'image/png' })
+      }, () => finishCleanup([
+        script.releaseGateIfHeld(first),
+        script.releaseGateIfHeld(second),
+      ]))
+    }
+
+    const short = ['First steer line.', 'Final steer line.']
+    for (const lines of [
+      short,
+      [
+        short[0]!,
+        'Include costs.',
+        'Include dates.',
+        short[1]!,
+      ],
+    ]) {
+      test(`keeps all ${lines.length} lines and follows the answer`, async ({ page, authenticatedWorkspace, modelScript }) => {
+        await withHeldMultilineSteer(page, modelScript, authenticatedWorkspace.workingDir!, lines)
+      })
+    }
+
+    test('holds the row when the reader scrolls up after steering', async ({ page, authenticatedWorkspace, modelScript }) => {
+      await withHeldMultilineSteer(page, modelScript, authenticatedWorkspace.workingDir!, short, true)
+    })
+  })
+
+  test('finishes the bottom animation when a paired touch start arrives late', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await seedEarlierAnswer(page, modelScript)
+    await wheelChatUp(page, VIEWPORT.height)
+    const button = scrollToBottomButton(page)
+    await expect(button).toBeVisible()
+    const list = chatScrollContainer(page)
+    const handle = await list.elementHandle()
+    try {
+      await button.evaluate((button, list) => {
+        const pointer = {
+          pointerType: 'touch',
+          pointerId: 42,
+          buttons: 1,
+          isPrimary: true,
+          bubbles: true,
+        }
+        list.dispatchEvent(new PointerEvent('pointerdown', pointer))
+        if (!(button instanceof HTMLButtonElement))
+          throw new TypeError('The scroll control must be a button.')
+        button.click()
+        const touch = new Touch({ identifier: 42, target: list })
+        list.dispatchEvent(new TouchEvent('touchstart', {
+          touches: [touch],
+          bubbles: true,
+        }))
+        list.dispatchEvent(new TouchEvent('touchend', { bubbles: true }))
+        list.dispatchEvent(new PointerEvent('pointerup', { ...pointer, buttons: 0 }))
+      }, handle)
+      await expectAtBottom(page, 'after the delayed touch start')
+      await expect(button).toBeHidden()
+    }
+    finally {
+      await handle.dispose()
     }
   })
 

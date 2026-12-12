@@ -21,7 +21,7 @@ export const RELEASE_POLL_MS = 25
 /**
  * The padding line after each segment's marker, in characters.
  *
- * Large enough to move a byte counter by a visible step ("4.0 KB"). The marker
+ * Large enough to move a byte counter by a visible step ("4.0 KiB"). The marker
  * comes FIRST, so a completed row that a reader has not expanded still shows
  * both markers in its first lines.
  */

@@ -1,3 +1,5 @@
+import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
+
 /** Drag distance in pixels before an overscroll requests another page. */
 const OVERSCROLL_DRAG_THRESHOLD_PX = 12
 
@@ -6,56 +8,49 @@ interface DragPoint {
   clientY: number
 }
 
-/** Recognize vertical drags at either loaded edge, even when the pane cannot scroll. */
-export function createOverscrollDrag(deps: {
-  onDragAtTop: (target: EventTarget | null) => boolean
-  onDragAtBottom: (target: EventTarget | null) => boolean
-}) {
-  let touchStart: DragPoint | undefined
-  let pointerStart: DragPoint | undefined
+function pointOf({ clientX, clientY }: DragPoint): DragPoint {
+  return { clientX, clientY }
+}
 
-  const pointOf = (event: DragPoint): DragPoint => ({
-    clientX: event.clientX,
-    clientY: event.clientY,
-  })
-  const tryFire = (start: DragPoint | undefined, current: DragPoint, target: EventTarget | null): boolean => {
-    if (!start)
-      return false
-    const deltaY = current.clientY - start.clientY
-    if (Math.abs(deltaY) < OVERSCROLL_DRAG_THRESHOLD_PX || Math.abs(deltaY) <= Math.abs(current.clientX - start.clientX))
-      return false
-    return deltaY > 0
-      ? deps.onDragAtTop(target)
-      : deps.onDragAtBottom(target)
-  }
-
+/**
+ * One gesture supplies both reader intent and edge pagination. A pointer can
+ * report the latest position before its paired touch event arrives. Commands
+ * use that position, but only consecutive moves of the stream that owns the
+ * gesture determine direction.
+ */
+export function createOverscrollDrag(start: DragPoint, allowEdge = true) {
+  let origin = pointOf(start)
+  let latest = origin
+  let previousY = origin.clientY
   return {
-    onTouchStart: (event: TouchEvent) => {
-      const touch = event.touches.length === 1
-        ? event.touches[0]
-        : undefined
-      touchStart = touch && pointOf(touch)
+    resetOrigin() {
+      origin = latest
+      previousY = latest.clientY
     },
-    onTouchMove: (event: TouchEvent) => {
-      const touch = event.touches.length === 1
-        ? event.touches[0]
-        : undefined
-      if (!touch || tryFire(touchStart, touch, event.target))
-        touchStart = undefined
+    trackPointer(point: DragPoint) {
+      latest = pointOf(point)
     },
-    onTouchEnd: () => {
-      touchStart = undefined
-    },
-    onPointerDown: (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse')
-        pointerStart = pointOf(event)
-    },
-    onPointerMove: (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse' && tryFire(pointerStart, event, event.target))
-        pointerStart = undefined
-    },
-    onPointerUp: () => {
-      pointerStart = undefined
+    move(
+      point: DragPoint,
+      target: EventTarget | null,
+      loadAtEdge: (target: EventTarget | null, direction: -1 | 1) => boolean,
+    ): -1 | 0 | 1 {
+      latest = pointOf(point)
+      const step = latest.clientY - previousY
+      previousY = latest.clientY
+      const distance = Math.abs(latest.clientY - origin.clientY)
+      if (step === 0 || distance <= Math.abs(latest.clientX - origin.clientX))
+        return 0
+      const direction = step > 0
+        ? -1
+        : 1
+      if (allowEdge && distance >= OVERSCROLL_DRAG_THRESHOLD_PX && loadAtEdge(target, direction))
+        allowEdge = false
+      return distance > PRESS_SLOP_PX
+        ? direction
+        : 0
     },
   }
 }
+
+export type ScrollDrag = ReturnType<typeof createOverscrollDrag>

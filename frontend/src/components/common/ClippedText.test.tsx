@@ -63,6 +63,19 @@ describe('clippedText', () => {
     expect(el).toBe(label(container))
   })
 
+  it('adds a tab stop only while an opted-in label overflows', () => {
+    const [text, setText] = createSignal('Local')
+    const { container } = render(() => <ClippedText text={text()} focusWhenClipped />)
+    const el = label(container)
+    expect(el).not.toHaveAttribute('tabindex')
+    stubClipped(el)
+    setText('Long Worker name')
+    expect(el.tabIndex).toBe(0)
+    stubFitting(el)
+    setText('Local')
+    expect(el).not.toHaveAttribute('tabindex')
+  })
+
   it('suppresses the tooltip while the label fits', () => {
     const { container } = render(() => <ClippedText text="short" />)
 
@@ -82,6 +95,7 @@ describe('clippedText', () => {
     stubClipped(el)
 
     expect(hoverForTooltip(el)?.textContent).toBe('a label far wider than the row that holds it')
+    expect(el).not.toHaveAttribute('tabindex')
   })
 
   // The point of `detail`: the explanation is ADDED to the label, never put in

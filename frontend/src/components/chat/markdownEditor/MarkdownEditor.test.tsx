@@ -143,6 +143,88 @@ describe('MarkdownEditor send', () => {
     expect(onSend).toHaveBeenCalledWith('saved message', 'primary')
   })
 
+  it.each([
+    'accepted',
+    'refused',
+    'edited',
+    'rejected',
+  ])('reports a submitted draft clear only after replacing the document for %s input', async (result) => {
+    const request = deferred<boolean>()
+    const cleared = vi.fn(() => document.querySelector('.ProseMirror')?.textContent)
+    const after = vi.fn()
+    let send: (() => void | Promise<void>) | undefined
+    let insert: ((text: string) => void) | undefined
+    saveDraft(DRAFT_KEY, 'first line\n\nlast line', -1)
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={{ key: DRAFT_KEY }}
+          onSend={() => request.promise}
+          onSubmittedDraftCleared={cleared}
+          onAfterSend={after}
+          imperative={{
+            sendRef: fn => send = fn,
+            insertRef: fn => insert = fn,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(send).toBeTypeOf('function'))
+    await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('last line'))
+    const sending = send?.()
+    expect(cleared).not.toHaveBeenCalled()
+    if (result === 'edited')
+      insert?.('new text')
+    if (result === 'rejected')
+      request.reject(new Error('Send failed'))
+    else
+      request.resolve(result !== 'refused')
+    await sending
+    expect(after).toHaveBeenCalledTimes(result === 'accepted' || result === 'edited'
+      ? 1
+      : 0)
+    if (result === 'accepted') {
+      expect(cleared).toHaveBeenCalledOnce()
+      expect(cleared).toHaveReturnedWith('')
+      expect(cleared).toHaveBeenCalledBefore(after)
+    }
+    else {
+      expect(cleared).not.toHaveBeenCalled()
+      expect(document.querySelector('.ProseMirror')).toHaveTextContent(result === 'edited'
+        ? 'new text'
+        : 'last line')
+    }
+  })
+
+  it('finishes the accepted send when observing the cleared draft fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failure = new Error('Observation failed')
+    const after = vi.fn()
+    let send: (() => void | Promise<void>) | undefined
+    saveDraft(DRAFT_KEY, 'first message', -1)
+    render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          draftKey={{ key: DRAFT_KEY }}
+          onSend={() => {}}
+          onSubmittedDraftCleared={() => { throw failure }}
+          onAfterSend={after}
+          imperative={{
+            sendRef: fn => send = fn,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(send).toBeTypeOf('function'))
+    await waitFor(() => expect(document.querySelector('.ProseMirror')).toHaveTextContent('first message'))
+    await send?.()
+    expect(after).toHaveBeenCalledOnce()
+    expect((await loadDraft(DRAFT_KEY)).content).toBe('')
+    expect(warn).toHaveBeenCalledWith('[MarkdownEditor]', expect.any(String), failure)
+  })
+
   it('reports a failure of the post-send reset rather than rejecting', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const resetFailure = new Error('reset failed')
@@ -1216,6 +1298,7 @@ describe('MarkdownEditor surface', () => {
    */
   it('does not touch a disposed editor after a send that unmounted it', async () => {
     const KEY = 'disposed-after-send'
+    const cleared = vi.fn()
     await saveDraft(KEY, 'the sent message', -1)
     const seen: string[] = []
     let send: (() => void | Promise<void>) | undefined
@@ -1227,6 +1310,7 @@ describe('MarkdownEditor surface', () => {
             surface="chat"
             draftKey={{ key: KEY }}
             onSend={() => { setOpen(false) }}
+            onSubmittedDraftCleared={cleared}
             onMarkdownChange={md => seen.push(md)}
             imperative={{
               sendRef: (fn) => { send = fn },
@@ -1242,6 +1326,7 @@ describe('MarkdownEditor surface', () => {
     await send?.()
 
     // No report from the disposed editor: the reset never ran.
+    expect(cleared).not.toHaveBeenCalled()
     expect(seen.length).toBe(before)
     expect(await loadDraft(KEY)).toEqual({ content: '', cursor: -1 })
   })

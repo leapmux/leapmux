@@ -121,6 +121,7 @@ export function createScrollInput(ctx: ScrollContext, extras: {
    * command leaves (see ScrollContext.requestPlace).
    */
   const jumpToTop = () => {
+    ctx.beginScrollCommand()
     ctx.cancelScrollAnimation()
     // A command of the reader, as End is: it ends the pause of the buffer fill that a
     // forced stop started. Its `scroll` event is an own write, which never ends it.

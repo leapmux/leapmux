@@ -147,6 +147,7 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     const el = ctx.getEl()
     if (!el)
       return Promise.resolve('failed')
+    ctx.beginScrollCommand()
     const msgs = extras.messages()
     const firstS = firstMessageSeq(msgs)
     const lastS = lastMessageSeq(msgs)
@@ -228,6 +229,7 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     batch(() => {
       if (ctx.loadedRows.exactId?.(seq) !== messageId)
         return Promise.resolve('failed')
+      ctx.beginScrollCommand()
       ctx.abandonHistoryJump()
       ctx.retakeScrollControl()
       return landOn(seq, 0, ROW_ALIGN_OFFSET_PX, 'exact', messageId)
