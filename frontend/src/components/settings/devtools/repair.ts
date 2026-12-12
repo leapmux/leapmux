@@ -1,5 +1,5 @@
 import type { SetupMachine } from '~/api/devtools'
-import type { SetupCapabilityStatus, SetupNote, SetupSkillHealth } from '~/generated/proto/leapmux/v1/setup_pb'
+import type { DevtoolsStatus, SetupCapabilityStatus, SetupNote, SetupSkillHealth } from '~/generated/proto/leapmux/v1/setup_pb'
 import { SetupCapabilityState, SetupNoteKind, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 
 export const DEVTOOLS_HELP = 'The leapmux CLI and bundled skills already work inside LeapMux tabs. Turn them on per machine to use them in your own terminals and external coding agents.'
@@ -43,6 +43,63 @@ export function isReplacement(note: SetupNote) {
 export function verifiedMachine(machine: SetupMachine) {
   return machine.online && !machine.loading && !machine.error && Boolean(machine.status?.destinationId)
     && (!machine.workerId || machine.workerId === machine.status?.workerId)
+}
+
+export type DestinationIdentity = Pick<DevtoolsStatus, 'destinationId' | 'workerId'>
+
+export function sameDestination(left: DestinationIdentity, right: DestinationIdentity): boolean {
+  return left.destinationId === right.destinationId && left.workerId === right.workerId
+}
+
+export function assembleMachines(machines: SetupMachine[], previousDesktop?: SetupMachine): SetupMachine[] {
+  const desktop = machines.find(machine => machine.route === 'desktop')
+  if (!desktop)
+    return machines
+
+  const localWorkerAliasIds = desktop.localWorkerAliasIds ?? previousDesktop?.localWorkerAliasIds
+  const localAliases = new Set(localWorkerAliasIds)
+  const aliases = new Set(localAliases)
+  const destination = desktop.status?.destinationId
+  if (desktop.status?.workerId)
+    aliases.add(desktop.status.workerId)
+
+  if (previousDesktop?.status && desktop.status && sameDestination(previousDesktop.status, desktop.status)) {
+    // Keep aliases during partial discovery until a check verifies a separate destination.
+    const previousLocalAliases = new Set(previousDesktop.localWorkerAliasIds)
+    for (const id of previousDesktop.aliasWorkerIds ?? []) {
+      if (!previousLocalAliases.has(id))
+        aliases.add(id)
+    }
+  }
+
+  const distinctMachines = machines.filter((machine) => {
+    if (machine === desktop)
+      return false
+    const id = machine.workerId
+    if (id && localAliases.has(id))
+      return false
+    if (machine.status) {
+      if (destination && machine.status.destinationId === destination) {
+        if (id)
+          aliases.add(id)
+        return false
+      }
+      if (id)
+        aliases.delete(id)
+      return true
+    }
+    return !id || !aliases.has(id)
+  })
+  return [
+    {
+      ...desktop,
+      localWorkerAliasIds,
+      aliasWorkerIds: aliases.size
+        ? [...aliases]
+        : undefined,
+    },
+    ...distinctMachines,
+  ]
 }
 
 export function repairPlan(machine: SetupMachine, cap?: CapabilityKey) {

@@ -257,23 +257,23 @@ func TestProfileEdit_SyncDeduplicatesAndPreservesStructure(t *testing.T) {
 		assert.Equal(t, "export A=1\n"+managedLineComment+"\n"+currentZsh+"\n", string(got))
 	})
 
-	t.Run("preserves the other XDG root between duplicates", func(t *testing.T) {
+	t.Run("preserves the other XDG root and an edited line on sync and removal", func(t *testing.T) {
 		t.Parallel()
-		raw := []byte(
-			"export A=1\n" +
-				managedLineComment + "\n" + oldZsh + "\n" +
-				"export MID=1\n" +
-				managedLineComment + "\n" + xdgZsh + "\n" +
-				"export END=1\n" +
-				managedLineComment + "\n" + currentZsh + "\n",
-		)
-		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`)
+		const initPath = "/Users/alice/.local/share/leapmux/shell/init.zsh"
+		prefix := "export A=1\n"
+		preserved := "export MID=1\r\n" + managedLineComment + "\r\n" + xdgZsh + "\r\n" +
+			"export END=1\n" + currentZsh + " # keep my edit\n"
+		raw := []byte(prefix + managedLineComment + "\n" + oldZsh + "\n" + preserved +
+			managedLineComment + "\n" + currentZsh + "\n")
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, initPath)
 		require.NoError(t, err)
 		assert.True(t, changed)
-		assert.Equal(t,
-			"export A=1\n"+managedLineComment+"\n"+currentZsh+"\nexport MID=1\n"+managedLineComment+"\n"+xdgZsh+"\nexport END=1\n",
-			string(got),
-		)
+		assert.Equal(t, prefix+managedLineComment+"\n"+currentZsh+"\n"+preserved, string(got))
+
+		removed, changed, err := removeProfileInclude(got, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, initPath, true)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, prefix+preserved, string(removed))
 	})
 
 	t.Run("powershell BOM and CRLF preserved when replacing literal path and removing duplicates", func(t *testing.T) {

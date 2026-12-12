@@ -9,6 +9,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// ErrWindowsLinkCountMismatch indicates that an inspected file lacks exactly one link.
+var ErrWindowsLinkCountMismatch = errors.New("the command must have exactly one link")
+
 // InspectIdentity reads a durable identity from the open file handle.
 func InspectIdentity(f *os.File) (Identity, error) {
 	info, fs, err := fileSystemInfo(f)
@@ -53,7 +56,7 @@ func VerifiedWindowsIdentity(f *os.File) (Identity, error) {
 		return Identity{}, err
 	}
 	if info.NumberOfLinks != 1 {
-		return Identity{}, errors.New("the command must have exactly one link")
+		return Identity{}, ErrWindowsLinkCountMismatch
 	}
 	switch fs {
 	case "NTFS":
@@ -69,7 +72,7 @@ func VerifiedWindowsIdentity(f *os.File) (Identity, error) {
 		}
 		return refsIdentity(id.Volume, id.File)
 	default:
-		return Identity{}, errors.New("this volume cannot verify executable ownership")
+		return Identity{}, ErrWindowsIdentityUnsupported
 	}
 }
 

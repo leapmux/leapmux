@@ -144,4 +144,9 @@ func TestExternalCLIRequiresExecutePermission(t *testing.T) {
 	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, resp.Status.Terminal.Notes[0].Kind)
 	require.NoError(t, os.Chmod(exe, 0o644))
 	assert.False(t, externalLeapMux(exe))
+	resp, err = h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, cliConflict, resp.Status.Terminal.CliCommands[1].State)
+	require.Len(t, resp.Status.Terminal.Notes, 1)
+	assert.Equal(t, warningNote, resp.Status.Terminal.Notes[0].Severity)
 }

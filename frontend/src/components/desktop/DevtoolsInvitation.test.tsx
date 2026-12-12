@@ -10,6 +10,7 @@ import {
 } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
+import { deferred } from '~/test-support/async'
 import { setupHost } from '~/test-support/devtools'
 import { DevtoolsInvitation } from './DevtoolsInvitation'
 
@@ -144,6 +145,45 @@ describe('DevtoolsInvitation', () => {
     await screen.findByText(/verify this machine/)
     expect(mocks.getDevtools).toHaveBeenCalledTimes(2)
     expect(mocks.setDevtools).toHaveBeenCalledOnce()
+  })
+
+  it('retries only the capability still off on the same destination', async () => {
+    const partialStatus = setupHost('local', {
+      terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
+      agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
+    })
+    mocks.setDevtools.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
+      status: partialStatus,
+      applyError: 'Could not set up coding agents.',
+    }))
+    render(() => <DevtoolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not set up coding agents.')
+    expect(mocks.setDevtools).toHaveBeenCalledExactlyOnceWith(
+      { terminal: true, agents: true, expectedDestinationId: 'local' },
+      {
+        signal: expect.any(AbortSignal),
+      },
+    )
+
+    const retryInspection = deferred<{ status: typeof partialStatus }>()
+    mocks.getDevtools.mockReturnValueOnce(retryInspection.promise)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(mocks.getDevtools).toHaveBeenCalledTimes(2)
+    expect(mocks.setDevtools).toHaveBeenCalledOnce()
+    retryInspection.resolve({ status: partialStatus })
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/^Developer tools set up\.$/)
+    expect(mocks.setDevtools).toHaveBeenCalledTimes(2)
+    expect(mocks.setDevtools).toHaveBeenNthCalledWith(
+      2,
+      { agents: true, expectedDestinationId: 'local' },
+      {
+        signal: expect.any(AbortSignal),
+      },
+    )
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('keeps informational commands out of the success count', async () => {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -47,7 +49,7 @@ func newSetupFixture(t *testing.T) setupCLIFixture {
 func setupFixtureAtHome(t *testing.T, home string) setupCLIFixture {
 	t.Helper()
 	account := devtoolstest.WithDefaultDataRoot(devtools.Account{
-		ID: "test", Name: "fixture", Home: home, InstallationID: "cli-fixture",
+		ID: id.Generate(), Name: "fixture", Home: home, InstallationID: "cli-fixture",
 		LocalData: filepath.Join(home, "AppData", "Local"), RoamingData: filepath.Join(home, "AppData", "Roaming"),
 		Documents: filepath.Join(home, "Documents"),
 	})
@@ -103,12 +105,72 @@ func (f setupCLIFixture) runWithHost(h *devtools.Host, args ...string) setupRunO
 	return setupRunOutput{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 
-type setupWorkerDispatcher struct {
-	hosts   map[string]*devtools.Host
-	partial *pb.SetDevtoolsResponse
+type setupJSONDestination struct {
+	Status json.RawMessage `json:"status"`
+	Result json.RawMessage `json:"result"`
 }
 
-func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *devtools.Host, req *pb.InnerRpcRequest) ([]byte, int32, string) {
+func decodeSetupJSONDestination(t *testing.T, output []byte) setupJSONDestination {
+	t.Helper()
+	var env struct {
+		Data struct {
+			Destinations []setupJSONDestination `json:"destinations"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(output, &env))
+	require.Len(t, env.Data.Destinations, 1)
+	return env.Data.Destinations[0]
+}
+
+func TestSetupReport_BlockedPreviewJSON(t *testing.T) {
+	t.Parallel()
+	const (
+		workerID       = "worker-preview-blocked"
+		previewWarning = "Check the account's skills folder."
+		previewFailure = "Could not preview this account."
+	)
+	preview := &setupDestinationResult{
+		WorkerID: workerID,
+		Result: &pb.SetDevtoolsResponse{
+			Status:     &pb.DevtoolsStatus{WorkerId: workerID, DestinationId: "destination"},
+			Changes:    []*pb.SetupPlannedChange{{Summary: "Install lmx"}},
+			Warnings:   []string{previewWarning},
+			ApplyError: previewFailure,
+		},
+	}
+
+	row := applySetupPreview(setupDestination{workerID: workerID}, preview, func(setupDestination, bool, string) *setupDestinationResult {
+		t.Fatal("The CLI must skip a blocked preview.")
+		return nil
+	})
+	out := new(bytes.Buffer)
+	printer := cli.Printer{Out: out, Format: cli.FormatJSON}
+	require.NoError(t, printer.Result(setupReport{Destinations: []*setupDestinationResult{row}}))
+
+	var result pb.SetDevtoolsResponse
+	require.NoError(t, protojson.Unmarshal(decodeSetupJSONDestination(t, out.Bytes()).Result, &result))
+	assert.Equal(t, workerID, result.GetStatus().GetWorkerId())
+	assert.Equal(t, "destination", result.GetStatus().GetDestinationId())
+	assert.Equal(t, []string{previewWarning}, result.GetWarnings())
+	assert.Equal(t, previewFailure, result.GetApplyError())
+	assert.Empty(t, result.GetChanges())
+	assert.Len(t, preview.Result.GetChanges(), 1)
+}
+
+func decodeSetupJSONStatus(t *testing.T, output []byte) *pb.DevtoolsStatus {
+	t.Helper()
+	var reply pb.GetDevtoolsResponse
+	require.NoError(t, protojson.Unmarshal(decodeSetupJSONDestination(t, output).Status, &reply))
+	return reply.GetStatus()
+}
+
+type setupWorkerDispatcher struct {
+	hosts map[string]*devtools.Host
+	set   func(context.Context, string, *devtools.Host, *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error)
+}
+
+func (d *setupWorkerDispatcher) callHost(ctx context.Context, workerID string, req *pb.InnerRpcRequest) ([]byte, int32, string) {
+	host := d.hosts[workerID]
 	if host == nil {
 		return nil, int32(codes.NotFound), "unknown worker"
 	}
@@ -132,11 +194,13 @@ func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *devtools.Hos
 		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
 			return nil, int32(codes.InvalidArgument), err.Error()
 		}
-		if d.partial != nil {
-			raw, _ := proto.Marshal(d.partial)
-			return raw, 0, ""
+		var resp *pb.SetDevtoolsResponse
+		var err error
+		if d.set != nil {
+			resp, err = d.set(ctx, workerID, host, &q)
+		} else {
+			resp, err = host.Set(ctx, &q)
 		}
-		resp, err := host.Set(ctx, &q)
 		if err != nil {
 			return nil, int32(codes.InvalidArgument), err.Error()
 		}
@@ -151,14 +215,14 @@ func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *devtools.Hos
 }
 
 func (d *setupWorkerDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
-	host := d.hosts["worker-A"]
-	if host == nil {
-		for _, h := range d.hosts {
-			host = h
+	workerID := "worker-A"
+	if d.hosts[workerID] == nil {
+		for fixtureID := range d.hosts {
+			workerID = fixtureID
 			break
 		}
 	}
-	raw, code, msg := d.callHost(ctx, host, req)
+	raw, code, msg := d.callHost(ctx, workerID, req)
 	if code != 0 {
 		_ = w.SendError(code, msg)
 		return
@@ -167,7 +231,7 @@ func (d *setupWorkerDispatcher) DispatchWith(ctx context.Context, _ channel.Call
 }
 
 func (d *setupWorkerDispatcher) CallInner(ctx context.Context, targetWorkerID string, _ userid.UserID, req *pb.InnerRpcRequest) ([]byte, error) {
-	raw, code, msg := d.callHost(ctx, d.hosts[targetWorkerID], req)
+	raw, code, msg := d.callHost(ctx, targetWorkerID, req)
 	if code != 0 {
 		return nil, &channelwire.RPCError{Code: code, Message: msg}
 	}
@@ -224,29 +288,33 @@ func TestSetupCLI_LocalLifecycleStatusDryRunAndFlags(t *testing.T) {
 	assert.Contains(t, statusText, "fixture@")
 	assert.Contains(t, statusText, "on")
 
-	statusJSON := f.run("setup", "status", "--json").ok(t)
-	var env struct {
-		Data struct {
-			Destinations []struct {
-				Status struct {
-					Status struct {
-						Account  string `json:"account"`
-						Hostname string `json:"hostname"`
-						Terminal struct {
-							State string `json:"state"`
-						} `json:"terminal"`
-						Agents struct {
-							State string `json:"state"`
-						} `json:"agents"`
-					} `json:"status"`
-				} `json:"status"`
-			} `json:"destinations"`
-		} `json:"data"`
+	status := decodeSetupJSONStatus(t, f.run("setup", "status", "--json").ok(t))
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, status.GetTerminal().GetState())
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, status.GetAgents().GetState())
+
+	// The standalone LeapMux command is informational. The conflicting lmx is an issue.
+	external := f
+	externalDir := filepath.Join(f.home, "external-bin")
+	require.NoError(t, os.Mkdir(externalDir, 0o700))
+	extension := filepath.Ext(f.config.CommandSource)
+	external.config.CommandSource = filepath.Join(externalDir, "leapmux"+extension)
+	testutil.WriteExecutable(t, external.config.CommandSource, "#!/bin/sh\nexit 0\n")
+	testutil.WriteExecutable(t, filepath.Join(externalDir, "lmx"+extension), "#!/bin/sh\nexit 1\n")
+	external.config.Getenv = func(name string) string {
+		if name == "PATH" {
+			return externalDir + string(os.PathListSeparator) + f.commandDir
+		}
+		return f.config.Getenv(name)
 	}
-	require.NoError(t, json.Unmarshal(statusJSON, &env))
-	require.Len(t, env.Data.Destinations, 1)
-	assert.Equal(t, "SETUP_CAPABILITY_STATE_ON", env.Data.Destinations[0].Status.Status.Terminal.State)
-	assert.Equal(t, "SETUP_CAPABILITY_STATE_ON", env.Data.Destinations[0].Status.Status.Agents.State)
+	statusMixedNotes := string(external.run("setup", "status").ok(t))
+	assert.Contains(t, statusMixedNotes, "on (1 issue)")
+	status = decodeSetupJSONStatus(t, external.run("setup", "status", "--json").ok(t))
+	notes := status.GetTerminal().GetNotes()
+	require.Len(t, notes, 2)
+	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, notes[0].GetKind())
+	assert.Equal(t, pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_INFO, notes[0].GetSeverity())
+	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, notes[1].GetKind())
+	assert.Equal(t, pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_WARNING, notes[1].GetSeverity())
 
 	// Locally edit a skill, then repair with --force.
 	skillMD := filepath.Join(f.home, ".agents", "skills", "leapmux", "SKILL.md")
@@ -266,20 +334,33 @@ func TestSetupCLI_LocalLifecycleStatusDryRunAndFlags(t *testing.T) {
 	assert.Contains(t, string(restored), "name: leapmux")
 
 	// Turn agents off only; terminal stays ON.
-	require.NoError(t, os.WriteFile(skillMD, []byte("second edit"), 0o600))
+	edited := []byte("# edited before removal\n")
+	require.NoError(t, os.WriteFile(skillMD, edited, 0o600))
 	forced := f.run("setup", "agents", "--off", "--force", "--yes", "--json").ok(t)
-	assert.Contains(t, string(forced), "backup_path")
+	var removal pb.SetDevtoolsResponse
+	require.NoError(t, protojson.Unmarshal(decodeSetupJSONDestination(t, forced).Result, &removal))
+	var skillRemovals []*pb.SetupPlannedChange
+	for _, change := range removal.GetChanges() {
+		if change.GetCapability() == pb.SetupCapability_SETUP_CAPABILITY_AGENTS && slices.Contains(change.GetPaths(), skillMD) {
+			skillRemovals = append(skillRemovals, change)
+		}
+	}
+	require.Len(t, skillRemovals, 1)
+	backupPath := skillRemovals[0].GetBackupPath()
+	require.NotEmpty(t, backupPath)
+	assert.True(t, filepath.IsAbs(backupPath), backupPath)
+	saved, err := os.ReadFile(filepath.Join(backupPath, filepath.Base(skillMD)))
+	require.NoError(t, err)
+	assert.Equal(t, edited, saved)
 	assert.NoFileExists(t, skillMD)
-	statusAfterOff := f.run("setup", "status", "--json").ok(t)
-	require.NoError(t, json.Unmarshal(statusAfterOff, &env))
-	assert.Equal(t, "SETUP_CAPABILITY_STATE_ON", env.Data.Destinations[0].Status.Status.Terminal.State)
-	assert.Equal(t, "SETUP_CAPABILITY_STATE_OFF", env.Data.Destinations[0].Status.Status.Agents.State)
+	statusAfterOff := decodeSetupJSONStatus(t, f.run("setup", "status", "--json").ok(t))
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, statusAfterOff.GetTerminal().GetState())
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, statusAfterOff.GetAgents().GetState())
 
 	// Turn terminal off as well.
 	f.run("setup", "terminal", "--off", "--yes").ok(t)
-	statusAllOff := f.run("setup", "status", "--json").ok(t)
-	require.NoError(t, json.Unmarshal(statusAllOff, &env))
-	assert.Equal(t, "SETUP_CAPABILITY_STATE_OFF", env.Data.Destinations[0].Status.Status.Terminal.State)
+	statusAllOff := decodeSetupJSONStatus(t, f.run("setup", "status", "--json").ok(t))
+	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, statusAllOff.GetTerminal().GetState())
 }
 
 func TestSetupCLI_InteractivePromptDefaults(t *testing.T) {
@@ -306,24 +387,6 @@ func TestSetupCLI_InteractivePromptDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Contains(t, out.String(), "Turn both off? [y/N]")
-	fixture := newSetupFixture(t)
-	on := true
-	calls := 0
-	for _, preview := range []*setupDestinationResult{
-		{Offline: true}, {Error: "failed"}, {Result: &pb.SetDevtoolsResponse{ApplyError: "blocked", Status: &pb.DevtoolsStatus{DestinationId: "blocked"}}}, {Result: &pb.SetDevtoolsResponse{}}, {Result: &pb.SetDevtoolsResponse{Status: &pb.DevtoolsStatus{DestinationId: "earlier"}}},
-	} {
-		applySetupPreview(setupDestination{host: fixture.host()}, preview, func(d setupDestination, dry bool, expected string) *setupDestinationResult {
-			calls++
-			assert.False(t, dry)
-			require.Equal(t, "earlier", expected)
-			_, err := setupSet(t.Context(), d, &pb.SetDevtoolsRequest{Agents: &on, ExpectedDestinationId: expected})
-			require.ErrorIs(t, err, devtools.ErrInvalidArgument)
-			return nil
-		})
-	}
-	assert.Equal(t, 1, calls)
-	assert.NoDirExists(t, filepath.Join(fixture.home, ".agents", "skills"))
-
 }
 
 func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
@@ -392,6 +455,51 @@ func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
 	assert.Contains(t, stOut.Stdout, ephemeralID)
 	assert.Contains(t, stOut.Stdout, offlineID)
 	assert.Contains(t, stOut.Stdout, "offline")
+}
+
+func TestSetupCLI_AllWorkersFanOutReportsApplicationFailure(t *testing.T) {
+	const onlineID, failedID = "worker-A", "worker-restore-failure"
+	successful, failed := newSetupFixture(t), newSetupFixture(t)
+	successful.config.WorkerID, failed.config.WorkerID = onlineID, failedID
+	failedHost := failed.host()
+	status, err := failedHost.Get(t.Context(), &pb.GetDevtoolsRequest{})
+	require.NoError(t, err)
+	st := status.GetStatus()
+	st.Terminal = &pb.SetupCapabilityStatus{State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE}
+	st.Agents = &pb.SetupCapabilityStatus{State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE}
+	recovery := &pb.SetupRestoreFailure{
+		SourcePath:      filepath.Join(failed.home, "backups", "leapmux"),
+		DestinationPath: filepath.Join(failed.home, ".agents", "skills", "leapmux"),
+		Instruction:     "Copy the backup to the original path.",
+	}
+	disp := &setupWorkerDispatcher{
+		hosts: map[string]*devtools.Host{onlineID: successful.host(), failedID: failedHost},
+		set: func(ctx context.Context, workerID string, host *devtools.Host, req *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error) {
+			if workerID == failedID {
+				return &pb.SetDevtoolsResponse{
+					Status:          st,
+					ApplyError:      "Could not restore the skill.",
+					RestoreFailures: []*pb.SetupRestoreFailure{recovery},
+				}, nil
+			}
+			return host.Set(ctx, req)
+		},
+	}
+	hub := &recordingHub{workers: []*pb.Worker{
+		{Id: failedID, Online: true, RegisteredBy: "u-spawn"},
+		{Id: onlineID, Online: true, RegisteredBy: "u-spawn"},
+	}}
+	startSpawnIPC(t, hub, disp, func(r *controlipc.Router) { r.CrossWorker = disp })
+
+	out := runControlText(t, "setup", "agents", "--all-workers", "--yes")
+	require.Equal(t, cli.ExitFailure, out.Code, out.Stdout+out.Stderr)
+	assert.Regexp(t, "(?m)^"+onlineID+" .* · [1-9][0-9]* changes?$", out.Stdout)
+	assert.FileExists(t, filepath.Join(successful.home, ".agents", "skills", "leapmux", "SKILL.md"))
+	assert.Contains(t, out.Stdout, failedID)
+	assert.Contains(t, out.Stdout, "Could not restore the skill.")
+	assert.Contains(t, out.Stdout, recovery.GetInstruction())
+	assert.Contains(t, out.Stdout, recovery.GetSourcePath())
+	assert.Contains(t, out.Stdout, recovery.GetDestinationPath())
 }
 
 func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
@@ -498,7 +606,12 @@ func TestSetupReportFailures(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	require.Error(t, report.RenderText(f))
 	hub := &recordingHub{workers: []*pb.Worker{{Id: "worker-A", Online: true, RegisteredBy: "u-spawn"}}}
-	disp := &setupWorkerDispatcher{hosts: map[string]*devtools.Host{"worker-A": newSetupFixture(t).host()}, partial: partial}
+	disp := &setupWorkerDispatcher{
+		hosts: map[string]*devtools.Host{"worker-A": newSetupFixture(t).host()},
+		set: func(context.Context, string, *devtools.Host, *pb.SetDevtoolsRequest) (*pb.SetDevtoolsResponse, error) {
+			return partial, nil
+		},
+	}
 	startSpawnIPC(t, hub, disp, func(r *controlipc.Router) { r.CrossWorker = disp })
 	out := runControlText(t, "setup", "--worker", "worker-A", "--yes")
 	assert.Equal(t, cli.ExitFailure, out.Code)

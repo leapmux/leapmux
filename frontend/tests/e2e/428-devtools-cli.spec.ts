@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import process from 'node:process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { elevatedAdminSessionViaAPI } from './helpers/api'
@@ -13,8 +14,22 @@ interface DevtoolsStatusJSON {
   destination_id?: string
   worker_id?: string
   home?: string
-  terminal?: { state?: string, cli_bin_dir?: string, cli_commands?: Array<{ command: string, state: string }>, notes?: Array<{ id: string, kind: string }> }
-  agents?: { state?: string, skill_health?: { current?: number }, installed_skills?: number, total_skills?: number, notes?: Array<{ id: string, kind: string }> }
+  backup_directory?: string
+  terminal?: {
+    state?: string
+    cli_bin_dir?: string
+    cli_commands?: Array<{ command: string, state: string }>
+    shells?: Array<{ profile_path: string }>
+    notes?: Array<{ id: string, kind: string }>
+  }
+  agents?: {
+    state?: string
+    skill_targets?: string[]
+    skill_health?: { current?: number }
+    installed_skills?: number
+    total_skills?: number
+    notes?: Array<{ id: string, kind: string }>
+  }
 }
 
 interface SetupCLIEnvelope {
@@ -42,12 +57,39 @@ test.describe('developer tools CLI', () => {
   test('previews, installs, inspects, turns off, and forces local setup', setupFixtureRequired, async () => {
     const home = join(createTestDirectory('devtools-local-'), 'home')
 
-    // Dry run makes zero disk changes.
+    const beforePreview = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, ['setup', 'status', '--json']))
+    const before = beforePreview.destinations[0]!.status!.status!
+    const terminal = before.terminal!
+    expect(terminal.state).toBe('SETUP_CAPABILITY_STATE_OFF')
+    expect(before.agents?.state).toBe('SETUP_CAPABILITY_STATE_OFF')
+    const windows = process.platform === 'win32'
+    const defaultProfile = fixturePath(windows
+      ? join(home, 'Documents', 'PowerShell', 'profile.ps1')
+      : join(home, '.zshrc'))
+    const profilePaths = terminal.shells!.map(shell => fixturePath(shell.profile_path))
+    expect(profilePaths).toContain(defaultProfile)
+    mkdirSync(dirname(defaultProfile), { recursive: true })
+    writeFileSync(defaultProfile, '# Existing user startup configuration\n')
+    const readProfiles = () => profilePaths.map(path => lstatSync(path, { throwIfNoEntry: false })
+      ? readFileSync(path)
+      : undefined)
+    const profiles = readProfiles()
+    const commandPaths = ['leapmux', 'lmx'].map(command => fixturePath(join(terminal.cli_bin_dir!, windows
+      ? `${command}.exe`
+      : command)))
+    const statePath = fixturePath(join(dirname(before.backup_directory!), 'state.json'))
+    const skillPath = fixturePath(join(home, '.agents', 'skills', 'leapmux', 'SKILL.md'))
+
     const dry = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, ['setup', '--dry-run', '--json']))
     expect(dry.dry_run).toBe(true)
     expect(dry.destinations).toHaveLength(1)
-    const skillPath = fixturePath(join(home, '.agents', 'skills', 'leapmux', 'SKILL.md'))
-    expect(existsSync(skillPath)).toBe(false)
+    expect(dry.destinations[0]!.result?.terminal_configured).toBeFalsy()
+    for (const path of [...commandPaths, statePath, skillPath])
+      expect(lstatSync(path, { throwIfNoEntry: false }), path).toBeUndefined()
+    expect(readProfiles()).toEqual(profiles)
+    const afterPreview = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, ['setup', 'status', '--json']))
+    expect(afterPreview.destinations[0]!.status?.status?.terminal?.state).toBe('SETUP_CAPABILITY_STATE_OFF')
+    expect(afterPreview.destinations[0]!.status?.status?.agents?.state).toBe('SETUP_CAPABILITY_STATE_OFF')
 
     // Turn on both capabilities.
     const applied = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, ['setup', '--yes', '--json']))
@@ -64,8 +106,14 @@ test.describe('developer tools CLI', () => {
     const inspected = status.destinations[0]!.status!.status!
     expect(inspected.terminal?.cli_commands?.map(c => c.command)).toEqual(['leapmux', 'lmx'])
     expect(inspected.terminal?.cli_commands?.every(c => c.state === 'SETUP_CLI_COMMAND_STATE_CURRENT')).toBe(true)
-    expect(inspected.agents?.skill_health?.current).toBeGreaterThanOrEqual(inspected.agents!.total_skills!)
-    expect(dry.destinations[0]!.result?.terminal_configured).toBeFalsy()
+    const fixtureHome = fixturePath(realpathSync.native(home))
+    const skillRoots = ['.agents', '.claude'].map(target => fixturePath(join(fixtureHome, target, 'skills')))
+    expect(inspected.agents?.skill_targets?.map(fixturePath).sort()).toEqual(skillRoots)
+    const totalSkills = inspected.agents!.total_skills!
+    expect(totalSkills).toBeGreaterThan(0)
+    expect(inspected.agents?.skill_health?.current).toBe(totalSkills * skillRoots.length)
+    for (const root of skillRoots)
+      expect(existsSync(fixturePath(join(root, 'leapmux', 'SKILL.md')))).toBe(true)
     expect(applied.destinations[0]!.result?.terminal_configured).toBe(true)
     writeFileSync(skillPath, 'local change')
     const repair = await runDevtoolsCLI(home, ['setup', 'agents', '--force', '--yes'])

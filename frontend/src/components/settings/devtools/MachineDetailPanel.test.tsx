@@ -1,6 +1,7 @@
 import type { SetupMachine } from '~/api/devtools'
 import { create } from '@bufbuild/protobuf'
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   SetupCapability,
@@ -10,6 +11,7 @@ import {
   SetupShell,
   SetupSkillDiffSchema,
 } from '~/generated/proto/leapmux/v1/setup_pb'
+import { deferred } from '~/test-support/async'
 import { setupHost } from '~/test-support/devtools'
 import { MachineDetailPanel } from './MachineDetailPanel'
 
@@ -136,7 +138,7 @@ describe('MachineDetailPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add it back' }))
     expect(onResolveNote).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'shell:zsh:1' }),
-    ])
+    ], expect.any(HTMLButtonElement))
 
     // Click [ View diff ] on SKILL_EDITED note -> loads and renders SetupDiffView inline with file header.
     fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
@@ -154,14 +156,14 @@ describe('MachineDetailPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reset (saves backup)' }))
     expect(onResolveNote).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'skill:agents:leapmux' }),
-    ])
+    ], expect.any(HTMLButtonElement))
 
     // ConfirmButton for CLI conflict.
     fireEvent.click(screen.getByRole('button', { name: 'Replace with bundled' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm replace (saves backup)' }))
     expect(onResolveNote).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'cli:leapmux' }),
-    ])
+    ], expect.any(HTMLButtonElement))
   })
 
   it('shows inline error when diffSkills fails and omits Reset to bundled when canResolve is false', async () => {
@@ -262,12 +264,27 @@ describe('MachineDetailPanel', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
-  it('aborts in-flight diff on unmount, renders empty-diff message, and shows unavailableReason when state is ON', async () => {
-    let capturedSignal: AbortSignal | undefined
-    const onLoadDiff = vi.fn().mockImplementation((_note, signal: AbortSignal) => {
-      capturedSignal = signal
-      return Promise.resolve([])
-    })
+  it('reports a missing diff and aborts an outstanding retry on unmount', async () => {
+    const aborted = vi.fn()
+    const onLoadDiff = vi.fn().mockResolvedValueOnce([]).mockImplementationOnce((_note, signal: AbortSignal) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        aborted()
+        reject(signal.reason)
+      }, { once: true })
+    }))
+    const note = {
+      id: 'skill:agents:leapmux',
+      capability: SetupCapability.AGENTS,
+      severity: SetupNoteSeverity.WARNING,
+      kind: SetupNoteKind.SKILL_EDITED,
+      title: 'Edited skill',
+      message: 'Local edits exist.',
+      skillName: 'leapmux',
+      skillTarget: 'agents',
+      canDiff: true,
+      path: '/home/dev/.agents/skills/leapmux/SKILL.md',
+      canResolve: true,
+    }
     const machine: SetupMachine = {
       route: 'desktop',
       label: 'This computer',
@@ -285,19 +302,9 @@ describe('MachineDetailPanel', () => {
           capability: SetupCapability.AGENTS,
           state: SetupCapabilityState.ON,
           notes: [
-            {
-              id: 'skill:agents:leapmux',
-              capability: SetupCapability.AGENTS,
-              severity: SetupNoteSeverity.WARNING,
-              kind: SetupNoteKind.SKILL_EDITED,
-              title: 'Edited skill',
-              message: 'Local edits exist.',
-              skillName: 'leapmux',
-              skillTarget: 'agents',
-              canDiff: true,
-              path: '/home/dev/.agents/skills/leapmux/SKILL.md',
-              canResolve: true,
-            },
+            note,
+            { ...note, id: 'missing-target', skillTarget: '' },
+            { ...note, id: 'missing-name', skillName: '' },
           ],
         },
       }),
@@ -315,13 +322,179 @@ describe('MachineDetailPanel', () => {
     ))
 
     expect(screen.getByText('No persistent CLI binary in this session.')).toBeInTheDocument()
+    for (const id of ['missing-target', 'missing-name']) {
+      expect(within(screen.getByTestId(`setup-note-${id}`)).queryByRole('button', { name: 'View diff' })).not.toBeInTheDocument()
+    }
+    expect(onLoadDiff).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
     await screen.findByText(/Refresh to check again/)
-    expect(capturedSignal).toBeInstanceOf(AbortSignal)
-    expect(capturedSignal?.aborted).toBe(false)
     fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    expect(onLoadDiff).toHaveBeenCalledTimes(2)
+    expect(aborted).not.toHaveBeenCalled()
     unmount()
-    expect(capturedSignal?.aborted).toBe(true)
+    expect(aborted).toHaveBeenCalledOnce()
+  })
+
+  it('presents unavailable reasons quietly when an open panel receives an unavailable result', () => {
+    const original = setupHost('studio')
+    const unavailable = setupHost('studio', {
+      terminal: { state: SetupCapabilityState.UNAVAILABLE, unavailableReason: 'Couldn’t read settings. Refresh to check again.' },
+      agents: { state: SetupCapabilityState.UNAVAILABLE, unavailableReason: 'Couldn’t read settings. Refresh to check again.' },
+    })
+    const [status, setStatus] = createSignal(original)
+    render(() => (
+      <MachineDetailPanel
+        machine={{
+          route: 'desktop',
+          label: 'Studio',
+          online: true,
+          loading: false,
+          os: 'linux',
+          status: status(),
+        }}
+        isNoteResolving={() => false}
+        onRefresh={vi.fn()}
+        onResolveNotes={vi.fn()}
+        onLoadDiff={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ))
+
+    const panel = screen.getByRole('region', { name: 'Details for Studio' })
+    setStatus(unavailable)
+    expect(screen.getByRole('region', { name: 'Details for Studio' })).toBe(panel)
+    expect(within(panel).getByText('Terminal unavailable:')).toBeInTheDocument()
+    expect(within(panel).getByText('Coding agents unavailable:')).toBeInTheDocument()
+    expect(within(panel).getAllByText(unavailable.terminal!.unavailableReason)).toHaveLength(2)
+    expect(within(panel).queryAllByRole('alert')).toHaveLength(0)
+  })
+
+  it.each([
+    { canDiff: false },
+    { skillName: '' },
+    { skillTarget: '' },
+    { path: '' },
+    { skillTarget: 'other' },
+  ])('cancels a pending diff when the same note changes its diff fields (%o)', async (changes) => {
+    const note = {
+      id: 'skill:agents:leapmux',
+      path: '/home/dev/.agents/skills/leapmux/SKILL.md',
+      skillName: 'leapmux',
+      skillTarget: 'agents',
+      severity: SetupNoteSeverity.WARNING,
+      kind: SetupNoteKind.SKILL_EDITED,
+      canResolve: true,
+      canDiff: true,
+    }
+    const hostWithNote = (current: typeof note) => setupHost('studio', {
+      agents: {
+        state: SetupCapabilityState.ON,
+        notes: [current],
+      },
+    })
+    const [status, setStatus] = createSignal(hostWithNote(note))
+    const pending = deferred<ReturnType<typeof create<typeof SetupSkillDiffSchema>>[]>()
+    const onLoadDiff = vi.fn((_note, _signal: AbortSignal) => pending.promise)
+    render(() => (
+      <MachineDetailPanel
+        machine={{
+          route: 'desktop',
+          label: 'Studio',
+          os: 'linux',
+          online: true,
+          loading: false,
+          status: status(),
+        }}
+        isNoteResolving={() => false}
+        onRefresh={vi.fn()}
+        onResolveNotes={vi.fn()}
+        onLoadDiff={onLoadDiff}
+        onClose={vi.fn()}
+      />
+    ))
+
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    const signal = onLoadDiff.mock.calls[0]?.[1]
+    expect(signal?.aborted).toBe(false)
+    setStatus(hostWithNote({
+      ...note,
+      ...changes,
+    }))
+    pending.resolve([
+      create(SetupSkillDiffSchema, {
+        target: note.skillTarget,
+        name: note.skillName,
+        path: note.path,
+        state: 'modified',
+        files: [
+          { relativeFile: 'SKILL.md', unifiedDiff: '--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1 +1 @@\n-old\n+new\n' },
+        ],
+      }),
+    ])
+    await pending.promise
+    expect(screen.queryByRole('region', { name: 'File diff for SKILL.md' })).not.toBeInTheDocument()
+    expect(signal?.aborted).toBe(true)
+
+    setStatus(hostWithNote(note))
+    expect(screen.getByRole('button', { name: 'View diff' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('region', { name: 'File diff for SKILL.md' })).not.toBeInTheDocument()
+  })
+
+  it('keeps focus on a second note after an independent repair updates the same panel', async () => {
+    const note = (id: string, title = id) => ({
+      id,
+      title,
+      severity: SetupNoteSeverity.WARNING,
+      kind: SetupNoteKind.CLI_MISSING,
+      canResolve: true,
+    })
+    const hostWithNotes = (current: ReturnType<typeof note>[]) => setupHost('studio', {
+      terminal: { state: SetupCapabilityState.ON, notes: current },
+    })
+    const [status, setStatus] = createSignal(hostWithNotes([
+      note('first'),
+      note('second'),
+    ]))
+    const pending = deferred<ReturnType<typeof note>[]>()
+    const onResolveNotes = vi.fn().mockImplementationOnce(async () => setStatus(hostWithNotes(await pending.promise)))
+    render(() => (
+      <MachineDetailPanel
+        machine={{
+          route: 'desktop',
+          label: 'Studio',
+          os: 'linux',
+          online: true,
+          loading: false,
+          status: status(),
+        }}
+        isNoteResolving={() => false}
+        onRefresh={vi.fn()}
+        onResolveNotes={onResolveNotes}
+        onLoadDiff={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ))
+
+    const first = within(screen.getByTestId('setup-note-first')).getByRole('button', { name: 'Fix' })
+    const second = within(screen.getByTestId('setup-note-second')).getByRole('button', { name: 'Fix' })
+    first.focus()
+    fireEvent.click(first)
+    expect(onResolveNotes).toHaveBeenCalledWith([
+      expect.objectContaining({ id: 'first' }),
+    ], first)
+    second.focus()
+    expect(second).toHaveFocus()
+
+    pending.resolve([
+      note('second', 'Still missing after repair'),
+    ])
+    await screen.findByText('Still missing after repair')
+    expect(first).not.toBeInTheDocument()
+    expect(second).toHaveFocus()
+    fireEvent.click(second)
+    expect(onResolveNotes).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: 'second', title: 'Still missing after repair' }),
+    ], second)
   })
 
   it('verifies the exact unmanaged copy before explaining an empty diff', async () => {

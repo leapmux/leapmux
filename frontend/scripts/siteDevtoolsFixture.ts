@@ -101,7 +101,7 @@ const machines: SetupMachine[] = [
   {
     route: linux.workerId,
     workerId: linux.workerId,
-    label: `Linux build · ${linux.account}@${linux.hostname}`,
+    label: 'Linux build',
     os: linux.os,
     online: true,
     loading: false,
@@ -110,13 +110,22 @@ const machines: SetupMachine[] = [
   {
     route: windows.workerId,
     workerId: windows.workerId,
-    label: `Windows build · ${windows.account}@${windows.hostname}`,
+    label: 'Windows build',
     os: windows.os,
     online: true,
     loading: false,
     status: windows,
   },
 ]
+
+export const workerInfoStore = {
+  workerInfo(workerId: string) {
+    const machine = machines.find(row => row.workerId === workerId)
+    return machine
+      ? { name: machine.label, os: machine.os }
+      : null
+  },
+}
 
 export async function inspectMachine(machine: SetupMachine) {
   return machine

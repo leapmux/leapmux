@@ -90,41 +90,51 @@ func replaceWindowsLockedBinary(old ManagedCLIEntry, staged string) (*ManagedCLI
 	return aside, nil
 }
 
-func stageCLIBinaryCopy(source, tmp string) (ManagedCLIEntry, error) {
+func stageCLIBinaryCopy(source, tmp string) error {
 	src, err := openImage(source)
 	if err != nil {
-		return ManagedCLIEntry{}, err
+		return err
 	}
 	defer func() { _ = src.Close() }()
-	if err := execfile.CreateExclusive(tmp, 0o755, func(w io.Writer) error {
+	return execfile.CreateExclusive(tmp, 0o755, func(w io.Writer) error {
 		_, err := io.Copy(w, src)
 		return err
-	}); err != nil {
-		return ManagedCLIEntry{}, err
-	}
-	staged, err := verifiedImage(tmp)
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-	return staged, err
+	})
 }
 
-func installCLIBinary(bin, name, source string, old ManagedCLIEntry) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+func installCLIBinary(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+	return installCLIBinaryWithVerifier(bin, name, source, old, requireVacant, verifiedImage)
+}
+
+func installCLIBinaryWithVerifier(bin, name, source string, old ManagedCLIEntry, requireVacant bool, verifyImage func(string) (ManagedCLIEntry, error)) (ManagedCLIEntry, *ManagedCLIEntry, error) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return ManagedCLIEntry{}, nil, err
 	}
 	dest := filepath.Join(bin, commandFilename(name))
 	tmp := filepath.Join(bin, ".leapmux-bin-"+uuid.NewString()+".tmp")
-	entry, err := stageCLIBinaryCopy(source, tmp)
+	if err := stageCLIBinaryCopy(source, tmp); err != nil {
+		return ManagedCLIEntry{}, nil, err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	entry, err := verifyImage(tmp)
+	if errors.Is(err, setupfs.ErrWindowsIdentityUnsupported) {
+		// Publish into a free slot without claiming ownership.
+		return ManagedCLIEntry{}, nil, atomicfile.RenameNoReplace(tmp, dest)
+	}
 	if err != nil {
 		return ManagedCLIEntry{}, nil, err
 	}
 	entry.Path = dest
+	if requireVacant {
+		if err := atomicfile.RenameNoReplace(tmp, dest); err != nil {
+			return ManagedCLIEntry{}, nil, err
+		}
+		return entry, nil, nil
+	}
 	err = os.Rename(tmp, dest)
 	if err == nil {
 		return entry, nil, nil
 	}
-	defer func() { _ = os.Remove(tmp) }()
 	if isWindowsLockedError(err) && old.Path == dest {
 		retired, err := replaceWindowsLockedBinary(old, tmp)
 		return entry, retired, err
@@ -156,7 +166,7 @@ func cleanupRetiredCLI(bin string, before []ManagedCLIEntry, state *AccountState
 		}
 		owned, err := ownsCommand(entry)
 		if err != nil {
-			return errors.Is(err, os.ErrNotExist)
+			return errors.Is(err, os.ErrNotExist) || errors.Is(err, setupfs.ErrWindowsLinkCountMismatch)
 		}
 		if !owned {
 			return true

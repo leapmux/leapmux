@@ -10,14 +10,14 @@ import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { flavorFromOs, tildify } from '~/lib/paths'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './Devtools.css'
-import { formatMachineOS, isReplacement, repairPlan, selectionKey, skillSummary, verifiedMachine } from './repair'
+import { capabilityLabels, formatMachineOS, isReplacement, repairPlan, selectionKey, skillSummary, verifiedMachine } from './repair'
 import { SetupDiffView } from './SetupDiffView'
 
 export interface MachineDetailPanelProps {
   machine: SetupMachine
   isNoteResolving: (noteId: string) => boolean
   onRefresh: () => void
-  onResolveNotes: (notes: SetupNote[]) => void
+  onResolveNotes: (notes: SetupNote[], button: HTMLButtonElement) => void
   onLoadDiff: (note: SetupNote, signal: AbortSignal) => Promise<SetupSkillDiff[]>
   onClose: () => void
 }
@@ -29,14 +29,18 @@ interface DiffState {
   error?: string | undefined
 }
 
-export function RepairButton(props: { machine: SetupMachine, notes: SetupNote[], disabled: boolean, onResolve: (notes: SetupNote[]) => void, section?: boolean }) {
+export function RepairButton(props: { machine: SetupMachine, notes: SetupNote[], disabled: boolean, onResolve: MachineDetailPanelProps['onResolveNotes'], section?: boolean }) {
   const count = () => props.notes.filter(isReplacement).length
+  const resolve = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+    if (!props.disabled)
+      props.onResolve(props.notes, event.currentTarget)
+  }
   const label = () => props.section ? 'Replace all skills' : 'Fix'
   return (
     <Show keyed when={props.notes.length && selectionKey(props.machine, props.notes)}>
       {_key => (
-        <Show when={count()} fallback={<button type="button" class="outline" disabled={props.disabled} onClick={() => props.onResolve(props.notes)}>Fix</button>}>
-          <ConfirmButton class="outline" disabled={props.disabled} confirmLabel="Confirm fix (saves backups)" onClick={() => props.onResolve(props.notes)}>
+        <Show when={count()} fallback={<button type="button" class="outline" aria-disabled={props.disabled} onClick={resolve}>Fix</button>}>
+          <ConfirmButton class="outline" aria-disabled={props.disabled} confirmLabel="Confirm fix (saves backups)" onClick={resolve}>
             {`${label()} (${count()})`}
           </ConfirmButton>
         </Show>
@@ -58,45 +62,65 @@ function commandState(state: SetupCliCommandState) {
 
 export function MachineDetailPanel(props: MachineDetailPanelProps) {
   const [expandedLines, setExpandedLines] = createSignal<Record<string, boolean>>({})
-  const [diffByNote, setDiffByNote] = createSignal<Record<string, DiffState>>({})
+  const [diffByKey, setDiffByKey] = createSignal<Record<string, DiffState>>({})
   const diffControllers = new Map<string, AbortController>()
-  let disposed = false
 
-  function abortDiff(noteId: string) {
-    const existing = diffControllers.get(noteId)
+  function abortDiff(key: string) {
+    const existing = diffControllers.get(key)
     if (existing) {
       existing.abort()
-      diffControllers.delete(noteId)
+      diffControllers.delete(key)
     }
   }
 
   onCleanup(() => {
-    disposed = true
     for (const c of diffControllers.values())
       c.abort()
     diffControllers.clear()
   })
 
   const status = () => props.machine.status
-  const allNotes = (): SetupNote[] => [
-    ...(status()?.terminal?.notes ?? []),
-    ...(status()?.agents?.notes ?? []),
-  ]
+  function diffKey(note: SetupNote) {
+    const machine = props.machine
+    if (!note.canDiff || !note.skillName || !note.skillTarget || !note.path || !verifiedMachine(machine))
+      return
+    return JSON.stringify([
+      machine.route,
+      machine.status?.destinationId,
+      machine.status?.workerId,
+      note.id,
+      note.kind,
+      note.path,
+      note.skillTarget,
+      note.skillName,
+    ])
+  }
 
-  // Prune stale diff state and abort in-flight loads when notes disappear.
-  createEffect(() => {
-    const ids = allNotes().map(n => n.id)
-    const activeIds = new Set(ids)
-    for (const noteId of Array.from(diffControllers.keys())) {
-      if (!activeIds.has(noteId))
-        abortDiff(noteId)
+  const activeDiffKeys = createMemo(() => {
+    const keys = new Set<string>()
+    for (const notes of [status()?.terminal?.notes, status()?.agents?.notes]) {
+      for (const note of notes ?? []) {
+        const key = diffKey(note)
+        if (key)
+          keys.add(key)
+      }
     }
-    setDiffByNote((prev) => {
+    return keys
+  })
+
+  // Cancel and prune diffs when the inspected copy or access to it changes.
+  createEffect(() => {
+    const activeKeys = activeDiffKeys()
+    for (const key of diffControllers.keys()) {
+      if (!activeKeys.has(key))
+        abortDiff(key)
+    }
+    setDiffByKey((prev) => {
       let changed = false
       const next: Record<string, DiffState> = {}
-      for (const [id, state] of Object.entries(prev)) {
-        if (activeIds.has(id))
-          next[id] = state
+      for (const [key, state] of Object.entries(prev)) {
+        if (activeKeys.has(key))
+          next[key] = state
         else
           changed = true
       }
@@ -115,47 +139,49 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
   }
 
   async function toggleDiff(note: SetupNote) {
-    if (!note.canDiff || !note.skillName || !note.skillTarget)
+    const key = diffKey(note)
+    if (!key)
       return
-    const existing = diffByNote()[note.id]
+    const existing = diffByKey()[key]
     if (existing?.open && !existing.error) {
-      abortDiff(note.id)
-      setDiffByNote(prev => ({
+      abortDiff(key)
+      setDiffByKey(prev => ({
         ...prev,
-        [note.id]: { ...existing, loading: false, open: false },
+        [key]: { ...existing, loading: false, open: false },
       }))
       return
     }
-    abortDiff(note.id)
+    abortDiff(key)
     const controller = new AbortController()
-    diffControllers.set(note.id, controller)
-    setDiffByNote(prev => ({
+    diffControllers.set(key, controller)
+    const stale = () => controller.signal.aborted || !activeDiffKeys().has(key)
+    setDiffByKey(prev => ({
       ...prev,
-      [note.id]: { loading: true, open: true, diffs: [] },
+      [key]: { loading: true, open: true, diffs: [] },
     }))
     try {
       const diffs = await props.onLoadDiff(note, controller.signal)
-      if (disposed || controller.signal.aborted)
+      if (stale())
         return
       const diff = diffs[0]
       const expected = note.kind === SetupNoteKind.SKILL_UNMANAGED
         ? 'unmanaged'
         : 'modified'
-      if (diffs.length !== 1 || !diff || !note.path || diff.path !== note.path || diff.target !== note.skillTarget
+      if (diffs.length !== 1 || !diff || diff.path !== note.path || diff.target !== note.skillTarget
         || diff.name !== note.skillName || diff.state !== expected || (!diff.files.length && expected !== 'unmanaged')) {
         throw new Error('This copy changed. Refresh to check again.')
       }
-      setDiffByNote(prev => ({
+      setDiffByKey(prev => ({
         ...prev,
-        [note.id]: { loading: false, open: true, diffs },
+        [key]: { loading: false, open: true, diffs },
       }))
     }
     catch (err) {
-      if (disposed || controller.signal.aborted || isAbortError(err))
+      if (stale() || isAbortError(err))
         return
-      setDiffByNote(prev => ({
+      setDiffByKey(prev => ({
         ...prev,
-        [note.id]: {
+        [key]: {
           loading: false,
           open: true,
           diffs: [],
@@ -164,8 +190,8 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       }))
     }
     finally {
-      if (diffControllers.get(note.id) === controller)
-        diffControllers.delete(note.id)
+      if (diffControllers.get(key) === controller)
+        diffControllers.delete(key)
     }
   }
 
@@ -180,69 +206,98 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
   }
 
   function renderNotes(cap: CapabilityKey) {
-    const eligible = createMemo(() => new Set(repairPlan(props.machine, cap).notes))
+    const notesById = createMemo(() => new Map(status()?.[cap]?.notes.map(note => [note.id, note])))
+    const eligible = createMemo(() => new Set(repairPlan(props.machine, cap).notes.map(note => note.id)))
+    const noteIds = () => Array.from(notesById().keys())
     return (
-      <For each={status()?.[cap]?.notes}>
-        {(note) => {
-          const diff = () => diffByNote()[note.id]
-          const busy = () => props.isNoteResolving(note.id)
-          const edited = note.kind === SetupNoteKind.SKILL_EDITED
-          const line = note.kind === SetupNoteKind.LINE_REMOVED
-          const resolve = () => props.onResolveNotes([note])
-          return (
-            <div class={styles.noteCard} data-testid={`setup-note-${note.id}`}>
-              <strong>{note.title}</strong>
-              <Show when={note.path}><code class={styles.metadata}>{short(note.path)}</code></Show>
-              <Show when={note.message}><div>{note.message}</div></Show>
-              <Show when={note.kind === SetupNoteKind.PROFILE_MANUAL && note.manualLine}><CommandSnippet command={note.manualLine} /></Show>
-              <div class={styles.noteActions}>
-                <Show when={note.canDiff && note.skillTarget && note.skillName && verifiedMachine(props.machine)}>
-                  <button type="button" class="outline" aria-expanded={Boolean(diff()?.open)} aria-controls={`diff-${note.id}`} onClick={() => void toggleDiff(note)}>
-                    {diff()?.open && !diff()?.error
-                      ? 'Hide diff'
-                      : 'View diff'}
-                  </button>
-                </Show>
-                <Show when={eligible().has(note)}>
-                  <Show
-                    when={isReplacement(note)}
-                    fallback={(
-                      <button type="button" class="outline" disabled={busy()} onClick={resolve}>
-                        {line
-                          ? (busy()
-                              ? 'Adding…'
-                              : 'Add it back')
-                          : 'Fix'}
+      <For each={noteIds()}>
+        {id => (
+          <Show when={notesById().get(id)}>
+            {(note) => {
+              const key = createMemo(() => diffKey(note()))
+              const diff = () => {
+                const currentKey = key()
+                return currentKey
+                  ? diffByKey()[currentKey]
+                  : undefined
+              }
+              const busy = () => props.isNoteResolving(id)
+              const edited = () => note().kind === SetupNoteKind.SKILL_EDITED
+              const line = () => note().kind === SetupNoteKind.LINE_REMOVED
+              const resolve = (event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+                if (!busy()) {
+                  props.onResolveNotes([
+                    note(),
+                  ], event.currentTarget)
+                }
+              }
+              return (
+                <div class={styles.noteCard} data-testid={`setup-note-${id}`}>
+                  <strong>{note().title}</strong>
+                  <Show when={note().path}><code class={styles.metadata}>{short(note().path)}</code></Show>
+                  <Show when={note().message}><div>{note().message}</div></Show>
+                  <Show when={note().kind === SetupNoteKind.PROFILE_MANUAL && note().manualLine}><CommandSnippet command={note().manualLine} /></Show>
+                  <div class={styles.noteActions}>
+                    <Show when={key()}>
+                      <button type="button" class="outline" aria-expanded={Boolean(diff()?.open)} aria-controls={`diff-${id}`} onClick={() => void toggleDiff(note())}>
+                        {diff()?.open && !diff()?.error
+                          ? 'Hide diff'
+                          : 'View diff'}
                       </button>
-                    )}
-                  >
-                    <ConfirmButton
-                      class="outline"
-                      disabled={busy()}
-                      onClick={resolve}
-                      confirmLabel={edited ? 'Confirm reset (saves backup)' : 'Confirm replace (saves backup)'}
+                    </Show>
+                    <Show
+                      keyed
+                      when={eligible().has(id) && selectionKey(props.machine, [
+                        note(),
+                      ])}
                     >
-                      {edited ? 'Reset to bundled' : 'Replace with bundled'}
-                    </ConfirmButton>
-                  </Show>
-                </Show>
-              </div>
-              <Show when={diff()?.open}>
-                <div id={`diff-${note.id}`}>
-                  <Show when={diff()?.loading}><Spinner size="xs" /></Show>
-                  <Show when={diff()?.error}>{err => <Alert variant="error">{err()}</Alert>}</Show>
-                  <For each={diff()?.diffs}>
-                    {result => (
-                      <For each={result.files} fallback={<div class={styles.mutedState}>File contents match the bundled skill, but LeapMux does not currently track this copy. Replace it to enable automatic updates.</div>}>
-                        {file => <SetupDiffView filePath={file.relativeFile} diff={file.unifiedDiff} truncated={file.truncated} />}
+                      {_selection => (
+                        <Show
+                          when={isReplacement(note())}
+                          fallback={(
+                            <button type="button" class="outline" aria-disabled={busy()} onClick={resolve}>
+                              {line()
+                                ? (busy()
+                                    ? 'Adding…'
+                                    : 'Add it back')
+                                : 'Fix'}
+                            </button>
+                          )}
+                        >
+                          <ConfirmButton
+                            class="outline"
+                            aria-disabled={busy()}
+                            onClick={resolve}
+                            confirmLabel={edited()
+                              ? 'Confirm reset (saves backup)'
+                              : 'Confirm replace (saves backup)'}
+                          >
+                            {edited()
+                              ? 'Reset to bundled'
+                              : 'Replace with bundled'}
+                          </ConfirmButton>
+                        </Show>
+                      )}
+                    </Show>
+                  </div>
+                  <Show when={diff()?.open}>
+                    <div id={`diff-${id}`}>
+                      <Show when={diff()?.loading}><Spinner size="xs" /></Show>
+                      <Show when={diff()?.error}>{err => <Alert variant="error">{err()}</Alert>}</Show>
+                      <For each={diff()?.diffs}>
+                        {result => (
+                          <For each={result.files} fallback={<div class={styles.mutedState}>File contents match the bundled skill, but LeapMux does not currently track this copy. Replace it to enable automatic updates.</div>}>
+                            {file => <SetupDiffView filePath={file.relativeFile} diff={file.unifiedDiff} truncated={file.truncated} />}
+                          </For>
+                        )}
                       </For>
-                    )}
-                  </For>
+                    </div>
+                  </Show>
                 </div>
-              </Show>
-            </div>
-          )
-        }}
+              )
+            }}
+          </Show>
+        )}
       </For>
     )
   }
@@ -273,10 +328,6 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
         </button>
       </div>
 
-      <Show when={props.machine.error}>
-        {err => <Alert variant="error">{err()}</Alert>}
-      </Show>
-
       <Show when={!props.machine.online}>
         <p class={styles.mutedState}>This Worker is offline. Bring it online to view or change its developer tools.</p>
       </Show>
@@ -284,29 +335,27 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       <Show when={status()}>
         {st => (
           <>
-            <Show when={st().terminal?.unavailableReason}>
-              {reason => (
-                <Alert
-                  variant="warning"
-                  label={st().terminal?.state === SetupCapabilityState.UNAVAILABLE
-                    ? 'Terminal unavailable:'
-                    : 'Terminal note:'}
-                >
-                  {reason()}
-                </Alert>
-              )}
-            </Show>
-            <Show when={st().agents?.unavailableReason}>
-              {reason => (
-                <Alert
-                  variant="warning"
-                  label={st().agents?.state === SetupCapabilityState.UNAVAILABLE
-                    ? 'Coding agents unavailable:'
-                    : 'Coding agents note:'}
-                >
-                  {reason()}
-                </Alert>
-              )}
+            <Show when={st().terminal?.unavailableReason || st().agents?.unavailableReason}>
+              <div class={styles.resultMessages}>
+                <For each={['terminal', 'agents'] as const}>
+                  {cap => (
+                    <Show when={st()[cap]?.unavailableReason}>
+                      {reason => (
+                        <div class={styles.resultWarning}>
+                          <strong>
+                            {capabilityLabels[cap]}
+                            {st()[cap]?.state === SetupCapabilityState.UNAVAILABLE
+                              ? ' unavailable:'
+                              : ' note:'}
+                          </strong>
+                          {' '}
+                          {reason()}
+                        </div>
+                      )}
+                    </Show>
+                  )}
+                </For>
+              </div>
             </Show>
 
             <div class={styles.detailSection}>

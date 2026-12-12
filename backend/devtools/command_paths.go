@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"iter"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -85,24 +86,36 @@ func commandPathExtensions(value string) []string {
 	return extensions
 }
 
-func (s accountSearchPath) winningCommand(spelling string, directories []string, projected func(string) bool) string {
-	for _, dir := range directories {
-		base := filepath.Join(dir, spelling)
-		if s.extensions == nil {
-			if projected != nil && projected(base) {
-				return base
+func (s accountSearchPath) commandCandidates(spelling string, directories []string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, dir := range directories {
+			base := filepath.Join(dir, spelling)
+			if s.extensions == nil {
+				if !yield(base) {
+					return
+				}
+				continue
 			}
-			path, err := exec.LookPath(base)
-			if err == nil && regularCommand(path) {
-				return path
+			for _, ext := range s.extensions {
+				if !yield(base + ext) {
+					return
+				}
 			}
-			continue
 		}
-		for _, ext := range s.extensions {
-			path := base + ext
-			if projected != nil && projected(path) || regularCommand(path) {
-				return path
+	}
+}
+
+func (s accountSearchPath) winningCommand(spelling string, directories []string, projected func(string) bool) string {
+	for path := range s.commandCandidates(spelling, directories) {
+		switch {
+		case projected != nil && projected(path):
+			return path
+		case s.extensions == nil:
+			if executable, err := exec.LookPath(path); err == nil && regularCommand(executable) {
+				return executable
 			}
+		case regularCommand(path):
+			return path
 		}
 	}
 	return ""

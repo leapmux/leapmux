@@ -1,3 +1,5 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { SetupCapabilityStatusSchema } from '~/generated/proto/leapmux/v1/setup_pb'
 import { describe, expect, it, vi } from 'vitest'
 import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { deferred } from '~/test-support/async'
@@ -61,5 +63,109 @@ describe('devtoolsAttention', () => {
     controller.abort()
     store.record(row('after'))
     expect(store.routes().size).toBe(0)
+  })
+
+  it.each([true, false])('does not bring back a passive Worker issue after Desktop verifies the same installation (alias available: %s)', async (aliasAvailable) => {
+    const store = devtoolsAttention(new AbortController().signal)
+    const pending = deferred<ReturnType<typeof row>[]>()
+    const check = store.check(() => pending.promise)
+    const worker = {
+      ...row('worker'),
+      workerId: 'worker',
+      status: setupHost('local', {
+        workerId: 'worker',
+        terminal: {
+          state: SetupCapabilityState.ON,
+          notes: [
+            { severity: SetupNoteSeverity.WARNING },
+          ],
+        },
+      }),
+    }
+    store.replace([
+      {
+        ...row('desktop', SetupNoteSeverity.INFO),
+        status: setupHost('local'),
+        aliasWorkerIds: aliasAvailable
+          ? ['worker']
+          : [],
+      },
+    ], false)
+    expect(store.routes().size).toBe(0)
+
+    pending.resolve([
+      worker,
+      row('other'),
+    ])
+    await check
+    expect([
+      ...store.routes(),
+    ]).toEqual(['other'])
+  })
+
+  it('keeps uninspected capability issues until verified health clears them', () => {
+    const store = devtoolsAttention(new AbortController().signal)
+    const issue = {
+      state: SetupCapabilityState.ON,
+      notes: [
+        { severity: SetupNoteSeverity.WARNING },
+      ],
+    }
+    const unavailable = { state: SetupCapabilityState.UNAVAILABLE, unavailableReason: 'Couldn’t read settings.' }
+    const off = { state: SetupCapabilityState.OFF }
+    const healthy = { state: SetupCapabilityState.ON }
+    type CapabilityStatus = MessageInitShape<typeof SetupCapabilityStatusSchema>
+    const record = (terminal: CapabilityStatus, agents: CapabilityStatus) => {
+      store.record({
+        ...row('one'),
+        status: setupHost('one', { terminal, agents }),
+      })
+    }
+    record(issue, issue)
+    record(unavailable, unavailable)
+    expect([
+      ...store.routes(),
+    ]).toEqual(['one'])
+
+    record(off, unavailable)
+    expect([
+      ...store.routes(),
+    ]).toEqual(['one'])
+    record(unavailable, healthy)
+    expect(store.routes().size).toBe(0)
+  })
+
+  it('discards prior issues when verification finds a different installation on the same route', () => {
+    const store = devtoolsAttention(new AbortController().signal)
+    store.record(row('one'))
+    expect([
+      ...store.routes(),
+    ]).toEqual(['one'])
+
+    store.record({
+      ...row('one'),
+      status: setupHost('different', {
+        terminal: { state: SetupCapabilityState.UNAVAILABLE },
+        agents: { state: SetupCapabilityState.UNAVAILABLE },
+      }),
+    })
+    expect(store.routes().size).toBe(0)
+  })
+
+  it('carries verified issues for unreadable capabilities when Desktop absorbs a Worker alias', () => {
+    const store = devtoolsAttention(new AbortController().signal)
+    store.record(row('worker'))
+    store.replace([
+      {
+        ...row('desktop'),
+        status: setupHost('worker', {
+          terminal: { state: SetupCapabilityState.UNAVAILABLE },
+        }),
+        aliasWorkerIds: ['worker'],
+      },
+    ], true)
+    expect([
+      ...store.routes(),
+    ]).toEqual(['desktop'])
   })
 })

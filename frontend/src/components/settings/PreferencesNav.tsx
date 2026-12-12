@@ -67,7 +67,10 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
       {group => (
         <DropdownMenuCheckableItem
           kind="radio"
-          detail={() => <Show when={attention(group)}><span role="img" aria-label={description}>{dot()}</span></Show>}
+          detail={() => <Show when={attention(group)}>{dot()}</Show>}
+          aria-description={attention(group)
+            ? description
+            : undefined}
           label={optionLabel(group, props.restartGroups().has(group.id))}
           checked={props.active.id === group.id}
           data-testid={`preferences-nav-${group.id}`}

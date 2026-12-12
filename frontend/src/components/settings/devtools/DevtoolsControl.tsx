@@ -1,7 +1,8 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { CapabilityKey } from './repair'
+import type { CapabilityKey, DestinationIdentity } from './repair'
 import type { SetupMachine } from '~/api/devtools'
 import type {
+  DevtoolsStatus,
   SetDevtoolsRequestSchema,
   SetDevtoolsResponse,
   SetupCapabilityStatus,
@@ -15,7 +16,7 @@ import Laptop from 'lucide-solid/icons/laptop'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Server from 'lucide-solid/icons/server'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
 import { devtoolsClient, inspectMachine, inspectMachines } from '~/api/devtools'
 import { Alert } from '~/components/common/Alert'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
@@ -30,25 +31,50 @@ import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
 import { pluralize } from '~/lib/plural'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { CommandSnippet } from './CommandSnippet'
 import * as styles from './Devtools.css'
 import { MachineDetailPanel, RepairButton } from './MachineDetailPanel'
-import { capabilityLabels, formatMachineOS, issueCount, repairPlan, selectionKey, verifiedMachine, VERIFY_MACHINE } from './repair'
+import { assembleMachines, capabilityLabels, formatMachineOS, issueCount, repairPlan, sameDestination, selectionKey, verifiedMachine, VERIFY_MACHINE } from './repair'
 
-interface Outcome {
-  destination: string
-  result?: SetDevtoolsResponse
-  error?: string
+type VerifiedResult = SetDevtoolsResponse & { status: DevtoolsStatus }
+
+interface RepairInitiator {
+  button: HTMLButtonElement
+  routes: string[]
 }
 
-function ResultView(props: { outcome: Outcome }) {
+interface RouteLifetime {
+  workerId: string | undefined
+  destination: DestinationIdentity | undefined
+  writeVersion: number
+}
+
+function machinePresentation(machine: SetupMachine): SetupMachine {
+  const info = machine.workerId
+    ? workerInfoStore.workerInfo(machine.workerId)
+    : undefined
+  const hostname = machine.status?.hostname
+  const identity = [machine.status?.account, hostname].filter(Boolean).join('@')
+  const name = machine.route === 'desktop'
+    ? machine.label
+    : info?.name.trim() || machine.workerName
+  const label = [
+    name === hostname
+      ? undefined
+      : name,
+    identity,
+  ].filter(Boolean).join(' · ') || machine.label
+  return { ...machine, label, os: machine.status?.os || info?.os || machine.os }
+}
+
+function ResultView(props: { result: VerifiedResult }) {
   const [open, setOpen] = createSignal(false)
   const detailsId = createUniqueId()
-  const result = () => props.outcome.result
+  const result = () => props.result
   return (
-    <div class={styles.detailSection} aria-live="polite">
-      <Show when={props.outcome.error || result()?.applyError}>{err => <Alert variant="error">{err()}</Alert>}</Show>
-      <For each={result()?.restoreFailures}>
+    <div class={styles.detailSection}>
+      <For each={result().restoreFailures}>
         {failure => (
           <Alert variant="error">
             {failure.instruction}
@@ -57,17 +83,16 @@ function ResultView(props: { outcome: Outcome }) {
           </Alert>
         )}
       </For>
-      <For each={result()?.warnings}>{warning => <Alert variant="warning">{warning}</Alert>}</For>
-      <Show when={result()?.changes.length}>
+      <Show when={result().changes.length}>
         <div>
           <button type="button" class="outline" aria-expanded={open()} aria-controls={detailsId} onClick={() => setOpen(!open())}>
-            {`Changes (${result()?.changes.length})`}
+            {`Changes (${result().changes.length})`}
           </button>
         </div>
         <Show when={open()}>
           <div id={detailsId} class={styles.detailSection}>
-            <Show when={result()?.terminalConfigured}>Open a new terminal to use lmx.</Show>
-            <For each={result()?.changes}>
+            <Show when={result().terminalConfigured}>Open a new terminal to use lmx.</Show>
+            <For each={result().changes}>
               {change => (
                 <div class={styles.detailSection}>
                   <strong>{change.summary}</strong>
@@ -103,11 +128,8 @@ function isCapabilityOn(machine: SetupMachine, cap: CapabilityKey): boolean {
 }
 
 function findMachineByRouteOrAlias(list: readonly SetupMachine[], route: string): SetupMachine | undefined {
-  return list.find(m =>
-    m.route === route
-    || m.status?.workerId === route
-    || (m.aliasWorkerIds?.includes(route) ?? false),
-  )
+  return list.find(m => m.route === route)
+    ?? list.find(m => m.status?.workerId === route || m.aliasWorkerIds?.includes(route))
 }
 
 function createLinkedController(parentSignals: readonly (AbortSignal | undefined)[]): {
@@ -143,21 +165,18 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   const [selectedRoute, setSelectedRoute] = createSignal<string | null>(null)
   const [savingCells, setSavingCells] = createSignal<Record<string, boolean>>({})
   const [resolvingNotes, setResolvingNotes] = createSignal<Record<string, boolean>>({})
-  const [outcomes, setOutcomes] = createSignal<Record<string, Outcome>>({})
+  const [outcomes, setOutcomes] = createSignal<Record<string, VerifiedResult>>({})
   const buttons = new Map<string, HTMLButtonElement>()
-  const lifetimes = new Map<string, number>()
+  let refreshButton: HTMLButtonElement | undefined
+  const lifetimes = new Map<string, RouteLifetime>()
 
   let mounted = true
   let refreshController: AbortController | null = null
   const activeControllers = new Set<AbortController>()
-  // Monotonic per-machine committed mutation version so stale refresh replies
-  // never overwrite a newer mutation on the same machine.
-  const committedVersion = new Map<string, number>()
+  // Fleet and row checks share a sequence. A Set advances its route's version when it settles.
+  let observationVersion = 0
+  const routeVersions = new Map<string, number>()
   const routeQueues = new Map<string, Promise<void>>()
-
-  function versionOf(route: string): number {
-    return committedVersion.get(route) ?? 0
-  }
 
   const scopeSignal = untrack(() => props.scopeSignal)
 
@@ -183,72 +202,119 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     abortAllInFlight()
   })
 
-  function mergeDiscoveredMachines(incoming: SetupMachine[], capturedVersions: Map<string, number>, complete = false) {
-    const previous = new Map(machines().map(m => [m.route, m]))
-    const next = incoming.map((row) => {
-      const existing = previous.get(row.route)
-      previous.delete(row.route)
-      if (!existing)
-        return row
-      if (versionOf(row.route) > (capturedVersions.get(row.route) ?? 0))
-        return existing
-      if (row.loading && existing.status)
-        return existing
-      if (routeQueues.has(row.route) && row.online && existing.status?.destinationId === row.status?.destinationId && existing.workerId === row.workerId)
-        return existing
-      if (existing.status?.destinationId !== row.status?.destinationId || existing.workerId !== row.workerId)
-        invalidateRoute(row.route)
-      return row
+  function replaceMachineRows(candidates: SetupMachine[], initiator?: RepairInitiator) {
+    const previousRows = new Map(machines().map(row => [row.route, row]))
+    const next = assembleMachines(candidates, previousRows.get('desktop'))
+    const clearResults: string[] = []
+    const results = outcomes()
+    for (const row of next) {
+      const { route, workerId, status } = row
+      const previous = previousRows.get(route)
+      previousRows.delete(route)
+      const lifetime = lifetimes.get(route)
+      const destination = status && { destinationId: status.destinationId, workerId: status.workerId }
+      const changedDestination = destination && lifetime?.destination && !sameDestination(destination, lifetime.destination)
+      if (!lifetime || lifetime.workerId !== workerId || changedDestination) {
+        lifetimes.set(route, { workerId, destination, writeVersion: 0 })
+        if (results[route])
+          clearResults.push(route)
+      }
+      else {
+        lifetime.destination ??= destination
+        // A failed check invalidates queued writes. An active Set can still verify this destination.
+        if (previous?.status && !status)
+          lifetime.writeVersion++
+      }
+    }
+    for (const route of previousRows.keys()) {
+      lifetimes.delete(route)
+      if (results[route])
+        clearResults.push(route)
+    }
+    const focused = initiator && document.activeElement === initiator.button
+    batch(() => {
+      if (clearResults.length) {
+        setOutcomes((previous) => {
+          const results = { ...previous }
+          for (const route of clearResults)
+            delete results[route]
+          return results
+        })
+      }
+      setMachines(next)
+      const selected = selectedRoute()
+      if (selected)
+        setSelectedRoute(findMachineByRouteOrAlias(next, selected)?.route ?? null)
     })
-    if (!complete)
-      next.push(...previous.values())
-    else
-      previous.forEach((_, route) => invalidateRoute(route))
-    setMachines(next)
-    devtoolsAttention(scopeSignal).replace(next, complete)
+    if (focused && !initiator.button.isConnected) {
+      const target = initiator.routes
+        .map(route => findMachineByRouteOrAlias(next, route))
+        .find(row => row !== undefined)
+      const fallback = target
+        ? buttons.get(target.route)
+        : refreshButton
+      fallback?.focus()
+    }
+    return next
   }
 
-  function invalidateRoute(route: string) {
-    lifetimes.set(route, (lifetimes.get(route) ?? 0) + 1)
-    setOutcomes((prev) => {
-      const next = { ...prev }
-      delete next[route]
-      return next
-    })
+  function replaceMachineRow(row: SetupMachine, initiator?: RepairInitiator) {
+    return replaceMachineRows(untrack(() => machines().map(m => m.route === row.route
+      ? { ...row, localWorkerAliasIds: m.localWorkerAliasIds }
+      : m)), initiator)
+  }
+
+  function mergeDiscoveredMachines(incoming: SetupMachine[], version: number, complete = false) {
+    const previous = new Map(machines().map(m => [m.route, m]))
+    const next: SetupMachine[] = []
+    for (const row of incoming) {
+      const existing = previous.get(row.route)
+      previous.delete(row.route)
+      const stale = (routeVersions.get(row.route) ?? 0) > version
+      if (stale && !existing)
+        continue
+      if (existing && (stale || (row.loading && existing.status)
+        || (routeQueues.has(row.route) && row.online && row.status && existing.status && sameDestination(existing.status, row.status)))) {
+        next.push(row.localWorkerAliasIds
+          ? { ...existing, localWorkerAliasIds: row.localWorkerAliasIds }
+          : existing)
+      }
+      else {
+        if (!row.loading)
+          routeVersions.set(row.route, version)
+        next.push(row)
+      }
+    }
+    if (!complete)
+      next.push(...previous.values())
+    devtoolsAttention(scopeSignal).replace(replaceMachineRows(next), complete)
   }
 
   async function refreshMachine(row: SetupMachine) {
-    if (scopeSignal.aborted || routeQueues.has(row.route) || row.loading)
+    if (scopeSignal.aborted || row.loading || (row.status && routeQueues.has(row.route)))
       return
     const { controller, cleanup } = createLinkedController([scopeSignal])
     activeControllers.add(controller)
-    const version = versionOf(row.route) + 1
-    committedVersion.set(row.route, version)
+    const version = ++observationVersion
+    routeVersions.set(row.route, version)
     const lifetime = lifetimes.get(row.route)
     setMachines(prev => prev.map(m => m.route === row.route
       ? { ...m, loading: true }
       : m))
     try {
       const next = await inspectMachine(row, controller.signal)
-      if (controller.signal.aborted || lifetime !== lifetimes.get(row.route) || versionOf(row.route) !== version)
+      if (controller.signal.aborted || lifetime !== lifetimes.get(row.route) || routeVersions.get(row.route) !== version)
         return
-      if (next.status?.destinationId !== row.status?.destinationId)
-        invalidateRoute(row.route)
-      setMachines(prev => prev.map(m => m.route === row.route
-        ? next
-        : m))
-      devtoolsAttention(scopeSignal).record(next)
+      devtoolsAttention(scopeSignal).replace(replaceMachineRow(next), false)
     }
     catch (err) {
-      if (!controller.signal.aborted && lifetime === lifetimes.get(row.route) && versionOf(row.route) === version) {
-        setMachines(prev => prev.map(m => m.route === row.route
-          ? {
-              ...m,
-              loading: false,
-              status: undefined,
-              error: formatErrorMessage(err),
-            }
-          : m))
+      if (!controller.signal.aborted && lifetime === lifetimes.get(row.route) && routeVersions.get(row.route) === version) {
+        replaceMachineRow({
+          ...row,
+          loading: false,
+          status: undefined,
+          error: formatErrorMessage(err),
+        })
       }
     }
     finally {
@@ -265,20 +331,18 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     refreshController = controller
     setLoading(true)
     setListingError(undefined)
-    const capturedVersions = new Map<string, number>()
-    for (const m of machines())
-      capturedVersions.set(m.route, versionOf(m.route))
+    const version = ++observationVersion
 
     try {
       const result = await inspectMachines(controller.signal, (partial) => {
         if (controller.signal.aborted)
           return
-        untrack(() => mergeDiscoveredMachines(partial.machines, capturedVersions))
+        untrack(() => mergeDiscoveredMachines(partial.machines, version))
         setListingError(partial.listingError)
       })
       if (controller.signal.aborted)
         return
-      mergeDiscoveredMachines(result.machines, capturedVersions, !result.listingError)
+      mergeDiscoveredMachines(result.machines, version, !result.listingError)
       setListingError(result.listingError)
     }
     catch (err) {
@@ -314,17 +378,6 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     }
   })
 
-  // If a selected remote Worker later deduplicates into the Desktop row via
-  // aliasWorkerIds, keep the detail panel attached to the canonical route.
-  createEffect(() => {
-    const current = selectedRoute()
-    if (!current)
-      return
-    const matched = findMachineByRouteOrAlias(machines(), current)
-    if (matched && matched.route !== current)
-      setSelectedRoute(matched.route)
-  })
-
   function isCellSaving(route: string, cap: CapabilityKey): boolean {
     return Boolean(savingCells()[scopedKey(route, cap)])
   }
@@ -350,11 +403,12 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     caps: CapabilityKey[],
     ids: string[],
     buildRequest: (current: SetupMachine) => MessageInitShape<typeof SetDevtoolsRequestSchema> | null,
+    initiator?: RepairInitiator,
   ) {
     const { route, workerId } = machine
-    const destination = machine.status?.destinationId
+    const inspected = machine.status
     const lifetime = lifetimes.get(route)
-    if (!destination || scopeSignal.aborted || caps.some(cap => isCellSaving(route, cap)) || ids.some(id => resolvingNotes()[scopedKey(route, id)]))
+    if (!lifetime || !inspected?.destinationId || scopeSignal.aborted || caps.some(cap => isCellSaving(route, cap)) || ids.some(id => resolvingNotes()[scopedKey(route, id)]))
       return
     const mark = (busy: boolean) => {
       setSavingCells(prev => ({
@@ -372,13 +426,15 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
         ])),
       }))
     }
-    const currentRow = () => untrack(machines).find(m => m.route === route && m.workerId === workerId
-      && m.status?.destinationId === destination && lifetime === lifetimes.get(route))
+    const writeVersion = lifetime.writeVersion
+    const currentRow = () => lifetime === lifetimes.get(route)
+      ? untrack(() => machines().find(m => m.route === route))
+      : undefined
     mark(true)
     try {
-      await enqueueRouteMutation(route, async () => {
+      await enqueueRouteMutation(route, () => untrack(async () => {
         const current = currentRow()
-        if (!current || !verifiedMachine(current))
+        if (!current?.status || !verifiedMachine(current) || !sameDestination(current.status, inspected) || writeVersion !== lifetime.writeVersion)
           return
         const req = buildRequest(current)
         if (!req)
@@ -387,43 +443,45 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
         activeControllers.add(controller)
         try {
           const result = await devtoolsClient(workerId).set(req, { signal: controller.signal })
-          if (controller.signal.aborted || !currentRow())
+          const latest = currentRow()
+          if (controller.signal.aborted || !latest)
             return
           const status = result.status
-          if (!status || status.destinationId !== destination || status.workerId !== current.status?.workerId)
+          if (!status || !sameDestination(status, inspected))
             throw new Error(VERIFY_MACHINE)
-          committedVersion.set(route, versionOf(route) + 1)
-          devtoolsAttention(scopeSignal).record({ ...current, status })
+          routeVersions.set(route, ++observationVersion)
+          const next = replaceMachineRow({
+            ...latest,
+            status,
+            loading: false,
+            error: undefined,
+          }, initiator)
+          devtoolsAttention(scopeSignal).replace(next, false)
           setOutcomes(prev => ({
             ...prev,
-            [route]: { destination, result },
+            [route]: { ...result, status },
           }))
-          setMachines(prev => prev.map(m => m.route === route
-            ? { ...m, status, os: status.os || m.os }
-            : m))
-          if (ids.length && !repairPlan({ ...current, status }).notes.some(n => ids.includes(n.id)))
-            buttons.get(route)?.focus()
         }
         catch (err) {
-          if (!controller.signal.aborted && currentRow()) {
-            committedVersion.set(route, versionOf(route) + 1)
+          const latest = currentRow()
+          if (!controller.signal.aborted && latest) {
+            routeVersions.set(route, ++observationVersion)
             const error = formatErrorMessage(err)
-            setOutcomes(prev => ({
-              ...prev,
-              [route]: {
-                destination,
-                error: error === VERIFY_MACHINE
-                  ? error
-                  : `${current.label}: ${error}. Refresh to check again.`,
-              },
-            }))
+            replaceMachineRow({
+              ...latest,
+              status: undefined,
+              loading: false,
+              error: error === VERIFY_MACHINE
+                ? error
+                : `${machinePresentation(latest).label}: ${error}. Refresh to check again.`,
+            }, initiator)
           }
         }
         finally {
           cleanup()
           activeControllers.delete(controller)
         }
-      })
+      }))
     }
     finally {
       mark(false)
@@ -442,14 +500,14 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
     return mapWithConcurrency(targets, 4, m => untrack(() => toggleCapability(m, cap, true)))
   }
 
-  function resolveNotes(machine: SetupMachine, notes: SetupNote[]) {
+  function resolveNotes(machine: SetupMachine, notes: SetupNote[], initiator: RepairInitiator) {
     const ids = notes.map(n => n.id)
     return runMachineMutation(machine, [], ids, (current) => {
       const eligible = new Set(repairPlan(current).notes.map(n => n.id))
       return ids.every(id => eligible.has(id))
         ? { resolveNoteIds: ids }
         : null
-    })
+    }, initiator)
   }
 
   async function loadDiff(machine: SetupMachine, note: SetupNote, signal: AbortSignal): Promise<SetupSkillDiff[]> {
@@ -539,7 +597,15 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
           <Show when={on() && !count() && !saving()}>
             <span class={styles.okBadge} role="img" aria-label={`${capLabel} configured`}><Icon icon={Check} size="sm" aria-hidden="true" /></span>
           </Show>
-          <RepairButton notes={plan().notes} machine={getMachine()} disabled={saving()} onResolve={notes => void resolveNotes(getMachine(), notes)} />
+          <RepairButton
+            notes={plan().notes}
+            machine={getMachine()}
+            disabled={saving()}
+            onResolve={(notes, button) => void resolveNotes(getMachine(), notes, {
+              button,
+              routes: [getMachine().route],
+            })}
+          />
         </Show>
       </div>
     )
@@ -551,12 +617,21 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
   })).filter(item => item.notes.length))
   const fleetBusy = () => fleet().some(({ machine, notes }) => notes.some(n => resolvingNotes()[scopedKey(machine.route, n.id)])
     || isCellSaving(machine.route, 'terminal') || isCellSaving(machine.route, 'agents'))
-  const fixAll = () => void mapWithConcurrency(fleet(), 4, ({ machine, notes }) => untrack(() => resolveNotes(machine, notes)))
+  function fixAll(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    if (fleetBusy())
+      return
+    const selection = fleet()
+    const initiator = {
+      button: event.currentTarget,
+      routes: selection.map(({ machine }) => machine.route),
+    }
+    void mapWithConcurrency(selection, 4, ({ machine, notes }) => untrack(() => resolveNotes(machine, notes, initiator)))
+  }
 
   return (
     <div class={styles.panel} data-testid="devtools">
       <div class={styles.header}>
-        <button type="button" class="outline" disabled={loading()} aria-busy={loading()} onClick={() => void refresh()}>
+        <button ref={refreshButton} type="button" class="outline" disabled={loading()} aria-busy={loading()} onClick={() => void refresh()}>
           <Show when={loading()} fallback={<Icon icon={RefreshCw} size="xs" aria-hidden="true" />}><Spinner size="xs" /></Show>
           {' '}
           {listingError()
@@ -591,20 +666,24 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
               <For each={machineRoutes()}>
                 {(route) => {
                   const machine = createMemo(() => machines().find(m => m.route === route))
-                  const selected = () => selectedRoute() === route
-                  const outcome = () => {
-                    const current = outcomes()[route]
-                    return current && current.destination === machine()?.status?.destinationId
-                      ? current
-                      : undefined
+                  const presentation = createMemo(() => {
+                    const row = machine()
+                    return row && machinePresentation(row)
+                  })
+                  const retry = () => {
+                    const row = machine()
+                    if (row)
+                      void refreshMachine(row)
                   }
+                  const selected = () => selectedRoute() === route
+                  const outcome = () => outcomes()[route]
                   const close = () => {
                     setSelectedRoute(null)
                     buttons.get(route)?.focus()
                   }
                   onCleanup(() => buttons.delete(route))
                   return (
-                    <Show when={machine()}>
+                    <Show when={presentation()}>
                       {m => (
                         <>
                           <tr
@@ -659,6 +738,15 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                                 <Show when={!m().online}><span aria-hidden="true">Offline</span></Show>
                                 {formatMachineOS(m().os)}
                               </div>
+                              <div aria-live="polite" class={styles.resultMessages}>
+                                <Show when={m().error}>
+                                  {error => <div class={styles.resultError}>{error()}</div>}
+                                </Show>
+                                <Show when={outcome()?.applyError}>
+                                  {error => <div class={styles.resultError}>{error()}</div>}
+                                </Show>
+                                <For each={outcome()?.warnings}>{warning => <div class={styles.resultWarning}>{warning}</div>}</For>
+                              </div>
                             </td>
                             <Switch fallback={(
                               <>
@@ -679,24 +767,29 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                                 <td colSpan={2} class={styles.tableCell}>
                                   Check failed
                                   {' '}
-                                  <button type="button" class="outline" onClick={() => void refreshMachine(m())}>Retry</button>
+                                  <button type="button" class="outline" onClick={retry}>Retry</button>
                                 </td>
                               </Match>
                             </Switch>
                           </tr>
-                          <Show when={outcome()} keyed>
-                            {value => (
-                              <tr><td class={styles.tableCell} colSpan={3}><ResultView outcome={value} /></td></tr>
-                            )}
+                          <Show when={outcome()?.restoreFailures.length || outcome()?.changes.length}>
+                            <Show when={outcome()} keyed>
+                              {value => (
+                                <tr><td class={styles.tableCell} colSpan={3}><ResultView result={value} /></td></tr>
+                              )}
+                            </Show>
                           </Show>
                           <Show when={selected()}>
                             <tr>
                               <td class={styles.tableCell} colSpan={3}>
                                 <MachineDetailPanel
                                   machine={m()}
-                                  onRefresh={() => void refreshMachine(m())}
+                                  onRefresh={retry}
                                   isNoteResolving={id => Boolean(resolvingNotes()[scopedKey(route, id)])}
-                                  onResolveNotes={notes => void resolveNotes(m(), notes)}
+                                  onResolveNotes={(notes, button) => void resolveNotes(m(), notes, {
+                                    button,
+                                    routes: [route],
+                                  })}
                                   onLoadDiff={(note, signal) => loadDiff(m(), note, signal)}
                                   onClose={close}
                                 />
@@ -716,8 +809,8 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                   <td class={styles.tableCell}>
                     <Show keyed when={fleet().length && JSON.stringify(fleet().map(item => selectionKey(item.machine, item.notes)))}>
                       {_key => (
-                        <Show when={fleet().some(item => item.replacements.length)} fallback={<button type="button" disabled={fleetBusy()} onClick={fixAll}>Fix all</button>}>
-                          <ConfirmButton confirmLabel="Confirm fix (saves backups)" disabled={fleetBusy()} onClick={fixAll}>Fix all</ConfirmButton>
+                        <Show when={fleet().some(item => item.replacements.length)} fallback={<button type="button" aria-disabled={fleetBusy()} onClick={fixAll}>Fix all</button>}>
+                          <ConfirmButton confirmLabel="Confirm fix (saves backups)" aria-disabled={fleetBusy()} onClick={fixAll}>Fix all</ConfirmButton>
                         </Show>
                       )}
                     </Show>

@@ -1,6 +1,6 @@
 import type { SetupMachine } from '~/api/devtools'
 import { create } from '@bufbuild/protobuf'
-import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -10,12 +10,16 @@ import {
   SetupNoteKind,
   SetupNoteSeverity,
 } from '~/generated/proto/leapmux/v1/setup_pb'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { deferred, settle } from '~/test-support/async'
-import { setupHost } from '~/test-support/devtools'
+import { setupHost as buildSetupHost } from '~/test-support/devtools'
 import { DevtoolsControl } from './DevtoolsControl'
 
 const mocks = vi.hoisted(() => ({
   inspectMachines: vi.fn(),
+  listAllWorkers: vi.fn(),
+  desktopGet: vi.fn(),
+  workerGet: vi.fn(),
   inspectMachine: vi.fn(),
   setCall: vi.fn(),
   diffCall: vi.fn(),
@@ -25,6 +29,13 @@ const mocks = vi.hoisted(() => ({
 
 const [trustScope, setTrustScope] = createSignal<{ userId: string, signal: AbortSignal } | null>(null)
 const [targetSignal, setTargetSignal] = createSignal<string | null>(null)
+const [workerMetadata, setWorkerMetadata] = createSignal<Record<string, { name: string, os: string }>>({})
+
+vi.mock('~/stores/workerInfo.store', () => ({
+  workerInfoStore: {
+    workerInfo: (id: string) => workerMetadata()[id],
+  },
+}))
 
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
@@ -40,6 +51,26 @@ vi.mock('~/components/shell/UserMenuState', () => ({
   },
 }))
 
+vi.mock('~/lib/listAllWorkers', () => ({
+  listAllWorkers: (...args: unknown[]) => mocks.listAllWorkers(...args),
+}))
+
+vi.mock('~/api/platformBridge', async importOriginal => ({
+  ...await importOriginal<typeof import('~/api/platformBridge')>(),
+  isTauriApp: () => true,
+  getCapabilities: () => ({ localSolo: false, localWorkerId: '' }),
+  desktopSetup: {
+    getDevtools: (...args: unknown[]) => mocks.desktopGet(...args),
+  },
+}))
+
+vi.mock('~/api/workerRpc', () => ({
+  workerSystem: {
+    getDevtools: (...args: unknown[]) => mocks.workerGet(...args),
+    getWorkerSystemInfo: async () => ({ name: '' }),
+  },
+}))
+
 vi.mock('~/api/devtools', () => ({
   inspectMachine: (...args: unknown[]) => mocks.inspectMachine(...args),
   inspectMachines: (...args: unknown[]) => mocks.inspectMachines(...args),
@@ -48,6 +79,8 @@ vi.mock('~/api/devtools', () => ({
     diffSkills: (req: unknown, opts?: unknown) => mocks.diffCall(workerId, req, opts),
   }),
 }))
+
+const setupHost: typeof buildSetupHost = (id, overrides) => buildSetupHost(id, { account: '', hostname: '', ...overrides })
 
 function makeMachine(overrides: Partial<SetupMachine> & { route: string, label: string }): SetupMachine {
   return {
@@ -63,7 +96,12 @@ describe('DevtoolsControl', () => {
   beforeEach(() => {
     setTrustScope({ userId: 'u-1', signal: new AbortController().signal })
     setTargetSignal(null)
+    setWorkerMetadata({})
     mocks.inspectMachines.mockReset()
+    mocks.listAllWorkers.mockReset()
+    mocks.desktopGet.mockReset()
+    mocks.workerGet.mockReset()
+    mocks.inspectMachine.mockReset()
     mocks.setCall.mockReset()
     mocks.diffCall.mockReset()
     mocks.clearTarget.mockReset()
@@ -188,12 +226,12 @@ describe('DevtoolsControl', () => {
     expect(mocks.setCall).not.toHaveBeenCalledWith('w-offline', expect.anything(), expect.anything())
   })
 
-  it('auto-expands a deep-linked machine via aliasWorkerIds and clears the target', async () => {
+  it('auto-expands Desktop for a deep link to the current local Worker', async () => {
     setTargetSignal('w-local-daemon')
     const desktop = makeMachine({
       route: 'desktop',
       label: 'This computer · dev@mbp',
-      aliasWorkerIds: ['w-local-daemon'],
+      localWorkerAliasIds: ['w-local-daemon'],
       status: setupHost('dest-local'),
     })
     mocks.inspectMachines.mockResolvedValue({
@@ -319,10 +357,9 @@ describe('DevtoolsControl', () => {
     expect(switchB).toBeEnabled()
 
     pendingA.reject(new Error('permission denied'))
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('This computer: permission denied')
-    await waitFor(() => expect(switchA).toBeEnabled())
-    expect(switchA).not.toBeChecked()
+    await screen.findByText('This computer: permission denied. Refresh to check again.')
+    expect(switchA).not.toBeInTheDocument()
+    expect(switchB).toBeEnabled()
   })
 
   it('retains devtoolsTarget while loading and clears an unmatched target once load completes', async () => {
@@ -470,6 +507,96 @@ describe('DevtoolsControl', () => {
     expect(screen.queryByTestId('devtools-detail')).not.toBeInTheDocument()
   })
 
+  it('aborts an outstanding diff RPC on Close and discards a separate late response', async () => {
+    const note = {
+      id: 'skill:leapmux',
+      kind: SetupNoteKind.SKILL_EDITED,
+      severity: SetupNoteSeverity.WARNING,
+      path: '/skills/leapmux/SKILL.md',
+      title: 'Edited skill',
+      canDiff: true,
+      skillName: 'leapmux',
+      skillTarget: 'agents',
+    }
+    const studio = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: setupHost('studio', {
+        agents: {
+          state: SetupCapabilityState.ON,
+          notes: [
+            note,
+            {
+              ...note,
+              id: 'missing-name',
+              title: 'Missing skill name',
+              skillName: '',
+            },
+            {
+              ...note,
+              id: 'missing-target',
+              title: 'Missing skill target',
+              skillTarget: '',
+            },
+          ],
+        },
+      }),
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [studio],
+    })
+    const aborted = vi.fn()
+    const late = deferred<{ results: unknown[] }>()
+    mocks.diffCall.mockImplementationOnce((_worker, _request, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        aborted()
+        reject(signal.reason)
+      }, { once: true })
+    })).mockReturnValueOnce(late.promise)
+    render(() => <DevtoolsControl />)
+
+    const machineButton = await screen.findByRole('button', { name: 'Studio' })
+    fireEvent.click(machineButton)
+    for (const id of ['missing-name', 'missing-target']) {
+      const malformed = screen.getByTestId(`setup-note-${id}`)
+      expect(within(malformed).queryByRole('button', { name: 'View diff' })).not.toBeInTheDocument()
+    }
+    expect(mocks.diffCall).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    expect(mocks.diffCall).toHaveBeenCalledWith(undefined, {
+      skillNames: ['leapmux'],
+      targets: ['agents'],
+      includeMissing: false,
+    }, {
+      signal: expect.any(AbortSignal),
+    })
+    expect(aborted).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(aborted).toHaveBeenCalledOnce()
+
+    fireEvent.click(machineButton)
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    expect(mocks.diffCall).toHaveBeenCalledTimes(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    fireEvent.click(machineButton)
+    late.resolve({
+      results: [
+        {
+          name: note.skillName,
+          target: note.skillTarget,
+          path: note.path,
+          state: 'modified',
+          files: [
+            { relativeFile: 'SKILL.md', unifiedDiff: '+stale reply', truncated: false },
+          ],
+        },
+      ],
+    })
+    await settle()
+    expect(screen.getByRole('button', { name: 'View diff' })).toBeInTheDocument()
+    expect(screen.queryByText('+stale reply')).not.toBeInTheDocument()
+  })
+
   it('surfaces inline errors when Turn on for all or resolveNote fails and matches target by route and workerId', async () => {
     setTargetSignal('w-remote')
     const desktop = makeMachine({
@@ -521,11 +648,14 @@ describe('DevtoolsControl', () => {
 
     // Trigger resolveNote failure.
     fireEvent.click(screen.getByRole('button', { name: 'Add it back' }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('gpu-box: resolve failed'))
+    await screen.findByText('gpu-box: resolve failed. Refresh to check again.')
+    expect(screen.queryByRole('switch', { name: 'gpu-box Coding agents' })).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'This computer Coding agents' })).toBeEnabled()
 
-    // The agents switch stays independent of the failed Terminal repair.
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on Coding agents for all' }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('gpu-box: remote busy'))
+    mocks.inspectMachine.mockResolvedValue(remote)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Coding agents for all' }))
+    await screen.findByText('gpu-box: remote busy. Refresh to check again.')
   })
 
   it('keeps an in-flight toggle committed when Refresh starts mid-flight and resolves later with stale state', async () => {
@@ -582,6 +712,43 @@ describe('DevtoolsControl', () => {
     expect(screen.getByRole('switch', { name: 'This computer Terminal' })).toBeChecked()
   })
 
+  it('shows the matching Set result after a same-route Refresh fails and drops the queued switch', async () => {
+    const studio = makeMachine({ route: 'desktop', label: 'Studio' })
+    const mutation = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [studio],
+    }).mockResolvedValueOnce({
+      machines: [
+        { ...studio, status: undefined, error: 'could not read settings' },
+      ],
+    })
+    mocks.setCall.mockReturnValueOnce(mutation.promise)
+    render(() => <DevtoolsControl />)
+
+    fireEvent.click(await screen.findByRole('switch', { name: 'Studio Terminal' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Studio Coding agents' }))
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByText('Check failed')
+
+    mutation.resolve(create(SetDevtoolsResponseSchema, {
+      status: studio.status,
+      applyError: 'Setup failed',
+      restoreFailures: [
+        { sourcePath: '/backup/zshrc', destinationPath: '/home/dev/.zshrc', instruction: 'Copy the file' },
+      ],
+    }))
+    await settle()
+
+    const restore = screen.getByRole('alert')
+    expect(restore).toHaveTextContent('Copy the file')
+    expect(restore).toHaveTextContent('/backup/zshrc')
+    expect(restore).toHaveTextContent('/home/dev/.zshrc')
+    expect(screen.queryByText('Check failed')).not.toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Studio Coding agents' })).toBeEnabled()
+    expect(mocks.setCall).toHaveBeenCalledOnce()
+  })
+
   it('tracks per-note resolving state across queued note resolutions without re-enabling the first note', async () => {
     const machine = makeMachine({
       route: 'desktop',
@@ -634,8 +801,8 @@ describe('DevtoolsControl', () => {
     await waitFor(() => {
       const busy = screen.getAllByRole('button', { name: 'Adding…' })
       expect(busy).toHaveLength(2)
-      expect(busy[0]).toBeDisabled()
-      expect(busy[1]).toBeDisabled()
+      expect(busy[0]).toHaveAttribute('aria-disabled', 'true')
+      expect(busy[1]).toHaveAttribute('aria-disabled', 'true')
     })
 
     firstResolve.resolve(create(SetDevtoolsResponseSchema, { status: machine.status }))
@@ -737,12 +904,21 @@ describe('DevtoolsControl', () => {
     await screen.findByText(/could not generate zsh completion/)
   })
 
-  it.each(['new account', 'removed'])('discards a queued switch for a changed route (%s)', async (change) => {
+  it.each(['new account', 'removed', 'new account after a failed check'])('discards a queued switch for a changed route (%s)', async (change) => {
     const machine = makeMachine({ route: 'desktop', label: 'Studio' })
     const pending = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    const failedCheck = change === 'new account after a failed check'
     mocks.inspectMachines.mockResolvedValueOnce({
       machines: [machine],
-    }).mockResolvedValueOnce({
+    })
+    if (failedCheck) {
+      mocks.inspectMachines.mockResolvedValueOnce({
+        machines: [
+          { ...machine, status: undefined, error: 'unreachable' },
+        ],
+      })
+    }
+    mocks.inspectMachines.mockResolvedValueOnce({
       machines: change === 'removed'
         ? []
         : [
@@ -757,9 +933,15 @@ describe('DevtoolsControl', () => {
     fireEvent.click(await screen.findByRole('switch', { name: 'Studio Terminal' }))
     fireEvent.click(screen.getByRole('switch', { name: 'Studio Coding agents' }))
     await waitFor(() => expect(mocks.setCall).toHaveBeenCalledOnce())
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
-    expect(mocks.inspectMachines).toHaveBeenCalledTimes(2)
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    if (failedCheck) {
+      fireEvent.click(refresh)
+      await screen.findByText('Check failed')
+      await waitFor(() => expect(refresh).toBeEnabled())
+    }
+    fireEvent.click(refresh)
+    await waitFor(() => expect(refresh).toBeEnabled())
+    expect(mocks.inspectMachines).toHaveBeenCalledTimes(failedCheck ? 3 : 2)
     pending.resolve(create(SetDevtoolsResponseSchema, {
       status: machine.status,
       warnings: ['old account'],
@@ -803,8 +985,8 @@ describe('DevtoolsControl', () => {
     render(() => <DevtoolsControl />)
     const toggle = await screen.findByRole('switch', { name: 'Studio Terminal' })
     fireEvent.click(toggle)
-    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t verify this machine. Refresh to check again.')
-    expect(toggle).not.toBeChecked()
+    await screen.findByText('Couldn’t verify this machine. Refresh to check again.')
+    expect(toggle).not.toBeInTheDocument()
     expect(screen.getByTestId('devtools')).not.toHaveTextContent(/private/i)
     expect(mocks.setCall).toHaveBeenCalledOnce()
   })
@@ -888,12 +1070,51 @@ describe('DevtoolsControl', () => {
     await waitFor(() => expect(document.activeElement).toHaveTextContent('Terminal'))
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.getByRole('button', { name: 'Studio' })).toHaveFocus()
-    fireEvent.click(screen.getByRole('button', { name: 'Fix' }))
+    const fix = screen.getByRole('button', { name: 'Fix' })
+    fix.focus()
+    fireEvent.click(fix)
     await waitFor(() => expect(mocks.setCall).toHaveBeenCalledWith(undefined, {
       resolveNoteIds: ['safe'],
     }, expect.anything()))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Fix' })).toBeNull())
     expect(screen.getByRole('button', { name: 'Studio' })).toHaveFocus()
+  })
+
+  it('keeps a newer fleet observation when an older row Retry completes', async () => {
+    const failed = makeMachine({
+      route: 'worker',
+      label: 'Studio',
+      workerId: 'worker',
+      status: undefined,
+      error: 'unreachable',
+    })
+    const earlier = setupHost('account-a', { workerId: 'worker', account: 'Earlier account' })
+    const newer = setupHost('account-b', { workerId: 'worker', account: 'Newer account' })
+    const retry = deferred<SetupMachine>()
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [failed],
+    }).mockResolvedValueOnce({
+      machines: [
+        { ...failed, status: newer, error: undefined },
+      ],
+    })
+    mocks.inspectMachine.mockReturnValueOnce(retry.promise)
+    mocks.setCall.mockResolvedValue(create(SetDevtoolsResponseSchema, { status: newer }))
+    render(() => <DevtoolsControl />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await screen.findByRole('switch', { name: 'Newer account Terminal' })
+    retry.resolve({ ...failed, status: earlier, error: undefined })
+    await settle()
+
+    expect(screen.queryByRole('switch', { name: 'Earlier account Terminal' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: 'Newer account Terminal' }))
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledExactlyOnceWith(
+      'worker',
+      { terminal: true, expectedDestinationId: 'account-b' },
+      expect.anything(),
+    ))
   })
 
   it('resets confirmation when the same number of different copies need replacement', async () => {
@@ -980,6 +1201,513 @@ describe('DevtoolsControl', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
     view.unmount()
     expect(signal?.aborted).toBe(true)
+  })
+
+  it('updates offline and failed row metadata after inspection finishes', async () => {
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [
+        makeMachine({
+          route: 'offline',
+          workerId: 'offline',
+          label: 'Worker 1',
+          os: '',
+          status: undefined,
+          online: false,
+        }),
+        makeMachine({
+          route: 'failed',
+          workerId: 'failed',
+          label: 'Worker 2',
+          os: '',
+          status: undefined,
+          error: 'unreachable',
+        }),
+      ],
+    })
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Worker 1' }))
+    expect(screen.getByRole('region', { name: 'Details for Worker 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Worker 2' })).toBeInTheDocument()
+
+    setWorkerMetadata({
+      offline: { name: 'Offline studio', os: 'darwin' },
+      failed: { name: 'Build server', os: 'windows' },
+    })
+    const detail = await screen.findByRole('region', { name: 'Details for Offline studio' })
+    expect(within(detail).getByText('macOS')).toBeInTheDocument()
+    const failed = screen.getByTestId('devtools-row-failed')
+    expect(within(failed).getByRole('button', { name: 'Build server' })).toBeInTheDocument()
+    expect(within(failed).getByText('Windows')).toBeInTheDocument()
+    expect(within(failed).getByText('Check failed')).toBeInTheDocument()
+    expect(mocks.inspectMachines).toHaveBeenCalledOnce()
+  })
+
+  it('moves selected details to Desktop when a row Retry verifies its alias', async () => {
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: setupHost('local'),
+    })
+    const alias = makeMachine({
+      route: 'daemon',
+      workerId: 'daemon',
+      label: 'Local daemon',
+      status: undefined,
+      error: 'unreachable',
+    })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [desktop, alias],
+    })
+    mocks.inspectMachine.mockResolvedValue({
+      ...alias,
+      error: undefined,
+      status: setupHost('local', { workerId: 'daemon' }),
+    })
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Local daemon' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('region', { name: 'Details for Studio' })).toBeInTheDocument()
+    expect(screen.queryByTestId('devtools-row-daemon')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn on Terminal for all' })).not.toBeInTheDocument()
+  })
+
+  it('keeps a known alias hidden until a fresh check verifies a separate destination', async () => {
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: setupHost('local'),
+    })
+    const alias = makeMachine({
+      route: 'daemon',
+      workerId: 'daemon',
+      label: 'Local daemon',
+      status: undefined,
+      error: 'unreachable',
+    })
+    const fresh = deferred<{ machines: SetupMachine[] }>()
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [desktop, alias],
+    }).mockImplementationOnce((_signal, update) => {
+      update({
+        machines: [
+          desktop,
+          { ...alias, loading: true, error: undefined },
+        ],
+      })
+      return fresh.promise
+    })
+    mocks.inspectMachine.mockResolvedValue({
+      ...alias,
+      error: undefined,
+      status: setupHost('local', { workerId: 'daemon' }),
+    })
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByTestId('devtools-row-daemon')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(screen.queryByTestId('devtools-row-daemon')).not.toBeInTheDocument()
+
+    fresh.resolve({
+      machines: [
+        desktop,
+        {
+          ...alias,
+          error: undefined,
+          status: setupHost('separate', { workerId: 'daemon' }),
+        },
+      ],
+    })
+    expect(await screen.findByRole('switch', { name: 'Local daemon Terminal' })).toBeEnabled()
+    expect(screen.getByRole('switch', { name: 'Studio Terminal' })).toBeEnabled()
+  })
+
+  it('keeps a newer distinct Worker when older progressive discovery sees it as a Desktop alias', async () => {
+    const { inspectMachines } = await vi.importActual<typeof import('~/api/devtools')>('~/api/devtools')
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: setupHost('local'),
+    })
+    const daemon = makeMachine({
+      route: 'daemon',
+      workerId: 'daemon',
+      label: 'Worker 1',
+      status: setupHost('earlier', { workerId: 'daemon' }),
+    })
+    const fleetDaemon = deferred<{ status: SetupMachine['status'] }>()
+    const sibling = deferred<{ status: SetupMachine['status'] }>()
+    mocks.listAllWorkers.mockResolvedValue(['daemon', 'sibling'].map(id => create(WorkerSchema, { id, online: true })))
+    mocks.desktopGet.mockResolvedValue({ status: desktop.status })
+    mocks.workerGet.mockImplementation((id: string) => id === 'daemon'
+      ? fleetDaemon.promise
+      : sibling.promise)
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [desktop, daemon],
+    }).mockImplementationOnce(inspectMachines)
+    mocks.inspectMachine.mockResolvedValue({
+      ...daemon,
+      status: setupHost('newer', { workerId: 'daemon', account: 'Separate account' }),
+    })
+    render(() => <DevtoolsControl />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Worker 1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(mocks.workerGet).toHaveBeenCalledWith('daemon', {}, expect.anything()))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Worker 1' }))
+    await screen.findByRole('region', { name: 'Details for Separate account' })
+
+    fleetDaemon.resolve({
+      status: setupHost('local', { workerId: 'daemon' }),
+    })
+    await settle()
+    expect(screen.getByRole('region', { name: 'Details for Separate account' })).toBeInTheDocument()
+    expect(screen.getByTestId('devtools-row-sibling')).toHaveTextContent('Checking')
+    sibling.resolve({
+      status: setupHost('sibling'),
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+    expect(screen.getByRole('switch', { name: 'Separate account Terminal' })).toBeEnabled()
+  })
+
+  it('shows a distinct Worker after competing Desktop and progressive fleet checks', async () => {
+    const api = await vi.importActual<typeof import('~/api/devtools')>('~/api/devtools')
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'This computer',
+      status: setupHost('local', { workerId: '' }),
+    })
+    const alias = makeMachine({
+      route: 'daemon',
+      workerId: 'daemon',
+      label: 'Worker 1',
+      status: setupHost('local', { workerId: 'daemon' }),
+    })
+    const fleetDesktop = deferred<{ status: SetupMachine['status'] }>()
+    const fleetDaemon = deferred<{ status: SetupMachine['status'] }>()
+    const sibling = deferred<{ status: SetupMachine['status'] }>()
+    mocks.listAllWorkers.mockResolvedValue(['daemon', 'sibling'].map(id => create(WorkerSchema, { id, online: true })))
+    mocks.desktopGet.mockReturnValueOnce(fleetDesktop.promise).mockResolvedValueOnce({
+      status: setupHost('new-desktop', { workerId: '', account: 'New desktop account' }),
+    })
+    mocks.workerGet.mockImplementation((id: string) => id === 'daemon'
+      ? fleetDaemon.promise
+      : sibling.promise)
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [desktop, alias],
+    }).mockImplementationOnce(api.inspectMachines)
+    mocks.inspectMachine.mockImplementationOnce(api.inspectMachine)
+    render(() => <DevtoolsControl />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'This computer' }))
+    expect(screen.queryByTestId('devtools-row-daemon')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(mocks.workerGet).toHaveBeenCalledWith('daemon', {}, expect.anything()))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh This computer' }))
+    await screen.findByRole('region', { name: 'Details for This computer · New desktop account' })
+
+    fleetDesktop.resolve({ status: desktop.status })
+    fleetDaemon.resolve({
+      status: setupHost('separate', { workerId: 'daemon', account: 'Separate account' }),
+    })
+    await settle()
+
+    expect(screen.getByRole('switch', { name: 'Separate account Terminal' })).toBeEnabled()
+    expect(screen.getByRole('region', { name: 'Details for This computer · New desktop account' })).toBeInTheDocument()
+    expect(screen.getByTestId('devtools-row-sibling')).toHaveTextContent('Checking')
+    sibling.resolve({
+      status: setupHost('sibling'),
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+    expect(screen.getByRole('switch', { name: 'Separate account Terminal' })).toBeEnabled()
+  })
+
+  it('removes a verified alias during progressive discovery while a sibling remains pending', async () => {
+    const desktop = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: setupHost('local'),
+    })
+    const alias = makeMachine({
+      route: 'daemon',
+      workerId: 'daemon',
+      label: 'Local daemon',
+      status: setupHost('before', { workerId: 'daemon' }),
+    })
+    const sibling = makeMachine({
+      route: 'sibling',
+      workerId: 'sibling',
+      label: 'Sibling',
+      status: undefined,
+      loading: true,
+    })
+    const inspection = deferred<{ machines: SetupMachine[] }>()
+    const mutation = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [desktop, alias],
+    }).mockImplementationOnce((_signal, update) => {
+      update({
+        machines: [
+          desktop,
+          {
+            ...alias,
+            status: setupHost('local', { workerId: 'daemon' }),
+          },
+          sibling,
+        ],
+      })
+      return inspection.promise
+    })
+    mocks.setCall.mockReturnValue(mutation.promise)
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Local daemon' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Local daemon Terminal' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Local daemon Coding agents' }))
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledOnce())
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    expect(await screen.findByRole('region', { name: 'Details for Studio' })).toBeInTheDocument()
+    expect(screen.getByTestId('devtools-row-sibling')).toHaveTextContent('Checking')
+    expect(screen.queryByTestId('devtools-row-daemon')).not.toBeInTheDocument()
+    mutation.resolve(create(SetDevtoolsResponseSchema, { status: alias.status }))
+    await settle()
+    expect(mocks.setCall).toHaveBeenCalledOnce()
+    inspection.resolve({
+      machines: [
+        desktop,
+        {
+          ...alias,
+          status: setupHost('local', { workerId: 'daemon' }),
+        },
+        {
+          ...sibling,
+          loading: false,
+          status: setupHost('sibling'),
+        },
+      ],
+    })
+  })
+
+  it.each(['identity mismatch', 'transport failure'])('requires a fresh check before any further Set after %s', async (failure) => {
+    const studio = makeMachine({ route: 'desktop', label: 'Studio' })
+    const request = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    const fresh = deferred<{ machines: SetupMachine[] }>()
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [studio],
+    }).mockResolvedValueOnce({
+      machines: [
+        { ...studio, status: undefined, error: 'still disconnected' },
+      ],
+    }).mockReturnValueOnce(fresh.promise)
+    mocks.setCall.mockReturnValueOnce(request.promise).mockResolvedValue(create(SetDevtoolsResponseSchema, {
+      status: setupHost('desktop', {
+        agents: { state: SetupCapabilityState.ON },
+      }),
+    }))
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('switch', { name: 'Studio Terminal' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Studio Coding agents' }))
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledOnce())
+
+    if (failure === 'identity mismatch') {
+      request.resolve(create(SetDevtoolsResponseSchema, {
+        status: setupHost('different'),
+      }))
+    }
+    else {
+      request.reject(new Error('disconnected'))
+    }
+    await screen.findByText(/Refresh to check again/)
+    await settle()
+    expect(mocks.setCall).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('switch', { name: 'Studio Coding agents' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+    expect(screen.queryByRole('switch', { name: 'Studio Coding agents' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(mocks.setCall).toHaveBeenCalledOnce()
+    fresh.resolve({
+      machines: [studio],
+    })
+    fireEvent.click(await screen.findByRole('switch', { name: 'Studio Coding agents' }))
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledTimes(2))
+    expect(mocks.setCall).toHaveBeenLastCalledWith(undefined, {
+      agents: true,
+      expectedDestinationId: 'desktop',
+    }, expect.anything())
+  })
+
+  it('retains accepted restoration paths through an unavailable read and clears them for a different destination', async () => {
+    const one = makeMachine({ route: 'one', label: 'One', workerId: 'one' })
+    const two = makeMachine({ route: 'two', label: 'Two', workerId: 'two' })
+    mocks.inspectMachines.mockResolvedValueOnce({
+      machines: [one, two],
+    }).mockResolvedValueOnce({
+      machines: [
+        { ...one, status: undefined, error: 'unreachable' },
+        two,
+      ],
+    }).mockResolvedValueOnce({
+      machines: [one, two],
+    }).mockResolvedValueOnce({
+      machines: [
+        {
+          ...one,
+          status: setupHost('different', { workerId: 'one' }),
+        },
+        two,
+      ],
+    })
+    mocks.setCall.mockImplementation(async (id: string) => create(SetDevtoolsResponseSchema, {
+      status: setupHost(id),
+      restoreFailures: [
+        { sourcePath: `/backup/${id}`, destinationPath: `/original/${id}`, instruction: 'Copy the file' },
+      ],
+    }))
+    render(() => <DevtoolsControl />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Terminal for all' }))
+    await screen.findByText('/backup/one')
+    await screen.findByText('/backup/two')
+    const refresh = screen.getByRole('button', { name: 'Refresh' })
+    fireEvent.click(refresh)
+    await screen.findByText('Check failed')
+    expect(screen.getByText('/backup/one')).toBeInTheDocument()
+    expect(screen.getByText('/original/one')).toBeInTheDocument()
+    expect(screen.getByText('/backup/two')).toBeInTheDocument()
+    fireEvent.click(refresh)
+    await screen.findByRole('switch', { name: 'One Terminal' })
+    expect(screen.getByText('/backup/one')).toBeInTheDocument()
+    fireEvent.click(refresh)
+    await waitFor(() => expect(screen.queryByText('/backup/one')).not.toBeInTheDocument())
+    expect(screen.getByText('/backup/two')).toBeInTheDocument()
+  })
+
+  it('announces routine outcomes in a stable polite region and failed restores immediately', async () => {
+    const studio = makeMachine({ route: 'desktop', label: 'Studio' })
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [studio],
+    })
+    mocks.setCall.mockResolvedValue(create(SetDevtoolsResponseSchema, {
+      status: studio.status,
+      warnings: ['Completion could not update'],
+      applyError: 'Setup failed',
+      restoreFailures: [
+        { sourcePath: '/backup', destinationPath: '/original', instruction: 'Copy the file' },
+      ],
+    }))
+    render(() => <DevtoolsControl />)
+    const toggle = await screen.findByRole('switch', { name: 'Studio Terminal' })
+    const liveRegion = screen.getByTestId('devtools-row-desktop').querySelector('[aria-live="polite"]')
+    fireEvent.click(toggle)
+    const warning = await screen.findByText('Completion could not update')
+    expect(warning.closest('[role="alert"]')).toBeNull()
+    expect(warning.closest('[aria-live="polite"]')).toBe(liveRegion)
+    expect(screen.getByText('Setup failed').closest('[role="alert"]')).toBeNull()
+    const restore = screen.getByRole('alert')
+    expect(within(restore).getByText('Copy the file')).toBeInTheDocument()
+    expect(within(restore).getByRole('button', { name: 'Copy backup path' })).toBeInTheDocument()
+    expect(within(restore).getByRole('button', { name: 'Copy path' })).toBeInTheDocument()
+  })
+
+  it.each(['partial result', 'focus moved', 'fleet result'])('restores focus only for the initiating Fix that disappeared (%s)', async (scenario) => {
+    const notes = ['a', 'b'].map(id => ({
+      id,
+      kind: SetupNoteKind.CLI_MISSING,
+      severity: SetupNoteSeverity.WARNING,
+      canResolve: true,
+    }))
+    const status = (pendingNotes: typeof notes) => setupHost('studio', {
+      terminal: { state: SetupCapabilityState.ON, notes: pendingNotes },
+    })
+    const studio = makeMachine({
+      route: 'desktop',
+      label: 'Studio',
+      status: status(notes),
+    })
+    const sibling = makeMachine({ route: 'sibling', workerId: 'sibling', label: 'Sibling' })
+    const repair = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [studio, sibling],
+    })
+    mocks.setCall.mockReturnValue(repair.promise)
+    render(() => <DevtoolsControl />)
+    const fix = await screen.findByRole('button', {
+      name: scenario === 'fleet result'
+        ? 'Fix all'
+        : 'Fix',
+    })
+    const other = screen.getByRole('button', { name: 'Sibling' })
+    fix.focus()
+    expect(fix).toHaveFocus()
+    fireEvent.click(fix)
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledOnce())
+    if (scenario === 'focus moved') {
+      other.focus()
+      expect(other).toHaveFocus()
+    }
+    repair.resolve(create(SetDevtoolsResponseSchema, {
+      status: status(scenario === 'partial result'
+        ? notes.slice(1)
+        : []),
+    }))
+    await waitFor(() => expect(fix).not.toBeInTheDocument())
+    expect(scenario === 'focus moved'
+      ? other
+      : screen.getByRole('button', { name: 'Studio' })).toHaveFocus()
+  })
+
+  it('restores fleet focus to the first selected machine when a later machine finishes first', async () => {
+    const note = {
+      id: 'safe',
+      kind: SetupNoteKind.CLI_MISSING,
+      severity: SetupNoteSeverity.WARNING,
+      canResolve: true,
+    }
+    const one = makeMachine({
+      route: 'one',
+      workerId: 'one',
+      label: 'One',
+      status: setupHost('one', {
+        terminal: {
+          state: SetupCapabilityState.ON,
+          notes: [note],
+        },
+      }),
+    })
+    const two = makeMachine({
+      route: 'two',
+      workerId: 'two',
+      label: 'Two',
+      status: setupHost('two', {
+        terminal: {
+          state: SetupCapabilityState.ON,
+          notes: [note],
+        },
+      }),
+    })
+    const first = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    const second = deferred<ReturnType<typeof create<typeof SetDevtoolsResponseSchema>>>()
+    mocks.inspectMachines.mockResolvedValue({
+      machines: [one, two],
+    })
+    mocks.setCall.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    render(() => <DevtoolsControl />)
+    const fix = await screen.findByRole('button', { name: 'Fix all' })
+    fix.focus()
+    fireEvent.click(fix)
+    await waitFor(() => expect(mocks.setCall).toHaveBeenCalledTimes(2))
+    expect(fix).toHaveFocus()
+    second.resolve(create(SetDevtoolsResponseSchema, {
+      status: setupHost('two'),
+    }))
+    await waitFor(() => expect(fix).not.toBeInTheDocument())
+    const oneButton = screen.getByRole('button', { name: 'One' })
+    expect(oneButton).toHaveFocus()
+    first.resolve(create(SetDevtoolsResponseSchema, {
+      status: setupHost('one'),
+    }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Fix all' })).not.toBeInTheDocument())
+    expect(oneButton).toHaveFocus()
   })
 
   it('removes displayed backup paths immediately on scope abort', async () => {

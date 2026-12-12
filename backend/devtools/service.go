@@ -158,9 +158,14 @@ func (h *Host) RefreshOnStartup(ctx context.Context) error {
 		if state.TerminalEnabled {
 			sp := h.searchPath(a)
 			inv := h.discoverShells(a, sp)
-			cliChanges, _, err := h.installCLI(a, &state, sp, nil, false, false, true, now)
+			cliResult, err := h.installCLI(a, &state, sp, nil, false, false, true, now)
 			refreshErr = err
-			if len(cliChanges) > 0 {
+			// A generator-only installation has no commands to refresh. Preserve
+			// retired images when startup cannot refresh recorded command ownership.
+			if len(before) > 0 && (cliResult.unavailableReason != "" || len(cliResult.ownershipGuidance) > 0) {
+				refreshErr = errors.Join(refreshErr, errors.New("could not refresh managed CLI commands"))
+			}
+			if len(cliResult.changes) > 0 {
 				needSave = true
 			}
 			shChanges, warnings, err := h.syncShellCompletions(ctx, a, &state, sp, inv, nil, false, false, false, skipGeneratorIfCurrent, now)
@@ -852,11 +857,12 @@ func (h *Host) Set(ctx context.Context, req *pb.SetDevtoolsRequest) (*pb.SetDevt
 		}
 		now := h.cfg.Now()
 		terminalWork := req.Terminal != nil || len(selected.commands)+len(selected.profiles) > 0
-		warningCount := len(res.Warnings)
+		var terminalSetupSucceeded bool
+		var ownershipGuidance []string
 		if terminalWork {
-			h.applyTerminal(ctx, a, &state, req, selected, sp, inv, now, res)
+			terminalSetupSucceeded, ownershipGuidance = h.applyTerminal(ctx, a, &state, req, selected, sp, inv, now, res)
+			res.Warnings = append(res.Warnings, ownershipGuidance...)
 		}
-		terminalSucceeded := terminalWork && len(res.Warnings) == warningCount && res.ApplyError == ""
 		if req.Agents != nil {
 			var changes []*pb.SetupPlannedChange
 			var warnings []string
@@ -896,8 +902,8 @@ func (h *Host) Set(ctx context.Context, req *pb.SetDevtoolsRequest) (*pb.SetDevt
 			if change != nil {
 				res.Changes = append(res.Changes, change)
 			}
-			if errors.Is(err, skills.ErrPrune) {
-				res.Warnings = append(res.Warnings, "Remove the empty skill folder manually.")
+			if prune, ok := errors.AsType[*skills.PruneError](err); ok {
+				res.Warnings = appendSkillPruneWarnings(res.Warnings, prune)
 			} else {
 				recordSetupFailure(res, err, "Couldn’t repair "+ref.skillName+".")
 			}
@@ -906,7 +912,7 @@ func (h *Host) Set(ctx context.Context, req *pb.SetDevtoolsRequest) (*pb.SetDevt
 			if switches && res.ApplyError == "" && (req.Agents != nil || !req.GetTerminal() || state.TerminalEnabled) {
 				state.SuggestionClaimed = true
 			}
-			cleanup := terminalWork && res.ApplyError == "" && len(res.Warnings) == 0
+			cleanup := terminalSetupSucceeded && res.ApplyError == "" && len(res.Warnings) == len(ownershipGuidance)
 			if !reflect.DeepEqual(state, before) {
 				err = h.persistCLI(a, before.ManagedCLIPaths, state, &res.Changes, cleanup)
 			} else if cleanup && cleanupRetiredCLI(userCommandDir(a), before.ManagedCLIPaths, &state) {
@@ -921,7 +927,7 @@ func (h *Host) Set(ctx context.Context, req *pb.SetDevtoolsRequest) (*pb.SetDevt
 			}
 		}
 		res.Status, _, _, _ = h.buildStatusWith(ctx, a, state, sp, inv)
-		res.TerminalConfigured = !req.DryRun && terminalSucceeded && (req.Terminal == nil || req.GetTerminal()) && res.ApplyError == "" && terminalReady(res, sp)
+		res.TerminalConfigured = !req.DryRun && terminalSetupSucceeded && res.ApplyError == "" && terminalReady(res, sp, h.cfg.CommandSource)
 		return nil
 	})
 	if err != nil {
@@ -940,7 +946,7 @@ func (h *Host) reloadStatus(ctx context.Context, a Account, sp accountSearchPath
 	res.Status, _, _, _ = h.buildStatusWith(ctx, a, stored, sp, inv)
 }
 
-func terminalReady(res *pb.SetDevtoolsResponse, sp accountSearchPath) bool {
+func terminalReady(res *pb.SetDevtoolsResponse, sp accountSearchPath, source string) bool {
 	if !slices.ContainsFunc(res.Changes, func(change *pb.SetupPlannedChange) bool {
 		return change.Capability == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL
 	}) {
@@ -952,15 +958,17 @@ func terminalReady(res *pb.SetDevtoolsResponse, sp accountSearchPath) bool {
 			continue
 		}
 		winner := sp.winningCommand("lmx", sp.directories, nil)
-		if sameCommandEntry(cmd.Path, winner) {
+		if cmd.State == cliExternal && winner != "" && usableLeapMuxCommand(winner, source) {
 			return true
 		}
-		return sameDirectory(filepath.Dir(cmd.Path), terminal.CliBinDir) && slices.ContainsFunc(terminal.Shells, func(shell *pb.SetupShellStatus) bool { return shell.Configured })
+		dest := filepath.Join(terminal.CliBinDir, commandFilename("lmx"))
+		return commandIsExecutable(dest) && (sameCommandEntry(dest, winner) ||
+			slices.ContainsFunc(terminal.Shells, func(shell *pb.SetupShellStatus) bool { return shell.Configured }))
 	}
 	return false
 }
 
-func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState, req *pb.SetDevtoolsRequest, selected repairSelection, sp accountSearchPath, inv shelldiscovery.Inventory, now time.Time, res *pb.SetDevtoolsResponse) {
+func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState, req *pb.SetDevtoolsRequest, selected repairSelection, sp accountSearchPath, inv shelldiscovery.Inventory, now time.Time, res *pb.SetDevtoolsResponse) (setupSucceeded bool, ownershipGuidance []string) {
 	if req.Terminal != nil && !req.GetTerminal() {
 		commands, cliErr := h.uninstallCLI(a, state, req.DryRun)
 		profiles, warnings, profileErr := h.removeShellCompletions(a, state, inv, req.DryRun, now)
@@ -968,19 +976,23 @@ func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState
 		res.Changes = append(res.Changes, commands...)
 		res.Changes = append(res.Changes, profiles...)
 		recordSetupFailure(res, errors.Join(cliErr, profileErr), "Couldn’t remove all Terminal files. Retry with leapmux setup terminal --off --yes.")
-		return
+		return false, nil
 	}
 	if req.GetTerminal() {
 		cli := h.inspectCLI(a, *state, sp)
 		if h.terminalUnavailable(cli, h.inspectShells(a, *state, sp, inv), *state) {
 			res.Warnings = append(res.Warnings, cli.unavailableReason)
-			return
+			return false, nil
 		}
 	}
+	warningCount := len(res.Warnings)
 	if req.GetTerminal() || len(selected.commands) > 0 {
-		changes, warnings, err := h.installCLI(a, state, sp, selected.commands, req.Force, req.DryRun, false, now)
-		res.Changes = append(res.Changes, changes...)
-		res.Warnings = append(res.Warnings, warnings...)
+		cliResult, err := h.installCLI(a, state, sp, selected.commands, req.Force, req.DryRun, false, now)
+		res.Changes = append(res.Changes, cliResult.changes...)
+		if cliResult.unavailableReason != "" {
+			res.Warnings = append(res.Warnings, cliResult.unavailableReason)
+		}
+		ownershipGuidance = cliResult.ownershipGuidance
 		recordSetupFailure(res, err, "Couldn’t install all CLI commands.")
 	}
 	if req.GetTerminal() || len(selected.profiles) > 0 {
@@ -995,4 +1007,5 @@ func (h *Host) applyTerminal(ctx context.Context, a Account, state *AccountState
 			}
 		}
 	}
+	return res.ApplyError == "" && len(res.Warnings) == warningCount, ownershipGuidance
 }

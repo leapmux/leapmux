@@ -16,7 +16,7 @@ func hasCommandExecuteAccess(path string) bool {
 	return unix.Access(path, unix.X_OK) == nil
 }
 
-func installCLIBinary(binDir, name, source string, _ ManagedCLIEntry) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+func installCLIBinary(binDir, name, source string, _ ManagedCLIEntry, _ bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return ManagedCLIEntry{}, nil, fmt.Errorf("create CLI directory %s: %w", binDir, err)
 	}

@@ -75,6 +75,14 @@ func bashLoginProfile(home string) string {
 	return ""
 }
 
+func bashLoginTarget(home string) shellTarget {
+	path := bashLoginProfile(home)
+	if path == "" {
+		path = joinUnder(home, ".bash_profile")
+	}
+	return shellTarget{shell: pb.SetupShell_SETUP_SHELL_BASH, label: "bash (login)", profilePath: path}
+}
+
 func bashrcSource(line string) bool {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
@@ -134,20 +142,12 @@ func resolveStaticShellProfile(account Account, getenv func(string) string, exec
 			profilePath: joinUnder(account.Home, ".bashrc"),
 		}}
 		if goos != "windows" {
-			loginPath := bashLoginProfile(account.Home)
-			if loginPath == "" {
-				loginPath = joinUnder(account.Home, ".bash_profile")
-			}
-			needsLogin := true
-			if raw, exists, err := readProfileNoFollow(loginPath); err == nil && exists && loginFileSourcesBashrc(raw) {
-				needsLogin = false
-			}
-			if needsLogin && loginPath != "" {
-				targets = append(targets, shellTarget{
-					shell:       family,
-					label:       "bash (login)",
-					profilePath: loginPath,
-				})
+			login := bashLoginTarget(account.Home)
+			if login.profilePath != "" {
+				raw, _, err := readProfileNoFollow(login.profilePath)
+				if err != nil || !loginFileSourcesBashrc(raw) {
+					targets = append(targets, login)
+				}
 			}
 		}
 		return targets
@@ -200,6 +200,21 @@ func resolveStaticShellProfile(account Account, getenv func(string) string, exec
 
 func resolveDetectedShellTargets(account Account, getenv func(string) string, inv shelldiscovery.Inventory) []shellTarget {
 	return resolveDetectedShellTargetsForOS(account, getenv, inv, runtime.GOOS)
+}
+
+func resolveShellCleanupTargets(account Account, getenv func(string) string, inv shelldiscovery.Inventory) []shellTarget {
+	targets := resolveDetectedShellTargets(account, getenv, inv)
+	if runtime.GOOS == "windows" {
+		return targets
+	}
+	// The active login profile may have started sourcing .bashrc since setup.
+	login := bashLoginTarget(account.Home)
+	for _, target := range targets {
+		if target.shell == login.shell && samePath(target.profilePath, login.profilePath) {
+			return targets
+		}
+	}
+	return append(targets, login)
 }
 
 func resolveDetectedShellTargetsForOS(account Account, getenv func(string) string, inv shelldiscovery.Inventory, goos string) []shellTarget {

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"iter"
 	"maps"
 	"os"
 	"path"
@@ -835,12 +836,18 @@ func readManagedInRoot(skillRoot *os.Root, rel, expectedIdentity string) ([]byte
 	return data, replaced, nil
 }
 
+var errInvalidSkillMarker = errors.New("invalid skill marker")
+
 func readSkillMarkerInRoot(skillRoot *os.Root, wantName string) (*Marker, error) {
 	raw, err := readSafeManagedInRoot(skillRoot, MarkerFileName)
 	if err != nil {
 		return nil, err
 	}
-	return DecodeMarker(raw, wantName)
+	marker, err := DecodeMarker(raw, wantName)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errInvalidSkillMarker, err)
+	}
+	return marker, nil
 }
 
 func DecodeMarker(raw []byte, wantName string) (*Marker, error) {
@@ -883,10 +890,6 @@ type skillInspection struct {
 	diskBytes map[string][]byte
 }
 
-func inspectSkillRoot(skillRoot *os.Root, s Skill, st SkillStatus) SkillStatus {
-	return inspectSkillRootDetailed(skillRoot, s, st, false).status
-}
-
 func skillTreeHasEntries(root *os.Root, s Skill) (bool, error) {
 	parents := map[string]bool{}
 	for _, f := range s.Files {
@@ -921,24 +924,26 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 
 	marker, markerErr := readSkillMarkerInRoot(skillRoot, s.Name)
 	if markerErr != nil {
-		if errors.Is(markerErr, os.ErrNotExist) {
+		switch {
+		case errors.Is(markerErr, os.ErrNotExist):
 			present, err := skillTreeHasEntries(skillRoot, s)
 			if err == nil && !present {
 				return skillInspection{status: st}
 			}
 			st.InspectErr = err
-		} else {
+		case !errors.Is(markerErr, errInvalidSkillMarker):
 			st.InspectErr = markerErr
 		}
 		st.State = StateUnmanaged
-		return skillInspection{status: st}
+		if st.InspectErr != nil {
+			return skillInspection{status: st}
+		}
 	}
 
-	tracked := make(map[string]bool, len(marker.Files))
-	for rel := range marker.Files {
-		if clean, err := cleanManagedRelPath(rel); err == nil {
-			tracked[clean] = true
-		}
+	var trackedFiles, identities map[string]string
+	if marker != nil {
+		trackedFiles = marker.Files
+		identities = marker.FileIdentities
 	}
 
 	// Scan every bundled file without returning early on hash/missing mismatch
@@ -952,8 +957,9 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 		diskBytes = make(map[string][]byte, len(s.Files))
 	}
 	for _, f := range s.Files {
-		raw, differentObject, err := readManagedInRoot(skillRoot, f.RelPath, marker.FileIdentities[f.RelPath])
+		raw, differentObject, err := readManagedInRoot(skillRoot, f.RelPath, identities[f.RelPath])
 		replaced = replaced || differentObject
+		_, tracked := trackedFiles[f.RelPath]
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				st.InspectErr = err
@@ -967,22 +973,29 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 				return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
 			}
 			bundleMatches = false
-			if errors.Is(err, ErrManagedFileTooLarge) && !tracked[f.RelPath] {
+			if errors.Is(err, ErrManagedFileTooLarge) && !tracked {
 				newFileConflict = true
 			}
 			continue
 		}
-		h := sha256Hex(raw)
-		diskHashes[f.RelPath] = h
 		if retainBytes {
 			diskBytes[f.RelPath] = raw
 		}
+		if marker == nil {
+			continue
+		}
+		h := sha256Hex(raw)
+		diskHashes[f.RelPath] = h
 		if h != f.ContentHash {
 			bundleMatches = false
-			if !tracked[f.RelPath] {
+			if !tracked {
 				newFileConflict = true
 			}
 		}
+	}
+
+	if marker == nil {
+		return skillInspection{status: st, diskBytes: diskBytes}
 	}
 
 	st.InstalledVersion = marker.Version
@@ -1037,22 +1050,22 @@ func inspectSkillRootDetailed(skillRoot *os.Root, s Skill, st SkillStatus, retai
 	return skillInspection{status: st, marker: marker, diskBytes: diskBytes}
 }
 
-func inspectInTargetRoot(targetRoot *os.Root, targetDir string, s Skill) SkillStatus {
+func inspectInTargetRoot(targetRoot *os.Root, targetDir string, s Skill) skillInspection {
 	st := defaultSkillStatus(targetDir, s)
 	if targetRoot == nil {
-		return st
+		return skillInspection{status: st}
 	}
 	skillRoot, exists, dirErr := openSkillRoot(targetRoot, s.Name)
 	if dirErr != nil {
 		st.InspectErr = dirErr
 		st.State = StateUnmanaged
-		return st
+		return skillInspection{status: st}
 	}
 	if !exists {
-		return st
+		return skillInspection{status: st}
 	}
 	defer func() { _ = skillRoot.Close() }()
-	return inspectSkillRoot(skillRoot, s, st)
+	return inspectSkillRootDetailed(skillRoot, s, st, false)
 }
 
 // InspectOne returns the installation status of one bundled skill in targetDir.
@@ -1061,12 +1074,13 @@ func InspectOne(targetDir string, s Skill) SkillStatus {
 	if err != nil {
 		st := defaultSkillStatus(targetDir, s)
 		if !errors.Is(err, os.ErrNotExist) {
+			st.InspectErr = err
 			st.State = StateUnmanaged
 		}
 		return st
 	}
 	defer func() { _ = targetRoot.Close() }()
-	return inspectInTargetRoot(targetRoot, targetDir, s)
+	return inspectInTargetRoot(targetRoot, targetDir, s).status
 }
 
 // InspectAll returns the status of every bundled skill in targetDir.
@@ -1096,13 +1110,15 @@ func InspectAtRoot(targetRoot *os.Root, targetDir string) []SkillStatus {
 	src := loadBundledSkills()
 	out := make([]SkillStatus, 0, len(src))
 	for _, s := range src {
-		out = append(out, inspectInTargetRoot(targetRoot, targetDir, s))
+		out = append(out, inspectInTargetRoot(targetRoot, targetDir, s).status)
 	}
 	return out
 }
 
 // Options controls Install and Uninstall behavior.
 type Options struct {
+	// CheckWriteParent checks each parent where an install writes or retires a file.
+	CheckWriteParent      func(string) error
 	RemoveModifiedTracked bool
 	ChangedFiles          *[]ChangedFile
 	Force                 bool
@@ -1161,7 +1177,8 @@ func planInstall(targetDir string, names []string, opts Options) ([]installPlan,
 	plans := make([]installPlan, 0, len(selected))
 	anyWrite := false
 	for _, s := range selected {
-		st := inspectInTargetRoot(targetRoot, targetDir, s)
+		inspection := inspectInTargetRoot(targetRoot, targetDir, s)
+		st := inspection.status
 		if opts.ChangedFiles != nil && st.InspectErr != nil {
 			return nil, false, st.InspectErr
 		}
@@ -1201,7 +1218,7 @@ func planInstall(targetDir string, names []string, opts Options) ([]installPlan,
 			p.needsWrite = true
 		}
 		if p.needsWrite {
-			if err := preflightWriteSkillInTargetRoot(targetRoot, targetDir, s); err != nil {
+			if err := preflightWriteSkillInTargetRoot(targetRoot, targetDir, s, inspection.marker, opts.CheckWriteParent); err != nil {
 				return nil, false, err
 			}
 			anyWrite = true
@@ -1343,7 +1360,7 @@ func planUninstallOne(targetRoot *os.Root, targetDir string, s Skill, opts Optio
 	}
 	defer func() { _ = skillRoot.Close() }()
 
-	st = inspectSkillRoot(skillRoot, s, st)
+	st = inspectSkillRootDetailed(skillRoot, s, st, false).status
 	if opts.ChangedFiles != nil && st.InspectErr != nil {
 		return uninstallPlan{}, st.InspectErr
 	}
@@ -1488,26 +1505,36 @@ func removeManagedSkillInRoot(targetRoot *os.Root, p uninstallPlan) error {
 			_ = skillRoot.Close()
 			return fmt.Errorf("remove %s from %s: %w", rel, p.skill.Name, err)
 		}
+		if p.changedFiles == nil {
+			_ = pruneEmptyParentsInRoot(skillRoot, []string{rel})
+		}
 	}
-	pruneErr := pruneEmptyParentsInRoot(skillRoot, p.managedRels)
+	var pruneErr error
+	if p.changedFiles != nil {
+		// Keep original parents available until all changes that setup may need to restore succeed.
+		pruneErr = pruneEmptyParentsInRoot(skillRoot, p.managedRels)
+	}
 	_ = skillRoot.Close()
-	if p.changedFiles != nil && pruneErr != nil {
+	if pruneErr != nil {
 		return pruneErr
 	}
 
 	if rmErr := targetRoot.Remove(p.skill.Name); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		// Keep the directory intact if user-added files remain inside it.
 		checkRoot, checkExists, checkErr := openSkillRoot(targetRoot, p.skill.Name)
-		if checkErr != nil {
-			return fmt.Errorf("%w: %s: %w", ErrPrune, filepath.Join(targetRoot.Name(), p.skill.Name), rmErr)
-		}
-		if checkExists {
+		if checkErr == nil {
+			if !checkExists {
+				return nil
+			}
 			entries, readErr := fs.ReadDir(checkRoot.FS(), ".")
 			_ = checkRoot.Close()
-			if readErr != nil || len(entries) == 0 {
-				return fmt.Errorf("%w: %s: %w", ErrPrune, filepath.Join(targetRoot.Name(), p.skill.Name), rmErr)
+			if readErr == nil && len(entries) > 0 {
+				return nil
 			}
 		}
+		var failure PruneError
+		failure.add(filepath.Join(targetRoot.Name(), p.skill.Name), rmErr)
+		return &failure
 	}
 	return nil
 }
@@ -1582,10 +1609,18 @@ func resolveSkillList(names []string) ([]Skill, error) {
 	return out, nil
 }
 
-func preflightWriteSkillInTargetRoot(targetRoot *os.Root, targetDir string, s Skill) error {
+func preflightWriteSkillInTargetRoot(targetRoot *os.Root, targetDir string, s Skill, prevMarker *Marker, checkWriteParent func(string) error) error {
 	for _, f := range s.Files {
 		if _, err := cleanManagedRelPath(f.RelPath); err != nil {
 			return fmt.Errorf("unsafe path for skill %s (%s): %w", s.Name, f.RelPath, err)
+		}
+	}
+	skillDir := filepath.Join(targetDir, s.Name)
+	if checkWriteParent != nil {
+		// The marker is always published. For a new copy, the same check
+		// covers its creation and all the directories inside it.
+		if err := checkWriteParent(skillDir); err != nil {
+			return err
 		}
 	}
 	if targetRoot == nil {
@@ -1593,14 +1628,41 @@ func preflightWriteSkillInTargetRoot(targetRoot *os.Root, targetDir string, s Sk
 	}
 	skillRoot, exists, err := openSkillRoot(targetRoot, s.Name)
 	if err != nil {
-		return fmt.Errorf("refusing to write into %s: %w", filepath.Join(targetDir, s.Name), err)
+		return fmt.Errorf("refusing to write into %s: %w", skillDir, err)
 	}
 	if !exists {
 		return nil
 	}
 	defer func() { _ = skillRoot.Close() }()
-	_, err = preflightWriteSkillInRoot(skillRoot, s)
-	return err
+	relPaths, err := preflightWriteSkillInRoot(skillRoot, s)
+	if err != nil || checkWriteParent == nil {
+		return err
+	}
+	checked := map[string]bool{".": true}
+	checkParent := func(parent string) error {
+		if checked[parent] {
+			return nil
+		}
+		checked[parent] = true
+		return checkWriteParent(filepath.Join(skillDir, parent))
+	}
+	for i, f := range s.Files {
+		parent := filepath.Dir(relPaths[i])
+		if checked[parent] || managedFileMatchesHash(skillRoot, f.RelPath, f.ContentHash) {
+			continue
+		}
+		if err := checkParent(parent); err != nil {
+			return err
+		}
+	}
+	if prevMarker != nil {
+		for rel := range unchangedRetiredSkillFiles(skillRoot, prevMarker, bundleFileHashes(s)) {
+			if err := checkParent(filepath.Dir(rel)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func preflightWriteSkillInRoot(skillRoot *os.Root, s Skill) ([]string, error) {
@@ -1616,6 +1678,32 @@ func preflightWriteSkillInRoot(skillRoot *os.Root, s Skill) ([]string, error) {
 		return nil, fmt.Errorf("unsafe marker path for %s: %w", s.Name, err)
 	}
 	return relPaths, nil
+}
+
+func managedFileMatchesHash(root *os.Root, rel, hash string) bool {
+	raw, err := readSafeManagedInRoot(root, rel)
+	return err == nil && sha256Hex(raw) == hash
+}
+
+func bundleFileHashes(s Skill) map[string]string {
+	hashes := make(map[string]string, len(s.Files))
+	for _, f := range s.Files {
+		hashes[f.RelPath] = f.ContentHash
+	}
+	return hashes
+}
+
+func unchangedRetiredSkillFiles(root *os.Root, prevMarker *Marker, nextHashes map[string]string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, rel := range slices.Sorted(maps.Keys(prevMarker.Files)) {
+			if _, keep := nextHashes[rel]; keep || !managedFileMatchesHash(root, rel, prevMarker.Files[rel]) {
+				continue
+			}
+			if !yield(filepath.FromSlash(rel)) {
+				return
+			}
+		}
+	}
 }
 
 type skillWriteFunc func(*os.Root, string, []byte, os.FileMode) error
@@ -1663,13 +1751,15 @@ func writeSkillFilesWith(targetDir string, s Skill, changes *[]ChangedFile, writ
 
 	// Capture any existing valid LeapMux marker before writing so retired
 	// managed files can be cleaned up without touching user-edited files.
-	prevMarker, _ := readSkillMarkerInRoot(skillRoot, s.Name)
+	prevMarker, markerErr := readSkillMarkerInRoot(skillRoot, s.Name)
+	if changes != nil && markerErr != nil && !errors.Is(markerErr, os.ErrNotExist) && !errors.Is(markerErr, errInvalidSkillMarker) {
+		return fmt.Errorf("read marker for %s: %w", s.Name, markerErr)
+	}
 
-	nextHashes := make(map[string]string, len(s.Files))
+	nextHashes := bundleFileHashes(s)
 	for i, f := range s.Files {
 		osRel := relPaths[i]
-		nextHashes[f.RelPath] = f.ContentHash
-		if existing, rErr := readSafeManagedInRoot(skillRoot, f.RelPath); rErr == nil && sha256Hex(existing) == f.ContentHash {
+		if managedFileMatchesHash(skillRoot, f.RelPath, f.ContentHash) {
 			continue
 		}
 		if parent := filepath.Dir(osRel); parent != "." {
@@ -1693,25 +1783,14 @@ func writeSkillFilesWith(targetDir string, s Skill, changes *[]ChangedFile, writ
 		return nil
 	}
 	var removed []string
-	for _, rel := range slices.Sorted(maps.Keys(prevMarker.Files)) {
-		if _, keep := nextHashes[rel]; keep {
-			continue
-		}
-		osRel, err := checkSafeManagedInRoot(skillRoot, rel)
-		if err != nil {
-			continue
-		}
-		raw, err := readSafeManagedInRoot(skillRoot, rel)
-		if err != nil || sha256Hex(raw) != prevMarker.Files[rel] {
-			continue
-		}
-		if err := changeSkillFile(skillRoot, osRel, nil, true, changes, write); err != nil {
+	for rel := range unchangedRetiredSkillFiles(skillRoot, prevMarker, nextHashes) {
+		if err := changeSkillFile(skillRoot, rel, nil, true, changes, write); err != nil {
 			if changes != nil {
 				return err
 			}
 			continue
 		}
-		removed = append(removed, osRel)
+		removed = append(removed, rel)
 	}
 	if err := pruneEmptyParentsInRoot(skillRoot, removed); changes != nil {
 		return err
@@ -1780,20 +1859,59 @@ func removeAllForceInRoot(targetRoot *os.Root, name string) error {
 	return targetRoot.RemoveAll(name)
 }
 
-// ErrPrune reports cleanup after the files and marker have all changed.
-var ErrPrune = errors.New("could not remove an empty skill folder")
+// PruneError identifies directories whose cleanup failed after
+// the skill files and marker changed successfully.
+type PruneError struct {
+	failures []*os.PathError
+}
+
+func (e *PruneError) Error() string {
+	return fmt.Sprintf("could not remove an empty skill folder: %v", errors.Join(e.Unwrap()...))
+}
+
+func (e *PruneError) Unwrap() []error {
+	causes := make([]error, len(e.failures))
+	for i, failure := range e.failures {
+		causes[i] = failure
+	}
+	return causes
+}
+
+func (e *PruneError) Paths() []string {
+	paths := make([]string, len(e.failures))
+	for i, failure := range e.failures {
+		paths[i] = failure.Path
+	}
+	return paths
+}
+
+func (e *PruneError) add(path string, err error) {
+	if cause, ok := err.(*os.PathError); ok {
+		err = cause.Err
+	}
+	e.failures = append(e.failures, &os.PathError{Op: "remove", Path: path, Err: err})
+}
 
 func pruneEmptyParentsInRoot(root *os.Root, removed []string) error {
+	var failures PruneError
+	failed := make(map[string]bool)
 	for _, rel := range removed {
 		for dir := filepath.Dir(rel); dir != "." && filepath.IsLocal(dir); dir = filepath.Dir(dir) {
+			if failed[dir] {
+				break
+			}
 			if err := root.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
 				entries, readErr := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 				if readErr != nil || len(entries) == 0 {
-					return fmt.Errorf("%w: %w", ErrPrune, err)
+					failures.add(filepath.Join(root.Name(), dir), err)
+					failed[dir] = true
 				}
 				break
 			}
 		}
+	}
+	if len(failures.failures) > 0 {
+		return &failures
 	}
 	return nil
 }

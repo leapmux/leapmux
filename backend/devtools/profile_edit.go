@@ -477,12 +477,7 @@ func readProfileNoFollow(path string) (raw []byte, exists bool, err error) {
 	if !info.Mode().IsRegular() {
 		return nil, true, fmt.Errorf("%s is not a regular file", path)
 	}
-	parent, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return nil, true, err
-	}
-	defer func() { _ = parent.Close() }()
-	f, err := setupfs.OpenEntry(parent, filepath.Base(path), false)
+	f, err := setupfs.OpenRegularFile(path)
 	if err != nil {
 		return nil, true, err
 	}

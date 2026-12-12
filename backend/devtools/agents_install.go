@@ -13,8 +13,8 @@ import (
 	"github.com/leapmux/leapmux/internal/skills"
 )
 
-func skillNoteID(a Account, ref skillTargetRef) string {
-	return digestParts("agents", ref.kind.String(), a.destinationID(), canonicalProfileKey(ref.targetDir), string(ref.target), ref.skillName)
+func skillNoteID(a Account, ref skillTargetRef, path string) string {
+	return digestParts("agents", ref.kind.String(), a.destinationID(), canonicalProfileKey(path), string(ref.target), ref.skillName)
 }
 
 type skillTargetRef struct {
@@ -88,7 +88,7 @@ func (out *agentsInspection) addNote(a Account, ref skillTargetRef, n *pb.SetupN
 	n.Capability = pb.SetupCapability_SETUP_CAPABILITY_AGENTS
 	n.SkillName, n.SkillTarget = ref.skillName, string(ref.target)
 	ref.kind = n.Kind
-	n.Id = skillNoteID(a, ref)
+	n.Id = skillNoteID(a, ref, n.Path)
 	if n.CanResolve {
 		out.resolvableNotes[n.Id] = ref
 	}
@@ -126,14 +126,14 @@ func (h *Host) inspectAgents(ctx context.Context, a Account, state AccountState)
 		}
 		status.SkillTargets = append(status.SkillTargets, loc.dir)
 		for _, row := range rows {
-			if ws.AutoSync && !slices.Contains(ws.Enabled, row.Name) || !ws.AutoSync && row.State == skills.StateNotInstalled {
-				continue
-			}
 			if row.State != skills.StateNotInstalled {
 				out.anyInstalled = true
 			}
 			if row.State == skills.StateUpToDate || row.State == skills.StateOutdated || row.State == skills.StateModified {
 				installed[row.Name] = true
+			}
+			if ws.AutoSync && !slices.Contains(ws.Enabled, row.Name) || !ws.AutoSync && row.State == skills.StateNotInstalled {
+				continue
 			}
 			ref.skillName = row.Name
 			if n := inspectSkillCopy(ctx, ref, row, health, ws.AutoSync); n != nil {
@@ -173,20 +173,17 @@ func inspectSkillCopy(ctx context.Context, ref skillTargetRef, row skills.SkillS
 	} else if err == nil || errors.Is(err, os.ErrNotExist) {
 		err = row.InspectErr
 		if err == nil && row.State != skills.StateNeedsReview {
-			_, err = skills.Install(ref.targetDir, []string{row.Name}, skills.Options{DryRun: true, Force: true})
+			_, err = skills.Install(ref.targetDir, []string{row.Name}, skills.Options{DryRun: true, Force: true, CheckWriteParent: checkSkillWriteParent})
 		}
 	}
-	if err != nil || row.State == skills.StateNeedsReview {
+	if blocked, ok := errors.AsType[*skillWriteParentError](err); ok {
+		n.CanResolve = false
+		n.Message = blocked.Error()
+	} else if err != nil || row.State == skills.StateNeedsReview {
 		health.NeedsReview++
 		n.Kind, n.Severity, n.CanResolve = pb.SetupNoteKind_SETUP_NOTE_KIND_SKILL_NEEDS_REVIEW, errorNote, false
 		n.Title, n.Message = row.Name+" needs review", skillProblem(err)
 		return n
-	}
-	if !obstruction {
-		if writable, _ := nearestExistingDirWritable(leaf); !writable {
-			n.CanResolve = false
-			n.Message = "Allow writes to the skills folder and try again."
-		}
 	}
 	switch row.State {
 	case skills.StateNeedsReview, skills.StateUpToDate:
@@ -209,6 +206,28 @@ func inspectSkillCopy(ctx context.Context, ref skillTargetRef, row skills.SkillS
 		n.CanDiff = err == nil && len(diffs) == 1
 	}
 	return n
+}
+
+type skillWriteParentError struct{ path string }
+
+func (e *skillWriteParentError) Error() string {
+	return "Allow writes to " + e.path + " and try again."
+}
+func (e *skillWriteParentError) Unwrap() error { return os.ErrPermission }
+
+func checkSkillWriteParent(dir string) error {
+	writable, err := nearestExistingDirWritable(dir)
+	if err != nil || writable {
+		return err
+	}
+	for {
+		_, err := os.Stat(dir)
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, os.ErrNotExist) || parent == dir {
+			return &skillWriteParentError{path: dir}
+		}
+		dir = parent
+	}
 }
 
 func checkObstruction(parent, path string, info os.FileInfo) error {
@@ -246,12 +265,22 @@ func (w *skillWork) apply(a Account, loc skillLocation, names []string, remove, 
 		if change != nil {
 			w.changes = append(w.changes, change)
 		}
-		if errors.Is(err, skills.ErrPrune) {
-			w.warnings = append(w.warnings, "Remove the empty "+name+" folder manually.")
+		if prune, ok := errors.AsType[*skills.PruneError](err); ok {
+			w.warnings = appendSkillPruneWarnings(w.warnings, prune)
 		} else if err != nil {
+			if blocked, ok := errors.AsType[*skillWriteParentError](err); ok {
+				w.warnings = append(w.warnings, blocked.Error())
+			}
 			w.failures = append(w.failures, err)
 		}
 	}
+}
+
+func appendSkillPruneWarnings(warnings []string, prune *skills.PruneError) []string {
+	for _, path := range prune.Paths() {
+		warnings = append(warnings, "Check the folder at "+path+" and remove it only if it is empty.")
+	}
+	return warnings
 }
 
 func (h *Host) syncAgents(a Account, state *AccountState, force, dryRun bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
@@ -297,6 +326,9 @@ func (ref skillTargetRef) apply(a Account, remove, force, dryRun bool, now time.
 		return nil, err
 	}
 	row := skills.InspectOne(dir, s)
+	if row.InspectErr != nil && !errors.Is(row.InspectErr, skills.ErrSkillUnmanaged) && !errors.Is(row.InspectErr, skills.ErrUnsafeSymlink) {
+		return nil, row.InspectErr
+	}
 	if row.State == skills.StateNotInstalled && remove || row.State == skills.StateUpToDate && !remove {
 		return nil, nil
 	}
@@ -325,6 +357,7 @@ func (ref skillTargetRef) apply(a Account, remove, force, dryRun bool, now time.
 		opts.RemoveModifiedTracked = force && row.State == skills.StateModified
 		summary = "Remove "
 	} else {
+		opts.CheckWriteParent = checkSkillWriteParent
 		switch row.State {
 		case skills.StateNotInstalled:
 			summary = "Install "
@@ -342,7 +375,9 @@ func (ref skillTargetRef) apply(a Account, remove, force, dryRun bool, now time.
 			summary = "Update "
 		}
 	}
+	originalPath := row.Path
 	if obstructed {
+		originalPath = leaf
 		if !opts.Force {
 			return nil, nil
 		}
@@ -357,7 +392,7 @@ func (ref skillTargetRef) apply(a Account, remove, force, dryRun bool, now time.
 			return nil, err
 		}
 	}
-	change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_AGENTS, Summary: summary + name + " in " + string(ref.target), Paths: []string{row.Path}}
+	change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_AGENTS, Summary: summary + name + " in " + string(ref.target), Paths: []string{originalPath}}
 	if dryRun {
 		return change, nil
 	}
@@ -378,7 +413,10 @@ func (ref skillTargetRef) apply(a Account, remove, force, dryRun bool, now time.
 	if err == nil {
 		_, err = install(dir, names, opts)
 	}
-	if err == nil || errors.Is(err, skills.ErrPrune) {
+	if err == nil {
+		return change, nil
+	}
+	if _, ok := errors.AsType[*skills.PruneError](err); ok {
 		return change, err
 	}
 	backup := change.BackupPath

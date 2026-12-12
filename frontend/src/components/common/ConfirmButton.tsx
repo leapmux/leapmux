@@ -53,7 +53,7 @@ interface ConfirmButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonEle
    */
   blocked?: { reason: string, reasonId: string }
   /** Called only on the second (confirming) click. */
-  onClick: () => void
+  onClick: JSX.EventHandler<HTMLButtonElement, MouseEvent>
 }
 
 /**
@@ -96,6 +96,7 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
     'children',
   ])
   const [armed, setArmed] = createSignal(false)
+  const disabled = () => buttonProps.disabled || buttonProps['aria-disabled'] === true || buttonProps['aria-disabled'] === 'true'
   let resetTimer: ReturnType<typeof setTimeout> | undefined
 
   const clearResetTimer = () => {
@@ -121,11 +122,13 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
   // label would otherwise sit there until the 10-second timer or a blur, and
   // neither fires for a control the pointer no longer reaches.
   createEffect(() => {
-    if (buttonProps.disabled && armed())
+    if (disabled() && armed())
       reset()
   })
 
-  const handleClick = () => {
+  const handleClick: JSX.EventHandler<HTMLButtonElement, MouseEvent> = (event) => {
+    if (disabled())
+      return
     if (!armed()) {
       setArmed(true)
       clearResetTimer()
@@ -133,7 +136,7 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
     }
     else {
       reset()
-      local.onClick()
+      local.onClick(event)
     }
   }
 

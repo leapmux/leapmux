@@ -28,6 +28,7 @@ describe('repairPlan', () => {
           state: SetupCapabilityState.ON,
           notes: [
             safe,
+            { ...safe, id: '' },
             { ...safe, id: 'info', severity: SetupNoteSeverity.INFO },
             {
               ...safe,
@@ -44,14 +45,34 @@ describe('repairPlan', () => {
       }),
     }
     expect(issueCount()).toBe(0)
-    expect(issueCount(row.status.terminal)).toBe(2)
-    expect(repairPlan(row).notes).toHaveLength(15)
-    expect(repairPlan(row).replacements).toHaveLength(14)
+    expect(issueCount(row.status.terminal)).toBe(3)
+    const replacements = notes.map(note => note.id)
+    expect(repairPlan(row).notes.map(note => note.id)).toEqual(['safe', ...replacements])
+    expect(repairPlan(row).replacements.map(note => note.id)).toEqual(replacements)
     expect(repairPlan(row, 'terminal').replacements).toHaveLength(0)
     for (const change of [
       { online: false },
       { workerId: 'other' },
       { loading: true },
+      { error: 'Disconnected' },
+      {
+        status: setupHost('w', {
+          destinationId: '',
+          terminal: {
+            state: SetupCapabilityState.ON,
+            notes: [safe],
+          },
+        }),
+      },
+      {
+        status: setupHost('w', {
+          terminal: {
+            state: SetupCapabilityState.OFF,
+            notes: [safe],
+          },
+          agents: { state: SetupCapabilityState.UNAVAILABLE, notes },
+        }),
+      },
       {
         status: setupHost('w'),
       },

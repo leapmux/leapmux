@@ -241,10 +241,21 @@ func applySetupPreview(d setupDestination, row *setupDestinationResult, execute 
 		return &setupDestinationResult{WorkerID: d.workerID, Error: "No preview for this machine."}
 	}
 	id := row.effectiveStatus().GetDestinationId()
-	if row.Offline || row.Error != "" || row.Result.GetApplyError() != "" || id == "" {
+	if !row.Offline && row.Error == "" && row.Result.GetApplyError() == "" && id != "" {
+		return execute(d, false, id)
+	}
+	if row.Result == nil {
 		return row
 	}
-	return execute(d, false, id)
+
+	// A skipped preview has no completed changes.
+	reportRow := *row
+	reportRow.Result = &pb.SetDevtoolsResponse{
+		Status:     row.Result.GetStatus(),
+		Warnings:   row.Result.GetWarnings(),
+		ApplyError: row.Result.GetApplyError(),
+	}
+	return &reportRow
 }
 
 func printInteractiveSetupSummary(w io.Writer, previews []*setupDestinationResult, wantTerminal, wantAgents, off bool) error {

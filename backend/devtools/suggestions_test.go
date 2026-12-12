@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -126,4 +127,79 @@ func TestSuggestionDoesNotStartShell(t *testing.T) {
 	assert.True(t, eligible)
 	_, err = os.Stat(a.stateRoot())
 	assert.True(t, os.IsNotExist(err))
+}
+
+func TestSuggestionDetectsCommandsOutsideLauncherPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix discovery directories and symlinks")
+	}
+	fixture := func(t *testing.T) (*Host, Account, string) {
+		t.Helper()
+		host, a := newTestHost(t)
+		t.Setenv("PATH", userCommandDir(a))
+		source := filepath.Join(a.Home, "source")
+		testutil.WriteExecutable(t, source, "bundled")
+		h := New(Config{Account: host.cfg.Account, Shells: host.cfg.Shells, CommandSource: source})
+		bin := filepath.Join(a.Home, "bin")
+		require.NoError(t, os.Mkdir(bin, 0o700))
+		require.NoError(t, os.Symlink(source, filepath.Join(bin, "lmx")))
+		return h, a, source
+	}
+	t.Run("either spelling suppresses Desktop invitation", func(t *testing.T) {
+		h, a, _ := fixture(t)
+		claimed, err := h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.False(t, claimed)
+		assert.NoFileExists(t, stateFilePath(a))
+	})
+	t.Run("foreign launcher winner preserves discovery for invitations", func(t *testing.T) {
+		h, a, source := fixture(t)
+		foreignBin := filepath.Join(a.Home, "foreign")
+		require.NoError(t, os.Mkdir(foreignBin, 0o700))
+		foreign := filepath.Join(foreignBin, "lmx")
+		testutil.WriteExecutable(t, foreign, "other command")
+		secondaryBin := filepath.Join(a.Home, "secondary")
+		require.NoError(t, os.Mkdir(secondaryBin, 0o700))
+		require.NoError(t, os.Symlink(source, filepath.Join(secondaryBin, "lmx")))
+		t.Setenv("PATH", foreignBin+string(os.PathListSeparator)+secondaryBin)
+
+		status, err := h.Get(t.Context(), nil)
+		require.NoError(t, err)
+		require.Len(t, status.Status.Terminal.CliCommands, 2)
+		assert.Equal(t, foreign, status.Status.Terminal.CliCommands[1].Path)
+		assert.Equal(t, cliMissing, status.Status.Terminal.CliCommands[1].State)
+		eligible, _, err := h.suggestionEligible(t.Context(), a, false)
+		require.NoError(t, err)
+		assert.True(t, eligible, "CLI still offers setup when only one spelling exists")
+
+		claimed, err := h.ClaimSuggestion(t.Context())
+		require.NoError(t, err)
+		assert.False(t, claimed)
+		require.NoFileExists(t, stateFilePath(a))
+
+		require.NoError(t, os.Symlink(source, filepath.Join(a.Home, "bin", "leapmux")))
+		presented, err := h.PresentSuggestion(t.Context(), func() error {
+			t.Error("CLI offered setup despite discovering both commands")
+			return nil
+		})
+		require.NoError(t, err)
+		assert.False(t, presented)
+		assert.NoFileExists(t, stateFilePath(a))
+	})
+
+	t.Run("both spellings suppress CLI invitation", func(t *testing.T) {
+		h, a, source := fixture(t)
+		eligible, _, err := h.suggestionEligible(t.Context(), a, false)
+		require.NoError(t, err)
+		assert.True(t, eligible, "CLI still offers setup when only one spelling exists")
+
+		require.NoError(t, os.Symlink(source, filepath.Join(a.Home, "bin", "leapmux")))
+		presented, err := h.PresentSuggestion(t.Context(), func() error {
+			t.Error("CLI offered setup despite discovering both commands")
+			return nil
+		})
+		require.NoError(t, err)
+		assert.False(t, presented)
+		assert.NoFileExists(t, stateFilePath(a))
+	})
 }

@@ -65,17 +65,27 @@ func (h *Host) suggestionEligible(ctx context.Context, a Account, desktop bool) 
 	}
 	sp := h.searchPath(a)
 	cliInsp := h.inspectCLI(a, state, sp)
-	if desktop {
-		if len(state.ManagedCLIPaths) > 0 || len(state.Shells) > 0 || len(state.toWorkerState().Enabled) > 0 {
+	if desktop && (len(state.ManagedCLIPaths) > 0 || len(state.Shells) > 0 || len(state.toWorkerState().Enabled) > 0) {
+		return false, state, nil
+	}
+	existingCommands := 0
+	for _, entry := range cliInsp.entries {
+		command := entry.command
+		if desktop && command.State != cliMissing {
 			return false, state, nil
 		}
-		for _, entry := range cliInsp.entries {
-			if entry.command.State != cliMissing {
-				return false, state, nil
+		if command.State == cliCurrent || command.State == cliExternal {
+			existingCommands++
+			continue
+		}
+		for path := range sp.commandCandidates(command.Command, sp.discovery) {
+			if usableLeapMuxCommand(path, h.cfg.CommandSource) {
+				existingCommands++
+				break
 			}
 		}
 	}
-	if cliInsp.installedCount >= len(cliSpellings) {
+	if existingCommands >= len(cliSpellings) || desktop && existingCommands > 0 {
 		return false, state, nil
 	}
 	agentsInsp := h.inspectAgents(ctx, a, state)

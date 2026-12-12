@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 
@@ -81,6 +82,29 @@ describe('ConfirmButton', () => {
       </ConfirmButton>
     ))
     const button = screen.getByRole('button')
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it('keeps focus and refuses clicks while aria-disabled', () => {
+    const [disabled, setDisabled] = createSignal(false)
+    const onClick = vi.fn()
+    render(() => <ConfirmButton aria-disabled={disabled()} onClick={onClick}>Replace</ConfirmButton>)
+    const button = screen.getByRole('button', { name: 'Replace' })
+    button.focus()
+    fireEvent.click(button)
+    expect(button).toHaveAccessibleName('Confirm?')
+
+    setDisabled(true)
+    expect(button).toHaveFocus()
+    expect(button).toHaveAccessibleName('Replace')
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(onClick).not.toHaveBeenCalled()
+    expect(button).toHaveAccessibleName('Replace')
+
+    setDisabled(false)
     fireEvent.click(button)
     fireEvent.click(button)
     expect(onClick).toHaveBeenCalledOnce()

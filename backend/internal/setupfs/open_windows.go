@@ -26,6 +26,15 @@ func OpenEntry(parent *os.File, name string, directory bool) (*os.File, error) {
 	return NativeEntry(parent, name, access, options, windows.FILE_OPEN)
 }
 
+func openFileNoFollow(path string) (*os.File, error) {
+	parent, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	return OpenEntry(parent, filepath.Base(path), false)
+}
+
 func NativeEntry(parent *os.File, name string, access, options, disposition uint32) (*os.File, error) {
 	if !filepath.IsLocal(name) || name == "." || filepath.Base(name) != name || strings.ContainsRune(name, ':') {
 		return nil, errors.New("invalid setup entry")

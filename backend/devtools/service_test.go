@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -173,7 +175,13 @@ func TestSet_BatchSelection(t *testing.T) {
 	require.Len(t, get.Status.Terminal.Notes, 2)
 	require.Equal(t, missing, get.Status.Terminal.Notes[1].Path)
 	ids = append(ids, get.Status.Terminal.Notes[1].Id, ids[0], "private-stale")
-	for _, req := range []*pb.SetDevtoolsRequest{{ResolveNoteIds: ids[:1], Force: true}, {ResolveNoteIds: ids[:1], Terminal: &on}, {ResolveNoteIds: []string{""}}} {
+	for _, req := range []*pb.SetDevtoolsRequest{
+		{ResolveNoteIds: ids[:1], Force: true},
+		{ResolveNoteIds: ids[:1], Terminal: &on},
+		{ResolveNoteIds: ids[:1], Agents: &on},
+		{ResolveNoteIds: []string{""}},
+		{ResolveNoteIds: []string{ids[0], " \t"}},
+	} {
 		_, err = h.Set(t.Context(), req)
 		assert.ErrorIs(t, err, ErrInvalidArgument)
 	}
@@ -321,16 +329,25 @@ func TestSet_ApplicationAndSaveFailure(t *testing.T) {
 			if unreadable {
 				require.NoError(t, os.WriteFile(stateFilePath(a), []byte("{"), 0o600))
 			}
-			return errors.Join(os.ErrPermission, &restoreError{source: "/saved", destination: "/command", instruction: "Restore the command."})
+			return errors.Join(
+				os.ErrPermission,
+				&restoreError{source: "/saved", destination: "/command", instruction: "Restore the command."},
+				fmt.Errorf("restore failed: %w", &restoreError{source: "/second backup", destination: "/second command", instruction: "Move the second command back."}),
+			)
 		}
 		res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on, Agents: &on})
 		require.NoError(t, err)
 		assert.Contains(t, res.ApplyError, "skills")
 		assert.Contains(t, res.ApplyError, "save")
 		assert.False(t, res.TerminalConfigured)
-		require.Len(t, res.RestoreFailures, 1)
+		require.Len(t, res.RestoreFailures, 2)
 		assert.Equal(t, "/saved", res.RestoreFailures[0].SourcePath)
 		assert.Equal(t, "/command", res.RestoreFailures[0].DestinationPath)
+		assert.Equal(t, "Restore the command.", res.RestoreFailures[0].Instruction)
+		assert.Equal(t, "/second backup", res.RestoreFailures[1].SourcePath)
+		assert.Equal(t, "/second command", res.RestoreFailures[1].DestinationPath)
+		assert.Equal(t, "Move the second command back.", res.RestoreFailures[1].Instruction)
+		assert.NotContains(t, res.ApplyError, "/second backup")
 		assert.Equal(t, "owner", res.Status.WorkerId)
 		assert.Equal(t, a.destinationID(), res.Status.DestinationId)
 		require.Len(t, res.Changes, 2)
@@ -449,4 +466,66 @@ func TestSet_TerminalResult(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, expected, res.TerminalConfigured)
 	}
+}
+
+func TestSet_TerminalResultWithManualUninstallGuidance(t *testing.T) {
+	t.Parallel()
+	h, a := newTestHost(t)
+	source := filepath.Join(a.Home, commandFilename("source"))
+	testutil.WriteExecutable(t, source, "bundled")
+	h.cfg.CommandSource = source
+	h.cfg.Getenv = func(key string) string {
+		if key == "PATH" {
+			return userCommandDir(a)
+		}
+		return ""
+	}
+	writer := h.writeCLI
+	h.writeCLI = func(bin, name, source string, old ManagedCLIEntry, requireVacant bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+		_, retired, err := writer(bin, name, source, old, requireVacant)
+		return ManagedCLIEntry{}, retired, err
+	}
+
+	on := true
+	res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, res.ApplyError)
+	require.Len(t, res.Changes, 2)
+	require.Equal(t, []string{
+		manualCLIUninstall(filepath.Join(userCommandDir(a), commandFilename("leapmux"))),
+		manualCLIUninstall(filepath.Join(userCommandDir(a), commandFilename("lmx"))),
+	}, res.Warnings)
+	assert.True(t, res.TerminalConfigured)
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.Empty(t, state.ManagedCLIPaths)
+
+	res, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.Empty(t, res.Changes)
+	assert.False(t, res.TerminalConfigured)
+}
+
+func TestRefreshOnStartup_PreservesRetiredCommandWithoutSource(t *testing.T) {
+	t.Parallel()
+	h, a := newTestHost(t)
+	path := filepath.Join(userCommandDir(a), ".lmx-old-123.exe")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	testutil.WriteExecutable(t, path, "previous command")
+	retired := ManagedCLIEntry{Path: path, Retired: true}
+	if runtime.GOOS == "windows" {
+		image, err := verifiedImage(path)
+		require.NoError(t, err)
+		retired = image
+		retired.Retired = true
+	}
+	state := AccountState{TerminalEnabled: true, LastVersion: "older", ManagedCLIPaths: []ManagedCLIEntry{retired}}
+	require.NoError(t, saveAccountState(a, state))
+
+	require.Error(t, h.RefreshOnStartup(t.Context()))
+	stored, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.Equal(t, state.LastVersion, stored.LastVersion)
+	assert.Equal(t, state.ManagedCLIPaths, stored.ManagedCLIPaths)
+	assert.FileExists(t, path)
 }

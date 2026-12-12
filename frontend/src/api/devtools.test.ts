@@ -113,7 +113,7 @@ describe('devtools API', () => {
     expect(canonicalRouteForWorker(distWorkers, 'w-remote')).toBe('w-remote')
   })
 
-  it('excludes Solo and Distributed local Workers before RPC and deduplicates unmanaged local daemon by destinationId', async () => {
+  it('excludes known local Workers before RPC and keeps raw routes for active checks', async () => {
     const { inspectMachines } = await import('./devtools')
     mocks.isTauri = true
     mocks.localSolo = true
@@ -140,10 +140,20 @@ describe('devtools API', () => {
     const result = await inspectMachines(new AbortController().signal)
     // Must never call getDevtools on w-solo (excluded pre-RPC via real isCurrentLocalWorker).
     expect(mocks.workerGet).not.toHaveBeenCalledWith('w-solo', expect.anything(), expect.anything())
-    expect(result.machines.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
-    expect(result.machines[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
-    expect(result.machines[2]?.online).toBe(false)
-    expect(result.machines[2]?.loading).toBe(false)
+    expect(result.machines.map(m => m.route)).toEqual([
+      'desktop',
+      'w-daemon',
+      'w-remote',
+      'w-offline',
+    ])
+    expect(result.machines[0]?.localWorkerAliasIds).toEqual(['w-solo'])
+    expect(result.machines[1]?.status?.destinationId).toBe('local-dest')
+    expect(result.machines[3]?.online).toBe(false)
+    expect(result.machines[3]?.loading).toBe(false)
+
+    const passive = await inspectMachines(new AbortController().signal, undefined, true)
+    expect(passive.machines.map(m => m.route)).toEqual(['desktop', 'w-remote', 'w-offline'])
+    expect(passive.machines[0]?.aliasWorkerIds).toEqual(expect.arrayContaining(['w-solo', 'w-daemon']))
 
     // Distributed mode excludes localWorkerId pre-RPC as well.
     mocks.workerGet.mockClear()
@@ -159,7 +169,7 @@ describe('devtools API', () => {
     const distResult = await inspectMachines(new AbortController().signal)
     expect(mocks.workerGet).not.toHaveBeenCalledWith('w-dist-local', expect.anything(), expect.anything())
     expect(distResult.machines.map(m => m.route)).toEqual(['desktop', 'w-remote'])
-    expect(distResult.machines[0]?.aliasWorkerIds).toContain('w-dist-local')
+    expect(distResult.machines[0]?.localWorkerAliasIds).toEqual(['w-dist-local'])
   })
 
   it('keeps This computer usable when listAllWorkers fails in Desktop', async () => {
@@ -209,7 +219,7 @@ describe('devtools API', () => {
     mocks.workerInfo.mockResolvedValue({ name: 'Studio', os: 'darwin' })
     const { machines } = await inspectMachines(new AbortController().signal)
     expect(machines[0]?.label).toBe('Worker 1')
-    expect(machines[1]).toMatchObject({ label: 'Studio', os: 'darwin' })
+    expect(machines[1]).toMatchObject({ label: 'Worker 2', workerName: 'Studio', os: 'darwin' })
   })
   it('checks only existing channels in a passive inspection', async () => {
     const { inspectMachines } = await import('./devtools')

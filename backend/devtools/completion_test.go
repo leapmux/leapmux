@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -81,4 +82,28 @@ func TestBashLoginProfilePrecedence(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("# interactive configuration\n"), 0o600))
 		assert.Equal(t, path, bashLoginProfile(home))
 	}
+}
+
+func TestSet_GeneratorOnlyFailureLeavesTerminalOff(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the generator fixture is a POSIX executable")
+	}
+	h, a := setupShellTestHost(t, []string{"zsh"})
+	h.cfg.CommandSource = ""
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, "another-build", "completion script")
+	on := true
+	result, err := h.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.ApplyError)
+	warnings := strings.Join(result.Warnings, "\n")
+	assert.Contains(t, warnings, "Install the matching version")
+	assert.NotContains(t, warnings, "identities")
+	assert.Empty(t, result.Changes)
+	assert.False(t, result.TerminalConfigured)
+	assert.Equal(t, leapmuxv1.SetupCapabilityState_SETUP_CAPABILITY_STATE_OFF, result.Status.Terminal.State)
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.False(t, state.TerminalEnabled)
+	assert.False(t, state.SuggestionClaimed)
 }

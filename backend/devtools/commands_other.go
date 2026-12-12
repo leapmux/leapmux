@@ -9,7 +9,7 @@ import (
 
 func hasCommandExecuteAccess(string) bool { return true }
 
-func installCLIBinary(string, string, string, ManagedCLIEntry) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+func installCLIBinary(string, string, string, ManagedCLIEntry, bool) (ManagedCLIEntry, *ManagedCLIEntry, error) {
 	return ManagedCLIEntry{}, nil, errors.New("CLI installation is not supported on this operating system")
 }
 

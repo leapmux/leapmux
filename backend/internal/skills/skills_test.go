@@ -1653,6 +1653,12 @@ func TestRestoreBackup(t *testing.T) {
 			leaf := filepath.Join(dir, skill.Name)
 			parent := filepath.Join(leaf, "agents")
 			original := filepath.Join(leaf, "SKILL.md")
+			markerPath := filepath.Join(leaf, MarkerFileName)
+			var priorMarker []byte
+			priorState := StateNotInstalled
+			originalBytes := []byte("old")
+			originalMode := os.FileMode(0o600)
+			markerMode := os.FileMode(0o640)
 			backup := ""
 			if scenario != "fresh" {
 				require.NoError(t, os.Mkdir(leaf, 0o700))
@@ -1661,11 +1667,19 @@ func TestRestoreBackup(t *testing.T) {
 				require.NoError(t, os.Mkdir(parent, 0o700))
 			}
 			if scenario == "forced edit" || scenario == "update" || scenario == "occupied" {
-				require.NoError(t, os.WriteFile(original, []byte("old"), 0o600))
-				if scenario == "update" {
-					marker, err := RecordBytes(NewMarker(skill, map[string]string{"SKILL.md": sha256Hex([]byte("old"))}))
+				require.NoError(t, os.WriteFile(original, originalBytes, originalMode))
+				if scenario == "forced edit" || scenario == "update" {
+					marker, err := RecordBytes(NewMarker(skill, map[string]string{"SKILL.md": sha256Hex(originalBytes)}))
 					require.NoError(t, err)
-					require.NoError(t, os.WriteFile(filepath.Join(leaf, MarkerFileName), marker, 0o600))
+					priorMarker = marker
+					require.NoError(t, os.WriteFile(markerPath, priorMarker, markerMode))
+					priorState = StateOutdated
+					if scenario == "forced edit" {
+						priorState = StateModified
+						originalBytes = []byte("user edit after installation")
+						require.NoError(t, os.WriteFile(original, originalBytes, originalMode))
+					}
+					require.Equal(t, priorState, InspectOne(dir, skill).State)
 				}
 				backup = t.TempDir()
 				require.NoError(t, os.CopyFS(backup, os.DirFS(leaf)))
@@ -1700,13 +1714,28 @@ func TestRestoreBackup(t *testing.T) {
 			} else {
 				assert.NoDirExists(t, parent)
 			}
-			if backup != "" {
-				raw, err := os.ReadFile(original)
+			assertRestored := func(path string, expected []byte, mode os.FileMode) {
+				t.Helper()
+				raw, err := os.ReadFile(path)
 				require.NoError(t, err)
-				assert.Equal(t, "old", string(raw))
+				assert.Equal(t, expected, raw)
+				if runtime.GOOS != "windows" {
+					info, err := os.Stat(path)
+					require.NoError(t, err)
+					assert.Equal(t, mode, info.Mode().Perm())
+				}
+			}
+			if backup != "" {
+				assertRestored(original, originalBytes, originalMode)
 			} else {
 				assert.NoFileExists(t, original)
 			}
+			if priorMarker != nil {
+				assertRestored(markerPath, priorMarker, markerMode)
+			} else {
+				assert.NoFileExists(t, markerPath)
+			}
+			assert.Equal(t, priorState, InspectOne(dir, skill).State)
 			_, err = Install(dir, []string{skill.Name}, Options{Force: true})
 			require.NoError(t, err)
 			assert.Equal(t, StateUpToDate, InspectOne(dir, skill).State)
@@ -1792,6 +1821,44 @@ func TestRestoreBackup(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestUninstallPrunesAfterPartialFailure(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("Unix directory permissions")
+	}
+	skill, ok := Lookup("leapmux")
+	require.True(t, ok)
+	dir := t.TempDir()
+	leaf := filepath.Join(dir, skill.Name)
+	first := filepath.Join(leaf, "a", "nested")
+	blocked := filepath.Join(leaf, "z")
+	manifest := map[string]string{}
+	for _, rel := range []string{"a/nested/old", "z/old"} {
+		member := filepath.Join(leaf, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(member), 0o700))
+		require.NoError(t, os.WriteFile(member, []byte(rel), 0o600))
+		manifest[rel] = sha256Hex([]byte(rel))
+	}
+	marker, err := RecordBytes(NewMarker(skill, manifest))
+	require.NoError(t, err)
+	markerPath := filepath.Join(leaf, MarkerFileName)
+	require.NoError(t, os.WriteFile(markerPath, marker, 0o600))
+	require.NoError(t, os.Chmod(blocked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
+
+	_, err = Uninstall(dir, []string{skill.Name}, Options{})
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.ErrorContains(t, err, "z/old")
+	assert.NoDirExists(t, first)
+	assert.NoDirExists(t, filepath.Dir(first))
+	raw, err := os.ReadFile(filepath.Join(blocked, "old"))
+	require.NoError(t, err)
+	assert.Equal(t, "z/old", string(raw))
+	raw, err = os.ReadFile(markerPath)
+	require.NoError(t, err)
+	assert.Equal(t, marker, raw)
 }
 
 func TestUninstallModifiedTracked(t *testing.T) {

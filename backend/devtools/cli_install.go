@@ -69,6 +69,13 @@ func commandIsExecutable(path string) bool {
 	return err == nil && regularCommand(resolved) && hasCommandExecuteAccess(resolved)
 }
 
+func usableLeapMuxCommand(path, source string) bool {
+	if sameTargetFile(path, source) {
+		return commandIsExecutable(path)
+	}
+	return externalLeapMux(path)
+}
+
 func openImage(path string) (*os.File, error) {
 	parent, err := os.Open(filepath.Dir(path))
 	if err != nil {
@@ -177,19 +184,27 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 	}
 	if !out.sourceAvailable {
 		out.unavailableReason = "LeapMux is running from a temporary location. Install LeapMux in a permanent location to enable CLI commands."
+	} else if runtime.GOOS != "windows" && !commandIsExecutable(source) {
+		out.sourceAvailable = false
+		out.unavailableReason = "Restore execute permission on " + source + " or reinstall LeapMux."
 	}
+	onPath := sp.containsDir(out.binDir)
 	writable, err := nearestExistingDirWritable(out.binDir)
 	for _, name := range cliSpellings {
 		dest := filepath.Join(out.binDir, commandFilename(name))
 		cmd := &pb.SetupCliCommandStatus{Command: name, Path: dest}
 		st := cliSpellingStatus{dest: dest, command: cmd}
 		winner := sp.winningCommand(name, sp.directories, nil)
+		if winner != "" {
+			cmd.Path = winner
+		}
+		issuePath := dest
 		var problem string
 		switch {
-		case winner != "" && !sameCommandEntry(winner, dest) && (sameTargetFile(winner, source) || externalLeapMux(winner)):
-			cmd.Path, cmd.State = winner, cliExternal
-		case sp.commandShadowsDestination(winner, dest, name, sp.containsDir(out.binDir)):
-			cmd.Path, cmd.State = winner, cliConflict
+		case winner != "" && !sameCommandEntry(winner, dest) && usableLeapMuxCommand(winner, source):
+			issuePath, cmd.State = winner, cliExternal
+		case sp.commandShadowsDestination(winner, dest, name, onPath):
+			issuePath, cmd.State = winner, cliConflict
 		default:
 			problem = st.inspectDestination(state, source, sourceHash)
 		}
@@ -198,32 +213,37 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 		}
 		if cmd.State == cliMissing && winner == "" {
 			found := sp.winningCommand(name, sp.discovery, nil)
-			if found != "" && !sameCommandEntry(found, dest) && (sameTargetFile(found, source) || externalLeapMux(found)) {
+			if found != "" && !sameCommandEntry(found, dest) && usableLeapMuxCommand(found, source) {
 				out.notes = append(out.notes, &pb.SetupNote{Id: cliNoteID(a, pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, name, found), Kind: pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Severity: infoNote, Title: name + " is outside PATH", Path: found})
 			}
 		}
 		if cmd.State != cliCurrent && (state.TerminalEnabled || cmd.State == cliExternal || cmd.State == cliConflict) {
-			n := &pb.SetupNote{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Path: cmd.Path, Severity: warningNote}
+			n := &pb.SetupNote{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Path: issuePath, Severity: warningNote}
 			switch cmd.State {
 			case cliCurrent, pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_UNSPECIFIED:
 				continue
 			case cliExternal:
 				n.Kind, n.Severity = pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, infoNote
 				n.Title = "Using existing " + name
-				n.Message = "To let LeapMux manage this command, move the standalone copy aside and turn Terminal on again."
+				n.Message = problem
+				if n.Message == "" {
+					n.Message = "To let LeapMux manage this command, move the standalone copy aside and turn Terminal on again."
+				}
 			case cliMissing:
 				n.Kind, n.Title = pb.SetupNoteKind_SETUP_NOTE_KIND_CLI_MISSING, name+" is missing"
 			case cliOutdated:
 				n.Kind, n.Title = pb.SetupNoteKind_SETUP_NOTE_KIND_CLI_OUTDATED, name+" needs an update"
 			case cliConflict:
 				n.Kind, n.Title = pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, "Another program uses "+name
-				if cmd.Path != dest {
+				if issuePath != dest {
 					n.Message = "Move the LeapMux folder earlier in PATH or rename the other program. The LeapMux command belongs at " + dest
+				} else if runtime.GOOS != "windows" && !out.sourceAvailable && sameTargetFile(dest, source) {
+					n.Title = name + " can’t run"
 				} else {
 					n.Message = "LeapMux will save a backup before replacing this file."
 				}
 			}
-			if cmd.State != cliExternal && cmd.Path == dest {
+			if cmd.State != cliExternal && issuePath == dest {
 				switch {
 				case problem != "":
 					n.Severity, n.Message = errorNote, problem
@@ -235,7 +255,7 @@ func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) c
 					n.CanResolve = state.TerminalEnabled
 				}
 			}
-			n.Id = cliNoteID(a, n.Kind, name, cmd.Path)
+			n.Id = cliNoteID(a, n.Kind, name, issuePath)
 			if n.CanResolve {
 				out.resolvableNotes[n.Id] = name
 			}
@@ -272,7 +292,7 @@ func (st *cliSpellingStatus) inspectDestination(state AccountState, source, sour
 		if runtime.GOOS != "windows" && recorded && entry.LinkTarget == target {
 			st.owned = entry
 			cmd.State = cliCurrent
-			if !regularCommand(st.dest) || source != "" && !samePath(source, target) {
+			if !commandIsExecutable(st.dest) || source != "" && !samePath(source, target) {
 				cmd.State = cliOutdated
 			}
 			return ""
@@ -282,6 +302,9 @@ func (st *cliSpellingStatus) inspectDestination(state AccountState, source, sour
 		if err != nil {
 			if externalLeapMux(st.dest) {
 				cmd.State = cliExternal
+				if errors.Is(err, setupfs.ErrWindowsIdentityUnsupported) {
+					return manualCLIUninstall(st.dest)
+				}
 				return ""
 			}
 			return "LeapMux couldn’t verify this file. Check its permissions or move it aside."
@@ -303,18 +326,28 @@ func (st *cliSpellingStatus) inspectDestination(state AccountState, source, sour
 	} else {
 		_ = f.Close()
 	}
-	if sameTargetFile(st.dest, source) || externalLeapMux(st.dest) {
+	if usableLeapMuxCommand(st.dest, source) {
 		cmd.State = cliExternal
 	}
 	return ""
 }
 
-func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, resolveIDs map[string]bool, force, dryRun, refreshOnly bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
+func manualCLIUninstall(path string) string {
+	return "LeapMux can’t verify ownership on this drive. To remove this command, delete " + path + " manually."
+}
+
+type cliInstallResult struct {
+	changes           []*pb.SetupPlannedChange
+	ownershipGuidance []string
+	unavailableReason string
+}
+
+func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, resolveIDs map[string]bool, force, dryRun, refreshOnly bool, now time.Time) (cliInstallResult, error) {
 	insp := h.inspectCLI(a, *state, sp)
 	if !insp.sourceAvailable {
-		return nil, []string{insp.unavailableReason}, nil
+		return cliInstallResult{unavailableReason: insp.unavailableReason}, nil
 	}
-	var changes []*pb.SetupPlannedChange
+	var result cliInstallResult
 	var failures []error
 	for _, st := range insp.entries {
 		selected := resolveIDs[st.issue.GetId()]
@@ -328,7 +361,7 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 		case cliCurrent, cliExternal, pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_UNSPECIFIED:
 			continue
 		case cliConflict:
-			if !force && !selected || st.command.Path != st.dest || st.issue.GetSeverity() == errorNote {
+			if !force && !selected || st.issue.GetPath() != st.dest || st.issue.GetSeverity() == errorNote {
 				continue
 			}
 			verb = "Replace "
@@ -338,7 +371,7 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 		change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: verb + st.command.Command, Paths: []string{st.dest}}
 		if !dryRun {
 			if err := validateDestinationPath(a, st.dest); err != nil {
-				return changes, nil, err
+				return result, err
 			}
 			if st.command.State == cliConflict {
 				path, err := requiredBackup(a, now, st.dest)
@@ -348,19 +381,27 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 				}
 				change.BackupPath = path
 			}
-			entry, retired, err := h.writeCLI(insp.binDir, st.command.Command, h.cfg.CommandSource, st.owned)
+			requireVacant := st.command.State == cliMissing
+			entry, retired, err := h.writeCLI(insp.binDir, st.command.Command, h.cfg.CommandSource, st.owned, requireVacant)
 			if err != nil {
 				failures = append(failures, err)
 				continue
 			}
-			state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, entry)
+			if entry.Path == "" {
+				state.ManagedCLIPaths = slices.DeleteFunc(state.ManagedCLIPaths, func(record ManagedCLIEntry) bool {
+					return !record.Retired && samePath(record.Path, st.dest)
+				})
+				result.ownershipGuidance = append(result.ownershipGuidance, manualCLIUninstall(st.dest))
+			} else {
+				state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, entry)
+			}
 			if retired != nil {
 				state.ManagedCLIPaths = append(state.ManagedCLIPaths, *retired)
 			}
 		}
-		changes = append(changes, change)
+		result.changes = append(result.changes, change)
 	}
-	return changes, nil, errors.Join(failures...)
+	return result, errors.Join(failures...)
 }
 
 func (h *Host) uninstallCLI(a Account, state *AccountState, dryRun bool) ([]*pb.SetupPlannedChange, error) {

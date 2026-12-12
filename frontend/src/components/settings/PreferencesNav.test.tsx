@@ -179,6 +179,24 @@ describe('PreferencesNav compact', () => {
     expect(onSelect).toHaveBeenCalledWith('terminal')
   })
 
+  it('keeps the Developer tools name and describes attention on the menu item', () => {
+    render(() => (
+      <PreferencesNav
+        groups={userGroups}
+        active={group('appearance')}
+        onSelect={() => {}}
+        restartGroups={() => new Set()}
+        compact
+        devtoolsAttention
+      />
+    ))
+    fireEvent.click(screen.getByTestId('preferences-nav'))
+
+    const item = screen.getByRole('menuitemradio', { name: 'Developer tools' })
+    expect(item).toHaveAccessibleDescription('Developer tools need attention')
+    expect(item).toHaveAttribute('aria-checked', 'false')
+  })
+
   it('groups user and admin sections under matching headers', () => {
     render(() => (
       <PreferencesNav

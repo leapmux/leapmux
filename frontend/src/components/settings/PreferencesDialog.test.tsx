@@ -1,11 +1,18 @@
+import type { SetupDiscovery } from '~/api/devtools'
+import type { WorkerTrustScope } from '~/lib/workerTrustScope'
+import { MemoryRouter, Route } from '@solidjs/router'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DropdownMenuOpen } from '~/components/common/DropdownMenu'
+import { UserMenuItems } from '~/components/shell/UserMenuItems'
 import { PreferencesProvider } from '~/context/PreferencesContext'
+import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { reportDesktopShellRefusals, resetDesktopShellStatusForTests } from '~/lib/desktopShellStatus'
 import { promptForElevation, setElevationPrompter } from '~/lib/elevationPrompt'
 import { accountWireDescriptors } from '~/test-support/accountSchema'
 import { deferred, settle } from '~/test-support/async'
+import { setupHost } from '~/test-support/devtools'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 
 import { PreferencesDialog } from './PreferencesDialog'
@@ -51,7 +58,7 @@ vi.mock('~/api/clients', () => ({
 // verified-session state at the top of every group that holds an
 // elevation-guarded row, and `elevationExpiresAt` is what decides whether that
 // state exists. A test drives it through the hoisted mock.
-const dialogScope = { signal: new AbortController().signal, userId: '' }
+let dialogScope: WorkerTrustScope
 const inspectMachines = vi.hoisted(() => vi.fn())
 vi.mock('~/api/devtools', () => ({ inspectMachines }))
 const refreshUser = vi.hoisted(() => vi.fn())
@@ -139,6 +146,12 @@ beforeEach(() => {
   // alone). A test that counts the loads a dialog issues reads a per-test
   // number, rather than the running total of every test before it.
   vi.clearAllMocks()
+  dialogScope = {
+    signal: new AbortController().signal,
+    userId: null,
+    storageAccount: null,
+    generation: 1,
+  }
   // Every account row takes its SHAPE from this reply: the hub declares
   // each key's category, control kind, enum values and limits, and the
   // registry joins only the text a user reads onto it. A dialog that wants
@@ -1521,20 +1534,75 @@ describe('PreferencesDialog verified-session state', () => {
 })
 
 describe('PreferencesDialog developer tools navigation', () => {
-  it('shares the first passive check across dialog opens', async () => {
-    dialogScope.userId = 'owner'
-    inspectMachines.mockResolvedValue({ machines: [] })
-    try {
-      renderDialog('appearance')
-      await waitFor(() => expect(inspectMachines).toHaveBeenCalledWith(dialogScope.signal, undefined, true))
-      cleanup()
-      renderDialog('appearance')
-      await settle()
-      expect(inspectMachines).toHaveBeenCalledOnce()
-    }
-    finally {
-      dialogScope.userId = ''
-    }
+  it('shares the pending passive read between the app menu and Preferences', async () => {
+    const controller = new AbortController()
+    dialogScope = { ...dialogScope, userId: 'owner', signal: controller.signal }
+    const inspection = deferred<SetupDiscovery>()
+    inspectMachines.mockReturnValueOnce(inspection.promise)
+    const [menuOpen, setMenuOpen] = createSignal(false)
+    const [preferencesOpen, setPreferencesOpen] = createSignal(false)
+    const MenuAndPreferences = () => (
+      <PreferencesProvider>
+        <DropdownMenuOpen.Provider value={menuOpen}>
+          <UserMenuItems />
+        </DropdownMenuOpen.Provider>
+        <Show when={preferencesOpen()}>
+          <PreferencesDialog category="appearance" onCategory={() => {}} onClose={() => {}} />
+        </Show>
+      </PreferencesProvider>
+    )
+    render(() => (
+      <MemoryRouter>
+        <Route path="/" component={MenuAndPreferences} />
+      </MemoryRouter>
+    ))
+
+    await settle()
+    expect(inspectMachines).not.toHaveBeenCalled()
+    setMenuOpen(true)
+    await waitFor(() => expect(inspectMachines).toHaveBeenCalledExactlyOnceWith(controller.signal, undefined, true))
+
+    setPreferencesOpen(true)
+    const preferencesItem = screen.getByRole('tab', { name: 'Developer tools' })
+    const menuItem = screen.getByRole('menuitem', { name: 'Developer tools...' })
+    await settle()
+    expect(inspectMachines).toHaveBeenCalledOnce()
+    expect(screen.queryByTestId('devtools-attention')).toBeNull()
+
+    inspection.resolve({
+      machines: [
+        {
+          route: 'desktop',
+          label: 'This computer',
+          online: true,
+          os: 'linux',
+          loading: false,
+          status: setupHost('local', {
+            terminal: {
+              state: SetupCapabilityState.ON,
+              notes: [
+                { severity: SetupNoteSeverity.WARNING },
+              ],
+            },
+          }),
+        },
+      ],
+    })
+    await waitFor(() => expect(screen.getAllByTestId('devtools-attention')).toHaveLength(2))
+    expect(menuItem).toHaveAttribute('aria-description', 'Developer tools need attention')
+    expect(preferencesItem).toHaveAttribute('aria-description', 'Developer tools need attention')
+
+    setPreferencesOpen(false)
+    setPreferencesOpen(true)
+    const reopenedItem = screen.getByRole('tab', { name: 'Developer tools' })
+    await settle()
+    expect(inspectMachines).toHaveBeenCalledOnce()
+    expect(reopenedItem).toHaveAttribute('aria-description', 'Developer tools need attention')
+
+    controller.abort()
+    expect(screen.queryByTestId('devtools-attention')).toBeNull()
+    expect(menuItem).not.toHaveAttribute('aria-description')
+    expect(reopenedItem).not.toHaveAttribute('aria-description')
   })
 
   it('routes tool names and shell searches to the permanent user category', async () => {

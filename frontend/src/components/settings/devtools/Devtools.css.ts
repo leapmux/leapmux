@@ -197,6 +197,20 @@ export const detailCloseButton = style({
   flexShrink: 0,
 })
 
+export const resultMessages = style({
+  display: 'grid',
+  gap: 'var(--space-1)',
+  overflowWrap: 'anywhere',
+})
+
+export const resultError = style({
+  color: 'var(--danger-text)',
+})
+
+export const resultWarning = style({
+  color: 'var(--warning-text)',
+})
+
 export const detailSection = style({
   display: 'flex',
   flexDirection: 'column',

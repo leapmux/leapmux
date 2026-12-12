@@ -19,13 +19,17 @@ import {
   SetupNoteSeverity,
   SetupShell,
 } from '../../src/generated/proto/leapmux/v1/setup_pb'
+import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, listWorkersViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { fixturePath, startDevtoolsWorker } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
-import { appMenuTrigger, expandSidebarSection, loginViaToken, openTerminalViaUI, openWorkspace, sidebarSectionHeader, terminalTabs } from './helpers/ui'
+import { isInsideDirectory } from './helpers/runRoot'
+import { terminalXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { appMenuTrigger, expandSidebarSection, loginViaToken, openNewTerminalDialog, openWorkspace, pickMenuOption, setWorkingDir, sidebarSectionHeader, tabById, terminalTabs } from './helpers/ui'
+import { listTerminalsViaAPI } from './helpers/workerTabs'
 
 async function openDevtools(page: Page) {
   await appMenuTrigger(page).click()
@@ -36,10 +40,29 @@ async function openDevtools(page: Page) {
 }
 
 test('toggles Terminal and Coding agents on a real Worker and preserves edited skills on turn-off', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
-  void authenticatedWorkspace
+  const windows = process.platform === 'win32'
+  const { hubUrl, adminToken } = leapmuxServer
   const worker = await startDevtoolsWorker(leapmuxServer, 'DevBox')
   try {
-    const terminalId = await openTerminalViaUI(page)
+    await openNewTerminalDialog(page)
+    const terminalDialog = page.getByRole('dialog', { name: 'New Terminal' })
+    await pickMenuOption(terminalDialog, 'worker-select-menu', worker.workerId)
+    await setWorkingDir(page, worker.home)
+    if (!windows)
+      await pickMenuOption(terminalDialog, 'shell-select-menu', '/bin/sh')
+    await terminalDialog.getByRole('button', { name: 'Create', exact: true }).click()
+    await expect(terminalTabs(page)).toHaveCount(1)
+    const terminalId = (await terminalTabs(page).getAttribute('data-tab-id'))!
+    const terminal = tabById(page, terminalId)
+    const readWorkerTerminal = async () => (await listTerminalsViaAPI(hubUrl, adminToken, worker.workerId, authenticatedWorkspace.workspaceId))
+      .find(entry => entry.id === terminalId)
+    await expect.poll(readWorkerTerminal).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    await waitForTerminalReady(page)
+    await typeInTerminal(page, windows
+      ? '$repairMarker = "PRESERVED"; echo "BEFORE_$repairMarker"'
+      : 'export REPAIR_MARKER=PRESERVED; echo "BEFORE_$REPAIR_MARKER"')
+    await waitForTerminalText(page, 'BEFORE_PRESERVED')
+
     const panel = await openDevtools(page)
     const row = panel.getByTestId(`devtools-row-${worker.workerId}`)
     await expect(row).toBeVisible()
@@ -51,7 +74,6 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
 
     await termSwitch.click()
     await expect(termSwitch).toBeChecked()
-    const windows = process.platform === 'win32'
     const bin = windows
       ? join(worker.home, 'localdata', 'LeapMux', 'bin')
       : join(worker.home, '.local', 'bin')
@@ -70,8 +92,18 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     await expect.poll(() => existsSync(command)).toBe(true)
     expect((await lstat(sibling)).ino).toBe(original.ino)
     expect(await readFile(profile, 'utf8')).toBe(startup)
-    await expect(terminalTabs(page).and(page.locator(`[data-tab-id="${terminalId}"]`))).toHaveCount(1)
     await expect(row.getByRole('button', { name: 'Fix', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Preferences' })).toBeHidden()
+    await expect(terminal).toHaveAttribute('aria-selected', 'true')
+    await expect(terminalXterm(page, terminalId)).toBeVisible()
+    await expect.poll(readWorkerTerminal).toMatchObject({ id: terminalId, status: TerminalStatus.READY })
+    await typeInTerminal(page, windows
+      ? 'echo "AFTER_$repairMarker"'
+      : 'echo "AFTER_$REPAIR_MARKER"')
+    await waitForTerminalText(page, 'AFTER_PRESERVED')
+    await openDevtools(page)
+
     const line = startup.trim().split(/\r?\n/).at(-1)!
     const edit = `${line} # user edit\n`
     await writeFile(profile, `${startup + line}\n${edit}`)
@@ -204,8 +236,9 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
 
       const copies = [first, second].flatMap(worker => ['leapmux', 'leapmux-review'].map(name => fixturePath(join(worker.home, '.agents', 'skills', name, 'SKILL.md'))))
       const originals = await Promise.all(copies.map(path => readFile(path, 'utf8')))
+      const edits = copies.map((_, index) => `local edit ${index}`)
       for (const [i, path] of copies.entries())
-        await writeFile(path, `local edit ${i}`)
+        await writeFile(path, edits[i]!)
       const refresh = deepPanel.getByRole('button', { name: 'Refresh', exact: true })
       await refresh.click()
       await expect(secondRow.getByRole('button', { name: 'Fix (2)' })).toBeVisible()
@@ -214,53 +247,103 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await section.focus()
       await page.keyboard.press('Enter')
       const confirm = deepDetail.getByRole('button', { name: 'Confirm fix (saves backups)' })
+      const sectionCopies = copies.slice(2)
+      const sectionEdits = edits.slice(2)
+      const readSectionCopies = () => Promise.all(sectionCopies.map(path => readFile(path, 'utf8')))
       await expect(confirm).toBeVisible()
-      expect(await readFile(copies[2]!, 'utf8')).toBe('local edit 2')
+      expect(await readSectionCopies()).toEqual(sectionEdits)
       await page.keyboard.press('Tab')
       await expect(section).toBeVisible()
+      expect(await readSectionCopies()).toEqual(sectionEdits)
       await section.click()
       await confirm.click()
       await expect(section).toHaveCount(0)
-      expect(await readFile(copies[2]!, 'utf8')).toBe(originals[2])
-      expect(await readFile(copies[3]!, 'utf8')).toBe(originals[3])
+      expect(await readSectionCopies()).toEqual(originals.slice(2))
+
+      const secondResult = secondRow.locator('xpath=following-sibling::tr[1]')
+      const secondChanges = secondResult.getByRole('button', { name: /^Changes \(/ })
+      await expect(secondChanges).toHaveText('Changes (2)')
+      await expect(secondChanges).toHaveAttribute('aria-expanded', 'false')
+      await secondChanges.click()
+      const sectionBackups = secondResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      await expect(sectionBackups).toHaveCount(2)
+      const sectionBackupPaths = sectionBackups.locator('..').locator('code')
+      const sectionBackupContents = await Promise.all((await sectionBackupPaths.allTextContents()).map((path) => {
+        expect(isInsideDirectory(path, second.home, { allowEqual: false }), path).toBe(true)
+        return readFile(fixturePath(join(path, 'SKILL.md')), 'utf8')
+      }))
+      expect(sectionBackupContents.sort()).toEqual(sectionEdits)
       const missingCommand = fixturePath(process.platform === 'win32'
         ? join(first.home, 'localdata', 'LeapMux', 'bin', 'lmx.exe')
         : join(first.home, '.local', 'bin', 'lmx'))
       await unlink(missingCommand)
-      await writeFile(copies[2]!, 'local edit 2')
+      await writeFile(copies[2]!, edits[2]!)
       await refresh.click()
       await expect(secondRow.getByRole('button', { name: /1 issue/ })).toBeVisible()
       await firstRow.getByRole('button', { name: /2 issues/ }).click()
       await expect(deepDetail.getByRole('heading', { name: 'Coding agents' })).toBeFocused()
       await deepDetail.getByRole('button', { name: 'Close' }).click()
       await expect(firstRow.getByRole('button', { name: /Studio/ }).first()).toBeFocused()
+      const firstResult = firstRow.locator('xpath=following-sibling::tr[1]')
+      const firstChanges = firstResult.getByRole('button', { name: /^Changes \(/ })
+      const longPath = sectionBackupPaths.first()
+      expect((await longPath.textContent())?.length).toBeGreaterThan(100)
+
       const fixAll = deepPanel.getByRole('button', { name: 'Fix all' })
+      const confirmAll = deepPanel.getByRole('button', { name: 'Confirm fix (saves backups)' })
+      const pendingEdits = edits.slice(0, 3)
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 850 })
         await fixAll.focus()
         await page.keyboard.press('Enter')
-        const confirmAll = deepPanel.getByRole('button', { name: 'Confirm fix (saves backups)' })
         await expect(confirmAll).toBeVisible()
-        expect(await readFile(copies[0]!, 'utf8')).toBe('local edit 0')
+        await expect(longPath).toBeVisible()
+        expect(existsSync(missingCommand)).toBe(false)
+        expect(await Promise.all(copies.map(path => readFile(path, 'utf8')))).toEqual([
+          ...pendingEdits,
+          originals[3],
+        ])
         expect(await deepPanel.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-        await page.keyboard.press(width === 320
-          ? 'Enter'
-          : 'Tab')
+        const panelBox = (await deepPanel.boundingBox())!
+        for (const content of [longPath, confirmAll]) {
+          const box = (await content.boundingBox())!
+          expect(box.x).toBeGreaterThanOrEqual(panelBox.x)
+          expect(box.x + box.width).toBeLessThanOrEqual(panelBox.x + panelBox.width)
+          expect(await content.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        }
+
+        if (width === 320) {
+          await page.keyboard.press('Enter')
+        }
+        else {
+          await page.keyboard.press('Tab')
+          await expect(confirmAll).toBeHidden()
+          await expect(fixAll).toBeVisible()
+        }
       }
       await expect(fixAll).toHaveCount(0)
       expect(existsSync(missingCommand)).toBe(true)
-      for (const [index, path] of copies.entries())
-        expect(await readFile(path, 'utf8')).toBe(originals[index])
-      for (const button of await changes.all())
-        await button.click()
-      const backups = deepPanel.getByRole('button', { name: 'Copy backup path' })
-      await expect(backups).toHaveCount(3)
+      expect(await Promise.all(copies.map(path => readFile(path, 'utf8')))).toEqual(originals)
+      await expect(firstChanges).toHaveAttribute('aria-expanded', 'false')
+      await expect(secondChanges).toHaveAttribute('aria-expanded', 'false')
+      await expect(deepPanel.getByRole('button', { name: 'Copy backup path' })).toHaveCount(0)
+      await firstChanges.click()
+      await secondChanges.click()
+
+      await expect(firstResult.getByText('Install lmx', { exact: true })).toBeVisible()
+      await expect(firstResult.getByText(missingCommand, { exact: true })).toBeVisible()
+      const studioBackups = firstResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      const buildBackups = secondResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      await expect(studioBackups).toHaveCount(2)
+      await expect(buildBackups).toHaveCount(1)
       const contents = []
-      for (const button of await backups.all()) {
+      for (const button of await studioBackups.all()) {
         const path = await button.locator('..').locator('code').textContent()
         contents.push(await readFile(fixturePath(join(path!, 'SKILL.md')), 'utf8'))
       }
-      expect(contents.sort()).toEqual(['local edit 0', 'local edit 1', 'local edit 2'])
+      expect(contents.sort()).toEqual(pendingEdits.slice(0, 2))
+      const buildBackupPath = await buildBackups.locator('..').locator('code').textContent()
+      expect(await readFile(fixturePath(join(buildBackupPath!, 'SKILL.md')), 'utf8')).toBe(pendingEdits[2])
       expect(await deepPanel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       await second.stop()
       await expect.poll(async () => (await listWorkersViaAPI(hubUrl, adminToken)).find(w => w.id === second.workerId)?.online).toBe(false)
