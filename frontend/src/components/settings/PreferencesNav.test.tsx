@@ -282,3 +282,12 @@ describe('PreferencesNav unlock entry', () => {
     }
   })
 })
+
+describe('developer tools attention', () => {
+  it.each([true, false])('marks the selected developer tools group in compact mode %s', (compact) => {
+    render(() => <PreferencesNav groups={userGroups} active={group('devtools')} onSelect={vi.fn()} restartGroups={() => new Set()} compact={compact} devtoolsAttention />)
+    expect(screen.getAllByTestId('devtools-attention')).toHaveLength(compact ? 2 : 1)
+    if (compact)
+      expect(screen.getByTestId('preferences-nav')).toHaveAttribute('aria-description', 'Developer tools need attention')
+  })
+})

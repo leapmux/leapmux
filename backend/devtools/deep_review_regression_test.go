@@ -64,8 +64,9 @@ func TestSet_FailureDoesNotPersistCapabilityOrSuggestionClaimed(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(binDir, 0o755) })
 
 	on := true
-	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
-	require.Error(t, err)
+	result, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	assert.NotEmpty(t, result.ApplyError)
 
 	st, rErr := readAccountState(a)
 	require.NoError(t, rErr)
@@ -89,7 +90,7 @@ func TestSet_GeneratorOnlyWorkerAllowsTerminal(t *testing.T) {
 	setResp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
 	assert.Equal(t, pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON, setResp.GetStatus().GetTerminal().GetState())
-	assert.FileExists(t, initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH))
+	assert.FileExists(t, initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH))
 }
 
 func TestDiffSkills_ReviewPreviewTruncatesLargeDiff(t *testing.T) {
@@ -170,7 +171,9 @@ func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 		require.NoError(t, os.MkdirAll(libDir, 0o755))
 		script := []byte("set edit:completion:arg-completer[leapmux] = {|@a| }\n")
 		initBytes := renderShellInit(pb.SetupShell_SETUP_SHELL_ELVISH, filepath.Join(home, "bin"), "", script)
-		require.NoError(t, os.WriteFile(filepath.Join(libDir, "leapmux.elv"), initBytes, 0o644))
+		path := filepath.Join(home, "init.elv")
+		require.NoError(t, os.WriteFile(path, initBytes, 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(libDir, "leapmux.elv"), shellLoader(pb.SetupShell_SETUP_SHELL_ELVISH, path), 0o644))
 
 		cmd := exec.CommandContext(testutil.WallClockContext(t), elvishBin, "-c", "use leapmux; echo $paths[0]")
 		cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+home)
@@ -253,7 +256,7 @@ func TestShellInit_QuotingDryRunForceAndMultiReferenceStub(t *testing.T) {
 		_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 		require.NoError(t, err)
 
-		nuInit := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_NUSHELL)
+		nuInit := initScriptPath(a, pb.SetupShell_SETUP_SHELL_NUSHELL)
 		nuConfig := resolveStaticShellProfile(a, h.cfg.Getenv, "/opt/homebrew/bin/nu", runtime.GOOS)[0].profilePath
 		inc := includeLineFor(pb.SetupShell_SETUP_SHELL_NUSHELL, a.Home, nuInit)
 		both := inc + "\n" + inc + " # extra custom copy\n"
@@ -273,13 +276,13 @@ func TestProfileEdit_PreservesMixedLineEndings(t *testing.T) {
 	line := includeLineFor(pb.SetupShell_SETUP_SHELL_ZSH, "/home/dev", "/tmp/init.zsh")
 	mixed := []byte("export A=1\nexport B=2\r\nexport C=3\n")
 
-	updated, changed, err := syncProfileInclude(mixed, pb.SetupShell_SETUP_SHELL_ZSH, line)
+	updated, changed, err := syncProfileInclude(mixed, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.True(t, strings.HasPrefix(string(updated), "export A=1\nexport B=2\r\nexport C=3\n"),
 		"existing mixed LF/CRLF lines must stay byte-identical")
 
-	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line)
+	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`, false)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, string(mixed), string(removed))
@@ -368,15 +371,27 @@ func TestRemoveAgents_ForceBacksUpEditedSkill(t *testing.T) {
 	editedPath := filepath.Join(a.Home, ".agents", "skills", "leapmux", "SKILL.md")
 	require.NoError(t, os.WriteFile(editedPath, []byte("# user custom skill\n"), 0o644))
 
+	extras := []string{filepath.Join(filepath.Dir(editedPath), "extra"), filepath.Join(a.Home, ".agents", "skills", "leapmux-review", "extra")}
+	for _, path := range extras {
+		require.NoError(t, os.WriteFile(path, []byte("extra"), 0o600))
+		if runtime.GOOS != "windows" {
+			require.NoError(t, os.Symlink("extra", path+".link"))
+		}
+	}
 	off := false
 	resp, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &off, Force: true})
 	require.NoError(t, err)
-	assert.NoDirExists(t, filepath.Join(a.Home, ".agents", "skills", "leapmux"))
-
+	assert.NoFileExists(t, editedPath)
+	for _, path := range extras {
+		assert.FileExists(t, path)
+		if runtime.GOOS != "windows" {
+			assert.FileExists(t, path+".link")
+		}
+	}
 	var backupDir string
-	for _, ch := range resp.GetChanges() {
-		if ch.GetBackupPath() != "" {
-			backupDir = ch.GetBackupPath()
+	for _, ch := range resp.Changes {
+		if len(ch.Paths) > 0 && ch.Paths[0] == editedPath {
+			backupDir = ch.BackupPath
 		}
 	}
 	require.NotEmpty(t, backupDir, "forced removal of edited skill must record backup_path")

@@ -379,7 +379,6 @@ export class ChannelRpcMux {
         correlation_id: correlationId,
         is_error: outcome.error !== undefined,
         error_code: outcome.error?.code,
-        error_message: outcome.error?.message,
         payload_len: outcome.error === undefined
           ? outcome.payload.length
           : 0,

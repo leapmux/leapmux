@@ -58,23 +58,25 @@ Every command uses `leapmux <group> <command> [args] [flags]`. Place values star
 
 ## Set up developer tools
 
-Developer tools are already available inside LeapMux tabs. Open **Preferences → Developer tools** (or choose **Developer tools…** from any Worker's context menu in the Workers sidebar) to turn them on outside LeapMux:
+The CLI and bundled Agent Skills already work inside LeapMux tabs. Open **Preferences → Developer tools** to use them in other terminals and coding agents.
 
-- **Terminal** — installs the `leapmux` and `lmx` commands into your user CLI directory (`~/.local/bin` on macOS/Linux, `%LOCALAPPDATA%\LeapMux\bin` on Windows) and wires a single guarded `init.*` include line for your detected shells (Bash, zsh, fish, Nushell, Elvish, and PowerShell) so `PATH` and completions stay up to date automatically.
-- **Coding agents** — installs and refreshes the bundled LeapMux Agent Skills across `~/.agents/skills` and any detected tool directories (such as `~/.claude/skills`).
+- **Terminal** installs `leapmux` and `lmx` in `~/.local/bin` on macOS and Linux or `%LOCALAPPDATA%\LeapMux\bin` on Windows. It sets up PATH and completions for detected shells. Bash, Zsh, PowerShell, Nushell and Elvish use startup lines. Fish uses drop-in files.
+- **Coding agents** installs the bundled skills in `~/.agents/skills` and detected agent folders such as `~/.claude/skills`.
 
-Desktop can configure this computer and every Worker you own (with this computer deduplicated against the local Worker in Solo and Distributed modes). The web browser configures your Workers; to configure the computer running the browser, [install the standalone CLI](/docs/getting-started/installation/#standalone-binary) and run `leapmux setup` in its terminal.
+Desktop lists this computer once, even when it also runs a Worker. A browser lists your Workers. To set up the computer running the browser, [install the standalone CLI](/docs/getting-started/installation/#standalone-binary) and run `leapmux setup`.
 
 ### In Preferences and Desktop
 
-On first launch, Desktop offers a one-click invitation banner (**Set up** / **Not now**). Clicking **Set up** enables both **Terminal** and **Coding agents** immediately, then lets you open **Details** or **Undo** any capability that was previously off.
+Desktop offers **Set up** and **Not now** once on a fresh account. **Set up** turns on the available capabilities that are still off. Choose **Details** to inspect the result. Use Preferences to change an existing installation.
 
-{{< screenshot src="preferences-devtools" alt="Developer tools fleet table showing Terminal and Coding agents switches for Linux and Windows Workers" caption="Toggle Terminal and Coding agents per machine, or use Turn on for all." >}}
+{{< screenshot src="preferences-devtools" alt="Developer tools showing Terminal and Coding agents for Linux and Windows Workers" caption="Use the switches for setup and Fix for an enabled capability that needs attention." >}}
 
-1. Flip the **Terminal** or **Coding agents** switch for any online machine — changes apply immediately and idempotently.
-2. When two or more online machines have a capability turned off, use **Turn on for all** in that column's footer to configure them together.
-3. Click any machine row to expand its inline details: exact CLI directory, detected shell startup files (with **Show line** to inspect the one-line include), and any **Notes** (such as a read-only startup file, an existing external `leapmux` binary on `PATH`, a removed include line with **Add it back**, or a locally edited skill with inline **View diff** and **Restore original**).
-4. Turning a capability off removes unmodified files LeapMux created while preserving any locally edited skills or edited shell lines on disk.
+1. Turn on either switch for a single machine. With two or more eligible machines, **Turn on Terminal for all** and **Turn on Coding agents for all** enable only the machines where that switch is off.
+2. Select a machine to see each command and its path. Choose **Show startup line** to inspect the shell configuration. If you removed the line, LeapMux leaves it out until you select **Add it back**, include it in a repair or use `--force`.
+3. Choose **Fix** to repair one capability or **Fix all** to repair all available items. A number on **Fix** counts replacements. Confirm once to back up and replace those files.
+4. Open **Changes** to copy the affected paths and backup paths. Turn a switch off to remove the managed files for that capability. LeapMux keeps edited skills and customized startup lines.
+
+On Windows, LeapMux checks the recorded file identity and contents before removing an executable. If a running command must move aside, LeapMux checks it again during a later successful setup or startup. To replace an external copy, move it aside yourself and turn Terminal on again.
 
 ### From the CLI
 
@@ -97,7 +99,7 @@ leapmux setup --hub https://hub.example.com --worker name:build-box --worker nam
 leapmux setup --hub https://hub.example.com --all-workers --yes
 ```
 
-Setup is stateless and idempotent: if a network connection drops mid-run, re-running the same `leapmux setup` command converges cleanly to the desired state.
+The CLI summarizes changes and backups for each destination. Use `--json` for individual `paths` and `backup_path` values. If a connection drops, check `leapmux setup status` on the same destination before deciding what still needs to change. Status also shows the backup folder.
 
 ## Selecting targets
 

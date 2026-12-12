@@ -73,8 +73,9 @@ describe('devtools API', () => {
     expect(mocks.desktopGet).toHaveBeenCalledOnce()
 
     mocks.workerSet.mockResolvedValue({})
-    await devtoolsClient('w-1').set({ terminal: true })
-    expect(mocks.workerSet).toHaveBeenCalledWith('w-1', { terminal: true }, undefined)
+    const signal = new AbortController().signal
+    await devtoolsClient('w-1').set({ terminal: true }, { signal })
+    expect(mocks.workerSet).toHaveBeenCalledWith('w-1', { terminal: true }, { signal, retryUnavailable: false, waitWhileConnected: true })
 
     mocks.workerDiff.mockResolvedValue({ results: [] })
     await devtoolsClient('w-1').diffSkills({
@@ -196,6 +197,33 @@ describe('devtools API', () => {
 
     const result = await inspectMachines(new AbortController().signal)
     expect(result.machines[0]?.label).toBe('This computer')
-    expect(result.machines[1]?.error).toMatch(/identity changed/i)
+    expect(result.machines[1]?.error).toMatch(/verify this machine/i)
+  })
+  it('uses metadata for offline and failed machines without exposing IDs', async () => {
+    const { inspectMachines } = await import('./devtools')
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'private-offline' }),
+      create(WorkerSchema, { id: 'private-online', online: true }),
+    ])
+    mocks.workerGet.mockRejectedValue(new Error('disconnected'))
+    mocks.workerInfo.mockResolvedValue({ name: 'Studio', os: 'darwin' })
+    const { machines } = await inspectMachines(new AbortController().signal)
+    expect(machines[0]?.label).toBe('Worker 1')
+    expect(machines[1]).toMatchObject({ label: 'Studio', os: 'darwin' })
+  })
+  it('checks only existing channels in a passive inspection', async () => {
+    const { inspectMachines } = await import('./devtools')
+    const signal = new AbortController().signal
+    mocks.listAllWorkers.mockResolvedValue([
+      create(WorkerSchema, { id: 'w', online: true }),
+    ])
+    mocks.workerGet.mockRejectedValueOnce(new Error('No channel')).mockResolvedValueOnce({
+      status: setupHost('w'),
+    })
+    expect((await inspectMachines(signal, undefined, true)).machines[0]?.status).toBeUndefined()
+    expect(mocks.workerGet).toHaveBeenCalledWith('w', {}, { signal, existingOnly: true, retryUnavailable: false })
+    expect(mocks.workerInfo).not.toHaveBeenCalled()
+    expect((await inspectMachines(signal)).machines[0]?.status?.workerId).toBe('w')
+    expect(mocks.workerGet).toHaveBeenLastCalledWith('w', {}, { signal })
   })
 })

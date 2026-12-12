@@ -60,6 +60,23 @@ describe('channelPool', () => {
     expect(pool.hasOpenChannel('w1', openScope('user-b'))).toBe(false)
   })
 
+  it('uses only ready verified channels for passive checks', async () => {
+    const pool = new ChannelPool()
+    const deps = {
+      existingOnly: true,
+      openChannel: vi.fn(async () => 'unexpected'),
+      closeChannel: async () => { pool.delete('c1') },
+      ensureReady: vi.fn(async () => {}),
+    }
+    const check = () => pool.getOrOpenChannel('w1', defaultScope, deps)
+    await expect(check()).rejects.toThrow()
+    pool.set('c1', ch({ channelId: 'c1', workerId: 'w1' }))
+    await expect(check()).resolves.toBe('c1')
+    deps.ensureReady.mockRejectedValueOnce(new Error('expired'))
+    await expect(check()).rejects.toThrow()
+    expect(deps.openChannel).not.toHaveBeenCalled()
+  })
+
   it('reuses a verified channel in getOrOpenChannel', async () => {
     const pool = new ChannelPool()
     pool.set('c1', ch({ channelId: 'c1', workerId: 'w1' }))
@@ -71,6 +88,25 @@ describe('channelPool', () => {
     })
     expect(id).toBe('c1')
     expect(openChannel).not.toHaveBeenCalled()
+  })
+
+  it('keeps a passive check separate from an ordinary open in progress', async () => {
+    const pool = new ChannelPool()
+    const opening = deferred<string>()
+    const deps = {
+      openChannel: vi.fn(() => opening.promise),
+      closeChannel: vi.fn(async () => {}),
+      ensureReady: vi.fn(async () => {}),
+    }
+    const ordinary = pool.getOrOpenChannel('w1', defaultScope, deps)
+    expect(deps.openChannel).toHaveBeenCalledOnce()
+    const passive = pool.getOrOpenChannel('w1', defaultScope, { ...deps, existingOnly: true })
+    opening.resolve('ready')
+    await expect(passive).rejects.toMatchObject({ source: 'client' })
+    await expect(ordinary).resolves.toBe('ready')
+    expect(deps.openChannel).toHaveBeenCalledOnce()
+    expect(deps.closeChannel).not.toHaveBeenCalled()
+    expect(deps.ensureReady).not.toHaveBeenCalled()
   })
 
   it('skips opening channels and dedups via openChannel in getOrOpenChannel', async () => {

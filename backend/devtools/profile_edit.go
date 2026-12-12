@@ -285,7 +285,15 @@ func matchesManagedIncludeLine(shell pb.SetupShell, line, currentIncludeLine str
 	}
 }
 
-func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) (profileIncludeState, error) {
+func currentProfileLine(shell pb.SetupShell, line, want, initPath string) bool {
+	if !matchesManagedIncludeLine(shell, line, want) {
+		return false
+	}
+	trimmed := strings.TrimSpace(line)
+	return trimmed == want || trimmed == includeLineFor(shell, "", initPath)
+}
+
+func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath string) (profileIncludeState, error) {
 	if len(raw) == 0 {
 		return profileIncludeState{needsSync: true}, nil
 	}
@@ -294,20 +302,33 @@ func inspectProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) 
 		return profileIncludeState{}, err
 	}
 	want := strings.TrimSpace(includeLine)
+	return inspectProfileLines(splitProfileLines(text), shell, want, initPath), nil
+}
+
+// Elvish imports do not contain a path. Only paired imports can be
+// deduplicated. An existing user import already loads the module.
+func inspectProfileLines(lines []profileLine, shell pb.SetupShell, want, initPath string) profileIncludeState {
 	matches := 0
-	allExact := true
-	for _, line := range splitProfileLines(text) {
-		if matchesManagedIncludeLine(shell, line.body, want) {
-			matches++
-			if strings.TrimSpace(line.body) != want {
-				allExact = false
-			}
+	exact := true
+	userImport := false
+	for i, line := range lines {
+		if !currentProfileLine(shell, line.body, want, initPath) {
+			continue
+		}
+		if shell == pb.SetupShell_SETUP_SHELL_ELVISH && !pairedImport(lines, i) {
+			userImport = true
+			continue
+		}
+		matches++
+		if strings.TrimSpace(line.body) != want {
+			exact = false
 		}
 	}
-	return profileIncludeState{
-		hasManaged: matches > 0,
-		needsSync:  matches != 1 || !allExact,
-	}, nil
+	return profileIncludeState{hasManaged: matches > 0 || userImport, needsSync: matches > 1 || !exact || matches == 0 && !userImport}
+}
+
+func pairedImport(lines []profileLine, i int) bool {
+	return i > 0 && strings.TrimSpace(lines[i-1].body) == managedLineComment
 }
 
 type profileLine struct {
@@ -343,7 +364,7 @@ func splitProfileLines(text string) []profileLine {
 // different spelling (or duplicates exist), it updates the first match in place
 // and removes the extra managed lines (and their preceding opt-out comments),
 // preserving BOM and existing line endings.
-func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]byte, bool, error) {
+func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath string) ([]byte, bool, error) {
 	text, enc, err := decodeProfile(raw)
 	if err != nil {
 		return nil, false, err
@@ -352,20 +373,11 @@ func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]
 	want := strings.TrimSpace(includeLine)
 	lines := splitProfileLines(text)
 
-	matches := 0
-	allExact := true
-	for _, line := range lines {
-		if matchesManagedIncludeLine(shell, line.body, want) {
-			matches++
-			if strings.TrimSpace(line.body) != want {
-				allExact = false
-			}
-		}
-	}
-	if matches == 1 && allExact {
+	inspection := inspectProfileLines(lines, shell, want, initPath)
+	if !inspection.needsSync {
 		return slices.Clone(raw), false, nil
 	}
-	if matches == 0 {
+	if !inspection.hasManaged {
 		var b strings.Builder
 		b.WriteString(text)
 		if len(text) > 0 && !strings.HasSuffix(text, "\n") {
@@ -380,8 +392,8 @@ func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]
 
 	out := make([]profileLine, 0, len(lines))
 	kept := false
-	for _, line := range lines {
-		if matchesManagedIncludeLine(shell, line.body, want) {
+	for i, line := range lines {
+		if currentProfileLine(shell, line.body, want, initPath) && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || pairedImport(lines, i)) {
 			if !kept {
 				out = append(out, profileLine{body: want, eol: line.eol})
 				kept = true
@@ -405,7 +417,7 @@ func syncProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]
 // removeProfileInclude removes every unmodified LeapMux include line for shell
 // (and each line's immediately preceding LeapMux opt-out comment, if present),
 // leaving any user-edited lines and existing line endings untouched.
-func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) ([]byte, bool, error) {
+func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine, initPath string, recorded bool) ([]byte, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
 	}
@@ -417,10 +429,20 @@ func removeProfileInclude(raw []byte, shell pb.SetupShell, includeLine string) (
 	want := strings.TrimSpace(includeLine)
 	out := make([]profileLine, 0, len(lines))
 	changed := false
-	for _, line := range lines {
-		if matchesManagedIncludeLine(shell, line.body, want) {
+	if shell == pb.SetupShell_SETUP_SHELL_ELVISH && recorded {
+		for i, line := range lines {
+			if pairedImport(lines, i) && currentProfileLine(shell, line.body, want, initPath) {
+				recorded = false
+				break
+			}
+		}
+	}
+	for i, line := range lines {
+		paired := pairedImport(lines, i)
+		if currentProfileLine(shell, line.body, want, initPath) && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || paired || recorded) {
+			recorded = false
 			changed = true
-			if len(out) > 0 && strings.TrimSpace(out[len(out)-1].body) == managedLineComment {
+			if paired {
 				out = out[:len(out)-1]
 			}
 			continue

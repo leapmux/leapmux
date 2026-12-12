@@ -10,16 +10,19 @@ import * as terminalStatusStyles from '~/components/shell/terminalStatus.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { localStorageClearForTests } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import { tabKey } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { motion } from '~/styles/tokens'
 import { deferred, flush } from '~/test-support/async'
+import { setupHost } from '~/test-support/devtools'
 import { pointerEvent } from '~/test-support/pointer'
 
 // Mock solid-dnd to avoid DragDropProvider context requirement. The sortable
@@ -69,9 +72,11 @@ vi.mock('~/components/shell/TabDragContext', () => ({
   },
 }))
 
+const menuScope = new AbortController()
 vi.mock('~/context/AuthContext', () => ({
   useOptionalAuth: () => undefined,
   useAuth: () => ({
+    workerTrustScope: () => menuScope,
     logout: vi.fn(async () => {}),
     user: () => ({ username: 'admin', isAdmin: false }),
   }),
@@ -111,8 +116,9 @@ vi.mock('~/lib/systemInfo', async (importOriginal) => {
 
 // Mock DropdownMenu to render children directly (jsdom lacks popover API)
 vi.mock('~/components/common/DropdownMenu', async () => {
-  const { createSignal } = await import('solid-js')
+  const { createSignal, createContext } = await import('solid-js')
   return {
+    DropdownMenuOpen: createContext(() => true),
     createContextMenuAnchor: () => {
       const [anchor, setAnchor] = createSignal<HTMLElement>()
       return [anchor, setAnchor]
@@ -1116,7 +1122,26 @@ describe('tabBar mobile variant', () => {
 
     const appMenu = within(screen.getByTestId('app-menu'))
     const about = appMenu.getByRole('menuitem', { name: /About/ })
-    const devTools = appMenu.getByRole('menuitem', { name: /Developer tools/ })
+    const attention = devtoolsAttention(menuScope.signal)
+    attention.record({
+      route: 'desktop',
+      label: 'Studio',
+      online: true,
+      os: 'darwin',
+      loading: false,
+      status: setupHost('studio', {
+        agents: {
+          state: SetupCapabilityState.ON,
+          notes: [
+            { severity: SetupNoteSeverity.ERROR },
+          ],
+        },
+      }),
+    })
+    const devTools = appMenu.getByRole('menuitem', { name: 'Developer tools...' })
+    expect(devTools).toHaveAttribute('aria-description', 'Developer tools need attention')
+    attention.replace([], true)
+    expect(devTools).not.toHaveAttribute('aria-description')
     const prefs = appMenu.getByRole('menuitem', { name: /Preferences/ })
     expect(appMenu.getByRole('menuitem', { name: 'Log out' })).toBeInTheDocument()
     expect(appMenu.queryByRole('menuitem', { name: /Switch mode/ })).toBeNull()

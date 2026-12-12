@@ -41,6 +41,8 @@ func shellFamily(name string) leapmuxv1.SetupShell {
 
 const maxCompletionScript = 1 << 20
 
+var errGeneratorVersion = errors.New("the completion generator and this installation have different build identities")
+
 var errSetupOutputLimit = errors.New("the completion output exceeds its size limit")
 
 type scriptOutput struct {
@@ -99,7 +101,7 @@ func completionScript(ctx context.Context, generator string, family leapmuxv1.Se
 		return nil, errors.New("the CLI returned an invalid completion response")
 	}
 	if response.Data.BuildIdentity != version.Format() {
-		return nil, errors.New("the completion generator and this installation have different build identities")
+		return nil, errGeneratorVersion
 	}
 	script := []byte(response.Data.Script)
 	if len(bytes.TrimSpace(script)) == 0 || len(script) > maxCompletionScript {

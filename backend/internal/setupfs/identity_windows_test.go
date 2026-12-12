@@ -42,3 +42,17 @@ func TestNTFSIdentityFollowsTheFileAcrossCreationTimeChanges(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, before.Object, after.Object)
 }
+
+func TestVerifiedWindowsIdentity(t *testing.T) {
+	t.Parallel()
+	a, err := refsIdentity(7, [16]byte{1})
+	require.NoError(t, err)
+	b, err := refsIdentity(7, [16]byte{0: 1, 15: 1})
+	require.NoError(t, err)
+	c, err := refsIdentity(7+1<<40, [16]byte{1})
+	require.NoError(t, err)
+	assert.NotEqual(t, a, b)
+	assert.NotEqual(t, a, c)
+	_, err = refsIdentity(7, [16]byte{})
+	require.Error(t, err)
+}

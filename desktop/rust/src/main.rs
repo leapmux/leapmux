@@ -4455,7 +4455,8 @@ mod tests {
         let request = leapmux::v1::SetDevtoolsRequest {
             terminal: Some(true),
             agents: None,
-            resolve_note_ids: vec!["shell:zsh".into()],
+            resolve_note_ids: vec![],
+            expected_destination_id: "studio".into(),
             dry_run: false,
             force: false,
         };
@@ -4480,7 +4481,8 @@ mod tests {
             panic!("expected set_developer_tools");
         };
         assert_eq!(set_req.terminal, Some(true));
-        assert_eq!(set_req.resolve_note_ids, vec!["shell:zsh".to_owned()]);
+        assert!(set_req.resolve_note_ids.is_empty());
+        assert_eq!(set_req.expected_destination_id, "studio");
     }
 
     #[test]

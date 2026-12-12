@@ -65,7 +65,7 @@ func TestInspectCommandsPreservesForeignEntriesAndStaysReadOnly(t *testing.T) {
 	for _, note := range resp.GetStatus().GetTerminal().GetNotes() {
 		if note.GetKind() == pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI && note.GetPath() == program {
 			sawConflict = true
-			assert.True(t, note.GetCanResolve())
+			assert.False(t, note.GetCanResolve())
 		}
 	}
 	assert.True(t, sawConflict)
@@ -134,6 +134,14 @@ func TestExternalCLIRequiresExecutePermission(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	require.True(t, externalLeapMux(exe))
+	h, a := newTestHost(t)
+	dest := filepath.Join(userCommandDir(a), "lmx")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o755))
+	require.NoError(t, os.Symlink(exe, dest))
+	resp, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	require.Len(t, resp.Status.Terminal.Notes, 1)
+	assert.Equal(t, pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, resp.Status.Terminal.Notes[0].Kind)
 	require.NoError(t, os.Chmod(exe, 0o644))
 	assert.False(t, externalLeapMux(exe))
 }

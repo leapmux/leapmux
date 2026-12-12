@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -197,8 +198,17 @@ func TestDesktopDevtools_GetSetDiffAndSessionBinding(t *testing.T) {
 
 	// SetDevtools turns on Terminal (skipping foreign conflict) and Agents.
 	on := true
+	_, err = app.SetDevtools(t.Context(), binding, &pb.SetDevtoolsRequest{Terminal: &on, ExpectedDestinationId: "stale"})
+	require.ErrorIs(t, err, devtools.ErrInvalidArgument)
+	partial, err := runDesktopSetup(t.Context(), app, binding, func(context.Context, *devtools.Host, string) (*pb.SetDevtoolsResponse, error) {
+		return &pb.SetDevtoolsResponse{ApplyError: "partial", RestoreFailures: []*pb.SetupRestoreFailure{{SourcePath: "/saved", DestinationPath: "/original"}}}, nil
+	})
+	require.NoError(t, err)
+	require.Len(t, partial.RestoreFailures, 1)
+	assert.Equal(t, "/saved", partial.RestoreFailures[0].SourcePath)
+	assert.Equal(t, "/original", partial.RestoreFailures[0].DestinationPath)
 	r = call(&desktoppb.Request{
-		Method:                 &desktoppb.Request_SetDevtools{SetDevtools: &pb.SetDevtoolsRequest{Terminal: &on, Agents: &on}},
+		Method:                 &desktoppb.Request_SetDevtools{SetDevtools: &pb.SetDevtoolsRequest{Terminal: &on, Agents: &on, ExpectedDestinationId: status.DestinationId}},
 		ExpectedSessionBinding: binding,
 	})
 	require.Empty(t, r.GetError())
@@ -569,4 +579,19 @@ func TestDesktopSetDevtoolsRejectsSessionRotationBeforeMutation(t *testing.T) {
 		t.Fatal("SetDevtools did not return after session rotation")
 	}
 	assert.NoDirExists(t, filepath.Join(home, ".agents", "skills", "leapmux"), "rotated session must not mutate disk")
+}
+
+func TestStartupDevtoolsLogPrivacy(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	defer slog.SetDefault(previous)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	app := NewApp("")
+	app.setup = devtools.New(devtools.Config{Account: func(context.Context) (devtools.Account, error) {
+		return devtools.Account{}, errors.New("/private/sentinel")
+	}})
+	app.startDevtoolsRefresh()
+	require.NoError(t, app.Shutdown())
+	assert.Contains(t, logs.String(), "startup developer tools refresh failed")
+	assert.NotContains(t, logs.String(), "/private/sentinel")
 }

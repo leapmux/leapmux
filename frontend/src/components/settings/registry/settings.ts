@@ -21,6 +21,7 @@ import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
 import { themeLabel, THEMES } from '~/styles/themes'
+import { DEVTOOLS_HELP } from '../devtools/repair'
 import { browserToggle, CUSTOM_EDITOR_OWNS_ITS_VALUE, dualFontHalf, dualScalar } from './bindings'
 import { requestDesktopNotifications } from './desktopNotifications'
 
@@ -467,7 +468,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'devtools.setup',
     category: 'devtools',
     label: 'Developer tools',
-    help: 'Turn on Terminal and Coding agents on each machine.',
+    help: DEVTOOLS_HELP,
     keywords: [
       'CLI',
       'PATH',

@@ -27,8 +27,9 @@ func platformAccountSearchPath(account Account, launcher []string, runtimeDir st
 	}
 	dirs = append(dirs, "/usr/local/bin", "/usr/bin", "/bin")
 	return accountSearchPath{
-		directories: launcher,
-		discovery:   searchPathEntries(append(append([]string(nil), launcher...), dirs...), runtimeDir),
+		directories:     launcher,
+		precedenceKnown: len(launcher) > 0,
+		discovery:       searchPathEntries(append(append([]string(nil), launcher...), dirs...), runtimeDir),
 	}
 }
 

@@ -9,6 +9,7 @@ import type {
   SetDevtoolsResponse,
 } from '~/generated/proto/leapmux/v1/setup_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import { VERIFY_MACHINE } from '~/components/settings/devtools/repair'
 import { formatErrorMessage } from '~/lib/errors'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
@@ -63,7 +64,7 @@ export function devtoolsClient(workerId?: string): DevtoolsClient {
   }
   return {
     get: (req = {}, opts) => workerSystem.getDevtools(workerId, req, opts),
-    set: (req, opts) => workerSystem.setDevtools(workerId, req, opts),
+    set: (req, opts) => workerSystem.setDevtools(workerId, req, { ...opts, retryUnavailable: false, waitWhileConnected: true }),
     diffSkills: (req, opts) => workerSystem.diffWorkerSkills(workerId, req, opts),
   }
 }
@@ -111,9 +112,65 @@ function assembleMachines(
   return [nextDesktop, ...filteredRemote]
 }
 
+function cachedMachine(machine: SetupMachine): SetupMachine {
+  const info = machine.workerId && workerInfoStore.workerInfo(machine.workerId)
+  return info
+    ? { ...machine, label: info.name.trim() || machine.label, os: info.os || machine.os }
+    : machine
+}
+
+export async function inspectMachine(machine: SetupMachine, signal: AbortSignal, passive = false): Promise<SetupMachine> {
+  const row = cachedMachine({
+    ...machine,
+    loading: false,
+    status: undefined,
+    error: undefined,
+  })
+  if (!row.online)
+    return row
+
+  const id = row.workerId
+  const metadata = !passive && id && !workerInfoStore.workerInfo(id)?.name
+    ? workerSystem.getWorkerSystemInfo(id, {}, { signal }).catch(() => undefined)
+    : undefined
+  const inspection = passive && id
+    ? workerSystem.getDevtools(id, {}, { signal, existingOnly: true, retryUnavailable: false })
+    : devtoolsClient(id).get({}, { signal })
+  const [reply, info] = await Promise.all([
+    inspection.then(response => ({ status: response.status, error: undefined }), (err: unknown) => ({
+      status: undefined,
+      error: formatErrorMessage(err),
+    })),
+    metadata,
+  ])
+  signal.throwIfAborted()
+  const latest = cachedMachine(row)
+  const status = reply.status
+  const name = info?.name.trim() || latest.label
+  if (!status?.destinationId || (id && status.workerId !== id)) {
+    return {
+      ...latest,
+      label: name,
+      os: info?.os || latest.os,
+      error: reply.error || VERIFY_MACHINE,
+    }
+  }
+  const identity = [status.account, status.hostname].filter(Boolean).join('@')
+  const label = id
+    ? [info?.name.trim() || workerInfoStore.workerInfo(id)?.name, identity].filter((part, i) => part && (i || part !== status.hostname)).join(' · ') || name
+    : ['This computer', identity].filter(Boolean).join(' · ')
+  return {
+    ...row,
+    status,
+    label,
+    os: status.os || info?.os || latest.os,
+  }
+}
+
 export async function inspectMachines(
   signal: AbortSignal,
   onUpdate?: (state: SetupDiscovery) => void,
+  passive = false,
 ): Promise<SetupDiscovery> {
   const desktop = isTauriApp()
   let desktopMachine: SetupMachine | undefined = desktop
@@ -138,71 +195,8 @@ export async function inspectMachines(
   }
   const publish = () => onUpdate?.(snapshot())
 
-  async function inspectOne(machine: SetupMachine): Promise<SetupMachine> {
-    if (!machine.online)
-      return { ...machine, loading: false }
-    try {
-      const workerId = machine.workerId
-      const cachedName = workerId
-        ? workerInfoStore.workerInfo(workerId)?.name?.trim() ?? ''
-        : ''
-      const namePromise = workerId && !cachedName
-        ? workerSystem.getWorkerSystemInfo(workerId, {}, { signal })
-            .then(info => info.name.trim())
-            .catch(() => {
-              signal.throwIfAborted()
-              return ''
-            })
-        : Promise.resolve(cachedName)
-
-      const [resp, name] = await Promise.all([
-        devtoolsClient(workerId).get({}, { signal }),
-        namePromise,
-      ])
-      const status = resp.status
-      if (!status?.destinationId || (workerId && status.workerId !== workerId))
-        throw new Error('The destination identity changed. Refresh its status.')
-
-      const rawIdentity = status.account && status.hostname
-        ? `${status.account}@${status.hostname}`
-        : status.hostname || status.account || ''
-      if (!workerId) {
-        return {
-          ...machine,
-          status,
-          os: status.os,
-          label: rawIdentity
-            ? `This computer · ${rawIdentity}`
-            : 'This computer',
-          loading: false,
-          error: undefined,
-        }
-      }
-      const identity = rawIdentity || machine.label
-      const label = name && name !== status.hostname
-        ? `${name} · ${identity}`
-        : identity
-      return {
-        ...machine,
-        status,
-        os: status.os,
-        label,
-        loading: false,
-        error: undefined,
-      }
-    }
-    catch (err) {
-      signal.throwIfAborted()
-      return {
-        ...machine,
-        loading: false,
-        error: formatErrorMessage(err),
-      }
-    }
-  }
-
   const localJob = desktopMachine
-    ? inspectOne(desktopMachine).then((row) => {
+    ? inspectMachine(desktopMachine, signal).then((row) => {
         desktopMachine = row
         publish()
       })
@@ -218,14 +212,14 @@ export async function inspectMachines(
           nextExcluded.push(w.id)
           continue
         }
-        nextRemote.push({
+        nextRemote.push(cachedMachine({
           route: w.id,
           workerId: w.id,
-          label: `Worker ${w.id}`,
+          label: `Worker ${nextRemote.length + 1}`,
           os: '',
           online: w.online,
           loading: w.online,
-        })
+        }))
       }
       preExcludedAliases = nextExcluded
       remoteMachines = nextRemote
@@ -234,7 +228,7 @@ export async function inspectMachines(
         nextRemote.map((machine, index) => ({ machine, index })),
         4,
         async ({ machine, index }) => {
-          remoteMachines[index] = await inspectOne(machine)
+          remoteMachines[index] = await inspectMachine(machine, signal, passive)
           publish()
         },
       )

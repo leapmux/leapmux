@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v4"
@@ -963,7 +964,7 @@ func TestWriteSkillFiles_NonCanonicalKeyAndSkipsUnchangedFiles(t *testing.T) {
 	oldTime := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Chtimes(openAIPath, oldTime, oldTime))
 
-	require.NoError(t, writeSkillFiles(dir, review))
+	require.NoError(t, writeSkillFiles(dir, review, nil))
 	assert.FileExists(t, filepath.Join(skillDir, "SKILL.md"))
 	fi, err := os.Stat(openAIPath)
 	require.NoError(t, err)
@@ -1617,4 +1618,202 @@ func TestDiscoverConfiguredClaudeAndAntigravityRoots(t *testing.T) {
 	resolved, err := ResolveStandardTargetDir(home, TargetClaude)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(claude, "skills"), resolved)
+}
+
+func TestWriteSkillFilesRetirement(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("Unix directory permissions")
+	}
+	dir := t.TempDir()
+	s, ok := Lookup("leapmux")
+	require.True(t, ok)
+	root := filepath.Join(dir, s.Name)
+	parent := filepath.Join(root, "retired")
+	require.NoError(t, os.MkdirAll(parent, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "old"), []byte("old"), 0o600))
+	marker, err := RecordBytes(NewMarker(s, map[string]string{"retired/old": sha256Hex([]byte("old"))}))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, MarkerFileName), marker, 0o600))
+	require.NoError(t, os.Chmod(parent, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	var changed []ChangedFile
+	err = writeSkillFiles(dir, s, &changed)
+	require.Error(t, err)
+}
+
+func TestRestoreBackup(t *testing.T) {
+	t.Parallel()
+	skill, ok := Lookup("leapmux-review")
+	require.True(t, ok)
+	for _, scenario := range []string{"fresh", "existing", "existing parent", "new parent", "first file", "forced edit", "update", "occupied"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			leaf := filepath.Join(dir, skill.Name)
+			parent := filepath.Join(leaf, "agents")
+			original := filepath.Join(leaf, "SKILL.md")
+			backup := ""
+			if scenario != "fresh" {
+				require.NoError(t, os.Mkdir(leaf, 0o700))
+			}
+			if scenario == "existing parent" {
+				require.NoError(t, os.Mkdir(parent, 0o700))
+			}
+			if scenario == "forced edit" || scenario == "update" || scenario == "occupied" {
+				require.NoError(t, os.WriteFile(original, []byte("old"), 0o600))
+				if scenario == "update" {
+					marker, err := RecordBytes(NewMarker(skill, map[string]string{"SKILL.md": sha256Hex([]byte("old"))}))
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(filepath.Join(leaf, MarkerFileName), marker, 0o600))
+				}
+				backup = t.TempDir()
+				require.NoError(t, os.CopyFS(backup, os.DirFS(leaf)))
+			}
+			var changes []ChangedFile
+			err := writeSkillFilesWith(dir, skill, &changes, func(root *os.Root, rel string, raw []byte, mode os.FileMode) error {
+				if rel == MarkerFileName || scenario == "first file" || (scenario == "new parent" || scenario == "existing parent") && filepath.Dir(rel) == "agents" {
+					return os.ErrPermission
+				}
+				return atomicfile.WriteFileInRoot(root, rel, raw, mode)
+			})
+			require.ErrorIs(t, err, os.ErrPermission)
+			if scenario == "occupied" {
+				require.NoError(t, os.WriteFile(original, []byte("other"), 0o600))
+			}
+			err = RestoreBackup(dir, skill.Name, backup, changes)
+			if scenario == "occupied" {
+				require.Error(t, err)
+				raw, err := os.ReadFile(original)
+				require.NoError(t, err)
+				assert.Equal(t, "other", string(raw))
+				return
+			}
+			require.NoError(t, err)
+			if scenario == "fresh" {
+				assert.NoDirExists(t, leaf)
+			} else {
+				assert.DirExists(t, leaf)
+			}
+			if scenario == "existing parent" {
+				assert.DirExists(t, parent)
+			} else {
+				assert.NoDirExists(t, parent)
+			}
+			if backup != "" {
+				raw, err := os.ReadFile(original)
+				require.NoError(t, err)
+				assert.Equal(t, "old", string(raw))
+			} else {
+				assert.NoFileExists(t, original)
+			}
+			_, err = Install(dir, []string{skill.Name}, Options{Force: true})
+			require.NoError(t, err)
+			assert.Equal(t, StateUpToDate, InspectOne(dir, skill).State)
+		})
+	}
+
+	t.Run("a new occupant blocks only its own restoration", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		leaf := filepath.Join(dir, skill.Name)
+		require.NoError(t, os.Mkdir(leaf, 0o700))
+		root, err := os.OpenRoot(leaf)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, root.Close()) }()
+		backup := t.TempDir()
+		var changes []ChangedFile
+		for _, rel := range []string{"SKILL.md", "retired.md"} {
+			require.NoError(t, root.WriteFile(rel, []byte(rel), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(backup, rel), []byte(rel), 0o600))
+			require.NoError(t, changeSkillFile(root, rel, nil, true, &changes, atomicfile.WriteFileInRoot))
+		}
+		require.NoError(t, root.WriteFile("retired.md", []byte("new occupant"), 0o600))
+		require.ErrorIs(t, RestoreBackup(dir, skill.Name, backup, changes), os.ErrExist)
+		current, err := root.ReadFile("retired.md")
+		require.NoError(t, err)
+		assert.Equal(t, "new occupant", string(current))
+		restored, err := root.ReadFile("SKILL.md")
+		require.NoError(t, err)
+		assert.Equal(t, "SKILL.md", string(restored))
+		if runtime.GOOS != "windows" {
+			info, err := root.Stat("SKILL.md")
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		}
+	})
+
+	for _, off := range []bool{true, false} {
+		t.Run(fmt.Sprintf("prune after success off=%t", off), func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				t.Skip("Unix permission failure")
+			}
+			dir := t.TempDir()
+			leaf := filepath.Join(dir, skill.Name)
+			manifest := map[string]string{}
+			for _, parent := range []string{"a", "z"} {
+				require.NoError(t, os.MkdirAll(filepath.Join(leaf, parent), 0o700))
+				require.NoError(t, os.WriteFile(filepath.Join(leaf, parent, "old"), []byte("old"), 0o600))
+				manifest[parent+"/old"] = sha256Hex([]byte("old"))
+			}
+			marker, err := RecordBytes(NewMarker(skill, manifest))
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(filepath.Join(leaf, MarkerFileName), marker, 0o600))
+			backup := t.TempDir()
+			require.NoError(t, os.CopyFS(backup, os.DirFS(leaf)))
+			blocked := filepath.Join(leaf, "z")
+			require.NoError(t, os.Chmod(blocked, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
+			var files []ChangedFile
+			apply := Install
+			if off {
+				apply = Uninstall
+			}
+			_, err = apply(dir, []string{skill.Name}, Options{ChangedFiles: &files})
+			require.ErrorIs(t, err, os.ErrPermission)
+			require.NotEmpty(t, files)
+			assert.NoFileExists(t, filepath.Join(leaf, "a", "old"))
+			require.NoError(t, RestoreBackup(dir, skill.Name, backup, files))
+			info, err := os.Stat(filepath.Join(leaf, "a"))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+			for _, name := range []string{"a/old", "z/old", MarkerFileName} {
+				raw, err := os.ReadFile(filepath.Join(leaf, name))
+				require.NoError(t, err)
+				if name == MarkerFileName {
+					assert.Equal(t, marker, raw)
+				} else {
+					assert.Equal(t, "old", string(raw))
+				}
+			}
+			require.NoError(t, os.Chmod(blocked, 0o700))
+			_, err = apply(dir, []string{skill.Name}, Options{ChangedFiles: &files})
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestUninstallModifiedTracked(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	names := []string{"leapmux"}
+	leaf := filepath.Join(dir, names[0])
+	_, err := Install(dir, names, Options{})
+	require.NoError(t, err)
+	for _, file := range []string{"SKILL.md", "extra"} {
+		require.NoError(t, os.WriteFile(filepath.Join(leaf, file), []byte("user"), 0o600))
+	}
+	opts := Options{SkipProtected: true, RemoveModifiedTracked: true}
+	_, err = Uninstall(dir, names, opts)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(leaf, "SKILL.md"))
+	raw, err := os.ReadFile(filepath.Join(leaf, "extra"))
+	require.NoError(t, err)
+	assert.Equal(t, "user", string(raw))
+	require.NoError(t, os.WriteFile(filepath.Join(leaf, MarkerFileName), []byte("{bad"), 0o600))
+	_, err = Uninstall(dir, names, opts)
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(leaf, MarkerFileName))
+	assert.FileExists(t, filepath.Join(leaf, "extra"))
 }

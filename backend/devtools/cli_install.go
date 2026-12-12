@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -26,15 +27,8 @@ func userCommandDir(a Account) string {
 	return joinUnder(a.Home, ".local", "bin")
 }
 
-func cliNoteID(kind pb.SetupNoteKind, spelling string) string {
-	switch kind {
-	case pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI:
-		return "cli:conflict:" + spelling
-	case pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI:
-		return "cli:external:" + spelling
-	default:
-		return "cli:note:" + spelling
-	}
+func cliNoteID(a Account, kind pb.SetupNoteKind, spelling, path string) string {
+	return digestParts("terminal", kind.String(), a.destinationID(), canonicalProfileKey(path), spelling)
 }
 
 // externalLeapMux reports whether path resolves to a LeapMux CLI executable
@@ -75,24 +69,39 @@ func commandIsExecutable(path string) bool {
 	return err == nil && regularCommand(resolved) && hasCommandExecuteAccess(resolved)
 }
 
-func fileSHA256(path string) (string, error) {
+func openImage(path string) (*os.File, error) {
 	parent, err := os.Open(filepath.Dir(path))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer func() { _ = parent.Close() }()
 	f, err := setupfs.OpenEntry(parent, filepath.Base(path), false)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer func() { _ = f.Close() }()
+
 	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return f, nil
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := openImage(path)
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", path)
-	}
+	defer func() { _ = f.Close() }()
+	return imageDigest(f)
+}
+
+func imageDigest(f *os.File) (string, error) {
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
@@ -102,7 +111,7 @@ func fileSHA256(path string) (string, error) {
 
 func findManagedCLIEntry(entries []ManagedCLIEntry, path string) (ManagedCLIEntry, bool) {
 	for _, entry := range entries {
-		if samePath(entry.Path, path) {
+		if !entry.Retired && samePath(entry.Path, path) {
 			return entry, true
 		}
 	}
@@ -111,7 +120,7 @@ func findManagedCLIEntry(entries []ManagedCLIEntry, path string) (ManagedCLIEntr
 
 func upsertManagedCLIEntry(entries []ManagedCLIEntry, updated ManagedCLIEntry) []ManagedCLIEntry {
 	for i, existing := range entries {
-		if samePath(existing.Path, updated.Path) {
+		if !existing.Retired && samePath(existing.Path, updated.Path) {
 			entries[i] = updated
 			return entries
 		}
@@ -131,191 +140,173 @@ func sameTargetFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(fiA, fiB)
 }
 
-type cliEntryState int
-
 const (
-	cliEntryAbsent cliEntryState = iota
-	cliEntryManagedCurrent
-	cliEntryManagedOutdated
-	cliEntryExternal
-	cliEntryConflict
+	cliMissing  = pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_MISSING
+	cliOutdated = pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_OUTDATED
+	cliCurrent  = pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_CURRENT
+	cliExternal = pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_EXTERNAL
+	cliConflict = pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_CONFLICT
+	infoNote    = pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_INFO
+	warningNote = pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_WARNING
+	errorNote   = pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_ERROR
 )
 
 type cliSpellingStatus struct {
-	spelling     string
-	dest         string
-	state        cliEntryState
-	canResolve   bool
-	managedEntry *ManagedCLIEntry
+	command *pb.SetupCliCommandStatus
+	dest    string
+	owned   ManagedCLIEntry
+	issue   *pb.SetupNote
 }
-
 type cliInspection struct {
 	binDir            string
 	sourceAvailable   bool
 	unavailableReason string
 	installedCount    int
-	entries           map[string]cliSpellingStatus
+	entries           []cliSpellingStatus
 	notes             []*pb.SetupNote
-	resolvableNotes   map[string]string // noteID -> spelling
+	resolvableNotes   map[string]string
 }
 
 func (h *Host) inspectCLI(a Account, state AccountState, sp accountSearchPath) cliInspection {
-	binDir := userCommandDir(a)
-	onPath := sp.containsDir(binDir)
 	source := h.cfg.CommandSource
-	sourceAvailable := source != "" && regularCommand(source)
+	out := cliInspection{binDir: userCommandDir(a), sourceAvailable: regularCommand(source), resolvableNotes: make(map[string]string)}
 	var sourceHash string
-	if sourceAvailable && runtime.GOOS == "windows" {
+	if out.sourceAvailable && runtime.GOOS == "windows" {
 		sourceHash, _ = fileSHA256(source)
+		out.sourceAvailable = sourceHash != ""
 	}
-
-	out := cliInspection{
-		binDir:          binDir,
-		sourceAvailable: sourceAvailable,
-		entries:         make(map[string]cliSpellingStatus, len(cliSpellings)),
-		resolvableNotes: make(map[string]string),
+	if !out.sourceAvailable {
+		out.unavailableReason = "LeapMux is running from a temporary location. Install LeapMux in a permanent location to enable CLI commands."
 	}
-	if !sourceAvailable {
-		out.unavailableReason = "This LeapMux launch has no persistent CLI binary to install."
-	}
-
-	for _, spelling := range cliSpellings {
-		dest := filepath.Join(binDir, commandFilename(spelling))
-		st := cliSpellingStatus{spelling: spelling, dest: dest, state: cliEntryAbsent}
-
-		// Check if another executable on PATH (or discovery dirs) provides or shadows this spelling.
-		winner := sp.winningCommand(spelling, sp.directories, nil)
-		if winner != "" && !sameCommandEntry(winner, dest) {
-			if sameTargetFile(winner, source) || externalLeapMux(winner) {
-				st.state = cliEntryExternal
-				out.installedCount++
-				out.notes = append(out.notes, &pb.SetupNote{
-					Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, spelling),
-					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-					Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI,
-					Title:      fmt.Sprintf("Using existing %s", spelling),
-					Message:    fmt.Sprintf("Found %s at %s, so LeapMux left it in place.", spelling, winner),
-					Path:       winner,
-					CanResolve: false,
-				})
-				out.entries[spelling] = st
-				continue
-			}
-			if sp.commandShadowsDestination(winner, dest, spelling, onPath) {
-				st.state = cliEntryConflict
-				st.canResolve = false
-				out.notes = append(out.notes, &pb.SetupNote{
-					Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, spelling),
-					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-					Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI,
-					Title:      fmt.Sprintf("Another %s is earlier on PATH", spelling),
-					Message:    fmt.Sprintf("%s shadows %s on PATH, so LeapMux left %s uninstalled.", winner, dest, spelling),
-					Path:       winner,
-					CanResolve: false,
-				})
-				out.entries[spelling] = st
-				continue
-			}
-		} else if len(sp.discovery) > 0 {
-			if discovered := sp.winningCommand(spelling, sp.discovery, nil); discovered != "" && !sameCommandEntry(discovered, dest) {
-				if sameTargetFile(discovered, source) || externalLeapMux(discovered) {
-					st.state = cliEntryExternal
-					out.installedCount++
-					out.notes = append(out.notes, &pb.SetupNote{
-						Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, spelling),
-						Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-						Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI,
-						Title:      fmt.Sprintf("Using existing %s", spelling),
-						Message:    fmt.Sprintf("Found %s at %s, so LeapMux left it in place.", spelling, discovered),
-						Path:       discovered,
-						CanResolve: false,
-					})
-					out.entries[spelling] = st
-					continue
-				}
-			}
-		}
-
-		managed, hasManaged := findManagedCLIEntry(state.ManagedCLIPaths, dest)
-		info, err := os.Lstat(dest)
+	writable, err := nearestExistingDirWritable(out.binDir)
+	for _, name := range cliSpellings {
+		dest := filepath.Join(out.binDir, commandFilename(name))
+		cmd := &pb.SetupCliCommandStatus{Command: name, Path: dest}
+		st := cliSpellingStatus{dest: dest, command: cmd}
+		winner := sp.winningCommand(name, sp.directories, nil)
+		var problem string
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-			st.state = cliEntryAbsent
-		case err != nil:
-			st.state = cliEntryConflict
-			st.canResolve = false
-		case info.Mode()&os.ModeSymlink != 0:
-			target, rErr := os.Readlink(dest)
-			if rErr != nil {
-				st.state = cliEntryConflict
-				st.canResolve = false
-			} else if (hasManaged && managed.LinkTarget != "" && target == managed.LinkTarget) || (sourceAvailable && samePath(target, source)) {
-				if _, statErr := os.Stat(dest); statErr != nil {
-					st.state = cliEntryManagedOutdated
-				} else if sourceAvailable && !samePath(target, source) {
-					st.state = cliEntryManagedOutdated
-					out.installedCount++
-				} else {
-					st.state = cliEntryManagedCurrent
-					st.managedEntry = &ManagedCLIEntry{Path: dest, LinkTarget: target}
-					out.installedCount++
-				}
-			} else {
-				st.state = cliEntryConflict
-				st.canResolve = true
-			}
-		case info.Mode().IsRegular():
-			hash, hErr := fileSHA256(dest)
-			if hasManaged && managed.SHA256 != "" && hErr == nil && hash == managed.SHA256 {
-				if sourceHash != "" && hash != sourceHash {
-					st.state = cliEntryManagedOutdated
-				} else {
-					st.state = cliEntryManagedCurrent
-					st.managedEntry = &ManagedCLIEntry{Path: dest, SHA256: hash}
-				}
-				out.installedCount++
-			} else if externalLeapMux(dest) {
-				// Leave an unmanaged standalone LeapMux binary in place instead of
-				// adopting and later deleting it without backup.
-				st.state = cliEntryExternal
-				out.installedCount++
-				out.notes = append(out.notes, &pb.SetupNote{
-					Id:         cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, spelling),
-					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-					Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI,
-					Title:      fmt.Sprintf("Using existing %s", spelling),
-					Message:    fmt.Sprintf("Found %s at %s, so LeapMux left it in place.", spelling, dest),
-					Path:       dest,
-					CanResolve: false,
-				})
-			} else {
-				st.state = cliEntryConflict
-				st.canResolve = true
-			}
+		case winner != "" && !sameCommandEntry(winner, dest) && (sameTargetFile(winner, source) || externalLeapMux(winner)):
+			cmd.Path, cmd.State = winner, cliExternal
+		case sp.commandShadowsDestination(winner, dest, name, sp.containsDir(out.binDir)):
+			cmd.Path, cmd.State = winner, cliConflict
 		default:
-			st.state = cliEntryConflict
-			st.canResolve = false
+			problem = st.inspectDestination(state, source, sourceHash)
 		}
-
-		if st.state == cliEntryConflict {
-			noteID := cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, spelling)
-			canResolve := st.canResolve && sourceAvailable
-			if canResolve {
-				out.resolvableNotes[noteID] = spelling
+		if cmd.State == cliCurrent || cmd.State == cliExternal {
+			out.installedCount++
+		}
+		if cmd.State == cliMissing && winner == "" {
+			found := sp.winningCommand(name, sp.discovery, nil)
+			if found != "" && !sameCommandEntry(found, dest) && (sameTargetFile(found, source) || externalLeapMux(found)) {
+				out.notes = append(out.notes, &pb.SetupNote{Id: cliNoteID(a, pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, name, found), Kind: pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Severity: infoNote, Title: name + " is outside PATH", Path: found})
 			}
-			out.notes = append(out.notes, &pb.SetupNote{
-				Id:         noteID,
-				Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-				Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI,
-				Title:      fmt.Sprintf("Existing file at %s", spelling),
-				Message:    fmt.Sprintf("%s already exists and was not installed by LeapMux.", dest),
-				Path:       dest,
-				CanResolve: canResolve,
-			})
 		}
-		out.entries[spelling] = st
+		if cmd.State != cliCurrent && (state.TerminalEnabled || cmd.State == cliExternal || cmd.State == cliConflict) {
+			n := &pb.SetupNote{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Path: cmd.Path, Severity: warningNote}
+			switch cmd.State {
+			case cliCurrent, pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_UNSPECIFIED:
+				continue
+			case cliExternal:
+				n.Kind, n.Severity = pb.SetupNoteKind_SETUP_NOTE_KIND_EXTERNAL_CLI, infoNote
+				n.Title = "Using existing " + name
+				n.Message = "To let LeapMux manage this command, move the standalone copy aside and turn Terminal on again."
+			case cliMissing:
+				n.Kind, n.Title = pb.SetupNoteKind_SETUP_NOTE_KIND_CLI_MISSING, name+" is missing"
+			case cliOutdated:
+				n.Kind, n.Title = pb.SetupNoteKind_SETUP_NOTE_KIND_CLI_OUTDATED, name+" needs an update"
+			case cliConflict:
+				n.Kind, n.Title = pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, "Another program uses "+name
+				if cmd.Path != dest {
+					n.Message = "Move the LeapMux folder earlier in PATH or rename the other program. The LeapMux command belongs at " + dest
+				} else {
+					n.Message = "LeapMux will save a backup before replacing this file."
+				}
+			}
+			if cmd.State != cliExternal && cmd.Path == dest {
+				switch {
+				case problem != "":
+					n.Severity, n.Message = errorNote, problem
+				case err != nil || !writable:
+					n.Severity, n.Message = errorNote, "Check the permissions on the command folder and try again."
+				case !out.sourceAvailable:
+					n.Message = out.unavailableReason
+				default:
+					n.CanResolve = state.TerminalEnabled
+				}
+			}
+			n.Id = cliNoteID(a, n.Kind, name, cmd.Path)
+			if n.CanResolve {
+				out.resolvableNotes[n.Id] = name
+			}
+			out.notes = append(out.notes, n)
+			st.issue = n
+		}
+		out.entries = append(out.entries, st)
 	}
 	return out
+}
+
+func (st *cliSpellingStatus) inspectDestination(state AccountState, source, sourceHash string) string {
+	cmd := st.command
+	cmd.State = cliConflict
+	const unreadable = "LeapMux couldn’t inspect this command. Check its permissions and try again."
+	info, err := os.Lstat(st.dest)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		cmd.State = cliMissing
+		return ""
+	case err != nil:
+		return unreadable
+	case info.IsDir():
+		return "A folder is using this command’s path. Move it and try again."
+	case !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0:
+		return "Move the special file at this path and try again."
+	}
+	entry, recorded := findManagedCLIEntry(state.ManagedCLIPaths, st.dest)
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(st.dest)
+		if err != nil {
+			return unreadable
+		}
+		if runtime.GOOS != "windows" && recorded && entry.LinkTarget == target {
+			st.owned = entry
+			cmd.State = cliCurrent
+			if !regularCommand(st.dest) || source != "" && !samePath(source, target) {
+				cmd.State = cliOutdated
+			}
+			return ""
+		}
+	} else if runtime.GOOS == "windows" {
+		image, err := verifiedImage(st.dest)
+		if err != nil {
+			if externalLeapMux(st.dest) {
+				cmd.State = cliExternal
+				return ""
+			}
+			return "LeapMux couldn’t verify this file. Check its permissions or move it aside."
+		}
+		if recorded && image == entry {
+			st.owned = entry
+			cmd.State = cliCurrent
+			if sourceHash != "" && image.SHA256 != sourceHash {
+				cmd.State = cliOutdated
+			}
+			return ""
+		}
+		if sourceHash != "" && image.SHA256 == sourceHash {
+			cmd.State = cliExternal
+			return ""
+		}
+	} else if f, err := openImage(st.dest); err != nil {
+		return unreadable
+	} else {
+		_ = f.Close()
+	}
+	if sameTargetFile(st.dest, source) || externalLeapMux(st.dest) {
+		cmd.State = cliExternal
+	}
+	return ""
 }
 
 func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, resolveIDs map[string]bool, force, dryRun, refreshOnly bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
@@ -323,129 +314,94 @@ func (h *Host) installCLI(a Account, state *AccountState, sp accountSearchPath, 
 	if !insp.sourceAvailable {
 		return nil, []string{insp.unavailableReason}, nil
 	}
-	if !dryRun {
-		if err := validateDestinationPath(a, insp.binDir); err != nil {
-			return nil, nil, err
-		}
-		sweepOldWindowsBinaries(insp.binDir)
-	}
 	var changes []*pb.SetupPlannedChange
-	for _, spelling := range cliSpellings {
-		st := insp.entries[spelling]
-		switch st.state {
-		case cliEntryExternal:
+	var failures []error
+	for _, st := range insp.entries {
+		selected := resolveIDs[st.issue.GetId()]
+		if len(resolveIDs) > 0 && !selected || refreshOnly && st.command.State != cliOutdated {
 			continue
-		case cliEntryManagedCurrent:
-			// Ensure managed entry is tracked in state without re-statting or re-hashing.
-			if !dryRun && st.managedEntry != nil {
-				if _, ok := findManagedCLIEntry(state.ManagedCLIPaths, st.dest); !ok {
-					state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, *st.managedEntry)
-				}
-			}
-			continue
-		case cliEntryConflict:
-			noteID := cliNoteID(pb.SetupNoteKind_SETUP_NOTE_KIND_CONFLICT_CLI, spelling)
-			if refreshOnly || !st.canResolve || (!force && !resolveIDs[noteID]) {
-				continue
-			}
-			var backupPath string
-			if !dryRun {
-				if err := validateDestinationPath(a, st.dest); err != nil {
-					return changes, nil, err
-				}
-				var err error
-				backupPath, err = backupFile(a, now, st.dest)
-				if err != nil {
-					return changes, nil, fmt.Errorf("back up %s: %w", st.dest, err)
-				}
-				if err := removeCLIBinary(st.dest); err != nil {
-					return changes, nil, fmt.Errorf("remove conflicting %s: %w", st.dest, err)
-				}
-				entry, err := installCLIBinary(insp.binDir, spelling, h.cfg.CommandSource)
-				if err != nil {
-					return changes, nil, err
-				}
-				state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, entry)
-			}
-			changes = append(changes, &pb.SetupPlannedChange{
-				Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-				Summary:    fmt.Sprintf("Replace %s (backup saved)", st.dest),
-				Paths:      []string{st.dest},
-				BackupPath: backupPath,
-			})
-		case cliEntryAbsent, cliEntryManagedOutdated:
-			if refreshOnly && st.state == cliEntryAbsent {
-				continue
-			}
-			if !dryRun {
-				if err := validateDestinationPath(a, st.dest); err != nil {
-					return changes, nil, err
-				}
-				entry, err := installCLIBinary(insp.binDir, spelling, h.cfg.CommandSource)
-				if err != nil {
-					return changes, nil, err
-				}
-				state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, entry)
-			}
-			verb := "Install"
-			if st.state == cliEntryManagedOutdated {
-				verb = "Update"
-			}
-			changes = append(changes, &pb.SetupPlannedChange{
-				Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-				Summary:    fmt.Sprintf("%s %s in %s", verb, spelling, insp.binDir),
-				Paths:      []string{st.dest},
-			})
 		}
+		var verb string
+		switch st.command.State {
+		case cliMissing:
+			verb = "Install "
+		case cliCurrent, cliExternal, pb.SetupCliCommandState_SETUP_CLI_COMMAND_STATE_UNSPECIFIED:
+			continue
+		case cliConflict:
+			if !force && !selected || st.command.Path != st.dest || st.issue.GetSeverity() == errorNote {
+				continue
+			}
+			verb = "Replace "
+		case cliOutdated:
+			verb = "Update "
+		}
+		change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: verb + st.command.Command, Paths: []string{st.dest}}
+		if !dryRun {
+			if err := validateDestinationPath(a, st.dest); err != nil {
+				return changes, nil, err
+			}
+			if st.command.State == cliConflict {
+				path, err := requiredBackup(a, now, st.dest)
+				if err != nil {
+					failures = append(failures, err)
+					continue
+				}
+				change.BackupPath = path
+			}
+			entry, retired, err := h.writeCLI(insp.binDir, st.command.Command, h.cfg.CommandSource, st.owned)
+			if err != nil {
+				failures = append(failures, err)
+				continue
+			}
+			state.ManagedCLIPaths = upsertManagedCLIEntry(state.ManagedCLIPaths, entry)
+			if retired != nil {
+				state.ManagedCLIPaths = append(state.ManagedCLIPaths, *retired)
+			}
+		}
+		changes = append(changes, change)
 	}
-	return changes, nil, nil
+	return changes, nil, errors.Join(failures...)
 }
 
 func (h *Host) uninstallCLI(a Account, state *AccountState, dryRun bool) ([]*pb.SetupPlannedChange, error) {
-	binDir := userCommandDir(a)
-	if !dryRun {
-		if err := validateDestinationPath(a, binDir); err != nil {
-			return nil, err
-		}
-		sweepOldWindowsBinaries(binDir)
-	}
+	bin := userCommandDir(a)
 	var changes []*pb.SetupPlannedChange
+	var failures []error
+	var kept []ManagedCLIEntry
 	for _, entry := range state.ManagedCLIPaths {
-		info, err := os.Lstat(entry.Path)
-		if errors.Is(err, os.ErrNotExist) {
+		if entry.Retired || !slices.ContainsFunc(cliSpellings, func(name string) bool {
+			return samePath(entry.Path, filepath.Join(bin, commandFilename(name))) && entry.Path == filepath.Clean(entry.Path)
+		}) {
+			kept = append(kept, entry)
 			continue
 		}
-		if err != nil {
-			return changes, err
-		}
-		owned := false
-		if info.Mode()&os.ModeSymlink != 0 {
-			target, rErr := os.Readlink(entry.Path)
-			owned = rErr == nil && entry.LinkTarget != "" && target == entry.LinkTarget
-		} else if info.Mode().IsRegular() {
-			hash, hErr := fileSHA256(entry.Path)
-			owned = entry.SHA256 != "" && hErr == nil && hash == entry.SHA256
+		owned, err := ownsCommand(entry)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			failures = append(failures, err)
+			kept = append(kept, entry)
+			continue
 		}
 		if !owned {
-			// A foreign file, user standalone binary, or replacement symlink took this path; leave it untouched.
 			continue
 		}
 		if !dryRun {
 			if err := validateDestinationPath(a, entry.Path); err != nil {
 				return changes, err
 			}
-			if err := removeCLIBinary(entry.Path); err != nil {
-				return changes, fmt.Errorf("remove %s: %w", entry.Path, err)
+			retired, err := removeCLIBinary(entry)
+			if err != nil {
+				failures = append(failures, err)
+				kept = append(kept, entry)
+				continue
+			}
+			if retired != nil {
+				kept = append(kept, *retired)
 			}
 		}
-		changes = append(changes, &pb.SetupPlannedChange{
-			Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-			Summary:    fmt.Sprintf("Remove %s", entry.Path),
-			Paths:      []string{entry.Path},
-		})
+		changes = append(changes, &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: "Remove " + filepath.Base(entry.Path), Paths: []string{entry.Path}})
 	}
 	if !dryRun {
-		state.ManagedCLIPaths = nil
+		state.ManagedCLIPaths = kept
 	}
-	return changes, nil
+	return changes, errors.Join(failures...)
 }

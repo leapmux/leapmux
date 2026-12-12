@@ -75,6 +75,11 @@ function sameWorkerTrustScope(first: WorkerTrustScope | undefined, second: Worke
 }
 
 const log = createLogger('channel')
+const privateProcedures = new Set([
+  procedureOf(WorkerSystemService.method.getDevtools),
+  procedureOf(WorkerSystemService.method.setDevtools),
+  procedureOf(WorkerSystemService.method.diffWorkerSkills),
+])
 
 // safeCall invokes a user-supplied listener callback and swallows any throw so
 // one throwing listener cannot break the iteration that notifies the rest. The
@@ -708,10 +713,11 @@ export class ChannelManager {
   }
 
   /** Get an open channel for a worker, or open a new one. */
-  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope()): Promise<string> {
+  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false): Promise<string> {
     for (;;) {
       try {
         const channelId = await this.pool.getOrOpenChannel(workerId, scope, {
+          existingOnly,
           openChannel: id => this.openChannelUncached(id, scope, 'ordinary'),
           closeChannel: id => this.closeChannel(id),
           ensureReady: ch => this.sessionClient.ensureReady(ch.channelId),
@@ -788,7 +794,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: () => void },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: () => void, existingOnly?: boolean },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -801,7 +807,7 @@ export class ChannelManager {
     const signal = opts?.signal === undefined
       ? accountSignal
       : AbortSignal.any([opts.signal, accountSignal])
-    const opening = this.getOrOpenChannel(workerId, scope)
+    const opening = this.getOrOpenChannel(workerId, scope, opts?.existingOnly)
     // A call that waits while connected has no deadline, so an account change
     // must end its wait for the channel too.
     const channelId = opts?.signal || opts?.waitWhileConnected
@@ -814,8 +820,9 @@ export class ChannelManager {
     if (opts?.signal?.aborted) {
       throw abortError(opts.signal, procedure)
     }
+    const privateCall = privateProcedures.has(procedure)
     const msg = create(reqSchema, req)
-    if (log.isDebug()) {
+    if (!privateCall && log.isDebug()) {
       log.debug('callWorker request', {
         method: procedure,
         request: toJsonString(reqSchema, msg),
@@ -831,13 +838,15 @@ export class ChannelManager {
     catch (err) {
       log.debug('callWorker error', {
         method: procedure,
-        error: formatErrorMessage(err),
+        ...(!privateCall && {
+          error: formatErrorMessage(err),
+        }),
       })
       throw err
     }
     scope.assertCurrent()
     const result = fromBinary(respSchema, responsePayload)
-    if (log.isDebug()) {
+    if (!privateCall && log.isDebug()) {
       log.debug('callWorker response', {
         method: procedure,
         response: toJsonString(respSchema, result),

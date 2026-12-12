@@ -75,6 +75,8 @@ func withAccountLock(ctx context.Context, a Account, fn func() error) error {
 	return fn()
 }
 
+func backupDirectory(a Account) string { return filepath.Join(a.stateRoot(), "backups") }
+
 // backupFile copies an existing file, symlink record, or directory into
 // <stateRoot>/backups/<YYYYMMDD-HHMMSS>/<rel> without following symlinks.
 func backupFile(a Account, now time.Time, srcPath string) (string, error) {
@@ -88,7 +90,7 @@ func backupFile(a Account, now time.Time, srcPath string) (string, error) {
 
 	rel := backupRelPath(a.Home, srcPath)
 	stamp := now.UTC().Format("20060102-150405")
-	backupRoot := filepath.Join(a.stateRoot(), "backups", stamp)
+	backupRoot := filepath.Join(backupDirectory(a), stamp)
 	basePath := filepath.Join(backupRoot, rel)
 	ext := ""
 	if info.Mode()&os.ModeSymlink != 0 {
@@ -217,4 +219,31 @@ func copyDirNoFollow(srcDir, dstDir string) error {
 		}
 		return atomicfile.WriteFile(dst, data, 0o600)
 	})
+}
+
+func requiredBackup(a Account, now time.Time, path string) (string, error) {
+	backup, err := backupFile(a, now, path)
+	if err == nil && backup == "" {
+		err = os.ErrNotExist
+	}
+	if err != nil {
+		return "", fmt.Errorf("back up %s: %w", path, err)
+	}
+	return backup, nil
+}
+
+func restoreLeaf(backup, path string, info os.FileInfo) error {
+	raw, err := readRegularNoFollow(backup)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return restoreSkillLink(strings.TrimSuffix(string(raw), "\n"), path, info)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(raw)
+	return errors.Join(err, file.Chmod(info.Mode().Perm()), file.Close())
 }

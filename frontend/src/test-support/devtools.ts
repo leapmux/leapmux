@@ -17,6 +17,7 @@ export function setupHost(
     hostname?: string
     os?: string
     home?: string
+    backupDirectory?: string
     terminal?: MessageInitShape<typeof SetupCapabilityStatusSchema>
     agents?: MessageInitShape<typeof SetupCapabilityStatusSchema>
   },
@@ -27,6 +28,7 @@ export function setupHost(
     account: overrides?.account ?? 'developer',
     hostname: overrides?.hostname ?? id,
     os: overrides?.os ?? 'linux',
+    backupDirectory: overrides?.backupDirectory ?? '',
     home: overrides?.home ?? '/home/developer',
     terminal: create(SetupCapabilityStatusSchema, overrides?.terminal ?? {
       capability: SetupCapability.TERMINAL,

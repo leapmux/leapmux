@@ -37,10 +37,15 @@ func InspectSkillRoot(ctx context.Context, dir string) ([]skills.SkillStatus, er
 	}
 	resolved, err := skills.ResolveSkillRoot(dir)
 	if err != nil {
-		if errors.Is(err, skills.ErrUnsafeSymlink) {
-			return nil, err
-		}
-		return skills.InspectAll(dir), nil
+		return nil, err
 	}
-	return skills.InspectAll(resolved), nil
+	root, err := os.OpenRoot(resolved)
+	if errors.Is(err, os.ErrNotExist) {
+		return skills.InspectAtRoot(nil, resolved), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return skills.InspectAtRoot(root, resolved), nil
 }

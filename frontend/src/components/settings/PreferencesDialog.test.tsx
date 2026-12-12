@@ -51,6 +51,9 @@ vi.mock('~/api/clients', () => ({
 // verified-session state at the top of every group that holds an
 // elevation-guarded row, and `elevationExpiresAt` is what decides whether that
 // state exists. A test drives it through the hoisted mock.
+const dialogScope = { signal: new AbortController().signal, userId: '' }
+const inspectMachines = vi.hoisted(() => vi.fn())
+vi.mock('~/api/devtools', () => ({ inspectMachines }))
 const refreshUser = vi.hoisted(() => vi.fn())
 vi.mock('~/context/AuthContext', async () => {
   const { createSignal } = await import('solid-js')
@@ -62,6 +65,7 @@ vi.mock('~/context/AuthContext', async () => {
   return {
     useOptionalAuth: () => undefined,
     useAuth: () => ({
+      workerTrustScope: () => dialogScope,
       user: () => ({
         ...account(),
         isAdmin: isAdmin(),
@@ -1517,6 +1521,22 @@ describe('PreferencesDialog verified-session state', () => {
 })
 
 describe('PreferencesDialog developer tools navigation', () => {
+  it('shares the first passive check across dialog opens', async () => {
+    dialogScope.userId = 'owner'
+    inspectMachines.mockResolvedValue({ machines: [] })
+    try {
+      renderDialog('appearance')
+      await waitFor(() => expect(inspectMachines).toHaveBeenCalledWith(dialogScope.signal, undefined, true))
+      cleanup()
+      renderDialog('appearance')
+      await settle()
+      expect(inspectMachines).toHaveBeenCalledOnce()
+    }
+    finally {
+      dialogScope.userId = ''
+    }
+  })
+
   it('routes tool names and shell searches to the permanent user category', async () => {
     const select = vi.fn()
     render(() => <PreferencesProvider><PreferencesDialog category="appearance" onCategory={select} onClose={() => {}} /></PreferencesProvider>)

@@ -1,6 +1,7 @@
 package devtools
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -177,7 +178,7 @@ func TestMutateLocalSkills_SingleTargetAndCustomDir(t *testing.T) {
 	assert.Equal(t, skills.ActionRemoved, dryOuts[0].Action)
 	assert.FileExists(t, filepath.Join(agentsDir, "leapmux", "SKILL.md"))
 
-	// Real default-target uninstall prunes leapmux from EnabledSkills so RefreshOnStartup does not resurrect it.
+	// A covered uninstall saves an explicit selection so startup cannot reinstall leapmux.
 	_, err = h.MutateLocalSkills(t.Context(), false, []string{agentsDir}, []string{"agents"}, nil, []string{"leapmux"}, skills.Options{})
 	require.NoError(t, err)
 	assert.NoDirExists(t, filepath.Join(agentsDir, "leapmux"))
@@ -195,7 +196,7 @@ func TestRefreshOnStartup_UpdatesManagedOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	// Tamper with managed init.zsh, leave .zshrc clean, edit one skill, and simulate an outdated skill marker.
-	initPath := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ZSH)
+	initPath := initScriptPath(a, pb.SetupShell_SETUP_SHELL_ZSH)
 	require.NoError(t, os.WriteFile(initPath, []byte("# stale init\n"), 0o644))
 	zshrc := filepath.Join(a.Home, ".zshrc")
 	rcBefore, err := os.ReadFile(zshrc)
@@ -291,4 +292,267 @@ func TestAgents_SyncMergesConfiguredAndDiscoveredTargets(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, st.SkillTargets)
 	assert.ElementsMatch(t, []string{"agents", "codex", "claude"}, *st.SkillTargets)
+}
+
+func TestAgentsCatalogSelection(t *testing.T) {
+	t.Parallel()
+	h, a := newTestHost(t)
+	on := true
+	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+	require.NoError(t, err)
+	dir := filepath.Join(a.Home, ".agents", "skills")
+	copyDir := filepath.Join(dir, "leapmux-review")
+	verifyCatalog := func() {
+		t.Helper()
+		raw, err := os.ReadFile(stateFilePath(a))
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"all_bundled_skills": true`)
+		assert.Contains(t, string(raw), `"enabled_skills": null`)
+	}
+	verifyCatalog()
+	require.NoError(t, os.RemoveAll(copyDir))
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	assert.FileExists(t, filepath.Join(copyDir, "SKILL.md"))
+
+	update := func(req skills.WorkerStateUpdate) {
+		t.Helper()
+		_, err := h.UpdateWorkerSkills(t.Context(), req, false)
+		require.NoError(t, err)
+		require.NoError(t, h.RefreshOnStartup(t.Context()))
+	}
+	update(skills.WorkerStateUpdate{SyncNow: true, AutoSync: &on})
+	verifyCatalog()
+	update(skills.WorkerStateUpdate{UpdateEnabledSkills: true, EnabledSkills: []string{"leapmux"}})
+	assert.NoDirExists(t, copyDir)
+	assert.DirExists(t, filepath.Join(dir, "leapmux"))
+	update(skills.WorkerStateUpdate{RemoveAllSkills: true})
+	assert.NoDirExists(t, filepath.Join(dir, "leapmux"))
+	update(skills.WorkerStateUpdate{AddAllSkills: true, SyncNow: true})
+	verifyCatalog()
+	update(skills.WorkerStateUpdate{RemoveTargets: []skills.Target{skills.TargetAgents}})
+	verifyCatalog()
+	assert.NoDirExists(t, copyDir)
+	update(skills.WorkerStateUpdate{AddTargets: []skills.Target{skills.TargetAgents}, SyncNow: true})
+	_, err = h.MutateLocalSkills(t.Context(), false, []string{dir}, []string{"agents"}, nil, []string{"leapmux-review"}, skills.Options{})
+	require.NoError(t, err)
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	assert.NoDirExists(t, copyDir)
+	st, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.NotContains(t, st.toWorkerState().Enabled, "leapmux-review")
+}
+
+func TestAgentsObstructions(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"file", "link", "nested", "extra", "unreadable", "root"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" && kind != "file" && kind != "root" {
+				t.Skip("Unix links and permissions")
+			}
+			h, a := newTestHost(t)
+			on := true
+			_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+			require.NoError(t, err)
+			dir := filepath.Join(a.Home, ".agents", "skills")
+			leaf := filepath.Join(dir, "leapmux")
+			file := filepath.Join(leaf, "SKILL.md")
+			outside := filepath.Join(a.Home, "outside")
+			require.NoError(t, os.WriteFile(outside, []byte("outside"), 0o600))
+			switch kind {
+			case "file", "link":
+				require.NoError(t, os.RemoveAll(leaf))
+				if kind == "file" {
+					require.NoError(t, os.WriteFile(leaf, []byte("user"), 0o600))
+				} else {
+					require.NoError(t, os.Symlink(outside, leaf))
+				}
+			case "nested":
+				require.NoError(t, os.Remove(file))
+				require.NoError(t, os.Symlink(outside, file))
+			case "extra":
+				require.NoError(t, os.WriteFile(file, []byte("edited"), 0o600))
+				require.NoError(t, os.Symlink(outside, filepath.Join(leaf, "extra")))
+			case "unreadable":
+				if os.Geteuid() == 0 {
+					t.Skip("root can read any mode")
+				}
+				require.NoError(t, os.Chmod(file, 0))
+				t.Cleanup(func() { _ = os.Chmod(file, 0o600) })
+			case "root":
+				require.NoError(t, os.RemoveAll(dir))
+				require.NoError(t, os.WriteFile(dir, nil, 0o600))
+			}
+			get, err := h.Get(t.Context(), nil)
+			require.NoError(t, err)
+			require.Len(t, get.Status.Agents.Notes, 1)
+			note := get.Status.Agents.Notes[0]
+			assert.False(t, note.CanDiff)
+			if kind == "nested" || kind == "root" || kind == "unreadable" {
+				assert.False(t, note.CanResolve)
+				assert.Equal(t, errorNote, note.Severity)
+				return
+			}
+			require.True(t, note.CanResolve)
+			req := &pb.SetDevtoolsRequest{ResolveNoteIds: []string{note.Id}, DryRun: true}
+			preview, err := h.Set(t.Context(), req)
+			require.NoError(t, err)
+			require.Len(t, preview.Changes, 1)
+			assert.Empty(t, preview.Changes[0].BackupPath)
+			assert.NoDirExists(t, backupDirectory(a))
+			req.DryRun = false
+			res, err := h.Set(t.Context(), req)
+			require.NoError(t, err)
+			require.Len(t, res.Changes, 1)
+			backup := res.Changes[0].BackupPath
+			expected := "user"
+			if kind == "link" {
+				expected = outside + "\n"
+			}
+			if kind == "extra" {
+				expected = "edited"
+				backup = filepath.Join(backup, "SKILL.md")
+				assert.FileExists(t, filepath.Join(leaf, "extra"))
+			}
+			raw, err := os.ReadFile(backup)
+			require.NoError(t, err)
+			assert.Equal(t, expected, string(raw))
+			assert.FileExists(t, file)
+			raw, err = os.ReadFile(outside)
+			require.NoError(t, err)
+			assert.Equal(t, "outside", string(raw))
+			assert.Empty(t, res.Status.Agents.Notes)
+		})
+	}
+}
+
+func TestAgentsConfiguredCopiesOnly(t *testing.T) {
+	t.Parallel()
+	for _, force := range []bool{true, false} {
+		h, a := newTestHost(t)
+		on, off := true, false
+		_, err := h.UpdateWorkerSkills(t.Context(), skills.WorkerStateUpdate{AutoSync: &on, AddSkills: []string{"leapmux"}, SyncNow: true}, false)
+		require.NoError(t, err)
+		for _, dir := range []string{".agents", ".claude"} {
+			_, err := skills.Install(filepath.Join(a.Home, dir, "skills"), []string{"leapmux", "leapmux-help"}, skills.Options{})
+			require.NoError(t, err)
+		}
+		_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &off, Force: force})
+		require.NoError(t, err)
+		assert.NoDirExists(t, filepath.Join(a.Home, ".agents", "skills", "leapmux"))
+		assert.FileExists(t, filepath.Join(a.Home, ".agents", "skills", "leapmux-help", "SKILL.md"))
+		assert.FileExists(t, filepath.Join(a.Home, ".claude", "skills", "leapmux", "SKILL.md"))
+	}
+}
+
+func TestAgentsRestoreObstruction(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"backup", "mkdir", "collision", "open", "write", "link"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			h, a := newTestHost(t)
+			dir := filepath.Join(a.Home, ".agents", "skills")
+			leaf := filepath.Join(dir, "leapmux")
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			target := filepath.Join(a.Home, "missing")
+			if phase == "link" {
+				require.NoError(t, os.Mkdir(target, 0o700))
+				if err := os.Symlink(target, leaf); err != nil && runtime.GOOS == "windows" {
+					t.Skipf("directory symlink unavailable: %v", err)
+				} else {
+					require.NoError(t, err)
+				}
+				require.NoError(t, os.Remove(target))
+			} else {
+				require.NoError(t, os.WriteFile(leaf, []byte("original"), 0o600))
+			}
+			if phase == "backup" {
+				require.NoError(t, os.MkdirAll(a.stateRoot(), 0o700))
+				require.NoError(t, os.WriteFile(backupDirectory(a), nil, 0o600))
+			}
+			ref := skillTargetRef{target: skills.TargetAgents, targetDir: dir, skillName: "leapmux"}
+			mkdir := func(path string, mode os.FileMode) error {
+				if phase == "mkdir" {
+					return os.ErrPermission
+				}
+				if phase == "collision" {
+					require.NoError(t, os.Mkdir(path, mode))
+				}
+				return os.Mkdir(path, mode)
+			}
+			_, err := ref.apply(a, false, true, false, h.cfg.Now(), func(dir string, names []string, opts skills.Options) ([]skills.InstallOutcome, error) {
+				if phase == "write" || phase == "link" {
+					_, err := skills.Install(dir, names, opts)
+					require.NoError(t, err)
+				} else if phase != "open" {
+					t.Fatalf("unexpected writer in %s", phase)
+				}
+				return nil, os.ErrPermission
+			}, mkdir)
+			require.Error(t, err)
+			var failure *restoreError
+			if phase == "collision" {
+				require.ErrorAs(t, err, &failure)
+				assert.Equal(t, leaf, failure.destination)
+				entries, err := os.ReadDir(leaf)
+				require.NoError(t, err)
+				assert.Empty(t, entries)
+				leaf = failure.source
+			} else {
+				assert.False(t, errors.As(err, &failure))
+			}
+			if phase == "link" {
+				actual, err := os.Readlink(leaf)
+				require.NoError(t, err)
+				assert.Equal(t, target, actual)
+				info, err := os.Lstat(leaf)
+				require.NoError(t, err)
+				assert.True(t, supportedSkillLink(leaf, info))
+				return
+			}
+			raw, err := os.ReadFile(leaf)
+			require.NoError(t, err)
+			assert.Equal(t, "original", string(raw))
+		})
+	}
+}
+
+func TestAgentsPhysicalCopies(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix alias")
+	}
+	h, a := newTestHost(t)
+	override := filepath.Join(a.Home, "claude override")
+	h.cfg.Getenv = func(key string) string {
+		if key == "CLAUDE_CONFIG_DIR" {
+			return override
+		}
+		return ""
+	}
+	require.NoError(t, os.Mkdir(override, 0o700))
+	on := true
+	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(override, filepath.Join(a.Home, ".codex")))
+	require.NoError(t, os.RemoveAll(filepath.Join(override, "skills", "leapmux")))
+	cursor := filepath.Join(a.Home, ".cursor", "skills")
+	require.NoError(t, os.MkdirAll(cursor, 0o700))
+	get, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	status := get.Status.Agents
+	require.NotNil(t, status.SkillHealth)
+	assert.Equal(t, uint32(2*len(skills.Names())-1), status.SkillHealth.Current)
+	assert.Equal(t, uint32(1), status.SkillHealth.Missing)
+	assert.Equal(t, []string{cursor}, status.SkillHealth.UnconfiguredTargets)
+	require.Len(t, status.Notes, 2)
+	assert.True(t, status.Notes[0].CanResolve)
+	assert.True(t, status.Notes[1].CanResolve)
+	assert.Equal(t, int32(len(skills.Names())), status.InstalledSkills)
+	res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{ResolveNoteIds: []string{status.Notes[1].Id}})
+	require.NoError(t, err)
+	assert.Empty(t, res.ApplyError)
+	assert.Empty(t, res.Status.Agents.SkillHealth.UnconfiguredTargets)
+	assert.Equal(t, uint32(1), res.Status.Agents.SkillHealth.Missing)
+	assert.FileExists(t, filepath.Join(cursor, "leapmux", "SKILL.md"))
 }

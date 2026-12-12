@@ -4,7 +4,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { elevatedAdminSessionViaAPI } from './helpers/api'
 import { approveOAuthDeviceCode, mintCLITokenForAdmin, spawnCLILive } from './helpers/cli'
-import { runDevtoolsCLI, startDevtoolsWorker, suiteDevtoolsHome } from './helpers/devtools'
+import { fixturePath, runDevtoolsCLI, startDevtoolsWorker, suiteDevtoolsHome } from './helpers/devtools'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { fetchHub } from './helpers/hubTransport'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -13,8 +13,8 @@ interface DevtoolsStatusJSON {
   destination_id?: string
   worker_id?: string
   home?: string
-  terminal?: { state?: string, cli_bin_dir?: string, notes?: Array<{ id: string, kind: string }> }
-  agents?: { state?: string, installed_skills?: number, total_skills?: number, notes?: Array<{ id: string, kind: string }> }
+  terminal?: { state?: string, cli_bin_dir?: string, cli_commands?: Array<{ command: string, state: string }>, notes?: Array<{ id: string, kind: string }> }
+  agents?: { state?: string, skill_health?: { current?: number }, installed_skills?: number, total_skills?: number, notes?: Array<{ id: string, kind: string }> }
 }
 
 interface SetupCLIEnvelope {
@@ -25,8 +25,9 @@ interface SetupCLIEnvelope {
     error?: string
     status?: { status?: DevtoolsStatusJSON }
     result?: {
+      terminal_configured?: boolean
       status?: DevtoolsStatusJSON
-      changes?: Array<{ summary?: string, paths?: string[] }>
+      changes?: Array<{ summary?: string, paths?: string[], backup_path?: string }>
     }
   }>
   dry_run?: boolean
@@ -45,7 +46,7 @@ test.describe('developer tools CLI', () => {
     const dry = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, ['setup', '--dry-run', '--json']))
     expect(dry.dry_run).toBe(true)
     expect(dry.destinations).toHaveLength(1)
-    const skillPath = join(home, '.agents', 'skills', 'leapmux', 'SKILL.md')
+    const skillPath = fixturePath(join(home, '.agents', 'skills', 'leapmux', 'SKILL.md'))
     expect(existsSync(skillPath)).toBe(false)
 
     // Turn on both capabilities.
@@ -60,6 +61,18 @@ test.describe('developer tools CLI', () => {
     expect(status.destinations[0]!.status?.status?.terminal?.state).toBe('SETUP_CAPABILITY_STATE_ON')
     expect(status.destinations[0]!.status?.status?.agents?.state).toBe('SETUP_CAPABILITY_STATE_ON')
 
+    const inspected = status.destinations[0]!.status!.status!
+    expect(inspected.terminal?.cli_commands?.map(c => c.command)).toEqual(['leapmux', 'lmx'])
+    expect(inspected.terminal?.cli_commands?.every(c => c.state === 'SETUP_CLI_COMMAND_STATE_CURRENT')).toBe(true)
+    expect(inspected.agents?.skill_health?.current).toBeGreaterThanOrEqual(inspected.agents!.total_skills!)
+    expect(dry.destinations[0]!.result?.terminal_configured).toBeFalsy()
+    expect(applied.destinations[0]!.result?.terminal_configured).toBe(true)
+    writeFileSync(skillPath, 'local change')
+    const repair = await runDevtoolsCLI(home, ['setup', 'agents', '--force', '--yes'])
+    expect(repair.exitCode, repair.stderr).toBe(0)
+    expect(repair.stdout).toContain('1 backup')
+    expect(repair.stdout).not.toContain('Open a new terminal')
+
     // Turn off terminal only; agents remain on.
     const termOff = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, [
       'setup',
@@ -72,7 +85,7 @@ test.describe('developer tools CLI', () => {
     expect(termOff.destinations[0]!.result?.status?.agents?.state).toBe('SETUP_CAPABILITY_STATE_ON')
 
     // Edit a bundled skill, verify --force restores it cleanly.
-    const reviewSkill = join(home, '.agents', 'skills', 'leapmux-review', 'SKILL.md')
+    const reviewSkill = fixturePath(join(home, '.agents', 'skills', 'leapmux-review', 'SKILL.md'))
     const bundled = readFileSync(reviewSkill, 'utf8')
     writeFileSync(reviewSkill, '# Locally modified\n', 'utf8')
     const forced = result<SetupCLIEnvelope>(await runDevtoolsCLI(home, [
@@ -84,6 +97,9 @@ test.describe('developer tools CLI', () => {
     ]))
     expect(forced.destinations[0]!.result?.status?.agents?.state).toBe('SETUP_CAPABILITY_STATE_ON')
     expect(readFileSync(reviewSkill, 'utf8')).toBe(bundled)
+    const saved = forced.destinations[0]!.result?.changes?.find(c => c.paths?.includes(reviewSkill))?.backup_path
+    expect(saved).toBeTruthy()
+    expect(readFileSync(fixturePath(join(saved!, 'SKILL.md')), 'utf8')).toBe('# Locally modified\n')
   })
 
   test('generates pure shell completion scripts for all six shells', setupFixtureRequired, async () => {
@@ -216,7 +232,7 @@ test.describe('developer tools CLI', () => {
         expect(workerIds).toContain(two.workerId)
 
         const name = 'leapmux-review'
-        const copy = (dir: string) => join(dir, '.agents', 'skills', name, 'SKILL.md')
+        const copy = (dir: string) => fixturePath(join(dir, '.agents', 'skills', name, 'SKILL.md'))
         const bundle = readFileSync(copy(two.home), 'utf8')
         expect(readFileSync(copy(one.home), 'utf8')).toBe(bundle)
 

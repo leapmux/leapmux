@@ -3,9 +3,11 @@ package devtools
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
+
+	"errors"
+	"regexp"
+	"slices"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,12 +27,11 @@ func managedShellDir(a Account) string {
 	return joinUnder(a.DataRoot, "shell")
 }
 
-func shellNoteID(shell pb.SetupShell, profilePath string) string {
-	sum := sha256.Sum256([]byte(canonicalProfileKey(profilePath)))
-	return fmt.Sprintf("shell:%s:%s", shellNames[shell], hex.EncodeToString(sum[:6]))
+func shellNoteID(a Account, kind pb.SetupNoteKind, shell pb.SetupShell, path string) string {
+	return digestParts("terminal", kind.String(), a.destinationID(), canonicalProfileKey(path), shell.String())
 }
 
-func initScriptPath(a Account, getenv func(string) string, shell pb.SetupShell) string {
+func initScriptPath(a Account, shell pb.SetupShell) string {
 	base := managedShellDir(a)
 	switch shell {
 	case pb.SetupShell_SETUP_SHELL_ZSH:
@@ -42,8 +43,9 @@ func initScriptPath(a Account, getenv func(string) string, shell pb.SetupShell) 
 	case pb.SetupShell_SETUP_SHELL_POWERSHELL:
 		return filepath.Join(base, "init.ps1")
 	case pb.SetupShell_SETUP_SHELL_ELVISH:
-		config, _ := configDirectories(a, getenv)
-		return joinUnder(config, "elvish", "lib", "leapmux.elv")
+		return filepath.Join(base, "init.elv")
+	case pb.SetupShell_SETUP_SHELL_FISH:
+		return filepath.Join(base, "init.fish")
 	default:
 		return ""
 	}
@@ -179,13 +181,13 @@ func renderShellInit(shell pb.SetupShell, binDir, completionsDir string, script 
 		b.WriteString("}\n")
 		appendScript(&b, script)
 	case pb.SetupShell_SETUP_SHELL_UNSPECIFIED, pb.SetupShell_SETUP_SHELL_FISH:
-		// Fish uses drop-in files in completions/ and conf.d/ instead of init.*.
+		// Fish loads its private scripts through drop-ins.
 	}
 	return []byte(b.String())
 }
 
 func renderFishConfD(binDir string) []byte {
-	return []byte(managedInitHeader + "fish_add_path --prepend " + shellquote.Fish.Quote(binDir) + "\n")
+	return []byte(managedInitHeader + "fish_add_path --path --prepend " + shellquote.Fish.Quote(binDir) + "\n")
 }
 
 func nonEmptyRegularFile(path string) bool {
@@ -201,9 +203,9 @@ func managedFileNeedsWrite(path string, want []byte) bool {
 	return err != nil || !exists || !bytes.Equal(existing, want)
 }
 
-func manualProfileNote(target shellTarget, title, message, includeLine string) *pb.SetupNote {
+func manualProfileNote(a Account, target shellTarget, title, message, includeLine string) *pb.SetupNote {
 	return &pb.SetupNote{
-		Id:         "manual:" + shellNoteID(target.shell, target.profilePath),
+		Severity: errorNote, Id: shellNoteID(a, pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL, target.shell, target.profilePath),
 		Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
 		Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_PROFILE_MANUAL,
 		Title:      title,
@@ -230,107 +232,7 @@ type shellInspection struct {
 	resolvableNotes map[string]shellTarget
 }
 
-func (h *Host) inspectShells(a Account, state AccountState, inv shelldiscovery.Inventory) shellInspection {
-	targets := resolveDetectedShellTargets(a, h.cfg.Getenv, inv)
-	out := shellInspection{
-		resolvableNotes: make(map[string]shellTarget),
-	}
-	config, _ := configDirectories(a, h.cfg.Getenv)
-
-	for _, target := range targets {
-		if target.shell == pb.SetupShell_SETUP_SHELL_FISH {
-			compDir := joinUnder(config, "fish", "completions")
-			configured := nonEmptyRegularFile(filepath.Join(compDir, "leapmux.fish")) &&
-				nonEmptyRegularFile(filepath.Join(compDir, "lmx.fish"))
-			out.shells = append(out.shells, &pb.SetupShellStatus{
-				Shell:       target.shell,
-				ProfilePath: compDir,
-				Configured:  configured,
-				LineManaged: false,
-				Label:       target.label,
-			})
-			continue
-		}
-
-		initPath := initScriptPath(a, h.cfg.Getenv, target.shell)
-		includeLine := includeLineFor(target.shell, a.Home, initPath)
-		initPresent := nonEmptyRegularFile(initPath)
-		key := canonicalProfileKey(target.profilePath)
-		rec, hasRec := state.Shells[key]
-
-		raw, exists, readErr := readProfileNoFollow(target.profilePath)
-		status := &pb.SetupShellStatus{
-			Shell:       target.shell,
-			ProfilePath: target.profilePath,
-			IncludeLine: includeLine,
-			Label:       target.label,
-		}
-
-		if readErr != nil {
-			// Symlink or unreadable profile file: never write automatically.
-			if state.TerminalEnabled {
-				out.notes = append(out.notes, manualProfileNote(
-					target,
-					fmt.Sprintf("%s startup file requires manual edit", target.label),
-					fmt.Sprintf("Could not update %s automatically (%v). Add this line yourself:", target.profilePath, readErr),
-					includeLine,
-				))
-			}
-			out.shells = append(out.shells, status)
-			continue
-		}
-
-		hasLine := false
-		if exists {
-			incState, parseErr := inspectProfileInclude(raw, target.shell, includeLine)
-			if parseErr != nil {
-				if state.TerminalEnabled {
-					out.notes = append(out.notes, manualProfileNote(
-						target,
-						fmt.Sprintf("%s startup file requires manual edit", target.label),
-						fmt.Sprintf("Could not decode %s (%v). Add this line yourself:", target.profilePath, parseErr),
-						includeLine,
-					))
-				}
-				out.shells = append(out.shells, status)
-				continue
-			}
-			hasLine = incState.hasManaged
-		}
-
-		if hasLine {
-			status.LineManaged = true
-			status.Configured = initPresent
-		} else if state.TerminalEnabled {
-			if hasRec && rec.LineAdded {
-				noteID := shellNoteID(target.shell, target.profilePath)
-				out.resolvableNotes[noteID] = target
-				out.notes = append(out.notes, &pb.SetupNote{
-					Id:         noteID,
-					Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-					Kind:       pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED,
-					Title:      fmt.Sprintf("%s startup line was removed", target.label),
-					Message:    fmt.Sprintf("You removed LeapMux from %s, so LeapMux leaves it out.", target.profilePath),
-					Path:       target.profilePath,
-					ManualLine: includeLine,
-					Shell:      target.shell,
-					CanResolve: true,
-				})
-			} else if _, writable, wErr := checkProfileWritable(target.profilePath); wErr != nil || !writable {
-				out.notes = append(out.notes, manualProfileNote(
-					target,
-					fmt.Sprintf("%s startup file is read-only", target.label),
-					fmt.Sprintf("LeapMux cannot write %s. Add this line yourself:", target.profilePath),
-					includeLine,
-				))
-			}
-		}
-		out.shells = append(out.shells, status)
-	}
-	return out
-}
-
-func (h *Host) cachedCompletionScript(a Account, shell pb.SetupShell, binDir, completionsDir, config string) ([]byte, bool) {
+func (h *Host) cachedCompletionScript(a Account, shell pb.SetupShell, binDir, completionsDir string) ([]byte, bool) {
 	switch shell {
 	case pb.SetupShell_SETUP_SHELL_BASH, pb.SetupShell_SETUP_SHELL_ZSH:
 		names := completionFileNames(shell)
@@ -343,14 +245,14 @@ func (h *Host) cachedCompletionScript(a Account, shell pb.SetupShell, binDir, co
 		}
 		return nil, false
 	case pb.SetupShell_SETUP_SHELL_FISH:
-		compDir := joinUnder(config, "fish", "completions")
+		compDir := completionsDir
 		raw, exists, err := readProfileNoFollow(filepath.Join(compDir, "leapmux.fish"))
 		if err == nil && exists && len(bytes.TrimSpace(raw)) > 0 && nonEmptyRegularFile(filepath.Join(compDir, "lmx.fish")) {
 			return raw, true
 		}
 		return nil, false
 	case pb.SetupShell_SETUP_SHELL_NUSHELL, pb.SetupShell_SETUP_SHELL_ELVISH, pb.SetupShell_SETUP_SHELL_POWERSHELL:
-		initPath := initScriptPath(a, h.cfg.Getenv, shell)
+		initPath := initScriptPath(a, shell)
 		raw, exists, err := readProfileNoFollow(initPath)
 		if err != nil || !exists || !bytes.HasPrefix(raw, []byte(managedInitHeader)) {
 			return nil, false
@@ -375,514 +277,492 @@ func (h *Host) cachedCompletionScript(a Account, shell pb.SetupShell, binDir, co
 	}
 }
 
-func (h *Host) syncFishShell(a Account, config, binDir string, binOnPath bool, script []byte, dryRun bool) ([]*pb.SetupPlannedChange, error) {
-	var changes []*pb.SetupPlannedChange
-	var writtenPaths []string
-
-	if len(script) > 0 {
-		compDir := joinUnder(config, "fish", "completions")
-		if err := validateDestinationPath(a, compDir); err != nil {
-			return nil, err
-		}
-		for _, name := range completionFileNames(pb.SetupShell_SETUP_SHELL_FISH) {
-			p := filepath.Join(compDir, name)
-			content := completionFileContent(name, script)
-			if !managedFileNeedsWrite(p, content) {
-				continue
-			}
-			if !dryRun {
-				if err := validateDestinationPath(a, p); err != nil {
-					return changes, err
-				}
-				if err := os.MkdirAll(compDir, 0o755); err != nil {
-					return changes, fmt.Errorf("create fish completions directory: %w", err)
-				}
-				if err := atomicfile.WriteFile(p, content, 0o644); err != nil {
-					return changes, fmt.Errorf("write %s: %w", p, err)
-				}
-			}
-			writtenPaths = append(writtenPaths, p)
+// A redirected private directory would let a generated filename select
+// an unrelated file for replacement or removal.
+func checkShellDirectory(a Account, dir string) error {
+	if dir != managedShellDir(a) {
+		if err := checkShellDirectory(a, managedShellDir(a)); err != nil {
+			return err
 		}
 	}
-
-	confDPath := joinUnder(config, "fish", "conf.d", "leapmux.fish")
-	if !binOnPath {
-		confContent := renderFishConfD(binDir)
-		if managedFileNeedsWrite(confDPath, confContent) {
-			if !dryRun {
-				if err := validateDestinationPath(a, confDPath); err != nil {
-					return changes, err
-				}
-				if err := os.MkdirAll(filepath.Dir(confDPath), 0o755); err != nil {
-					return changes, fmt.Errorf("create fish conf.d directory: %w", err)
-				}
-				if err := atomicfile.WriteFile(confDPath, confContent, 0o644); err != nil {
-					return changes, fmt.Errorf("write %s: %w", confDPath, err)
-				}
-			}
-			writtenPaths = append(writtenPaths, confDPath)
-		}
-	} else if _, err := os.Lstat(confDPath); err == nil {
-		if !dryRun {
-			if err := validateDestinationPath(a, confDPath); err != nil {
-				return changes, err
-			}
-			_ = os.Remove(confDPath)
-		}
-		changes = append(changes, &pb.SetupPlannedChange{
-			Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-			Summary:    fmt.Sprintf("Remove %s", confDPath),
-			Paths:      []string{confDPath},
-		})
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-
-	if len(writtenPaths) > 0 {
-		summary := "Install fish shell integration"
-		if len(script) > 0 {
-			summary = "Install fish completions"
-		}
-		changes = append(changes, &pb.SetupPlannedChange{
-			Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-			Summary:    summary,
-			Paths:      writtenPaths,
-		})
+	if err != nil {
+		return err
 	}
-	return changes, nil
+	if !info.IsDir() {
+		return errors.New("the shell directory is a link or a file")
+	}
+	return nil
 }
 
-func (h *Host) syncInitAndCompletions(a Account, shell pb.SetupShell, initPath, binDir, completionsDir string, script []byte, dryRun bool) (*pb.SetupPlannedChange, error) {
-	initContent := renderShellInit(shell, binDir, completionsDir, script)
-	initNeedsWrite := managedFileNeedsWrite(initPath, initContent)
-
-	var compPathsToWrite []string
-	if len(script) > 0 && (shell == pb.SetupShell_SETUP_SHELL_ZSH || shell == pb.SetupShell_SETUP_SHELL_BASH) {
-		for _, name := range completionFileNames(shell) {
-			compPath := filepath.Join(completionsDir, name)
-			if managedFileNeedsWrite(compPath, script) {
-				compPathsToWrite = append(compPathsToWrite, compPath)
-			}
-		}
-	}
-
-	if !initNeedsWrite && len(compPathsToWrite) == 0 {
-		return nil, nil
-	}
-
-	var changedPaths []string
-	if !dryRun {
-		if len(compPathsToWrite) > 0 {
-			if err := validateDestinationPath(a, completionsDir); err != nil {
-				return nil, err
-			}
-			if err := os.MkdirAll(completionsDir, 0o755); err != nil {
-				return nil, fmt.Errorf("create completions directory: %w", err)
-			}
-			for _, compPath := range compPathsToWrite {
-				if err := validateDestinationPath(a, compPath); err != nil {
-					return nil, err
-				}
-				if err := atomicfile.WriteFile(compPath, script, 0o644); err != nil {
-					return nil, fmt.Errorf("write completion %s: %w", compPath, err)
-				}
-			}
-		}
-		if initNeedsWrite {
-			if err := validateDestinationPath(a, initPath); err != nil {
-				return nil, err
-			}
-			if err := os.MkdirAll(filepath.Dir(initPath), 0o755); err != nil {
-				return nil, fmt.Errorf("create shell init directory: %w", err)
-			}
-			if err := atomicfile.WriteFile(initPath, initContent, 0o644); err != nil {
-				return nil, fmt.Errorf("write %s: %w", initPath, err)
-			}
-		}
-	}
-	if initNeedsWrite {
-		changedPaths = append(changedPaths, initPath)
-	}
-	changedPaths = append(changedPaths, compPathsToWrite...)
-	return &pb.SetupPlannedChange{
-		Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-		Summary:    fmt.Sprintf("Write %s shell init script", shellNames[shell]),
-		Paths:      changedPaths,
-	}, nil
+func shellDirectoryWarning(dir string) string {
+	return "Check that " + dir + " is an accessible directory and not a symbolic link."
 }
 
-func (h *Host) syncShellProfile(
-	a Account,
-	state *AccountState,
-	target shellTarget,
-	initPath string,
-	resolveIDs map[string]bool,
-	force, dryRun, allowDotfileEdit bool,
-	now time.Time,
-) (*pb.SetupPlannedChange, error) {
-	includeLine := includeLineFor(target.shell, a.Home, initPath)
-	key := canonicalProfileKey(target.profilePath)
-	if state.Shells == nil {
-		state.Shells = make(map[string]ShellRecord)
-	}
-	rec, hasRec := state.Shells[key]
-	raw, exists, readErr := readProfileNoFollow(target.profilePath)
-	if readErr != nil {
-		// Symlink or unreadable rc file: leave untouched; inspectShells emits PROFILE_MANUAL.
-		return nil, nil
-	}
-	var incState profileIncludeState
-	if exists {
-		var parseErr error
-		incState, parseErr = inspectProfileInclude(raw, target.shell, includeLine)
-		if parseErr != nil {
-			return nil, nil
-		}
-	}
-	if incState.hasManaged && !incState.needsSync {
-		if !dryRun {
-			state.Shells[key] = ShellRecord{
-				Shell:       shellNames[target.shell],
-				ProfilePath: target.profilePath,
-				LineAdded:   true,
-			}
-		}
-		return nil, nil
-	}
-
-	// User deleted a previously added line.
-	noteID := shellNoteID(target.shell, target.profilePath)
-	if !incState.hasManaged && hasRec && rec.LineAdded {
-		if !allowDotfileEdit || (!force && !resolveIDs[noteID]) {
-			return nil, nil
-		}
-	}
-
-	if !allowDotfileEdit {
-		return nil, nil
-	}
-
-	_, writable, wErr := checkProfileWritable(target.profilePath)
-	if wErr != nil || !writable {
-		// Read-only or unwritable profile: leave untouched; inspectShells emits PROFILE_MANUAL.
-		return nil, nil
-	}
-
-	updated, changed, err := syncProfileInclude(raw, target.shell, includeLine)
-	if err != nil || !changed {
-		return nil, nil
-	}
-
-	var backupPath string
-	if !dryRun {
-		if err := validateDestinationPath(a, target.profilePath); err != nil {
-			return nil, err
-		}
-		if exists {
-			backupPath, err = backupFile(a, now, target.profilePath)
-			if err != nil {
-				return nil, fmt.Errorf("back up %s: %w", target.profilePath, err)
-			}
-		}
-		wrote, err := writeProfileSafe(target.profilePath, updated)
-		if err != nil {
-			return nil, fmt.Errorf("update %s: %w", target.profilePath, err)
-		}
-		if !wrote {
-			return nil, nil
-		}
-		state.Shells[key] = ShellRecord{
-			Shell:       shellNames[target.shell],
-			ProfilePath: target.profilePath,
-			LineAdded:   true,
-		}
-	}
-	summary := fmt.Sprintf("Add LeapMux line to %s", target.profilePath)
-	if incState.hasManaged {
-		summary = fmt.Sprintf("Update LeapMux line in %s", target.profilePath)
-	}
-	return &pb.SetupPlannedChange{
-		Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-		Summary:    summary,
-		Paths:      []string{target.profilePath},
-		BackupPath: backupPath,
-	}, nil
+type shellFile struct {
+	path    string
+	loader  string
+	content []byte
 }
 
-func (h *Host) syncShellCompletions(
-	ctx context.Context,
-	a Account,
-	state *AccountState,
-	sp accountSearchPath,
-	inv shelldiscovery.Inventory,
-	resolveIDs map[string]bool,
-	force, dryRun, allowDotfileEdit, skipGeneratorIfCurrent bool,
-	now time.Time,
-) ([]*pb.SetupPlannedChange, []string, error) {
-	targets := resolveDetectedShellTargets(a, h.cfg.Getenv, inv)
-	if len(targets) == 0 {
-		return nil, nil, nil
+func shellLoader(shell pb.SetupShell, path string) []byte {
+	if shell == pb.SetupShell_SETUP_SHELL_ELVISH {
+		q := shellquote.Elvish.Quote(path)
+		return []byte(managedInitHeader + "use path\nif (path:is-regular " + q + ") { eval (slurp < " + q + ") }\n")
 	}
+	q := shellquote.Fish.Quote(path)
+	return []byte(managedInitHeader + "if test -f " + q + "\n    source " + q + "\nend\n")
+}
 
-	binDir := userCommandDir(a)
-	binOnPath := sp.containsDir(binDir)
-	managedDir := managedShellDir(a)
-	completionsDir := filepath.Join(managedDir, "completions")
+// Inspection and installation use the same set of private files and public loaders.
+func (h *Host) shellFiles(a Account, shell pb.SetupShell, completions, binOnPath bool, script []byte) []shellFile {
 	config, _ := configDirectories(a, h.cfg.Getenv)
-
-	// Generate each shell family's completion script once per run, reusing
-	// current-version on-disk scripts during steady-state startup refreshes.
-	scripts := make(map[pb.SetupShell][]byte)
-	skipInitWrite := make(map[pb.SetupShell]bool)
-	var warnings []string
-	var changes []*pb.SetupPlannedChange
-
-	if h.cfg.Generator != "" {
-		for _, target := range targets {
-			if _, ok := scripts[target.shell]; ok {
-				continue
+	dir := filepath.Join(managedShellDir(a), "completions")
+	var files []shellFile
+	if completions {
+		for _, name := range completionFileNames(shell) {
+			file := shellFile{path: filepath.Join(dir, name), content: completionFileContent(name, script)}
+			if shell == pb.SetupShell_SETUP_SHELL_FISH {
+				file.loader = joinUnder(config, "fish", "completions", name)
 			}
-			if skipGeneratorIfCurrent {
-				if cached, ok := h.cachedCompletionScript(a, target.shell, binDir, completionsDir, config); ok {
-					scripts[target.shell] = cached
-					if cached == nil {
-						skipInitWrite[target.shell] = true
+			files = append(files, file)
+		}
+	}
+	init := shellFile{path: initScriptPath(a, shell)}
+	switch shell {
+	case pb.SetupShell_SETUP_SHELL_FISH:
+		if binOnPath {
+			return files
+		}
+		init.loader = joinUnder(config, "fish", "conf.d", "leapmux.fish")
+		init.content = renderFishConfD(userCommandDir(a))
+	default:
+		if shell == pb.SetupShell_SETUP_SHELL_ELVISH {
+			init.loader = joinUnder(config, "elvish", "lib", "leapmux.elv")
+		}
+		init.content = renderShellInit(shell, userCommandDir(a), dir, script)
+	}
+	return append(files, init)
+}
+
+func (f shellFile) checkLoader(shell pb.SetupShell) (bool, error) {
+	if f.loader == "" {
+		return true, nil
+	}
+	raw, exists, err := readProfileNoFollow(f.loader)
+	if err != nil || exists && !bytes.Equal(raw, shellLoader(shell, f.path)) {
+		return false, errors.New("move the existing shell file aside and try again")
+	}
+	if !exists {
+		if _, writable, err := checkProfileWritable(f.loader); err != nil || !writable {
+			return false, errors.New("allow writes to the shell folder and try again")
+		}
+	}
+	return exists, nil
+}
+
+func recordedLine(state AccountState, t shellTarget) bool {
+	rec := state.Shells[canonicalProfileKey(t.profilePath)]
+	return rec.LineAdded && rec.Shell == shellNames[t.shell] && samePath(rec.ProfilePath, t.profilePath)
+}
+
+func (h *Host) inspectShells(a Account, state AccountState, sp accountSearchPath, inv shelldiscovery.Inventory) shellInspection {
+	out := shellInspection{resolvableNotes: make(map[string]shellTarget)}
+	for _, target := range resolveDetectedShellTargets(a, h.cfg.Getenv, inv) {
+		status, note := h.inspectShell(a, state, target, sp.containsDir(userCommandDir(a)))
+		out.shells = append(out.shells, status)
+		if state.TerminalEnabled && note != nil {
+			out.notes = append(out.notes, note)
+			if note.CanResolve {
+				out.resolvableNotes[note.Id] = target
+			}
+		}
+	}
+	return out
+}
+
+func (h *Host) inspectShell(a Account, state AccountState, target shellTarget, binOnPath bool) (*pb.SetupShellStatus, *pb.SetupNote) {
+	shell, path := target.shell, target.profilePath
+	init := initScriptPath(a, shell)
+	line := includeLineFor(shell, a.Home, init)
+	status := &pb.SetupShellStatus{Shell: shell, Label: target.label, ProfilePath: path, IncludeLine: line}
+	manual := func(message string) *pb.SetupNote {
+		return manualProfileNote(a, target, target.label+" needs a manual edit", message, line)
+	}
+	kind := pb.SetupNoteKind_SETUP_NOTE_KIND_SHELL_INCOMPLETE
+	title, message := target.label+" setup is incomplete", "Restore the missing files or update the startup line."
+	complete := true
+	if shell != pb.SetupShell_SETUP_SHELL_FISH {
+		raw, _, err := readProfileNoFollow(path)
+		if err != nil {
+			if info, _ := os.Lstat(path); info != nil && info.Mode()&os.ModeSymlink != 0 {
+				return status, manual("The startup file is a symbolic link. Add the line to its target yourself.")
+			}
+			return status, manual("Check the startup file permissions and size. Add the line yourself if needed.")
+		}
+		inc, err := inspectProfileInclude(raw, shell, line, init)
+		if err != nil {
+			return status, manual("Save the startup file as UTF-8 or add the line yourself.")
+		}
+		status.LineManaged = inc.hasManaged
+		if inc.needsSync {
+			complete = false
+			if _, writable, err := checkProfileWritable(path); err != nil || !writable {
+				return status, manual("The startup file is read-only. Add the line yourself.")
+			}
+			if !inc.hasManaged {
+				if recordedLine(state, target) {
+					kind = pb.SetupNoteKind_SETUP_NOTE_KIND_LINE_REMOVED
+					title = "LeapMux line missing from " + target.label + " startup file"
+					message = "LeapMux leaves the line out until you ask to add it back. Add it back to restore PATH and tab completion."
+				} else {
+					kind = pb.SetupNoteKind_SETUP_NOTE_KIND_SHELL_UNCONFIGURED
+					title, message = target.label+" is not configured", "Add the startup line to enable LeapMux."
+				}
+			}
+		}
+	}
+	for _, file := range h.shellFiles(a, shell, h.cfg.Generator != "", binOnPath, nil) {
+		if dir := filepath.Dir(file.path); checkShellDirectory(a, dir) != nil {
+			n := manual(shellDirectoryWarning(dir))
+			n.Path, n.ManualLine = dir, ""
+			return status, n
+		}
+		ok, err := file.checkLoader(shell)
+		if err != nil {
+			n := manual("To configure " + target.label + ", " + err.Error() + ".")
+			n.Path = file.loader
+			return status, n
+		}
+		if !ok || !nonEmptyRegularFile(file.path) {
+			complete = false
+		}
+	}
+	status.Configured = complete
+	if complete {
+		return status, nil
+	}
+	return status, &pb.SetupNote{Id: shellNoteID(a, kind, shell, path), Kind: kind, Severity: warningNote, Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Shell: shell, Title: title, Message: message, Path: path, ManualLine: line, CanResolve: true}
+}
+
+func applyProfileEdit(a Account, path string, raw, updated []byte, exists, dryRun bool, now time.Time, write func(string, []byte) (bool, error)) (*pb.SetupPlannedChange, error) {
+	if bytes.Equal(raw, updated) {
+		return nil, nil
+	}
+	_, writable, err := checkProfileWritable(path)
+	if err != nil || !writable {
+		return nil, err
+	}
+	change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Paths: []string{path}}
+	if dryRun {
+		return change, nil
+	}
+	if err := validateDestinationPath(a, path); err != nil {
+		return nil, err
+	}
+	if exists {
+		change.BackupPath, err = requiredBackup(a, now, path)
+		if err != nil {
+			return nil, err
+		}
+	}
+	wrote, err := write(path, updated)
+	if err != nil || !wrote {
+		return nil, err
+	}
+	return change, nil
+}
+
+func (h *Host) syncShellProfile(a Account, state *AccountState, target shellTarget, force, dryRun bool, now time.Time) (*pb.SetupPlannedChange, error) {
+	init := initScriptPath(a, target.shell)
+	line := includeLineFor(target.shell, a.Home, init)
+	raw, exists, err := readProfileNoFollow(target.profilePath)
+	if err != nil {
+		return nil, nil
+	}
+	inc, err := inspectProfileInclude(raw, target.shell, line, init)
+	if err != nil || !inc.needsSync || !inc.hasManaged && recordedLine(*state, target) && !force {
+		return nil, nil
+	}
+	updated, changed, err := syncProfileInclude(raw, target.shell, line, init)
+	if err != nil || !changed {
+		return nil, err
+	}
+	change, err := applyProfileEdit(a, target.profilePath, raw, updated, exists, dryRun, now, writeProfileSafe)
+	if err != nil || change == nil {
+		return nil, err
+	}
+	change.Summary = "Add LeapMux line to " + target.profilePath
+	if inc.hasManaged {
+		change.Summary = "Update LeapMux line in " + target.profilePath
+	}
+	if !dryRun {
+		if state.Shells == nil {
+			state.Shells = make(map[string]ShellRecord)
+		}
+		state.Shells[canonicalProfileKey(target.profilePath)] = ShellRecord{Shell: shellNames[target.shell], ProfilePath: target.profilePath, LineAdded: true}
+	}
+	return change, nil
+}
+
+func (h *Host) syncInitAndCompletions(a Account, shell pb.SetupShell, files []shellFile, explicit, dryRun bool) (*pb.SetupPlannedChange, error) {
+	change := &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: "Configure " + shellNames[shell]}
+	for _, file := range files {
+		loaded, err := file.checkLoader(shell)
+		if err != nil || !loaded && !explicit {
+			continue
+		}
+		if !loaded {
+			if !dryRun {
+				if err := validateDestinationPath(a, file.loader); err != nil {
+					return change, err
+				}
+				if err := os.MkdirAll(filepath.Dir(file.loader), 0o755); err != nil {
+					return change, err
+				}
+				if err := atomicfile.CreateFileDurable(file.loader, shellLoader(shell, file.path), 0o644); err != nil {
+					return change, err
+				}
+			}
+			change.Paths = append(change.Paths, file.loader)
+		}
+		if !managedFileNeedsWrite(file.path, file.content) {
+			continue
+		}
+		if !dryRun {
+			if err := validateDestinationPath(a, file.path); err != nil {
+				return change, err
+			}
+			if err := os.MkdirAll(filepath.Dir(file.path), 0o755); err != nil {
+				return change, err
+			}
+			if err := atomicfile.WriteFile(file.path, file.content, 0o644); err != nil {
+				return change, err
+			}
+		}
+		change.Paths = append(change.Paths, file.path)
+	}
+	return change, nil
+}
+
+func (h *Host) syncShellCompletions(ctx context.Context, a Account, state *AccountState, sp accountSearchPath, inv shelldiscovery.Inventory, resolveIDs map[string]bool, force, dryRun, explicit, skipGeneratorIfCurrent bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
+	var changes []*pb.SetupPlannedChange
+	var warnings []string
+	var failures []error
+	written := make(map[pb.SetupShell]bool)
+	failed := make(map[pb.SetupShell]bool)
+	bin := userCommandDir(a)
+	for _, target := range resolveDetectedShellTargets(a, h.cfg.Getenv, inv) {
+		shell := target.shell
+		selected := resolveIDs[canonicalProfileKey(target.profilePath)]
+		if len(resolveIDs) > 0 && !selected || failed[shell] {
+			continue
+		}
+		dir := managedShellDir(a)
+		if h.cfg.Generator != "" && len(completionFileNames(shell)) > 0 {
+			dir = filepath.Join(dir, "completions")
+		}
+		if err := checkShellDirectory(a, dir); err != nil {
+			if !slices.Contains(warnings, shellDirectoryWarning(dir)) {
+				warnings = append(warnings, shellDirectoryWarning(dir))
+			}
+			failed[shell] = true
+			continue
+		}
+		if !explicit && !recordedLine(*state, target) && !nonEmptyRegularFile(initScriptPath(a, shell)) && shell != pb.SetupShell_SETUP_SHELL_FISH {
+			continue
+		}
+		if !written[shell] {
+			written[shell] = true
+			var script []byte
+			var cached bool
+			if h.cfg.Generator != "" {
+				if skipGeneratorIfCurrent {
+					script, cached = h.cachedCompletionScript(a, shell, bin, filepath.Join(managedShellDir(a), "completions"))
+				}
+				if !cached {
+					var err error
+					script, err = completionScript(ctx, h.cfg.Generator, shell)
+					if err != nil {
+						message := "Couldn’t generate " + target.label + " completions. Check the LeapMux installation and try again."
+						if errors.Is(err, errGeneratorVersion) {
+							message = "The CLI version differs from LeapMux. Install the matching version and try again."
+						}
+						warnings = append(warnings, message)
+						failed[shell] = true
+						continue
 					}
+				}
+			}
+			if !cached || script != nil {
+				files := h.shellFiles(a, shell, len(script) > 0, sp.containsDir(bin), script)
+				change, err := h.syncInitAndCompletions(a, shell, files, explicit, dryRun)
+				if len(change.Paths) > 0 {
+					changes = append(changes, change)
+				}
+				if err != nil {
+					failures = append(failures, err)
+					failed[shell] = true
 					continue
 				}
 			}
-			script, err := completionScript(ctx, h.cfg.Generator, target.shell)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("could not generate %s completion: %v", target.label, err))
-				scripts[target.shell] = nil
-				continue
-			}
-			scripts[target.shell] = script
 		}
-	}
-
-	writtenInit := make(map[pb.SetupShell]bool)
-	for _, target := range targets {
-		script := scripts[target.shell]
-		if target.shell == pb.SetupShell_SETUP_SHELL_FISH {
-			if !writtenInit[target.shell] {
-				writtenInit[target.shell] = true
-				fishChanges, err := h.syncFishShell(a, config, binDir, binOnPath, script, dryRun)
-				changes = append(changes, fishChanges...)
-				if err != nil {
-					return changes, warnings, err
-				}
-			}
+		if shell == pb.SetupShell_SETUP_SHELL_FISH || !explicit {
 			continue
 		}
-
-		initPath := initScriptPath(a, h.cfg.Getenv, target.shell)
-		if !writtenInit[target.shell] {
-			writtenInit[target.shell] = true
-			if !skipInitWrite[target.shell] {
-				ch, err := h.syncInitAndCompletions(a, target.shell, initPath, binDir, completionsDir, script, dryRun)
-				if err != nil {
-					return changes, warnings, err
-				}
-				if ch != nil {
-					changes = append(changes, ch)
-				}
+		if shell == pb.SetupShell_SETUP_SHELL_ELVISH {
+			file := h.shellFiles(a, shell, false, false, nil)[0]
+			if _, err := file.checkLoader(shell); err != nil {
+				continue
 			}
 		}
-
-		ch, err := h.syncShellProfile(a, state, target, initPath, resolveIDs, force, dryRun, allowDotfileEdit, now)
+		change, err := h.syncShellProfile(a, state, target, force || selected, dryRun, now)
 		if err != nil {
-			return changes, warnings, err
+			failures = append(failures, err)
 		}
-		if ch != nil {
-			changes = append(changes, ch)
+		if change != nil {
+			changes = append(changes, change)
 		}
 	}
-	return changes, warnings, nil
+	return changes, warnings, errors.Join(failures...)
 }
+
+var elvishUse = regexp.MustCompile(`(?:^|[;\s])use\s+(?:leapmux|"leapmux"|'leapmux')(?:$|[;\s])`)
 
 func remainingShellReference(shell pb.SetupShell, text, initPath string) bool {
-	if shell == pb.SetupShell_SETUP_SHELL_NUSHELL {
+	switch shell {
+	case pb.SetupShell_SETUP_SHELL_NUSHELL:
 		return strings.Contains(text, initPath) || strings.Contains(text, quoteNuPath(initPath))
+	case pb.SetupShell_SETUP_SHELL_ELVISH:
+		return elvishUse.MatchString(text)
+	default:
+		return false
 	}
-	if shell == pb.SetupShell_SETUP_SHELL_ELVISH {
-		return strings.Contains(text, "use leapmux")
-	}
-	return false
 }
 
-func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelldiscovery.Inventory, dryRun bool) ([]*pb.SetupPlannedChange, error) {
-	type profileEntry struct {
-		shell       pb.SetupShell
-		profilePath string
-	}
-	seen := make(map[string]bool)
-	var entries []profileEntry
-	addEntry := func(shell pb.SetupShell, path string) {
-		if path == "" || shell == pb.SetupShell_SETUP_SHELL_FISH || shell == pb.SetupShell_SETUP_SHELL_UNSPECIFIED {
-			return
-		}
-		key := shell.String() + "|" + canonicalProfileKey(path)
-		if !seen[key] {
-			seen[key] = true
-			entries = append(entries, profileEntry{shell: shell, profilePath: path})
-		}
-	}
-	for _, rec := range state.Shells {
-		addEntry(shellFamily(rec.Shell), rec.ProfilePath)
-	}
-	for _, target := range resolveDetectedShellTargets(a, h.cfg.Getenv, inv) {
-		addEntry(target.shell, target.profilePath)
-	}
-
-	nuLineKept := false
-	elvishLineKept := false
+func (h *Host) removeShellCompletions(a Account, state *AccountState, inv shelldiscovery.Inventory, dryRun bool, now time.Time) ([]*pb.SetupPlannedChange, []string, error) {
+	var warnings []string
+	// Check current static paths even when the shell is no longer installed.
+	inv.Paths = append(slices.Clone(inv.Paths), "bash", "zsh", "nu", "elvish", "pwsh", "powershell")
 	var changes []*pb.SetupPlannedChange
-
-	for _, entry := range entries {
-		initPath := initScriptPath(a, h.cfg.Getenv, entry.shell)
-		includeLine := includeLineFor(entry.shell, a.Home, initPath)
-		raw, exists, readErr := readProfileNoFollow(entry.profilePath)
-		if readErr != nil {
-			// Symlink or unreadable profile: cannot confirm removal.
-			markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
+	var failures []error
+	var nuKept, elvishKept bool
+	for _, target := range resolveDetectedShellTargets(a, h.cfg.Getenv, inv) {
+		if target.shell == pb.SetupShell_SETUP_SHELL_FISH {
+			continue
+		}
+		if target.shell == pb.SetupShell_SETUP_SHELL_ELVISH {
+			// An unqualified import alone cannot identify the current installation.
+			loader := h.shellFiles(a, target.shell, false, false, nil)[0]
+			if _, err := loader.checkLoader(target.shell); err != nil {
+				continue
+			}
+		}
+		init := initScriptPath(a, target.shell)
+		line := includeLineFor(target.shell, a.Home, init)
+		raw, exists, err := readProfileNoFollow(target.profilePath)
+		if err != nil {
+			markLineKept(target.shell, &nuKept, &elvishKept)
 			continue
 		}
 		if !exists {
 			continue
 		}
-		updated, changed, parseErr := removeProfileInclude(raw, entry.shell, includeLine)
-		if parseErr != nil {
-			markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
+		updated, changed, err := removeProfileInclude(raw, target.shell, line, init, recordedLine(*state, target))
+		if err != nil {
+			markLineKept(target.shell, &nuKept, &elvishKept)
 			continue
 		}
-		if !changed {
-			// If a user-edited line still points at initPath or leapmux,
-			// keep an empty stub for Nushell/Elvish so shell startup succeeds.
-			if text, _, err := decodeProfile(raw); err == nil && remainingShellReference(entry.shell, text, initPath) {
-				markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
+		if changed {
+			change, err := applyProfileEdit(a, target.profilePath, raw, updated, true, dryRun, now, writeProfileSafe)
+			if err != nil {
+				failures = append(failures, err)
 			}
-			continue
+			if change == nil && err == nil {
+				warnings = append(warnings, "Remove the LeapMux startup line from "+target.profilePath+" manually.")
+			}
+			if change != nil {
+				change.Summary = "Remove LeapMux line from " + target.profilePath
+				changes = append(changes, change)
+				raw = updated
+			}
 		}
-		_, writable, wErr := checkProfileWritable(entry.profilePath)
-		if wErr != nil || !writable {
-			markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
-			continue
+		if text, _, err := decodeProfile(raw); err != nil || remainingShellReference(target.shell, text, init) {
+			markLineKept(target.shell, &nuKept, &elvishKept)
+		}
+	}
+	clean := func(path string, stub bool) {
+		if path == "" {
+			return
+		}
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if err != nil {
+			failures = append(failures, err)
+			return
+		}
+		if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+			failures = append(failures, errors.New("move the folder at the shell script path and try again"))
+			return
+		}
+		if stub && info.Mode().IsRegular() && info.Size() == 0 {
+			return
+		}
+		summary := "Remove shell file"
+		if stub {
+			summary = "Disable Nushell setup"
 		}
 		if !dryRun {
-			if err := validateDestinationPath(a, entry.profilePath); err != nil {
-				return changes, err
+			if err = validateDestinationPath(a, path); err == nil {
+				if stub {
+					err = atomicfile.WriteFile(path, nil, 0o644)
+				} else {
+					err = os.Remove(path)
+				}
 			}
-			wrote, err := writeProfileSafe(entry.profilePath, updated)
 			if err != nil {
-				return changes, fmt.Errorf("remove LeapMux line from %s: %w", entry.profilePath, err)
+				failures = append(failures, err)
+				return
 			}
-			if !wrote {
-				markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
+		}
+		changes = append(changes, &pb.SetupPlannedChange{Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL, Summary: summary, Paths: []string{path}})
+	}
+	for _, shell := range []pb.SetupShell{pb.SetupShell_SETUP_SHELL_BASH, pb.SetupShell_SETUP_SHELL_ZSH, pb.SetupShell_SETUP_SHELL_FISH, pb.SetupShell_SETUP_SHELL_NUSHELL, pb.SetupShell_SETUP_SHELL_ELVISH, pb.SetupShell_SETUP_SHELL_POWERSHELL} {
+		for _, file := range h.shellFiles(a, shell, true, false, nil) {
+			dir := filepath.Dir(file.path)
+			if err := checkShellDirectory(a, dir); err != nil {
+				if !slices.Contains(warnings, shellDirectoryWarning(dir)) {
+					warnings = append(warnings, shellDirectoryWarning(dir))
+				}
+			} else {
+				clean(file.path, shell == pb.SetupShell_SETUP_SHELL_NUSHELL && nuKept)
+			}
+			if file.loader != "" && (shell != pb.SetupShell_SETUP_SHELL_ELVISH || !elvishKept) {
+				if exact, err := file.checkLoader(shell); err == nil && exact {
+					clean(file.loader, false)
+				}
+			}
+		}
+	}
+	if !dryRun {
+		for _, dir := range []string{filepath.Join(managedShellDir(a), "completions"), managedShellDir(a)} {
+			if checkShellDirectory(a, dir) != nil {
 				continue
 			}
-		}
-		// Check the final profile content after removing the exact managed line
-		// in case a second edited line still points at initPath or leapmux.
-		if text, _, err := decodeProfile(updated); err == nil && remainingShellReference(entry.shell, text, initPath) {
-			markLineKept(entry.shell, &nuLineKept, &elvishLineKept)
-		}
-		changes = append(changes, &pb.SetupPlannedChange{
-			Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-			Summary:    fmt.Sprintf("Remove LeapMux line from %s", entry.profilePath),
-			Paths:      []string{entry.profilePath},
-		})
-	}
-
-	// Clean up fish drop-ins.
-	config, _ := configDirectories(a, h.cfg.Getenv)
-	fishFiles := []string{
-		joinUnder(config, "fish", "completions", "leapmux.fish"),
-		joinUnder(config, "fish", "completions", "lmx.fish"),
-		joinUnder(config, "fish", "conf.d", "leapmux.fish"),
-	}
-	for _, p := range fishFiles {
-		if p == "" {
-			continue
-		}
-		if _, err := os.Lstat(p); err == nil {
-			if !dryRun {
-				if err := validateDestinationPath(a, p); err != nil {
-					return changes, err
-				}
-				_ = os.Remove(p)
-			}
-			changes = append(changes, &pb.SetupPlannedChange{
-				Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-				Summary:    fmt.Sprintf("Remove %s", p),
-				Paths:      []string{p},
-			})
-		}
-	}
-
-	// Clean up Elvish drop-in module: truncate to empty stub if rc.elv line wasn't confirmed removed.
-	elvishLib := initScriptPath(a, h.cfg.Getenv, pb.SetupShell_SETUP_SHELL_ELVISH)
-	if elvishLib != "" {
-		if _, err := os.Lstat(elvishLib); err == nil {
-			if !dryRun {
-				if err := validateDestinationPath(a, elvishLib); err != nil {
-					return changes, err
-				}
-				if elvishLineKept {
-					_ = atomicfile.WriteFile(elvishLib, []byte(""), 0o644)
-				} else {
-					_ = os.Remove(elvishLib)
+			if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
+				if err := os.Remove(dir); err != nil {
+					failures = append(failures, err)
 				}
 			}
-			changes = append(changes, &pb.SetupPlannedChange{
-				Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-				Summary:    fmt.Sprintf("Clean up %s", elvishLib),
-				Paths:      []string{elvishLib},
-			})
 		}
-	}
-
-	// Clean up managedShellDir scripts; truncate init.nu to empty stub if config.nu line wasn't confirmed removed.
-	managedDir := managedShellDir(a)
-	if managedDir != "" {
-		var managedPaths []string
-		compDir := filepath.Join(managedDir, "completions")
-		if _, err := os.Lstat(compDir); err == nil {
-			managedPaths = append(managedPaths, compDir)
-		}
-		for _, name := range []string{"init.zsh", "init.bash", "init.ps1", "init.nu"} {
-			p := filepath.Join(managedDir, name)
-			if _, err := os.Lstat(p); err == nil {
-				managedPaths = append(managedPaths, p)
-			}
-		}
-		if !dryRun {
-			if len(managedPaths) > 0 {
-				if err := validateDestinationPath(a, managedDir); err != nil {
-					return changes, err
-				}
-			}
-			_ = os.RemoveAll(compDir)
-			for _, name := range []string{"init.zsh", "init.bash", "init.ps1"} {
-				_ = os.Remove(filepath.Join(managedDir, name))
-			}
-			nuInit := filepath.Join(managedDir, "init.nu")
-			if _, err := os.Lstat(nuInit); err == nil {
-				if nuLineKept {
-					_ = atomicfile.WriteFile(nuInit, []byte(""), 0o644)
-				} else {
-					_ = os.Remove(nuInit)
-				}
-			}
-			// Remove managedShellDir only if it is now empty (keeps stub init.nu intact).
-			_ = os.Remove(managedDir)
+		if len(failures) == 0 {
 			state.Shells = nil
 		}
-		if len(managedPaths) > 0 {
-			changes = append(changes, &pb.SetupPlannedChange{
-				Capability: pb.SetupCapability_SETUP_CAPABILITY_TERMINAL,
-				Summary:    fmt.Sprintf("Clean up managed shell scripts in %s", managedDir),
-				Paths:      managedPaths,
-			})
-		}
 	}
-	return changes, nil
+	return changes, warnings, errors.Join(failures...)
 }

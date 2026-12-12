@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -120,7 +121,7 @@ func TestCLI_WindowsLockedRenameAside(t *testing.T) {
 	stopLeapmux()
 	stopLmx()
 
-	// Next run sweeps all .*-old-*.exe rename-aside files once their processes exit.
+	// A later successful setup removes only verified retired images after their processes exit.
 	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
 	assert.Equal(t, 0, countOldAsideEntries(t, binDir, "leapmux"), "stale .leapmux-old-*.exe must be swept")
@@ -140,7 +141,145 @@ func TestCLI_WindowsLockedRenameAside(t *testing.T) {
 
 	stopLeapmux2()
 	stopLmx2()
-	sweepOldWindowsBinaries(binDir)
+	foreign := filepath.Join(binDir, ".other-old-123.exe")
+	testutil.WriteExecutable(t, foreign, "user")
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	assert.FileExists(t, foreign)
 	assert.Equal(t, 0, countOldAsideEntries(t, binDir, "leapmux"))
 	assert.Equal(t, 0, countOldAsideEntries(t, binDir, "lmx"))
+}
+
+func TestCLIWindowsOwnership(t *testing.T) {
+	t.Parallel()
+	h, a := newTestHost(t)
+	source := filepath.Join(a.Home, "source.exe")
+	testutil.WriteExecutable(t, source, "bundled")
+	h.cfg.CommandSource = source
+	on, off := true, false
+	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	st, err := readAccountState(a)
+	require.NoError(t, err)
+	require.Len(t, st.ManagedCLIPaths, 2)
+	old := st.ManagedCLIPaths[0]
+	require.NotEmpty(t, old.ObjectID)
+	require.NoError(t, os.Rename(old.Path, old.Path+".saved"))
+	testutil.WriteExecutable(t, old.Path, "bundled")
+	assert.NoError(t, os.Remove(stateFilePath(a)))
+	status, err := h.Get(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, cliExternal, status.Status.Terminal.CliCommands[0].State)
+	require.NoError(t, saveAccountState(a, st))
+	_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &off})
+	require.NoError(t, err)
+	assert.FileExists(t, old.Path)
+	for i := range 3 {
+		path := filepath.Join(userCommandDir(a), fmt.Sprintf(".lmx-old-%d.exe", i))
+		testutil.WriteExecutable(t, path, "old")
+		e, err := verifiedImage(path)
+		require.NoError(t, err)
+		e.Retired = true
+		switch i {
+		case 0:
+			e.ObjectID = ""
+		case 1:
+			require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
+		case 2:
+			require.NoError(t, os.Rename(path, path+".saved"))
+			testutil.WriteExecutable(t, path, "old")
+		}
+		require.NoError(t, saveAccountState(a, AccountState{ManagedCLIPaths: []ManagedCLIEntry{e}}))
+		require.NoError(t, h.RefreshOnStartup(t.Context()))
+		assert.FileExists(t, path)
+	}
+}
+
+func TestCLIWindowsRestore(t *testing.T) {
+	t.Parallel()
+	for _, upgrade := range []bool{true, false} {
+		for _, occupied := range []bool{true, false} {
+			t.Run(fmt.Sprintf("upgrade=%t/occupied=%t", upgrade, occupied), func(t *testing.T) {
+				t.Parallel()
+				h, a := newTestHost(t)
+				exe, err := os.Executable()
+				require.NoError(t, err)
+				h.cfg.CommandSource = exe
+				on := true
+				_, err = h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
+				require.NoError(t, err)
+				dest := filepath.Join(userCommandDir(a), "leapmux.exe")
+				old, err := verifiedImage(dest)
+				require.NoError(t, err)
+				_, err = replaceWindowsLockedBinary(old, filepath.Join(a.Home, "missing"))
+				require.Error(t, err)
+				owned, err := ownsCommand(old)
+				require.NoError(t, err)
+				require.True(t, owned)
+				stop := startLockedWindowsBinary(t, dest)
+				h.cfg.CommandSource = filepath.Join(a.Home, "new.exe")
+				testutil.WriteExecutable(t, h.cfg.CommandSource, "new")
+				var aside string
+				h.saveState = func(a Account, st AccountState) error {
+					for _, entry := range st.ManagedCLIPaths {
+						if entry.Retired {
+							aside = entry.Path
+							if occupied {
+								if upgrade {
+									require.NoError(t, os.Remove(dest))
+								}
+								testutil.WriteExecutable(t, dest, "other")
+							}
+							return os.ErrPermission
+						}
+					}
+					return saveAccountState(a, st)
+				}
+				res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &upgrade})
+				stop()
+				require.NotEmpty(t, aside)
+				require.True(t, err != nil || res.GetApplyError() != "")
+				if occupied {
+					require.Len(t, res.GetRestoreFailures(), 1)
+					assert.Equal(t, aside, res.RestoreFailures[0].SourcePath)
+					assert.Equal(t, dest, res.RestoreFailures[0].DestinationPath)
+					assert.FileExists(t, aside)
+					raw, err := os.ReadFile(dest)
+					require.NoError(t, err)
+					assert.Equal(t, "other", string(raw))
+				} else {
+					owned, err := ownsCommand(old)
+					require.NoError(t, err)
+					assert.True(t, owned)
+					assert.NoFileExists(t, aside)
+				}
+				status, err := h.Get(t.Context(), nil)
+				require.NoError(t, err)
+				assert.Equal(t, a.destinationID(), status.Status.DestinationId)
+			})
+		}
+	}
+}
+
+func TestAgentsWindowsRestoreDanglingDirectoryLink(t *testing.T) {
+	t.Parallel()
+	h, a := newTestHost(t)
+	target, leaf := filepath.Join(a.Home, "gone"), filepath.Join(a.Home, "link")
+	require.NoError(t, os.Mkdir(target, 0o700))
+	if err := os.Symlink(target, leaf); err != nil {
+		t.Skipf("symlink privilege unavailable: %v", err)
+	}
+	require.NoError(t, os.Remove(target))
+	info, err := os.Lstat(leaf)
+	require.NoError(t, err)
+	require.True(t, supportedSkillLink(leaf, info))
+	backup, err := requiredBackup(a, h.cfg.Now(), leaf)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(leaf))
+	require.NoError(t, restoreLeaf(backup, leaf, info))
+	restored, err := os.Lstat(leaf)
+	require.NoError(t, err)
+	assert.NotZero(t, restored.Sys().(*syscall.Win32FileAttributeData).FileAttributes&syscall.FILE_ATTRIBUTE_DIRECTORY)
+	got, err := os.Readlink(leaf)
+	require.NoError(t, err)
+	assert.Equal(t, target, got)
 }

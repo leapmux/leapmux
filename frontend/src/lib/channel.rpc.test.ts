@@ -302,6 +302,31 @@ describe('ChannelManager callWorker', () => {
   beforeEach(() => h.setup())
   afterEach(() => h.teardown())
 
+  it('keeps developer tools requests, replies and failures private', async () => {
+    await h.openTestChannel('w1')
+    const capture = captureLoggerOutput()
+    const debug = vi.spyOn(console, 'debug')
+    try {
+      const open = vi.spyOn(h.mgr, 'getOrOpenChannel')
+      const method = WorkerSystemService.method.setDevtools
+      const response = create(method.output, {
+        status: { backupDirectory: '/secret-backup' },
+      })
+      vi.spyOn(h.mgr, 'call').mockResolvedValueOnce(toBinary(method.output, response)).mockRejectedValueOnce(new Error('secret-error'))
+      const options = { existingOnly: true, waitWhileConnected: true }
+      const result = await h.mgr.callWorker('w1', method, {
+        resolveNoteIds: ['secret-id'],
+      }, options)
+      expect(result.status?.backupDirectory).toBe('/secret-backup')
+      await expect(h.mgr.callWorker('w1', method, {})).rejects.toThrow('secret-error')
+      expect(JSON.stringify(debug.mock.calls)).not.toContain('secret-')
+      expect(open.mock.calls[0]).toContain(true)
+    }
+    finally {
+      capture.restore()
+    }
+  })
+
   it('sends the procedure of the descriptor and decodes the reply with its output schema', async () => {
     const channelId = await h.openTestChannel('w1')
     const sentBefore = h.mockWs.sent.length

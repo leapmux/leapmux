@@ -491,4 +491,21 @@ func TestWorkerSkillsAndDevtoolsShareStateJSON(t *testing.T) {
 	for _, s := range wsAfterOn.GetSkills() {
 		assert.True(t, s.GetEnabled(), "skill %s should be enabled after SetDevtools(Agents=true)", s.GetName())
 	}
+	dir := filepath.Join(svc.HomeDir, ".agents", "skills")
+	require.FileExists(t, filepath.Join(dir, "leapmux-review", "SKILL.md"))
+	updateWorkerSkillsOK(t, d, &leapmuxv1.UpdateWorkerSkillsRequest{UpdateEnabledSkills: true, EnabledSkills: []string{"leapmux"}, SyncNow: true})
+	for _, skill := range getWorkerSkills(t, d).GetSkills() {
+		assert.Equal(t, skill.GetName() == "leapmux", skill.GetEnabled())
+	}
+	assert.NoDirExists(t, filepath.Join(dir, "leapmux-review"))
+	assert.FileExists(t, filepath.Join(dir, "leapmux", "SKILL.md"))
+	subset := dispatchSetup(leapmuxv1connect.WorkerSystemServiceGetDevtoolsProcedure, &leapmuxv1.GetDevtoolsRequest{})
+	require.Len(t, subset.responses, 1)
+	require.NoError(t, proto.Unmarshal(subset.responses[0].GetPayload(), &devToolsResp))
+	assert.Equal(t, int32(1), devToolsResp.GetStatus().GetAgents().GetInstalledSkills())
+	disabled := dispatchSetup(leapmuxv1connect.WorkerSystemServiceSetDevtoolsProcedure, &leapmuxv1.SetDevtoolsRequest{Agents: &off})
+	require.Empty(t, disabled.errors)
+	assert.False(t, getWorkerSkills(t, d).GetAutoSync())
+	assert.NoDirExists(t, filepath.Join(dir, "leapmux"))
+
 }

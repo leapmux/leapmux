@@ -83,7 +83,6 @@ type setupReport struct {
 	Destinations []*setupDestinationResult `json:"destinations"`
 	DryRun       bool                      `json:"dry_run,omitempty"`
 	showStatus   bool
-	turningOff   bool
 }
 
 type setupStatusTableRow struct {
@@ -127,12 +126,17 @@ func formatCapabilitySummary(st *pb.DevtoolsStatus, capKind pb.SetupCapability) 
 	if capSt == nil {
 		return "off"
 	}
-	noteCount := len(capSt.GetNotes())
+	noteCount := 0
+	for _, note := range capSt.Notes {
+		if note.Severity == pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_WARNING || note.Severity == pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_ERROR {
+			noteCount++
+		}
+	}
 	switch capSt.GetState() {
 	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON:
 		if capKind == pb.SetupCapability_SETUP_CAPABILITY_TERMINAL {
 			if noteCount > 0 {
-				return fmt.Sprintf("on (%s)", pluralize(noteCount, "note", "notes"))
+				return fmt.Sprintf("on (%s)", pluralize(noteCount, "issue", "issues"))
 			}
 			var shells []string
 			for _, s := range capSt.GetShells() {
@@ -145,10 +149,13 @@ func formatCapabilitySummary(st *pb.DevtoolsStatus, capKind pb.SetupCapability) 
 			}
 			return "on"
 		}
+		health := capSt.GetSkillHealth()
+		total := health.GetCurrent() + health.GetOutdated() + health.GetMissing() + health.GetModified() + health.GetUnmanaged() + health.GetNeedsReview()
+		copies := fmt.Sprintf("%d/%d copies current", health.GetCurrent(), total)
 		if noteCount > 0 {
-			return fmt.Sprintf("on (%d/%d skills, %s)", capSt.GetInstalledSkills(), capSt.GetTotalSkills(), pluralize(noteCount, "note", "notes"))
+			copies += ", " + pluralize(noteCount, "issue", "issues")
 		}
-		return fmt.Sprintf("on (%d/%d skills)", capSt.GetInstalledSkills(), capSt.GetTotalSkills())
+		return "on (" + copies + ")"
 	case pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE:
 		if reason := capSt.GetUnavailableReason(); reason != "" {
 			return "unavailable (" + reason + ")"
@@ -156,7 +163,7 @@ func formatCapabilitySummary(st *pb.DevtoolsStatus, capKind pb.SetupCapability) 
 		return "unavailable"
 	default:
 		if noteCount > 0 {
-			return fmt.Sprintf("off (%s)", pluralize(noteCount, "note", "notes"))
+			return fmt.Sprintf("off (%s)", pluralize(noteCount, "issue", "issues"))
 		}
 		return "off"
 	}
@@ -221,11 +228,23 @@ func (r setupReport) RenderText(w io.Writer) error {
 		}
 		for _, d := range r.Destinations {
 			notes := allSetupNotes(d.effectiveStatus())
-			if len(notes) == 0 {
+			st := d.effectiveStatus()
+			if st == nil {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "\nNotes for %s:\n", termsanitize.SingleLine(d.label())); err != nil {
+			if _, err := fmt.Fprintf(w, "\nDetails for %s\n", termsanitize.SingleLine(d.label())); err != nil {
 				return err
+			}
+			for _, command := range st.GetTerminal().GetCliCommands() {
+				state := strings.ToLower(strings.TrimPrefix(command.State.String(), "SETUP_CLI_COMMAND_STATE_"))
+				if _, err := fmt.Fprintf(w, "  %s · %s · %s\n", termsanitize.SingleLine(command.Command), state, termsanitize.SingleLine(command.Path)); err != nil {
+					return err
+				}
+			}
+			if st.BackupDirectory != "" {
+				if _, err := fmt.Fprintf(w, "  Backups: %s\n", termsanitize.SingleLine(st.BackupDirectory)); err != nil {
+					return err
+				}
 			}
 			for _, n := range notes {
 				if err := writeSetupNote(w, "  - ", n, true); err != nil {
@@ -280,36 +299,51 @@ func (r setupReport) RenderText(w io.Writer) error {
 					}
 				}
 			}
-			for _, warn := range d.Result.GetWarnings() {
-				if _, err := fmt.Fprintf(w, "  Warning: %s\n", termsanitize.SingleLine(warn)); err != nil {
+		} else {
+			backups := 0
+			for _, change := range d.Result.GetChanges() {
+				if change.BackupPath != "" {
+					backups++
+				}
+			}
+			summary := destLabel + " · " + pluralize(len(d.Result.GetChanges()), "change", "changes")
+			if backups > 0 {
+				summary += " · " + pluralize(backups, "backup", "backups")
+			}
+			if _, err := fmt.Fprintln(w, summary); err != nil {
+				return err
+			}
+			if d.Result.GetTerminalConfigured() && d.Result.GetApplyError() == "" {
+				if _, err := fmt.Fprintln(w, "Open a new terminal to use lmx."); err != nil {
 					return err
 				}
 			}
-			continue
-		}
-
-		st := d.effectiveStatus()
-		if len(r.Destinations) == 1 && !r.turningOff && st != nil && st.GetTerminal().GetState() == pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_ON {
-			if _, err := fmt.Fprintln(w, "Done. Open a new terminal to use lmx."); err != nil {
-				return err
+			for _, note := range allSetupNotes(d.effectiveStatus()) {
+				if note.Severity == pb.SetupNoteSeverity_SETUP_NOTE_SEVERITY_INFO {
+					continue
+				}
+				if err := writeSetupNote(w, "  - ", note, true); err != nil {
+					return err
+				}
 			}
-		} else {
-			if _, err := fmt.Fprintf(w, "%s: done (terminal: %s; coding agents: %s)\n",
-				destLabel,
-				termsanitize.SingleLine(formatCapabilitySummary(st, pb.SetupCapability_SETUP_CAPABILITY_TERMINAL)),
-				termsanitize.SingleLine(formatCapabilitySummary(st, pb.SetupCapability_SETUP_CAPABILITY_AGENTS)),
-			); err != nil {
+		}
+		for _, warning := range d.Result.GetWarnings() {
+			if _, err := fmt.Fprintln(w, "  Warning:", termsanitize.SingleLine(warning)); err != nil {
 				return err
 			}
 		}
-		for _, warn := range d.Result.GetWarnings() {
-			if _, err := fmt.Fprintf(w, "  Warning: %s\n", termsanitize.SingleLine(warn)); err != nil {
+		if message := d.Result.GetApplyError(); message != "" {
+			if _, err := fmt.Fprintln(w, "  Error:", termsanitize.SingleLine(message)); err != nil {
 				return err
 			}
 		}
-		for _, n := range allSetupNotes(st) {
-			if err := writeSetupNote(w, "  Note: ", n, true); err != nil {
-				return err
+		for _, failure := range d.Result.GetRestoreFailures() {
+			for _, line := range []string{failure.Instruction, failure.SourcePath, failure.DestinationPath} {
+				if line != "" {
+					if _, err := fmt.Fprintln(w, "  ", termsanitize.SingleLine(line)); err != nil {
+						return err
+					}
+				}
 			}
 		}
 	}
@@ -319,7 +353,7 @@ func (r setupReport) RenderText(w io.Writer) error {
 func finishSetup(inv *cli.Invocation, report setupReport) (any, error) {
 	failed := false
 	for _, d := range report.Destinations {
-		if d.Error != "" {
+		if d.Error != "" || d.Result.GetApplyError() != "" {
 			failed = true
 			break
 		}

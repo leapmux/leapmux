@@ -17,7 +17,7 @@ export function SetupDiffView(props: { filePath?: string, diff: string, truncate
   })
 
   return (
-    <div class={styles.diffSurface} role="region" aria-label="File diff">
+    <div class={styles.diffSurface} role="region" aria-label={`File diff for ${props.filePath ?? 'skill'}`}>
       <Show
         when={computed()}
         fallback={<pre class={styles.diffFallback}>{props.diff}</pre>}

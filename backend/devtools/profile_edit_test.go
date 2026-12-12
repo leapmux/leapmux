@@ -15,26 +15,26 @@ func TestProfileEdit_AppendAndRemoveIdempotent(t *testing.T) {
 	line := `if [ -f '/tmp/init.zsh' ]; then . '/tmp/init.zsh'; fi`
 
 	// Append to existing file without trailing newline.
-	updated, changed, err := syncProfileInclude([]byte("export FOO=1"), pb.SetupShell_SETUP_SHELL_ZSH, line)
+	updated, changed, err := syncProfileInclude([]byte("export FOO=1"), pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, "export FOO=1\n"+managedLineComment+"\n"+line+"\n", string(updated))
 
 	// Appending a second time is a no-op.
-	again, changed, err := syncProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line)
+	again, changed, err := syncProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`)
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.Equal(t, string(updated), string(again))
 
 	// Removing restores original content and removes the managed comment.
-	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line)
+	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`, false)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, "export FOO=1\n", string(removed))
 
 	// Edited include line is left untouched on remove.
 	edited := []byte("export FOO=1\n" + managedLineComment + "\n" + line + " # custom\n")
-	kept, changed, err := removeProfileInclude(edited, pb.SetupShell_SETUP_SHELL_ZSH, line)
+	kept, changed, err := removeProfileInclude(edited, pb.SetupShell_SETUP_SHELL_ZSH, line, `/tmp/init.zsh`, false)
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.Equal(t, string(edited), string(kept))
@@ -44,13 +44,13 @@ func TestProfileEdit_PreservesBOMAndCRLF(t *testing.T) {
 	line := `if (Test-Path -LiteralPath 'C:\init.ps1') { . 'C:\init.ps1' }`
 	orig := append([]byte{0xef, 0xbb, 0xbf}, []byte("$x = 1\r\n")...)
 
-	updated, changed, err := syncProfileInclude(orig, pb.SetupShell_SETUP_SHELL_POWERSHELL, line)
+	updated, changed, err := syncProfileInclude(orig, pb.SetupShell_SETUP_SHELL_POWERSHELL, line, `C:\init.ps1`)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, []byte{0xef, 0xbb, 0xbf}, updated[:3])
 	assert.Contains(t, string(updated[3:]), "\r\n"+managedLineComment+"\r\n"+line+"\r\n")
 
-	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_POWERSHELL, line)
+	removed, changed, err := removeProfileInclude(updated, pb.SetupShell_SETUP_SHELL_POWERSHELL, line, `C:\init.ps1`, false)
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Equal(t, orig, removed)
@@ -93,6 +93,33 @@ func TestProfileSafeIO_RefusesSymlinkAndReadOnlyAndPreservesMode(t *testing.T) {
 	info, err := os.Stat(priv)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	h, a := newTestHost(t)
+	original := []byte("original")
+	path := filepath.Join(a.Home, ".zshrc")
+	require.NoError(t, os.WriteFile(path, original, 0o600))
+	calls := 0
+	fail := func(string, []byte) (bool, error) { calls++; return false, os.ErrPermission }
+	_, err = applyProfileEdit(a, path, original, original, true, false, h.cfg.Now(), fail)
+	require.NoError(t, err)
+	assert.NoDirExists(t, backupDirectory(a))
+	require.NoError(t, os.MkdirAll(a.stateRoot(), 0o700))
+	require.NoError(t, os.WriteFile(backupDirectory(a), nil, 0o600))
+	_, err = applyProfileEdit(a, path, original, nil, true, false, h.cfg.Now(), fail)
+	require.Error(t, err)
+	assert.Zero(t, calls)
+	require.NoError(t, os.Remove(backupDirectory(a)))
+	_, err = applyProfileEdit(a, path, original, nil, true, false, h.cfg.Now(), fail)
+	require.ErrorIs(t, err, os.ErrPermission)
+	assert.Equal(t, 1, calls)
+	backups, err := filepath.Glob(filepath.Join(backupDirectory(a), "*", ".zshrc"))
+	require.NoError(t, err)
+	require.Len(t, backups, 1)
+	for _, file := range []string{path, backups[0]} {
+		got, err := os.ReadFile(file)
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+	}
+
 }
 
 func TestMatchesManagedIncludeLine_ShellFormatsAndRejections(t *testing.T) {
@@ -224,13 +251,13 @@ func TestProfileEdit_SyncDeduplicatesAndPreservesStructure(t *testing.T) {
 	t.Run("back-to-back duplicate lines under one comment keep the single comment", func(t *testing.T) {
 		t.Parallel()
 		raw := []byte("export A=1\n" + managedLineComment + "\n" + oldZsh + "\n" + currentZsh + "\n")
-		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`)
 		require.NoError(t, err)
 		assert.True(t, changed)
 		assert.Equal(t, "export A=1\n"+managedLineComment+"\n"+currentZsh+"\n", string(got))
 	})
 
-	t.Run("three duplicates separated by user lines collapse to first position", func(t *testing.T) {
+	t.Run("preserves the other XDG root between duplicates", func(t *testing.T) {
 		t.Parallel()
 		raw := []byte(
 			"export A=1\n" +
@@ -240,11 +267,11 @@ func TestProfileEdit_SyncDeduplicatesAndPreservesStructure(t *testing.T) {
 				"export END=1\n" +
 				managedLineComment + "\n" + currentZsh + "\n",
 		)
-		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`)
 		require.NoError(t, err)
 		assert.True(t, changed)
 		assert.Equal(t,
-			"export A=1\n"+managedLineComment+"\n"+currentZsh+"\nexport MID=1\nexport END=1\n",
+			"export A=1\n"+managedLineComment+"\n"+currentZsh+"\nexport MID=1\n"+managedLineComment+"\n"+xdgZsh+"\nexport END=1\n",
 			string(got),
 		)
 	})
@@ -252,11 +279,11 @@ func TestProfileEdit_SyncDeduplicatesAndPreservesStructure(t *testing.T) {
 	t.Run("powershell BOM and CRLF preserved when replacing literal path and removing duplicates", func(t *testing.T) {
 		t.Parallel()
 		currentPS := `if (Test-Path -LiteralPath (Join-Path $HOME '.local\share\leapmux\shell\init.ps1')) { . (Join-Path $HOME '.local\share\leapmux\shell\init.ps1') }`
-		oldPS := `if (Test-Path -LiteralPath 'C:\Users\alice\AppData\Local\leapmux\data\shell\init.ps1') { . 'C:\Users\alice\AppData\Local\leapmux\data\shell\init.ps1' }`
+		oldPS := `if (Test-Path -LiteralPath 'C:\Users\alice\.local\share\leapmux\shell\init.ps1') { . 'C:\Users\alice\.local\share\leapmux\shell\init.ps1' }`
 		body := "$x = 1\r\n" + managedLineComment + "\r\n" + oldPS + "\r\n" + managedLineComment + "\r\n" + currentPS + "\r\n"
 		raw := append([]byte{0xef, 0xbb, 0xbf}, []byte(body)...)
 
-		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_POWERSHELL, currentPS)
+		got, changed, err := syncProfileInclude(raw, pb.SetupShell_SETUP_SHELL_POWERSHELL, currentPS, `C:\Users\alice\.local\share\leapmux\shell\init.ps1`)
 		require.NoError(t, err)
 		assert.True(t, changed)
 		assert.Equal(t, []byte{0xef, 0xbb, 0xbf}, got[:3])
@@ -265,17 +292,17 @@ func TestProfileEdit_SyncDeduplicatesAndPreservesStructure(t *testing.T) {
 
 	t.Run("empty and invalid encodings report accurate state and errors", func(t *testing.T) {
 		t.Parallel()
-		st, err := inspectProfileInclude(nil, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		st, err := inspectProfileInclude(nil, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`)
 		require.NoError(t, err)
 		assert.False(t, st.hasManaged)
 		assert.True(t, st.needsSync)
 
 		invalid := []byte{0xff, 0x00, 0xfe}
-		_, err = inspectProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		_, err = inspectProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`)
 		require.Error(t, err)
-		_, _, err = syncProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		_, _, err = syncProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`)
 		require.Error(t, err)
-		_, _, err = removeProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh)
+		_, _, err = removeProfileInclude(invalid, pb.SetupShell_SETUP_SHELL_ZSH, currentZsh, `/Users/alice/.local/share/leapmux/shell/init.zsh`, false)
 		require.Error(t, err)
 	})
 }

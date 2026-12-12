@@ -1,20 +1,18 @@
-//go:build windows
-
 package devtools
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/internal/setupfs"
 	"github.com/leapmux/leapmux/internal/util/execfile"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"golang.org/x/sys/windows"
 )
 
@@ -24,125 +22,182 @@ func isWindowsLockedError(err error) bool {
 	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 }
 
-// sweepOldWindowsBinaries removes any .<name>-old-<pid>.exe rename-aside files
-// left behind by an earlier upgrade or self-uninstall once their process exits.
-func sweepOldWindowsBinaries(binDir string) {
-	entries, err := os.ReadDir(binDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		lower := strings.ToLower(name)
-		if strings.HasPrefix(lower, ".") && strings.Contains(lower, "-old-") && strings.HasSuffix(lower, ".exe") {
-			_ = os.Remove(filepath.Join(binDir, name))
-		}
-	}
-}
-
-func renameAsideWindowsLocked(binDir, baseName, targetPath string) (string, error) {
-	stem := strings.TrimSuffix(baseName, filepath.Ext(baseName))
-	pid := os.Getpid()
-	for attempt := 0; attempt < 32; attempt++ {
-		asideName := fmt.Sprintf(".%s-old-%d.exe", stem, pid)
-		if attempt > 0 {
-			asideName = fmt.Sprintf(".%s-old-%d-%d.exe", stem, pid, attempt)
-		}
-		asidePath := filepath.Join(binDir, asideName)
-		if _, err := os.Lstat(asidePath); err == nil {
-			continue
-		}
-		if err := os.Rename(targetPath, asidePath); err != nil {
-			return "", err
-		}
-		return asidePath, nil
-	}
-	return "", fmt.Errorf("could not find a free rename-aside slot for %s", targetPath)
-}
-
-func replaceWindowsLockedBinary(binDir, name, stagedPath string) error {
-	dest := filepath.Join(binDir, commandFilename(name))
-	asidePath, err := renameAsideWindowsLocked(binDir, filepath.Base(dest), dest)
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(stagedPath, dest); err != nil {
-		_ = os.Rename(asidePath, dest)
-		return err
-	}
-	return nil
-}
-
-func stageCLIBinaryCopy(source, tmpPath string) (string, error) {
-	parent, err := os.Open(filepath.Dir(source))
-	if err != nil {
-		return "", fmt.Errorf("open CLI source directory: %w", err)
-	}
-	defer func() { _ = parent.Close() }()
-	srcFile, err := setupfs.OpenEntry(parent, filepath.Base(source), false)
-	if err != nil {
-		return "", fmt.Errorf("open CLI source %s: %w", source, err)
-	}
-	defer func() { _ = srcFile.Close() }()
-	info, err := srcFile.Stat()
-	if err != nil {
-		return "", fmt.Errorf("stat CLI source %s: %w", source, err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("CLI source %s is not a regular file", source)
-	}
-
-	// CreateExclusive keeps every fork of this process out while the program
-	// is open for writing, and removes the staged file when the copy fails.
-	hash := sha256.New()
-	if err := execfile.CreateExclusive(tmpPath, 0o755, func(w io.Writer) error {
-		_, err := io.Copy(io.MultiWriter(w, hash), srcFile)
-		return err
-	}); err != nil {
-		return "", fmt.Errorf("stage CLI binary from %s: %w", source, err)
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func installCLIBinary(binDir, name, source string) (ManagedCLIEntry, error) {
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		return ManagedCLIEntry{}, fmt.Errorf("create CLI directory %s: %w", binDir, err)
-	}
-	sweepOldWindowsBinaries(binDir)
-	dest := filepath.Join(binDir, commandFilename(name))
-	tmp := filepath.Join(binDir, ".leapmux-bin-"+uuid.NewString()+".tmp")
-	hash, err := stageCLIBinaryCopy(source, tmp)
+func verifiedImage(path string) (ManagedCLIEntry, error) {
+	f, err := openImage(path)
 	if err != nil {
 		return ManagedCLIEntry{}, err
 	}
-	if err := os.Rename(tmp, dest); err != nil {
-		if isWindowsLockedError(err) {
-			rErr := replaceWindowsLockedBinary(binDir, name, tmp)
-			if rErr == nil {
-				return ManagedCLIEntry{Path: dest, SHA256: hash}, nil
-			}
-			_ = os.Remove(tmp)
-			return ManagedCLIEntry{}, fmt.Errorf("publish CLI binary %s: %w", dest, errors.Join(err, rErr))
-		}
-		_ = os.Remove(tmp)
-		return ManagedCLIEntry{}, fmt.Errorf("publish CLI binary %s: %w", dest, err)
+	defer func() { _ = f.Close() }()
+	id, err := setupfs.VerifiedWindowsIdentity(f)
+	if err != nil {
+		return ManagedCLIEntry{}, err
 	}
-	return ManagedCLIEntry{
-		Path:   dest,
-		SHA256: hash,
-	}, nil
+	digest, err := imageDigest(f)
+	if err != nil {
+		return ManagedCLIEntry{}, err
+	}
+	return ManagedCLIEntry{Path: path, ObjectID: id.Object, SHA256: digest}, nil
 }
 
-func removeCLIBinary(path string) error {
-	binDir := filepath.Dir(path)
-	sweepOldWindowsBinaries(binDir)
-	err := os.Remove(path)
-	if err == nil || errors.Is(err, os.ErrNotExist) {
-		return nil
+func ownsCommand(entry ManagedCLIEntry) (bool, error) {
+	if entry.ObjectID == "" || entry.SHA256 == "" {
+		return false, nil
+	}
+	info, err := os.Lstat(entry.Path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false, err
+	}
+	image, err := verifiedImage(entry.Path)
+	return err == nil && image.ObjectID == entry.ObjectID && image.SHA256 == entry.SHA256, err
+}
+
+func renameAsideWindowsLocked(old ManagedCLIEntry) (*ManagedCLIEntry, error) {
+	owned, err := ownsCommand(old)
+	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		return nil, errors.New("the command no longer belongs to LeapMux")
+	}
+	stem := filepath.Base(old.Path)
+	stem = stem[:len(stem)-len(filepath.Ext(stem))]
+	for attempt := 0; attempt < 32; attempt++ {
+		path := filepath.Join(filepath.Dir(old.Path), fmt.Sprintf(".%s-old-%d-%d.exe", stem, os.Getpid(), attempt))
+		err := atomicfile.RenameNoReplace(old.Path, path)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		old.Path, old.Retired = path, true
+		return &old, nil
+	}
+	return nil, errors.New("no free location for the running command")
+}
+
+func replaceWindowsLockedBinary(old ManagedCLIEntry, staged string) (*ManagedCLIEntry, error) {
+	aside, err := renameAsideWindowsLocked(old)
+	if err != nil {
+		return nil, err
+	}
+	if err := atomicfile.RenameNoReplace(staged, old.Path); err != nil {
+		if restoreErr := restoreImage(*aside, old.Path, ManagedCLIEntry{}); restoreErr != nil {
+			return nil, errors.Join(err, restoreErr)
+		}
+		return nil, err
+	}
+	return aside, nil
+}
+
+func stageCLIBinaryCopy(source, tmp string) (ManagedCLIEntry, error) {
+	src, err := openImage(source)
+	if err != nil {
+		return ManagedCLIEntry{}, err
+	}
+	defer func() { _ = src.Close() }()
+	if err := execfile.CreateExclusive(tmp, 0o755, func(w io.Writer) error {
+		_, err := io.Copy(w, src)
+		return err
+	}); err != nil {
+		return ManagedCLIEntry{}, err
+	}
+	staged, err := verifiedImage(tmp)
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return staged, err
+}
+
+func installCLIBinary(bin, name, source string, old ManagedCLIEntry) (ManagedCLIEntry, *ManagedCLIEntry, error) {
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		return ManagedCLIEntry{}, nil, err
+	}
+	dest := filepath.Join(bin, commandFilename(name))
+	tmp := filepath.Join(bin, ".leapmux-bin-"+uuid.NewString()+".tmp")
+	entry, err := stageCLIBinaryCopy(source, tmp)
+	if err != nil {
+		return ManagedCLIEntry{}, nil, err
+	}
+	entry.Path = dest
+	err = os.Rename(tmp, dest)
+	if err == nil {
+		return entry, nil, nil
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	if isWindowsLockedError(err) && old.Path == dest {
+		retired, err := replaceWindowsLockedBinary(old, tmp)
+		return entry, retired, err
+	}
+	return ManagedCLIEntry{}, nil, err
+}
+
+func removeCLIBinary(old ManagedCLIEntry) (*ManagedCLIEntry, error) {
+	err := os.Remove(old.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
 	if isWindowsLockedError(err) {
-		_, rErr := renameAsideWindowsLocked(binDir, filepath.Base(path), path)
-		return rErr
+		return renameAsideWindowsLocked(old)
 	}
-	return err
+	return nil, err
+}
+
+var retiredName = regexp.MustCompile(`^\.(leapmux|lmx)-old-[0-9]+(-[0-9]+)?\.exe$`)
+
+func cleanupRetiredCLI(bin string, before []ManagedCLIEntry, state *AccountState) bool {
+	count := len(state.ManagedCLIPaths)
+	state.ManagedCLIPaths = slices.DeleteFunc(state.ManagedCLIPaths, func(entry ManagedCLIEntry) bool {
+		if !entry.Retired || !slices.Contains(before, entry) {
+			return false
+		}
+		if entry.Path != filepath.Join(bin, filepath.Base(entry.Path)) || !retiredName.MatchString(filepath.Base(entry.Path)) {
+			return true
+		}
+		owned, err := ownsCommand(entry)
+		if err != nil {
+			return errors.Is(err, os.ErrNotExist)
+		}
+		if !owned {
+			return true
+		}
+		return os.Remove(entry.Path) == nil
+	})
+	return len(state.ManagedCLIPaths) != count
+}
+
+func restoreImage(aside ManagedCLIEntry, dest string, replacement ManagedCLIEntry) error {
+	if ok, err := ownsCommand(aside); err == nil && ok {
+		if err := atomicfile.RenameNoReplace(aside.Path, dest); err == nil {
+			return nil
+		}
+		if replacement.Path == dest {
+			if ours, err := ownsCommand(replacement); err == nil && ours && os.Rename(aside.Path, dest) == nil {
+				return nil
+			}
+		}
+	}
+	return &restoreError{source: aside.Path, destination: dest, instruction: "Close the running command and move the backup to the command path."}
+}
+
+func restoreLockedCLI(before, after []ManagedCLIEntry) ([]string, error) {
+	var restored []string
+	var failures []error
+	for _, aside := range after {
+		if !aside.Retired || slices.Contains(before, aside) {
+			continue
+		}
+		for _, old := range before {
+			if !old.Retired && old.ObjectID == aside.ObjectID && old.SHA256 == aside.SHA256 {
+				replacement, _ := findManagedCLIEntry(after, old.Path)
+				if err := restoreImage(aside, old.Path, replacement); err != nil {
+					failures = append(failures, err)
+				} else {
+					restored = append(restored, old.Path)
+				}
+				break
+			}
+		}
+	}
+	return restored, errors.Join(failures...)
 }

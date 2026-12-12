@@ -8,12 +8,38 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/shelldiscovery"
+	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestClaimAndPresentSuggestion(t *testing.T) {
+	for _, existing := range []string{"leapmux", "lmx", "managed", "unmanaged", "blocked"} {
+		t.Run(existing, func(t *testing.T) {
+			t.Parallel()
+			h, a := newTestHost(t)
+			dir := filepath.Join(a.Home, ".agents", "skills")
+			switch existing {
+			case "managed":
+				_, err := skills.Install(dir, []string{"leapmux"}, skills.Options{})
+				require.NoError(t, err)
+			case "unmanaged", "blocked":
+				if existing == "unmanaged" {
+					dir = filepath.Join(dir, "leapmux", "SKILL.md")
+				}
+				require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
+				require.NoError(t, os.WriteFile(dir, []byte("user"), 0o600))
+			default:
+				require.NoError(t, os.MkdirAll(userCommandDir(a), 0o700))
+				testutil.WriteExecutable(t, filepath.Join(userCommandDir(a), commandFilename(existing)), "user")
+			}
+			claimed, err := h.ClaimSuggestion(t.Context())
+			require.NoError(t, err)
+			assert.False(t, claimed)
+			assert.NoFileExists(t, stateFilePath(a))
+		})
+	}
 	t.Run("claims once on fresh home and skips shell discovery once claimed", func(t *testing.T) {
 		h, _ := newTestHost(t)
 		discoveries := 0
@@ -95,7 +121,7 @@ func TestSuggestionDoesNotStartShell(t *testing.T) {
 		t.Fatal("suggestion eligibility must not run shell discovery")
 		return shelldiscovery.Inventory{}
 	}
-	eligible, _, err := h.suggestionEligible(t.Context(), a)
+	eligible, _, err := h.suggestionEligible(t.Context(), a, true)
 	require.NoError(t, err)
 	assert.True(t, eligible)
 	_, err = os.Stat(a.stateRoot())

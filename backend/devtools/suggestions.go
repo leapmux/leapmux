@@ -8,13 +8,17 @@ import (
 // ClaimSuggestion consumes the one-time setup invitation only when neither
 // capability is configured and no previous claim or setup has occurred.
 func (h *Host) ClaimSuggestion(ctx context.Context) (bool, error) {
-	return h.PresentSuggestion(ctx, func() error { return nil })
+	return h.presentSuggestion(ctx, true, func() error { return nil })
 }
 
 // PresentSuggestion delivers the one-time setup invitation under the account
 // lock. A failed delivery restores suggestion_claimed to false so another
 // eligible presentation can try again.
 func (h *Host) PresentSuggestion(ctx context.Context, deliver func() error) (bool, error) {
+	return h.presentSuggestion(ctx, false, deliver)
+}
+
+func (h *Host) presentSuggestion(ctx context.Context, desktop bool, deliver func() error) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -25,12 +29,12 @@ func (h *Host) PresentSuggestion(ctx context.Context, deliver func() error) (boo
 	if err != nil {
 		return false, err
 	}
-	if eligible, _, err := h.suggestionEligible(ctx, a); err != nil || !eligible {
+	if eligible, _, err := h.suggestionEligible(ctx, a, desktop); err != nil || !eligible {
 		return false, err
 	}
 	won := false
 	err = withAccountLock(ctx, a, func() error {
-		eligible, state, err := h.suggestionEligible(ctx, a)
+		eligible, state, err := h.suggestionEligible(ctx, a, desktop)
 		if err != nil || !eligible {
 			return err
 		}
@@ -48,7 +52,7 @@ func (h *Host) PresentSuggestion(ctx context.Context, deliver func() error) (boo
 	return won, err
 }
 
-func (h *Host) suggestionEligible(ctx context.Context, a Account) (bool, AccountState, error) {
+func (h *Host) suggestionEligible(ctx context.Context, a Account, desktop bool) (bool, AccountState, error) {
 	if err := ctx.Err(); err != nil {
 		return false, AccountState{}, err
 	}
@@ -61,11 +65,21 @@ func (h *Host) suggestionEligible(ctx context.Context, a Account) (bool, Account
 	}
 	sp := h.searchPath(a)
 	cliInsp := h.inspectCLI(a, state, sp)
+	if desktop {
+		if len(state.ManagedCLIPaths) > 0 || len(state.Shells) > 0 || len(state.toWorkerState().Enabled) > 0 {
+			return false, state, nil
+		}
+		for _, entry := range cliInsp.entries {
+			if entry.command.State != cliMissing {
+				return false, state, nil
+			}
+		}
+	}
 	if cliInsp.installedCount >= len(cliSpellings) {
 		return false, state, nil
 	}
 	agentsInsp := h.inspectAgents(ctx, a, state)
-	if agentsInsp.anyInstalled {
+	if agentsInsp.status.InstalledSkills > 0 || desktop && (agentsInsp.anyInstalled || len(agentsInsp.status.Notes) > 0) {
 		return false, state, nil
 	}
 	return true, state, nil

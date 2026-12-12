@@ -104,7 +104,8 @@ func (f setupCLIFixture) runWithHost(h *devtools.Host, args ...string) setupRunO
 }
 
 type setupWorkerDispatcher struct {
-	hosts map[string]*devtools.Host
+	hosts   map[string]*devtools.Host
+	partial *pb.SetDevtoolsResponse
 }
 
 func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *devtools.Host, req *pb.InnerRpcRequest) ([]byte, int32, string) {
@@ -130,6 +131,10 @@ func (d *setupWorkerDispatcher) callHost(ctx context.Context, host *devtools.Hos
 		var q pb.SetDevtoolsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &q); err != nil {
 			return nil, int32(codes.InvalidArgument), err.Error()
+		}
+		if d.partial != nil {
+			raw, _ := proto.Marshal(d.partial)
+			return raw, 0, ""
 		}
 		resp, err := host.Set(ctx, &q)
 		if err != nil {
@@ -208,7 +213,7 @@ func TestSetupCLI_LocalLifecycleStatusDryRunAndFlags(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(f.home, ".agents", "skills", "leapmux"))
 
 	// Turn both on with --yes.
-	f.run("setup", "--yes").ok(t)
+	assert.Contains(t, string(f.run("setup", "--yes").ok(t)), "Open a new terminal")
 	assert.FileExists(t, filepath.Join(f.home, ".agents", "skills", "leapmux", "SKILL.md"))
 
 	// Status reports both ON in text table and JSON.
@@ -247,15 +252,23 @@ func TestSetupCLI_LocalLifecycleStatusDryRunAndFlags(t *testing.T) {
 	skillMD := filepath.Join(f.home, ".agents", "skills", "leapmux", "SKILL.md")
 	require.NoError(t, os.WriteFile(skillMD, []byte("# edited\n"), 0o600))
 	statusEdited := string(f.run("setup", "status").ok(t))
-	assert.Contains(t, statusEdited, "1 note")
+	assert.Contains(t, statusEdited, "1 issue")
+	assert.Contains(t, statusEdited, "Backups:")
+	assert.Contains(t, statusEdited, "copies current")
+	assert.Contains(t, statusEdited, "lmx")
 
-	f.run("setup", "agents", "--force", "--yes").ok(t)
+	repair := string(f.run("setup", "agents", "--force", "--yes").ok(t))
+	assert.NotContains(t, repair, "Open a new terminal")
+	assert.Contains(t, repair, "1 change")
+	assert.Contains(t, repair, "1 backup")
 	restored, err := os.ReadFile(skillMD)
 	require.NoError(t, err)
 	assert.Contains(t, string(restored), "name: leapmux")
 
 	// Turn agents off only; terminal stays ON.
-	f.run("setup", "agents", "--off", "--yes").ok(t)
+	require.NoError(t, os.WriteFile(skillMD, []byte("second edit"), 0o600))
+	forced := f.run("setup", "agents", "--off", "--force", "--yes", "--json").ok(t)
+	assert.Contains(t, string(forced), "backup_path")
 	assert.NoFileExists(t, skillMD)
 	statusAfterOff := f.run("setup", "status", "--json").ok(t)
 	require.NoError(t, json.Unmarshal(statusAfterOff, &env))
@@ -293,6 +306,24 @@ func TestSetupCLI_InteractivePromptDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Contains(t, out.String(), "Turn both off? [y/N]")
+	fixture := newSetupFixture(t)
+	on := true
+	calls := 0
+	for _, preview := range []*setupDestinationResult{
+		{Offline: true}, {Error: "failed"}, {Result: &pb.SetDevtoolsResponse{ApplyError: "blocked", Status: &pb.DevtoolsStatus{DestinationId: "blocked"}}}, {Result: &pb.SetDevtoolsResponse{}}, {Result: &pb.SetDevtoolsResponse{Status: &pb.DevtoolsStatus{DestinationId: "earlier"}}},
+	} {
+		applySetupPreview(setupDestination{host: fixture.host()}, preview, func(d setupDestination, dry bool, expected string) *setupDestinationResult {
+			calls++
+			assert.False(t, dry)
+			require.Equal(t, "earlier", expected)
+			_, err := setupSet(t.Context(), d, &pb.SetDevtoolsRequest{Agents: &on, ExpectedDestinationId: expected})
+			require.ErrorIs(t, err, devtools.ErrInvalidArgument)
+			return nil
+		})
+	}
+	assert.Equal(t, 1, calls)
+	assert.NoDirExists(t, filepath.Join(fixture.home, ".agents", "skills"))
+
 }
 
 func TestSetupCLI_AllWorkersFanOutReportsOfflineWithoutAborting(t *testing.T) {
@@ -451,4 +482,26 @@ func TestSetupCLI_DeepReviewRegressions(t *testing.T) {
 		out := runControl(t, "setup", "status", "--worker", targetID)
 		assert.Equal(t, cli.ExitFailure, out.Code, "missing remote status.worker_id must fail: %s", out.Stdout+out.Stderr)
 	})
+}
+
+func TestSetupReportFailures(t *testing.T) {
+
+	st := &pb.DevtoolsStatus{WorkerId: "worker-A", DestinationId: "account", Terminal: &pb.SetupCapabilityStatus{State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE}, Agents: &pb.SetupCapabilityStatus{State: pb.SetupCapabilityState_SETUP_CAPABILITY_STATE_UNAVAILABLE}}
+	partial := &pb.SetDevtoolsResponse{Status: st, ApplyError: "partial failure", Warnings: []string{"private\x1b[31m"}, RestoreFailures: []*pb.SetupRestoreFailure{{SourcePath: "/saved", DestinationPath: "/original", Instruction: "Copy the file."}}}
+	report := setupReport{Destinations: []*setupDestinationResult{{Result: partial}}}
+	var buf bytes.Buffer
+	require.NoError(t, report.RenderText(&buf))
+	assert.NotContains(t, buf.String(), "\x1b")
+	assert.Contains(t, buf.String(), "Copy the file.")
+	f, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	require.Error(t, report.RenderText(f))
+	hub := &recordingHub{workers: []*pb.Worker{{Id: "worker-A", Online: true, RegisteredBy: "u-spawn"}}}
+	disp := &setupWorkerDispatcher{hosts: map[string]*devtools.Host{"worker-A": newSetupFixture(t).host()}, partial: partial}
+	startSpawnIPC(t, hub, disp, func(r *controlipc.Router) { r.CrossWorker = disp })
+	out := runControlText(t, "setup", "--worker", "worker-A", "--yes")
+	assert.Equal(t, cli.ExitFailure, out.Code)
+	assert.Contains(t, out.Stdout, "/saved")
+	assert.Contains(t, out.Stdout, "/original")
 }

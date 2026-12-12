@@ -12,16 +12,9 @@ export const panel = style({
 export const header = style({
   display: 'flex',
   alignItems: 'flex-start',
-  justifyContent: 'space-between',
+  justifyContent: 'flex-end',
   gap: 'var(--space-3)',
   flexWrap: 'wrap',
-})
-
-export const headerText = style({
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--space-1)',
-  minWidth: 0,
 })
 
 export const subtitle = style({
@@ -33,20 +26,20 @@ export const subtitle = style({
 export const tableWrap = style({
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
-  overflowX: 'auto',
+  containerType: 'inline-size',
   background: 'var(--card)',
 })
 
 export const fleetTable = style({
   width: '100%',
-  minWidth: '500px',
+  minWidth: 0,
   tableLayout: 'fixed',
   borderCollapse: 'collapse',
   fontSize: 'var(--text-7)',
 })
 
 export const capabilityCol = style({
-  width: '172px',
+  width: '34%',
 })
 
 export const tableHeadCell = style({
@@ -112,12 +105,13 @@ export const machineIcon = style({
 
 export const machineLabel = style({
   minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  overflowWrap: 'anywhere',
+  whiteSpace: 'normal',
 })
 
 export const machineMeta = style({
+  flexWrap: 'wrap',
+  maxWidth: '100%',
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
@@ -127,6 +121,8 @@ export const machineMeta = style({
 })
 
 export const switchCell = style({
+  flexWrap: 'wrap',
+  maxWidth: '100%',
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-2)',
@@ -139,6 +135,7 @@ export const okBadge = style({
 })
 
 export const noteBadge = style({
+  border: 'none',
   display: 'inline-flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
@@ -172,6 +169,8 @@ export const detailPanel = style({
 })
 
 export const detailHeader = style({
+  flexWrap: 'wrap',
+  maxWidth: '100%',
   display: 'flex',
   alignItems: 'flex-start',
   justifyContent: 'space-between',
@@ -270,6 +269,8 @@ export const metadata = style({
 })
 
 export const commandBox = style({
+  flexWrap: 'wrap',
+  maxWidth: '100%',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
@@ -292,6 +293,7 @@ export const commandCode = style({
 })
 
 export const diffSurface = style({
+  overflowX: 'auto',
   minWidth: 0,
 })
 
@@ -310,4 +312,66 @@ export const diffFallback = style({
   lineHeight: 1.45,
   overflowX: 'auto',
   maxHeight: '360px',
+})
+
+export const mobileLabel = style({ display: 'none' })
+export const pill = style({
+  padding: 'var(--space-1) var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  background: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
+})
+
+globalStyle(`${panel} button`, {
+  maxWidth: '100%',
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+  height: 'auto',
+})
+globalStyle(`${panel} button > span`, { minWidth: 0 })
+globalStyle(`${panel} button:focus-visible, ${sectionHeading}:focus`, {
+  outline: '2px solid var(--ring)',
+  outlineOffset: '2px',
+})
+globalStyle(`${fleetTable} td`, { overflowWrap: 'anywhere', whiteSpace: 'normal' })
+
+const compact = '(width < 40rem)'
+for (const selector of ['tbody', 'tfoot', 'tr', 'td']) {
+  globalStyle(`${fleetTable} ${selector}`, {
+    '@container': {
+      [compact]: { display: 'block', width: '100%' },
+    },
+  })
+}
+globalStyle(`${tableWrap} ${fleetTable}`, {
+  '@container': {
+    [compact]: { display: 'block' },
+  },
+})
+globalStyle(`${fleetTable} thead, ${fleetTable} colgroup`, {
+  '@container': {
+    [compact]: { display: 'none' },
+  },
+})
+globalStyle(`${fleetTable} ${switchCell}`, {
+  '@container': {
+    [compact]: { display: 'flex' },
+  },
+})
+globalStyle(`${fleetTable} ${mobileLabel}`, {
+  '@container': {
+    [compact]: { display: 'inline', flex: 1, fontWeight: 500 },
+  },
+})
+globalStyle(`${footerRow} td:empty`, {
+  '@container': {
+    [compact]: { display: 'none' },
+  },
+})
+
+globalStyle(`${fleetTable} button > span > span[aria-hidden="true"]`, { display: 'none' })
+globalStyle(`${switchCell} button.outline`, {
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
 })

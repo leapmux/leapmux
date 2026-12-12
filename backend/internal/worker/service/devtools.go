@@ -76,7 +76,7 @@ func (svc *Service) StartSetupRefresh(ctx context.Context) {
 		defer stop()
 		defer cancel()
 		if err := svc.runSetupRefresh(opCtx, svc.newSetupHost()); err != nil && opCtx.Err() == nil {
-			slog.Warn("could not refresh developer tools on startup", "error", err)
+			slog.Warn("could not refresh developer tools on startup")
 		}
 	}()
 }

@@ -32,6 +32,47 @@ enum SetupNoteKind {
   SETUP_NOTE_KIND_SKILL_UNMANAGED = 4;
   SETUP_NOTE_KIND_LINE_REMOVED = 5;
   SETUP_NOTE_KIND_PROFILE_MANUAL = 6;
+  SETUP_NOTE_KIND_CLI_MISSING = 7;
+  SETUP_NOTE_KIND_CLI_OUTDATED = 8;
+  SETUP_NOTE_KIND_SHELL_UNCONFIGURED = 9;
+  SETUP_NOTE_KIND_SHELL_INCOMPLETE = 10;
+  SETUP_NOTE_KIND_SKILL_OUTDATED = 11;
+  SETUP_NOTE_KIND_SKILL_MISSING = 12;
+  SETUP_NOTE_KIND_SKILL_INSPECT_ERROR = 13;
+  SETUP_NOTE_KIND_SKILL_NEEDS_REVIEW = 14;
+  SETUP_NOTE_KIND_SKILL_TARGET_UNCONFIGURED = 15;
+}
+
+enum SetupNoteSeverity {
+  SETUP_NOTE_SEVERITY_UNSPECIFIED = 0;
+  SETUP_NOTE_SEVERITY_INFO = 1;
+  SETUP_NOTE_SEVERITY_WARNING = 2;
+  SETUP_NOTE_SEVERITY_ERROR = 3;
+}
+
+enum SetupCliCommandState {
+  SETUP_CLI_COMMAND_STATE_UNSPECIFIED = 0;
+  SETUP_CLI_COMMAND_STATE_CURRENT = 1;
+  SETUP_CLI_COMMAND_STATE_OUTDATED = 2;
+  SETUP_CLI_COMMAND_STATE_MISSING = 3;
+  SETUP_CLI_COMMAND_STATE_EXTERNAL = 4;
+  SETUP_CLI_COMMAND_STATE_CONFLICT = 5;
+}
+
+message SetupCliCommandStatus {
+  string command = 1;
+  string path = 2;
+  SetupCliCommandState state = 3;
+}
+
+message SetupSkillHealth {
+  uint32 current = 1;
+  uint32 outdated = 2;
+  uint32 missing = 3;
+  uint32 modified = 4;
+  uint32 unmanaged = 5;
+  uint32 needs_review = 6;
+  repeated string unconfigured_targets = 7;
 }
 
 message SetupNote {
@@ -46,6 +87,8 @@ message SetupNote {
   string skill_name = 9;
   string skill_target = 10;
   bool can_resolve = 11;
+  SetupNoteSeverity severity = 12;
+  bool can_diff = 13;
 }
 
 message SetupShellStatus {
@@ -67,6 +110,8 @@ message SetupCapabilityStatus {
   int32 installed_skills = 7;
   int32 total_skills = 8;
   repeated SetupNote notes = 9;
+  repeated SetupCliCommandStatus cli_commands = 10;
+  SetupSkillHealth skill_health = 11;
 }
 
 message DevtoolsStatus {
@@ -78,6 +123,7 @@ message DevtoolsStatus {
   string home = 6;
   SetupCapabilityStatus terminal = 7;
   SetupCapabilityStatus agents = 8;
+  string backup_directory = 9;
 }
 
 message GetDevtoolsRequest {}
@@ -92,6 +138,7 @@ message SetDevtoolsRequest {
   bool dry_run = 3;
   repeated string resolve_note_ids = 4;
   bool force = 5;
+  string expected_destination_id = 6;
 }
 
 message SetupPlannedChange {
@@ -101,10 +148,19 @@ message SetupPlannedChange {
   string backup_path = 4;
 }
 
+message SetupRestoreFailure {
+  string source_path = 1;
+  string destination_path = 2;
+  string instruction = 3;
+}
+
 message SetDevtoolsResponse {
   DevtoolsStatus status = 1;
   repeated SetupPlannedChange changes = 2;
   repeated string warnings = 3;
+  bool terminal_configured = 4;
+  string apply_error = 5;
+  repeated SetupRestoreFailure restore_failures = 6;
 }
 
 message DiffWorkerSkillsRequest {

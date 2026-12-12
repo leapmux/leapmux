@@ -66,7 +66,7 @@ func (a *App) startDevtoolsRefresh() {
 	go func() {
 		defer done()
 		if err := a.setup.RefreshOnStartup(a.ctx); err != nil {
-			slog.Warn("startup developer tools refresh failed", "error", err)
+			slog.Warn("startup developer tools refresh failed")
 		}
 	}()
 }

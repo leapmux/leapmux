@@ -1,12 +1,14 @@
 import type { Component } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
-import { Show } from 'solid-js'
-import { DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import { createEffect, Show, useContext } from 'solid-js'
+import { DropdownMenuItemContent, DropdownMenuOpen } from '~/components/common/DropdownMenu'
+import { statusWarning } from '~/components/workers/workerSection.css'
 import { useAuth } from '~/context/AuthContext'
 import { requestDesktopSwitchMode, requestLogoutConfirm } from '~/lib/localStopConfirm'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { isAutoAuthenticated, isDesktopApp } from '~/lib/systemInfo'
-import { dangerMenuItem } from '~/styles/shared.css'
+import { checkDevtoolsAttention, devtoolsAttention } from '~/stores/devtoolsAttention'
+import { dangerMenuItem, statusDot } from '~/styles/shared.css'
 import { openPreferences, setShowAboutDialog } from './UserMenuState'
 
 let logoutInFlight: Promise<void> | null = null
@@ -22,6 +24,12 @@ export const AppAboutMenuItem: Component = () => (
 export const UserMenuItems: Component = () => {
   const auth = useAuth()
   const navigate = useNavigate()
+  const open = useContext(DropdownMenuOpen)
+  const attention = () => devtoolsAttention(auth.workerTrustScope().signal).routes().size > 0
+  createEffect(() => {
+    if (open?.())
+      checkDevtoolsAttention(auth.workerTrustScope())
+  })
   // Hoisted so the spread narrows; `detail?: string` takes no undefined.
   const preferencesHint = getShortcutHintsText('app.openPreferences')
 
@@ -49,7 +57,16 @@ export const UserMenuItems: Component = () => {
   return (
     <>
       <AppAboutMenuItem />
-      <button role="menuitem" onClick={() => openPreferences('devtools')}>Developer tools...</button>
+      <button
+        role="menuitem"
+        aria-description={attention()
+          ? 'Developer tools need attention'
+          : undefined}
+        onClick={() => openPreferences('devtools')}
+      >
+        Developer tools...
+        <Show when={attention()}><span aria-hidden="true" class={`${statusDot} ${statusWarning}`} data-testid="devtools-attention" /></Show>
+      </button>
       <button role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent
           label="Preferences..."

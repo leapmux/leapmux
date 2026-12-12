@@ -6,6 +6,7 @@ import {
   SetupCapability,
   SetupCapabilityState,
   SetupNoteKind,
+  SetupNoteSeverity,
 } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -67,7 +68,7 @@ describe('DevtoolsInvitation', () => {
     clearScopeReader = undefined
   })
 
-  it('applies both capabilities in one click, shows Details, and reverts only initially-OFF capabilities on Undo', async () => {
+  it('enables only missing capabilities and dismisses without another write', async () => {
     // Terminal was already ON, Agents was OFF.
     mocks.getDevtools.mockResolvedValueOnce({
       status: setupHost('local', {
@@ -81,7 +82,7 @@ describe('DevtoolsInvitation', () => {
 
     await screen.findByText(/Developer tools set up/)
     expect(mocks.setDevtools).toHaveBeenCalledWith(
-      { terminal: true, agents: true },
+      { agents: true, expectedDestinationId: 'local' },
       expect.objectContaining({
         signal: expect.any(AbortSignal),
       }),
@@ -90,17 +91,13 @@ describe('DevtoolsInvitation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(mocks.openDevtools).toHaveBeenCalledExactlyOnceWith('desktop')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
-    expect(mocks.setDevtools).toHaveBeenLastCalledWith(
-      { agents: false },
-      expect.objectContaining({
-        signal: expect.any(AbortSignal),
-      }),
-    )
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    expect(screen.queryByText(/Open a new terminal/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(mocks.setDevtools).toHaveBeenCalledOnce()
   })
 
-  it('shows note count when notes remain after setup', async () => {
+  it('counts real issues after setup', async () => {
     mocks.setDevtools.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
       status: setupHost('local', {
         terminal: {
@@ -111,6 +108,7 @@ describe('DevtoolsInvitation', () => {
               id: 'note-1',
               capability: SetupCapability.TERMINAL,
               kind: SetupNoteKind.PROFILE_MANUAL,
+              severity: SetupNoteSeverity.WARNING,
               title: 'Manual profile',
               message: 'Add line manually',
             },
@@ -121,49 +119,67 @@ describe('DevtoolsInvitation', () => {
     }))
     render(() => <DevtoolsInvitation ready={true} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
-    await screen.findByText('Set up with 1 note.')
+    await screen.findByText('Set up with 1 issue.')
   })
 
-  it('preserves initial OFF snapshot across Retry after failure and keeps banner open on Undo error', async () => {
-    mocks.setDevtools
-      .mockRejectedValueOnce(new Error('disk busy'))
-      .mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
-        status: setupHost('local', {
-          terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.ON, notes: [] },
-          agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.ON, notes: [] },
-        }),
-      }))
-      .mockRejectedValueOnce(new Error('undo failed'))
-      .mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
-        status: setupHost('local', {
-          terminal: { capability: SetupCapability.TERMINAL, state: SetupCapabilityState.OFF, notes: [] },
-          agents: { capability: SetupCapability.AGENTS, state: SetupCapabilityState.OFF, notes: [] },
-        }),
-      }))
-
+  it('shows both restore paths and rechecks the destination on retry', async () => {
+    mocks.setDevtools.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
+      status: setupHost('local'),
+      applyError: 'Partly applied',
+      warnings: ['Check permissions'],
+      restoreFailures: [
+        { instruction: 'Copy the original', sourcePath: '/saved', destinationPath: '/original' },
+      ],
+    }))
     render(() => <DevtoolsInvitation ready={true} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
-    await screen.findByText('disk busy')
-
-    // Retry succeeds without re-reading getDevtools.
+    await screen.findByText('/saved')
+    expect(screen.getByText('/original')).toBeInTheDocument()
+    expect(screen.getByText('Check permissions')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Details' })).toBeInTheDocument()
+    mocks.getDevtools.mockResolvedValueOnce({
+      status: setupHost('new'),
+    })
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await screen.findByText(/Developer tools set up/)
-    expect(mocks.getDevtools).toHaveBeenCalledOnce()
+    await screen.findByText(/verify this machine/)
+    expect(mocks.getDevtools).toHaveBeenCalledTimes(2)
+    expect(mocks.setDevtools).toHaveBeenCalledOnce()
+  })
 
-    // Undo fails -> stays visible with inline error + Retry.
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await screen.findByText('undo failed')
-    expect(screen.getByRole('complementary', { name: 'Developer tools invitation' })).toBeInTheDocument()
-
-    // Retry Undo succeeds and dismisses.
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
-    expect(mocks.setDevtools).toHaveBeenLastCalledWith(
-      { terminal: false, agents: false },
-      expect.objectContaining({
-        signal: expect.any(AbortSignal),
+  it('keeps informational commands out of the success count', async () => {
+    mocks.setDevtools.mockResolvedValueOnce(create(SetDevtoolsResponseSchema, {
+      status: setupHost('local', {
+        terminal: {
+          state: SetupCapabilityState.ON,
+          notes: [
+            { kind: SetupNoteKind.EXTERNAL_CLI, severity: SetupNoteSeverity.INFO },
+          ],
+        },
       }),
-    )
+      terminalConfigured: true,
+    }))
+    render(() => <DevtoolsInvitation ready={true} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    await screen.findByText(/Open a new terminal/)
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+  })
+
+  it('omits private paths from claim failure logs and respects suppression', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      mocks.claimSetupSuggestion.mockRejectedValueOnce(new Error('/private/skills'))
+      render(() => <DevtoolsInvitation ready={true} />)
+      await waitFor(() => expect(warn).toHaveBeenCalled())
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('/private/skills')
+      cleanup()
+      mocks.claimSetupSuggestion.mockResolvedValueOnce({ claimed: false })
+      render(() => <DevtoolsInvitation ready={true} />)
+      await waitFor(() => expect(mocks.claimSetupSuggestion).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('button', { name: 'Set up' })).toBeNull()
+    }
+    finally {
+      warn.mockRestore()
+    }
   })
 
   it('dismisses on Not now and hides on trust-scope abort', async () => {
@@ -222,7 +238,7 @@ describe('DevtoolsInvitation', () => {
     fireEvent.click(setUpBtn)
     await screen.findByText(/Developer tools set up/)
     expect(mocks.setDevtools).toHaveBeenCalledWith(
-      { agents: true },
+      { agents: true, expectedDestinationId: 'local' },
       expect.objectContaining({
         signal: expect.any(AbortSignal),
       }),
