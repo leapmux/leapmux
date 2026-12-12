@@ -45,10 +45,14 @@ func newPipePair(parentReads bool) (parent, child *os.File, err error) {
 		SecurityDescriptor: sd,
 	}
 
-	openMode := uint32(windows.PIPE_ACCESS_OUTBOUND | windows.FILE_FLAG_OVERLAPPED | windows.FILE_FLAG_FIRST_PIPE_INSTANCE)
+	// Use PIPE_ACCESS_DUPLEX on the Worker handle so both ends carry
+	// FILE_READ_ATTRIBUTES: PIPE_ACCESS_OUTBOUND omits FILE_READ_ATTRIBUTES,
+	// which makes Go's os.NewFile NtQueryInformationFile(FileModeInformation)
+	// check fail with ACCESS_DENIED and leave parentWriter off the IOCP
+	// poller. The browser end below still requests unidirectional access.
+	openMode := uint32(windows.PIPE_ACCESS_DUPLEX | windows.FILE_FLAG_OVERLAPPED | windows.FILE_FLAG_FIRST_PIPE_INSTANCE)
 	clientAccess := uint32(windows.GENERIC_READ)
 	if parentReads {
-		openMode = uint32(windows.PIPE_ACCESS_INBOUND | windows.FILE_FLAG_OVERLAPPED | windows.FILE_FLAG_FIRST_PIPE_INSTANCE)
 		clientAccess = uint32(windows.GENERIC_WRITE)
 	}
 
