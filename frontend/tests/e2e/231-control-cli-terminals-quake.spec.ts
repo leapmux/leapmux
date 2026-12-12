@@ -1,5 +1,5 @@
 /**
- * End-to-end coverage for all 22 terminal and Quake terminal CLI commands
+ * End-to-end coverage for worker shell and all 22 terminal and Quake terminal CLI commands
  * against a live Hub, Worker, PTY shell, and browser UI:
  *
  *   terminal list|get|open|send|run|read|attach|ps|wait|resize|restart|shells|close|rename|reveal,
@@ -10,9 +10,37 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
 import { createTestDirectory } from './helpers/runDirectory'
-import { tabById } from './helpers/ui'
+import { tabById, terminalTabs } from './helpers/ui'
 
 test.describe('control CLI terminals and quake terminal', () => {
+  for (const code of [0, 37]) {
+    test(`returns worker shell exit code ${code} and closes its terminal tab`, async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      const tabs = terminalTabs(page)
+      await expect(tabs).toHaveCount(0)
+      const shell = spawnCLILive(cli, [
+        'worker',
+        'shell',
+        leapmuxServer.workerId,
+        '--workspace',
+        authenticatedWorkspace.workspaceId,
+        '--command',
+        'echo WORKER_SHELL_READY',
+      ])
+      try {
+        await expect.poll(() => shell.stdout()).toContain('WORKER_SHELL_READY')
+        await expect(tabs).toBeVisible()
+        shell.child.stdin!.write(`exit ${code}\r`)
+        const result = await shell.finished
+        expect(result, shell.diagnostic()).toEqual({ code, signal: null })
+        await expect(tabs).toHaveCount(0)
+      }
+      finally {
+        await shell.stop()
+      }
+    })
+  }
+
   test('exercises full terminal lifecycle including send, ps, resize, attach, rename, reveal, and close', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const { workspaceId } = authenticatedWorkspace

@@ -8,7 +8,7 @@ import { markedParagraphs, readRowBox, recordPremeasureCommits, recordRowHeightC
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { readToolCall } from '../helpers/providerToolCalls'
 import { expectPngInRequest, expectToolRowImage, runToolImageTurn } from '../helpers/toolImages'
-import { chatScrollContainer, visibleOnly } from '../helpers/ui'
+import { chatScrollContainer, readAttached, visibleOnly } from '../helpers/ui'
 
 claudeTest.describe('Claude Code images in tool results', () => {
   // The mock scripts the Read call. The picture in the tool row is produced by
@@ -53,7 +53,8 @@ claudeTest.describe('embedded GIF row heights', () => {
         await expect(play).toBeEnabled()
       else
         await expect(play).toHaveCount(0)
-      const seq = await image.evaluate(el => el.closest<HTMLElement>('[data-seq]')!.dataset.seq!)
+      const seq = await readAttached(image, 'GIF row sequence', images =>
+        images.find(el => el.isConnected)?.closest('[data-seq]')?.getAttribute('data-seq') ?? null)
       await waitForScrollRest(page)
       const hidden = await measured.commitOf(seq)
       expect(hidden).not.toBeNull()
