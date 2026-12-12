@@ -29,20 +29,20 @@ describe('NewChildTabDialog', () => {
 })
 
 describe('OpenChildFileDialog', () => {
-  it('waits for the live parent directory before opening a relative file path', () => {
+  function renderFileDialog() {
     const [workingDir, setWorkingDir] = createSignal('')
+    const [workerError, setWorkerError] = createSignal<string | null>(null)
     const open = vi.fn().mockResolvedValue(true)
     const onlineWorker = create(WorkerSchema, { id: 'worker', online: true })
     const registry: WorkerRegistry = {
       workers: () => [onlineWorker],
       sshGatewayWorkers: () => [],
       loaded: () => true,
-      error: () => null,
+      error: workerError,
       refetch: vi.fn().mockResolvedValue(undefined),
       openRegisterWorker: vi.fn(),
       openConnectSsh: vi.fn(),
     }
-    using _fetchWorkerInfo = vi.spyOn(workerInfoStore, 'fetchWorkerInfo').mockResolvedValue(null)
     render(() => (
       <WorkerRegistryProvider registry={registry}>
         <OpenChildFileDialog
@@ -59,6 +59,12 @@ describe('OpenChildFileDialog', () => {
       </WorkerRegistryProvider>
     ))
 
+    return { open, setWorkingDir, setWorkerError }
+  }
+
+  it('waits for the live parent directory before opening a relative file path', () => {
+    using _fetchWorkerInfo = vi.spyOn(workerInfoStore, 'fetchWorkerInfo').mockResolvedValue(null)
+    const { open, setWorkingDir } = renderFileDialog()
     fireEvent.input(screen.getByRole('textbox', { name: 'File' }), {
       target: { value: 'README.md' },
     })
@@ -70,6 +76,26 @@ describe('OpenChildFileDialog', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Staged diff' }))
     fireEvent.click(submit)
     expect(open).toHaveBeenCalledExactlyOnceWith('/repo/subdirectory/README.md', 'staged', 'worker', '/repo/subdirectory', expect.objectContaining({ parentTabId: parent.id }))
+  })
+
+  it('replaces the Worker error with the file error and clears it on retry', async () => {
+    using _fetchWorkerInfo = vi.spyOn(workerInfoStore, 'fetchWorkerInfo').mockResolvedValue(null)
+    const { open, setWorkingDir, setWorkerError } = renderFileDialog()
+    setWorkingDir('/repo')
+    fireEvent.input(screen.getByRole('textbox', { name: 'File' }), {
+      target: { value: 'notes.md' },
+    })
+    setWorkerError('Worker list unavailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('Worker list unavailable')
+
+    open.mockRejectedValueOnce(new Error('File unavailable'))
+    const submit = screen.getByRole('button', { name: 'Open file' })
+    fireEvent.click(submit)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(await screen.findByRole('alert')).toHaveTextContent('File unavailable')
+    fireEvent.click(submit)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(open).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -99,6 +125,7 @@ describe('OpenChildArtifactDialog', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('parent closed')
 
     fireEvent.click(submit)
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(open).toHaveBeenLastCalledWith(parent.id, expect.objectContaining({
       onParentInvalid: expect.any(Function),
       onError: expect.any(Function),

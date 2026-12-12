@@ -1,4 +1,4 @@
-import type { Accessor, Component, JSX, Setter } from 'solid-js'
+import type { Accessor, Component, JSX } from 'solid-js'
 import type { TabParentDraft } from './TabParentPicker'
 import type { TabCreationOrigin } from './useTabCreation'
 import type { FileOpenSource, Tab } from '~/stores/tab.types'
@@ -103,7 +103,7 @@ function createChildOpenDialog(options: {
   defaultParentId: Accessor<string | undefined>
   unresolved: Accessor<boolean>
   canOpen?: Accessor<boolean>
-  errorState?: readonly [Accessor<string>, Setter<string>]
+  setError: (message: string) => void
   fallbackError: string
   onOpen: (draft: TabParentDraft, observer: PayloadOpenObserver) => Promise<boolean>
   onRetry?: ((observer: PayloadOpenObserver) => Promise<boolean> | undefined) | undefined
@@ -113,7 +113,7 @@ function createChildOpenDialog(options: {
     defaultParentId: options.defaultParentId(),
     tabs: options.tabs,
   }))
-  const [error, setError] = options.errorState ?? createSignal('')
+  const { setError } = options
   const [pending, setPending] = createSignal(false)
   const canSubmit = () => !pending() && (options.unresolved() || (!draft.issue() && (options.canOpen?.() ?? true)))
   const locked = () => pending() || options.unresolved()
@@ -144,8 +144,6 @@ function createChildOpenDialog(options: {
   }
   return {
     draft,
-    error,
-    setError,
     pending,
     canSubmit,
     locked,
@@ -190,10 +188,10 @@ export const OpenChildFileDialog: Component<{
   onRetry: (observer: PayloadOpenObserver) => Promise<boolean>
   onCancel: () => void
 }> = (props) => {
-  const errorState = createSignal('')
+  const [error, setError] = createSignal('')
   const worker = createWorkerDialogContext({
     preselectedWorkerId: untrack(() => props.workerId),
-    onError: errorState[1],
+    onError: setError,
   })
   const [path, setPath] = createSignal(untrack(() => props.path))
   const [mode, setMode] = createSignal<FileView>(untrack(() => props.openSource === 'unstaged'
@@ -209,7 +207,7 @@ export const OpenChildFileDialog: Component<{
     defaultParentId: () => props.defaultParentId,
     unresolved: () => props.unresolved(),
     canOpen: () => Boolean(worker.workerId() && path().trim() && isAbsolute(file(), flavor())),
-    errorState,
+    setError,
     fallbackError: 'Cannot open the file.',
     onRetry: observer => props.onRetry(observer),
     onOpen: (draft, observer) => props.onOpen(
@@ -230,7 +228,7 @@ export const OpenChildFileDialog: Component<{
       pending={dialog.pending()}
       unresolved={props.unresolved()}
       canSubmit={dialog.canSubmit()}
-      error={dialog.error()}
+      error={error()}
       onSubmit={() => void dialog.submit()}
       onCancel={props.onCancel}
     >
@@ -256,10 +254,12 @@ export const OpenChildArtifactDialog: Component<{
   onCancel: () => void
 }> = (props) => {
   const isUnresolved = () => props.unresolved?.() === true
+  const [error, setError] = createSignal('')
   const dialog = createChildOpenDialog({
     tabs: () => props.tabs(),
     defaultParentId: () => props.defaultParentId,
     unresolved: isUnresolved,
+    setError,
     fallbackError: 'Cannot open the artifact.',
     onRetry: observer => props.onRetry?.(observer),
     onOpen: (draft, observer) => props.onOpen(draft.parentTabId() ?? '', observer),
@@ -271,7 +271,7 @@ export const OpenChildArtifactDialog: Component<{
       pending={dialog.pending()}
       unresolved={isUnresolved()}
       canSubmit={dialog.canSubmit()}
-      error={dialog.error()}
+      error={error()}
       onSubmit={() => void dialog.submit()}
       onCancel={props.onCancel}
     >
