@@ -32,6 +32,7 @@ function makeFakeLifecycle() {
   return {
     observeHostUpdate: vi.fn(),
     cancelHost: vi.fn(),
+    retireHostRuntime: vi.fn(),
     clearGateway: vi.fn(),
     resetAll: vi.fn(),
   }
@@ -69,7 +70,7 @@ describe('createSshHostsStore', () => {
     expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h1', 'host_removed')
   })
 
-  it('diffs streamedHostIdsByGateway without canceling newly upserted hosts before their first stream frame', () => {
+  it('keeps newly created hosts until their first stream snapshot', () => {
     const lifecycle = makeFakeLifecycle()
     const store = createSshHostsStore(lifecycle)
 
@@ -84,6 +85,48 @@ describe('createSshHostsStore', () => {
     store.setGatewayHosts('gw-1', [])
     expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h-old', 'host_removed')
     expect(lifecycle.cancelHost).not.toHaveBeenCalledWith('gw-1', 'h-new', expect.anything())
+  })
+
+  it.each([1n, 3n])('retires old ownership before observing a replacement runtime at generation %s', (generation) => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
+    const old = makeHost('h', 'w', SshHostState.CONNECTED, 3n)
+    old.status!.runtimeId = 'old'
+    const current = makeHost('h', 'w', SshHostState.CONNECTING, generation)
+    current.status!.runtimeId = 'current'
+    store.setGatewayHosts('gw', [old])
+    lifecycle.observeHostUpdate.mockClear()
+    store.setGatewayHosts('gw', [current])
+    expect(lifecycle.retireHostRuntime).toHaveBeenCalledExactlyOnceWith('gw', 'h', 'old')
+    expect(lifecycle.retireHostRuntime).toHaveBeenCalledBefore(lifecycle.observeHostUpdate)
+    store.upsertHost('gw', old)
+    expect(store.hostById('gw', 'h')).toEqual(current)
+  })
+
+  it('rejects retired replies across repeated cold snapshots only on the affected gateway', () => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
+    const retired = makeHost('h', 'old', SshHostState.CONNECTED, 9n)
+    retired.status!.runtimeId = 'first'
+    const cold = makeHost('h', '', SshHostState.DISCONNECTED, 0n)
+    const replacement = makeHost('h', 'new', SshHostState.CONNECTED)
+    replacement.status!.runtimeId = 'second'
+
+    store.setGatewayHosts('gw', [retired])
+    store.setGatewayHosts('gw', [cold])
+    store.setGatewayHosts('gw', [cold])
+    store.setGatewayHosts('other', [cold])
+    expect(lifecycle.retireHostRuntime).toHaveBeenCalledExactlyOnceWith('gw', 'h', 'first')
+    lifecycle.observeHostUpdate.mockClear()
+    store.upsertHost('gw', retired)
+    expect(store.hostById('gw', 'h')).toEqual(cold)
+    expect(lifecycle.observeHostUpdate).not.toHaveBeenCalled()
+
+    store.upsertHost('other', retired)
+    store.upsertHost('gw', replacement)
+    expect(store.hostById('other', 'h')).toEqual(retired)
+    expect(store.hostById('gw', 'h')).toEqual(replacement)
+    expect(lifecycle.observeHostUpdate).toHaveBeenCalledTimes(2)
   })
 
   it('enforces generation-aware monotonicity in upsertHost and refuses equal-generation CONNECTING downgrades', () => {

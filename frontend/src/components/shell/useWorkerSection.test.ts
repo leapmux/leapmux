@@ -5,9 +5,11 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { KeyPinConfirmFn } from '~/lib/keyPinStore'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import { SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
@@ -25,6 +27,14 @@ vi.mock('~/components/common/Toast', () => ({
   showInfoToast: (...a: unknown[]) => mockShowInfoToast(...a),
   showWarnToast: (...a: unknown[]) => mockShowWarnToast(...a),
 }))
+
+vi.mock('~/components/workers/SshHostKeyDialog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/components/workers/SshHostKeyDialog')>()
+  return {
+    ...actual,
+    SshConnectKeyDialog: vi.fn(actual.SshConnectKeyDialog),
+  }
+})
 
 const mockConnectSshHost = vi.fn()
 const mockDeleteSshHost = vi.fn()
@@ -56,10 +66,20 @@ vi.mock('~/api/clients', () => ({
   },
 }))
 
+let refused = false
+const fatalListeners = new Set<() => void>()
 const mockSetConfirmKeyPin = vi.fn()
 const mockUnregisterKeyPin = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
-  channelManager: {},
+  channelManager: {
+    fatalCloseInfo: () => refused
+      ? {}
+      : null,
+    onFatalClose: (listener: () => void) => {
+      fatalListeners.add(listener)
+      return () => fatalListeners.delete(listener)
+    },
+  },
   // Returns a disposer, like the real `setConfirmKeyPin`. A double that
   // returned nothing would make `onCleanup(...)` throw on dispose AND would let
   // a regression that drops the unregister pass silently.
@@ -138,6 +158,7 @@ function worker(id: string, online = true) {
 }
 
 beforeEach(() => {
+  refused = false
   mockShowWarnToast.mockReset()
   mockListWorkers.mockReset()
   mockDeleteSshHost.mockReset()
@@ -175,9 +196,16 @@ beforeEach(() => {
  * testable on its own, which it was not while it lived inline.
  */
 describe('useWorkerSection', () => {
+  const wakeWorkerStreams = vi.fn()
+  beforeEach(() => {
+    wakeWorkerStreams.mockClear()
+    setMockLocalWorkerStatus(null)
+  })
+
   function mount(getUserId: () => string = () => 'u1') {
     const scope = createMemo(() => trustScope(getUserId()))
     return useWorkerSection({
+      wakeWorkerStreams,
       workerTrustScope: scope,
       keyPinConfirmDialog: createDialogState(),
     })
@@ -536,28 +564,33 @@ describe('useWorkerSection', () => {
       try {
         const [scope, setScope] = createSignal(trustScope('u1'))
         const section = useWorkerSection({
+          wakeWorkerStreams,
           workerTrustScope: scope,
           keyPinConfirmDialog: createDialogState(),
         })
         await flush()
         expect(mockListWorkers).toHaveBeenCalledTimes(1)
 
+        const first = scope()
         setScope({
           ...trustScope('u1'),
           generation: 2,
         })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(2)
+        expect(mockListWorkers.mock.calls[0]![1].signal).toBe(first.signal)
+        setScope({
+          ...trustScope('u1'),
+          generation: 3,
+        })
+        await flush()
+        expect(mockListWorkers).toHaveBeenCalledTimes(3)
+        expect(section.workers().map(w => w.id)).toEqual(['current'])
+        expect(section.workersRefreshing()).toBe(false)
         outgoing.resolve({
           workers: [
             worker('outgoing'),
           ],
-        })
-        await flush()
-        expect(mockListWorkers).toHaveBeenCalledTimes(2)
-        expect(section.workers()).toEqual([])
-
-        setScope({
-          ...trustScope('u1'),
-          generation: 3,
         })
         intermediate.resolve({
           workers: [
@@ -565,8 +598,7 @@ describe('useWorkerSection', () => {
           ],
         })
         await flush()
-        expect(mockListWorkers).toHaveBeenCalledTimes(3)
-        expect(section.workers().map(currentWorker => currentWorker.id)).toEqual(['current'])
+        expect(section.workers().map(w => w.id)).toEqual(['current'])
       }
       finally {
         dispose()
@@ -635,6 +667,7 @@ describe('useWorkerSection', () => {
     const mountPrompt = () => createRoot((dispose) => {
       const scope = trustScope('u1')
       useWorkerSection({
+        wakeWorkerStreams,
         workerTrustScope: () => scope,
         keyPinConfirmDialog: dialog,
       })
@@ -700,8 +733,7 @@ describe('useWorkerSection', () => {
     })
   })
 
-  // A sign-in that lands while the previous user's fetch runs joins the
-  // queue rather than racing it, so the list that stays is the new user's.
+  // A new account can load immediately even if the old request ignores cancellation.
   it('fetches again for a user who signs in while a fetch runs', async () => {
     await createRoot(async (dispose) => {
       const [userId, setUserId] = createSignal('u1')
@@ -724,7 +756,8 @@ describe('useWorkerSection', () => {
 
       setUserId('u2')
       await flush()
-      expect(mockListWorkers, 'nothing starts while the first fetch runs').toHaveBeenCalledTimes(1)
+      expect(mockListWorkers).toHaveBeenCalledTimes(2)
+      expect(s.workers().map(w => w.id)).toEqual(['w-new'])
 
       release()
       await flush()
@@ -892,9 +925,392 @@ describe('useWorkerSection', () => {
     })
   })
 
+  it.each([false, true])('observes equal host IDs on independent gateways with force %s', async (force) => {
+    await createRoot(async (dispose) => {
+      const ids = ['gw-1', 'gw-2']
+      mockListWorkers.mockResolvedValue({
+        workers: ids.map(id => worker(id)),
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const s = mount()
+      await flush()
+      const replies = ids.map(() => deferred<void>())
+      const entries = ids.map((gatewayWorkerId, index) => {
+        const host = create(SshHostSchema, {
+          id: 'same',
+          workerId: `wrk-${index}`,
+          status: { state: SshHostState.CONNECTED, generation: 1n },
+        })
+        sshHostsStore.setGatewayHosts(gatewayWorkerId, [host])
+        mockConnectSshHost.mockImplementationOnce(async (params) => {
+          const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id)
+          params.onAttempt?.(handle.attemptId)
+          await replies[index]!.promise
+          handle.commit(host)
+          return host
+        })
+        return { gatewayWorkerId, host }
+      })
+      for (const entry of entries) {
+        if (force)
+          void s.sshHostActions.onReconnect(entry)
+        else
+          s.sshHostActions.onConnect(entry)
+      }
+      for (const reply of replies.reverse()) {
+        reply.resolve()
+        await flush()
+      }
+      expect(mockListWorkers).toHaveBeenCalledTimes(3)
+      expect(wakeWorkerStreams.mock.calls.flat()).toEqual(['wrk-1', 'wrk-0'])
+      expect(mockConnectSshHost.mock.calls.map(([p]) => [p.gatewayWorkerId, !!p.forceReconnect])).toEqual(ids.map(id => [id, force]))
+      dispose()
+    })
+  })
+
+  it.each([
+    'cancel',
+    'confirm',
+    'found',
+    'error',
+    'edit',
+    'remove',
+    'offline',
+    'refusal',
+    'switch',
+    'escape',
+    'failed',
+    'runtime replaced during recheck',
+    'target edited during recheck',
+    'account retired during recheck',
+    'relay refused during recheck',
+  ])('checks separate sidebar reset consent on %s', async (action) => {
+    await createRoot(async (dispose) => {
+      const [user, setUser] = createSignal('u')
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ name: 'Bastion', sshHostsEnabled: true })
+      const host = create(SshHostSchema, {
+        id: 'h',
+        workerId: 'old',
+        config: { target: 'alice@gpu', displayName: 'GPU lab' },
+        status: { state: SshHostState.CONNECTED, generation: 4n, runtimeId: 'live' },
+      })
+      sshHostsStore.setGatewayHosts('gw', [host])
+      const missing = new ConnectError('missing', Code.NotFound)
+      mockGetWorker.mockRejectedValueOnce(missing)
+      const automaticReset = vi.fn()
+      mockConnectSshHost.mockImplementationOnce(async (params) => {
+        const handle = sshKeyLifecycle.trackAttempt('gw', 'h', undefined, automaticReset, params)
+        handle.commit(host)
+        return host
+      })
+      const s = mount(user)
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      const unmount = render(() => createComponent(s.Dialogs, {}), el)
+      try {
+        await flush()
+        s.sshHostActions.onConnect({ gatewayWorkerId: 'gw', host })
+        await flush()
+        expect(automaticReset).not.toHaveBeenCalled()
+        const dialog = () => el.querySelector('[data-testid="reset-ssh-registration-dialog"]')
+        for (const text of [
+          'GPU lab',
+          'alice@gpu',
+          'Bastion',
+          'running agents and shells',
+          'may stay stopped',
+          'SSH credentials',
+        ])
+          expect(dialog()?.textContent).toContain(text)
+        // The alert lays out its children in columns. Keep the warning in one column.
+        expect(dialog()?.querySelector('[role="alert"] > :first-child')?.textContent).toContain('may stay stopped')
+        const button = el.querySelector<HTMLButtonElement>('[data-testid="confirm-ssh-registration-reset"]')!
+        expect(button.textContent).toContain('Reset registration')
+        expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
+        button.click()
+        expect(button.textContent).toContain('Confirm?')
+        expect(mockConnectSshHost).toHaveBeenCalledOnce()
+        if (action === 'cancel') {
+          el.querySelector<HTMLButtonElement>('[data-testid="cancel-ssh-registration-reset"]')!.click()
+        }
+        else if (action === 'escape') {
+          el.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true }))
+        }
+        else if (action === 'edit') {
+          sshHostsStore.setGatewayHosts('gw', [
+            create(SshHostSchema, {
+              ...host,
+              config: create(SshHostConfigSchema, { target: 'other' }),
+            }),
+          ])
+        }
+        else if (action === 'remove') {
+          sshHostsStore.removeHostLocal('gw', host.id)
+        }
+        else if (action === 'offline') {
+          mockListWorkers.mockResolvedValue({
+            workers: [
+              worker('gw', false),
+            ],
+          })
+          await s.refetchWorkers()
+        }
+        else if (action === 'refusal') {
+          refused = true
+          fatalListeners.forEach(listener => listener())
+        }
+        else if (action === 'switch') {
+          setUser('other')
+        }
+        else {
+          const lookup = deferred<unknown>()
+          mockGetWorker.mockReturnValueOnce(lookup.promise)
+          mockConnectSshHost.mockImplementationOnce(async (params) => {
+            if (action === 'failed')
+              throw new Error('reply lost')
+            const next = create(SshHostSchema, {
+              ...host,
+              workerId: 'new',
+              status: { ...host.status!, generation: 5n },
+            })
+            const handle = sshKeyLifecycle.trackAttempt('gw', 'h', undefined, undefined, params)
+            sshHostsStore.upsertHost('gw', next)
+            handle.commit(next)
+            return next
+          })
+          button.click()
+          button.click()
+          expect(mockGetWorker).toHaveBeenCalledTimes(2)
+          expect(button.disabled).toBe(true)
+          expect(mockConnectSshHost).toHaveBeenCalledOnce()
+          if (action === 'runtime replaced during recheck') {
+            sshHostsStore.setGatewayHosts('gw', [
+              create(SshHostSchema, {
+                ...host,
+                status: create(SshHostStatusSchema, { ...host.status!, runtimeId: 'replacement' }),
+              }),
+            ])
+          }
+          else if (action === 'target edited during recheck') {
+            sshHostsStore.setGatewayHosts('gw', [
+              create(SshHostSchema, {
+                ...host,
+                config: create(SshHostConfigSchema, { ...host.config!, remoteDataDir: '/other' }),
+              }),
+            ])
+          }
+          else if (action === 'account retired during recheck') {
+            setUser('other')
+          }
+          else if (action === 'relay refused during recheck') {
+            refused = true
+            fatalListeners.forEach(listener => listener())
+          }
+          if (action.endsWith('during recheck'))
+            expect(dialog()).toBeNull()
+          if (action === 'found') {
+            lookup.resolve({
+              worker: worker('old'),
+            })
+          }
+          else {
+            lookup.reject(action === 'error'
+              ? new Error('offline')
+              : missing)
+          }
+        }
+        await flush()
+        await vi.waitFor(() => expect(dialog()).toBeNull())
+        if (action === 'confirm' || action === 'failed') {
+          expect(mockConnectSshHost).toHaveBeenCalledTimes(2)
+          expect(mockConnectSshHost.mock.calls[1]![0]).toMatchObject({
+            gatewayWorkerId: 'gw',
+            id: 'h',
+            host,
+            registrationRecovery: 'confirmed',
+            forceReconnect: true,
+            resetStaleRegistration: true,
+          })
+          if (action === 'failed')
+            expect(mockShowWarnToast).toHaveBeenCalledOnce()
+          else
+            expect(mockGetWorker).toHaveBeenLastCalledWith({ workerId: 'new' })
+        }
+        else {
+          expect(mockConnectSshHost).toHaveBeenCalledOnce()
+          if (action.endsWith('during recheck')) {
+            expect(mockShowWarnToast).not.toHaveBeenCalled()
+            expect(wakeWorkerStreams).not.toHaveBeenCalled()
+          }
+        }
+      }
+      finally {
+        unmount()
+        el.remove()
+        dispose()
+      }
+    })
+  })
+
+  it.each(['restored', 'superseded', 'disposed'])('reports only the original connection after rollback with grant cleanup %s', async (outcome) => {
+    await createRoot(async (dispose) => {
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw'),
+          worker('online'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const host = create(SshHostSchema, {
+        id: 'h',
+        workerId: 'online',
+        status: { generation: 1n, state: SshHostState.CONNECTED },
+      })
+      const entry = { gatewayWorkerId: 'gw', host }
+      sshHostsStore.setGatewayHosts('gw', [host])
+      const section = mount()
+      await flush()
+      const lookup = deferred<unknown>()
+      mockGetWorker.mockReturnValueOnce(lookup.promise)
+      const cleanup = deferred<void>()
+      mockConnectSshHost.mockImplementationOnce(async (params) => {
+        sshKeyLifecycle.trackAttempt('gw', 'h', undefined, undefined, params).commit(host)
+        return host
+      }).mockImplementationOnce(async (params) => {
+        const attempt = sshKeyLifecycle.trackAttempt('gw', 'h', undefined, undefined, params)
+        lookup.resolve({
+          worker: worker('online'),
+        })
+        await flush()
+        attempt.rollback(host)
+        await cleanup.promise
+        throw new Error('force failed')
+      })
+      section.sshHostActions.onConnect(entry)
+      await flush()
+      const replacing = section.sshHostActions.onReconnect(entry)
+      await flush()
+      if (outcome === 'superseded') {
+        const next = create(SshHostSchema, {
+          id: 'h',
+          workerId: 'next',
+          status: { generation: 2n, state: SshHostState.CONNECTED },
+        })
+        const attempt = sshKeyLifecycle.trackAttempt('gw', 'h')
+        sshHostsStore.upsertHost('gw', next)
+        attempt.commit(next)
+        await flush()
+      }
+      if (outcome === 'disposed')
+        dispose()
+      cleanup.resolve()
+      await replacing
+      await flush()
+      expect(wakeWorkerStreams.mock.calls.flat()).toEqual(outcome === 'restored'
+        ? ['online']
+        : [])
+      expect(mockListWorkers).toHaveBeenCalledTimes(outcome === 'restored'
+        ? 2
+        : 1)
+      expect(mockShowWarnToast).toHaveBeenCalledTimes(outcome === 'disposed'
+        ? 0
+        : 1)
+      if (outcome !== 'disposed')
+        dispose()
+    })
+  })
+
+  it('keeps consent separate across dialogs and withdraws connection controls on refusal', async () => {
+    await createRoot(async (dispose) => {
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const entries = ['one', 'two'].map(id => ({
+        gatewayWorkerId: 'gw',
+        host: create(SshHostSchema, {
+          id,
+          workerId: id,
+          config: { target: id },
+          status: { state: SshHostState.CONNECTED, generation: 2n, runtimeId: id },
+        }),
+      }))
+      sshHostsStore.setGatewayHosts('gw', entries.map(e => e.host))
+      const missing = new ConnectError('missing', Code.NotFound)
+      const delayedLookup = deferred<unknown>()
+      mockGetWorker.mockReturnValueOnce(delayedLookup.promise).mockRejectedValueOnce(missing)
+      mockConnectSshHost.mockImplementation(async (params) => {
+        sshKeyLifecycle.trackAttempt('gw', params.id, undefined, undefined, params).commit(params.host)
+        return params.host
+      })
+      const [user, setUser] = createSignal('u')
+      const before = fatalListeners.size
+      const s = mount(user)
+      const el = document.createElement('div')
+      document.body.appendChild(el)
+      const unmount = render(() => createComponent(s.Dialogs, {}), el)
+      await flush()
+      await s.sshHostActions.onReconnect(entries[0]!)
+      await s.sshHostActions.onReconnect(entries[1]!)
+      await flush()
+      const dialog = () => el.querySelector<HTMLDialogElement>('[data-testid="reset-ssh-registration-dialog"]')
+      const confirm = () => el.querySelector<HTMLButtonElement>('[data-testid="confirm-ssh-registration-reset"]')!
+      expect(dialog()?.textContent).toContain('(two)')
+      expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
+      const visibleConfirm = confirm()
+      visibleConfirm.focus()
+      visibleConfirm.click()
+      expect(visibleConfirm.textContent).toContain('Confirm?')
+      delayedLookup.reject(missing)
+      await flush()
+      expect(el.querySelectorAll('dialog')).toHaveLength(1)
+      expect(dialog()?.textContent).toContain('(two)')
+      expect(confirm()).toBe(visibleConfirm)
+      expect(document.activeElement).toBe(visibleConfirm)
+      expect(visibleConfirm.textContent).toContain('Confirm?')
+      el.querySelector<HTMLButtonElement>('[data-testid="cancel-ssh-registration-reset"]')!.click()
+      expect(dialog()?.textContent).toContain('(one)')
+      expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
+      expect(confirm().textContent).toContain('Reset registration')
+      confirm().click()
+      expect(confirm().textContent).toContain('Confirm?')
+      expect(mockGetWorker).toHaveBeenCalledTimes(2)
+      refused = true
+      fatalListeners.forEach(listener => listener())
+      expect(s.relayRefused()).toBe(true)
+      expect(confirm()).toBeNull()
+      const first = entries[0]!
+      s.sshHostActions.onConnect(first)
+      await s.sshHostActions.onReconnect(first)
+      s.sshHostActions.onVerifyKey(first)
+      expect(mockConnectSshHost).toHaveBeenCalledTimes(2)
+      expect(el.querySelector('dialog')).toBeNull()
+      refused = false
+      setUser('u2')
+      expect(s.relayRefused()).toBe(false)
+      unmount()
+      el.remove()
+      dispose()
+      expect(fatalListeners.size).toBe(before)
+    })
+  })
+
   it('opens SshHostKeyDialog when reconnecting a disconnected host fails asynchronously with HOST_KEY_CHANGED', async () => {
     await createRoot(async (dispose) => {
       sshHostsStore.reset()
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw-1'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
       const disconnectedHost = create(SshHostSchema, {
         id: 'ssh-rot-1',
         workerId: 'w1',
@@ -921,8 +1337,9 @@ describe('useWorkerSection', () => {
         }),
       })
       sshHostsStore.setGatewayHosts('gw-1', [disconnectedHost])
-      mockConnectSshHost.mockImplementationOnce(async () => {
+      mockConnectSshHost.mockImplementationOnce(async (params) => {
         const handle = sshKeyLifecycle.trackAttempt('gw-1', connectingHost.id)
+        params.onAttempt(handle.attemptId)
         sshHostsStore.upsertHost('gw-1', connectingHost)
         handle?.commit(connectingHost, sshHostsStore.hostById('gw-1', connectingHost.id))
         return connectingHost
@@ -953,10 +1370,67 @@ describe('useWorkerSection', () => {
     })
   })
 
+  it('closes an open unknown SSH host key prompt and blocks its retained trust handler on relay refusal', async () => {
+    await createRoot(async (dispose) => {
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const fingerprint = 'SHA256:unknown-key'
+      const host = create(SshHostSchema, {
+        id: 'unverified',
+        config: { target: 'server' },
+        status: {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+          hostKey: { fingerprint, keyType: 'ssh-ed25519' },
+        },
+      })
+      sshHostsStore.setGatewayHosts('gw', [host])
+      const section = mount()
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const unmount = render(() => createComponent(section.Dialogs, {}), container)
+      try {
+        await flush()
+        const entry = { gatewayWorkerId: 'gw', host }
+        section.sshHostActions.onVerifyKey(entry)
+        const dialog = container.querySelector('[data-testid="ssh-host-key-dialog"]')
+        expect(dialog?.querySelector('[data-testid="ssh-host-key-trust"]')).toBeEnabled()
+        const controller = vi.mocked(SshConnectKeyDialog).mock.lastCall![0].controller
+        const target = controller.keyDialogHost()
+        expect(target).toEqual(entry)
+        const trust = () => controller.trustHostKey(target!, fingerprint)
+
+        refused = true
+        fatalListeners.forEach(listener => listener())
+        expect(section.relayRefused()).toBe(true)
+        expect(container.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
+        await trust()
+        expect(mockConnectSshHost).not.toHaveBeenCalled()
+        expect(controller.keyDialogHost()).toBeNull()
+        expect(container.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
+      }
+      finally {
+        unmount()
+        container.remove()
+        dispose()
+      }
+    })
+  })
+
   it('ignores stale ERROR while reconnecting and closes SSH dialogs on account change', async () => {
     await createRoot(async (dispose) => {
       sshHostsStore.reset()
       const [userId, setUserId] = createSignal('u1')
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw-1'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
       const staleErrorHost = create(SshHostSchema, {
         id: 'ssh-stale-1',
         workerId: 'w1',
@@ -995,6 +1469,7 @@ describe('useWorkerSection', () => {
       expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
 
       const nextHandle = sshKeyLifecycle.trackAttempt('gw-1', connectingHost.id)
+      mockConnectSshHost.mock.calls[0]![0].onAttempt(nextHandle.attemptId)
       sshHostsStore.upsertHost('gw-1', connectingHost)
       nextHandle?.commit(connectingHost, connectingHost)
       connectDeferred.resolve(connectingHost)
@@ -1092,6 +1567,12 @@ describe('useWorkerSection', () => {
       sshHostsStore.reset()
       mockGetWorker.mockRejectedValueOnce(new Error('Hub verification unavailable'))
 
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw-1'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
       const connectingHost = create(SshHostSchema, {
         id: 'ssh-toast-1',
         workerId: '',
@@ -1103,8 +1584,9 @@ describe('useWorkerSection', () => {
         workerId: 'w-verify-fail',
         status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED, generation: 1n }),
       })
-      mockConnectSshHost.mockImplementationOnce(async () => {
+      mockConnectSshHost.mockImplementationOnce(async (params) => {
         const handle = sshKeyLifecycle.trackAttempt('gw-1', connectingHost.id)
+        params.onAttempt(handle.attemptId)
         sshHostsStore.upsertHost('gw-1', connectingHost)
         handle?.commit(connectingHost, sshHostsStore.hostById('gw-1', connectingHost.id))
         return connectingHost
@@ -1131,8 +1613,9 @@ describe('useWorkerSection', () => {
         config: create(SshHostConfigSchema, { target: 'drop-box', displayName: 'Drop Box' }),
         status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING, generation: 1n }),
       })
-      mockConnectSshHost.mockImplementationOnce(async () => {
+      mockConnectSshHost.mockImplementationOnce(async (params) => {
         const handle = sshKeyLifecycle.trackAttempt('gw-1', dropHost.id)
+        params.onAttempt(handle.attemptId)
         sshHostsStore.upsertHost('gw-1', dropHost)
         handle?.commit(dropHost, sshHostsStore.hostById('gw-1', dropHost.id))
         return dropHost
@@ -1147,6 +1630,244 @@ describe('useWorkerSection', () => {
       )
 
       sshHostsStore.reset()
+      dispose()
+    })
+  })
+
+  it('wakes only explicit returns observed in a live scope', async () => {
+    await createRoot(async (dispose) => {
+      const [user, setUser] = createSignal('one')
+      mockListWorkers.mockResolvedValueOnce({
+        workers: [
+          worker('a', false),
+          worker('b'),
+          worker('gone', false),
+        ],
+      })
+      const s = mount(user)
+      await flush()
+      mockListWorkers.mockRejectedValueOnce(new Error('lost'))
+      await s.refetchWorkers()
+      mockListWorkers.mockResolvedValueOnce({
+        workers: [
+          worker('a'),
+          worker('b', false),
+        ],
+      })
+      await s.refetchWorkers()
+      expect(wakeWorkerStreams).toHaveBeenCalledExactlyOnceWith('a')
+      mockListWorkers.mockResolvedValueOnce({
+        workers: [
+          worker('a'),
+          worker('b'),
+          worker('gone'),
+        ],
+      })
+      await s.refetchWorkers()
+      expect(wakeWorkerStreams.mock.calls.flat()).toEqual(['a', 'b'])
+      mockListWorkers.mockResolvedValueOnce({
+        workers: [
+          worker('a', false),
+        ],
+      })
+      await s.refetchWorkers()
+      const old = deferred<unknown>()
+      mockListWorkers.mockReturnValueOnce(old.promise).mockResolvedValue({
+        workers: [
+          worker('a'),
+        ],
+      })
+      const stale = s.refetchWorkers()
+      setUser('two')
+      old.resolve({
+        workers: [
+          worker('a'),
+        ],
+      })
+      await stale
+      expect(wakeWorkerStreams).toHaveBeenCalledTimes(2)
+      dispose()
+    })
+  })
+
+  it.each([true, false])('returns the failure of each list batch when the first fails %s', async (firstFails) => {
+    await createRoot(async (dispose) => {
+      const s = mount()
+      await flush()
+      const first = deferred<unknown>()
+      const second = deferred<unknown>()
+      mockListWorkers.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+      const a = s.refreshWorkerList()
+      const b = s.refreshWorkerList()
+      const c = s.refreshWorkerList()
+      if (firstFails)
+        first.reject(new Error('first'))
+      else
+        first.resolve({ workers: [] })
+      expect(await a).toEqual(firstFails ? 'first' : null)
+      expect(s.workersRefreshing()).toBe(true)
+      if (firstFails)
+        second.resolve({ workers: [] })
+      else
+        second.reject(new Error('second'))
+      const expected = firstFails ? null : 'second'
+      expect(await Promise.all([b, c])).toEqual([expected, expected])
+      expect(s.registry.error()).toBe(expected)
+      expect(mockListWorkers).toHaveBeenCalledTimes(3)
+      dispose()
+    })
+  })
+
+  it('drops the offline gateway hint permanently on capability loss', async () => {
+    await createRoot(async (dispose) => {
+      const [capable, setCapable] = createSignal(true)
+      mockWorkerInfo.mockImplementation(() => ({
+        sshHostsEnabled: capable(),
+      }))
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw'),
+          worker('w', false),
+        ],
+      })
+      const section = mount()
+      await flush()
+      sshHostsStore.setGatewayHosts('gw', [
+        create(SshHostSchema, { id: 'host', workerId: 'w' }),
+      ])
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw', false),
+          worker('w', false),
+        ],
+      })
+      await section.refetchWorkers()
+      sshHostsStore.removeGateway('gw')
+      expect(section.offlineGatewayFor('w')).toBe('gw')
+      setCapable(false)
+      expect(section.offlineGatewayFor('w')).toBeUndefined()
+      setCapable(true)
+      expect(section.offlineGatewayFor('w')).toBeUndefined()
+      dispose()
+    })
+  })
+
+  it('retains only lost links while the gateway stays offline and both IDs remain listed', async () => {
+    await createRoot(async (dispose) => {
+      const rows = (online: boolean) => ({
+        workers: [
+          worker('a', online),
+          worker('b', online),
+          worker('target', false),
+        ],
+      })
+      mockListWorkers.mockResolvedValue(rows(true))
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const s = mount()
+      await flush()
+      for (const gw of ['b', 'a']) {
+        sshHostsStore.setGatewayHosts(gw, [
+          create(SshHostSchema, { id: 'same', workerId: 'target' }),
+          create(SshHostSchema, { id: 'unlinked' }),
+        ])
+      }
+      mockListWorkers.mockResolvedValue(rows(false))
+      await s.refetchWorkers()
+      for (const gw of ['a', 'b'])
+        sshHostsStore.removeGateway(gw)
+      expect(s.offlineGatewayFor('target')).toBe('a')
+      expect(s.offlineGatewayFor('')).toBeUndefined()
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('b', false),
+          worker('target', false),
+        ],
+      })
+      await s.refetchWorkers()
+      expect(s.offlineGatewayFor('target')).toBe('b')
+      mockListWorkers.mockResolvedValue(rows(true))
+      await s.refetchWorkers()
+      expect(s.offlineGatewayFor('target')).toBeUndefined()
+      mockListWorkers.mockResolvedValue(rows(false))
+      await s.refetchWorkers()
+      expect(s.offlineGatewayFor('target')).toBeUndefined()
+      dispose()
+    })
+  })
+
+  it.each(['empty snapshot', 'local deletion'] as const)('ignores links removed before departure by %s and clears recorded links on scope retirement', async (removal) => {
+    await createRoot(async (dispose) => {
+      const [user, setUser] = createSignal('first')
+      const rows = (online: boolean) => ({
+        workers: [
+          worker('gateway', online),
+          worker('removed', false),
+          worker('retained', false),
+        ],
+      })
+      mockListWorkers.mockResolvedValue(rows(true))
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const removed = create(SshHostSchema, { id: 'removed-host', workerId: 'removed' })
+      const retained = create(SshHostSchema, { id: 'retained-host', workerId: 'retained' })
+      const section = mount(user)
+      try {
+        await flush()
+        sshHostsStore.setGatewayHosts('gateway', [removed, retained])
+        if (removal === 'empty snapshot') {
+          sshHostsStore.setGatewayHosts('gateway', [])
+          sshHostsStore.setGatewayHosts('gateway', [retained])
+        }
+        else {
+          sshHostsStore.removeHostLocal('gateway', removed.id)
+        }
+        mockListWorkers.mockResolvedValue(rows(false))
+        await section.refetchWorkers()
+        sshHostsStore.removeGateway('gateway')
+        expect(section.offlineGatewayFor('retained')).toBe('gateway')
+        expect(section.offlineGatewayFor('removed')).toBeUndefined()
+
+        setUser('second')
+        await section.refetchWorkers()
+        expect(section.workers().map(w => w.id)).toContain('retained')
+        expect(section.offlineGatewayFor('retained')).toBeUndefined()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('wakes on accepted local admission without inferring success from initial hydration', async () => {
+    await createRoot(async (dispose) => {
+      const [user, setUser] = createSignal('one')
+      mount(user)
+      await flush()
+      const connected = {
+        enabled: true,
+        state: 'connected' as const,
+        workerId: 'w1',
+        instanceId: 'run',
+        resetEpoch: 1,
+        errorMessage: '',
+      }
+      setMockLocalWorkerStatus(connected)
+      expect(wakeWorkerStreams).not.toHaveBeenCalled()
+      setMockLocalWorkerStatus({ ...connected, state: 'reconnecting' })
+      setMockLocalWorkerStatus(connected)
+      setMockLocalWorkerStatus({ ...connected })
+      expect(wakeWorkerStreams).toHaveBeenCalledExactlyOnceWith('w1')
+      setMockLocalWorkerStatus({
+        ...connected,
+        state: 'error',
+        workerId: '',
+        instanceId: '',
+      })
+      setMockLocalWorkerStatus({ ...connected, workerId: 'new', instanceId: 'run-2' })
+      expect(wakeWorkerStreams.mock.calls.flat()).toEqual(['w1', 'new'])
+      setMockLocalWorkerStatus({ ...connected, state: 'reconnecting' })
+      setUser('two')
+      setMockLocalWorkerStatus(connected)
+      expect(wakeWorkerStreams).toHaveBeenCalledTimes(2)
       dispose()
     })
   })
@@ -1214,6 +1935,7 @@ describe('useWorkerSection', () => {
         state: 'connected',
         workerId: 'w-local',
         errorMessage: '',
+        instanceId: 'run-1',
         resetEpoch: 1,
       })
       await flush()

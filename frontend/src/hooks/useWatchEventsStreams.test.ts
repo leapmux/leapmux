@@ -7,6 +7,7 @@ import type {
   WatchEventsRequest,
   WatchEventsResponse,
 } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { batch, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,12 +16,15 @@ import { AgentEventSchema, WatchAgentEntrySchema, WatchAgentStateSchema, WatchEv
 import { ChannelError } from '~/lib/channel'
 import { STREAM_HEALTHY_AFTER_MS } from '~/lib/retry'
 import { emitAddTab } from '~/stores/tabOps'
+import { deferred } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
 vi.mock('~/components/common/Toast', () => ({
   showWarnToastWithLoggedCause: vi.fn(),
 }))
+
+const fatalCloseListeners = vi.hoisted(() => new Set<(info: FatalCloseInfo) => void>())
 
 vi.mock('~/api/workerRpc', () => ({
   watchEventsViaChannel: vi.fn(),
@@ -29,6 +33,10 @@ vi.mock('~/api/workerRpc', () => ({
 
   channelManager: {
     fatalCloseInfo: vi.fn(() => null),
+    onFatalClose: (listener: (info: FatalCloseInfo) => void) => {
+      fatalCloseListeners.add(listener)
+      return () => fatalCloseListeners.delete(listener)
+    },
   },
 }))
 
@@ -136,6 +144,8 @@ describe('useWatchEventsStreams', () => {
   afterEach(() => {
     disposeRoot?.()
     disposeRoot = undefined
+    vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
+    fatalCloseListeners.clear()
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
@@ -1518,6 +1528,116 @@ describe('useWatchEventsStreams', () => {
     expect(watchEventsViaChannel).toHaveBeenCalledOnce()
   })
 
+  it('invalidates only readers of the Worker whose retry wait changes', async () => {
+    const { hook } = mount(() => identityPlans('first'))
+    await flush()
+    createRoot((dispose) => {
+      const sibling = vi.fn(() => hook.isWaiting('sibling'))
+      const read = createMemo(sibling)
+      try {
+        expect(read()).toBe(false)
+        handles[0]!._end()
+        expect(hook.isWaiting('w1')).toBe(true)
+        expect(read()).toBe(false)
+        expect(sibling).toHaveBeenCalledOnce()
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('wakes only the selected watch with current interest and resets its delay', async () => {
+    const [cursor, setCursor] = createSignal(7n)
+    const onWorkerOnline = vi.fn()
+    const { hook } = mount(() => {
+      const plans = identityPlans(String(cursor()), cursor())
+      plans.set('w2', {
+        agents: [],
+        terminals: [],
+        terminalResync: new Set(),
+      })
+      return plans
+    }, { onWorkerOnline })
+    await flush()
+    handles[0]!._end()
+    await vi.advanceTimersByTimeAsync(1000)
+    const old = hook.abortSignalFor('w1')!
+    const sibling = hook.abortSignalFor('w2')!
+    handles[2]!._error(new ChannelError('transport', 'lost'))
+    handles[1]!._end()
+    onWorkerOnline.mockClear()
+    setCursor(22n)
+    hook.reconnectNow('w1')
+    hook.reconnectNow('w1')
+    expect(old.aborted).toBe(true)
+    expect(sibling.aborted).toBe(false)
+    expect(onWorkerOnline).not.toHaveBeenCalled()
+    expect(recordedRequest().agents[0]?.cursorSeq).toBe(22n)
+    expect(recordedRequest().updateId).toBeGreaterThan(handles[2]!._requestId())
+    await flush()
+    expect(handles).toHaveLength(4)
+    expect(hook.isWaiting('w2')).toBe(true)
+    expect(hook.isWaiting('w1')).toBe(false)
+    handles[3]!._error(new Error('application failure'))
+    await vi.advanceTimersByTimeAsync(999)
+    expect(handles).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(handles).toHaveLength(6)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(handles).toHaveLength(6)
+    expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
+  })
+
+  it('ignores wakes during an open, after removal, disposal or fatal refusal', async () => {
+    const [plans, setPlans] = createSignal(identityPlans('first'))
+    const { hook, dispose } = mount(plans)
+    await flush()
+    hook.reconnectNow('')
+    hook.reconnectNow('missing')
+    hook.reconnectNow('w1')
+    expect(handles[0]!.close).not.toHaveBeenCalled()
+    const pending = deferred<WatchEventsHandle>()
+    vi.mocked(watchEventsViaChannel).mockReturnValueOnce(pending.promise)
+    handles[0]!._end()
+    hook.reconnectNow('w1')
+    const opening = hook.abortSignalFor('w1')
+    hook.reconnectNow('w1')
+    expect(hook.isWaiting('w1')).toBe(false)
+    expect(opening?.aborted).toBe(false)
+    pending.reject(new ChannelError('transport', 'offline'))
+    await flush()
+    expect(hook.isWaiting('w1')).toBe(true)
+    expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+    hook.reconnectNow('w1')
+    await flush()
+    handles[1]!._end()
+    setPlans(identityPlans('second'))
+    await flush()
+    handles[2]!._error(new ChannelError('transport', 'fatal', { fatal: true }))
+    hook.reconnectNow('w1')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(handles).toHaveLength(3)
+    setPlans(new Map())
+    hook.reconnectNow('w1')
+    setPlans(identityPlans('third'))
+    await flush()
+    handles[3]!._end()
+    vi.mocked(channelManager.fatalCloseInfo).mockReturnValue({} as never)
+    try {
+      hook.reconnectNow('w1')
+      expect(hook.isWaiting('w1')).toBe(false)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(handles).toHaveLength(4)
+    }
+    finally {
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
+    }
+    dispose()
+    hook.reconnectNow('w1')
+    expect(hook.isWaiting('w1')).toBe(false)
+  })
+
   it('transport error marks worker offline and reconnects', async () => {
     const online: boolean[] = []
     const { harness } = mount(
@@ -2123,10 +2243,44 @@ describe('useWatchEventsStreams', () => {
       expect(handles).toHaveLength(3)
     })
 
-    // A plan change opens a stream during the wait for a redial, and the redial
-    // timer of the lost stream stays armed. Its firing must not abort the signal
-    // that the loads of the new stream use.
-    it('ignores the redial timer of a lost stream once a plan change opened a new one', async () => {
+    it('starts a fresh doubled wait after a plan change interrupts backoff and fails', async () => {
+      const [agents, setAgents] = createSignal(['a1'])
+      const { harness, hook } = mount(
+        () => new Map([
+          [
+            'w1',
+            {
+              agents: agents().map(agentId => ({ agentId, mode: WatchMode.FULL }) as never),
+              terminals: [],
+              terminalResync: new Set<string>(),
+            },
+          ],
+        ]),
+      )
+      emitAddTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: harness.rootTileId,
+        position: '1',
+        workerId: 'w1',
+      })
+      await flush()
+      handles[0]!._error(new ChannelError('transport', 'channel disconnected'))
+      await flush()
+
+      await vi.advanceTimersByTimeAsync(900)
+      vi.mocked(watchEventsViaChannel).mockRejectedValueOnce(new ChannelError('transport', 'refused'))
+      setAgents(['a1', 'a2'])
+      await flush()
+      expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+      expect(hook.isWaiting('w1')).toBe(true)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(watchEventsViaChannel).toHaveBeenCalledTimes(3)
+    })
+
+    it('cancels the old redial timer when a plan change opens a new stream', async () => {
       const [agents, setAgents] = createSignal(['a1'])
       const { harness, hook } = mount(
         () => new Map([
@@ -2539,8 +2693,8 @@ describe('useWatchEventsStreams', () => {
     expect(handles[0]!.update).not.toHaveBeenCalled()
   })
 
-  it('stops retrying LOOKUP_FAILED after the retry budget is exhausted', async () => {
-    const { harness } = mount(
+  it('keeps the remaining LOOKUP_FAILED budget across a manual reconnect', async () => {
+    const { harness, hook } = mount(
       () => new Map([
         [
           'w1',
@@ -2562,27 +2716,40 @@ describe('useWatchEventsStreams', () => {
       workerId: 'w1',
     })
     await flush()
-    handles[0]!.update.mockClear()
-    // Each acknowledgement schedules one retry. Wait for that retry before sending the next acknowledgement.
-    // Otherwise, the pending timer merges those retries.
-    for (let i = 0; i < 12; i++) {
-      handles[0]!._emit({
-        event: {
-          case: 'updateAck',
-          value: {
-            updateId: handles[0]!._requestId(),
-            rejectedAgents: [
-              { entityId: 'a1', reason: WatchRejectionReason.LOOKUP_FAILED },
-            ],
-            rejectedTerminals: [],
-          },
+    const reject = (handle: FakeHandle) => handle._emit({
+      event: {
+        case: 'updateAck',
+        value: {
+          updateId: handle._requestId(),
+          rejectedAgents: [
+            { entityId: 'a1', reason: WatchRejectionReason.LOOKUP_FAILED },
+          ],
+          rejectedTerminals: [],
         },
-      } as unknown as WatchEventsResponse)
+      },
+    } as unknown as WatchEventsResponse)
+    const first = handles[0]!
+    for (let i = 0; i < 3; i++) {
+      reject(first)
       await vi.advanceTimersByTimeAsync(20_000)
-      await flush()
     }
-    // EVENTS_REJECTION_RETRY.maxAttempts is 8.
-    expect(handles[0]!.update.mock.calls.length).toBe(8)
+    expect(first.update).toHaveBeenCalledTimes(3)
+
+    first._end()
+    expect(hook.isWaiting('w1')).toBe(true)
+    hook.reconnectNow('w1')
+    await flush()
+    expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+    const reopened = handles[1]!
+    // A rejection after the new open still counts against the same budget.
+    for (let i = 0; i < 5; i++) {
+      reject(reopened)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(reopened.update).toHaveBeenCalledTimes(i + 1)
+    }
+    reject(reopened)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(reopened.update).toHaveBeenCalledTimes(5)
   })
 
   it('calls onPromoted when an agent transitions into FULL', async () => {
@@ -2683,6 +2850,33 @@ describe('useWatchEventsStreams', () => {
 
   // onEnd supplies no error argument. Read fatalCloseInfo also so an existing relay refusal
   // prevents another reconnect timer.
+
+  it('withdraws a scheduled retry from reactive readers on relay refusal', async () => {
+    const { hook, dispose } = mount(() => identityPlans('root'))
+    const waiting = createRoot((disposeWaiting) => {
+      const read = createMemo(() => hook.isWaiting('w1'))
+      return { read, dispose: disposeWaiting }
+    })
+    try {
+      await flush()
+      handles[0]!._end()
+      expect(waiting.read()).toBe(true)
+      const refusal = { code: 1008, reason: 'too_many_connections' }
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(refusal)
+      for (const listener of fatalCloseListeners)
+        listener(refusal)
+
+      expect(waiting.read()).toBe(false)
+      hook.reconnectNow('w1')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(watchEventsViaChannel).toHaveBeenCalledOnce()
+      dispose()
+      expect(fatalCloseListeners.size).toBe(0)
+    }
+    finally {
+      waiting.dispose()
+    }
+  })
 
   it('does not arm a reconnect when the relay has latched, even with no error to pass', async () => {
     const { harness } = mount(

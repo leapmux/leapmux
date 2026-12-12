@@ -43,18 +43,23 @@ func waitOrCancel(ctx context.Context, clock quartz.Clock, d time.Duration, tag 
 	return ok
 }
 
-// waitOrWake waits d on clock unless ctx ends first or wake fires. Returns
-// (false, false) when ctx ended, (true, true) when wake fired, and
+// waitOrWake waits d on clock unless ctx ends first or a signal arrives. Returns
+// (false, false) when ctx ended, (true, true) on a signal, and
 // (true, false) when the timer elapsed.
-func waitOrWake(ctx context.Context, clock quartz.Clock, d time.Duration, tag string, wake <-chan struct{}) (ok, woken bool) {
+func waitOrWake(ctx context.Context, clock quartz.Clock, d time.Duration, tag string, signal <-chan struct{}) (ok, woken bool) {
 	timer := clock.NewTimer(d, tag)
 	defer timer.Stop(tag)
-	select {
-	case <-ctx.Done():
-		return false, false
-	case <-wake:
-		return true, true
-	case <-timer.C:
-		return true, false
+	for {
+		select {
+		case <-ctx.Done():
+			return false, false
+		case _, open := <-signal:
+			if open {
+				return true, true
+			}
+			signal = nil
+		case <-timer.C:
+			return true, false
+		}
 	}
 }

@@ -4,13 +4,19 @@ import type { SshFixtureHandle } from './helpers/sshFixture'
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
+import { fromBinary } from '@bufbuild/protobuf'
 import { test as base, expect } from '@playwright/test'
 import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { SshHostService } from '../../src/generated/proto/leapmux/v1/ssh_pb'
+import { SshHostState } from '../../src/generated/proto/leapmux/v1/ssh_types_pb'
+import { GetWorkerRequestSchema } from '../../src/generated/proto/leapmux/v1/worker_pb'
 import { devServerTest } from './dev-server-fixtures'
 import {
   deregisterWorkerViaAPI,
+  getTestChannel,
+  listWorkersViaAPI,
   signUpViaAPI,
   TEST_ADMIN_DISPLAY_NAME,
   TEST_ADMIN_PASSWORD,
@@ -18,6 +24,7 @@ import {
 } from './helpers/api'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import {
   startDesktopSidecarFixture,
@@ -26,11 +33,12 @@ import {
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
 import { startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
-import { activeXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { activeXterm, getTerminalText, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import {
   expandSidebarSection,
   expectAssistantAnswer,
@@ -168,7 +176,232 @@ async function selectClaudeProvider(dialog: Locator): Promise<void> {
   await expect(trigger).toContainText('Claude Code')
 }
 
+async function verifyOriginalShell(page: Page, id: string, prefix: string, initialize = false) {
+  const tab = terminalTabs(page).and(page.locator('[aria-selected="true"]'))
+  await expect(tab).toHaveAttribute('data-tab-id', id)
+  await expect(tab).not.toHaveAttribute('data-terminal-status', TERMINAL_DISCONNECTED)
+  await expect(page.locator('[data-terminal-id][data-active="true"]')).toHaveAttribute('data-terminal-id', id)
+  await waitForTerminalReady(page)
+  const marker = `${prefix}:survived_785`
+  const command = `${initialize ? 'export LMX_TEST_STATE=survived_785 && ' : ''}echo "${prefix}:$LMX_TEST_STATE"`
+  expect(command).not.toContain(marker)
+  expect(await getTerminalText(page)).not.toContain(marker)
+  await typeInTerminal(page, command)
+  await waitForTerminalText(page, marker)
+}
+
+async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: string) {
+  const section = await openWorkersSidebar(page, server.adminToken)
+  const row = await connectSshHostViaDialog(page, section, server.alias, name, { expectHostKeyPrompt: true })
+  const id = await row.getAttribute('data-ssh-host-id')
+  if (!id)
+    throw new Error('The connected Worker row has no SSH host ID.')
+  const channel = await getTestChannel(server.hubUrl, server.adminToken)
+  const snapshot = async () => {
+    const list = await channel.callWorker(server.workerId, SshHostService.method.listSshHosts, {})
+    const host = list.hosts.find(h => h.id === id)
+    if (!host?.status || !host.workerId)
+      throw new Error('The test SSH host has no linked Worker.')
+    return { workerId: host.workerId, generation: host.status.generation, state: host.status.state }
+  }
+  const initial = await snapshot()
+  await openTerminalOnSshWorker(page, name, 'Reconnect workspace', server.remoteRepoDir)
+  const terminalId = await terminalTabs(page).getAttribute('data-tab-id')
+  if (!terminalId)
+    throw new Error('Expected one terminal tab.')
+  await verifyOriginalShell(page, terminalId, 'BASE', true)
+  const force = async () => {
+    const current = await openSshRowMenu(section, name)
+    await expect(current.getByRole('menuitem', { name: 'Disconnect SSH' })).toBeVisible()
+    await current.getByRole('menuitem', { name: 'Reconnect SSH' }).click()
+  }
+  return {
+    section,
+    row,
+    hostId: id,
+    snapshot,
+    initial,
+    terminalId,
+    force,
+  }
+}
+
 test.describe('SSH hosts (UI and CLI)', () => {
+  test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
+    const name = 'Build box with a long name on a remote network'
+    const { section, row, hostId, snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
+    await force()
+    const waitForRecovery = async (previous: bigint) => {
+      const generation = await retryUntilPass(async () => {
+        const current = await snapshot()
+        expect(current.workerId).toBe(initial.workerId)
+        expect(current.generation).toBeGreaterThan(previous)
+        expect(current.state).toBe(SshHostState.CONNECTED)
+        return current.generation
+      })
+      await expect(row.locator('[data-status="connected"]')).toBeVisible()
+      return generation
+    }
+    const healthyGeneration = await waitForRecovery(initial.generation)
+    await verifyOriginalShell(page, terminalId, 'HEALTHY')
+    await openSshRowMenu(section, name)
+    await page.keyboard.press('Escape')
+    await expect(row.getByRole('menuitem', { name: 'Disconnect SSH' })).toBeHidden()
+    await openSshRowMenu(section, name)
+    await row.getByRole('menuitem', { name: 'Disconnect SSH' }).click()
+    const retry = section.getByRole('button', { name: `Reconnect for ${name}`, exact: true })
+    await expect(section.getByText('SSH disconnected', { exact: true })).toBeVisible()
+    await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
+    await expect(retry).toBeVisible()
+    expect(await section.getByTestId('worker-list').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await testInfo.attach('disconnected-ssh', { body: await section.screenshot(), contentType: 'image/png' })
+    await row.locator('button[aria-expanded]').focus()
+    await page.keyboard.press('Tab')
+    await expect(retry).toBeFocused()
+    await page.keyboard.press('Space')
+    await waitForRecovery(healthyGeneration)
+    await expect(row.locator('button[aria-expanded]')).toBeFocused()
+    await verifyOriginalShell(page, terminalId, 'RESUMED')
+
+    // The saved SSH host outlives its linked Worker and keeps keyboard focus.
+    await expect(row).toHaveAttribute('data-ssh-host-id', hostId)
+    await row.locator('button[aria-expanded]').focus()
+    await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, initial.workerId)
+    const saved = section.locator(`[data-testid="ssh-host-row"][data-ssh-host-id="${cssAttributeValue(hostId)}"]:visible`)
+    await expect(saved.locator('button[aria-expanded]')).toBeFocused()
+  })
+
+  test('wraps a long SSH retry error without clipping the action in the narrow sidebar', async ({ page, server }, testInfo) => {
+    const alias = 'unreachable-build-box'
+    const name = 'Unreachable build box'
+    const missingProxy = '/leapmux-e2e/missing-proxy-command-for-a-remote-build-worker-behind-an-ssh-gateway'
+    expect(existsSync(missingProxy)).toBe(false)
+    appendFileSync(server.sshConfigPath, [
+      '',
+      `Host ${alias}`,
+      '  HostName 127.0.0.1',
+      `  ProxyCommand exec ${missingProxy}`,
+      '',
+    ].join('\n'))
+
+    const section = await openWorkersSidebar(page, server.adminToken)
+    const channel = await getTestChannel(server.hubUrl, server.adminToken)
+    const { host } = await channel.callWorker(server.workerId, SshHostService.method.createSshHost, {
+      config: { target: alias, displayName: name },
+    })
+    if (!host?.id)
+      throw new Error('The unreachable SSH host was not saved.')
+    const row = await openSshRowMenu(section, name)
+    await row.getByRole('menuitem', { name: 'Reconnect SSH', exact: true }).click()
+
+    const retryByRole = page.getByRole('button', { name: `Retry now for ${name}`, exact: true })
+    const subtitle = section.getByTestId('ssh-host-subtitle').filter({ has: retryByRole })
+    const retry = subtitle.locator('button:visible').and(retryByRole)
+    const stage = subtitle.getByTestId('ssh-host-stage')
+    await expect(stage).toContainText(missingProxy)
+    await expect(retry).toHaveText('Retry now')
+    await retry.scrollIntoViewIfNeeded()
+    await expect(retry).toBeInViewport({ ratio: 1 })
+    const list = section.getByTestId('worker-list')
+    const listSize = await list.evaluate(el => ({ available: el.clientWidth, content: el.scrollWidth }))
+    expect(listSize.available).toBeLessThanOrEqual(250)
+    expect(listSize.content).toBe(listSize.available)
+    const layout = await stage.evaluate((text) => {
+      const subtitle = text.parentElement!
+      const button = subtitle.querySelector('button')!
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      const lines = new Set(Array.from(range.getClientRects(), rect => rect.top))
+      const end = subtitle.getBoundingClientRect().right
+      return {
+        lines: lines.size,
+        textFits: text.scrollWidth === text.clientWidth,
+        buttonFits: button.scrollWidth === button.clientWidth && button.getBoundingClientRect().right <= end,
+      }
+    })
+    expect(layout.lines).toBeGreaterThan(1)
+    expect(layout.textFits).toBe(true)
+    expect(layout.buttonFits).toBe(true)
+    await testInfo.attach('long-ssh-retry-error', { body: await subtitle.screenshot(), contentType: 'image/png' })
+
+    const readHost = async () => {
+      const { hosts } = await channel.callWorker(server.workerId, SshHostService.method.listSshHosts, {})
+      return hosts.find(entry => entry.id === host.id)
+    }
+    const before = (await readHost())?.status
+    expect(before?.state).toBe(SshHostState.ERROR)
+    if (!before)
+      throw new Error('The unreachable SSH host has no connection status.')
+    await retry.focus()
+    await page.keyboard.press('Enter')
+    await retryUntilPass(async () => {
+      const after = (await readHost())?.status
+      expect(after?.state).toBe(SshHostState.ERROR)
+      expect(after?.generation).toBeGreaterThan(before.generation)
+    })
+  })
+
+  test('asks before resetting only a disposable SSH registration and rechecks before sending', async ({ page, server }, testInfo) => {
+    const name = 'Disposable SSH host'
+    const { snapshot, initial, terminalId, force } = await openReconnectFixture(page, server, name)
+    let checks = 0
+    await page.route('**/leapmux.v1.WorkerManagementService/GetWorker', async (route) => {
+      const request = route.request()
+      const id = request.headers()['content-type']?.includes('proto')
+        ? fromBinary(GetWorkerRequestSchema, request.postDataBuffer()!).workerId
+        : request.postDataJSON().workerId
+      if (id !== initial.workerId)
+        return route.continue()
+      checks++
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        json: { code: 'not_found', message: 'Missing test registration' },
+      })
+    })
+    const dialog = page.getByRole('dialog', { name: 'Reset SSH Worker registration?' })
+    const review = async () => {
+      await force()
+      await expect(dialog).toBeVisible()
+      await expect(dialog).toContainText(name)
+      await expect(dialog).toContainText('ends its running agents and shells')
+      await expect(dialog).toContainText('may stay stopped')
+      const reset = dialog.getByRole('button', { name: 'Reset registration', exact: true })
+      await reset.focus()
+      await page.keyboard.down('Enter')
+      await page.keyboard.down('Enter')
+      await page.keyboard.up('Enter')
+      await expect(dialog.getByRole('button', { name: 'Confirm?', exact: true })).toBeVisible()
+    }
+    await review()
+    await testInfo.attach('registration-warning', { body: await dialog.screenshot(), contentType: 'image/png' })
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    expect(checks).toBe(1)
+    const canceled = await snapshot()
+    expect(canceled.workerId).toBe(initial.workerId)
+    expect(canceled.generation).toBe(initial.generation + 1n)
+    await verifyOriginalShell(page, terminalId, 'CANCELED')
+    await review()
+    const confirmed = await snapshot()
+    expect(confirmed.generation).toBe(canceled.generation + 1n)
+    await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    const next = await retryUntilPass(async () => {
+      const current = await snapshot()
+      expect(current.workerId).not.toBe(initial.workerId)
+      expect(current.state).toBe(SshHostState.CONNECTED)
+      return current
+    })
+    expect(next.generation).toBe(confirmed.generation + 1n)
+    expect(checks).toBe(3)
+    await retryUntilPass(async () => {
+      const workers = await listWorkersViaAPI(server.hubUrl, server.adminToken)
+      expect(workers.find(w => w.id === next.workerId)?.online).toBe(true)
+    })
+    await expect(page.locator(`[data-worker-id="${cssAttributeValue(next.workerId)}"]:visible [data-status="connected"]`)).toBeVisible()
+  })
+
   test('connects a zero-install SSH host via config discovery, Test connection, and TOFU verification', async ({ page, server }) => {
     const workersSection = await openWorkersSidebar(page, server.adminToken)
 
@@ -732,12 +965,12 @@ test.describe('SSH hosts (UI and CLI)', () => {
 
       const workersSection = await openWorkersSidebar(page, server.adminToken)
       await expect(workersSection.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'Second Gateway' }).first()).toBeVisible()
-      const primaryWorkerName = (await workersSection
-        .locator('[data-testid="worker-row"]:visible')
-        .filter({ hasNotText: 'Second Gateway' })
-        .first()
+      const primaryName = workersSection
+        .locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(server.workerId)}"]:visible`)
         .getByTestId('worker-name')
-        .textContent())?.trim() ?? ''
+      // The row shows an em dash until the primary gateway reports its name.
+      await expect(primaryName).toHaveText(/[^\s—]/)
+      const primaryWorkerName = (await primaryName.textContent())?.trim() ?? ''
       expect(primaryWorkerName).toBeTruthy()
 
       await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
@@ -907,6 +1140,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
         state: 'disabled',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }
       const harness = { setEnabledCalls: [] as boolean[] }
@@ -962,6 +1196,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                   state: 'starting',
                   workerId: '',
                   errorMessage: '',
+                  instanceId: '',
                   resetEpoch: 1,
                 }
               : {
@@ -969,6 +1204,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                   state: 'disabled',
                   workerId: '',
                   errorMessage: '',
+                  instanceId: '',
                   resetEpoch: 1,
                 }
             win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, { ...status })

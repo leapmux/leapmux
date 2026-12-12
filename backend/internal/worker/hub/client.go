@@ -114,13 +114,6 @@ type Client struct {
 	// nothing consumes the owner, so any delivery sets it.
 	identityReceived atomic.Bool
 
-	// streamAdmitted is true while an active Connect stream has received an
-	// accepted WorkerIdentity and has not yet torn down. WakeReconnect checks
-	// this flag (rather than identityReceived, which remains readable after
-	// Connect returns) so reconnect wakes are ignored only while connected and
-	// never dropped after a disconnect.
-	streamAdmitted atomic.Bool
-
 	// hubRetryDelay stores the retry delay (in seconds) requested by the Hub
 	// when it sends a HubShuttingDownNotification. Consumed once by
 	// connectWithReconnect after the connection drops.
@@ -131,10 +124,8 @@ type Client struct {
 	// race. New installs the real clock; WithClock replaces it.
 	clock quartz.Clock
 
-	// reconnectWake interrupts an active reconnect backoff or Hub-requested
-	// retry delay so an external trigger (such as an SSH bridge reconnect)
-	// re-dials the Hub immediately.
-	reconnectWake chan struct{}
+	// reconnectSignal supplies launcher wakes directly to the retry loop.
+	reconnectSignal <-chan struct{}
 }
 
 const (
@@ -158,6 +149,13 @@ func WithClock(clock quartz.Clock) ClientOption {
 	}
 }
 
+// WithReconnectSignal supplies launcher wakes to the reconnect loop.
+func WithReconnectSignal(signal <-chan struct{}) ClientOption {
+	return func(c *Client) {
+		c.reconnectSignal = signal
+	}
+}
+
 // New creates a Hub client and its terminal manager. Build endpoint with
 // hubtransport.New, which accepts an http(s) URL, a `unix:` socket path or a
 // `npipe:` pipe name.
@@ -166,10 +164,9 @@ func WithClock(clock quartz.Clock) ClientOption {
 // client takes, and why.
 func New(endpoint *hubtransport.Endpoint, opts ...ClientOption) *Client {
 	c := &Client{
-		connector:     newConnectorClient(endpoint),
-		endpoint:      endpoint,
-		clock:         quartz.NewReal(),
-		reconnectWake: make(chan struct{}, 1),
+		connector: newConnectorClient(endpoint),
+		endpoint:  endpoint,
+		clock:     quartz.NewReal(),
 	}
 	c.dialStream = func(ctx context.Context, token string) (hubStream, error) {
 		return DialWorkerStream(ctx, c.endpoint.WebSocketClient(), c.endpoint.BaseURL(), token)
@@ -221,20 +218,6 @@ func (c *Client) SetChannelMgr(mgr *channel.Manager) {
 // Clock returns the clock this client and its terminal manager share, so
 // anything wired behind the client runs on the same one.
 func (c *Client) Clock() quartz.Clock { return c.clock }
-
-// WakeReconnect interrupts any in-progress reconnect backoff or Hub-requested
-// retry delay so the Worker immediately attempts a fresh connection.
-// A wake arriving while the Worker is already admitted on an active Hub stream
-// is ignored so it cannot linger and skip a later retry delay or backoff.
-func (c *Client) WakeReconnect() {
-	if c.reconnectWake == nil || c.streamAdmitted.Load() {
-		return
-	}
-	select {
-	case c.reconnectWake <- struct{}{}:
-	default:
-	}
-}
 
 // TerminalManager returns the terminal manager.
 func (c *Client) TerminalManager() *terminal.Manager {
@@ -507,7 +490,6 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 		defer openExecutor.stop()
 	}
 	defer func() {
-		c.streamAdmitted.Store(false)
 		c.mu.Lock()
 		w := c.writer
 		c.writer = nil
@@ -609,12 +591,6 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 		c.registrationMu.Unlock()
 		if hasOwner {
 			c.identityReceived.Store(true)
-			c.streamAdmitted.Store(true)
-			// Discard any reconnect wake queued before the stream was admitted.
-			select {
-			case <-c.reconnectWake:
-			default:
-			}
 			// The accepted identity is the connection transition: the
 			// Hub admitted this worker's hello, keys and all.
 			if c.OnConnectionState != nil {
@@ -703,17 +679,26 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 	// The number of consecutive HTTP 401 upgrade refusals.
 	bareUnauthenticated := 0
 	for {
-		// Drain any stale reconnect wakeup queued before or during the previous
-		// connection so it cannot skip a future hubRetryDelay or backoff wait.
-		select {
-		case <-c.reconnectWake:
-		default:
-		}
 		start := c.clock.Now(hubReconnectTimeTag)
 		err := connectToHub(ctx, authToken)
 		connectionErr := err
 		if ctx.Err() != nil && errwrap.IsCancellation(err) {
 			connectionErr = nil
+		}
+
+		// Discard a launcher wake sent during the attempt. Establish the new
+		// wait before reporting disconnect so the callback can wake it.
+		delay := c.hubRetryDelay.Swap(0)
+		refusal := classifyStreamRefusal(err)
+		if refusal == refusalRetry && ctx.Err() == nil {
+			// Drain the backlog at the transition. A producer that continues
+			// sending cannot delay publication of the disconnect indefinitely.
+			for range max(1, len(c.reconnectSignal)) {
+				select {
+				case <-c.reconnectSignal:
+				default:
+				}
+			}
 		}
 
 		// The stream ended, whatever the cause: report the
@@ -727,7 +712,7 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 		}
 
 		// Only a Hub close with a permanent reason stops the loop.
-		switch classifyStreamRefusal(err) {
+		switch refusal {
 		case refusalRetry:
 			// A transient refusal retries after the delay below.
 			if isUnauthorizedUpgrade(err) {
@@ -757,36 +742,27 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 			return fmt.Errorf("%w: %w", ErrKeysRefused, err)
 		}
 
-		// If the Hub sent a shutdown notification with a retry delay,
-		// honour it before reconnecting. Consume the value (swap to 0)
-		// so it only applies once, and discard any stale wake queued while
-		// the previous stream was still open.
-		if delay := c.hubRetryDelay.Swap(0); delay > 0 {
-			select {
-			case <-c.reconnectWake:
-			default:
-			}
+		var interval time.Duration
+		var timerTag string
+		if delay > 0 {
 			slog.Info("hub requested reconnect delay", "delay_seconds", delay)
-			ok, _ := waitOrWake(ctx, c.clock, time.Duration(delay)*time.Second, hubRequestedRetryTimerTag, c.reconnectWake)
-			if !ok {
-				return nil
+			interval = time.Duration(delay) * time.Second
+			timerTag = hubRequestedRetryTimerTag
+		} else {
+			// If connection lasted long enough, reset backoff.
+			if c.clock.Now(hubReconnectTimeTag).Sub(start) >= threshold {
+				bo.Reset()
 			}
-			bo.Reset()
-			continue
+			interval = bo.Next()
+			timerTag = hubReconnectTimerTag
+			slog.Warn("disconnected from hub, reconnecting...", "error", err, "backoff", interval)
 		}
 
-		// If connection lasted long enough, reset backoff.
-		if c.clock.Now(hubReconnectTimeTag).Sub(start) >= threshold {
-			bo.Reset()
-		}
-
-		interval := bo.Next()
-		slog.Warn("disconnected from hub, reconnecting...", "error", err, "backoff", interval)
-		ok, woken := waitOrWake(ctx, c.clock, interval, hubReconnectTimerTag, c.reconnectWake)
+		ok, woken := waitOrWake(ctx, c.clock, interval, timerTag, c.reconnectSignal)
 		if !ok {
 			return nil
 		}
-		if woken {
+		if delay > 0 || woken {
 			bo.Reset()
 		}
 	}

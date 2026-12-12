@@ -1595,6 +1595,7 @@ async function captureSshHostViews(
         state: 'disabled',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }
       win.__TAURI_INVOKE__ = (cmd) => {

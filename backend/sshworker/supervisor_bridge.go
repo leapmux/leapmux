@@ -646,6 +646,7 @@ func (s *Supervisor) runConnectAttempt(
 		Ephemeral:              spec.EphemeralRunID != "",
 		EphemeralRunID:         spec.EphemeralRunID,
 		ResetStaleRegistration: resetStale,
+		ExpectedResetWorkerID:  opts.ExpectedResetTarget.GetWorkerId(),
 		AwaitRegistrationAck:   s.callbacks != nil,
 		AwaitRegistrationRetry: true,
 	}

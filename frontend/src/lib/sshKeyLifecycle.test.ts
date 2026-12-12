@@ -515,6 +515,131 @@ describe('sshKeyLifecycle', () => {
     expect(revokeKey).toHaveBeenCalledWith(`k-minted-${gen}`)
   })
 
+  it.each(['confirm', 'confirmed'] as const)('requires separate registration consent for %s', async (registrationRecovery) => {
+    const getWorker = vi.fn().mockRejectedValue(new ConnectError('missing', Code.NotFound))
+    const connectRunner = vi.fn()
+    const lifecycle = createSshKeyLifecycle({ getWorker, connectRunner })
+    const host = makeHost('h', { generation: 2n, state: SshHostState.CONNECTED, workerId: 'w' })
+    lifecycle.trackAttempt('gw', 'h', undefined, undefined, { registrationRecovery }).commit(host)
+    await flush()
+    expect(connectRunner).not.toHaveBeenCalled()
+    const result = lifecycle.stateOf('gw', 'h')
+    expect(result).toMatchObject({ kind: 'error', host })
+    if (registrationRecovery === 'confirm')
+      expect(result).toMatchObject({ registrationMissing: true })
+    else
+      expect(result).not.toHaveProperty('registrationMissing')
+  })
+
+  it.each(['automatic', 'confirm'] as const)('preserves %s ownership when a different policy joins the same generation', async (registrationRecovery) => {
+    const getWorker = vi.fn().mockRejectedValue(new ConnectError('missing', Code.NotFound))
+    const connectRunner = vi.fn()
+    const lifecycle = createSshKeyLifecycle({ getWorker, connectRunner })
+    const original = lifecycle.trackAttempt('gw', 'h', undefined, undefined, { registrationRecovery })
+    const host = makeHost('h', { generation: 1n })
+    original.commit(host)
+    const replacement = lifecycle.trackAttempt('gw', 'h', undefined, undefined, {
+      registrationRecovery: registrationRecovery === 'automatic'
+        ? 'confirm'
+        : 'automatic',
+    })
+    expect(() => replacement.commit(host)).toThrow(/in progress/)
+    expect(lifecycle.activeAttemptOf('gw', 'h')?.attemptId).toBe(original.attemptId)
+    lifecycle.observeHostUpdate('gw', makeHost('h', { generation: 1n, state: SshHostState.CONNECTED, workerId: 'w' }))
+    await flush()
+    expect(connectRunner).toHaveBeenCalledTimes(registrationRecovery === 'automatic'
+      ? 1
+      : 0)
+    if (registrationRecovery === 'confirm')
+      expect(lifecycle.stateOf('gw', 'h')).toMatchObject({ registrationMissing: true })
+  })
+
+  it.each([
+    'rollback',
+    'clear',
+    'cancel',
+    'success',
+  ])('stops renewing a submitted reset key without revoking on %s', async (end) => {
+    const revoke = vi.fn().mockResolvedValue(undefined)
+    const extend = vi.fn().mockResolvedValue(null)
+    const lifecycle = createSshKeyLifecycle({
+      getWorker: async () => ({}),
+      revokeRegistrationKey: revoke,
+      extendRegistrationKey: extend,
+    })
+    const key = { registrationKey: 'reset-key', expiresAt: Date.now() + 60_000 }
+    const handle = lifecycle.trackAttempt('gw', 'h', key, undefined, { registrationRecovery: 'confirmed' })
+    handle.markResetSubmitted()
+    await vi.advanceTimersByTimeAsync(SSH_KEY_EXTEND_POLL_MS)
+    expect(extend).toHaveBeenCalledExactlyOnceWith('reset-key')
+    if (end === 'clear')
+      lifecycle.clearGateway('gw')
+    else if (end === 'cancel')
+      lifecycle.cancelHost('gw', 'h')
+    else if (end === 'success')
+      handle.commit(makeHost('h', { state: SshHostState.CONNECTED, workerId: 'new' }))
+    else
+      handle.rollback()
+    await flush()
+    expect(lifecycle.activeAttemptOf('gw', 'h')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(extend).toHaveBeenCalledOnce()
+    expect(revoke).not.toHaveBeenCalled()
+  })
+
+  it('retires an older runtime reply even when its numeric generation is higher', async () => {
+    const getWorker = vi.fn().mockResolvedValue({})
+    const lifecycle = createSshKeyLifecycle({ getWorker })
+    const old = makeHost('h', { generation: 9n, state: SshHostState.CONNECTED, workerId: 'old' })
+    const current = makeHost('h', { generation: 1n, state: SshHostState.CONNECTED, workerId: 'new' })
+    old.status!.runtimeId = 'first'
+    current.status!.runtimeId = 'second'
+    lifecycle.trackAttempt('gw', 'h').commit(old, current)
+    await flush()
+    expect(getWorker).not.toHaveBeenCalled()
+    expect(lifecycle.activeAttemptOf('gw', 'h')).toBeUndefined()
+  })
+
+  it('retires a displaced verification when the store accepts a replacement runtime', async () => {
+    const obsoleteLookup = deferred<unknown>()
+    const currentLookup = deferred<unknown>()
+    const getWorker = vi.fn().mockReturnValueOnce(obsoleteLookup.promise).mockReturnValueOnce(currentLookup.promise)
+    const revokeRegistrationKey = vi.fn().mockResolvedValue(undefined)
+    const connectRunner = vi.fn()
+    const lifecycle = createSshKeyLifecycle({ getWorker, revokeRegistrationKey, connectRunner })
+    const store = createSshHostsStore(lifecycle)
+    const old = makeHost('h', { generation: 9n, state: SshHostState.CONNECTED, workerId: 'old' })
+    const current = makeHost('h', { generation: 1n, state: SshHostState.CONNECTED, workerId: 'new' })
+    old.status!.runtimeId = 'first'
+    current.status!.runtimeId = 'second'
+    store.setGatewayHosts('gw', [old])
+    lifecycle.trackAttempt('gw', 'h', {
+      registrationKey: 'old-key',
+      expiresAt: Date.now() + 300_000,
+    }, undefined, { registrationRecovery: 'confirm' }).commit(old)
+    const replacement = lifecycle.trackAttempt('gw', 'h', {
+      registrationKey: 'new-key',
+      expiresAt: Date.now() + 300_000,
+    })
+    store.setGatewayHosts('gw', [current])
+    expect(lifecycle.activeAttemptOf('gw', 'h')?.attemptId).toBe(replacement.attemptId)
+    expect(revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith('old-key')
+
+    obsoleteLookup.reject(new ConnectError('obsolete registration lookup', Code.NotFound))
+    await flush()
+    expect(lifecycle.stateOf('gw', 'h')).toBe('dispatching')
+    expect(connectRunner).not.toHaveBeenCalled()
+
+    replacement.commit(current, store.hostById('gw', 'h'))
+    expect(lifecycle.stateOf('gw', 'h')).toBe('verifying')
+    expect(revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith('old-key')
+    currentLookup.resolve({
+      worker: { online: true },
+    })
+    await flush()
+    expect(lifecycle.stateOf('gw', 'h')).toEqual({ kind: 'verified', workerId: 'new', online: true })
+  })
+
   it('recovers from stale cached knownHubWorkerIds keyless connect via GetWorker NotFound to verified', async () => {
     const getWorker = vi.fn()
       .mockRejectedValueOnce(new ConnectError('missing', Code.NotFound))
@@ -808,6 +933,178 @@ describe('sshKeyLifecycle', () => {
     expect(extendKey).toHaveBeenCalledTimes(2)
 
     lifecycle.resetAll()
+  })
+
+  it.each([
+    'rollback',
+    'join',
+    'replace',
+    'cancel',
+    'clear',
+    'reset',
+    'shared',
+  ])('handles displaced ordinary success on %s', async (action) => {
+    const revoke = vi.fn().mockResolvedValue(undefined)
+    const extend = vi.fn().mockResolvedValue(null)
+    const getWorker = vi.fn().mockResolvedValue({})
+    const lifecycle = createSshKeyLifecycle({ revokeRegistrationKey: revoke, extendRegistrationKey: extend, getWorker })
+    const start = (registrationKey: string) => lifecycle.trackAttempt('gw', 'h', { registrationKey, expiresAt: Date.now() + 60_000 })
+    const first = start('a')
+    const second = start(action === 'shared'
+      ? 'a'
+      : 'b')
+    const connecting = makeHost('h', { generation: 1n })
+    first.commit(connecting)
+    expect(revoke).not.toHaveBeenCalled()
+    if (action === 'replace') {
+      second.commit(makeHost('h', { generation: 2n }))
+      expect(lifecycle.activeAttemptOf('gw', 'h')?.attemptId).toBe(second.attemptId)
+      expect(revoke).toHaveBeenCalledExactlyOnceWith('a')
+      lifecycle.resetAll()
+    }
+    else if (['cancel', 'clear', 'reset'].includes(action)) {
+      if (action === 'cancel')
+        lifecycle.cancelHost('gw', 'h')
+      else if (action === 'clear')
+        lifecycle.clearGateway('gw')
+      else
+        lifecycle.resetAll()
+      second.rollback()
+    }
+    else {
+      if (action === 'join') {
+        second.commit(connecting)
+      }
+      else {
+        const third = start('c')
+        third.rollback()
+        second.rollback()
+      }
+      expect(lifecycle.activeAttemptOf('gw', 'h')).toMatchObject({ attemptId: first.attemptId, phase: 'connecting' })
+      await vi.advanceTimersByTimeAsync(SSH_KEY_EXTEND_POLL_MS)
+      expect(extend).toHaveBeenCalledExactlyOnceWith('a')
+      const connected = makeHost('h', { generation: 1n, state: SshHostState.CONNECTED, workerId: 'w' })
+      lifecycle.observeHostUpdate('gw', connected)
+      lifecycle.observeHostUpdate('gw', connected)
+      await flush()
+      expect(getWorker).toHaveBeenCalledExactlyOnceWith('w')
+      expect(lifecycle.stateOf('gw', 'h')).toEqual({ kind: 'verified', workerId: 'w' })
+    }
+    expect(lifecycle.activeAttemptOf('gw', 'h')).toBeUndefined()
+    const keys = revoke.mock.calls.map(([key]) => key)
+    expect(keys.filter(key => key === 'a')).toHaveLength(1)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it.each([
+    'error',
+    'late',
+    'progress',
+    'worker',
+    'generation',
+    'equivalent',
+    'absent',
+  ])('checks displaced verification against %s', async (change) => {
+    const result = deferred<unknown>()
+    const getWorker = vi.fn().mockReturnValueOnce(result.promise).mockResolvedValue({})
+    const connectRunner = vi.fn()
+    const lifecycle = createSshKeyLifecycle({ getWorker, connectRunner })
+    const host = makeHost('h', { state: SshHostState.CONNECTED, generation: 1n, workerId: 'w' })
+    lifecycle.trackAttempt('gw', 'h').commit(host)
+    const second = lifecycle.trackAttempt('gw', 'h')
+    const latest = makeHost('h', {
+      generation: change === 'generation'
+        ? 2n
+        : 1n,
+      workerId: change === 'worker'
+        ? 'new'
+        : 'w',
+      state: change === 'progress'
+        ? SshHostState.RECONNECTING
+        : ['error', 'late'].includes(change)
+            ? SshHostState.ERROR
+            : SshHostState.CONNECTED,
+    })
+    if (change !== 'late') {
+      if (['progress', 'generation', 'worker'].includes(change))
+        result.reject(new ConnectError('missing', Code.NotFound))
+      else
+        result.resolve({})
+      await flush()
+    }
+    second.rollback(change === 'absent'
+      ? undefined
+      : latest)
+    if (change === 'late')
+      result.reject(new ConnectError('missing', Code.NotFound))
+    await flush()
+    expect(connectRunner).not.toHaveBeenCalled()
+    expect(getWorker).toHaveBeenCalledTimes(change === 'worker'
+      ? 2
+      : 1)
+    const outcome = lifecycle.stateOf('gw', 'h')
+    if (change === 'progress')
+      expect(outcome).toBe('connecting')
+    else if (change === 'generation')
+      expect(lifecycle.activeAttemptOf('gw', 'h')).toBeUndefined()
+    else if (change === 'error' || change === 'late')
+      expect(outcome).toEqual({ kind: 'error', host: latest })
+    else
+      expect(outcome).toEqual({ kind: 'verified', workerId: latest.workerId })
+  })
+
+  it.each(['during replacement', 'after rollback'])('discards a displaced NotFound that finishes %s after a reconnect', async (completion) => {
+    const obsolete = deferred<unknown>()
+    const current = deferred<unknown>()
+    const getWorker = vi.fn().mockReturnValueOnce(obsolete.promise).mockReturnValueOnce(current.promise)
+    const connectRunner = vi.fn()
+    const lifecycle = createSshKeyLifecycle({ getWorker, connectRunner })
+    const store = createSshHostsStore(lifecycle)
+    const connected = makeHost('h', { state: SshHostState.CONNECTED, generation: 1n, workerId: 'w' })
+    store.setGatewayHosts('gw', [connected])
+    lifecycle.trackAttempt('gw', 'h', undefined, undefined, { registrationRecovery: 'confirm' }).commit(connected)
+    const replacement = lifecycle.trackAttempt('gw', 'h')
+    store.setGatewayHosts('gw', [
+      makeHost('h', { state: SshHostState.RECONNECTING, generation: 1n, workerId: 'w' }),
+    ])
+    store.setGatewayHosts('gw', [connected])
+    if (completion === 'during replacement') {
+      obsolete.reject(new ConnectError('obsolete registration lookup', Code.NotFound))
+      await flush()
+    }
+    expect(lifecycle.stateOf('gw', 'h')).toBe('dispatching')
+    expect(getWorker).toHaveBeenCalledExactlyOnceWith('w')
+    replacement.rollback(store.hostById('gw', 'h'))
+    if (completion === 'after rollback')
+      obsolete.reject(new ConnectError('obsolete registration lookup', Code.NotFound))
+    await flush()
+    expect(lifecycle.stateOf('gw', 'h')).toBe('verifying')
+    expect(getWorker.mock.calls).toEqual([
+      ['w'],
+      ['w'],
+    ])
+    current.resolve({
+      worker: { online: true },
+    })
+    await flush()
+    expect(lifecycle.stateOf('gw', 'h')).toEqual({ kind: 'verified', workerId: 'w', online: true })
+    expect(connectRunner).not.toHaveBeenCalled()
+  })
+
+  it('retires superseded generations before commit and during verification', async () => {
+    const lookup = deferred<unknown>()
+    const connectRunner = vi.fn()
+    const getWorker = vi.fn(() => lookup.promise)
+    const lifecycle = createSshKeyLifecycle({ getWorker, connectRunner })
+    const newer = makeHost('h', { state: SshHostState.CONNECTED, generation: 2n, workerId: 'new' })
+    lifecycle.trackAttempt('gw', 'h').commit(makeHost('h', { generation: 1n }), newer)
+    expect(getWorker).not.toHaveBeenCalled()
+    lifecycle.trackAttempt('gw', 'h').commit(makeHost('h', { generation: 1n, state: SshHostState.CONNECTED, workerId: 'old' }))
+    lifecycle.observeHostUpdate('gw', newer)
+    lookup.reject(new ConnectError('missing', Code.NotFound))
+    await flush()
+    expect(getWorker).toHaveBeenCalledExactlyOnceWith('old')
+    expect(connectRunner).not.toHaveBeenCalled()
   })
 
   it('completes a displaced internalRetry commit when a superseding attempt rolls back', () => {

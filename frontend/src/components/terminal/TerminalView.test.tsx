@@ -134,7 +134,9 @@ function makeMockTerminalInstance(): TerminalInstance {
     serializeAddon: {
       serialize: vi.fn(),
     } as any,
-    suppressInput: false,
+    get suppressInput() {
+      return this.pendingSnapshotReplay !== undefined
+    },
     // WebGL-ineligible so the shared pool never tries to attach a real context
     // to this mock during the on-screen effect; the acquire/release wiring is
     // still exercised and spyable.
@@ -922,6 +924,11 @@ describe('TerminalView', () => {
   // the terminal object reference stays stable across the screen update
   // — `<For>` would otherwise unmount + remount on a replaced array
   // entry and re-trigger onMount, masking the regression.
+  // The empty write orders the reset in xterm's queue. Count screen payloads only.
+  function screenWrites(instance: ReturnType<typeof makeMockTerminalInstance>) {
+    return vi.mocked(instance.terminal.write).mock.calls.map(([data]) => data).filter(data => data.length > 0)
+  }
+
   it('applies the screen snapshot when it becomes available after mount', async () => {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
@@ -965,9 +972,8 @@ describe('TerminalView', () => {
     await waitFor(() => {
       expect(instance.terminal.write).toHaveBeenCalled()
     })
-    // The first write should carry the restored payload bytes.
-    const writtenArg = (instance.terminal.write as any).mock.calls[0][0]
-    expect(writtenArg).toBe(initialPayload)
+    expect(screenWrites(instance)).toEqual([initialPayload])
+    expect(instance.terminal.reset).toHaveBeenCalledOnce()
   })
 
   // A ready listener flushes the frames that waited for this instance. The stored
@@ -978,7 +984,7 @@ describe('TerminalView', () => {
     mockCreateTerminalInstance.mockReturnValue(instance)
     const writesAtReady: number[] = []
     const stopListening = addTerminalInstanceReadyListener(() => {
-      writesAtReady.push((instance.terminal.write as any).mock.calls.length)
+      writesAtReady.push(screenWrites(instance).length)
     })
     onTestFinished(stopListening)
 
@@ -1047,7 +1053,7 @@ describe('TerminalView', () => {
     ))
 
     await waitFor(() => {
-      expect(instance.terminal.write).toHaveBeenCalledTimes(1)
+      expect(screenWrites(instance)).toEqual([screen])
     })
 
     // Bump an unrelated field — screen reference is unchanged.
@@ -1056,7 +1062,7 @@ describe('TerminalView', () => {
     // Flush any pending reactive re-runs (microtask + animation frame).
     await Promise.resolve()
     await new Promise(r => requestAnimationFrame(() => r(undefined)))
-    expect(instance.terminal.write).toHaveBeenCalledTimes(1)
+    expect(screenWrites(instance)).toEqual([screen])
   })
 })
 
@@ -1268,7 +1274,7 @@ describe('TerminalView IME wiring', () => {
 
     // A write mid-replay is swallowed by the gate and must stay out of the
     // log — the log is the send-side truth, not the attempt-side.
-    instance.suppressInput = true
+    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
     commit('\uB155')
     expect((window as any).__getActiveTerminalInputLog()).toBe('\uC548!!')
 
@@ -1352,7 +1358,7 @@ describe('TerminalView IME wiring', () => {
     // Snapshot replay must swallow composed input exactly as it swallows
     // ordinary keystrokes, or a reconnect replays the user's typing at the PTY.
     onInput.mockClear()
-    instance.suppressInput = true
+    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
     commit()
     expect(onInput).not.toHaveBeenCalled()
 
@@ -1370,7 +1376,7 @@ describe('TerminalView IME wiring', () => {
     expect(onInput).toHaveBeenCalledTimes(1)
     expect(onInput.mock.calls[0]?.[0]).toBe('term-ime-sendgate')
 
-    instance.suppressInput = true
+    instance.pendingSnapshotReplay = Symbol('terminal snapshot replay')
     instance.sendInput!(new TextEncoder().encode('\x05'))
     expect(onInput).toHaveBeenCalledTimes(1)
 

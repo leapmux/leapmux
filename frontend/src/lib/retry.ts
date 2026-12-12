@@ -88,6 +88,8 @@ export interface ExponentialBackoff<K> {
    * the scheduler would drift from the one the backoff actually advances.
    */
   attemptCount: (key: K) => number
+  /** Cancel the timer but preserve the retry streak. */
+  cancelTimer: (key: K) => void
   /**
    * Cancel `key`'s pending timer (if any) and forget its last delay so
    * the next `schedule(key, …)` restarts at `initialMs`. Idempotent.
@@ -108,7 +110,7 @@ export interface ExponentialBackoff<K> {
   peekNextDelay: (key: K) => number | null
 }
 
-export function createExponentialBackoff<K>(opts: ExponentialBackoffOpts): ExponentialBackoff<K> {
+export function createExponentialBackoff<K>(opts: ExponentialBackoffOpts, onPendingChange?: (key: K, pending: boolean) => void): ExponentialBackoff<K> {
   const { initialMs, maxMs, maxAttempts } = opts
   const multiplier = opts.multiplier ?? 2
   const jitterFactor = opts.jitterFactor ?? 0.2
@@ -147,12 +149,17 @@ export function createExponentialBackoff<K>(opts: ExponentialBackoffOpts): Expon
     return Math.max(0, base + offset)
   }
 
-  const reset = (key: K): void => {
+  const cancelTimer = (key: K): void => {
     const t = timers.get(key)
     if (t !== undefined) {
       clearTimeout(t)
       timers.delete(key)
+      onPendingChange?.(key, false)
     }
+  }
+
+  const reset = (key: K): void => {
+    cancelTimer(key)
     lastBaseDelays.delete(key)
     attempts.delete(key)
   }
@@ -170,19 +177,21 @@ export function createExponentialBackoff<K>(opts: ExponentialBackoffOpts): Expon
       // Clear the slot before firing so `fire` can re-schedule from
       // inside itself without tripping the "already pending" guard.
       timers.delete(key)
+      onPendingChange?.(key, false)
       fire()
     }, delay)
     timers.set(key, t)
+    onPendingChange?.(key, true)
     return delay
   }
 
   return {
     schedule,
+    cancelTimer,
     reset,
     cancelAll() {
-      for (const t of timers.values())
-        clearTimeout(t)
-      timers.clear()
+      for (const key of timers.keys())
+        cancelTimer(key)
       lastBaseDelays.clear()
       attempts.clear()
     },

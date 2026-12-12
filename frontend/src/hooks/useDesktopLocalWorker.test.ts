@@ -73,6 +73,7 @@ beforeEach(() => {
     state: 'disabled',
     workerId: '',
     errorMessage: '',
+    instanceId: '',
     resetEpoch: 0,
   } satisfies LocalWorkerStatus)
 })
@@ -114,6 +115,7 @@ describe('useDesktopLocalWorker', () => {
         state: 'connected',
         workerId: 'wrk-local-1',
         errorMessage: '',
+        instanceId: 'run-1',
         resetEpoch: 1,
       } satisfies LocalWorkerStatus)
       setUser({ id: 'u-1' })

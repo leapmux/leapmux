@@ -17,10 +17,10 @@ import { basename, join } from 'node:path'
 import { expect } from '@playwright/test'
 import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { test } from './fixtures'
-import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
 import { quotePosixShellArgument } from './helpers/shellArguments'
 import { waitForTerminalText } from './helpers/terminal'
-import { openNewTerminalDialog, tabById, workspaceRow } from './helpers/ui'
+import { openNewTerminalDialog, tabById, terminalTabs, workspaceRow } from './helpers/ui'
 import { waitForTerminalExitViaAPI } from './helpers/workerTabs'
 
 /** The result of `terminal open`. */
@@ -49,6 +49,32 @@ interface TerminalRecord {
 }
 
 test.describe('control CLI terminals', () => {
+  test('attaches worker shell to a new tab, returns the shell exit code and closes the tab', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const tabs = terminalTabs(page)
+    await expect(tabs).toHaveCount(0)
+    const shell = spawnCLILive(cli, [
+      'worker',
+      'shell',
+      leapmuxServer.workerId,
+      '--workspace',
+      authenticatedEmptyWorkspace.workspaceId,
+      '--command',
+      'echo WORKER_SHELL_READY',
+    ])
+    try {
+      await expect(tabs).toHaveCount(1)
+      await expect.poll(shell.stdout).toContain('WORKER_SHELL_READY')
+      shell.child.stdin!.write('exit 7\r')
+      const exit = await shell.finished
+      expect(exit, shell.stderr()).toEqual({ code: 7, signal: null })
+      await expect(tabs).toHaveCount(0)
+    }
+    finally {
+      await shell.stop()
+    }
+  })
+
   test('lists installed Nushell and Elvish in the CLI and terminal picker', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const installed = [
       { name: 'nu', version: '--version' },

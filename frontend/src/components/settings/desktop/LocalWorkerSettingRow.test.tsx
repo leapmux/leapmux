@@ -84,6 +84,7 @@ beforeEach(() => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     }
     setMockStatus(status)
@@ -113,6 +114,7 @@ describe('LocalWorkerSettingRow', () => {
         state: 'starting',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }
       setMockStatus(next)
@@ -138,6 +140,7 @@ describe('LocalWorkerSettingRow', () => {
       state: 'connected',
       workerId: 'wrk_01J9',
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
     await waitFor(() => {
@@ -153,6 +156,7 @@ describe('LocalWorkerSettingRow', () => {
         state: 'connected',
         workerId: 'wrk_01J9',
         errorMessage: '',
+        instanceId: 'run-1',
         resetEpoch: 1,
       }
       setMockStatus(next)
@@ -179,6 +183,7 @@ describe('LocalWorkerSettingRow', () => {
         state: 'disabled',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }
       setMockStatus(next)
@@ -221,6 +226,7 @@ describe('LocalWorkerSettingRow', () => {
       state: 'connected',
       workerId: 'wrk_live',
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
     await waitFor(() => {
@@ -245,6 +251,7 @@ describe('LocalWorkerSettingRow', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 2,
     })
     await waitFor(() => {

@@ -317,7 +317,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, lifecycle.ProcessRunning, obs.Process.State)
 
-		// 2. Direct mode with changed HubURL stops running Worker, updates state.json HubURL,
+		// 2. Direct mode with changed HubURL stops running Worker, updates credentials.json HubURL,
 		// spawns new Worker, and waits for lifecycle.Observe(ProcessRunning).
 		directEnv := BootstrapEnvelope{
 			HubKey:        hubKey,
@@ -451,7 +451,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		_, statEphem := os.Stat(ephemDir)
 		assert.True(t, errors.Is(statEphem, os.ErrNotExist), "ephemeral/<run-id> must be removed on disconnect")
 		_, statPersistent := os.Stat(wcfg.StatePath())
-		assert.NoError(t, statPersistent, "persistent hubs/<hub_key>/state.json must stay untouched")
+		assert.NoError(t, statPersistent, "persistent hubs/<hub_key>/credentials.json must stay untouched")
 	})
 
 	t.Run("handles detached startup wait, registration cancel, draining lock, and concurrent bridges", func(t *testing.T) {
@@ -549,7 +549,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		assert.ErrorIs(t, <-regCanceled, context.Canceled)
 		assert.Error(t, <-doneB)
 
-		// C. Draining Worker holding runtime.lock while state.json is absent is
+		// C. Draining Worker holding runtime.lock while credentials.json is absent is
 		// stopped and awaited cleanly before registration & respawn.
 		hubKeyC := "cccc111122223333"
 		dirC, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKeyC})
@@ -558,7 +558,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		drainingCmd := helperWorkerCommand(t)(dirC, "", "", "")
 		require.NoError(t, drainingCmd.Start())
 		require.NoError(t, waitForSpawnedWorkerReady(drainingCmd, dirC, 10*time.Second, false))
-		// Note: state.json is absent while drainingCmd holds runtime.lock + DirectoryLease!
+		// Note: credentials.json is absent while drainingCmd holds runtime.lock + DirectoryLease!
 		envC, err := json.Marshal(BootstrapEnvelope{
 			HubKey:          hubKeyC,
 			RegistrationKey: "k-c",
@@ -581,8 +581,8 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		_, err = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dirC)
 		require.NoError(t, err)
 
-		// D. Two overlapping bridges racing initial registration when state.json
-		// is absent: exactly ONE registers, the second reuses state.json cleanly
+		// D. Two overlapping bridges racing initial registration when credentials.json
+		// is absent: exactly ONE registers, the second reuses credentials.json cleanly
 		// without duplicating or timing out!
 		hubKeyD := "dddd111122223333"
 		dirD, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKeyD})
@@ -700,7 +700,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		_, err = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dirE)
 		require.NoError(t, err)
-		assert.True(t, replies[0].ReusedState != replies[1].ReusedState, "one bridge must register fresh and the peer must reuse state.json")
+		assert.True(t, replies[0].ReusedState != replies[1].ReusedState, "one bridge must register fresh and the peer must reuse credentials.json")
 		_, err = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dirD)
 		require.NoError(t, err)
 	})
@@ -723,7 +723,7 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		assert.NotContains(t, argsNoName, "--name")
 	})
 
-	t.Run("ensureRemoteRegistration rejects ResetStaleRegistration with empty RegistrationKey without stopping Worker or clearing state.json", func(t *testing.T) {
+	t.Run("registration rejects ResetStaleRegistration with empty RegistrationKey without stopping Worker or clearing credentials.json", func(t *testing.T) {
 		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -733,7 +733,7 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, os.MkdirAll(dataDir, 0o700))
 
-		// Seed valid state.json and start a live helper Worker holding runtime.lock.
+		// Seed valid credentials.json and start a live helper Worker holding runtime.lock.
 		wcfg := &workerconfig.Config{DataDir: dataDir}
 		origState := &workerconfig.State{
 			HubURL:    "https://hub.example.test",
@@ -765,7 +765,7 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		require.Error(t, runErr)
 		assert.Contains(t, runErr.Error(), "reset_stale_registration")
 
-		// Remote Worker MUST still be running and state.json MUST remain intact.
+		// Remote Worker MUST still be running and credentials.json MUST remain intact.
 		obs, obsErr := lifecycle.Observe(context.Background(), dataDir)
 		require.NoError(t, obsErr)
 		assert.Equal(t, lifecycle.ProcessRunning, obs.Process.State)
@@ -775,7 +775,7 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		assert.Equal(t, "wrk-healthy", gotState.WorkerID)
 	})
 
-	t.Run("bridge and direct modes emit registration_required when state.json and RegistrationKey are absent", func(t *testing.T) {
+	t.Run("bridge and direct modes emit registration_required when credentials.json and RegistrationKey are absent", func(t *testing.T) {
 		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -1310,6 +1310,61 @@ func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
 	})
 }
 
+func TestConfirmedResetPreservesReplacement(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, mode := range []BridgeTransportMode{BridgeTransportDirect, BridgeTransportBridge} {
+		t.Run(string(mode), func(t *testing.T) {
+			env := BootstrapEnvelope{
+				HubKey:                 "aabbccddee991122",
+				TransportMode:          mode,
+				DirectHubURL:           "https://hub.example.test",
+				RegistrationKey:        "fresh",
+				ResetStaleRegistration: true,
+				ExpectedResetWorkerID:  "original",
+			}
+			dir, err := RemoteDataDirPath(env)
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(dir, 0o700))
+			cfg := &workerconfig.Config{DataDir: dir}
+			state := &workerconfig.State{WorkerID: "replacement", AuthToken: "token", HubURL: env.DirectHubURL}
+			require.NoError(t, cfg.SaveState(state))
+			socketDir, socket, err := BridgeSocketPath(env.HubKey)
+			require.NoError(t, err)
+			_, cleanup, err := bindAndSwapBridgeSocket(t.Context(), socketDir, socket)
+			require.NoError(t, err)
+			defer cleanup()
+			before, err := os.Stat(socket)
+			require.NoError(t, err)
+			cmd := helperWorkerCommand(t)(dir, "", "", "")
+			require.NoError(t, cmd.Start())
+			defer func() {
+				// waitForSpawnedWorkerReady already owns cmd.Wait.
+				_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dir)
+			}()
+			require.NoError(t, waitForSpawnedWorkerReady(cmd, dir, 10*time.Second, false))
+			raw, err := json.Marshal(env)
+			require.NoError(t, err)
+			request := append(raw, '\n')
+			err = RunRemoteBridge(t.Context(), bytes.NewReader(request), io.Discard, RemoteBridgeOptions{
+				RegisterFunc: func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return nil, errors.New("unexpected registration")
+				},
+			})
+			assert.ErrorIs(t, err, ErrResetTargetChanged)
+			observed, err := lifecycle.Observe(t.Context(), dir)
+			require.NoError(t, err)
+			assert.Equal(t, lifecycle.ProcessRunning, observed.Process.State)
+			after, err := os.Stat(socket)
+			require.NoError(t, err)
+			assert.True(t, os.SameFile(before, after))
+			current, err := cfg.LoadState()
+			require.NoError(t, err)
+			assert.Equal(t, state, current)
+		})
+	}
+}
+
 func TestRunRemoteBridgeRejectsUnsupportedEncryptionModeBeforeReset(t *testing.T) {
 	lifecycletest.IsolateRuntimeDir(t)
 	dir := filepath.Join(t.TempDir(), "not-created")
@@ -1372,7 +1427,8 @@ func TestRunRemoteBridgeRejectsEphemeralDirect(t *testing.T) {
 }
 
 func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
-	t.Run("bridge mode handles ErrRegistrationRequired retry_register and post-start stale reset retry_register with Seq echo on one process", func(t *testing.T) {
+	checkBridgeReset := func(t *testing.T, confirmed bool) {
+		t.Helper()
 		lifecycletest.IsolateRuntimeDir(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -1391,6 +1447,17 @@ func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 		t.Cleanup(func() {
 			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
 		})
+
+		if confirmed {
+			cfg := &workerconfig.Config{DataDir: dataDir}
+			require.NoError(t, os.MkdirAll(dataDir, 0o700))
+			require.NoError(t, cfg.SaveState(&workerconfig.State{
+				WorkerID: "old", HubURL: "https://hub.example.test", AuthToken: "old-token",
+			}))
+			env.ExpectedResetWorkerID = "old"
+			env.ResetStaleRegistration = true
+			env.RegistrationKey = "key1"
+		}
 
 		var regCount atomic.Int32
 		inR, inW := io.Pipe()
@@ -1444,55 +1511,64 @@ func TestRunRemoteBridgeInBandRetryRegisterBridgeAndDirect(t *testing.T) {
 			clientMux.Wait()
 		})
 
-		// 1. Keyless initial attempt emits registration_required with AwaitingRetry=true, Seq=0.
-		ev1 := <-eventsCh
-		assert.Equal(t, BridgeEventError, ev1.Event)
-		assert.Equal(t, BridgeErrorRegistrationRequired, ev1.ErrorCode)
-		assert.True(t, ev1.AwaitingRetry)
-		assert.Equal(t, uint64(0), ev1.Seq)
+		var firstSeq uint64
+		if !confirmed {
+			firstSeq = 1
+			// 1. Keyless initial attempt emits registration_required with AwaitingRetry=true, Seq=0.
+			ev1 := <-eventsCh
+			assert.Equal(t, BridgeEventError, ev1.Event)
+			assert.Equal(t, BridgeErrorRegistrationRequired, ev1.ErrorCode)
+			assert.True(t, ev1.AwaitingRetry)
+			assert.Equal(t, uint64(0), ev1.Seq)
 
-		// 2. Send in-band retry_register with Seq=1; bridge registers and starts Worker on same process.
-		cmd1, _ := json.Marshal(BridgeControlCommand{
-			Command:         BridgeCmdRetryRegister,
-			RegistrationKey: "key1",
-			Seq:             1,
-		})
-		require.NoError(t, clientMux.SendControl(cmd1))
-
+			// 2. Send in-band retry_register with Seq=1; bridge registers and starts Worker on same process.
+			cmd1, _ := json.Marshal(BridgeControlCommand{
+				Command:         BridgeCmdRetryRegister,
+				RegistrationKey: "key1",
+				Seq:             1,
+			})
+			require.NoError(t, clientMux.SendControl(cmd1))
+		}
 		evReg1 := <-eventsCh
 		assert.Equal(t, BridgeEventRegistered, evReg1.Event)
 		assert.Equal(t, "wrk-ib-1-key1", evReg1.WorkerID)
-		assert.Equal(t, uint64(1), evReg1.Seq)
+		assert.Equal(t, firstSeq, evReg1.Seq)
 
 		evStart1 := <-eventsCh
 		assert.Equal(t, BridgeEventWorkerStarted, evStart1.Event)
 		assert.Equal(t, "wrk-ib-1-key1", evStart1.WorkerID)
-		assert.Equal(t, uint64(1), evStart1.Seq)
+		assert.Equal(t, firstSeq, evStart1.Seq)
 
-		// 3. Send post-start stale reset retry_register with Seq=2; liveness monitor
+		// Send a new post-start reset request. The liveness monitor
 		// must be canceled and joined before stopping the stale Worker (zero spurious worker_deleted).
 		cmd2, _ := json.Marshal(BridgeControlCommand{
 			Command:                BridgeCmdRetryRegister,
 			RegistrationKey:        "key2",
 			ResetStaleRegistration: true,
-			Seq:                    2,
+			Seq:                    firstSeq + 1,
 		})
 		require.NoError(t, clientMux.SendControl(cmd2))
 
 		evReg2 := <-eventsCh
-		assert.Equal(t, BridgeEventRegistered, evReg2.Event)
+		require.Equal(t, BridgeEventRegistered, evReg2.Event, evReg2.Message)
 		assert.Equal(t, "wrk-ib-2-key2", evReg2.WorkerID)
-		assert.Equal(t, uint64(2), evReg2.Seq)
+		assert.Equal(t, firstSeq+1, evReg2.Seq)
 
 		evStart2 := <-eventsCh
 		assert.Equal(t, BridgeEventWorkerStarted, evStart2.Event)
 		assert.Equal(t, "wrk-ib-2-key2", evStart2.WorkerID)
-		assert.Equal(t, uint64(2), evStart2.Seq)
+		assert.Equal(t, firstSeq+1, evStart2.Seq)
 
 		_ = clientMux.Close()
 		_ = inW.Close()
 		clientMux.Wait()
 		require.NoError(t, <-bridgeDone)
+	}
+	t.Run("bridge mode handles ErrRegistrationRequired retry_register and post-start stale reset retry_register with Seq echo on one process", func(t *testing.T) {
+		checkBridgeReset(t, false)
+	})
+	t.Run("post-start reset uses the Worker registered by the confirmed reset", func(t *testing.T) {
+		checkBridgeReset(t, true)
 	})
 
 	t.Run("direct mode handles AwaitingRetry and AwaitingAck proceed/retry_register in-band on one process", func(t *testing.T) {

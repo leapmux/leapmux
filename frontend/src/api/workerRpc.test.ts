@@ -124,6 +124,14 @@ describe('callWorker retries an Unavailable reply', () => {
     expect(callWorkerMock).toHaveBeenCalledOnce()
   })
 
+  it('passes the synchronous send guard to the channel manager', async () => {
+    const { workerSshHost } = await import('./workerRpc')
+    const assertBeforeSend = vi.fn()
+    callWorkerMock.mockResolvedValueOnce({})
+    await workerSshHost.connectSshHost('gw', { id: 'h' }, { assertBeforeSend })
+    expect(callWorkerMock.mock.calls[0]?.[3]).toMatchObject({ assertBeforeSend })
+  })
+
   it('passes waitWhileConnected to the channel manager', async () => {
     const { workerGit } = await import('./workerRpc')
     callWorkerMock.mockResolvedValue({})

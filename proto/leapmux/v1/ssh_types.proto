@@ -73,7 +73,7 @@ enum SshErrorCode {
   SSH_ERROR_CODE_REGISTRATION_FAILED = 9;
   SSH_ERROR_CODE_BRIDGE_DISCONNECTED = 10;
   SSH_ERROR_CODE_TIMEOUT = 11;
-  // Remote state.json is missing or revoked on the Hub and no registration key
+  // Remote credentials.json is missing or revoked on the Hub and no registration key
   // was supplied (for example, during unattended auto-connect or reconnect).
   SSH_ERROR_CODE_REGISTRATION_REQUIRED = 12;
   // Interactive SSH sign-in is required on the local Desktop gateway.
@@ -137,6 +137,7 @@ message SshHostStatus {
   int64 next_retry_at_ms = 13;
   // Monotonic per-host attempt generation stamped by sshworker.Supervisor.
   uint64 generation = 14;
+  string runtime_id = 15;
 }
 
 // SshHost is a saved SSH host record paired with its live status and linked Worker ID.

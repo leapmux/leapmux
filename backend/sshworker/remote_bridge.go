@@ -100,6 +100,7 @@ type BootstrapEnvelope struct {
 	Ephemeral              bool                `json:"ephemeral,omitempty"`
 	EphemeralRunID         string              `json:"ephemeral_run_id,omitempty"`
 	StopWorker             bool                `json:"stop_worker,omitempty"`
+	ExpectedResetWorkerID  string              `json:"expected_reset_worker_id,omitempty"`
 	ResetStaleRegistration bool                `json:"reset_stale_registration,omitempty"`
 	AwaitRegistrationAck   bool                `json:"await_registration_ack,omitempty"`
 	AwaitRegistrationRetry bool                `json:"await_registration_retry,omitempty"`
@@ -134,6 +135,17 @@ type BridgeControlCommand struct {
 	RegistrationKey        string `json:"registration_key,omitempty"`
 	ResetStaleRegistration bool   `json:"reset_stale_registration,omitempty"`
 	Seq                    uint64 `json:"seq,omitempty"`
+}
+
+// An in-band retry concerns the registration the bridge just reported.
+// The original confirmation belongs only to the initial bootstrap.
+func (env *BootstrapEnvelope) applyRegistrationRetry(cmd BridgeControlCommand, state *workerconfig.State) {
+	env.RegistrationKey = cmd.RegistrationKey
+	env.ResetStaleRegistration = cmd.ResetStaleRegistration
+	env.ExpectedResetWorkerID = ""
+	if cmd.ResetStaleRegistration && state != nil {
+		env.ExpectedResetWorkerID = state.WorkerID
+	}
 }
 
 // BridgeControlEvent is a JSON payload carried on mux FrameControl (StreamID 0)
@@ -406,11 +418,29 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 		})
 	}
 
+	registration := remoteRegistration{register: registerFn}
+	if env.ExpectedResetWorkerID != "" {
+		if !env.ResetStaleRegistration || strings.TrimSpace(env.RegistrationKey) == "" {
+			return writeSingleShotIfNeeded(env, stdout, errors.New("a confirmed reset requires a registration key and a reset request"))
+		}
+		// A fresh bridge replaces the socket before registration. Verify
+		// the target under the operation lock before replacing that socket.
+		release, err := acquireOperationLockWithRetry(ctx, canonicalDir)
+		if err != nil {
+			return writeSingleShotIfNeeded(env, stdout, err)
+		}
+		registration.releaseReset = sync.OnceFunc(release)
+		defer registration.releaseReset()
+		if err := checkResetWorker(&workerconfig.Config{DataDir: canonicalDir}, env.ExpectedResetWorkerID); err != nil {
+			return writeSingleShotIfNeeded(env, stdout, err)
+		}
+	}
+
 	switch env.TransportMode {
 	case BridgeTransportBridge:
-		return runBridgeMode(ctx, br, stdinCloser, stdinNonPollableFile, stdout, env, canonicalDir, paths, opts, registerFn)
+		return runBridgeMode(ctx, br, stdinCloser, stdinNonPollableFile, stdout, env, canonicalDir, paths, opts, &registration)
 	case BridgeTransportDirect:
-		return runDirectMode(ctx, br, stdout, env, canonicalDir, paths, opts, registerFn)
+		return runDirectMode(ctx, br, stdout, env, canonicalDir, paths, opts, &registration)
 	}
 	return fmt.Errorf("unsupported transport_mode %q", env.TransportMode)
 }
@@ -453,7 +483,7 @@ func runDirectMode(
 	dataDir string,
 	paths lifecycle.Paths,
 	opts RemoteBridgeOptions,
-	registerFn func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error),
+	registration *remoteRegistration,
 ) error {
 	if strings.TrimSpace(env.DirectHubURL) == "" {
 		err := errors.New("direct_hub_url is required in direct transport mode")
@@ -504,7 +534,7 @@ func runDirectMode(
 		err         error
 	)
 	for {
-		state, reusedState, unusedKey, err = ensureRemoteRegistration(ctx, env, dataDir, paths, env.DirectHubURL, opts, registerFn)
+		state, reusedState, unusedKey, err = registration.ensure(ctx, env, dataDir, paths, env.DirectHubURL, opts)
 		if err != nil {
 			if env.AwaitRegistrationRetry && errors.Is(err, ErrRegistrationRequired) {
 				_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
@@ -517,8 +547,7 @@ func runDirectMode(
 				if !ok || cmd.Command != BridgeCmdRetryRegister {
 					return err
 				}
-				env.RegistrationKey = cmd.RegistrationKey
-				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.applyRegistrationRetry(cmd, state)
 				env.AwaitRegistrationRetry = false
 				continue
 			}
@@ -545,8 +574,7 @@ func runDirectMode(
 				return errors.New("timed out or closed while awaiting direct registration acknowledgement")
 			}
 			if cmd.Command == BridgeCmdRetryRegister {
-				env.RegistrationKey = cmd.RegistrationKey
-				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.applyRegistrationRetry(cmd, state)
 				env.AwaitRegistrationAck = false
 				env.AwaitRegistrationRetry = false
 				continue
@@ -591,7 +619,7 @@ func runBridgeMode(
 	dataDir string,
 	paths lifecycle.Paths,
 	opts RemoteBridgeOptions,
-	registerFn func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error),
+	registration *remoteRegistration,
 ) error {
 	socketDir, socketPath, err := BridgeSocketPath(env.HubKey)
 	if err != nil {
@@ -717,7 +745,7 @@ func runBridgeMode(
 		unusedKey   bool
 	)
 	for {
-		state, reusedState, unusedKey, err = ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
+		state, reusedState, unusedKey, err = registration.ensure(muxCtx, env, dataDir, paths, targetHubURL, opts)
 		if err != nil {
 			if env.AwaitRegistrationRetry && errors.Is(err, ErrRegistrationRequired) {
 				sendEvent(BridgeControlEvent{
@@ -733,8 +761,7 @@ func runBridgeMode(
 					return err
 				}
 				currentSeq = cmd.Seq
-				env.RegistrationKey = cmd.RegistrationKey
-				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.applyRegistrationRetry(cmd, state)
 				env.AwaitRegistrationRetry = false
 				continue
 			}
@@ -764,8 +791,7 @@ func runBridgeMode(
 			}
 			if cmd.Command == BridgeCmdRetryRegister {
 				currentSeq = cmd.Seq
-				env.RegistrationKey = cmd.RegistrationKey
-				env.ResetStaleRegistration = cmd.ResetStaleRegistration
+				env.applyRegistrationRetry(cmd, state)
 				env.AwaitRegistrationRetry = false
 				continue
 			}
@@ -822,7 +848,7 @@ func runBridgeMode(
 
 	// Monitor Worker liveness on a per-run cancelable sub-context so a
 	// post-start in-band `retry_register` can cancel and join it BEFORE
-	// stopping the stale Worker and clearing state.json.
+	// stopping the stale Worker and clearing credentials.json.
 	livenessCancel, livenessDone := startLivenessMonitor(currentSeq)
 
 	// Serve muxed streams and post-start in-band `retry_register` commands
@@ -842,10 +868,9 @@ func runBridgeMode(
 			<-livenessDone
 
 			currentSeq = cmd.Seq
-			env.RegistrationKey = cmd.RegistrationKey
-			env.ResetStaleRegistration = cmd.ResetStaleRegistration
+			env.applyRegistrationRetry(cmd, state)
 
-			newState, newReused, newUnused, retryErr := ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
+			newState, newReused, newUnused, retryErr := registration.ensure(muxCtx, env, dataDir, paths, targetHubURL, opts)
 			if retryErr != nil {
 				sendEvent(BridgeControlEvent{
 					Event:     BridgeEventError,
@@ -1023,28 +1048,57 @@ func serveBridgeAcceptLoop(ctx context.Context, ln net.Listener, sess *mux.Sessi
 	}
 }
 
-// ensureRemoteRegistration handles reset_stale_registration, HubURL switch,
-// concurrent bridge lock contention (OperationLock -> AcquireDirectory),
-// draining-Worker waits when state.json is absent, and pending-registration.json
-// recovery/replacement. Both locks are ALWAYS released before returning!
-func ensureRemoteRegistration(
+type remoteRegistration struct {
+	register     func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error)
+	releaseReset func()
+}
+
+func checkResetWorker(cfg *workerconfig.Config, expected string) error {
+	state, err := cfg.LoadState()
+	if err != nil {
+		return fmt.Errorf("read credentials before registration reset: %w", err)
+	}
+	if state == nil || state.WorkerID != expected {
+		return ErrResetTargetChanged
+	}
+	return nil
+}
+
+// ensure handles registration resets, Hub URL changes, draining Workers
+// and recovery or replacement of pending-registration.json. It holds the
+// directory lease and operation lock through registration and releases
+// both before returning. Confirmed resets lock before socket setup.
+func (r *remoteRegistration) ensure(
 	ctx context.Context,
 	env BootstrapEnvelope,
 	dataDir string,
 	paths lifecycle.Paths,
 	targetHubURL string,
 	opts RemoteBridgeOptions,
-	registerFn func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error),
 ) (state *workerconfig.State, reusedState bool, unusedRegKey bool, err error) {
 	wcfg := &workerconfig.Config{DataDir: dataDir}
 	targetHubURL = strings.TrimSpace(targetHubURL)
 
 	// Explicit stale-registration reset: validate registration_key BEFORE
-	// stopping any running Worker or clearing state.json so a malformed request
+	// stopping any running Worker or clearing credentials.json so a malformed request
 	// cannot disrupt a healthy remote Worker.
 	if env.ResetStaleRegistration {
 		if strings.TrimSpace(env.RegistrationKey) == "" {
 			return nil, false, false, errors.New("reset_stale_registration requires a non-empty registration_key")
+		}
+		release := r.releaseReset
+		r.releaseReset = nil
+		if release == nil {
+			release, err = acquireOperationLockWithRetry(ctx, dataDir)
+			if err != nil {
+				return nil, false, false, err
+			}
+		}
+		defer release()
+		if env.ExpectedResetWorkerID != "" {
+			if err := checkResetWorker(wcfg, env.ExpectedResetWorkerID); err != nil {
+				return nil, false, false, err
+			}
 		}
 		stopCtx, stopCancel := context.WithTimeout(ctx, opts.StopTimeout)
 		_, stopErr := lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
@@ -1052,35 +1106,30 @@ func ensureRemoteRegistration(
 		if stopErr != nil {
 			return nil, false, false, fmt.Errorf("stop worker before stale registration reset: %w", stopErr)
 		}
-		releaseLocks, _, err := acquireStateLocks(ctx, nil, dataDir, paths, "", opts.StopTimeout)
+		owner := lifecycle.NewDirectoryOwner(lifecycle.RoleWorker, dataDir)
+		lease, err := lifecycle.AcquireDirectory(owner, lifecycle.RoleWorker, dataDir)
 		if err != nil {
 			return nil, false, false, err
 		}
-		clearErr := workerconfig.ClearRegistration(wcfg)
-		releaseLocks()
-		if clearErr != nil {
-			return nil, false, false, fmt.Errorf("clear stale registration: %w", clearErr)
+		defer func() { _ = lease.Close() }()
+		if env.ExpectedResetWorkerID != "" {
+			if err := checkResetWorker(wcfg, env.ExpectedResetWorkerID); err != nil {
+				return nil, false, false, err
+			}
 		}
+		if err := workerconfig.ClearRegistration(wcfg); err != nil {
+			return nil, false, false, fmt.Errorf("clear stale registration: %w", err)
+		}
+	} else {
+		releaseLocks, reused, err := acquireStateLocks(ctx, wcfg, dataDir, paths, targetHubURL, opts.StopTimeout)
+		if err != nil {
+			return nil, false, false, err
+		}
+		if reused != nil {
+			return reused, true, true, nil
+		}
+		defer releaseLocks()
 	}
-
-	// Fast path: if state.json already exists with the matching HubURL, reuse
-	// it immediately without contending on AcquireDirectory against a live Worker.
-	if existing, loadErr := wcfg.LoadState(); loadErr == nil && existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
-		return existing, true, true, nil
-	} else if loadErr != nil {
-		return nil, false, false, fmt.Errorf("load credentials.json: %w", loadErr)
-	}
-
-	// Acquire OperationLock -> AcquireDirectory (matching lifecycle_native.go)
-	// with contention retry and peer-reuse re-check.
-	releaseLocks, reused, err := acquireStateLocks(ctx, wcfg, dataDir, paths, targetHubURL, opts.StopTimeout)
-	if err != nil {
-		return nil, false, false, err
-	}
-	if reused != nil {
-		return reused, true, true, nil
-	}
-	defer releaseLocks()
 
 	endpoint, err := hubtransport.New(targetHubURL)
 	if err != nil {
@@ -1108,7 +1157,7 @@ func ensureRemoteRegistration(
 			}
 			return regKey, nil
 		},
-		Register: registerFn,
+		Register: r.register,
 	})
 	if err != nil {
 		return nil, false, false, err
@@ -1126,11 +1175,9 @@ func stopRunningWorkerIfHeld(ctx context.Context, dataDir string, paths lifecycl
 	}
 }
 
-// acquireStateLocks acquires OperationLock then AcquireDirectory with capped
-// backoff on ErrOperationInUse and ErrDirectoryInUse, always releasing any
-// held lock before sleeping. When wcfg != nil and targetHubURL != "", it
-// re-checks state.json before acquiring locks and on ErrDirectoryInUse so a
-// peer bridge that just finished registering is reused immediately.
+// acquireStateLocks checks for a peer registration before each attempt.
+// Always take the operation lock before the directory lease and release
+// it before waiting for a busy directory.
 func acquireStateLocks(
 	ctx context.Context,
 	wcfg *workerconfig.Config,
@@ -1141,27 +1188,21 @@ func acquireStateLocks(
 ) (release func(), reused *workerconfig.State, err error) {
 	owner := lifecycle.NewDirectoryOwner(lifecycle.RoleWorker, dataDir)
 	bo := backoffutil.NewBackoff(25*time.Millisecond, 500*time.Millisecond, 0)
-	allowReuse := wcfg != nil && targetHubURL != ""
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
 
-		if allowReuse {
-			existing, loadErr := wcfg.LoadState()
-			if loadErr != nil {
-				return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
-			}
-			if existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
-				return nil, existing, nil
-			}
+		// Reuse matching credentials without contending with the running Worker.
+		existing, loadErr := wcfg.LoadState()
+		if loadErr != nil {
+			return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
 		}
-		stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
+		if existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
+			return nil, existing, nil
+		}
 
-		// Always acquire OperationLock BEFORE AcquireDirectory (matching
-		// lifecycle_native.go) and release OperationLock before sleeping on
-		// ErrDirectoryInUse.
 		opRelease, opErr := lifecycle.OperationLock(dataDir)
 		if opErr != nil {
 			if errors.Is(opErr, lifecycle.ErrOperationInUse) {
@@ -1173,16 +1214,22 @@ func acquireStateLocks(
 			return nil, nil, opErr
 		}
 
+		// A peer may have registered between the first read and the lock.
+		// Recheck before stopping a Worker that now has usable credentials.
+		peer, loadErr := wcfg.LoadState()
+		if loadErr != nil {
+			opRelease()
+			return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
+		}
+		if peer != nil && peer.Registered() && huburl.Same(peer.HubURL, targetHubURL) {
+			opRelease()
+			return nil, peer, nil
+		}
+		stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
 		lease, leaseErr := lifecycle.AcquireDirectory(owner, lifecycle.RoleWorker, dataDir)
 		if leaseErr != nil {
 			opRelease()
 			if errors.Is(leaseErr, lifecycle.ErrDirectoryInUse) {
-				if allowReuse {
-					if peerState, sErr := wcfg.LoadState(); sErr == nil && peerState != nil && peerState.Registered() && huburl.Same(peerState.HubURL, targetHubURL) {
-						return nil, peerState, nil
-					}
-					stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
-				}
 				if !sleepContext(ctx, bo.Next()) {
 					return nil, nil, ctx.Err()
 				}

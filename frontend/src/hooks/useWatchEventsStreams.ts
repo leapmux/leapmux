@@ -7,7 +7,7 @@ import type {
 } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { TabView } from '~/stores/tabView'
 import { create } from '@bufbuild/protobuf'
-import { batch, createEffect, onCleanup } from 'solid-js'
+import { batch, createEffect, onCleanup, untrack } from 'solid-js'
 import { isDisconnectError } from '~/api/workerErrors'
 import { channelManager, watchEventsViaChannel } from '~/api/workerRpc'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
@@ -21,6 +21,7 @@ import { ChannelError } from '~/lib/channel'
 import { emitDevEvent } from '~/lib/devInstrument'
 import { createLogger } from '~/lib/logger'
 import { createExponentialBackoff, streamProvedHealthy } from '~/lib/retry'
+import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { shouldRetryRejection, watchPlanKey } from './watchPlan'
 
 const log = createLogger('watchEventsStreams')
@@ -93,10 +94,14 @@ export interface UseWatchEventsStreamsOpts {
  * Replay receipts begin before transport and retain their exact request ID.
  */
 export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
+  reconnectNow: (workerId: string) => void
+  isWaiting: (workerId: string) => boolean
   abortSignalFor: (workerId: string) => AbortSignal | undefined
   agentReplaySignal: (workerId: string, agentId: string) => AbortSignal | undefined
 } {
   const streams = new Map<string, WorkerStream>()
+  const { isWaiting, setWaiting } = createWorkerRetryWaits()
+
   let updateId = 0n
   /** Record one toast for the current outage across all workers. */
   let outageAnnounced = false
@@ -106,7 +111,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     multiplier: 2,
     // Spread reconnect attempts after a shared Hub outage.
     jitterFactor: 0.2,
-  })
+  }, setWaiting)
   // The CLI's streamevents command uses these same generated retry values.
   // The browser and CLI therefore use the same LOOKUP_FAILED schedule.
   const rejectionBackoff = createExponentialBackoff<string>(EVENTS_REJECTION_RETRY)
@@ -396,6 +401,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     if (nextId === null)
       return
     s.opening = true
+    reconnectBackoff.cancelTimer(workerId)
     try {
       s.inflightUpdateId = nextId
       s.inflightKey = watchPlanKey(plan)
@@ -530,27 +536,41 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     // onEnd supplies no error and can arrive after the relay refuses another connection.
     // Check the relay in every path before scheduling a timer or a reconnect toast.
     // The shell already shows the Hub's refusal in a persistent toast.
-    if (isFatalTransportError(err) || channelManager.fatalCloseInfo())
+    if (isFatalTransportError(err) || channelManager.fatalCloseInfo()) {
+      reconnectBackoff.reset(workerId)
       return
+    }
     announceOutage(workerId, err)
     // 184-disconnect-toast.spec.ts observes each later opportunity to repeat the toast.
     // Emit after the toast decision. Count the first connection loss as one failure.
     emitDevEvent('leapmux:watch-events-redial', () => ({ workerId, failures: reconnectBackoff.attemptCount(workerId) + 1 }))
     reconnectBackoff.schedule(workerId, () => {
-      // A plan change can open a stream during this wait. It needs no redial, and
-      // the abort below would end the loads that use its signal.
-      if (s.closed || s.handle)
-        return
-      // Read the latest plan when the timer runs.
-      // Assigning pendingPlan before the timer would make openStream's finally skip the retry delay.
-      // cancelWorker closes this record when its worker leaves the plan.
-      const latest = opts.plans().get(workerId)
-      if (latest)
-        s.pendingPlan = latest
-      s.abort.abort()
-      s.abort = new AbortController()
-      void drainWorker(workerId)
+      if (streams.get(workerId) === s)
+        redialWorker(workerId, s)
     })
+  }
+
+  function redialWorker(workerId: string, stream: WorkerStream): void {
+    if (stream.closed || stream.handle || stream.opening || channelManager.fatalCloseInfo())
+      return
+    const latest = untrack(opts.plans).get(workerId)
+    if (!latest)
+      return
+    stream.pendingPlan = latest
+    stream.abort.abort()
+    stream.abort = new AbortController()
+    void drainWorker(workerId)
+  }
+
+  function reconnectNow(workerId: string): void {
+    const stream = streams.get(workerId)
+    if (!workerId || !stream || stream.closed || stream.handle || stream.opening
+      || !untrack(() => isWaiting(workerId))
+      || !untrack(opts.plans).has(workerId) || channelManager.fatalCloseInfo()) {
+      return
+    }
+    reconnectBackoff.reset(workerId)
+    redialWorker(workerId, stream)
   }
 
   function scheduleDrain(workerId: string): void {
@@ -611,7 +631,7 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
     streams.delete(workerId)
   }
 
-  createEffect(() => {
+  createEffect((previous: Map<string, WatchPlan> | undefined) => {
     const plans = opts.plans()
     for (const [workerId] of streams) {
       if (!plans.has(workerId))
@@ -623,9 +643,20 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
       const key = watchPlanKey(plan)
       if (s.handle && interestMatches(s, key))
         continue
+      // A sibling's plan change must not bypass this Worker's retry delay.
+      const prior = previous?.get(workerId)
+      if (prior && untrack(() => isWaiting(workerId)) && watchPlanKey(prior) === key)
+        continue
       update(workerId, plan)
     }
+    return plans
   })
+
+  onCleanup(channelManager.onFatalClose(() => {
+    // The refusal is relay-wide. A stream can already be waiting with no
+    // channel left to deliver its own close callback.
+    batch(() => reconnectBackoff.cancelAll())
+  }))
 
   onCleanup(() => {
     reconnectBackoff.cancelAll()
@@ -646,6 +677,8 @@ export function useWatchEventsStreams(opts: UseWatchEventsStreamsOpts): {
   onCleanup(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
   return {
+    reconnectNow,
+    isWaiting: workerId => isWaiting(workerId) && !channelManager.fatalCloseInfo(),
     abortSignalFor: (workerId: string) => streams.get(workerId)?.abort.signal,
     agentReplaySignal: (workerId: string, agentId: string) => streams.get(workerId)?.replayRequests.get(agentId)?.abort.signal,
   }

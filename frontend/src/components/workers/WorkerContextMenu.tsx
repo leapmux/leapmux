@@ -3,6 +3,7 @@ import type { SshHostActions } from './sshHostActions'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
+import type { GatewayUnavailableReason, WorkerRetryAction } from '~/components/shell/createWorkerReconnect'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createMemo, Show, useContext } from 'solid-js'
 import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
@@ -12,11 +13,12 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
+import { Spinner } from '~/components/common/Spinner'
 import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { escapeMarkdownProse } from '~/lib/quoteUtils'
 import { dangerMenuItem } from '~/styles/shared.css'
-import { formatSshTargetSummary, isSshAuthRequired, sshHostDisplayName } from './sshHostFormat'
+import { formatSshTargetSummary, isSshAuthRequired, isSshHostKeyError, sshHostDisplayName } from './sshHostFormat'
 
 export interface WorkerContextMenuWorker {
   info: WorkerInfo | null
@@ -44,8 +46,11 @@ export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   gatewayName?: string | undefined
   /** True when the SSH host belongs to this device's local Desktop gateway Worker. */
   isLocalGateway?: boolean | undefined
-  /** SSH host lifecycle actions; omitted when SSH management is unavailable to the current user. */
-  sshActions?: Pick<SshHostActions, 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onForgetPassword'> | undefined
+  workerAction?: WorkerRetryAction | undefined
+  sshAction?: WorkerRetryAction | undefined
+  gatewayUnavailableReason?: GatewayUnavailableReason | undefined
+  /** Omit SSH lifecycle actions when the current user cannot manage SSH hosts. */
+  sshActions?: Pick<SshHostActions, 'onVerifyKey' | 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onForgetPassword'> | undefined
 }
 
 export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
@@ -155,19 +160,35 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       || state === SshHostState.RECONNECTING
   }
 
-  const canInteractiveSignIn = () => Boolean(getCapabilities().sshInteractiveAuth && props.isLocalGateway)
-
+  const canManagePassword = () => Boolean(getCapabilities().sshInteractiveAuth && props.isLocalGateway)
+  const canInteractiveSignIn = () => canManagePassword() && !props.sshHost?.host.config?.nonInteractiveOnly
+  const sshBlocked = () => Boolean(props.gatewayUnavailableReason || props.sshAction?.busy)
   const sshConnectLabel = () => {
-    const ssh = props.sshHost?.host
-    if (ssh && isSshAuthRequired(ssh) && canInteractiveSignIn())
+    const host = props.sshHost?.host
+    if (!host)
+      return ''
+    if (isSshHostKeyError(host))
+      return 'Verify key'
+    if (isSshAuthRequired(host) && canInteractiveSignIn())
       return 'Sign in via SSH'
-    return ssh?.status?.state === SshHostState.ERROR
-      ? 'Reconnect SSH'
-      : 'Connect SSH'
+    return props.sshAction?.menuLabel ?? (host.status?.state ? 'Reconnect SSH' : 'Connect SSH')
+  }
+  function connect(entry: ManagedSshHost): void {
+    if (sshBlocked())
+      return
+    if (isSshHostKeyError(entry.host))
+      props.sshActions?.onVerifyKey(entry)
+    else if (props.sshAction)
+      void props.sshAction.run()
+    else if (!entry.host.status?.state || isSshAuthRequired(entry.host))
+      props.sshActions?.onConnect(entry)
   }
 
   const canManageSsh = () => Boolean(props.sshHost && props.sshActions)
 
+  const clientAction = () => props.workerAction?.kind === 'refresh' && props.sshAction?.inlineLabel
+    ? undefined
+    : props.workerAction
   const hasComposer = useContext(ContextSelectionComposer) !== undefined
   const showsMention = () => Boolean(props.workerMention) && hasComposer
 
@@ -208,25 +229,50 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           </>
         )}
       </Show>
+      <Show when={clientAction()}>
+        {action => (
+          <>
+            <Show when={!props.worker?.onDevtools && !showsMention() && infoRows().length > 0}>
+              <hr />
+            </Show>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="worker-menu-retry"
+              disabled={action().busy}
+              onClick={() => void action().run()}
+            >
+              <Show when={action().busy}><Spinner size="xs" /></Show>
+              {action().menuLabel}
+            </button>
+          </>
+        )}
+      </Show>
       <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>
-            <hr />
-            <Show
-              when={isSshActive()}
-              fallback={(
-                <button
-                  role="menuitem"
-                  data-testid="worker-menu-connect-ssh"
-                  onClick={() => props.sshActions?.onConnect(host())}
-                >
-                  {sshConnectLabel()}
-                </button>
-              )}
+            <Show when={clientAction() || props.worker?.onDevtools || showsMention() || infoRows().length > 0}>
+              <hr />
+            </Show>
+            <Show when={props.gatewayUnavailableReason === 'offline'}>
+              <span>Gateway offline</span>
+            </Show>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="worker-menu-connect-ssh"
+              disabled={sshBlocked()}
+              onClick={() => connect(host())}
             >
+              <Show when={props.sshAction?.busy}><Spinner size="xs" /></Show>
+              {sshConnectLabel()}
+            </button>
+            <Show when={isSshActive()}>
               <button
+                type="button"
                 role="menuitem"
                 data-testid="worker-menu-disconnect-ssh"
+                disabled={!!props.gatewayUnavailableReason}
                 onClick={() => props.sshActions?.onDisconnect(host())}
               >
                 Disconnect SSH
@@ -239,7 +285,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             >
               Edit SSH host...
             </button>
-            <Show when={canInteractiveSignIn() && props.sshActions?.onForgetPassword}>
+            <Show when={canManagePassword() && props.sshActions?.onForgetPassword}>
               <button
                 role="menuitem"
                 data-testid="worker-menu-forget-ssh-password"
@@ -254,7 +300,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker}>
         {worker => (
           <>
-            <Show when={canManageSsh() || Boolean(props.worker?.onDevtools) || showsMention() || infoRows().length > 0}>
+            <Show when={canManageSsh() || clientAction() || Boolean(props.worker?.onDevtools) || showsMention() || infoRows().length > 0}>
               <hr />
             </Show>
             <Show when={worker().online}>
@@ -274,7 +320,9 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         when={canManageSsh() && props.sshHost}
         fallback={(
           <Show when={props.worker && (!props.worker.autoRegistered || !props.worker.online)}>
-            <hr />
+            <Show when={clientAction() || props.worker?.onDevtools || showsMention() || infoRows().length > 0 || (isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels))}>
+              <hr />
+            </Show>
             <button role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>
               Deregister...
             </button>

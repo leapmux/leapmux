@@ -1216,6 +1216,37 @@ func (a *App) ReconcileLocalWorker(ctx context.Context, req *desktoppb.Reconcile
 	return &desktoppb.ReconcileLocalWorkerResponse{Status: status}, nil
 }
 
+// WakeLocalWorkerReconnect requests a retry on the current Distributed connection.
+func (a *App) WakeLocalWorkerReconnect(ctx context.Context, req *desktoppb.WakeLocalWorkerReconnectRequest) (*desktoppb.WakeLocalWorkerReconnectResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureLocalWorkerManager()
+	if err != nil {
+		return nil, err
+	}
+	connection, err := a.snapshotDistributedConnection()
+	if err != nil {
+		return nil, err
+	}
+	status, err := mgr.WakeLocalWorkerReconnect(
+		ctx,
+		connection.ctx,
+		a.ctx,
+		connection.proxy,
+		req.GetExpectedUserId(),
+		req.GetResetEpoch(),
+		req.GetWorkerId(),
+		req.GetInstanceId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &desktoppb.WakeLocalWorkerReconnectResponse{Status: status}, nil
+}
+
 // ResetLocalWorker retires the requested epoch and stops any active Distributed
 // local Worker without acquiring opMu or checking Hub session cookies.
 func (a *App) ResetLocalWorker(req *desktoppb.ResetLocalWorkerRequest) (*desktoppb.ResetLocalWorkerResponse, error) {

@@ -151,9 +151,8 @@ type RunConfig struct {
 	// this hook, so a launcher can distinguish "registered and ready"
 	// from "registered and connected".
 	OnConnectionState func(state ConnectionState)
-	// ReconnectWake, when non-nil, wakes the Worker's Hub reconnect loop
-	// immediately whenever a signal arrives (e.g. from /v1/reconnect when an
-	// SSH bridge reconnects).
+	// ReconnectWake lets a launcher skip a pending Hub retry delay. Signals
+	// sent during a dial or live stream do not carry to the next wait.
 	ReconnectWake <-chan struct{}
 }
 
@@ -298,7 +297,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	); err != nil {
 		return fmt.Errorf("write Worker key comparison record: %w", err)
 	}
-	client := hub.New(hubEndpoint)
+	client := hub.New(hubEndpoint, hub.WithReconnectSignal(cfg.ReconnectWake))
 	// wiring is nil on every return before Wire succeeds, and WaitHandlers
 	// tolerates nil. The closure is required: `defer wiring.WaitHandlers()`
 	// captures its receiver here, while it is still nil, and so would skip the
@@ -481,21 +480,6 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		case <-runReturned:
 		}
 	})
-	if cfg.ReconnectWake != nil {
-		watcher.Go(func() {
-			for {
-				select {
-				case _, ok := <-cfg.ReconnectWake:
-					if !ok {
-						return
-					}
-					client.WakeReconnect()
-				case <-runReturned:
-					return
-				}
-			}
-		})
-	}
 	defer func() {
 		close(runReturned)
 		watcher.Wait()

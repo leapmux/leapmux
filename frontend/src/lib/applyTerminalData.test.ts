@@ -23,7 +23,9 @@ function makeStubInstance(): TerminalInstance & { _log: string[] } {
     serializeAddon: {
       serialize: vi.fn(() => ''),
     } as any,
-    suppressInput: false,
+    get suppressInput() {
+      return this.pendingSnapshotReplay !== undefined
+    },
     webglAllowed: false,
     transparentBackground: false,
     fontsReady: Promise.resolve(),
@@ -46,7 +48,7 @@ describe('applyTerminalData', () => {
     // The reset MUST come before the write. An implementation that
     // writes first and then resets would still pass "both were called"
     // but leave the buffer empty; asserting order pins the invariant.
-    expect(inst._log).toEqual(['reset', 'write:snap'])
+    expect(inst._log).toEqual(['write:', 'reset', 'write:snap'])
   })
 
   it('kind=delta: writes without resetting (incremental catch-up)', () => {
@@ -80,7 +82,12 @@ describe('applyTerminalData', () => {
       endOffset: 3,
     })
 
-    expect(inst._log).toEqual(['write:abc', 'reset', 'write:xyz'])
+    expect(inst._log).toEqual([
+      'write:abc',
+      'write:',
+      'reset',
+      'write:xyz',
+    ])
   })
 
   it('returns endOffset on incremental writes when greater than current', () => {

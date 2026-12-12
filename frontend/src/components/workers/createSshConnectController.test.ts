@@ -77,11 +77,16 @@ function managed(host: SshHost, gatewayWorkerId = 'gw-1'): ManagedSshHost {
 }
 
 /** Mirrors real `connectSshHost` commit into `sshHostsStore` and `sshKeyLifecycle`. */
-function commitHost(gatewayWorkerId: string, host: SshHost, registrationKey?: string): SshHost {
+function commitHost(
+  gatewayWorkerId: string,
+  host: SshHost,
+  registrationKey?: string,
+  opts?: Parameters<typeof sshKeyLifecycle.trackAttempt>[4],
+): SshHost {
   const lease = registrationKey
     ? { registrationKey, expiresAt: Date.now() + 300_000 }
     : undefined
-  const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id, lease, req => mockRetryConnect(req))
+  const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id, lease, req => mockRetryConnect(req), opts)
   sshHostsStore.upsertHost(gatewayWorkerId, host)
   handle.commit(host, sshHostsStore.hostById(gatewayWorkerId, host.id))
   return host
@@ -95,6 +100,7 @@ async function flushMicrotasks(): Promise<void> {
 describe('createSshConnectController', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockConnectSshHost.mockReset()
     sshHostsStore.reset()
     mockRetryConnect.mockReset()
     mockRetryConnect.mockImplementation(unavailableConnectRunner)
@@ -106,6 +112,218 @@ describe('createSshConnectController', () => {
 
   afterEach(() => {
     sshHostsStore.reset()
+  })
+
+  it.each([
+    'disconnect',
+    'generation',
+    'worker',
+    'unchanged',
+  ])('checks verified identity after a Hub wait with %s', async (change) => {
+    const pending = deferred<{ worker: { online: boolean } }>()
+    const onConnected = vi.fn()
+    const host = makeHost({ state: SshHostState.CONNECTED, workerId: 'w' })
+    mockGetWorker.mockResolvedValueOnce({
+      worker: { online: false },
+    })
+    mockConnectSshHost.mockImplementationOnce(async () => commitHost('gw-1', host))
+    await createRoot(async (dispose) => {
+      const controller = createSshConnectController({
+        onConnected,
+        getHubWorker: () => pending.promise,
+      })
+      await controller.connect(managed(host))
+      await flushMicrotasks()
+      expect(controller.waitingHubOnline()).toBe(true)
+      sshHostsStore.setGatewayHosts('gw-1', [
+        makeHost({
+          state: change === 'disconnect'
+            ? SshHostState.DISCONNECTED
+            : SshHostState.CONNECTED,
+          workerId: change === 'worker'
+            ? 'other'
+            : 'w',
+          generation: change === 'generation'
+            ? 2n
+            : 1n,
+        }),
+      ])
+      pending.resolve({
+        worker: { online: true },
+      })
+      await flushMicrotasks()
+      expect(onConnected).toHaveBeenCalledTimes(change === 'unchanged'
+        ? 1
+        : 0)
+      dispose()
+    })
+  })
+
+  it.each([
+    'dispatch',
+    'verification',
+    'wait',
+    'second rejection',
+    'key',
+    'successor',
+    'cancel',
+    'dispose',
+    'reset',
+  ])('resumes only the displaced sidebar attempt on rollback during %s', async (phase) => {
+    const host = makeHost({ state: SshHostState.CONNECTED, workerId: 'w' })
+    const entry = managed(host)
+    const onConnected = vi.fn()
+    const onRequestError = vi.fn()
+    const lookup = deferred<unknown>()
+    const first = deferred<void>()
+    const cleanup = deferred<void>()
+    const hub = deferred<{ worker: { online: boolean } }>()
+    if (phase !== 'key')
+      mockGetWorker.mockReturnValueOnce(lookup.promise)
+    mockConnectSshHost.mockImplementationOnce(async (params) => {
+      const handle = sshKeyLifecycle.trackAttempt('gw-1', host.id, undefined, undefined, params)
+      await first.promise
+      const accepted = phase === 'key'
+        ? makeHost({ state: SshHostState.ERROR, errorCode: SshErrorCode.HOST_KEY_UNKNOWN })
+        : host
+      sshHostsStore.upsertHost('gw-1', accepted)
+      handle.commit(accepted)
+      return accepted
+    })
+    mockConnectSshHost.mockImplementation(async (params) => {
+      const handle = sshKeyLifecycle.trackAttempt('gw-1', host.id, undefined, undefined, params)
+      await flushMicrotasks()
+      handle.rollback(sshHostsStore.hostById('gw-1', host.id))
+      await cleanup.promise
+      throw new Error('dispatch refused')
+    })
+    await createRoot(async (dispose) => {
+      const controller = createSshConnectController({
+        onConnected,
+        onRequestError,
+        observeDispatchedAttempt: true,
+        canConnect: () => true,
+        getHubWorker: () => hub.promise,
+      })
+      const pending = controller.connect(entry)
+      if (!['dispatch', 'key'].includes(phase)) {
+        first.resolve()
+        await pending
+      }
+      if (phase === 'wait' || phase === 'second rejection') {
+        lookup.resolve({
+          worker: { online: false },
+        })
+        await flushMicrotasks()
+        expect(controller.waitingHubOnline()).toBe(true)
+      }
+      const replacing = controller.reconnect(entry)
+      expect(mockConnectSshHost.mock.calls[1]![0]).toMatchObject({ forceReconnect: true, isLocalGateway: false })
+      first.resolve()
+      lookup.resolve({
+        worker: { online: true },
+      })
+      await pending
+      await flushMicrotasks()
+      if (phase === 'successor')
+        commitHost('gw-1', makeHost({ state: SshHostState.CONNECTED, generation: 2n, workerId: 'next' }))
+      if (phase === 'cancel')
+        controller.cancelPending()
+      if (phase === 'reset')
+        controller.reset()
+      if (phase === 'dispose')
+        dispose()
+      cleanup.resolve()
+      await replacing
+      if (phase === 'second rejection') {
+        expect(controller.waitingHubOnline()).toBe(true)
+        await controller.reconnect(entry)
+        expect(controller.waitingHubOnline()).toBe(true)
+      }
+      hub.resolve({
+        worker: { online: true },
+      })
+      await flushMicrotasks()
+      expect(controller.startingHost() && phase !== 'dispose').toBeFalsy()
+      expect(onRequestError).toHaveBeenCalledTimes(['cancel', 'reset', 'dispose'].includes(phase)
+        ? 0
+        : phase === 'second rejection'
+          ? 2
+          : 1)
+      expect(onConnected).toHaveBeenCalledTimes([
+        'dispatch',
+        'verification',
+        'wait',
+        'second rejection',
+      ].includes(phase)
+        ? 1
+        : 0)
+      expect(Boolean(controller.keyDialogHost())).toBe(phase === 'key')
+      if (phase !== 'dispose')
+        dispose()
+    })
+  })
+
+  it('requires confirmation after a sidebar key review, ordinary connect and force', async () => {
+    const onRegistrationMissing = vi.fn()
+    const entry = managed(makeHost())
+    mockConnectSshHost.mockImplementation(async (params) => {
+      const host = makeHost({ state: SshHostState.CONNECTED, workerId: 'w' })
+      return commitHost('gw-1', host, undefined, params)
+    })
+    await createRoot(async (dispose) => {
+      const c = createSshConnectController({
+        observeDispatchedAttempt: true,
+        canConnect: () => true,
+        registrationRecovery: { mode: 'confirm', onMissing: onRegistrationMissing },
+      })
+      for (const start of [
+        () => c.connect(entry),
+        () => c.reconnect(entry),
+        () => c.trustHostKey(entry, 'SHA256:pin'),
+      ]) {
+        mockGetWorker.mockRejectedValueOnce(new ConnectError('missing', Code.NotFound))
+        await start()
+        await flushMicrotasks()
+      }
+      expect(onRegistrationMissing).toHaveBeenCalledTimes(3)
+      expect(mockConnectSshHost.mock.calls.map(([req]) => [req.registrationRecovery, !!req.forceReconnect, !!req.trustHostKey])).toEqual([
+        ['confirm', false, false],
+        ['confirm', true, false],
+        ['confirm', false, true],
+      ])
+      dispose()
+    })
+    mockConnectSshHost.mockReset()
+  })
+
+  it.each(['before reply', 'during cleanup'])('reports gateway departure once for an ordinary connection %s', async (phase) => {
+    const host = makeHost({ state: SshHostState.CONNECTING })
+    const release = deferred<void>()
+    const onConnectError = vi.fn()
+    mockConnectSshHost.mockImplementationOnce(async (params) => {
+      const handle = sshKeyLifecycle.trackAttempt('gw-1', host.id, undefined, undefined, params)
+      if (phase === 'during cleanup')
+        handle.commit(host)
+      await release.promise
+      if (phase === 'before reply')
+        throw new Error('gateway disconnected')
+      return host
+    })
+    const { controller, dispose } = createRoot(dispose => ({
+      controller: createSshConnectController({ onConnectError }),
+      dispose,
+    }))
+    try {
+      const pending = controller.connect(managed(host))
+      sshHostsStore.removeGateway('gw-1')
+      release.resolve()
+      await pending
+      expect(onConnectError).toHaveBeenCalledExactlyOnceWith(managed(host), 'Gateway Worker went offline while connecting.')
+    }
+    finally {
+      dispose()
+    }
   })
 
   it('ignores stale ERROR snapshot while connectSshHost is in flight', async () => {
@@ -564,6 +782,177 @@ describe('createSshConnectController', () => {
     expect(onConnectError.mock.calls[0]?.[1]).toBe('Gateway Worker went offline while connecting.')
 
     dispose()
+  })
+
+  it.each([
+    'gateway loss',
+    'gateway loss during grant cleanup',
+    'scope disposal',
+  ] as const)('reports an acknowledged reset with unknown completion appropriately on %s', async (outcome) => {
+    const host = makeHost({ state: SshHostState.CONNECTED, generation: 1n, workerId: 'old' })
+    const connecting = makeHost({ state: SshHostState.CONNECTING, generation: 2n })
+    const onConnected = vi.fn()
+    const onConnectError = vi.fn()
+    sshHostsStore.setGatewayHosts('gw-1', [host])
+    const acknowledged = deferred<void>()
+    const releaseGrant = deferred<void>()
+    mockConnectSshHost.mockImplementationOnce(async (params) => {
+      const updated = commitHost('gw-1', connecting, undefined, params)
+      acknowledged.resolve()
+      if (outcome === 'gateway loss during grant cleanup')
+        await releaseGrant.promise
+      return updated
+    })
+    await createRoot(async (dispose) => {
+      const controller = createSshConnectController({
+        observeDispatchedAttempt: true,
+        canConnect: () => true,
+        registrationRecovery: {
+          mode: 'confirm',
+          onMissing: vi.fn(),
+        },
+        onConnectError,
+        onConnected,
+      })
+      try {
+        const pending = controller.resetRegistration(managed(host), () => true)
+        await acknowledged.promise
+        if (outcome !== 'gateway loss during grant cleanup') {
+          await pending
+          expect(controller.connectingHost()).toEqual({ gatewayWorkerId: 'gw-1', hostId: host.id })
+        }
+        if (outcome === 'scope disposal')
+          dispose()
+        sshHostsStore.removeGateway('gw-1')
+        sshHostsStore.removeGateway('gw-1')
+        releaseGrant.resolve()
+        await pending
+        await flushMicrotasks()
+        expect(onConnected).not.toHaveBeenCalled()
+        if (outcome !== 'scope disposal') {
+          expect(controller.connectingHost()).toBeNull()
+          expect(onConnectError).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ gatewayWorkerId: 'gw-1' }),
+            expect.stringMatching(/Gateway Worker went offline.*Registration may be incomplete.*remote Worker may be stopped/),
+          )
+        }
+        else {
+          expect(onConnectError).not.toHaveBeenCalled()
+        }
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it.each([false, true])('reports an interrupted reset RPC once unless disposed (%s)', async (disposeBeforeReply) => {
+    const host = makeHost({ state: SshHostState.CONNECTED, workerId: 'old' })
+    sshHostsStore.setGatewayHosts('gw-1', [host])
+    const dispatched = deferred<void>()
+    const acknowledgment = deferred<SshHost>()
+    const onConnectError = vi.fn()
+    const onConnected = vi.fn()
+    mockConnectSshHost.mockImplementationOnce(async (params) => {
+      const handle = sshKeyLifecycle.trackAttempt('gw-1', host.id, undefined, undefined, params)
+      handle.markResetSubmitted()
+      dispatched.resolve()
+      return acknowledgment.promise
+    })
+    await createRoot(async (dispose) => {
+      const controller = createSshConnectController({
+        observeDispatchedAttempt: true,
+        canConnect: () => true,
+        onConnectError,
+        onConnected,
+      })
+      try {
+        const pending = controller.resetRegistration(managed(host), () => true)
+        await dispatched.promise
+        sshHostsStore.removeGateway('gw-1')
+        if (disposeBeforeReply)
+          dispose()
+        acknowledgment.reject(new Error('SSH reply was lost'))
+        await pending
+
+        expect(onConnected).not.toHaveBeenCalled()
+        if (disposeBeforeReply) {
+          expect(onConnectError).not.toHaveBeenCalled()
+        }
+        else {
+          expect(controller.startingHost()).toBeNull()
+          expect(onConnectError).toHaveBeenCalledExactlyOnceWith(
+            managed(host),
+            expect.stringMatching(/Gateway Worker went offline.*Registration may be incomplete.*remote Worker may be stopped/),
+          )
+        }
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it.each([
+    { lost: false, disposed: false },
+    { lost: false, disposed: true },
+    { lost: true, disposed: false },
+    { lost: true, disposed: true },
+  ])('warns once if reset loses Hub admission (gateway lost: $lost, disposed: $disposed)', async ({ lost, disposed }) => {
+    vi.useFakeTimers()
+    try {
+      const old = makeHost({ state: SshHostState.CONNECTED, workerId: 'old' })
+      const replacement = makeHost({ state: SshHostState.CONNECTED, generation: 2n, workerId: 'new' })
+      const getHubWorker = vi.fn().mockResolvedValue({
+        worker: { online: false },
+      })
+      const onConnected = vi.fn()
+      const onConnectError = vi.fn()
+      sshHostsStore.setGatewayHosts('gw-1', [old])
+      mockConnectSshHost.mockImplementationOnce(async params => commitHost('gw-1', replacement, undefined, params))
+      mockGetWorker.mockResolvedValueOnce({
+        worker: { online: false },
+      })
+      await createRoot(async (dispose) => {
+        const controller = createSshConnectController({
+          observeDispatchedAttempt: true,
+          canConnect: () => true,
+          onConnectError,
+          onConnected,
+          getHubWorker,
+        })
+        try {
+          await controller.resetRegistration(managed(old), () => true)
+          await flushMicrotasks()
+          expect(controller.waitingHubOnline()).toBe(true)
+          if (disposed)
+            dispose()
+          if (lost)
+            sshHostsStore.removeGateway('gw-1')
+          await vi.advanceTimersByTimeAsync(30_000)
+
+          expect(onConnected).not.toHaveBeenCalled()
+          if (disposed) {
+            expect(onConnectError).not.toHaveBeenCalled()
+          }
+          else {
+            expect(controller.waitingHubOnline()).toBe(false)
+            expect(onConnectError).toHaveBeenCalledExactlyOnceWith(
+              managed(replacement),
+              expect.stringMatching(lost
+                ? /Gateway Worker went offline.*Registration may be incomplete.*remote Worker may be stopped/
+                : /did not come online.*Registration may be incomplete.*remote Worker may be stopped/),
+            )
+          }
+        }
+        finally {
+          dispose()
+        }
+      })
+    }
+    finally {
+      vi.useRealTimers()
+    }
   })
 
   it('clears connectingHost silently without reporting offline gateway when sshKeyLifecycle.resetAll runs mid-connect', async () => {

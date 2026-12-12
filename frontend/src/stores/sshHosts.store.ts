@@ -3,7 +3,7 @@ import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { SshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { equals } from '@bufbuild/protobuf'
 import { createMemo, createRoot, createSignal } from 'solid-js'
-import { SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshHostConfigSchema, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { getOrCreate } from '~/lib/getOrCreate'
 import { createIdentityCache } from '~/lib/identityCache'
 import { sshKeyLifecycle as defaultSshKeyLifecycle } from '~/lib/sshKeyLifecycle'
@@ -18,9 +18,10 @@ function sameHostList(a: readonly ManagedSshHost[] | undefined, b: readonly Mana
   return true
 }
 
-export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHostUpdate' | 'cancelHost' | 'clearGateway' | 'resetAll'> = defaultSshKeyLifecycle) {
+export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHostUpdate' | 'cancelHost' | 'retireHostRuntime' | 'clearGateway' | 'resetAll'> = defaultSshKeyLifecycle) {
   const [hostsByGateway, setHostsByGateway] = createSignal<ReadonlyMap<string, ManagedSshHost[]>>(new Map())
-  const streamedHostIdsByGateway = new Map<string, Set<string>>()
+  // A private snapshot can arrive without changing any stabilized host rows.
+  const gatewaySnapshots = new Map<string, { lastRuntimeIds: Map<string, string | undefined>, revision: symbol }>()
   const cachesByGateway = new Map<string, ReturnType<typeof createIdentityCache<ManagedSshHost>>>()
 
   function cacheFor(gatewayWorkerId: string) {
@@ -39,17 +40,27 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
   })
 
   function setGatewayHosts(gatewayWorkerId: string, nextHosts: readonly SshHost[]): void {
-    const prevStreamed = streamedHostIdsByGateway.get(gatewayWorkerId)
-    const nextIds = new Set<string>()
-    for (const host of nextHosts)
-      nextIds.add(host.id)
+    const prevStreamed = gatewaySnapshots.get(gatewayWorkerId)?.lastRuntimeIds
+    const lastRuntimeIds = new Map<string, string | undefined>()
+    const previous = new Map(hostsByGateway().get(gatewayWorkerId)?.map(({ host }) => [host.id, host.status?.runtimeId]))
+    for (const host of nextHosts) {
+      const runtime = previous.get(host.id)
+      // A cold snapshot has no runtime ID. Remember the retired ID until the
+      // next runtime appears so a delayed RPC cannot restore its old link.
+      lastRuntimeIds.set(host.id, host.status?.runtimeId || runtime || prevStreamed?.get(host.id))
+      if (runtime && runtime !== host.status?.runtimeId)
+        lifecycle.retireHostRuntime(gatewayWorkerId, host.id, runtime)
+    }
     if (prevStreamed) {
-      for (const prevId of prevStreamed) {
-        if (!nextIds.has(prevId))
+      for (const prevId of prevStreamed.keys()) {
+        if (!lastRuntimeIds.has(prevId))
           lifecycle.cancelHost(gatewayWorkerId, prevId, 'host_removed')
       }
     }
-    streamedHostIdsByGateway.set(gatewayWorkerId, nextIds)
+    gatewaySnapshots.set(gatewayWorkerId, {
+      lastRuntimeIds,
+      revision: Symbol('SSH gateway snapshot'),
+    })
 
     const stabilized = cacheFor(gatewayWorkerId).stabilize(
       nextHosts.map(host => ({ gatewayWorkerId, host })),
@@ -65,31 +76,65 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
       lifecycle.observeHostUpdate(gatewayWorkerId, entry.host)
   }
 
+  // Capture both the saved fields and stream position before the RPC.
+  // Even an identical private snapshot advances the stream position.
+  function captureHostReply(gateway: string, id?: string) {
+    const baseline = {
+      revision: gatewaySnapshots.get(gateway)?.revision,
+      host: id
+        ? hostById(gateway, id)
+        : undefined,
+    }
+    return (host: SshHost) => upsertHost(gateway, host, baseline)
+  }
+
   function upsertHost(
     gatewayWorkerId: string,
     incoming: SshHost,
+    baseline?: { revision: symbol | undefined, host: SshHost | undefined },
   ): void {
     const currentList = hostsByGateway().get(gatewayWorkerId) ?? []
     const existingIndex = currentList.findIndex(entry => entry.host.id === incoming.id)
-    const existing = existingIndex >= 0
-      ? currentList[existingIndex]
-      : undefined
-
+    const existing = currentList[existingIndex]?.host
     if (existing) {
-      const incomingGen = incoming.status?.generation ?? 0n
-      const existingGen = existing.host.status?.generation ?? 0n
-      if (incomingGen < existingGen)
+      const snapshot = gatewaySnapshots.get(gatewayWorkerId)
+      const incomingRuntime = incoming.status?.runtimeId
+      const currentRuntime = existing.status?.runtimeId
+      if (incomingRuntime && !currentRuntime && snapshot?.lastRuntimeIds.get(incoming.id) === incomingRuntime)
         return
-      if (incomingGen === existingGen) {
-        const incomingState = incoming.status?.state ?? SshHostState.UNSPECIFIED
-        const existingState = existing.host.status?.state ?? SshHostState.UNSPECIFIED
-        if (
-          incomingState === SshHostState.CONNECTING
-          && existingState !== SshHostState.CONNECTING
-          && existingState !== SshHostState.UNSPECIFIED
-        ) {
+      const replacing = currentRuntime && currentRuntime !== incomingRuntime
+      if (replacing) {
+        // The first RPC after a restart can beat the private bootstrap.
+        // Only replace the runtime that was already present at dispatch.
+        if (!incomingRuntime || baseline?.host?.status?.runtimeId !== currentRuntime || snapshot?.revision !== baseline.revision)
           return
+        lifecycle.retireHostRuntime(gatewayWorkerId, incoming.id, currentRuntime)
+      }
+      const incomingGen = incoming.status?.generation ?? 0n
+      const existingGen = existing.status?.generation ?? 0n
+      if (!replacing && incomingGen < existingGen)
+        return
+      const sameGeneration = !replacing && incomingGen === existingGen
+      const connecting = incoming.status?.state === SshHostState.CONNECTING
+      if (baseline) {
+        const before = baseline.host?.config
+        const configChanged = existing.config !== before
+          && (!existing.config || !before || !equals(SshHostConfigSchema, existing.config, before))
+        const keepSaved = existing.updatedAtMs > incoming.updatedAtMs
+          || (existing.updatedAtMs === incoming.updatedAtMs && configChanged)
+        const keepLive = existing.status && sameGeneration && (connecting || snapshot?.revision !== baseline.revision)
+        incoming = {
+          ...incoming,
+          ...(keepSaved
+            ? { config: existing.config, updatedAtMs: existing.updatedAtMs }
+            : {}),
+          ...(keepLive
+            ? { status: existing.status, workerId: existing.workerId, lastConnectedAtMs: existing.lastConnectedAtMs }
+            : {}),
         }
+      }
+      else if (sameGeneration && connecting && existing.status?.state && existing.status.state !== SshHostState.CONNECTING) {
+        return
       }
     }
 
@@ -112,7 +157,7 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
 
   function removeHostLocal(gatewayWorkerId: string, hostId: string): void {
     lifecycle.cancelHost(gatewayWorkerId, hostId)
-    streamedHostIdsByGateway.get(gatewayWorkerId)?.delete(hostId)
+    gatewaySnapshots.get(gatewayWorkerId)?.lastRuntimeIds.delete(hostId)
     const currentList = hostsByGateway().get(gatewayWorkerId)
     if (!currentList)
       return
@@ -135,7 +180,7 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
 
   function removeGateway(gatewayWorkerId: string): void {
     lifecycle.clearGateway(gatewayWorkerId)
-    streamedHostIdsByGateway.delete(gatewayWorkerId)
+    gatewaySnapshots.delete(gatewayWorkerId)
     cachesByGateway.delete(gatewayWorkerId)
     setHostsByGateway((prev) => {
       if (!prev.has(gatewayWorkerId))
@@ -148,12 +193,13 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
 
   function reset(): void {
     lifecycle.resetAll()
-    streamedHostIdsByGateway.clear()
+    gatewaySnapshots.clear()
     cachesByGateway.clear()
     setHostsByGateway(new Map())
   }
 
   return {
+    captureHostReply,
     hosts,
     hostsByGateway,
     setGatewayHosts,

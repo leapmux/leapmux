@@ -114,6 +114,7 @@ beforeEach(() => {
     state: 'disabled',
     workerId: '',
     errorMessage: '',
+    instanceId: '',
     resetEpoch: 1,
   })
   mockSetEnabled.mockResolvedValue({
@@ -121,6 +122,7 @@ beforeEach(() => {
     state: 'starting',
     workerId: '',
     errorMessage: '',
+    instanceId: '',
     resetEpoch: 1,
   })
   mockFetchWorkerInfo.mockResolvedValue(null)
@@ -152,6 +154,7 @@ describe('WorkerSetupPanel', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
     const onEnableRequested = vi.fn()
@@ -193,6 +196,7 @@ describe('WorkerSetupPanel', () => {
       state: 'starting',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
     setCompeting({ id: 'gw-2', name: 'VPC Bastion' })
@@ -207,6 +211,7 @@ describe('WorkerSetupPanel', () => {
       state: 'error',
       workerId: '',
       errorMessage: 'sidecar exited',
+      instanceId: '',
       resetEpoch: 1,
     })
     expect(await screen.findByTestId('local-worker-setup-error')).toHaveTextContent('sidecar exited')
@@ -225,6 +230,7 @@ describe('WorkerSetupPanel', () => {
       state: 'connected',
       workerId: 'w-local',
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
 
@@ -332,6 +338,7 @@ describe('LocalWorkerOffer', () => {
       state: 'connected',
       workerId: 'w-1',
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
     render(() => <LocalWorkerOffer />)
@@ -346,6 +353,7 @@ describe('LocalWorkerOffer', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
 
@@ -360,6 +368,7 @@ describe('LocalWorkerOffer', () => {
       state: 'starting',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
     expect(await screen.findByTestId('register-local-offer-starting')).toHaveTextContent('Starting...')
@@ -369,6 +378,7 @@ describe('LocalWorkerOffer', () => {
       state: 'connected',
       workerId: 'w-local',
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
     expect(await screen.findByTestId('register-local-offer-connected')).toHaveTextContent('Local Worker running')
@@ -378,6 +388,7 @@ describe('LocalWorkerOffer', () => {
       state: 'error',
       workerId: '',
       errorMessage: 'failed to boot',
+      instanceId: '',
       resetEpoch: 1,
     })
     expect(await screen.findByTestId('register-local-offer-error')).toHaveTextContent('failed to boot')

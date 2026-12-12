@@ -3,6 +3,7 @@ package sshworker
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"net"
 	"strings"
@@ -47,6 +48,12 @@ const (
 	DefaultEncryptionMode = "post-quantum"
 )
 
+var (
+	ErrHostChanged         = errors.New("the saved SSH host changed during connection")
+	ErrResetTargetChanged  = errors.New("the SSH connection changed. Reconnect and review the current host")
+	ErrResetPolicyConflict = errors.New("another SSH connection is in progress with different registration permissions")
+)
+
 // ErrSupervisorDraining is returned when a new Connect or Reconnect is
 // requested after BeginDrain or Shutdown has started.
 var ErrSupervisorDraining = errors.New("ssh supervisor is draining")
@@ -82,7 +89,7 @@ type RegistrationCallbacks interface {
 	MintRegistrationKey(ctx context.Context) (registrationKey string, err error)
 
 	// RevokeRegistrationKey revokes an unused registration key after the remote
-	// host reused existing state.json or recovered pending-registration.json.
+	// host reused existing credentials.json or recovered pending-registration.json.
 	RevokeRegistrationKey(ctx context.Context, registrationKey string) error
 
 	// CheckWorkerExists reports whether workerID exists, is non-deleted, and is
@@ -145,6 +152,8 @@ type SupervisorConfig struct {
 
 // ConnectOptions controls one Connect or Reconnect call.
 type ConnectOptions struct {
+	// HostInvalidated closes when a mutation invalidates the saved row.
+	HostInvalidated            <-chan struct{}
 	TrustHostKey               bool
 	ExpectedHostKeyFingerprint string
 	WaitOnline                 bool
@@ -152,11 +161,13 @@ type ConnectOptions struct {
 	// key passed straight to `_ssh-bridge` when Callbacks is nil.
 	RegistrationKey string
 	// ResetStaleRegistration asks `_ssh-bridge` to stop a stale remote Worker,
-	// clear state.json, and register fresh using RegistrationKey.
-	ResetStaleRegistration bool
-	// ForceReconnect atomically tears down any existing bridge or in-flight
-	// connect attempt (without stopping the remote Worker) and starts a fresh
-	// connection without emitting an intermediate DISCONNECTED state.
+	// clear credentials.json, and register fresh using RegistrationKey.
+	ResetStaleRegistration   bool
+	RequireResetConfirmation bool
+	ExpectedResetTarget      *leapmuxv1.SshRegistrationResetTarget
+	// ForceReconnect replaces a bridge or ordinary attempt without an
+	// intermediate DISCONNECTED state. Only a separate registration reset
+	// stops the remote Worker. An active confirmed reset rejects replacement.
 	ForceReconnect bool
 	// Async schedules the connect attempt on the supervisor's background
 	// lifecycle context and returns immediately with CONNECTING state.
@@ -190,6 +201,7 @@ type connectAttempt struct {
 }
 
 type managedHost struct {
+	runtimeID         string
 	spec              HostSpec
 	status            *leapmuxv1.SshHostStatus
 	lastConnectedAtMs int64
@@ -349,6 +361,7 @@ func (s *Supervisor) Snapshot(sshHostID string) (string, *leapmuxv1.SshHostStatu
 func snapshotStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
 	st := cloneStatus(h.status)
 	st.Generation = h.generation
+	st.RuntimeId = h.runtimeID
 	return st
 }
 
@@ -357,7 +370,7 @@ func snapshotStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
 // unless an incoming caller supplies stronger credentials or directives
 // (RegistrationKey over a keyless attempt, ResetStaleRegistration,
 // TrustHostKey, or ForceReconnect), in which case the active attempt is
-// superseded cleanly.
+// superseded cleanly. An admitted confirmed reset rejects competing attempts.
 func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOptions) (ConnectResult, error) {
 	if spec.ID == "" {
 		return ConnectResult{}, errors.New("ssh supervisor: host ID is required")
@@ -367,7 +380,11 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 	}
 	trimmedRegKey := strings.TrimSpace(opts.RegistrationKey)
 	trimmedGrantID := strings.TrimSpace(opts.DesktopAuthGrantID)
-	connectAllowedActions := []SignInAction{SignInActionConnect, SignInActionAdoptTest}
+	connectAllowedActions := []SignInAction{SignInActionConnect}
+	// A confirmed reset must open a fresh SSH session.
+	if opts.ExpectedResetTarget == nil {
+		connectAllowedActions = append(connectAllowedActions, SignInActionAdoptTest)
+	}
 	if opts.ResetStaleRegistration && trimmedRegKey == "" && s.callbacks == nil {
 		return ConnectResult{}, errors.New("ssh supervisor: reset_stale_registration requires a non-empty registration_key")
 	}
@@ -438,6 +455,12 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			wID, st, lastMs := s.Snapshot(spec.ID)
 			return ConnectResult{WorkerID: wID, Status: st, LastConnectedAtMs: lastMs}, ctxErr
 		}
+		select {
+		case <-opts.HostInvalidated:
+			abortAfterSupersedeLocked(ErrHostChanged)
+			return ConnectResult{}, ErrHostChanged
+		default:
+		}
 		if waitedHost != nil {
 			cur, ok := s.hosts[spec.ID]
 			if !ok || cur != waitedHost || cur.explicitDisconnect {
@@ -448,6 +471,20 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			}
 		}
 
+		// Check the saved and live configurations under the same lock that
+		// admits the replacement. The client never supplies the launch spec.
+		if target := opts.ExpectedResetTarget; target != nil {
+			current := s.hosts[spec.ID]
+			if current == nil || current.activeAttempt != nil || current.pendingSuperseder != nil ||
+				current.status.GetState() != leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
+				current.runtimeID != target.GetRuntimeId() || current.generation != target.GetGeneration() ||
+				current.spec.WorkerID != target.GetWorkerId() || spec.WorkerID != target.GetWorkerId() ||
+				ConnectionFieldsChanged(current.spec.Config, target.GetConfig()) ||
+				ConnectionFieldsChanged(spec.Config, target.GetConfig()) {
+				s.mu.Unlock()
+				return ConnectResult{}, ErrResetTargetChanged
+			}
+		}
 		h := s.getOrCreateHostWithoutMutatingLocked(spec)
 
 		// If another caller reserved the superseder slot for this host, wait
@@ -507,6 +544,13 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 				continue
 			}
 
+			// Cancelling an admitted reset can leave the remote Worker
+			// stopped with no credentials. Do not replace it with another dial.
+			if existing.opts.ExpectedResetTarget != nil {
+				s.mu.Unlock()
+				return ConnectResult{}, ErrResetPolicyConflict
+			}
+
 			hasValidGrant := trimmedGrantID != "" && s.authBroker != nil &&
 				s.authBroker.HasValidGrant(trimmedGrantID, s.gatewayWorkerID, spec.ID, spec.Config, connectAllowedActions)
 			shouldSupersede := forcePending ||
@@ -537,6 +581,10 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 				continue
 			}
 
+			if existing.opts.RequireResetConfirmation != opts.RequireResetConfirmation {
+				s.mu.Unlock()
+				return ConnectResult{}, ErrResetPolicyConflict
+			}
 			if opts.Async {
 				existing.async = true
 			} else {
@@ -1183,7 +1231,8 @@ func (s *Supervisor) getOrCreateHostWithoutMutatingLocked(spec HostSpec) *manage
 	h, ok := s.hosts[spec.ID]
 	if !ok {
 		h = &managedHost{
-			spec: cloneHostSpec(spec),
+			runtimeID: rand.Text(),
+			spec:      cloneHostSpec(spec),
 			status: &leapmuxv1.SshHostStatus{
 				State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
 			},
