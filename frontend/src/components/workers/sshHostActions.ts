@@ -8,6 +8,7 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 export interface SshHostActions {
   onOpenConnect: () => void
   onConnect: (entry: ManagedSshHost) => void
+  onReconnect: (entry: ManagedSshHost) => Promise<void>
   onDisconnect: (entry: ManagedSshHost) => void
   onEdit: (entry: ManagedSshHost) => void
   onRemove: (entry: ManagedSshHost) => void

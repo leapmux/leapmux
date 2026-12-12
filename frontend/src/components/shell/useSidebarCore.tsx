@@ -226,6 +226,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,
     onRegisterWorker: props.onRegisterWorker,
+    workerReconnect: props.workerReconnect,
     sshHostActions: props.sshHostActions,
     get directoryReveal() { return props.directoryReveal },
     get onDirectoryRevealHandled() { return props.onDirectoryRevealHandled },

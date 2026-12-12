@@ -41,6 +41,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
         state: 'disabled',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }),
       getLocalWorkerStatus: vi.fn().mockResolvedValue({
@@ -48,6 +49,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
         state: 'disabled',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }),
       setLocalWorkerEnabled: vi.fn().mockResolvedValue({
@@ -55,6 +57,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
         state: 'starting',
         workerId: '',
         errorMessage: '',
+        instanceId: '',
         resetEpoch: 1,
       }),
     },

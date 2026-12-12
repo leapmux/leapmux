@@ -81,6 +81,7 @@ message Request {
     leapmux.v1.DiffWorkerSkillsRequest diff_developer_skills = 51;
     EndDesktopSessionRequest end_desktop_session = 52;
     ClaimSetupSuggestionRequest claim_setup_suggestion = 53;
+    WakeLocalWorkerReconnectRequest wake_local_worker_reconnect = 54;
   }
 }
 
@@ -309,6 +310,7 @@ message Response {
     leapmux.v1.DiffWorkerSkillsResponse diff_developer_skills = 34;
     EndDesktopSessionResponse end_desktop_session = 35;
     ClaimSetupSuggestionResponse claim_setup_suggestion = 36;
+    WakeLocalWorkerReconnectResponse wake_local_worker_reconnect = 37;
   }
 }
 
@@ -615,6 +617,7 @@ message LocalWorkerStatus {
   string worker_id = 3;
   string error_message = 4;
   uint64 reset_epoch = 5;
+  string instance_id = 6;
 }
 
 message GetLocalWorkerStatusRequest {
@@ -642,6 +645,16 @@ message ReconcileLocalWorkerRequest {
   uint64 reset_epoch = 2;
 }
 message ReconcileLocalWorkerResponse {
+  LocalWorkerStatus status = 1;
+}
+
+message WakeLocalWorkerReconnectRequest {
+  string expected_user_id = 1;
+  uint64 reset_epoch = 2;
+  string worker_id = 3;
+  string instance_id = 4;
+}
+message WakeLocalWorkerReconnectResponse {
   LocalWorkerStatus status = 1;
 }
 

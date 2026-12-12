@@ -922,6 +922,11 @@ describe('TerminalView', () => {
   // the terminal object reference stays stable across the screen update
   // — `<For>` would otherwise unmount + remount on a replaced array
   // entry and re-trigger onMount, masking the regression.
+  // The empty write orders the reset in xterm's queue. Count screen payloads only.
+  function screenWrites(instance: ReturnType<typeof makeMockTerminalInstance>) {
+    return vi.mocked(instance.terminal.write).mock.calls.map(([data]) => data).filter(data => data.length > 0)
+  }
+
   it('applies the screen snapshot when it becomes available after mount', async () => {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
@@ -965,9 +970,8 @@ describe('TerminalView', () => {
     await waitFor(() => {
       expect(instance.terminal.write).toHaveBeenCalled()
     })
-    // The first write should carry the restored payload bytes.
-    const writtenArg = (instance.terminal.write as any).mock.calls[0][0]
-    expect(writtenArg).toBe(initialPayload)
+    expect(screenWrites(instance)).toEqual([initialPayload])
+    expect(instance.terminal.reset).toHaveBeenCalledOnce()
   })
 
   // A ready listener flushes the frames that waited for this instance. The stored
@@ -978,7 +982,7 @@ describe('TerminalView', () => {
     mockCreateTerminalInstance.mockReturnValue(instance)
     const writesAtReady: number[] = []
     const stopListening = addTerminalInstanceReadyListener(() => {
-      writesAtReady.push((instance.terminal.write as any).mock.calls.length)
+      writesAtReady.push(screenWrites(instance).length)
     })
     onTestFinished(stopListening)
 
@@ -1047,7 +1051,7 @@ describe('TerminalView', () => {
     ))
 
     await waitFor(() => {
-      expect(instance.terminal.write).toHaveBeenCalledTimes(1)
+      expect(screenWrites(instance)).toEqual([screen])
     })
 
     // Bump an unrelated field — screen reference is unchanged.
@@ -1056,7 +1060,7 @@ describe('TerminalView', () => {
     // Flush any pending reactive re-runs (microtask + animation frame).
     await Promise.resolve()
     await new Promise(r => requestAnimationFrame(() => r(undefined)))
-    expect(instance.terminal.write).toHaveBeenCalledTimes(1)
+    expect(screenWrites(instance)).toEqual([screen])
   })
 })
 

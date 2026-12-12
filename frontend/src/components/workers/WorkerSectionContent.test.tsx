@@ -1,4 +1,5 @@
 import type { TabTunnelActions } from './tabTunnelActions'
+import type { WorkerSectionContentProps } from './WorkerSectionContent'
 import type { TunnelInfo } from '~/api/platformBridge'
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
@@ -8,10 +9,11 @@ import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { compactControl } from '~/components/common/CompactControl.css'
+import { createWorkerReconnect } from '~/components/shell/createWorkerReconnect'
 import { openDevtools } from '~/components/shell/UserMenuState'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
@@ -123,6 +125,48 @@ const NO_TAB_TUNNELS: TabTunnelActions = {
   stop: () => Promise.resolve(),
 }
 
+type TestSectionProps = Omit<WorkerSectionContentProps, 'workerReconnect'> & {
+  refresh?: () => Promise<string | null>
+  waiting?: () => boolean
+  refused?: () => boolean
+  lost?: string
+}
+
+function makeWorkerReconnect(props: TestSectionProps) {
+  const streams = {
+    isWaiting: () => props.waiting?.() ?? false,
+    reconnectNow: vi.fn(),
+  }
+  const gateways = () => (props.sshHosts ?? []).map(({ gatewayWorkerId: id }) => ({ id, name: id }))
+  return createWorkerReconnect({
+    section: {
+      workers: () => [
+        ...props.workers,
+        ...gateways().filter(g => !props.workers.some(w => w.id === g.id)).map(g => makeWorker(g.id)),
+      ],
+      workerInfoFn: id => props.workerInfo(id),
+      sshHosts: () => props.sshHosts ?? [],
+      sshGatewayWorkers: gateways,
+      offlineGatewayFor: () => props.lost,
+      relayRefused: () => props.refused?.() ?? false,
+      sshHostActions: {
+        onReconnect: entry => props.sshHostActions?.onReconnect(entry) ?? Promise.resolve(),
+      },
+      refreshWorkerList: () => props.refresh?.() ?? Promise.resolve(null),
+    },
+    desktopCapabilities: getCapabilities,
+    workerTrustScope: authState.scope!,
+    workspaceConnection: streams,
+    privateStreams: streams,
+    wakeWorkerStreams: vi.fn(),
+  })
+}
+
+function TestSection(props: TestSectionProps) {
+  const workerReconnect = makeWorkerReconnect(props)
+  return <WorkerSectionContent {...props} workerReconnect={workerReconnect} />
+}
+
 function renderSection(opts?: {
   workers?: Worker[]
   tunnels?: TunnelInfo[]
@@ -170,7 +214,7 @@ function renderSection(opts?: {
   const { container } = render(() => (
     <TunnelProvider store={tunnelStore}>
       <TabTunnelProvider actions={opts?.tabTunnels ?? NO_TAB_TUNNELS}>
-        <WorkerSectionContent
+        <TestSection
           workers={workers}
           workerInfo={() => defaultWorkerInfo}
           onAddTunnel={onAddTunnel}
@@ -462,7 +506,7 @@ describe('WorkerSectionContent', () => {
       const { container } = render(() => (
         <TunnelProvider store={tunnelStore}>
           <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-            <WorkerSectionContent
+            <TestSection
               workers={workers()}
               workerInfo={() => defaultWorkerInfo}
               onAddTunnel={vi.fn()}
@@ -485,7 +529,7 @@ describe('WorkerSectionContent', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('w1'),
             ]}
@@ -1011,6 +1055,83 @@ describe('WorkerSectionContent tab tunnel rows', () => {
 })
 
 describe('WorkerSectionContent ssh hosts unification', () => {
+  it('shows distinct retries for interrupted, offline and SSH rows without toggling the row', async () => {
+    const [waiting, setWaiting] = createSignal(true)
+    const [refused, setRefused] = createSignal(false)
+    const refresh = vi.fn(async () => null)
+    const pending = deferred<void>()
+    const onReconnect = vi.fn(() => pending.promise)
+    const onConnect = vi.fn()
+    const [hosts, setHosts] = createSignal(['gw1', 'gw2'].map((gatewayWorkerId, index) => ({
+      gatewayWorkerId,
+      host: create(SshHostSchema, {
+        id: 'same',
+        workerId: index ? '' : 'ssh',
+        config: { target: gatewayWorkerId },
+        status: {
+          state: index ? SshHostState.RECONNECTING : SshHostState.CONNECTED,
+          stageDetail: 'Reconnect attempt 3',
+        },
+      }),
+    })))
+    const workers = [
+      makeWorker('live'),
+      ...['ssh', 'offline'].map(id => create(WorkerSchema, { id })),
+    ]
+    render(() => (
+      <TunnelProvider store={createTunnelStore(authState.scope!)}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <TestSection
+            workers={workers}
+            workerInfo={id => ({ ...defaultWorkerInfo, name: id })}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            sshHosts={hosts()}
+            waiting={waiting}
+            refused={refused}
+            lost="Bastion"
+            refresh={refresh}
+            sshHostActions={{
+              onConnect,
+              onReconnect,
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onOpenConnect: vi.fn(),
+              onVerifyKey: vi.fn(),
+            }}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    expect(screen.getByText('Gateway Bastion is offline')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh status for offline' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reconnect for gw1' })).toBeInTheDocument()
+    screen.getByRole('button', { name: 'Retry connection for live' }).click()
+    expect(refresh).toHaveBeenCalledOnce()
+    setWaiting(false)
+    expect(screen.queryByText('Connection interrupted')).toBeNull()
+    screen.getByTestId('ssh-host-row').click()
+    expect(onConnect).not.toHaveBeenCalled()
+    const retry = screen.getByRole('button', { name: 'Retry now for gw2' })
+    retry.focus()
+    retry.click()
+    retry.click()
+    expect(onReconnect).toHaveBeenCalledExactlyOnceWith(untrack(hosts)[1])
+    expect(retry).toHaveAttribute('aria-disabled', 'true')
+    expect(retry).toHaveFocus()
+    pending.resolve()
+    await settle()
+    expect(retry).toHaveAttribute('aria-disabled', 'false')
+    setRefused(true)
+    expect(screen.queryByText('Retry now')).toBeNull()
+    for (const button of screen.getAllByTestId('worker-menu-connect-ssh'))
+      expect(button).toBeDisabled()
+    setRefused(false)
+    setHosts([untrack(hosts)[0]!])
+    expect(screen.queryByTestId('ssh-host-row')).toBeNull()
+  })
+
   it('merges a linked ssh host onto its worker row without creating a duplicate row and hides gateway label at 1 gateway', () => {
     const tunnelStore = createTunnelStore(authState.scope!)
     const linkedHost = {
@@ -1068,7 +1189,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('w1'),
             ]}
@@ -1082,6 +1203,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             onDeregister={vi.fn()}
             sshHostActions={{
               onOpenConnect: vi.fn(),
+              onReconnect: async () => {},
               onConnect: vi.fn(),
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
@@ -1140,7 +1262,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('gw-mac'),
               makeWorker('gw-bastion'),
@@ -1179,7 +1301,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('w1'),
             ]}
@@ -1197,7 +1319,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(screen.getByTestId('worker-name')).toHaveTextContent('GPU Devbox Renamed')
   })
 
-  it('reactively updates linked ssh host subtitle and Verify key button when status transitions in place', async () => {
+  it.each([false, true])('updates the linked host subtitle and restricts Verify key with management permission %s', async (canManage) => {
     const tunnelStore = createTunnelStore(authState.scope!)
     const [hosts, setHosts] = createSignal([
       {
@@ -1219,11 +1341,22 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('w1'),
             ]}
             sshHosts={hosts()}
+            sshHostActions={canManage
+              ? {
+                  onOpenConnect: vi.fn(),
+                  onConnect: vi.fn(),
+                  onReconnect: vi.fn(),
+                  onDisconnect: vi.fn(),
+                  onEdit: vi.fn(),
+                  onRemove: vi.fn(),
+                  onVerifyKey: vi.fn(),
+                }
+              : undefined}
             workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-box' })}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
@@ -1259,7 +1392,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Host key changed')
-      expect(screen.getByTestId('ssh-verify-key')).toBeInTheDocument()
+      expect(Boolean(screen.queryByTestId('ssh-verify-key'))).toBe(canManage)
     })
   })
 
@@ -1292,7 +1425,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('w1'),
             ]}
@@ -1335,7 +1468,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[]}
             sshHosts={hosts()}
             workerInfo={() => defaultWorkerInfo}
@@ -1343,6 +1476,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             onDeregister={vi.fn()}
             sshHostActions={{
               onOpenConnect: vi.fn(),
+              onReconnect: async () => {},
               onConnect: vi.fn(),
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
@@ -1398,7 +1532,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     const first = render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[]}
             workersLoaded={loaded()}
             workerInfo={() => null}
@@ -1407,6 +1541,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             onRegisterWorker={onRegisterWorker}
             sshHostActions={{
               onOpenConnect,
+              onReconnect: async () => {},
               onConnect: vi.fn(),
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
@@ -1430,7 +1565,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     first.unmount()
 
     // Desktop distributed starting state shows a spinner instead of "No workers".
-    vi.mocked(getCapabilities).mockReturnValueOnce({
+    const previousCapabilities = getCapabilities()
+    vi.mocked(getCapabilities).mockReturnValue({
       mode: 'tauri-desktop-distributed',
       tunnels: true,
       localWorker: true,
@@ -1440,20 +1576,23 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       localSolo: false,
       sshInteractiveAuth: true,
     })
-    vi.mocked(platformBridge.localWorkerStatus).mockReturnValueOnce({
+    const [status, setStatus] = createSignal<ReturnType<typeof platformBridge.localWorkerStatus>>({
       enabled: true,
       state: 'starting',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
 
+    untrack(() => vi.mocked(platformBridge.localWorkerStatus).mockImplementation(status))
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[]}
             workersLoaded={true}
+            onRegisterWorker={onRegisterWorker}
             workerInfo={() => null}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
@@ -1461,7 +1600,32 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         </TabTunnelProvider>
       </TunnelProvider>
     ))
-    expect(screen.getByTestId('worker-list-local-starting')).toHaveTextContent('Starting local Worker...')
+    try {
+      expect(screen.getByTestId('worker-list-local-starting')).toHaveTextContent('Starting local Worker...')
+      setStatus({
+        ...untrack(status)!,
+        state: 'error',
+      })
+      expect(screen.getByRole('button', { name: 'Retry local Worker for this device' })).toBeEnabled()
+      expect(screen.queryByText('No workers')).toBeNull()
+      expect(screen.getByTestId('worker-empty-register')).toBeEnabled()
+      setStatus({
+        ...untrack(status)!,
+        state: 'reconnecting',
+        workerId: 'missing',
+        instanceId: 'run-1',
+      })
+      expect(screen.getByRole('button', { name: 'Reconnect for this device' })).toBeEnabled()
+      setStatus({
+        ...untrack(status)!,
+        state: 'connected',
+      })
+      expect(screen.queryByTestId('worker-retry')).toBeNull()
+    }
+    finally {
+      vi.mocked(getCapabilities).mockReturnValue(previousCapabilities)
+      vi.mocked(platformBridge.localWorkerStatus).mockReturnValue(null)
+    }
   })
 
   it('reserves a leading chevron spacer on unlinked ssh-host-row so labels align with worker rows', () => {
@@ -1469,7 +1633,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={tunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[
               makeWorker('w-1', 'Local'),
             ]}
@@ -1559,7 +1723,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       const desktopRender = render(() => (
         <TunnelProvider store={tunnelStore}>
           <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-            <WorkerSectionContent
+            <TestSection
               workers={[
                 localGateway,
                 remoteGateway,
@@ -1571,6 +1735,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               onDeregister={vi.fn()}
               sshHostActions={{
                 onOpenConnect: vi.fn(),
+                onReconnect: async () => {},
                 onConnect,
                 onDisconnect: vi.fn(),
                 onEdit: vi.fn(),
@@ -1612,7 +1777,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       render(() => (
         <TunnelProvider store={tunnelStore}>
           <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-            <WorkerSectionContent
+            <TestSection
               workers={[
                 localGateway,
                 makeWorker('w-linked'),
@@ -1623,6 +1788,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               onDeregister={vi.fn()}
               sshHostActions={{
                 onOpenConnect: vi.fn(),
+                onReconnect: async () => {},
                 onConnect,
                 onDisconnect: vi.fn(),
                 onEdit: vi.fn(),
@@ -1698,7 +1864,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       render(() => (
         <TunnelProvider store={tunnelStore}>
           <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-            <WorkerSectionContent
+            <TestSection
               workers={[
                 localGateway,
                 remoteGateway,
@@ -1710,6 +1876,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
               onDeregister={vi.fn()}
               sshHostActions={{
                 onOpenConnect: vi.fn(),
+                onReconnect: async () => {},
                 onConnect: vi.fn(),
                 onDisconnect: vi.fn(),
                 onEdit: vi.fn(),
@@ -1754,7 +1921,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     render(() => (
       <TunnelProvider store={localTunnelStore}>
         <TabTunnelProvider actions={NO_TAB_TUNNELS}>
-          <WorkerSectionContent
+          <TestSection
             workers={[w]}
             workerInfo={() => null}
             onAddTunnel={vi.fn()}

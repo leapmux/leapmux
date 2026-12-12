@@ -154,6 +154,11 @@ export const ConfirmButton: Component<ConfirmButtonProps & ConfirmButtonTooltips
         ? { 'data-variant': 'danger' }
         : {})}
       data-armed={armed() || undefined}
+      on:keydown={(event) => {
+        // Holding Enter generates repeated clicks. Only a new press can confirm.
+        if (event.key === 'Enter' && event.repeat)
+          event.preventDefault()
+      }}
       onClick={handleClick}
       onBlur={reset}
     >

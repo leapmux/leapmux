@@ -328,6 +328,7 @@ describe('WorkerContextMenu', () => {
           }}
           sshHost={entry}
           sshActions={{
+            onVerifyKey: vi.fn(),
             onConnect: vi.fn(),
             onDisconnect,
             onEdit,
@@ -378,6 +379,7 @@ describe('WorkerContextMenu', () => {
           sshHost={entry}
           gatewayName="VPC Bastion"
           sshActions={{
+            onVerifyKey: vi.fn(),
             onConnect: vi.fn(),
             onDisconnect: vi.fn(),
             onEdit: vi.fn(),
@@ -423,15 +425,26 @@ describe('WorkerContextMenu', () => {
     })
 
     it.each([
-      ['disconnected', SshHostState.DISCONNECTED, 'Connect SSH'],
+      ['disconnected', SshHostState.DISCONNECTED, 'Reconnect SSH'],
       ['failed', SshHostState.ERROR, 'Reconnect SSH'],
+      ['connected', SshHostState.CONNECTED, 'Reconnect SSH'],
+      ['connecting', SshHostState.CONNECTING, 'Reconnect SSH'],
+      ['reconnecting', SshHostState.RECONNECTING, 'Reconnect SSH'],
     ])('shows connect action for %s ssh host', (_label, state, expectedLabel) => {
       const entry = makeSshHost(state)
       const onConnect = vi.fn()
+      const run = vi.fn()
       render(() => (
         <WorkerContextMenu
           sshHost={entry}
+          sshAction={{
+            kind: 'ssh',
+            menuLabel: 'Reconnect SSH',
+            busy: false,
+            run,
+          }}
           sshActions={{
+            onVerifyKey: vi.fn(),
             onConnect,
             onDisconnect: vi.fn(),
             onEdit: vi.fn(),
@@ -443,7 +456,76 @@ describe('WorkerContextMenu', () => {
 
       expect(screen.getByText(expectedLabel)).toBeInTheDocument()
       screen.getByText(expectedLabel).click()
-      expect(onConnect).toHaveBeenCalledExactlyOnceWith(entry)
+      expect(run).toHaveBeenCalledOnce()
+      expect(onConnect).not.toHaveBeenCalled()
+      if (state !== SshHostState.ERROR && state !== SshHostState.DISCONNECTED)
+        expect(screen.getByTestId('worker-menu-disconnect-ssh')).toBeEnabled()
+    })
+
+    it.each(['offline', 'refused', 'unavailable'] as const)('disables only connection actions when the gateway is %s', (reason) => {
+      const entry = makeSshHost(SshHostState.CONNECTED, 'second')
+      const onDisconnect = vi.fn()
+      const run = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          sshHost={entry}
+          gatewayUnavailableReason={reason}
+          sshActions={{
+            onConnect: vi.fn(),
+            onVerifyKey: vi.fn(),
+            onDisconnect,
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+          sshAction={{
+            kind: 'ssh',
+            menuLabel: 'Reconnect SSH',
+            busy: false,
+            run,
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      for (const item of ['Reconnect SSH', 'Disconnect SSH']) {
+        expect(screen.getByText(item)).toBeDisabled()
+        screen.getByText(item).click()
+      }
+      expect(run).not.toHaveBeenCalled()
+      expect(onDisconnect).not.toHaveBeenCalled()
+      expect(Boolean(screen.queryByText('Gateway offline'))).toBe(reason === 'offline')
+      expect(screen.getByText('Edit SSH host...')).toBeEnabled()
+    })
+
+    it.each(['refresh', 'streams', 'wake'] as const)('activates the distinct %s item once and separates groups', (kind) => {
+      const run = vi.fn()
+      const entry = makeSshHost(SshHostState.ERROR, 'other')
+      entry.host.status!.errorCode = SshErrorCode.HOST_KEY_CHANGED
+      const onVerifyKey = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          sshHost={entry}
+          workerAction={{
+            kind,
+            menuLabel: 'Retry',
+            busy: false,
+            run,
+          }}
+          sshActions={{
+            onConnect: vi.fn(),
+            onVerifyKey,
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const menu = document.querySelector('menu')!
+      expect(menu.querySelector('hr:first-child, hr + hr')).toBeNull()
+      screen.getByText('Retry').click()
+      screen.getByText('Verify key').click()
+      expect(run).toHaveBeenCalledOnce()
+      expect(onVerifyKey).toHaveBeenCalledExactlyOnceWith(entry)
     })
 
     it('renders Sign in via SSH when auth is required and restricts Forget saved password to local desktop gateways', () => {
@@ -479,6 +561,7 @@ describe('WorkerContextMenu', () => {
             sshHost={authRequiredEntry}
             isLocalGateway={true}
             sshActions={{
+              onVerifyKey: vi.fn(),
               onConnect,
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
@@ -500,12 +583,36 @@ describe('WorkerContextMenu', () => {
         expect(onForgetPassword).toHaveBeenCalledExactlyOnceWith(authRequiredEntry)
         localRender.unmount()
 
+        authRequiredEntry.host.config!.nonInteractiveOnly = true
+        const batch = render(() => (
+          <WorkerContextMenu
+            sshHost={authRequiredEntry}
+            isLocalGateway
+            sshActions={{
+              onVerifyKey: vi.fn(),
+              onConnect,
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onForgetPassword,
+            }}
+          />
+        ))
+        screen.getByRole('button').click()
+        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
+        expect(screen.getByTestId('worker-menu-forget-ssh-password')).toBeEnabled()
+        screen.getByText('Reconnect SSH').click()
+        expect(onConnect).toHaveBeenCalledTimes(2)
+        batch.unmount()
+        authRequiredEntry.host.config!.nonInteractiveOnly = false
+
         // Remote gateway keeps Reconnect SSH and hides Forget saved password even when sshInteractiveAuth is true.
         const remoteRender = render(() => (
           <WorkerContextMenu
             sshHost={authRequiredEntry}
             isLocalGateway={false}
             sshActions={{
+              onVerifyKey: vi.fn(),
               onConnect,
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
@@ -536,6 +643,7 @@ describe('WorkerContextMenu', () => {
             sshHost={authRequiredEntry}
             isLocalGateway={true}
             sshActions={{
+              onVerifyKey: vi.fn(),
               onConnect,
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
@@ -590,6 +698,7 @@ describe('WorkerContextMenu', () => {
             }),
           }}
           sshActions={{
+            onVerifyKey: vi.fn(),
             onConnect: vi.fn(),
             onDisconnect: vi.fn(),
             onEdit: vi.fn(),

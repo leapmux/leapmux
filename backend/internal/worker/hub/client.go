@@ -716,6 +716,16 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 			connectionErr = nil
 		}
 
+		// Consume the Hub delay once. Discard stale wakes before reporting the
+		// disconnect because the callback can request an immediate retry.
+		delay := c.hubRetryDelay.Swap(0)
+		if delay > 0 {
+			select {
+			case <-c.reconnectWake:
+			default:
+			}
+		}
+
 		// The stream ended, whatever the cause: report the
 		// disconnection with it. The connection transition reports from
 		// the identity greeting, the moment the Hub admits the worker.
@@ -757,15 +767,7 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 			return fmt.Errorf("%w: %w", ErrKeysRefused, err)
 		}
 
-		// If the Hub sent a shutdown notification with a retry delay,
-		// honour it before reconnecting. Consume the value (swap to 0)
-		// so it only applies once, and discard any stale wake queued while
-		// the previous stream was still open.
-		if delay := c.hubRetryDelay.Swap(0); delay > 0 {
-			select {
-			case <-c.reconnectWake:
-			default:
-			}
+		if delay > 0 {
 			slog.Info("hub requested reconnect delay", "delay_seconds", delay)
 			ok, _ := waitOrWake(ctx, c.clock, time.Duration(delay)*time.Second, hubRequestedRetryTimerTag, c.reconnectWake)
 			if !ok {

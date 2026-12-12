@@ -15,10 +15,18 @@ import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 
 const captured = vi.hoisted(() => ({
   todosMounts: 0,
+  workerReconnect: undefined as SectionDefContext['workerReconnect'] | undefined,
   localLinkCtx: undefined as MarkdownLocalLinkContextValue | undefined,
   filesProps: undefined as FilesSectionProps | undefined,
   artifactsProps: undefined as ArtifactsSectionProps | undefined,
   isLocalWorkerFn: undefined as ((workerId: string) => boolean) | undefined,
+}))
+
+vi.mock('~/components/workers/WorkerSectionContent', () => ({
+  WorkerSectionContent: (props: Pick<SectionDefContext, 'workerReconnect'>) => {
+    captured.workerReconnect = props.workerReconnect
+    return null
+  },
 }))
 
 vi.mock('~/components/workspace/WorkspaceSectionContent', () => ({
@@ -313,8 +321,19 @@ describe('workers section header actions', () => {
     const ctx = context({
       workers: [],
       sshHosts: [],
+      workerReconnect: {
+        workerAction: vi.fn(),
+        inlineAction: vi.fn(),
+        localAction: vi.fn(),
+        sshAction: vi.fn(),
+        linkedHost: vi.fn(),
+        gatewayAvailable: vi.fn(),
+        gatewayUnavailableReason: vi.fn(),
+        reconnectWorker: vi.fn(),
+      },
       sshHostActions: {
         onOpenConnect,
+        onReconnect: async () => {},
         onConnect: vi.fn(),
         onDisconnect: vi.fn(),
         onEdit: vi.fn(),
@@ -327,6 +346,8 @@ describe('workers section header actions', () => {
     const definition = buildSectionDef(sectionOf(SectionType.WORKERS, 'Workers'), ctx)
     const { getByTestId } = render(() => definition.headerActions?.())
 
+    render(() => definition.content())
+    expect(captured.workerReconnect).toBe(ctx.workerReconnect)
     const sshBtn = getByTestId('sidebar-connect-ssh')
     const registerBtn = getByTestId('sidebar-register-worker')
     expect(sshBtn).toBeInTheDocument()

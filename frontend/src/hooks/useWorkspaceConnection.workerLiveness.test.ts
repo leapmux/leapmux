@@ -115,7 +115,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
     stores.metadata.patch(tab.id, tab.meta)
   }
   let dispose!: () => void
-  createRoot((d) => {
+  const connection = createRoot((d) => {
     dispose = d
     const repoGitStore = createRepoGitStore()
     const hydrators = useTabHydrators({
@@ -125,7 +125,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
       repoGitStore,
       agentActivityStore,
     })
-    useWorkspaceConnection({
+    return useWorkspaceConnection({
       workerOnline,
       revealTab: vi.fn(),
       chatStore: createChatStore(),
@@ -149,6 +149,7 @@ function mount(place: { type: TabType, id: string, workerId: string, meta: Recor
   })
   return {
     ...stores,
+    connection,
     dispose,
     forget,
     onWorkerReconnected,
@@ -178,6 +179,10 @@ describe('useWorkspaceConnection worker liveness', () => {
   it('reports a worker that comes back once, with its id', () => {
     const s = mount([])
     testWatchStreams.getOptions().onWorkerOnline(WORKER, false)
+    s.connection.reconnectNow(WORKER)
+    expect(testWatchStreams.reconnectNow).toHaveBeenCalledExactlyOnceWith(WORKER)
+    expect(s.workerOnline.isOnline(WORKER)).toBe(false)
+    expect(s.onWorkerReconnected).not.toHaveBeenCalled()
     testWatchStreams.getOptions().onWorkerOnline(WORKER, true)
     testWatchStreams.getOptions().onWorkerOnline(WORKER, true)
 

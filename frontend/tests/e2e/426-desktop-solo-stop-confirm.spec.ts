@@ -15,14 +15,14 @@ import {
 } from '../../src/generated/contracts/desktop'
 import { EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, hubRequest, logoutViaAPI, openAgentViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, getUserId, hubRequest, logoutViaAPI, openAgentViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
-import { loginViaToken, openWorkspace, PLATFORM_MOD, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { expandSidebarSection, loginViaToken, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -527,6 +527,7 @@ test.describe('desktop Solo stop confirmation', () => {
 interface DistributedLocalWorkerHarness {
   status: LocalWorkerStatus
   busyWork: LocalBusyWork
+  wakeCalls: Array<{ expectedUserId: string, resetEpoch: number, workerId: string, instanceId: string }>
   reconcileCalls: number
   setEnabledCalls: boolean[]
   resetLocalWorkerCalls: number
@@ -573,6 +574,7 @@ async function addDistributedDesktopMockInitScript(
     state: 'disabled',
     workerId: '',
     errorMessage: '',
+    instanceId: '',
     resetEpoch: 1,
   }
   const initialBusyWork = options.initialBusyWork ?? EMPTY_BUSY_WORK
@@ -599,6 +601,7 @@ async function addDistributedDesktopMockInitScript(
     const harness: DistributedLocalWorkerHarness = {
       status: { ...initialStatus },
       busyWork: initialBusyWork,
+      wakeCalls: [],
       reconcileCalls: 0,
       setEnabledCalls: [],
       resetLocalWorkerCalls: 0,
@@ -680,6 +683,9 @@ async function addDistributedDesktopMockInitScript(
           })
         case 'get_local_worker_status':
           return Promise.resolve({ ...harness.status })
+        case 'wake_local_worker_reconnect':
+          harness.wakeCalls.push({ ...args })
+          return Promise.resolve({ ...harness.status })
         case 'reconcile_local_worker':
           harness.reconcileCalls++
           return Promise.resolve({ ...harness.status })
@@ -692,6 +698,7 @@ async function addDistributedDesktopMockInitScript(
                 state: 'starting',
                 workerId: '',
                 errorMessage: '',
+                instanceId: '',
                 resetEpoch: harness.status.resetEpoch,
               }
             : {
@@ -699,6 +706,7 @@ async function addDistributedDesktopMockInitScript(
                 state: 'disabled',
                 workerId: '',
                 errorMessage: '',
+                instanceId: '',
                 resetEpoch: harness.status.resetEpoch,
               }
           win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
@@ -717,6 +725,7 @@ async function addDistributedDesktopMockInitScript(
             state: 'disabled',
             workerId: '',
             errorMessage: '',
+            instanceId: '',
             resetEpoch: nextEpoch,
           }
           win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
@@ -779,6 +788,7 @@ async function readDistributedHarnessState(page: Page) {
   return page.evaluate(() => {
     const h = (window as unknown as { __distributedHarness: DistributedLocalWorkerHarness }).__distributedHarness
     return {
+      wakeCalls: [...h.wakeCalls],
       reconcileCalls: h.reconcileCalls,
       setEnabledCalls: [...h.setEnabledCalls],
       resetLocalWorkerCalls: h.resetLocalWorkerCalls,
@@ -806,6 +816,62 @@ async function emitDistributedQuitConfirm(page: Page, promptId: number, busyWork
 }
 
 test.describe('desktop Distributed local worker', () => {
+  test('wakes the displayed local Worker from both sidebar controls and reconciles a failed run', async ({ page, emptyWorkspace, leapmuxServer }, testInfo) => {
+    const expectedUserId = await getUserId(leapmuxServer.hubUrl, leapmuxServer.adminToken)
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await addDistributedDesktopMockInitScript(page, {})
+    await openWorkspace(page, emptyWorkspace.workspaceId)
+    const section = sidebarSectionHeader(page, 'workers')
+    await expandSidebarSection(section)
+    await expect.poll(async () => (await readDistributedHarnessState(page)).reconcileCalls).toBeGreaterThan(0)
+    const before = await readDistributedHarnessState(page)
+    const { workerId } = leapmuxServer
+    const wake = {
+      expectedUserId,
+      workerId,
+      instanceId: 'run-785',
+      resetEpoch: 1,
+    }
+    const reconnecting: LocalWorkerStatus = {
+      workerId,
+      instanceId: wake.instanceId,
+      resetEpoch: 1,
+      enabled: true,
+      state: 'reconnecting',
+      errorMessage: '',
+    }
+    await emitDistributedLocalWorkerStatus(page, reconnecting)
+    const retry = section.getByRole('button', { name: /^Reconnect for / })
+    await expect(retry).toBeVisible()
+    const row = section.locator(`[data-worker-id="${workerId}"]:visible`)
+    await row.hover()
+    await row.locator('button[aria-expanded]').click()
+    await row.getByRole('menuitem', { name: 'Reconnect', exact: true }).click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).wakeCalls).toEqual([wake])
+    await expect(retry).toHaveAttribute('aria-disabled', 'false')
+    await retry.click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).wakeCalls).toEqual([wake, wake])
+    await expect(section.getByText('Reconnecting...', { exact: true })).toBeVisible()
+    await testInfo.attach('local-reconnecting', { body: await section.screenshot(), contentType: 'image/png' })
+    await emitDistributedLocalWorkerStatus(page, { ...reconnecting, state: 'connected' })
+    await expect(retry).toHaveCount(0)
+    const failed = {
+      ...reconnecting,
+      state: 'error' as const,
+      workerId: '',
+      instanceId: '',
+    }
+    await emitDistributedLocalWorkerStatus(page, failed)
+    const reconcile = section.getByRole('button', { name: /Retry local Worker/ })
+    await expect(reconcile).toHaveCount(1)
+    await reconcile.click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).reconcileCalls).toBe(before.reconcileCalls + 1)
+    await emitDistributedLocalWorkerStatus(page, { ...failed, enabled: false, state: 'disabled' })
+    await expect(reconcile).toHaveCount(0)
+    await expect(section.getByTestId('sidebar-register-worker')).toBeFocused()
+    expect((await readDistributedHarnessState(page)).setEnabledCalls).toEqual([])
+  })
+
   test('toggles local Worker in Preferences Desktop, shows FDA prompt, and confirms stop when busy', async ({ page, emptyWorkspace, leapmuxServer }) => {
     await loginViaToken(page, leapmuxServer.adminToken)
     await addDistributedDesktopMockInitScript(page, {
@@ -843,6 +909,7 @@ test.describe('desktop Distributed local worker', () => {
       state: 'connected',
       workerId: leapmuxServer.workerId,
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
     await expect(statusLine).toHaveAttribute('data-status', 'connected')
@@ -889,6 +956,7 @@ test.describe('desktop Distributed local worker', () => {
       state: 'connected',
       workerId: 'remote-other-worker',
       errorMessage: '',
+      instanceId: 'run-other',
       resetEpoch: 1,
     })
     await expect(page.getByTestId('open-in-app')).toHaveCount(0)
@@ -899,6 +967,7 @@ test.describe('desktop Distributed local worker', () => {
       state: 'connected',
       workerId: leapmuxServer.workerId,
       errorMessage: '',
+      instanceId: 'run-1',
       resetEpoch: 1,
     })
     const openInApp = page.getByTestId('open-in-app')
@@ -915,6 +984,7 @@ test.describe('desktop Distributed local worker', () => {
       state: 'disabled',
       workerId: '',
       errorMessage: '',
+      instanceId: '',
       resetEpoch: 1,
     })
     await expect(page.getByTestId('open-in-app')).toHaveCount(0)
@@ -933,6 +1003,7 @@ test.describe('desktop Distributed local worker', () => {
         state: 'connected',
         workerId: leapmuxServer.workerId,
         errorMessage: '',
+        instanceId: 'run-1',
         resetEpoch: 1,
       },
       initialBusyWork: SAMPLE_BUSY_WORK,

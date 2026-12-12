@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import type { KeyPinConfirmState } from './AppShellDialogs'
+import type { LocalWorkerStatus } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
@@ -9,13 +10,16 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { equals } from '@bufbuild/protobuf'
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { batch, createEffect, createMemo, createRoot, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
+import { workerClient } from '~/api/clients'
 import { getCapabilities, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import {
   deleteSshHost,
   disconnectSshHost,
+  sshConnectionFieldsChanged,
 } from '~/api/sshHosts'
-import { setConfirmKeyPin } from '~/api/workerRpc'
+import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AddTunnelDialog } from '~/components/workers/AddTunnelDialog'
@@ -30,12 +34,14 @@ import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import * as workerStyles from '~/components/workers/workerSection.css'
 import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '~/generated/contracts/desktop'
+import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { createLogger } from '~/lib/logger'
-import { deriveCurrentSshGatewayWorkers } from '~/lib/sshGateways'
+import { deriveCurrentSshGatewayWorkers, managedSshHostKey, resolveGatewayName } from '~/lib/sshGateways'
+import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -65,6 +71,7 @@ type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: ManagedSshHost }
  * has no other use for.
  */
 export interface UseWorkerSectionOpts {
+  wakeWorkerStreams: (workerId: string) => void
   workerTrustScope: () => WorkerTrustScope
   /**
    * Where a TOFU key-pin mismatch is surfaced. Owned by the caller because it
@@ -78,6 +85,9 @@ export interface UseWorkerSectionOpts {
 }
 
 export interface WorkerSection {
+  offlineGatewayFor: (workerId: string) => string | undefined
+  refreshWorkerList: () => Promise<string | null>
+  relayRefused: () => boolean
   workers: () => Worker[]
   workersLoaded: () => boolean
   workersRefreshing: () => boolean
@@ -106,6 +116,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const isScopeLive = (scope: WorkerTrustScope): boolean =>
     !sectionDisposed && opts.workerTrustScope() === scope && !scope.signal.aborted
 
+  const [relayRefused, setRelayRefused] = createSignal(!!channelManager.fatalCloseInfo())
+  onCleanup(channelManager.onFatalClose(() => setRelayRefused(true)))
+  createEffect(on(opts.workerTrustScope, () => setRelayRefused(!!channelManager.fatalCloseInfo())))
+
   const [workers, setWorkers] = createSignal<Worker[]>([])
   const [workersLoaded, setWorkersLoaded] = createSignal(false)
   const [workersRefreshing, setWorkersRefreshing] = createSignal(false)
@@ -124,87 +138,117 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   const sshGatewayWorkers = createMemo<SshGatewayWorker[]>(() => deriveCurrentSshGatewayWorkers(workers()))
 
-  // listAllWorkers() returns freshly-deserialized objects on every call.
-  // Stabilize identity by id so the sidebar's <For> doesn't unmount and
-  // remount every worker row on each refetch, which a `workersChanged` user
-  // event or a user-events bootstrap starts. By value: `createdAt` and
-  // `lastSeenAt` are nested Timestamp messages that every reply decodes afresh,
-  // so the default shallow comparison never matched.
+  // Stabilize Worker values for consumers of the registry. Each read
+  // deserializes fresh timestamps, so shallow comparison misses equal rows.
   const workerIdentity = createIdentityCache<Worker>({
     keyOf: w => w.id,
     equals: (cached, fresh) => equals(WorkerSchema, cached, fresh),
   })
 
-  async function fetchWorkers(): Promise<void> {
+  // Keep only IDs when the gateway subscription and its saved hosts disappear.
+  interface GatewayLink { workerId: string, gatewayId: string }
+  const [offlineGatewayLinks, setOfflineGatewayLinks] = createSignal<GatewayLink[]>([])
+  // A capability update or local deregistration can precede the next list.
+  // Discard invalid links permanently, even if the same IDs reappear later.
+  createEffect(() => {
+    const links = offlineGatewayLinks()
+    if (!links.length)
+      return
+    const listed = new Map(workers().map(w => [w.id, w.online]))
+    const valid = links.filter(({ gatewayId, workerId }) =>
+      listed.has(workerId) && listed.get(gatewayId) === false && workerInfoStore.workerInfo(gatewayId)?.sshHostsEnabled !== false)
+    if (valid.length !== links.length)
+      setOfflineGatewayLinks(valid)
+  })
+  const lostGateways = createMemo(() => {
+    const hints = new Map<string, string>()
+    for (const { workerId, gatewayId } of offlineGatewayLinks()) {
+      const prior = hints.get(workerId)
+      if (!prior || gatewayId < prior)
+        hints.set(workerId, gatewayId)
+    }
+    return hints
+  })
+  function acceptPresence(stable: Worker[]): void {
+    const previous = new Map(workers().map(w => [w.id, w.online]))
+    const current = new Map(stable.map(w => [w.id, w.online]))
+    const returned = stable.filter(w => w.online && previous.get(w.id) === false)
+    const links = offlineGatewayLinks().slice()
+    for (const { gatewayWorkerId, host } of sshHostsStore.hosts()) {
+      if (host.workerId && current.has(host.workerId) && previous.get(gatewayWorkerId)
+        && current.get(gatewayWorkerId) === false && workerInfoStore.workerInfo(gatewayWorkerId)?.sshHostsEnabled !== false) {
+        links.push({ workerId: host.workerId, gatewayId: gatewayWorkerId })
+      }
+    }
+    batch(() => {
+      setOfflineGatewayLinks(links)
+      setWorkers(stable)
+    })
+    for (const w of returned)
+      opts.wakeWorkerStreams(w.id)
+  }
+
+  async function fetchWorkers(): Promise<string | null> {
     const capturedScope = opts.workerTrustScope()
     if (!capturedScope.userId || !isScopeLive(capturedScope))
-      return
+      return null
     try {
       const fetched = await listAllWorkers()
       if (!isScopeLive(capturedScope))
-        return
+        return null
       const stable = workerIdentity.stabilize(fetched)
-      setWorkers(stable)
+      untrack(() => acceptPresence(stable))
       setWorkersError(null)
       setWorkersLoaded(true)
       for (const w of stable) {
         if (w.online)
           workerInfoStore.fetchWorkerInfo(w.id)
       }
+      return null
     }
     catch (err) {
       if (!isScopeLive(capturedScope))
-        return
-      // Best effort: a failed read keeps the last successful list, which is
-      // empty before the first one. The next `workersChanged` event or
-      // user-events bootstrap fetches again.
-      setWorkersError(formatErrorMessage(err, 'Failed to load workers'))
+        return null
+      // Keep the last successful list and its presence history.
+      const message = formatErrorMessage(err, 'Failed to load workers')
+      setWorkersError(message)
       setWorkersLoaded(true)
       log.warn('Failed to list the workers; keeping the last list', err)
+      return message
     }
   }
 
-  // One fetch in flight plus at most one queued behind it. Callers awaiting
-  // `refetchWorkers()` during an active fetch resolve after the trailing fetch
-  // completes so newly online Workers are visible to the awaiter.
-  let activeFetch: Promise<void> | null = null
-  let queuedFetch: Promise<void> | null = null
-  let resolveQueued: (() => void) | null = null
-  function refetchWorkers(): Promise<void> {
-    if (activeFetch) {
+  // Each batch returns its own error. Calls during a read share one trailing
+  // read. The first background caller waits until all queued reads finish.
+  let activeFetch: Promise<string | null> | undefined
+  let queuedFetch: Promise<string | null> | undefined
+  function startFetch(): Promise<string | null> {
+    queuedFetch = undefined
+    const read = fetchWorkers().finally(() => {
       if (!queuedFetch) {
-        queuedFetch = new Promise<void>((resolve) => {
-          resolveQueued = resolve
-        })
-      }
-      return queuedFetch
-    }
-    const run = (async () => {
-      try {
-        while (true) {
-          const done = resolveQueued
-          queuedFetch = null
-          resolveQueued = null
-          await fetchWorkers()
-          done?.()
-          if (!queuedFetch)
-            break
-        }
-      }
-      finally {
-        activeFetch = null
+        activeFetch = undefined
         setWorkersRefreshing(false)
-        if (resolveQueued) {
-          const done = resolveQueued
-          queuedFetch = null
-          resolveQueued = null
-          done()
-        }
       }
-    })()
-    activeFetch = run
+    })
+    activeFetch = read
     setWorkersRefreshing(true)
-    return run
+    return read
+  }
+
+  function refreshWorkerList(): Promise<string | null> {
+    if (!activeFetch)
+      return startFetch()
+    queuedFetch ??= activeFetch.then(startFetch)
+    return queuedFetch
+  }
+
+  async function refetchWorkers(): Promise<void> {
+    const first = !activeFetch
+    await refreshWorkerList()
+    if (first) {
+      for (let read = activeFetch; read; read = activeFetch)
+        await read
+    }
   }
 
   // Track scope changes even when a fetch queues behind an active request.
@@ -215,35 +259,169 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   // Belt-and-suspenders alongside Hub `workersChanged`: when Desktop's local
   // Worker reports connected before the Worker list reflects it, refresh once
   // and eagerly hydrate its workerInfo so SSH capability becomes visible.
-  let lastConnectedLocalWorkerId = ''
-  createEffect(() => {
-    const st = platformBridge.localWorkerStatus()
-    if (st?.state === 'connected' && st.workerId) {
-      const id = st.workerId
-      const alreadyOnline = untrack(workers).some(w => w.id === id && w.online)
-      if (!alreadyOnline || lastConnectedLocalWorkerId !== id) {
-        lastConnectedLocalWorkerId = id
-        void refetchWorkers()
-        workerInfoStore.fetchWorkerInfo(id)
-      }
+  let lastLocal: { scope: WorkerTrustScope, status: LocalWorkerStatus } | undefined
+  createEffect(on(platformBridge.localWorkerStatus, (status) => {
+    const scope = opts.workerTrustScope()
+    const previous = lastLocal?.scope === scope
+      ? lastLocal.status
+      : undefined
+    if (!status?.enabled || !isScopeLive(scope)) {
+      lastLocal = undefined
+      return
     }
-    else {
-      lastConnectedLocalWorkerId = ''
+    lastLocal = { scope, status }
+    const id = status.workerId
+    if (status.state !== 'connected' || !id.trim())
+      return
+    if (status.instanceId && previous && previous.resetEpoch === status.resetEpoch
+      && (previous.state === 'error' || previous.state === 'starting'
+        || (previous.state === 'reconnecting' && previous.workerId === id && previous.instanceId === status.instanceId))) {
+      opts.wakeWorkerStreams(id)
     }
+    if (previous?.state !== 'connected' || previous.workerId !== id || !workers().some(w => w.id === id && w.online)) {
+      void refetchWorkers()
+      workerInfoStore.fetchWorkerInfo(id)
+    }
+  }))
+  onCleanup(() => {
+    lastLocal = undefined
+    setOfflineGatewayLinks([])
   })
 
-  const sshConnect = createSshConnectController({
-    workers,
-    onConnected: () => {
-      void refetchWorkers()
-    },
-    onConnectError: (entry, message) => {
-      showWarnToast(`Failed to connect SSH host "${sshHostDisplayName(entry.host)}": ${message}`)
-    },
-    onRequestError: (err) => {
-      showWarnToast('Failed to connect SSH host', err)
-    },
-  })
+  type SshController = ReturnType<typeof createSshConnectController>
+  interface SidebarSshController {
+    controller: SshController
+    dispose: () => void
+    registrationResetTarget: () => ManagedSshHost | undefined
+    dismissReset: () => void
+    resetBusy: () => boolean
+    confirmRegistrationReset: (target: ManagedSshHost) => Promise<void>
+  }
+  const [sshControllers, setSshControllers] = createSignal(new Map<string, SidebarSshController>())
+  function canConnect(entry: ManagedSshHost): boolean {
+    return !relayRefused() && !channelManager.fatalCloseInfo()
+      && sshGatewayWorkers().some(gw => gw.id === entry.gatewayWorkerId)
+  }
+
+  const controllerKey = (entry: ManagedSshHost) => managedSshHostKey(entry.gatewayWorkerId, entry.host.id)
+
+  function disposeSshControllers(): void {
+    const current = untrack(sshControllers)
+    setSshControllers(new Map())
+    for (const item of current.values())
+      item.dispose()
+  }
+  onCleanup(disposeSshControllers)
+
+  function sshControllerFor(entry: ManagedSshHost): SshController {
+    const key = controllerKey(entry)
+    const current = untrack(sshControllers).get(key)
+    if (current)
+      return current.controller
+    const scope = opts.workerTrustScope()
+    return createRoot((dispose) => {
+      const [registrationResetTarget, setRegistrationResetTarget] = createSignal<ManagedSshHost>()
+      const [resetBusy, setResetBusy] = createSignal(false)
+      const dismissReset = () => setRegistrationResetTarget(undefined)
+      const available = (target: ManagedSshHost) => isScopeLive(scope) && canConnect(target)
+      const controller = createSshConnectController({
+        workers,
+        canConnect: available,
+        onRegistrationMissing: setRegistrationResetTarget,
+        onConnected: (_, workerId) => {
+          if (!isScopeLive(scope))
+            return
+          opts.wakeWorkerStreams(workerId)
+          void refetchWorkers()
+        },
+        onConnectError: (target, message) => {
+          if (isScopeLive(scope))
+            showWarnToast(`Failed to connect SSH host "${sshHostDisplayName(target.host)}": ${message}`)
+        },
+        onRequestError: (err) => {
+          if (isScopeLive(scope))
+            showWarnToast('Failed to connect SSH host', err)
+        },
+      })
+      function sameConnection(target: ManagedSshHost): boolean {
+        const { gatewayWorkerId, host } = target
+        const live = sshHostsStore.hostById(gatewayWorkerId, host.id)
+        return available(target) && !!host.workerId.trim() && !!host.status?.runtimeId
+          && host.status.generation > 0n && live?.workerId === host.workerId
+          && live.status?.state === SshHostState.CONNECTED
+          && live.status.generation === host.status.generation && live.status.runtimeId === host.status.runtimeId
+          && !!host.config && !sshConnectionFieldsChanged(live.config, host.config)
+      }
+      function currentPrompt(target: ManagedSshHost): boolean {
+        return registrationResetTarget() === target && sameConnection(target)
+          && !sshKeyLifecycle.activeAttemptOf(target.gatewayWorkerId, target.host.id)
+      }
+      createEffect(() => {
+        const prompt = registrationResetTarget()
+        if (prompt) {
+          sshKeyLifecycle.stateOf(prompt.gatewayWorkerId, prompt.host.id)
+          if (!currentPrompt(prompt))
+            dismissReset()
+        }
+        const keyHost = controller.keyDialogHost()
+        if (keyHost && !available(keyHost))
+          controller.closeKeyDialog()
+      })
+      async function confirmRegistrationReset(target: ManagedSshHost): Promise<void> {
+        if (resetBusy() || !currentPrompt(target))
+          return
+        setResetBusy(true)
+        try {
+          try {
+            await workerClient.getWorker({ workerId: target.host.workerId }, { signal: scope.signal })
+            if (currentPrompt(target))
+              void refetchWorkers()
+            return
+          }
+          catch (err) {
+            if (!currentPrompt(target))
+              return
+            if (!(err instanceof ConnectError && err.code === Code.NotFound)) {
+              showWarnToast('Could not check the SSH Worker registration. No reset was sent.', err)
+              return
+            }
+          }
+          dismissReset()
+          await controller.resetRegistration(target, () => untrack(() => sameConnection(target)))
+        }
+        finally {
+          if (registrationResetTarget() === target)
+            dismissReset()
+          setResetBusy(false)
+        }
+      }
+      setSshControllers(prev => new Map(prev).set(key, {
+        controller,
+        dispose,
+        registrationResetTarget,
+        resetBusy,
+        confirmRegistrationReset,
+        dismissReset,
+      }))
+      const busy = () => controller.startingHost() || controller.connectingHost() || controller.waitingHubOnline()
+        || controller.keyDialogHost() || controller.keyDialogBusy() || registrationResetTarget() || resetBusy()
+      createEffect(() => {
+        if (busy())
+          return
+        // Dispatch and transitions between observation and a prompt are synchronous.
+        queueMicrotask(() => {
+          if (sshControllers().get(key)?.controller !== controller || busy())
+            return
+          const next = new Map(sshControllers())
+          next.delete(key)
+          setSshControllers(next)
+          dispose()
+        })
+      })
+      return controller
+    })
+  }
+  const pendingDialog = createMemo(() => Array.from(sshControllers().values()).find(item => item.controller.keyDialogHost() || item.registrationResetTarget()))
 
   if (isTunnelAvailable()) {
     const [registered, setRegistered] = createSignal(false)
@@ -315,13 +493,15 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     if (target && (target.scope !== scope || target.scope.signal.aborted))
       setAddTunnelTarget(null)
     if (lastTrustScope !== undefined && lastTrustScope !== scope) {
+      setOfflineGatewayLinks([])
+      lastLocal = undefined
       setWorkers([])
       setWorkersLoaded(false)
       setWorkersError(null)
       setShowRegisterWorker(false)
       setRegisterReturnToSsh(false)
       setSshDialogMode(null)
-      sshConnect.reset()
+      disposeSshControllers()
       setRemoveSshTarget(null)
       setRemoveError(null)
       setRemoveBusy(false)
@@ -336,7 +516,11 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
 
   function handleDisconnectSshHost(entry: ManagedSshHost): void {
     const capturedScope = opts.workerTrustScope()
-    sshConnect.cancelPending({ gatewayWorkerId: entry.gatewayWorkerId, hostId: entry.host.id })
+    if (!isScopeLive(capturedScope) || !canConnect(entry))
+      return
+    const item = sshControllers().get(controllerKey(entry))
+    item?.dismissReset()
+    item?.controller.reset()
     void disconnectSshHost({ gatewayWorkerId: entry.gatewayWorkerId, id: entry.host.id })
       .then(() => {
         if (isScopeLive(capturedScope))
@@ -533,10 +717,47 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         )}
       </Show>
 
-      <SshConnectKeyDialog
-        controller={sshConnect}
-        gatewayNameOf={id => sshGatewayWorkers().find(gw => gw.id === id)?.name}
-      />
+      <Show when={pendingDialog()} keyed>
+        {item => (
+          <>
+            <SshConnectKeyDialog
+              controller={item.controller}
+              gatewayNameOf={id => sshGatewayWorkers().find(gw => gw.id === id)?.name}
+            />
+            <Show when={item.registrationResetTarget()} keyed>
+              {target => (
+                <ConfirmDialog
+                  title="Reset SSH Worker registration?"
+                  danger
+                  busy={item.resetBusy()}
+                  confirmLabel="Reset registration"
+                  data-testid="reset-ssh-registration-dialog"
+                  confirmTestId="confirm-ssh-registration-reset"
+                  cancelTestId="cancel-ssh-registration-reset"
+                  onConfirm={() => void item.confirmRegistrationReset(target)}
+                  onCancel={item.dismissReset}
+                >
+                  <p>
+                    <strong>{sshHostDisplayName(target.host)}</strong>
+                    {' '}
+                    <code>{`(${formatSshTargetSummary(target.host)})`}</code>
+                    {' via '}
+                    <strong>{resolveGatewayName(target.gatewayWorkerId, workerInfoStore.workerInfo)}</strong>
+                  </p>
+                  <p>The Hub cannot find this Worker’s registration.</p>
+                  <p role="alert" data-variant="danger">
+                    <span>
+                      <strong>Reset stops the remote Worker and ends its running agents and shells.</strong>
+                      {' It clears the old Worker registration and its credentials. If the new registration fails, the Worker may stay stopped.'}
+                    </span>
+                  </p>
+                  <p>A fresh SSH connection can prompt for SSH credentials and interrupt the existing bridge before registration starts.</p>
+                </ConfirmDialog>
+              )}
+            </Show>
+          </>
+        )}
+      </Show>
 
       <Show when={removeSshTarget()} keyed>
         {entry => (
@@ -591,6 +812,9 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     workers,
     workersLoaded,
     workersRefreshing,
+    refreshWorkerList,
+    offlineGatewayFor: id => lostGateways().get(id),
+    relayRefused,
     sshHosts: sshHostsStore.hosts,
     sshGatewayWorkers,
     refetchWorkers,
@@ -605,11 +829,15 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     openRegisterWorker,
     sshHostActions: {
       onOpenConnect: openConnectSsh,
-      onConnect: entry => void sshConnect.connect(entry),
+      onConnect: entry => void sshControllerFor(entry).connect(entry),
+      onReconnect: entry => sshControllerFor(entry).reconnect(entry),
       onDisconnect: handleDisconnectSshHost,
       onEdit: entry => setSshDialogMode({ kind: 'edit', host: entry }),
       onRemove: openRemoveSshHost,
-      onVerifyKey: sshConnect.openKeyDialog,
+      onVerifyKey: (entry) => {
+        if (isScopeLive(opts.workerTrustScope()) && canConnect(entry))
+          sshControllerFor(entry).openKeyDialog(entry)
+      },
       onForgetPassword: handleForgetSshHostPassword,
     },
     Dialogs,

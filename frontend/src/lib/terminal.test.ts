@@ -389,6 +389,43 @@ describe('applyTerminalData delta overlap', () => {
     instance.dispose()
   })
 
+  it('replaces queued screen writes before replay and preserves following live bytes', async () => {
+    const { instance } = recordingInstance()
+    try {
+      const bytes = (text: string) => new TextEncoder().encode(text)
+      const parsed: number[] = []
+      const screen = bytes('saved')
+      const snapshot = () => applyTerminalData(instance, {
+        kind: 'snapshot',
+        data: screen,
+        endOffset: 5,
+        onParsed: () => parsed.push(instance.lastParsedOffset!),
+      })
+      snapshot()
+      applyTerminalData(instance, {
+        kind: 'delta',
+        data: bytes('stale'),
+        currentOffset: 5,
+        endOffset: 10,
+      })
+      snapshot()
+      applyTerminalData(instance, {
+        kind: 'delta',
+        data: bytes(' live'),
+        currentOffset: 5,
+        endOffset: 10,
+      })
+      await new Promise<void>(resolve => instance.terminal.write('', resolve))
+      expect(instance.terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('saved live')
+      expect(instance.lastParsedOffset).toBe(10)
+      expect(instance.suppressInput).toBe(false)
+      expect(parsed).toEqual([5, 5])
+    }
+    finally {
+      instance.dispose()
+    }
+  })
+
   it('treats a snapshot as authoritative regardless of the current offset', async () => {
     // After overlapping live deltas, a snapshot (the worker rebuilt the
     // screen because the cursor fell outside the retained ring) resets the

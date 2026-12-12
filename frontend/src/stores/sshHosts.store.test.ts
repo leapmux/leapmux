@@ -86,6 +86,21 @@ describe('createSshHostsStore', () => {
     expect(lifecycle.cancelHost).not.toHaveBeenCalledWith('gw-1', 'h-new', expect.anything())
   })
 
+  it.each([1n, 3n])('retires old ownership before observing a replacement runtime at generation %s', (generation) => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
+    const old = makeHost('h', 'w', SshHostState.CONNECTED, 3n)
+    old.status!.runtimeId = 'old'
+    const current = makeHost('h', 'w', SshHostState.CONNECTING, generation)
+    current.status!.runtimeId = 'current'
+    store.setGatewayHosts('gw', [old])
+    lifecycle.observeHostUpdate.mockClear()
+    store.setGatewayHosts('gw', [current])
+    expect(lifecycle.cancelHost).toHaveBeenCalledBefore(lifecycle.observeHostUpdate)
+    store.upsertHost('gw', old)
+    expect(store.hostById('gw', 'h')).toEqual(current)
+  })
+
   it('enforces generation-aware monotonicity in upsertHost and refuses equal-generation CONNECTING downgrades', () => {
     const lifecycle = makeFakeLifecycle()
     const store = createSshHostsStore(lifecycle)

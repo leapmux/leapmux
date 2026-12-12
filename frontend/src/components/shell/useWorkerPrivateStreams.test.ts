@@ -25,6 +25,8 @@ import { createTestQuakeStore, createTestTabStores } from '~/test-support/tabSto
 import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 
 interface OpenedStream {
+  onRetryWaitChange: (waiting: boolean) => void
+  reconnectNow: ReturnType<typeof vi.fn>
   workerId: string
   onTabRenamed: (evt: { tabId: string, tabType: TabType, title: string }) => void
   onTabPayloadRegistered: (evt: { tabId: string, payload: TabPayloadView }) => void
@@ -57,6 +59,8 @@ function firstOpened(): OpenedStream {
 
 const mockOpen = vi.fn((o: Record<string, unknown>) => {
   const rec: OpenedStream = {
+    onRetryWaitChange: o.onRetryWaitChange as OpenedStream['onRetryWaitChange'],
+    reconnectNow: vi.fn(() => rec.onRetryWaitChange(false)),
     workerId: o.workerId as string,
     onTabRenamed: o.onTabRenamed as OpenedStream['onTabRenamed'],
     onTabPayloadRegistered: o.onTabPayloadRegistered as OpenedStream['onTabPayloadRegistered'],
@@ -73,8 +77,9 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     closed: false,
   }
   opened.push(rec)
-  return () => {
-    rec.closed = true
+  return {
+    close: () => { rec.closed = true },
+    reconnectNow: rec.reconnectNow,
   }
 })
 
@@ -204,7 +209,7 @@ describe('useWorkerPrivateStreams', () => {
           position: 'a',
           workerId: 'w1',
         })
-        s.run()
+        const subscriptions = s.run()
         await flush()
         const stream = firstOpened()
         const waiter = awaitTabCloseOutcome('w1')
@@ -212,6 +217,9 @@ describe('useWorkerPrivateStreams', () => {
         emitRemoveTab(TabType.AGENT, 'a1')
         await flush()
         expect(stream.closed, 'the waiter keeps the stream').toBe(false)
+        stream.onRetryWaitChange(true)
+        subscriptions.reconnectNow('w1')
+        expect(stream.reconnectNow).toHaveBeenCalledOnce()
 
         stream.onTabCloseFinished({
           tabId: 'a1',
@@ -928,7 +936,7 @@ describe('useWorkerPrivateStreams account generation', () => {
         const harness = installTestBridge({ workspaceId: WS })
         const stores = createTestTabStores(WS)
         createCanonicalTabPublisher(harness).publish(TabType.FILE, 'file', { workerId: 'w1' })
-        useWorkerPrivateStreams({
+        const subscriptions = useWorkerPrivateStreams({
           acceptsEarlyMetadata: () => false,
           state: () => getCRDTBridge()?.speculativeState() ?? null,
           view: stores.view,
@@ -950,6 +958,12 @@ describe('useWorkerPrivateStreams account generation', () => {
           const current = opened.at(-1)!
           expect(previous.closed).toBe(true)
           expect(current).not.toBe(previous)
+          previous.onRetryWaitChange(true)
+          expect(subscriptions.isWaiting('w1')).toBe(false)
+          current.onRetryWaitChange(true)
+          previous.onRetryWaitChange(false)
+          subscriptions.reconnectNow('w1')
+          expect(current.reconnectNow).toHaveBeenCalledOnce()
           previous = current
           current.onTabRenamed({ tabId: 'file', tabType: TabType.FILE, title: account })
           original.onTabRenamed({ tabId: 'file', tabType: TabType.FILE, title: 'Obsolete' })
@@ -1559,7 +1573,7 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         const sshHosts = createSshHostsStore()
         const [gateways, setGateways] = createSignal<ReadonlySet<string>>(new Set(['gw-zero']))
 
-        useWorkerPrivateStreams({
+        const subscriptions = useWorkerPrivateStreams({
           acceptsEarlyMetadata: () => false,
           state: () => getCRDTBridge()?.speculativeState() ?? null,
           view: stores.view,
@@ -1574,6 +1588,9 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         })
         await flush()
 
+        firstOpened().onRetryWaitChange(true)
+        subscriptions.reconnectNow('gw-zero')
+        expect(firstOpened().reconnectNow).toHaveBeenCalledOnce()
         // Zero-tab gateway opens a stream immediately and populates sshHostsStore.
         expect(opened.map(s => s.workerId)).toEqual(['gw-zero'])
         opened[0]!.onSshHostsChanged([
@@ -1622,7 +1639,7 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         publisher.publish(TabType.AGENT, 'a1', { workerId: 'w-both' })
         publisher.publish(TabType.AGENT, 'a2', { workerId: 'w-tab-only' })
 
-        useWorkerPrivateStreams({
+        const subscriptions = useWorkerPrivateStreams({
           acceptsEarlyMetadata: () => false,
           state: () => getCRDTBridge()?.speculativeState() ?? null,
           view: stores.view,
@@ -1663,6 +1680,15 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         setGateways(new Set(['w-both']))
         await flush()
         expect(bothStream1.closed).toBe(true)
+        bothStream1.onRetryWaitChange(true)
+        tabOnlyStream.onRetryWaitChange(true)
+        subscriptions.reconnectNow('w-both')
+        expect(bothStream1.reconnectNow).not.toHaveBeenCalled()
+        expect(subscriptions.isWaiting('w-both')).toBe(false)
+        expect(subscriptions.isWaiting('w-tab-only')).toBe(true)
+        subscriptions.reconnectNow('w-tab-only')
+        subscriptions.reconnectNow('w-tab-only')
+        expect(tabOnlyStream.reconnectNow).toHaveBeenCalledOnce()
         const bothStreams = opened.filter(s => s.workerId === 'w-both')
         expect(bothStreams).toHaveLength(2)
         expect(bothStreams[1]!.closed).toBe(false)

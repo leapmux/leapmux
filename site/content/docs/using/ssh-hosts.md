@@ -105,7 +105,19 @@ Do not confuse an **SSH bridge** with a **Worker TCP tunnel**:
 
 The remote Worker runs as a detached daemon under `~/.local/share/leapmux/ssh-worker/hubs/<host-key>/` (isolated per account and SSH host record). Each connected SSH host counts as a registered Worker toward `limits.max_workers_per_user`.
 
-If your laptop sleeps or the network drops, a supervised SSH bridge reconnects automatically with exponential backoff (`1s` to `60s`, `±20%` jitter) while remote agents and terminals stay alive. Unattended auto-connect and background reconnects never open a password prompt or steal focus. When an unlocked key or eligible saved credential is available, reconnect succeeds silently; otherwise the host stops retrying and enters **Sign-in required** (`AUTH_REQUIRED`) with an inline **Sign in** button (and **Sign in via SSH** in the context menu). Reconnect also stops on permanent errors such as authentication failure or a changed host key.
+After sleep or a network interruption, a supervised SSH bridge retries automatically with exponential backoff (1 to 60 seconds, ±20% jitter). Remote agents and shells can keep running while the bridge is down. Background retries never open a password prompt. If the gateway needs credentials, use **Sign in** or **Sign in via SSH** on a local Desktop gateway that allows interactive authentication. For other gateways, configure credentials there. Authentication failure or a changed host key stops automatic retries.
+
+In the **Workers** sidebar, choose the action for the connection that failed.
+
+- Select **Retry now** during automatic retry or after a temporary error. Select **Reconnect** beside **SSH disconnected** or **Worker offline**.
+- If the host still looks connected after a reboot, open its menu and choose **Reconnect SSH**. This replaces the live bridge or the pending connection attempt immediately. In Direct mode, the gateway connects over SSH to check or start the detached Worker, which connects to the Hub itself.
+- If the gateway is offline, restore its connection first. **Refresh status** checks the Hub. It cannot send an SSH command through an offline gateway.
+
+A manual SSH attempt replaces automatic retry. If the machine is still starting or the attempt fails, check the error and try again when the host is ready. Use **Verify key** to review an unknown or changed host key before connecting.
+
+{{< callout type="warning" >}}
+**Resetting registration stops the remote Worker and ends its running agents and shells.** If the Hub cannot find the registration during a sidebar connection, check the host, endpoint and gateway in the warning. Choose **Cancel** to leave the registration alone. To replace it, choose **Reset registration** and then **Confirm?**. LeapMux checks the Hub again. If the registration is still missing, a fresh SSH connection can prompt for credentials and interrupt the bridge. The reset clears the old credentials. If registration fails, the Worker may stay stopped. If the reply is lost, check the Worker before trying again.
+{{< /callout >}}
 
 {{< callout type="warning" >}}
 **Removing an SSH host deregisters its linked Worker by default.** When the remote Worker is connected, deregistration tells it to exit and ends its running remote agents and terminals — even if **Stop remote Worker daemon** is unchecked. Clear **Deregister linked LeapMux Worker** in the UI (or pass `--keep-worker` in the CLI) if you want to remove only the saved SSH entry.
@@ -115,7 +127,7 @@ If your laptop sleeps or the network drops, a supervised SSH bridge reconnects a
 | --- | --- | --- | --- | --- | --- |
 | **Disconnect** | Context menu → **Disconnect SSH** | `leapmux ssh disconnect <host>` *(requires `--stop-worker` in zero-gateway CLI mode)* | Closed *(no bridge in Direct mode)* | Keep running | Kept (appears offline unless Direct) |
 | **Disconnect & stop daemon** | — | `leapmux ssh disconnect <host> --stop-worker` | Closed | Terminated | Kept (offline) |
-| **Reconnect** | Context menu → **Connect SSH** / **Reconnect SSH** | `leapmux ssh reconnect <host>` | Re-opened | Re-attached live | Reused |
+| **Reconnect** | **Retry now**, **Reconnect**, or menu → **Reconnect SSH** | `leapmux ssh reconnect <host>` | Replaced if present | Reattach to work still running | Reused when valid |
 | **Remove (default)** | Context menu → **Remove SSH host...** (default checkboxes) | `leapmux ssh remove <host>` | Closed | Terminated if online; orphaned if disconnected | Deregistered |
 | **Remove & force-stop** | Check **Stop remote Worker daemon (ends remote agents/shells)** | `leapmux ssh remove <host> --stop-worker` | Closed | Terminated over SSH | Deregistered |
 | **Remove record only** | Clear **Deregister linked LeapMux Worker** | `leapmux ssh remove <host> --keep-worker` | Closed | Keep running | Kept |

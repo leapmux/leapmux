@@ -15,6 +15,7 @@ import { AgentEventSchema, WatchAgentEntrySchema, WatchAgentStateSchema, WatchEv
 import { ChannelError } from '~/lib/channel'
 import { STREAM_HEALTHY_AFTER_MS } from '~/lib/retry'
 import { emitAddTab } from '~/stores/tabOps'
+import { deferred } from '~/test-support/async'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
@@ -1516,6 +1517,97 @@ describe('useWatchEventsStreams', () => {
       ],
     }))
     expect(watchEventsViaChannel).toHaveBeenCalledOnce()
+  })
+
+  it('wakes only the selected watch with current interest and resets its delay', async () => {
+    const [cursor, setCursor] = createSignal(7n)
+    const onWorkerOnline = vi.fn()
+    const { hook } = mount(() => {
+      const plans = identityPlans(String(cursor()), cursor())
+      plans.set('w2', {
+        agents: [],
+        terminals: [],
+        terminalResync: new Set(),
+      })
+      return plans
+    }, { onWorkerOnline })
+    await flush()
+    handles[0]!._end()
+    await vi.advanceTimersByTimeAsync(1000)
+    const old = hook.abortSignalFor('w1')!
+    const sibling = hook.abortSignalFor('w2')!
+    handles[2]!._error(new ChannelError('transport', 'lost'))
+    handles[1]!._end()
+    onWorkerOnline.mockClear()
+    setCursor(22n)
+    hook.reconnectNow('w1')
+    hook.reconnectNow('w1')
+    expect(old.aborted).toBe(true)
+    expect(sibling.aborted).toBe(false)
+    expect(onWorkerOnline).not.toHaveBeenCalled()
+    expect(recordedRequest().agents[0]?.cursorSeq).toBe(22n)
+    expect(recordedRequest().updateId).toBeGreaterThan(handles[2]!._requestId())
+    await flush()
+    expect(handles).toHaveLength(4)
+    expect(hook.isWaiting('w2')).toBe(true)
+    expect(hook.isWaiting('w1')).toBe(false)
+    handles[3]!._error(new Error('application failure'))
+    await vi.advanceTimersByTimeAsync(999)
+    expect(handles).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(handles).toHaveLength(6)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(handles).toHaveLength(6)
+    expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
+  })
+
+  it('ignores wakes during an open, after removal, disposal or fatal refusal', async () => {
+    const [plans, setPlans] = createSignal(identityPlans('first'))
+    const { hook, dispose } = mount(plans)
+    await flush()
+    hook.reconnectNow('')
+    hook.reconnectNow('missing')
+    hook.reconnectNow('w1')
+    expect(handles[0]!.close).not.toHaveBeenCalled()
+    const pending = deferred<WatchEventsHandle>()
+    vi.mocked(watchEventsViaChannel).mockReturnValueOnce(pending.promise)
+    handles[0]!._end()
+    hook.reconnectNow('w1')
+    const opening = hook.abortSignalFor('w1')
+    hook.reconnectNow('w1')
+    expect(hook.isWaiting('w1')).toBe(false)
+    expect(opening?.aborted).toBe(false)
+    pending.reject(new ChannelError('transport', 'offline'))
+    await flush()
+    expect(hook.isWaiting('w1')).toBe(true)
+    expect(watchEventsViaChannel).toHaveBeenCalledTimes(2)
+    hook.reconnectNow('w1')
+    await flush()
+    handles[1]!._end()
+    setPlans(identityPlans('second'))
+    await flush()
+    handles[2]!._error(new ChannelError('transport', 'fatal', { fatal: true }))
+    hook.reconnectNow('w1')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(handles).toHaveLength(3)
+    setPlans(new Map())
+    hook.reconnectNow('w1')
+    setPlans(identityPlans('third'))
+    await flush()
+    handles[3]!._end()
+    vi.mocked(channelManager.fatalCloseInfo).mockReturnValue({} as never)
+    try {
+      hook.reconnectNow('w1')
+      expect(hook.isWaiting('w1')).toBe(false)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(handles).toHaveLength(4)
+    }
+    finally {
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
+    }
+    dispose()
+    hook.reconnectNow('w1')
+    expect(hook.isWaiting('w1')).toBe(false)
   })
 
   it('transport error marks worker offline and reconnects', async () => {

@@ -325,6 +325,7 @@ export type LocalWorkerState
 
 /** Snapshot of Desktop Distributed mode's opt-in local Worker and its native reset epoch. */
 export interface LocalWorkerStatus {
+  instanceId: string
   enabled: boolean
   state: LocalWorkerState
   workerId: string
@@ -757,7 +758,7 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
   const record = asRecord(raw)
   if (!record)
     return null
-  if (typeof record.enabled !== 'boolean' || !isLocalWorkerState(record.state))
+  if (typeof record.enabled !== 'boolean' || typeof record.instanceId !== 'string' || !isLocalWorkerState(record.state))
     return null
   if (typeof record.resetEpoch !== 'number' || !Number.isSafeInteger(record.resetEpoch) || record.resetEpoch < 1)
     return null
@@ -767,6 +768,7 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
     workerId: asString(record.workerId),
     errorMessage: asString(record.errorMessage),
     resetEpoch: record.resetEpoch,
+    instanceId: record.instanceId,
   }
 }
 
@@ -822,7 +824,7 @@ export function localWorkerId(
 /**
  * Reactive status of Desktop Distributed mode's local Worker, or `null` before
  * the first status read or event arrives (and after a reset). Updated on
- * `getLocalWorkerStatus`, `setLocalWorkerEnabled`, `reconcileLocalWorker`, and
+ * `getLocalWorkerStatus`, `setLocalWorkerEnabled`, `reconcileLocalWorker`, `wakeLocalWorkerReconnect`, and
  * every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
  */
 export function localWorkerStatus(): LocalWorkerStatus | null {
@@ -1944,6 +1946,7 @@ function onDesktopResetStatusChange(listener: (failure: unknown | null) => void)
 }
 
 const DISABLED_LOCAL_WORKER_STATUS: LocalWorkerStatus = {
+  instanceId: '',
   enabled: false,
   state: 'disabled',
   workerId: '',
@@ -2003,22 +2006,48 @@ const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>
   onResetStatusChange: publishLocalWorkerResetFailure,
 })
 
+type LocalWorkerMutation
+  = | { command: 'set_local_worker_enabled', enabled: boolean }
+    | { command: 'reconcile_local_worker' }
+    | { command: 'wake_local_worker_reconnect', workerId: string, instanceId: string }
+
 async function mutateLocalWorker(
   scope: WorkerTrustScope,
-  command: 'set_local_worker_enabled' | 'reconcile_local_worker',
-  extraArgs?: Record<string, unknown>,
+  mutation: LocalWorkerMutation,
 ): Promise<LocalWorkerStatus> {
   installLocalWorkerStatusListener()
   const versionBefore = localWorkerStatusVersion
   const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
+    const { command, ...args } = mutation
+    function checkIdentity(candidate: LocalWorkerStatus | null): void {
+      if (mutation.command !== 'wake_local_worker_reconnect')
+        return
+      if (!candidate?.enabled || !mutation.workerId.trim() || !mutation.instanceId.trim()
+        || candidate.workerId !== mutation.workerId || candidate.instanceId !== mutation.instanceId
+        || candidate.resetEpoch !== listing.resetEpoch
+        || (candidate.state !== 'reconnecting' && candidate.state !== 'connected')) {
+        throw new Error('The local Worker instance changed. Check its status and try again.')
+      }
+    }
+    if (command === 'wake_local_worker_reconnect') {
+      checkIdentity(listing)
+      const current = localWorkerStatus()
+      if (current || versionBefore !== localWorkerStatusVersion)
+        checkIdentity(current)
+      if (listing.state === 'connected')
+        return listing
+      if (current?.state === 'connected')
+        return current
+    }
     const raw = await invokeSidecar<unknown>(invoke, command, {
       expectedUserId,
       resetEpoch: listing.resetEpoch,
-      ...extraArgs,
+      ...args,
     })
     const parsed = parseLocalWorkerStatus(raw)
     if (!parsed)
       throw new Error('Could not read the desktop local Worker session. Try again.')
+    checkIdentity(parsed)
     return parsed
   })
   if (localWorkerStatusVersion === versionBefore)
@@ -2357,10 +2386,13 @@ export const platformBridge = {
     return status
   },
   setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
-    return mutateLocalWorker(scope, 'set_local_worker_enabled', { enabled })
+    return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', enabled })
   },
   reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
-    return mutateLocalWorker(scope, 'reconcile_local_worker')
+    return mutateLocalWorker(scope, { command: 'reconcile_local_worker' })
+  },
+  wakeLocalWorkerReconnect(scope: WorkerTrustScope, workerId: string, instanceId: string): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, { command: 'wake_local_worker_reconnect', workerId, instanceId })
   },
   async inspectLocalBusyWork(): Promise<LocalBusyWork> {
     if (!isTauriApp())

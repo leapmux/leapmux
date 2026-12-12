@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
+import { deferred } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { STREAM_HEALTHY_AFTER_MS } from './retry'
 
@@ -12,6 +13,7 @@ import { STREAM_HEALTHY_AFTER_MS } from './retry'
 // entirely from the test.
 vi.mock('~/api/workerRpc', () => ({
   channelManager: {
+    fatalCloseInfo: vi.fn(() => null),
     getOrOpenChannel: vi.fn(),
     stream: vi.fn(),
     removeStreamListener: vi.fn(),
@@ -118,7 +120,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   // The stream travels under the generated descriptor, so the procedure on
   // the wire matches the handler the worker registers.
   it('opens the stream on the worker\'s channel under the WatchWorkerPrivateEvents descriptor', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
     })
@@ -130,8 +132,86 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     stop()
   })
 
+  it('wakes one private wait and restarts the delay without retaining the old timer', async () => {
+    const onRetryWaitChange = vi.fn()
+    const subscription = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: vi.fn(),
+      onRetryWaitChange,
+    })
+    await tick(0)
+    streamAt(0).emitEnd()
+    await tick(250)
+    streamAt(1).emitError(new Error('lost'))
+    await tick(0)
+    subscription.reconnectNow()
+    subscription.reconnectNow()
+    await tick(0)
+    expect(streams).toHaveLength(3)
+    expect(onRetryWaitChange.mock.calls.flat()).toEqual([true, false, true, false])
+    subscription.reconnectNow()
+    expect(streamAt(2).cancel).not.toHaveBeenCalled()
+    streamAt(2).emitEnd()
+    await tick(249)
+    expect(streams).toHaveLength(3)
+    await tick(1)
+    expect(streams).toHaveLength(4)
+    await tick(500)
+    expect(streams).toHaveLength(4)
+    subscription.close()
+    subscription.close()
+    subscription.reconnectNow()
+    expect(streamAt(3).cancel).toHaveBeenCalledOnce()
+  })
+
+  it('ignores wake before an open rejects and stops immediately after consuming a wait', async () => {
+    const opening = deferred<string>()
+    getOrOpenChannel.mockReturnValueOnce(opening.promise)
+    const waiting = vi.fn()
+    const sub = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: vi.fn(),
+      onRetryWaitChange: waiting,
+    })
+    sub.reconnectNow()
+    opening.reject(new Error('lost'))
+    await tick(249)
+    expect(getOrOpenChannel).toHaveBeenCalledOnce()
+    expect(waiting).toHaveBeenCalledExactlyOnceWith(true)
+    sub.reconnectNow()
+    sub.close()
+    await tick(250)
+    expect(stream).not.toHaveBeenCalled()
+    expect(waiting.mock.calls.flat()).toEqual([true, false])
+  })
+
+  it('leaves automatic backoff intact on fatal refusal', async () => {
+    const waiting = vi.fn()
+    const sub = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: vi.fn(),
+      onRetryWaitChange: waiting,
+    })
+    await tick(0)
+    vi.mocked(channelManager.fatalCloseInfo).mockReturnValue({} as never)
+    try {
+      streamAt(0).emitEnd()
+      await tick(0)
+      sub.reconnectNow()
+      await tick(249)
+      expect(streams).toHaveLength(1)
+      expect(waiting).not.toHaveBeenCalled()
+      await tick(1)
+      expect(streams).toHaveLength(2)
+    }
+    finally {
+      sub.close()
+      vi.mocked(channelManager.fatalCloseInfo).mockReturnValue(null)
+    }
+  })
+
   it('backs off exponentially on repeated failures and resets after the healthy window', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
     })
@@ -169,7 +249,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   // and then drops at once keeps backing off.
   it('keeps the streak of a stream that drops soon after a message', async () => {
     const renamed: string[] = []
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: (e: { tabId: string }) => renamed.push(e.tabId),
     })
@@ -191,7 +271,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   })
 
   it('teardown calls cancel on the stream handle (#337)', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
     })
@@ -206,7 +286,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     // so onEnd/onError never fire and the loop's first `await new Promise`
     // never resolved — the closure stayed alive until a transport error
     // eventually fired. teardown must wake the parked loop directly.
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
     })
@@ -226,7 +306,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
   })
 
   it('stops reconnecting after teardown', async () => {
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
     })
@@ -252,7 +332,7 @@ describe('openWorkerPrivateEventStream reconnect backoff', () => {
     }))
 
     const renamed: string[] = []
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: (e: { tabId: string }) => renamed.push(e.tabId),
     })
@@ -310,7 +390,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
   it('surfaces a notification with the tab that sent it', async () => {
     const onUserNotification = vi.fn()
     const onUserNotificationCleared = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onUserNotification,
@@ -349,7 +429,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
 
   it('surfaces a reveal', async () => {
     const onTabRevealCommand = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onTabRevealCommand,
@@ -366,7 +446,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
 
   it('decodes a status, and reads an absent one as a clear', async () => {
     const onTabStatusChanged = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onTabStatusChanged,
@@ -401,7 +481,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
 
   it('forwards the outcome of a tab close with its close id', async () => {
     const onTabCloseFinished = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onTabCloseFinished,
@@ -437,7 +517,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
 
   it('forwards a tab tunnel list', async () => {
     const onTabTunnelsChanged = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onTabTunnelsChanged,
@@ -491,7 +571,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
 
   it('forwards an empty tab tunnel list', async () => {
     const onTabTunnelsChanged = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onTabTunnelsChanged,
@@ -509,7 +589,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     const capture = captureLoggerOutput()
     try {
       const onTabRevealCommand = vi.fn()
-      const stop = openWorkerPrivateEventStream({
+      const { close: stop } = openWorkerPrivateEventStream({
         workerId: 'w',
         onTabRenamed: () => {},
         onTabRevealCommand,
@@ -553,7 +633,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
   // caller resets before the first frame of EACH stream, reconnects included.
   it('reports each new stream before its first event', async () => {
     const order: string[] = []
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onSubscribed: () => order.push('subscribed'),
@@ -592,7 +672,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
   // arrive on the same stream.
   it('keeps the stream when the subscribe callback throws', async () => {
     const onTabRevealCommand = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'w',
       onTabRenamed: () => {},
       onSubscribed: () => {
@@ -613,7 +693,7 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
 
   it('decodes sshHostsChanged snapshots including empty lists', async () => {
     const onSshHostsChanged = vi.fn()
-    const stop = openWorkerPrivateEventStream({
+    const { close: stop } = openWorkerPrivateEventStream({
       workerId: 'gw-1',
       onTabRenamed: () => {},
       onSshHostsChanged,

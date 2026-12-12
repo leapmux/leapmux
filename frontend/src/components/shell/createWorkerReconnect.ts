@@ -1,0 +1,322 @@
+import type { WorkerSection } from './useWorkerSection'
+import type { PlatformCapabilities } from '~/api/platformBridge'
+import type { ManagedSshHost } from '~/api/sshHosts'
+import type { WorkerTrustScope } from '~/context/AuthContext'
+import { createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js'
+import { platformBridge } from '~/api/platformBridge'
+import { sshConnectionFieldsChanged } from '~/api/sshHosts'
+import { channelManager } from '~/api/workerRpc'
+import { showWarnToast } from '~/components/common/Toast'
+import { isSshAuthRequired, isSshHostKeyError } from '~/components/workers/sshHostFormat'
+import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { formatErrorMessage } from '~/lib/errors'
+import { buildSshHostByWorkerId, managedSshHostKey, resolveGatewayName } from '~/lib/sshGateways'
+
+interface StreamRetries {
+  isWaiting: (id: string) => boolean
+  reconnectNow: (id: string) => void
+}
+
+interface WorkerReconnectOptions {
+  section: Pick<WorkerSection, 'workers' | 'sshHosts' | 'sshGatewayWorkers' | 'relayRefused' | 'refreshWorkerList' | 'offlineGatewayFor' | 'workerInfoFn'> & {
+    sshHostActions: Pick<WorkerSection['sshHostActions'], 'onReconnect'>
+  }
+  desktopCapabilities: () => Pick<PlatformCapabilities, 'localWorker'> | undefined
+  workerTrustScope: () => WorkerTrustScope
+  workspaceConnection: StreamRetries
+  privateStreams: StreamRetries
+  wakeWorkerStreams: (id: string) => void
+}
+
+export interface WorkerRetryAction {
+  kind: 'ssh' | 'wake' | 'reconcile' | 'refresh' | 'streams'
+  inlineLabel?: string
+  menuLabel: string
+  statusText?: string
+  busy: boolean
+  run: () => Promise<void>
+}
+
+export type GatewayUnavailableReason = 'refused' | 'offline' | 'unavailable'
+
+export interface WorkerReconnect {
+  workerAction: (id: string) => WorkerRetryAction | undefined
+  sshAction: (entry: ManagedSshHost) => WorkerRetryAction | undefined
+  inlineAction: (id: string) => WorkerRetryAction | undefined
+  localAction: () => WorkerRetryAction | undefined
+  linkedHost: (id: string) => ManagedSshHost | undefined
+  gatewayAvailable: (id: string) => boolean
+  gatewayUnavailableReason: (id: string) => GatewayUnavailableReason | undefined
+  reconnectWorker: (id: string) => Promise<void>
+}
+
+const retryableErrors = new Set([
+  SshErrorCode.UNSPECIFIED,
+  SshErrorCode.UNREACHABLE,
+  SshErrorCode.TIMEOUT,
+  SshErrorCode.BRIDGE_DISCONNECTED,
+  SshErrorCode.REGISTRATION_REQUIRED,
+  SshErrorCode.REGISTRATION_FAILED,
+])
+
+type Decision = Omit<WorkerRetryAction, 'busy' | 'run'> & {
+  key: string
+  workerId: string
+  entry?: ManagedSshHost
+  epoch?: number
+  instanceId?: string
+}
+
+function hostKey(entry: ManagedSshHost): string {
+  return managedSshHostKey(entry.gatewayWorkerId, entry.host.id)
+}
+
+function sameTarget(a: Decision, b: Decision): boolean {
+  if (a.kind !== b.kind || a.key !== b.key || a.workerId !== b.workerId || a.epoch !== b.epoch)
+    return false
+  if (!a.entry || !b.entry)
+    return a.entry === b.entry
+  const old = a.entry.host
+  const current = b.entry.host
+  return old.status?.runtimeId === current.status?.runtimeId && old.status?.generation === current.status?.generation
+    && (old.config === current.config || (!!current.config && !sshConnectionFieldsChanged(old.config, current.config)))
+}
+
+export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerReconnect {
+  const { section } = opts
+  const presence = createMemo(() => new Map(section.workers().map(w => [w.id, w.online])))
+  const gateways = createMemo(() => new Set(section.sshGatewayWorkers().map(g => g.id)))
+  const hosts = createMemo(() => new Map(section.sshHosts().map(entry => [
+    hostKey(entry),
+    entry,
+  ])))
+  const winners = createMemo(() => buildSshHostByWorkerId(section.sshHosts()))
+  const linkedHost = (id: string) => winners().get(id)
+  const refused = () => section.relayRefused() || !!channelManager.fatalCloseInfo()
+  const [pendingRetries, setPendingRetries] = createSignal(new Map<string, Promise<void>>())
+  let disposed = false
+  createEffect(on(opts.workerTrustScope, () => setPendingRetries(new Map()), { defer: true }))
+  onCleanup(() => {
+    disposed = true
+    setPendingRetries(new Map())
+  })
+
+  function gatewayUnavailableReason(id: string): GatewayUnavailableReason | undefined {
+    if (refused())
+      return 'refused'
+    if (presence().get(id) === false)
+      return 'offline'
+    if (!presence().get(id) || !gateways().has(id))
+      return 'unavailable'
+    return undefined
+  }
+
+  function sshDecision(key: string): Decision | undefined {
+    const entry = hosts().get(key)
+    if (!entry || !entry.host.id || gatewayUnavailableReason(entry.gatewayWorkerId))
+      return
+    const { host } = entry
+    const state = host.status?.state
+    if (!state || isSshHostKeyError(host) || isSshAuthRequired(host))
+      return
+    const menu: Decision = {
+      kind: 'ssh',
+      menuLabel: 'Reconnect SSH',
+      key: `ssh:${key}`,
+      workerId: host.workerId,
+      entry,
+    }
+    if (state === SshHostState.CONNECTED && presence().get(host.workerId) === false)
+      return { ...menu, inlineLabel: 'Reconnect', statusText: 'Worker offline' }
+    if (state === SshHostState.DISCONNECTED)
+      return { ...menu, inlineLabel: 'Reconnect', statusText: 'SSH disconnected' }
+    if (state === SshHostState.RECONNECTING || (state === SshHostState.ERROR && retryableErrors.has(host.status!.errorCode)))
+      return { ...menu, inlineLabel: 'Retry now' }
+    return menu
+  }
+
+  function deviceDecision(): Decision | undefined {
+    if (!opts.desktopCapabilities()?.localWorker)
+      return
+    const st = platformBridge.localWorkerStatus()
+    if (!st?.enabled || st.resetEpoch <= 0 || !Number.isSafeInteger(st.resetEpoch))
+      return
+    if (st.state === 'error') {
+      return {
+        kind: 'reconcile',
+        workerId: '',
+        key: 'device:error',
+        epoch: st.resetEpoch,
+        inlineLabel: 'Retry local Worker',
+        menuLabel: 'Retry local Worker',
+        statusText: 'Local Worker failed',
+      }
+    }
+    if (st.state === 'reconnecting' && st.instanceId.trim() && st.workerId.trim()) {
+      return {
+        kind: 'wake',
+        workerId: st.workerId,
+        key: `device:wake:${st.instanceId}`,
+        instanceId: st.instanceId,
+        epoch: st.resetEpoch,
+        inlineLabel: 'Reconnect',
+        menuLabel: 'Reconnect',
+        statusText: 'Reconnecting...',
+      }
+    }
+    return undefined
+  }
+
+  function workerDecision(workerId: string): Decision | undefined {
+    if (!workerId || !presence().has(workerId))
+      return
+    const device = deviceDecision()
+    if (device?.workerId === workerId)
+      return device
+    const key = `worker:${workerId}`
+    if (!presence().get(workerId)) {
+      const linked = linkedHost(workerId)
+      if (linked && sshDecision(hostKey(linked))?.inlineLabel)
+        return
+      const gateway = linked
+        ? (presence().get(linked.gatewayWorkerId) === false
+            ? linked.gatewayWorkerId
+            : undefined)
+        : section.offlineGatewayFor(workerId)
+      const statusText = gateway
+        ? `Gateway ${resolveGatewayName(gateway, section.workerInfoFn)} is offline`
+        : 'Worker offline'
+      return {
+        kind: 'refresh',
+        workerId,
+        key,
+        statusText,
+        menuLabel: 'Refresh status',
+        inlineLabel: 'Refresh status',
+      }
+    }
+    if (!refused() && (opts.workspaceConnection.isWaiting(workerId) || opts.privateStreams.isWaiting(workerId))) {
+      return {
+        kind: 'streams',
+        workerId,
+        key,
+        statusText: 'Connection interrupted',
+        menuLabel: 'Retry connection',
+        inlineLabel: 'Retry connection',
+      }
+    }
+    return undefined
+  }
+
+  function inlineDecision(id: string): Decision | undefined {
+    const linked = linkedHost(id)
+    const client = workerDecision(id)
+    if (!linked || gatewayUnavailableReason(linked.gatewayWorkerId))
+      return client
+    const ssh = sshDecision(hostKey(linked))
+    if (ssh?.inlineLabel)
+      return ssh
+    if (linked.host.status?.state === SshHostState.CONNECTED)
+      return client
+    return undefined
+  }
+
+  function live(scope: WorkerTrustScope): boolean {
+    return !disposed && !!scope.userId && !scope.signal.aborted && opts.workerTrustScope() === scope
+  }
+
+  async function dispatch(target: Decision, scope: WorkerTrustScope): Promise<void> {
+    const { workerId, entry, kind } = target
+    const refresh = section.refreshWorkerList()
+    if (!refused()) {
+      if (workerId)
+        opts.wakeWorkerStreams(workerId)
+      if (entry && entry.gatewayWorkerId !== workerId)
+        opts.wakeWorkerStreams(entry.gatewayWorkerId)
+    }
+    if (entry) {
+      await section.sshHostActions.onReconnect(entry)
+      return
+    }
+    try {
+      if (kind === 'wake') {
+        await platformBridge.wakeLocalWorkerReconnect(scope, workerId, target.instanceId!)
+      }
+      else if (kind === 'reconcile') {
+        await platformBridge.reconcileLocalWorker(scope)
+      }
+      else {
+        const error = await refresh
+        if (error && live(scope))
+          showWarnToast(error)
+      }
+    }
+    catch (err) {
+      if (live(scope))
+        showWarnToast(formatErrorMessage(err, 'Could not retry the Worker connection.'))
+    }
+  }
+
+  function runRetry(target: Decision, scope: WorkerTrustScope): Promise<void> {
+    const pending = untrack(pendingRetries).get(target.key)
+    if (pending)
+      return pending
+    const operation = dispatch(target, scope).finally(() => {
+      setPendingRetries((current) => {
+        if (current.get(target.key) !== operation)
+          return current
+        const next = new Map(current)
+        next.delete(target.key)
+        return next
+      })
+    })
+    setPendingRetries(current => new Map(current).set(target.key, operation))
+    return operation
+  }
+
+  function action(resolve: () => Decision | undefined): WorkerRetryAction | undefined {
+    const scope = opts.workerTrustScope()
+    const target = resolve()
+    if (!target || !live(scope))
+      return
+    return {
+      kind: target.kind,
+      menuLabel: target.menuLabel,
+      ...(target.inlineLabel
+        ? { inlineLabel: target.inlineLabel }
+        : {}),
+      ...(target.statusText
+        ? { statusText: target.statusText }
+        : {}),
+      busy: pendingRetries().has(target.key),
+      run: () => {
+        const current = untrack(resolve)
+        if (!current || !live(scope) || !sameTarget(target, current))
+          return Promise.resolve()
+        return runRetry(current, scope)
+      },
+    }
+  }
+
+  const inlineAction = (id: string) => action(() => inlineDecision(id))
+  return {
+    linkedHost,
+    gatewayUnavailableReason,
+    gatewayAvailable: id => !gatewayUnavailableReason(id),
+    workerAction: id => action(() => workerDecision(id)),
+    sshAction: (entry) => {
+      const key = hostKey(entry)
+      return action(() => sshDecision(key))
+    },
+    inlineAction,
+    localAction: () => action(() => {
+      const device = deviceDecision()
+      return device && !presence().has(device.workerId)
+        ? device
+        : undefined
+    }),
+    async reconnectWorker(id) {
+      await inlineAction(id)?.run()
+    },
+  }
+}

@@ -55,6 +55,8 @@ vi.mock('~/hooks/useWatchEventsStreams', () => ({
   useWatchEventsStreams: (opts: unknown) => {
     streams.opts = opts
     return {
+      reconnectNow: vi.fn(),
+      isWaiting: () => false,
       abortSignalFor: () => undefined,
     }
   },
