@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1086,6 +1087,22 @@ func options(pairs ...string) optionmap.Map {
 		out[pairs[i]] = pairs[i+1]
 	}
 	return out
+}
+
+// holdKimiTestOutput keeps later writes queued until the test releases
+// the earlier write and calls awaitKimiTestOutput.
+func holdKimiTestOutput(t *testing.T, sink agent.TranscriptServices) func() {
+	t.Helper()
+	var release atomic.Bool
+	queue := agent.OutputQueueFor(sink)
+	require.NotNil(t, queue)
+	queue.Append(agent.OutputWrite{Owner: agent.NewOutputOwner(), Label: "hold an earlier Kimi output write", Run: func() error {
+		if !release.Load() {
+			return agent.ErrOutputInFlight
+		}
+		return nil
+	}})
+	return func() { release.Store(true) }
 }
 
 // Await an output ticket rather than assuming admission already reached storage.

@@ -56,11 +56,11 @@ func (svc *Service) prepareCreationStartup(ctx context.Context, plan gitModePlan
 				reference = plan.BaseBranch
 			}
 		case gitModeCheckoutBranch:
-			reference = plan.CheckoutTarget
+			reference, _, _ = strings.Cut(plan.CheckoutTarget, ":")
 		default:
 			return intent, errors.New("unsupported Git mutation for creation")
 		}
-		commit, err := gitutil.Output(ctx, plan.WorkingDir, "rev-parse", "--verify", reference+"^{commit}")
+		commit, err := creationCommit(ctx, plan.WorkingDir, reference)
 		if err != nil {
 			return intent, fmt.Errorf("resolve the creation's Git commit: %w", err)
 		}
@@ -236,9 +236,6 @@ func (op *creationOperation) recoverCreationGit(ctx context.Context, intent *cre
 			return gitModeResult{}, false, errors.New("the interrupted checkout belongs to a different git repository")
 		}
 		target := plan.BranchName
-		if plan.Mode == gitModeCheckoutBranch {
-			target = plan.CheckoutTarget
-		}
 		if info.BranchName == target && matchesBase(plan.WorkingDir, info.HeadSHA) {
 			return adoptCurrent()
 		}
@@ -665,10 +662,8 @@ func (op *creationOperation) validateSavedCheckpoint(ctx context.Context, intent
 	}
 	expectedBranch := ""
 	switch intent.Plan.Mode {
-	case gitModeCreateWorktree, gitModeCreateBranch:
+	case gitModeCreateWorktree, gitModeCreateBranch, gitModeCheckoutBranch:
 		expectedBranch = intent.Plan.BranchName
-	case gitModeCheckoutBranch:
-		expectedBranch = intent.Plan.CheckoutTarget
 	default:
 	}
 	if expectedBranch != "" && info.BranchName != expectedBranch {

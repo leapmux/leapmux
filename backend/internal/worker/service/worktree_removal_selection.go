@@ -843,12 +843,18 @@ func (svc *Service) retireRemovedCheckoutTracking(ctx context.Context, info *git
 	return nil
 }
 
+var errDetachedBranchDeletion = errors.New("detached HEAD")
+
 func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller channel.Caller, path string) (*leapmuxv1.InspectBranchDeletionResponse, error) {
 	info, err := queryGitPathInfo(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.IsWorktree {
+		// A detached display SHA can also be the name of an unrelated local branch.
+		if info.BranchName == "" {
+			return nil, errDetachedBranchDeletion
+		}
 		// The first discovery is authoritative here; pass it directly to avoid
 		// probing the checkout path a second time.
 		return svc.inspectBranchDeletionWithPathInfo(ctx, path, info)

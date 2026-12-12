@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 )
 
 func newWorktreeCommand() *cobra.Command {
@@ -150,9 +151,18 @@ func runGitWorktrees(inv *cli.Invocation) (any, error) {
 	return out, nil
 }
 
+// Only branch selectors carry Git ref names. Keep the CLI's path and
+// self handling independent of the rules for ref padding.
+func trimWorktreeSelector(raw string) string {
+	if selector := gitutil.TrimRefPadding(raw); strings.HasPrefix(selector, "branch:") {
+		return selector
+	}
+	return strings.TrimSpace(raw)
+}
+
 func parseWorktreeSelector(raw string) (*leapmuxv1.GitWorktreeSelector, error) {
 	if branch, ok := strings.CutPrefix(raw, "branch:"); ok {
-		branch = strings.TrimSpace(branch)
+		branch = gitutil.TrimRefPadding(branch)
 		if branch == "" {
 			return nil, cli.Usagef("the worktree branch is empty")
 		}
@@ -205,7 +215,7 @@ func runGitWorktreeGet(inv *cli.Invocation) (any, error) {
 	var request leapmuxv1.GetGitWorktreeRequest
 	raw := "self"
 	if inv.HasArg("selector") {
-		raw = strings.TrimSpace(inv.Arg("selector"))
+		raw = trimWorktreeSelector(inv.Arg("selector"))
 		if raw == "" {
 			return nil, cli.Usagef("the worktree selector is empty")
 		}
@@ -275,7 +285,7 @@ func runGitWorktreeCreate(inv *cli.Invocation) (any, error) {
 	if err := checkGitDirInput(inv); err != nil {
 		return nil, err
 	}
-	branch := strings.TrimSpace(inv.Arg("branch"))
+	branch := gitutil.TrimRefPadding(inv.Arg("branch"))
 	if branch == "" {
 		return nil, cli.Usagef("branch is empty")
 	}
@@ -316,7 +326,7 @@ func (r worktreeRemoveResult) QuietLines() []string {
 }
 
 func runGitWorktreeRemove(inv *cli.Invocation) (any, error) {
-	raw := strings.TrimSpace(inv.Arg("path"))
+	raw := trimWorktreeSelector(inv.Arg("path"))
 	if raw == "" {
 		return nil, cli.Usagef("path is empty")
 	}
@@ -397,6 +407,7 @@ type worktreeInspectResult struct {
 	WorktreePath          string   `json:"worktree_path,omitempty"`
 	WorktreeID            string   `json:"worktree_id,omitempty"`
 	BranchName            string   `json:"branch_name,omitempty"`
+	DetachedHeadCommit    string   `json:"detached_head_commit,omitempty"`
 	RemovalBlockedReason  string   `json:"removal_blocked_reason,omitempty"`
 	RemovalForceReasons   []string `json:"removal_force_reasons,omitempty"`
 	HasUncommittedChanges bool     `json:"has_uncommitted_changes"`
@@ -412,7 +423,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 	var selector *leapmuxv1.GitWorktreeSelector
 	hasPathArg := inv.HasArg("path")
 	if hasPathArg {
-		raw = strings.TrimSpace(inv.Arg("path"))
+		raw = trimWorktreeSelector(inv.Arg("path"))
 		if raw == "" {
 			return nil, cli.Usagef("<path> is empty")
 		}
@@ -496,6 +507,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		WorktreePath:          brResp.GetWorktreePath(),
 		WorktreeID:            brResp.GetWorktreeId(),
 		BranchName:            brResp.GetBranchName(),
+		DetachedHeadCommit:    brResp.GetDetachedHeadCommit(),
 		RemovalBlockedReason:  blocked,
 		RemovalForceReasons:   forceReasons,
 		HasUncommittedChanges: gs.GetHasUncommittedChanges(),

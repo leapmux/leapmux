@@ -10,7 +10,6 @@ import {
   sanitizeDisplayName,
   sanitizeName,
   sanitizeSlug,
-  stripRemotePrefix,
   validateBranchName,
   validateEmail,
   validatePassword,
@@ -580,39 +579,6 @@ describe('validatePassword conformance', () => {
     const marker = PASSWORD_REFUSAL_MARKERS[c.refusal]
     expect(marker, `unknown refusal token "${c.refusal}"`).toBeDefined()
     expect(error).toContain(marker)
-  })
-})
-
-describe('stripRemotePrefix', () => {
-  it('returns bare local names unchanged', () => {
-    expect(stripRemotePrefix('main')).toBe('main')
-    expect(stripRemotePrefix('feature-branch')).toBe('feature-branch')
-  })
-
-  it('strips a single remote prefix', () => {
-    expect(stripRemotePrefix('origin/main')).toBe('main')
-    expect(stripRemotePrefix('upstream/release')).toBe('release')
-  })
-
-  it('only strips the first slash-delimited segment, leaving deeper slashes intact', () => {
-    // The worker maps `origin/feature/foo` to the local branch
-    // `feature/foo`, so the helper must drop only the first segment.
-    expect(stripRemotePrefix('origin/feature/foo')).toBe('feature/foo')
-    expect(stripRemotePrefix('origin/release/v1/rc1')).toBe('release/v1/rc1')
-  })
-
-  it('returns empty string unchanged', () => {
-    expect(stripRemotePrefix('')).toBe('')
-  })
-
-  it('treats a leading slash as a remote with empty name', () => {
-    // Not a valid ref, but the helper should not crash; it returns
-    // everything after the first slash.
-    expect(stripRemotePrefix('/main')).toBe('main')
-  })
-
-  it('returns empty string when input is just a slash', () => {
-    expect(stripRemotePrefix('/')).toBe('')
   })
 })
 

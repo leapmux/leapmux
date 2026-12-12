@@ -116,6 +116,17 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		)
 	}
 
+	t.Run("new branch and base preserve Unicode whitespace", func(t *testing.T) {
+		var captured []*leapmuxv1.OpenAgentRequest
+		makeEnv(t, &captured)
+		const branch = "topic\u00a0"
+		runControl(t, "agent", "fork", srcID, "--new-branch", branch, "--base", "origin/"+branch, "--no-focus").Data(t)
+		require.Len(t, captured, 1)
+		creation := captured[0].GetGitSetup().GetCreateBranch()
+		assert.Equal(t, branch, creation.GetName())
+		assert.Equal(t, "origin/"+branch, creation.GetBaseBranch())
+	})
+
 	t.Run("use-worktree path clears inherited source WorkingDir", func(t *testing.T) {
 		var captured []*leapmuxv1.OpenAgentRequest
 		makeEnv(t, &captured)

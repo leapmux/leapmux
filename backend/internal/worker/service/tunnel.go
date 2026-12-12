@@ -151,7 +151,7 @@ type tunnelManager struct {
 	canceled cancelMarkers
 
 	// halfClosed tracks conns whose target half-closed (FIN relayed, read loop
-	// exited) so the idle reaper (sweeper) can reclaim them within
+	// exited) so the idle reaper can reclaim them after
 	// halfCloseIdleTimeout when the client's best-effort CloseTunnelConn is lost.
 	// mu-owned. Only half-closed conns are tracked -- a fully-live bidirectional
 	// conn is never inserted, so a quiet interactive session cannot be mis-reaped.
@@ -363,10 +363,7 @@ func (m *tunnelManager) detachHalfClosedLocked(connID string, tc *tunnelConn) {
 // spawn a fresh sweeper that nothing ever stops -- a goroutine + ticker leak past
 // shutdown (and, in test suites, across tests).
 //
-// All field access is under m.mu. The goroutine receives stop/done/interval/idle as
-// values captured under m.mu at start, so it never reads the package vars itself (a
-// test restores them in cleanup concurrently with a running sweeper, which would
-// race a per-tick global read).
+// The manager holds m.mu while accessing these fields.
 type halfCloseSweeper struct {
 	started bool          // goroutine is live; cleared by stopLocked so Stop is re-callable
 	stopped bool          // Stop has run; ensureRunning is a permanent no-op after it
@@ -377,11 +374,6 @@ type halfCloseSweeper struct {
 // ensureRunning starts the sweeper goroutine if it has not been started yet. The
 // caller must hold m.mu. Idempotent while running, and a permanent no-op once Stop
 // has run (stopped) so a post-Shutdown markHalfClosed cannot leak a fresh sweeper.
-// It captures the timeout/interval var values under m.mu and passes them to the
-// goroutine so the sweeper never reads the package vars itself -- a test restores
-// them in cleanup (concurrently with a running sweeper), so a per-tick global read
-// would race that restore. Capturing at start is sound: tests set the vars BEFORE
-// triggering the half-close that starts this goroutine.
 func (s *halfCloseSweeper) ensureRunning(m *tunnelManager) {
 	if s.started || s.stopped {
 		return
@@ -389,9 +381,7 @@ func (s *halfCloseSweeper) ensureRunning(m *tunnelManager) {
 	s.stop = make(chan struct{})
 	s.done = make(chan struct{})
 	s.started = true
-	interval := halfCloseSweepInterval
-	idle := halfCloseIdleTimeout
-	go m.runHalfCloseSweeper(s.stop, s.done, interval, idle)
+	go m.runHalfCloseSweeper(s.stop, s.done)
 }
 
 // stopLocked signals a running sweeper to exit. The caller must hold m.mu. It
@@ -415,8 +405,7 @@ func (s *halfCloseSweeper) stopLocked() <-chan struct{} {
 // idle reaper, and starts the sweeper if it has not been started yet. Called from
 // tunnelReadLoop's io.EOF branch after read-EOF is relayed -- the conn stays
 // registered and open for the client's remaining writes; if that close is lost,
-// the sweeper reclaims it within halfCloseIdleTimeout instead of leaking until
-// channel death.
+// the sweeper reclaims it on the first tick after the idle deadline.
 func (m *tunnelManager) markHalfClosed(connID string, tc *tunnelConn) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -451,12 +440,8 @@ func (m *tunnelManager) markHalfClosed(connID string, tc *tunnelConn) {
 // sweep releases it -- no cycle). It does NOT call closeAndRemove/clearHalfClosed
 // (those re-take m.mu and would self-deadlock); it uses detachHalfClosedLocked
 // directly, which expects the caller to already hold m.mu.
-//
-// idle is passed in (captured by the goroutine at start) rather than read off the
-// halfCloseIdleTimeout var, so a test restoring that var in cleanup does not race
-// a per-sweep global read.
-func (m *tunnelManager) sweepHalfClosed(now time.Time, idle time.Duration) {
-	deadline := now.Add(-idle).UnixNano()
+func (m *tunnelManager) sweepHalfClosed(now time.Time) {
+	deadline := now.Add(-halfCloseIdleTimeout).UnixNano()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for connID, e := range m.halfClosed {
@@ -475,28 +460,17 @@ func (m *tunnelManager) sweepHalfClosed(now time.Time, idle time.Duration) {
 	}
 }
 
-// runHalfCloseSweeper is the sweeper goroutine body. It ticks every interval and
-// reaps idle half-closed conns until stop closes, then signals done. interval/idle
-// are captured by the caller (ensureRunning) under m.mu and passed in, so this
-// goroutine never reads the package vars -- a test restoring them in cleanup would
-// otherwise race a per-tick read. The ticker interval is guarded against a
-// non-positive value (a misconfigured or test-shortened halfCloseSweepInterval of
-// <=0 would otherwise panic in time.NewTicker); a non-positive interval exits
-// immediately without sweeping -- reaping is disabled, but the goroutine still
-// signals done on stop so Stop joins cleanly.
-func (m *tunnelManager) runHalfCloseSweeper(stop <-chan struct{}, done chan<- struct{}, interval, idle time.Duration) {
+// runHalfCloseSweeper checks idle connections until Stop closes stop.
+func (m *tunnelManager) runHalfCloseSweeper(stop <-chan struct{}, done chan<- struct{}) {
 	defer close(done)
-	if interval <= 0 {
-		return // no reap cadence; guard against time.NewTicker panicking on <=0
-	}
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(halfCloseSweepInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-stop:
 			return
 		case <-ticker.C:
-			m.sweepHalfClosed(m.nowFn()(), idle)
+			m.sweepHalfClosed(m.nowFn()())
 		}
 	}
 }
@@ -553,23 +527,13 @@ var gracefulCloseTimeout = 5 * time.Second
 // closed conn. Tests advance the manager's clock to exercise expiry.
 const staleCancelMarkerTTL = 5 * time.Second
 
-// halfCloseIdleTimeout bounds how long a half-closed worker tunnel conn (target
-// FIN relayed, read loop exited) may linger with no write activity before the
-// idle reaper reclaims it. It bounds the leak from a lost best-effort
-// CloseTunnelConn -- sendCloseTunnelConn retries transient send failures up to
-// remoteCloseSendAttempts before giving up -- to a fixed window instead of the
-// channel's lifetime (pooled SSH/port-forward sessions can last hours). A
-// progressing upload bumps lastActivity per write, so only a TRULY idle
-// half-closed conn is reaped. 60s is conservative: the upload direction has
-// already outlived the target's FIN, and any real client close arrives in well
-// under that. It is a var (not a const) so tests can shorten it.
-var halfCloseIdleTimeout time.Duration = 60 * time.Second
+// The Worker keeps a half-closed connection open for uploads. Each successful data write
+// resets the idle timeout. The sweeper closes idle connections even if the
+// client loses its CloseTunnelConn request on a long-lived channel.
+const halfCloseIdleTimeout = 60 * time.Second
 
-// halfCloseSweepInterval is the idle reaper's tick. Worst-case reclaim latency
-// for an idle half-closed conn is halfCloseIdleTimeout + halfCloseSweepInterval
-// (the conn goes idle just after a tick, then a full tick passes before the next
-// sweep observes it). It is a var (not a const) so tests can shorten it.
-var halfCloseSweepInterval time.Duration = 10 * time.Second
+// The first tick after the idle deadline closes the connection.
+const halfCloseSweepInterval = 10 * time.Second
 
 // connRequest constrains a tunnel request message to the shape every tunnel
 // handler's prelude needs: a decodedRequest that identifies a conn.

@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuCheckableItem } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
@@ -257,6 +257,14 @@ export const LoadingMenu: Component<LoadingMenuProps> = (props) => {
 
   const disabled = () => (props.disabled ?? false) || loading() || isEmpty()
 
+  // A caller can disable the menu while its popover is open. Loading and
+  // empty states have their own messages to show inside the open popover.
+  createEffect(() => {
+    const popover = popoverEl()
+    if (props.disabled && popover?.matches(':popover-open'))
+      popover.hidePopover()
+  })
+
   const visible = createMemo(() => {
     const q = query().trim().toLowerCase()
     if (!filtering() || q === '')
@@ -339,6 +347,8 @@ export const LoadingMenu: Component<LoadingMenuProps> = (props) => {
   }
 
   const select = (value: string) => {
+    if (disabled())
+      return
     props.onChange(value)
     // A filtered menu renders `as="div"` so a click in the filter box does not
     // dismiss it, which also means an item click does not either. Closing here

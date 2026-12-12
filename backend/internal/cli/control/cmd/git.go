@@ -15,8 +15,17 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/locallisten"
 )
+
+func requireGitRefArg(inv *cli.Invocation, name string) (string, error) {
+	ref := gitutil.TrimRefPadding(inv.Arg(name))
+	if ref == "" {
+		return "", cli.Usagef("<%s> is empty", name)
+	}
+	return ref, nil
+}
 
 // The `git` group reads and changes the git state of a directory on a
 // Worker. Commands default --dir to the tab's working directory on the same
@@ -68,8 +77,11 @@ absolute path on the worker; the worker finds its repository.`,
 				{Comment: "Check out a remote branch.", Command: "leapmux git checkout origin/feature"},
 			},
 			Flags: workingDirFlags,
+			Complete: func(cmd *cobra.Command, _ cli.ArgSpec, word string) ([]string, cobra.ShellCompDirective) {
+				return completeGitBranches(cmd, word, gitCheckoutCandidates(""))
+			},
 			Run: func(inv *cli.Invocation) (any, error) {
-				branch, err := requireNonEmptyArg(inv, "branch")
+				branch, err := requireGitRefArg(inv, "branch")
 				if err != nil {
 					return nil, err
 				}
@@ -105,11 +117,11 @@ absolute path on the worker; the worker finds its repository.`,
 					"base": completeGitBranchFlag,
 				},
 				Run: func(inv *cli.Invocation) (any, error) {
-					name, err := requireNonEmptyArg(inv, "name")
+					name, err := requireGitRefArg(inv, "name")
 					if err != nil {
 						return nil, err
 					}
-					base := strings.TrimSpace(stringFlag(inv, "base"))
+					base := gitutil.TrimRefPadding(stringFlag(inv, "base"))
 					if inv.Changed("base") && base == "" {
 						return nil, cli.Usagef("--base is empty")
 					}
@@ -134,7 +146,13 @@ absolute path on the worker; the worker finds its repository.`,
 					fs.String("switch-to", "", "the branch to check out before deleting the current branch (default: keep HEAD if deleting another branch, else main/master)")
 				},
 				FlagComplete: map[string]cobra.CompletionFunc{
-					"switch-to": completeGitBranchFlag,
+					"switch-to": func(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+						var deleting string
+						if len(args) > 0 {
+							deleting = gitutil.TrimRefPadding(args[0])
+						}
+						return completeGitBranches(cmd, word, gitCheckoutCandidates(deleting))
+					},
 				},
 				Run: runGitBranchDelete,
 			}),
@@ -374,6 +392,7 @@ type gitBranchInspectResult struct {
 	WorktreePath          string `json:"worktree_path,omitempty"`
 	WorktreeID            string `json:"worktree_id,omitempty"`
 	BranchName            string `json:"branch_name,omitempty"`
+	DetachedHeadCommit    string `json:"detached_head_commit,omitempty"`
 	HasUncommittedChanges bool   `json:"has_uncommitted_changes"`
 	DiffAdded             int32  `json:"diff_added,omitempty"`
 	DiffDeleted           int32  `json:"diff_deleted,omitempty"`
@@ -404,6 +423,7 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		WorktreePath:                 resp.GetWorktreePath(),
 		WorktreeID:                   resp.GetWorktreeId(),
 		BranchName:                   resp.GetBranchName(),
+		DetachedHeadCommit:           resp.GetDetachedHeadCommit(),
 		HasUncommittedChanges:        gs.GetHasUncommittedChanges(),
 		DiffAdded:                    gs.GetDiffAdded(),
 		DiffDeleted:                  gs.GetDiffDeleted(),
@@ -727,22 +747,33 @@ func runGitWrite(inv *cli.Invocation, method string, build func(dir string) prot
 // empty switch_to_branch so the worker deletes non-current branches directly or
 // chooses a local fallback branch atomically under the repository index lock.
 func runGitBranchDelete(inv *cli.Invocation) (any, error) {
-	name, err := requireNonEmptyArg(inv, "name")
+	name, err := requireGitRefArg(inv, "name")
 	if err != nil {
 		return nil, err
 	}
 	var switchTo string
 	if inv.Changed("switch-to") {
-		switchTo = strings.TrimSpace(stringFlag(inv, "switch-to"))
+		switchTo = gitutil.TrimRefPadding(stringFlag(inv, "switch-to"))
 		if switchTo == "" {
 			return nil, cli.Usagef("--switch-to is empty")
 		}
 	}
-	return runGitWrite(inv, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, func(dir string) proto.Message {
+	var response leapmuxv1.DeleteBranchResponse
+	result, err := runGitWrite(inv, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, func(dir string) proto.Message {
 		return &leapmuxv1.DeleteBranchRequest{
 			Path:           dir,
 			BranchToDelete: name,
 			SwitchToBranch: switchTo,
 		}
-	}, &leapmuxv1.DeleteBranchResponse{})
+	}, &response)
+	if err != nil {
+		return nil, err
+	}
+	if response.DeletionError != "" {
+		if response.CheckedOutBranch != "" {
+			return nil, cli.Newf(cli.CodeInternal, "%s. Current branch: %q", response.DeletionError, response.CheckedOutBranch)
+		}
+		return nil, cli.Newf(cli.CodeInternal, "%s", response.DeletionError)
+	}
+	return result, nil
 }

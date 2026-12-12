@@ -9,7 +9,7 @@ import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { chooseGitMode, fillWorkspaceTitle, loginViaToken, menuOptionTexts, openMenu, openNewAgentDialog, openNewTerminalDialog, openNewWorkspaceDialogAt, openWorkspace, pickMenuOption, submitNewWorkspaceDialog, waitForActiveTabContext } from './helpers/ui'
 import { closeAgentViaAPI, inspectLastTabCloseViaAPI, waitForAgentStartupViaAPI, waitForSoleAgentViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { addWorktree, branchExists, commitFile, createGitRepo, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
+import { addWorktree, branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git, managedWorktreePath, waitForPathDeleted, waitForPathExists } from './helpers/worktree'
 
 /** The commit that HEAD of `dir` points at. */
 function headCommit(dir: string): string {
@@ -561,6 +561,36 @@ test.describe('Worktree Git Modes', () => {
     expect(derivedHead).not.toBe(mainHead)
   })
 
+  test('creates a worktree from origin/main through New workspace', async ({ page, leapmuxServer }) => {
+    const { repoDir } = createGitRepoWithRemote(leapmuxServer.dataDir, 'worktree-remote-base')
+    const remote = git(repoDir, ['rev-parse', 'refs/remotes/origin/main']).trim()
+    commitFile(repoDir, 'local.txt', 'local only', 'advance main')
+    const local = headCommit(repoDir)
+    expect(local).not.toBe(remote)
+    git(repoDir, ['config', 'branch.autoSetupMerge', 'true'])
+
+    await openNewWorkspaceDialogAt(page, leapmuxServer.adminToken, repoDir)
+    await fillWorkspaceTitle(page, 'Remote base')
+    await chooseGitMode(page, 'Create new worktree')
+    const dialog = page.getByRole('dialog')
+    const trigger = dialog.getByTestId('branch-select-menu-trigger')
+    await expect(trigger).toBeEnabled()
+    expect(await menuOptionTexts(dialog, 'branch-select-menu')).toEqual(['main (current)', 'origin/main'])
+    await pickMenuOption(dialog, 'branch-select-menu', 'refs/remotes/origin/main')
+    await expect(trigger).toHaveAttribute('data-value', 'refs/remotes/origin/main')
+    await dialog.getByPlaceholder('feature-branch').fill('remote-worktree')
+    await submitNewWorkspaceDialog(page, 'Remote base')
+
+    const worktree = managedWorktreePath(repoDir, 'remote-worktree')
+    await waitForPathExists(join(worktree, 'README.md'))
+    await expectRepoBranch(worktree, 'remote-worktree')
+    expect(headCommit(worktree)).toBe(remote)
+    expect(existsSync(join(worktree, 'local.txt'))).toBe(false)
+    expect(git(worktree, ['for-each-ref', '--format=%(refname)%09%(upstream)', 'refs/heads/remote-worktree'])).toBe('refs/heads/remote-worktree\t\n')
+    await expectRepoBranch(repoDir, 'main')
+    expect(headCommit(repoDir)).toBe(local)
+  })
+
   test('create-worktree with base branch via UI: base branch selector works', async ({
     page,
     leapmuxServer,
@@ -592,10 +622,10 @@ test.describe('Worktree Git Modes', () => {
     // Select feature-ui-base as base branch, and confirm it stuck before
     // submitting: a Create that races the selection silently branches from the
     // default base, which surfaces only as a missing file much later.
-    await pickMenuOption(dialog, 'branch-select-menu', 'feature-ui-base')
+    await pickMenuOption(dialog, 'branch-select-menu', 'refs/heads/feature-ui-base')
     // The trigger reports the selection now; a menu has no `value`.
     await expect(dialog.getByTestId('branch-select-menu-trigger'))
-      .toHaveAttribute('data-value', 'feature-ui-base')
+      .toHaveAttribute('data-value', 'refs/heads/feature-ui-base')
 
     // Set a branch name and submit
     const branchInput = dialog.locator('input[type="text"][placeholder="feature-branch"]')

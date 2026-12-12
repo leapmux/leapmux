@@ -1,6 +1,6 @@
-import type { Component } from 'solid-js'
+import type { Accessor, Component } from 'solid-js'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
-import { createMemo } from 'solid-js'
+import { createEffect, createMemo, createSignal } from 'solid-js'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 
 /**
@@ -25,6 +25,58 @@ export function partitionBranches(branches: readonly GitBranchEntry[]): {
   return { local, remote }
 }
 
+// Keep unmapped remote refs available as bases, but never offer a switch
+// that cannot create a unique tracking branch.
+export function remoteCheckoutChoices(remote: readonly GitBranchEntry[], localNames: ReadonlySet<string>): GitBranchEntry[] {
+  return remote.filter(branch => branch.checkoutBranch
+    && !localNames.has(branch.name)
+    && !localNames.has(branch.checkoutBranch))
+}
+
+function branchRef(branch: GitBranchEntry): string {
+  return branch.isRemote
+    ? `refs/remotes/${branch.name}`
+    : `refs/heads/${branch.name}`
+}
+
+export function createCheckoutSelection(groups: Accessor<ReturnType<typeof partitionBranches>>) {
+  const [pick, setPick] = createSignal<GitBranchEntry>()
+  const select = (name: string) => {
+    const { local, remote } = groups()
+    const matches = (branch: GitBranchEntry) => branch.name === name
+    setPick(name
+      ? local.find(matches) ?? remote.find(matches)
+      : undefined)
+  }
+
+  // A refresh can replace a remote with a literal local of the same spelling.
+  // Invalidate the choice immediately and forget it even if the ref returns.
+  const value = createMemo(() => {
+    const selected = pick()
+    if (!selected)
+      return ''
+    const entries = selected.isRemote
+      ? groups().remote
+      : groups().local
+    return entries.some(branch => branch.name === selected.name && branch.checkoutBranch === selected.checkoutBranch)
+      ? selected.name
+      : ''
+  })
+  createEffect(() => {
+    if (pick() && !value())
+      setPick(undefined)
+  })
+  const ref = () => {
+    const selected = pick()
+    if (!selected || !value())
+      return ''
+    return selected.isRemote
+      ? `${branchRef(selected)}:refs/heads/${selected.checkoutBranch}`
+      : branchRef(selected)
+  }
+  return { value, ref, select }
+}
+
 interface BranchSelectProps {
   value: string
   onChange: (value: string) => void
@@ -32,6 +84,8 @@ interface BranchSelectProps {
   local: GitBranchEntry[]
   /** Remote branches, in display order. */
   remote: GitBranchEntry[]
+  /** Base choices must distinguish local and remote rows with identical labels. */
+  baseLocalNames?: ReadonlySet<string>
   loading?: boolean
   currentBranch?: string
   showCurrent?: boolean
@@ -57,13 +111,23 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
   // is why `LoadingMenu` could not derive its own empty state until it went.
   const options = createMemo(() => [
     ...props.local.map(b => ({
-      value: b.name,
+      value: props.baseLocalNames
+        ? branchRef(b)
+        : b.name,
       label: props.showCurrent && b.name === props.currentBranch
         ? `${b.name} (current)`
         : b.name,
       group: 'Local',
     })),
-    ...props.remote.map(b => ({ value: b.name, label: b.name, group: 'Remote' })),
+    ...props.remote.map(b => ({
+      value: props.baseLocalNames
+        ? branchRef(b)
+        : b.name,
+      label: props.baseLocalNames?.has(b.name)
+        ? `${b.name} (remote)`
+        : b.name,
+      group: 'Remote',
+    })),
   ])
 
   return (

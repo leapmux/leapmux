@@ -226,6 +226,7 @@ interface AppShellDialogsProps {
   dialogs: AppShellDialogStates
   /** Commit an edited session goal. A refusal reaches the dialog's own slot as a throw. */
   onSetGoal: (agentId: string, objective: string) => Promise<void>
+  onUncertainDeletion: (repo: RepoRef, operationId: string) => void
   /**
    * Called after a successful Change branch / non-worktree Delete
    * branch with the branch the working directory is now on. The
@@ -646,6 +647,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               isWorktree={state.isWorktree}
               tabs={state.tabs}
               affectedTabs={state.worktreeTabReview?.tabs}
+              onUncertainDeletion={operationId => props.onUncertainDeletion(state, operationId)}
               closeWorktreeTabsKeeping={() => props.tabOps.closeWorktreeTabsKeeping(state.workerId, state.gitToplevel, state.worktreeTabReview, refresh)}
               closeReviewedWorktree={options => props.tabOps.closeReviewedWorktree({ ...options, reviewed: state.worktreeTabReview, onRefresh: refresh })}
               checkActivity={props.busyProbe.checkMany}

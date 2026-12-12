@@ -42,7 +42,13 @@ vi.mock('~/api/workerRpc', () => ({
     getGitWorkingTreeState: vi.fn(async () => ({ $typeName: 'leapmux.v1.GetGitWorkingTreeStateResponse', isDirty: false })),
     getGitInfo: vi.fn(async () => ({})),
     // GitOptions loads each list when the active mode needs it.
-    listGitBranches: vi.fn(async () => ({ branches: [], currentBranch: 'main', attachedBranch: 'main' })),
+    listGitBranches: vi.fn(async () => ({
+      branches: [
+        { name: 'main', isRemote: false },
+      ],
+      currentBranch: 'main',
+      attachedBranch: 'main',
+    })),
     listGitWorktrees: vi.fn(async () => ({ worktrees: [] })),
   },
   workerSystem: {
@@ -262,7 +268,7 @@ describe('NewTerminalDialog git setup', () => {
     expect(openTerminalMock.mock.calls[0]?.[1].gitSetup).toEqual({
       mode: {
         case: 'createBranch',
-        value: { name: 'feature-x', baseBranch: 'main' },
+        value: { name: 'feature-x', baseBranch: 'refs/heads/main' },
       },
     })
   })

@@ -39,7 +39,7 @@ func interruptPhase0Checkpoint(t *testing.T, database *sql.DB) func() {
 
 func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"worktree before tracking", "worktree before checkpoint", "branch before checkpoint", "checkout before checkpoint", "branch before directory", "conflicting path"} {
+	for _, scenario := range []string{"worktree before tracking", "worktree before checkpoint", "branch before checkpoint", "checkout before checkpoint", "remote checkout before checkpoint", "branch before directory", "conflicting path"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			hub := newRecoveryPublicationHub(t)
@@ -55,6 +55,11 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 			if scenario == "checkout before checkpoint" {
 				run(t, repository, "git", "branch", "recover-feature")
 				setup = checkoutBranchSetup("recover-feature")
+			}
+			if scenario == "remote checkout before checkpoint" {
+				run(t, repository, "git", "remote", "add", "origin", ".")
+				run(t, repository, "git", "update-ref", "refs/remotes/origin/recover-feature", "HEAD")
+				setup = checkoutBranchSetup("refs/remotes/origin/recover-feature:refs/heads/recover-feature")
 			}
 			plan, err := oldService.validateGitMode(t.Context(), repository, setup)
 			require.NoError(t, err)

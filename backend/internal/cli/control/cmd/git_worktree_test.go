@@ -293,6 +293,23 @@ func (d *worktreeTestDispatcher) calledMethods() []string {
 	return append([]string(nil), d.methods...)
 }
 
+func TestWorktreeCommandsPreserveUnicodeRefs(t *testing.T) {
+	disp := &worktreeTestDispatcher{}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.WorkingDirVariable, "/repo")
+	const branch = "\u2003topic\u00a0"
+	runControl(t, "worktree", "create", branch, "--base", "origin/"+branch).Data(t)
+	require.Len(t, disp.createReqs, 1)
+	assert.Equal(t, branch, disp.createReqs[0].Branch)
+	assert.Equal(t, "origin/"+branch, disp.createReqs[0].BaseBranch)
+	for i, action := range []string{"get", "inspect", "remove"} {
+		runControl(t, "worktree", action, "branch:"+branch).Data(t)
+		require.Len(t, disp.getReqs, i+1)
+		assert.Equal(t, branch, disp.getReqs[i].GetSelector().GetBranch(), action)
+	}
+}
+
 func TestWorktreeCommands_ValidateEmptySelectorsBeforeDialing(t *testing.T) {
 	cases := []struct {
 		name string

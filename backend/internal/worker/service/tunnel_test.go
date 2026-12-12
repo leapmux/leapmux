@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/quartz"
@@ -405,8 +406,7 @@ func TestTunnelReadLoopHalfCloseEvictsOnLifetimeCancel(t *testing.T) {
 	manager := newTunnelManager()
 	// The half-close EOF branch arms the idle reaper (markHalfClosed -> the
 	// sweeper goroutine), so stop it at cleanup -- otherwise a ticker + goroutine
-	// leak into later tests. The shortened knobs are not needed here (the lifetime
-	// watcher reaps immediately), but Stop() is.
+	// leak into later tests. The lifetime watcher evicts the connection immediately.
 	t.Cleanup(manager.Stop)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -443,43 +443,20 @@ func TestTunnelReadLoopHalfCloseEvictsOnLifetimeCancel(t *testing.T) {
 	_ = target.Close()
 }
 
-// withShortHalfCloseReaper shortens the idle timeout and sweep interval for a test.
-// It restores both values and stops the manager's sweeper during cleanup, so the
-// goroutine cannot run in a later test. It returns the shortened idle timeout.
-func withShortHalfCloseReaper(t *testing.T, manager *tunnelManager) time.Duration {
+// halfCloseTarget returns after the read loop relays io.EOF and marks the
+// connection as half-closed. The peer closes both directions, so tests that
+// continue to write need a TCP pair instead.
+func halfCloseTarget(t *testing.T, manager *tunnelManager, connID string) (*tunnelConn, context.CancelFunc) {
 	t.Helper()
-	idleOrig, sweepOrig := halfCloseIdleTimeout, halfCloseSweepInterval
-	halfCloseIdleTimeout = 60 * time.Millisecond
-	halfCloseSweepInterval = 15 * time.Millisecond
-	t.Cleanup(func() {
-		halfCloseIdleTimeout, halfCloseSweepInterval = idleOrig, sweepOrig
-		if manager != nil {
-			manager.Stop()
-		}
-	})
-	return halfCloseIdleTimeout
-}
-
-// halfCloseTarget drives a target conn into the half-closed state the reaper
-// targets: the worker's read loop reads io.EOF, relays it, returns, and arms the
-// idle reaper. It returns when the read loop has exited. It is for the basic
-// reap-on-idle tests that send NO further writes after the half-close -- the peer
-// is FULLY closed (net.Pipe cannot half-close; a full close still delivers io.EOF
-// to the worker's read side, which is the signal the half-close branch keys on).
-// Tests that need to keep draining the upload direction after the half-close must
-// use a TCP pair (net.Listen + CloseWrite) instead -- see
-// TestTunnelHalfCloseReaper_WriteActivityResetsClock.
-func halfCloseTarget(t *testing.T, manager *tunnelManager, connID, ctxKey string) (
-	workerConn, peerConn net.Conn, tc *tunnelConn, cancel context.CancelFunc,
-) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
 	worker, peer := net.Pipe()
+	t.Cleanup(func() { _ = worker.Close() })
 	// net.Pipe cannot half-close; for the basic reap tests (no writes after) a
 	// full peer close delivers io.EOF to the worker read, which is the signal the
 	// half-close branch keys on. Tests that need to keep draining writes use a
 	// TCP pair instead (see TestTunnelHalfCloseReaper_WriteActivityResetsClock).
-	tc = newTunnelConn(manager, connID, worker, newTestWriter(), ctx)
+	tc := newTunnelConn(manager, connID, worker, newTestWriter(), ctx)
 	require.True(t, manager.beginOpen(connID, func() {}))
 	require.True(t, manager.store(connID, tc))
 	loopDone := make(chan struct{})
@@ -490,32 +467,34 @@ func halfCloseTarget(t *testing.T, manager *tunnelManager, connID, ctxKey string
 	case <-time.After(time.Second):
 		t.Fatal("read loop did not exit on target half-close")
 	}
-	return worker, peer, tc, cancel
+	return tc, cancel
 }
 
-// TestTunnelHalfCloseReaper_ReclaimsOnIdle covers the primary acceptance: a
-// half-closed conn whose client CloseTunnelConn is LOST is reclaimed within the
-// idle deadline WITHOUT waiting for channel death. Before #318 such a conn
-// lingered in the worker-lifetime m.conns map for the channel's lifetime (hours
-// for a pooled SSH/port-forward session); the idle reaper bounds that leak.
+// TestTunnelHalfCloseReaper_ReclaimsOnIdle verifies that the first tick after
+// the idle deadline reclaims a connection if the client loses CloseTunnelConn.
+// Before #318, the connection stayed in m.conns for the lifetime of the
+// channel, which can last hours for a pooled SSH session.
 func TestTunnelHalfCloseReaper_ReclaimsOnIdle(t *testing.T) {
 	t.Parallel()
-	manager := newTunnelManager()
-	withShortHalfCloseReaper(t, manager)
-	const connID = "half-closed-idle"
-	workerConn, _, tc, cancel := halfCloseTarget(t, manager, connID, connID)
-	defer cancel()
-	t.Cleanup(func() { _ = workerConn.Close() })
+	synctest.Test(t, func(t *testing.T) {
+		manager := newTunnelManager()
+		defer manager.Stop()
+		const connID = "half-closed-idle"
+		tc, _ := halfCloseTarget(t, manager, connID)
+		require.Same(t, tc, manager.get(connID))
+		require.False(t, tc.closed.Load())
 
-	// Precondition: the half-close path parked the conn (registered, not closed)
-	// and armed the reaper.
-	require.NotNil(t, manager.get(connID), "a half-closed conn must stay registered for the client's remaining writes")
-	require.False(t, tc.closed.Load(), "the half-close path must not close the conn")
+		// Activity exactly at the deadline still permits another write.
+		time.Sleep(halfCloseIdleTimeout)
+		synctest.Wait()
+		require.Same(t, tc, manager.get(connID))
+		require.False(t, tc.closed.Load())
 
-	// No further writes -> the reaper closes and evicts within the idle window.
-	testutil.AssertEventually(t, func() bool { return manager.get(connID) == nil },
-		"a half-closed conn with a lost CloseTunnelConn must be reaped within the idle deadline, not leaked until channel death")
-	assert.True(t, tc.closed.Load(), "the reaper must close the conn it reaps")
+		time.Sleep(halfCloseSweepInterval)
+		synctest.Wait()
+		assert.Nil(t, manager.get(connID))
+		assert.True(t, tc.closed.Load())
+	})
 }
 
 // TestTunnelHalfCloseReaper_WriteActivityResetsClock covers the second
@@ -541,15 +520,9 @@ func TestTunnelHalfCloseReaper_WriteActivityResetsClock(t *testing.T) {
 	// A controlled clock, read by BOTH the activity stamp and the sweep deadline.
 	clock := time.Now()
 	manager.now = func() time.Time { return clock }
-	// Disable the background sweeper: a non-positive interval makes the goroutine
-	// exit without ticking, so every sweep below is one this test asked for.
-	idleOrig, sweepOrig := halfCloseIdleTimeout, halfCloseSweepInterval
-	const idle = 60 * time.Second
-	halfCloseIdleTimeout, halfCloseSweepInterval = idle, 0
-	t.Cleanup(func() {
-		halfCloseIdleTimeout, halfCloseSweepInterval = idleOrig, sweepOrig
-		manager.Stop()
-	})
+	// Only this test drives sweeps while it advances the injected clock.
+	manager.Stop()
+	const idle = halfCloseIdleTimeout
 	const connID = "half-closed-active"
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -594,16 +567,13 @@ func TestTunnelHalfCloseReaper_WriteActivityResetsClock(t *testing.T) {
 	// Advance most of the way to the deadline, then write. Each write bumps
 	// lastActivity, so the conn must survive a sweep taken PAST the original
 	// deadline -- which is the whole claim.
-	var seq uint64
-	for range 5 {
+	for seq := range uint64(5) {
 		clock = clock.Add(idle - time.Second)
 		require.NoError(t, tc.writeData(ctx, seq, []byte("x"), false),
 			"writeData failed mid-upload at seq %d", seq)
-		seq++
 		// One second past where the PREVIOUS activity would have expired. Without
 		// the per-write bump this reaps immediately.
-		clock = clock.Add(2 * time.Second)
-		manager.sweepHalfClosed(clock, idle)
+		manager.sweepHalfClosed(clock.Add(2 * time.Second))
 		require.NotNil(t, manager.get(connID),
 			"an active upload must not be reaped mid-transfer (reaped at seq %d)", seq)
 		require.False(t, tc.closed.Load(), "...nor closed (seq %d)", seq)
@@ -612,7 +582,7 @@ func TestTunnelHalfCloseReaper_WriteActivityResetsClock(t *testing.T) {
 	// Stop writing. Now the clock expires and the very next sweep reclaims it --
 	// deterministically, with no polling.
 	clock = clock.Add(idle + time.Second)
-	manager.sweepHalfClosed(clock, idle)
+	manager.sweepHalfClosed(clock)
 	assert.Nil(t, manager.get(connID),
 		"a half-closed conn must be reaped once writes stop and the idle window elapses")
 	assert.True(t, tc.closed.Load(), "the reaper must close the conn it reaps")
@@ -627,39 +597,25 @@ func TestTunnelHalfCloseReaper_WriteActivityResetsClock(t *testing.T) {
 // -- so the reaper is an addition to, not a replacement for, session-death
 // reclamation.
 //
-// The idle window here is widened deliberately (vs withShortHalfCloseReaper's 60ms)
-// so the reaper is pushed far out of reach instead of being raced: a conn
-// parked at mark time is not idle-reapable for a full idle window, and at 30s
-// that window cannot elapse during the test. Eviction is then attributable to
-// the lifetime watcher by construction, with no timing assertion to tune.
+// Virtual time stays fixed while the lifetime watcher handles cancellation.
 func TestTunnelHalfCloseReaper_ChannelTeardownStillReapsImmediately(t *testing.T) {
 	t.Parallel()
-	manager := newTunnelManager()
-	// Put the idle reaper OUT OF REACH for the duration of the test rather than
-	// racing it. At 30s it cannot possibly have run, so "the conn is gone" is
-	// itself proof that the lifetime watcher reclaimed it -- no elapsed-time
-	// assertion, and nothing for machine load to perturb. Timing the teardown
-	// against a 250ms window instead made the proof depend on scheduler latency
-	// and AssertEventually's ~10ms poll both staying small.
-	origIdle, origInterval := halfCloseIdleTimeout, halfCloseSweepInterval
-	halfCloseIdleTimeout = 30 * time.Second
-	halfCloseSweepInterval = 30 * time.Second
-	t.Cleanup(func() { halfCloseIdleTimeout, halfCloseSweepInterval = origIdle, origInterval })
-	t.Cleanup(manager.Stop)
-	const connID = "half-closed-teardown"
-	workerConn, _, tc, cancel := halfCloseTarget(t, manager, connID, connID)
-	t.Cleanup(func() { _ = workerConn.Close() })
-
-	require.NotNil(t, manager.get(connID), "precondition: conn parked half-closed")
-	cancel() // session death
-	testutil.AssertEventually(t, func() bool { return manager.get(connID) == nil },
-		"channel teardown must evict a half-closed conn immediately, not wait for the idle reaper")
-	assert.True(t, tc.closed.Load())
+	synctest.Test(t, func(t *testing.T) {
+		manager := newTunnelManager()
+		defer manager.Stop()
+		const connID = "half-closed-teardown"
+		tc, cancel := halfCloseTarget(t, manager, connID)
+		require.Same(t, tc, manager.get(connID))
+		cancel()
+		synctest.Wait()
+		assert.Nil(t, manager.get(connID))
+		assert.True(t, tc.closed.Load())
+	})
 }
 
 // TestTunnelHalfCloseReaper_ReapsSequentialHalfCloses pins that the sweeper, once
 // running, keeps reaping: after the first half-close is reaped, a SUBSEQUENT
-// half-close on a different conn is also reaped within the idle window. The
+// half-close on a different conn is also reaped after its idle deadline. The
 // sweeper runs until Stop (it does not self-stop on an empty set), so this holds
 // structurally; the test exists so a regression that stops the sweeper when the
 // set drains (or otherwise fails to keep it alive) would let the second conn leak.
@@ -668,17 +624,18 @@ func TestTunnelHalfCloseReaper_ChannelTeardownStillReapsImmediately(t *testing.T
 // conn_id reuse.
 func TestTunnelHalfCloseReaper_ReapsSequentialHalfCloses(t *testing.T) {
 	t.Parallel()
-	manager := newTunnelManager()
-	withShortHalfCloseReaper(t, manager)
-
-	for _, connID := range []string{"half-closed-A", "half-closed-B"} {
-		workerConn, _, _, cancel := halfCloseTarget(t, manager, connID, connID)
-		t.Cleanup(cancel)
-		t.Cleanup(func() { _ = workerConn.Close() })
-		require.NotNil(t, manager.get(connID), "conn %q parked half-closed", connID)
-		testutil.AssertEventually(t, func() bool { return manager.get(connID) == nil },
-			"half-closed conn %q must be reaped within the idle window", connID)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		manager := newTunnelManager()
+		defer manager.Stop()
+		for _, connID := range []string{"half-closed-A", "half-closed-B"} {
+			tc, _ := halfCloseTarget(t, manager, connID)
+			require.Same(t, tc, manager.get(connID))
+			time.Sleep(halfCloseIdleTimeout + halfCloseSweepInterval)
+			synctest.Wait()
+			assert.Nil(t, manager.get(connID), "idle connection %q", connID)
+			assert.True(t, tc.closed.Load())
+		}
+	})
 }
 
 // TestTunnelHalfCloseReaper_ReconcilesOutOfBandClose pins that a half-closed conn
@@ -689,32 +646,23 @@ func TestTunnelHalfCloseReaper_ReapsSequentialHalfCloses(t *testing.T) {
 // halfClosed map from pinning a closed conn's *tunnelConn until the next tick.
 func TestTunnelHalfCloseReaper_ReconcilesOutOfBandClose(t *testing.T) {
 	t.Parallel()
-	manager := newTunnelManager()
-	withShortHalfCloseReaper(t, manager)
-	const connID = "half-closed-reconcile"
-	workerConn, _, tc, cancel := halfCloseTarget(t, manager, connID, connID)
-	t.Cleanup(func() { _ = workerConn.Close() })
+	synctest.Test(t, func(t *testing.T) {
+		manager := newTunnelManager()
+		defer manager.Stop()
+		const connID = "half-closed-reconcile"
+		tc, cancel := halfCloseTarget(t, manager, connID)
+		require.Same(t, tc, manager.get(connID))
+		require.NotNil(t, tc.halfCloseTrack.Load())
 
-	require.NotNil(t, manager.get(connID), "precondition: conn parked half-closed")
-	// The conn is now in m.halfClosed (markHalfClosed) with a non-nil tracker.
-	require.NotNil(t, tc.halfCloseTrack.Load(), "precondition: half-close tracker armed")
-
-	// Out-of-band full close via the lifetime watcher: closeAndRemove closes the
-	// conn, evicts from m.conns, AND (since this diff) drops the halfClosed entry.
-	cancel()
-	testutil.AssertEventually(t, func() bool { return manager.get(connID) == nil },
-		"out-of-band close must evict from m.conns")
-	require.True(t, tc.closed.Load(), "precondition: conn fully closed out-of-band")
-
-	// closeAndRemove's clearHalfClosed must have dropped the tracker entry
-	// already -- without waiting for the sweeper's next tick. Assert it directly
-	// (the map is empty, the tracker pointer is nil) rather than via a sweep, so a
-	// regression that removes the opportunistic cleanup fails here, not silently.
-	manager.mu.Lock()
-	_, present := manager.halfClosed[connID]
-	manager.mu.Unlock()
-	assert.False(t, present, "clearHalfClosed must drop the halfClosed entry on out-of-band close")
-	assert.Nil(t, tc.halfCloseTrack.Load(), "clearHalfClosed must clear the conn's tracker pointer")
+		// Wait for the whole callback. It removes the connection before
+		// it clears the tracker, so observing eviction alone is insufficient.
+		cancel()
+		synctest.Wait()
+		assert.Nil(t, manager.get(connID))
+		require.True(t, tc.closed.Load())
+		assert.NotContains(t, manager.halfClosed, connID)
+		assert.Nil(t, tc.halfCloseTrack.Load())
+	})
 }
 
 // TestRegisterAll_SetsTunnelManagerAndStopStopsSweeper covers the
@@ -739,8 +687,7 @@ func TestRegisterAll_SetsTunnelManagerAndStopStopsSweeper(t *testing.T) {
 	// sweeper goroutine. Arm it by parking a half-closed conn via the shared
 	// halfCloseTarget helper (it drives the manager's read loop to EOF -> arm).
 	const connID = "shutdown-reaper"
-	target, _, _, _ := halfCloseTarget(t, tunnels, connID, connID)
-	t.Cleanup(func() { _ = target.Close() })
+	halfCloseTarget(t, tunnels, connID)
 
 	tunnels.mu.Lock()
 	doneCh := tunnels.sweeper.done
@@ -814,32 +761,37 @@ func TestRegisterAllReassignmentStopsPriorManager(t *testing.T) {
 	assert.True(t, stopped, "the prior manager's sweeper must be marked stopped")
 }
 
-// TestTunnelStopDoesNotDeadlockVsSweep is a regression test for a deadlock where
-// Stop held m.mu while waiting on the sweeper's done channel, but an in-flight
-// sweep needed m.mu to observe the stop and exit. It hammers Stop() against an
-// armed, fast-ticking sweeper; a regression that rejoins under m.mu hangs the
-// test. Found by deep-review and confirmed under -race.
+// Stop must release m.mu before it joins a sweep that needs the same lock.
 func TestTunnelStopDoesNotDeadlockVsSweep(t *testing.T) {
 	t.Parallel()
-	orig := halfCloseSweepInterval
-	halfCloseSweepInterval = time.Millisecond
-	t.Cleanup(func() { halfCloseSweepInterval = orig })
-
-	for i := 0; i < 500; i++ {
+	synctest.Test(t, func(t *testing.T) {
 		manager := newTunnelManager()
+		// Pause the first tick just before sweepHalfClosed takes m.mu.
+		tick := make(chan struct{})
+		resume := make(chan struct{})
+		manager.now = func() time.Time {
+			close(tick)
+			<-resume
+			return time.Now()
+		}
 		manager.mu.Lock()
 		manager.sweeper.ensureRunning(manager)
+		stop := manager.sweeper.stop
 		manager.mu.Unlock()
-		// Let at least one tick land so the sweeper is likely mid-sweep.
-		time.Sleep(2 * time.Millisecond)
+		<-tick
+
 		done := make(chan struct{})
 		go func() { manager.Stop(); close(done) }()
+		<-stop
+		synctest.Wait()
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatalf("Stop() deadlocked on iteration %d (Stop held m.mu across <-done while the sweeper blocked on m.mu)", i)
+			t.Error("Stop returned before the sweep finished")
+		default:
 		}
-	}
+		close(resume)
+		<-done
+	})
 }
 
 // TestTunnelSweepReapsUnderLockWithoutDeadlock pins that sweepHalfClosed reaps
@@ -856,14 +808,9 @@ func TestTunnelStopDoesNotDeadlockVsSweep(t *testing.T) {
 //
 // This races a sweep against a lifetime-context cancellation (which fires the
 // callback) and asserts both finish; a regression that routes the sweep's reap
-// through clearAndRemove (re-entering m.mu) hangs here.
+// through closeAndRemove (re-entering m.mu) hangs here.
 func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 	t.Parallel()
-	origInterval, origIdle := halfCloseSweepInterval, halfCloseIdleTimeout
-	halfCloseSweepInterval = 5 * time.Millisecond
-	halfCloseIdleTimeout = 5 * time.Millisecond
-	t.Cleanup(func() { halfCloseSweepInterval, halfCloseIdleTimeout = origInterval, origIdle })
-
 	for i := 0; i < 200; i++ {
 		manager := newTunnelManager()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -881,11 +828,11 @@ func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 		// reaping the same conn under m.mu.
 		go cancel()
 
-		// Drive one synchronous sweep on the test goroutine so the reap-under-lock
-		// path is exercised deterministically, not just via the ticker.
+		// Advance beyond the idle deadline so the sweep can reclaim the
+		// connection even when the host clock has not advanced.
 		sweepDone := make(chan struct{})
 		go func() {
-			manager.sweepHalfClosed(time.Now(), halfCloseIdleTimeout)
+			manager.sweepHalfClosed(time.Now().Add(halfCloseIdleTimeout + time.Second))
 			close(sweepDone)
 		}()
 
@@ -903,6 +850,10 @@ func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatalf("Stop hung on iteration %d (sweep held m.mu across a re-entrant clearHalfClosed/closeAndRemove)", i)
 		}
+		require.True(t, manager.contextClosers.Wait(3*time.Second, ""), "connection cleanup blocked on iteration %d", i)
+		require.True(t, tc.closed.Load())
+		require.Nil(t, manager.get("dlq"))
+		require.Nil(t, tc.halfCloseTrack.Load())
 	}
 }
 
@@ -914,31 +865,15 @@ func TestTunnelSweepReapsUnderLockWithoutDeadlock(t *testing.T) {
 func TestTunnelClientCloseDropsHalfClosedTracker(t *testing.T) {
 	t.Parallel()
 	manager := newTunnelManager()
-	// DO NOT shorten the idle window: the fix is that the entry is gone BEFORE any
-	// sweep tick could fire. A long idle window makes a lingering entry
-	// (the regression) detectable: the test would block on the assertion.
-	origIdle, origInterval := halfCloseIdleTimeout, halfCloseSweepInterval
-	halfCloseIdleTimeout = 10 * time.Second
-	halfCloseSweepInterval = 10 * time.Second
-	t.Cleanup(func() { halfCloseIdleTimeout, halfCloseSweepInterval = origIdle, origInterval })
-	t.Cleanup(manager.Stop)
-
+	// Disable the sweeper so only the client close can remove the tracker.
+	manager.Stop()
 	const connID = "half-closed-client"
-	target, peer, tc, cancel := halfCloseTarget(t, manager, connID, connID)
-	t.Cleanup(func() { _ = target.Close() })
-	t.Cleanup(func() { _ = peer.Close() })
-	t.Cleanup(cancel)
-	require.NotNil(t, tc.halfCloseTrack.Load(), "precondition: half-close tracker armed")
+	tc, _ := halfCloseTarget(t, manager, connID)
+	require.NotNil(t, tc.halfCloseTrack.Load())
 
-	// Simulate the client CloseTunnelConn's teardown: cancel (evict from conns) +
-	// tc.close() + clearHalfClosed. This mirrors closeConn exactly.
-	evicted := manager.cancel(connID)
-	require.NotNil(t, evicted)
-	evicted.close()
-	manager.clearHalfClosed(connID, evicted)
-
-	// The tracker entry must be gone IMMEDIATELY (no sweep has run -- the idle
-	// window is 10s). Before the fix this assertion failed: the entry lingered.
+	manager.closeConn(t.Context(), channel.Caller{}, &leapmuxv1.CloseTunnelConnRequest{ConnId: connID}, newTestWriter())
+	assert.Nil(t, manager.get(connID))
+	assert.True(t, tc.closed.Load())
 	manager.mu.Lock()
 	_, present := manager.halfClosed[connID]
 	manager.mu.Unlock()
@@ -994,17 +929,12 @@ func TestTunnelSweepDetachesTrackerAndMapTogether(t *testing.T) {
 	// (and a no-op: with the entry stamped at base, base-idle is never past it).
 	base := time.Now()
 	manager.now = func() time.Time { return base }
-	withShortHalfCloseReaper(t, manager)
+	t.Cleanup(manager.Stop)
 	const connID = "sweep-detach"
-	workerConn, _, tc, cancel := halfCloseTarget(t, manager, connID, connID)
-	defer cancel()
-	t.Cleanup(func() { _ = workerConn.Close() })
+	tc, _ := halfCloseTarget(t, manager, connID)
 	require.NotNil(t, tc.halfCloseTrack.Load(), "precondition: half-close tracker armed")
 
-	// Drive one sweep from a clock a second past the entry's stamp, with a zero
-	// idle window, so the conn is reaped; then assert the detach was total (map
-	// slot gone, pointer nil, conn closed, evicted).
-	manager.sweepHalfClosed(base.Add(time.Second), 0)
+	manager.sweepHalfClosed(base.Add(halfCloseIdleTimeout + time.Second))
 
 	manager.mu.Lock()
 	_, present := manager.halfClosed[connID]
