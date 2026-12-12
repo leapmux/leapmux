@@ -19,8 +19,8 @@ diagnose() {
 diagnose tauri-cache ls -la "$HOME/.cache/tauri"
 diagnose appimage-directory ls -la desktop/rust/target/release/bundle/appimage
 diagnose staged-gstreamer-plugins ls -la desktop/rust/target/leapmux-gstreamer-plugins
-# Tauri downloads its own linuxdeploy as linuxdeploy-<commit>-<arch>.AppImage.
-LINUXDEPLOY="$(find "$HOME/.cache/tauri" -maxdepth 1 -name "linuxdeploy-*-$(uname -m).AppImage" -print -quit 2>/dev/null)"
+# Tauri caches its own linuxdeploy under linuxdeploy-<commit>-<arch>/linuxdeploy-<commit>-<arch>.AppImage.
+LINUXDEPLOY="$(find "$HOME/.cache/tauri" -maxdepth 2 -name "linuxdeploy-*-$(uname -m).AppImage" -print -quit 2>/dev/null)"
 APPDIR="$(find desktop/rust/target/release/bundle/appimage -maxdepth 1 -name '*.AppDir' -print -quit 2>/dev/null)"
 if [ -n "$LINUXDEPLOY" ]; then
     diagnose linuxdeploy-version env APPIMAGE_EXTRACT_AND_RUN=1 "$LINUXDEPLOY" --version

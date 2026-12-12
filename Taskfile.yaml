@@ -1214,7 +1214,7 @@ tasks:
         test ! -e "$appdir/usr/bin/leapmux-desktop"
         grep -q 'usr/lib/leapmux-desktop:\$PATH' "$appdir/AppRun"
         desktop/rust/scripts/appimage-gstreamer.mjs patch-appdir "$appdir"
-        plugin="${HOME}/.cache/tauri/linuxdeploy-plugin-appimage.AppImage"
+        plugin="${HOME}/.cache/tauri/linuxdeploy-plugin-appimage-$(uname -m)/linuxdeploy-plugin-appimage.AppImage"
         test -x "$plugin"
         # Drop Tauri's original (Debian-named on x86); repack to the uname name.
         rm -f "$src"

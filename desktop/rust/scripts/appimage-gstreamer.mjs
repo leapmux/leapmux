@@ -102,6 +102,14 @@ export const PLUGIN_ALLOWLIST = [
   'libgstwavparse.so', // Tier 3: WAV parser
 ]
 
+// GStreamer plugins that Tauri itself downloads and copies into the AppDir's
+// usr/lib/gstreamer-1.0/ directory (crates/tauri-bundler/src/bundle/linux/gst_plugin.rs).
+// Keep these out of PLUGIN_ALLOWLIST because they never live in the host's
+// system GStreamer directory that stagePlugins copies from.
+export const TAURI_BUNDLED_PLUGINS = [
+  'libgsttauriasset.so', // Tauri asset:// protocol source for WebKitGTK media
+]
+
 // The scanner flag in the AppRun hook of the GStreamer plugin (see the header).
 const GST_TOKEN = 'GST_REGISTRY_REUSE_PLUGIN_SCANNER'
 const GST_TOKEN_PATCHED = 'GST_REGISTRY_FORK'
@@ -185,12 +193,26 @@ export function patchAppDir(appDir, { log = console.log } = {}) {
   const plugins = existsSync(pluginDir)
     ? readdirSync(pluginDir).filter(name => name.endsWith('.so')).sort()
     : []
-  const unexpected = plugins.filter(plugin => !PLUGIN_ALLOWLIST.includes(plugin))
+  const unexpected = plugins.filter(
+    plugin => !PLUGIN_ALLOWLIST.includes(plugin) && !TAURI_BUNDLED_PLUGINS.includes(plugin),
+  )
   if (unexpected.length > 0)
     throw new Error(`appimage-gstreamer: the AppDir bundles GStreamer plugins outside the allowlist: ${unexpected.join(', ')}. The build did not pass the staged plugins to linuxdeploy.`)
   if (plugins.length === 0)
     throw new Error(`appimage-gstreamer: the AppDir holds no GStreamer plugin in ${pluginDir}.`)
-  log(`appimage-gstreamer: the AppDir bundles ${plugins.length} allowlisted GStreamer plugins and the fixed AppRun hook.`)
+  const allowlisted = plugins.filter(plugin => PLUGIN_ALLOWLIST.includes(plugin))
+  if (allowlisted.length === 0)
+    throw new Error(`appimage-gstreamer: the AppDir holds no allowlisted GStreamer plugin in ${pluginDir}.`)
+  const tauriBundled = plugins.filter(plugin => TAURI_BUNDLED_PLUGINS.includes(plugin))
+  if (tauriBundled.length > 0) {
+    const noun = tauriBundled.length === 1
+      ? 'Tauri GStreamer plugin'
+      : 'Tauri GStreamer plugins'
+    log(`appimage-gstreamer: the AppDir bundles ${allowlisted.length} allowlisted GStreamer plugins, ${tauriBundled.length} ${noun}, and the fixed AppRun hook.`)
+  }
+  else {
+    log(`appimage-gstreamer: the AppDir bundles ${allowlisted.length} allowlisted GStreamer plugins and the fixed AppRun hook.`)
+  }
   return plugins
 }
 

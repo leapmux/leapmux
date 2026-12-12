@@ -12,6 +12,7 @@ import {
   patchGstreamerHook,
   PLUGIN_ALLOWLIST,
   stagePlugins,
+  TAURI_BUNDLED_PLUGINS,
 } from './appimage-gstreamer.mjs'
 
 const scratch = scratchDirectories()
@@ -98,7 +99,13 @@ describe('hostPluginDir', () => {
 describe('stagePlugins', () => {
   it('copies only the allowlisted plugins that the host has into an empty directory', () => {
     const hostDir = fixture()
-    for (const plugin of [PLUGIN_ALLOWLIST[0], PLUGIN_ALLOWLIST[1], 'libgstx265.so'])
+    const hostPlugins = [
+      PLUGIN_ALLOWLIST[0],
+      PLUGIN_ALLOWLIST[1],
+      'libgstx265.so',
+      ...TAURI_BUNDLED_PLUGINS,
+    ]
+    for (const plugin of hostPlugins)
       writeFileSync(join(hostDir, plugin), plugin)
     const stageDir = join(fixture(), 'stage')
     mkdirSync(stageDir)
@@ -112,6 +119,8 @@ describe('stagePlugins', () => {
     expect(readdirSync(stageDir).sort()).toEqual([PLUGIN_ALLOWLIST[0], PLUGIN_ALLOWLIST[1]].sort())
     expect(readFileSync(join(stageDir, PLUGIN_ALLOWLIST[0]), 'utf8')).toBe(PLUGIN_ALLOWLIST[0])
     expect(logs.join('\n')).toContain(`the host has no ${PLUGIN_ALLOWLIST[2]}`)
+    for (const plugin of TAURI_BUNDLED_PLUGINS)
+      expect(logs.join('\n')).not.toContain(plugin)
     expect(logs.at(-1)).toBe(`appimage-gstreamer: staged 2 GStreamer plugins in ${stageDir}.`)
   })
 
@@ -140,9 +149,34 @@ describe('patchAppDir', () => {
     expect(readFileSync(gstreamerHookPath(appDir), 'utf8')).toBe(forkingHook(GST_HOOK))
   })
 
+  it('accepts Tauri-bundled GStreamer plugins alongside allowlisted host plugins', () => {
+    const expectedPlugins = [
+      ...PLUGIN_ALLOWLIST.slice(0, 2),
+      'libgsttauriasset.so',
+    ]
+    const appDir = appDirFixture({
+      plugins: expectedPlugins,
+    })
+    const logs = []
+    expect(patchAppDir(appDir, {
+      log: line => logs.push(line),
+    })).toEqual([...expectedPlugins].sort())
+    expect(logs.at(-1)).toBe('appimage-gstreamer: the AppDir bundles 2 allowlisted GStreamer plugins, 1 Tauri GStreamer plugin, and the fixed AppRun hook.')
+  })
+
+  it('fails when the AppDir bundles only Tauri plugins and no allowlisted host plugins', () => {
+    const appDir = appDirFixture({
+      plugins: ['libgsttauriasset.so'],
+    })
+    expect(() => patchAppDir(appDir, {
+      log: () => {},
+    }))
+      .toThrow('the AppDir holds no allowlisted GStreamer plugin')
+  })
+
   it('fails when the AppDir bundles a plugin outside the allowlist', () => {
     const appDir = appDirFixture({
-      plugins: [PLUGIN_ALLOWLIST[0], 'libgstx265.so'],
+      plugins: [PLUGIN_ALLOWLIST[0], ...TAURI_BUNDLED_PLUGINS, 'libgstx265.so'],
     })
     expect(() => patchAppDir(appDir, {
       log: () => {},
