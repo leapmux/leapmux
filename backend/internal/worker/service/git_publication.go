@@ -100,12 +100,8 @@ func exactRefFields(ctx context.Context, dir, ref, format string, configArgs ...
 // publicationTrackingRef finds the first fetch mapping for the remote ref.
 // An exclusion takes precedence over every positive mapping.
 func publicationTrackingRef(remoteRef string, refspecs []string) string {
-	for _, refspec := range refspecs {
-		if pattern, excluded := strings.CutPrefix(refspec, "^"); excluded {
-			if _, matches := matchFetchSource(remoteRef, pattern); matches {
-				return ""
-			}
-		}
+	if excludedFetchSource(remoteRef, refspecs) {
+		return ""
 	}
 	for _, refspec := range refspecs {
 		source, tracking, ok := strings.Cut(strings.TrimPrefix(refspec, "+"), ":")

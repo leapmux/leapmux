@@ -57,6 +57,18 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 	}
 }
 
+func TestAgentOpenPreservesUnicodeCheckout(t *testing.T) {
+	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+	worker := &creationPublicationDispatcher{}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), materialized: state}, worker)
+	const branch = "\u2003topic\u00a0"
+	runControl(t, "agent", "open", "--provider", "claude", "--workspace", "ws-1", "--tile", "root-1",
+		"--worker", "worker-A", "--dir", "/src/app", "--checkout", branch).Data(t)
+	calls := worker.recorded()
+	require.Len(t, calls, 1)
+	assert.Equal(t, branch, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetGitSetup().GetCheckoutBranch())
+}
+
 func TestAgentOpenRejectsAnExplicitlyBlankMessage(t *testing.T) {
 	for _, value := range []string{"", " \t\n"} {
 		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st

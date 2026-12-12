@@ -2,7 +2,6 @@ package kimi
 
 import (
 	"fmt"
-	"sync/atomic"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -97,18 +96,10 @@ func TestKimiNativeControlFlushOrdersTheControlAfterRetainedText(t *testing.T) {
 	rig.conversationFrame(t, `{"type":"turn.started","turn":{"turn_id":"turn","ordinal":0,"kind":"agent","status":"running","started_at":"2026-11-18T00:00:00Z","steps":[]}}`)
 	rig.conversationFrame(t, `{"type":"item.started","turn_id":"turn","item":{"type":"assistant_message","item_id":"text","status":"running","created_at":"2026-11-18T00:00:00Z","text":"I need permission."}}`)
 
-	var release atomic.Bool
-	queue := agent.OutputQueueFor(runtime.sink)
-	require.NotNil(t, queue)
-	queue.Append(agent.OutputWrite{Owner: agent.NewOutputOwner(), Label: "hold an earlier Kimi output write", Run: func() error {
-		if !release.Load() {
-			return agent.ErrOutputInFlight
-		}
-		return nil
-	}})
+	release := holdKimiTestOutput(t, runtime.sink)
 	publishNativeKimiApproval(t, rig, "main", "approval_1")
 	assert.Empty(t, sink.PublishedControls())
-	release.Store(true)
+	release()
 	awaitKimiTestOutput(t, runtime.sink)
 	require.Len(t, sink.PublishedControls(), 1)
 	messages := <-sink.textAtPublication

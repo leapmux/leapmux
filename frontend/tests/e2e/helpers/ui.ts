@@ -1183,8 +1183,8 @@ export async function openPreferencesDialog(page: Page, category?: string) {
 /** Sign-in attempts {@link loginViaUI} makes before it gives up. */
 const LOGIN_ATTEMPTS = 3
 /**
- * Maximum duration of one sign-in attempt. Three attempts must fit within the 300-second test deadline.
- * Default URL and shell waits can consume 150 seconds together, leaving no time for the third attempt or a specific error.
+ * Maximum wait for each URL or shell check during sign-in. The test deadline
+ * still applies across all attempts and can expire before the last one.
  */
 const LOGIN_ATTEMPT_TIMEOUT_MS = 60_000
 
@@ -2578,6 +2578,9 @@ export async function pickTheme(scope: Locator, themeId: string): Promise<void> 
  */
 export async function menuOptionTexts(scope: Locator, base: string): Promise<string[]> {
   await openMenu(scope, base)
+  // The options can mount before the toggle event marks the menu open.
+  // Wait so a subsequent pickMenuOption does not click the trigger a second time.
+  await expect(scope.getByTestId(`${base}-trigger`)).toHaveAttribute('aria-expanded', 'true')
   return scope.getByTestId(base).getByRole('menuitemradio').allTextContents()
 }
 

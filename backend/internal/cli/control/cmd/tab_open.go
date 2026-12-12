@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
@@ -342,7 +343,7 @@ func gitSetup(inv *cli.Invocation) (*leapmuxv1.GitSetup, error) {
 		return nil, nil
 	}
 	rawValue := stringFlag(inv, strings.TrimPrefix(set[0], "--"))
-	value := strings.TrimSpace(rawValue)
+	value := gitutil.TrimRefPadding(rawValue)
 	if value == "" {
 		return nil, cli.Usagef("%s is empty", set[0])
 	}

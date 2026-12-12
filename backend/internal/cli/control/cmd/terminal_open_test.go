@@ -93,6 +93,22 @@ func TestTerminalOpenPreservesTheLiteralWorktreePath(t *testing.T) {
 	}
 }
 
+func TestTerminalOpenPreservesUnicodeRefs(t *testing.T) {
+	const branch = "\u2003topic\u00a0"
+	t.Run("create worktree", func(t *testing.T) {
+		result, _, calls := openTerminalOnFakeWorker(t, localIPC, "", "--worktree", branch, "--base", "origin/"+branch)
+		result.Data(t)
+		creation := requireOpenTerminalRequest(t, calls).GetGitSetup().GetCreateWorktree()
+		assert.Equal(t, branch, creation.GetBranch())
+		assert.Equal(t, "origin/"+branch, creation.GetBaseBranch())
+	})
+	t.Run("select worktree", func(t *testing.T) {
+		result, _, calls := openTerminalOnFakeWorker(t, localIPC, "", "--use-worktree", "branch:"+branch)
+		result.Data(t)
+		assert.Equal(t, branch, requireOpenTerminalRequest(t, calls).GetGitSetup().GetUseWorktree().GetBranch())
+	})
+}
+
 func TestTerminalOpenSendsAnExactWorktreeBranch(t *testing.T) {
 	for _, transport := range tabOpenTransports {
 		t.Run(transport.name, func(t *testing.T) {

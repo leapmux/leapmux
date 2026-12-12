@@ -109,7 +109,13 @@ beforeAll(() => {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  vi.mocked(workerGit.listGitBranches).mockResolvedValue(create(ListGitBranchesResponseSchema, { branches: [], currentBranch: 'main', attachedBranch: 'main' }))
+  vi.mocked(workerGit.listGitBranches).mockResolvedValue(create(ListGitBranchesResponseSchema, {
+    branches: [
+      { name: 'main', isRemote: false },
+    ],
+    currentBranch: 'main',
+    attachedBranch: 'main',
+  }))
   vi.mocked(workerGit.listGitWorktrees).mockResolvedValue(create(ListGitWorktreesResponseSchema, { worktrees: [] }))
   mockCreate.mockReset()
   mockCreate.mockImplementation(async (input) => {
@@ -355,12 +361,12 @@ describe('NewWorkspaceDialog', () => {
       [
         'Create new branch',
         'createBranch',
-        { name: 'feature-x', baseBranch: 'main' },
+        { name: 'feature-x', baseBranch: 'refs/heads/main' },
       ],
       [
         'Create new worktree',
         'createWorktree',
-        { branch: 'feature-x', baseBranch: 'main' },
+        { branch: 'feature-x', baseBranch: 'refs/heads/main' },
       ],
     ] as const)('sends the setup of %s with the typed name and the base branch', async (mode, setupCase, value) => {
       renderDialog({ startPoint: REPO_START })

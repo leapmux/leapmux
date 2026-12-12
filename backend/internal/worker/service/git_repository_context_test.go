@@ -96,6 +96,38 @@ func TestBareRepositoryLifecycleKeepsCommonContext(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestCreateWorktreeFromRemoteRefInBareRepository(t *testing.T) {
+	t.Parallel()
+	_, checkout := newBareCheckout(t, "project.git")
+	const ref = "refs/remotes/origin/main"
+	remoteTip := run(t, checkout, "git", "rev-parse", "HEAD")
+	run(t, checkout, "git", "update-ref", ref, "HEAD")
+	run(t, checkout, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+		"commit", "--allow-empty", "-m", "advance local main")
+	run(t, checkout, "git", "tag", ref)
+	svc, _, _ := setupTestService(t)
+	plan, err := svc.validateCreateWorktree(t.Context(), createWorktreeValidation{
+		workingDir: checkout, branch: "from-remote", baseBranch: ref,
+	})
+	require.NoError(t, err)
+	result, err := svc.executeGitMode(t.Context(), plan)
+	require.NoError(t, err)
+	assert.Equal(t, remoteTip, run(t, result.WorkingDir, "git", "rev-parse", "HEAD"))
+	assertNoUpstream(t, checkout, "from-remote")
+
+	plan, err = svc.validateCreateWorktree(t.Context(), createWorktreeValidation{
+		workingDir: checkout, branch: "stale", baseBranch: ref,
+	})
+	require.NoError(t, err)
+	// A tag with the same spelling must never replace a missing remote ref.
+	run(t, checkout, "git", "update-ref", "-d", ref)
+	result, err = svc.executeGitMode(t.Context(), plan)
+	require.ErrorContains(t, err, ref)
+	assert.False(t, result.Rollback.HasPartialMutation())
+	assert.NoDirExists(t, plan.WorktreePath)
+	assert.Empty(t, run(t, checkout, "git", "for-each-ref", "refs/heads/stale"))
+}
+
 func TestGitInfoSeparatesAttachedAndDisplay(t *testing.T) {
 	t.Parallel()
 	repo := initRepo(t)

@@ -360,19 +360,6 @@ export function isValidBranchName(name: string): boolean {
 }
 
 /**
- * Strips the remote prefix from a branch ref so the local-branch name
- * remains: `"origin/foo"` → `"foo"`. A bare local name is returned
- * unchanged. Matches the worker's `checkoutBranchInDir`, which checks
- * out remote-tracking refs as the suffix after the first `/`.
- */
-export function stripRemotePrefix(ref: string): string {
-  const slash = ref.indexOf('/')
-  return slash === -1
-    ? ref
-    : ref.slice(slash + 1)
-}
-
-/**
  * A character an agent session ID must not hold: the control blocks, the
  * invisible format characters, and the four characters the name rule used to
  * strip.

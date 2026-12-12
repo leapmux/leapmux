@@ -1,0 +1,169 @@
+{
+  "_readme": "The CLI and browser offer the same destinations for checkout and branch deletion. Preserve order within each group.",
+  "cases": [
+    {
+      "why": "Preserve the literal local and hide its remote counterpart",
+      "local": [
+        "main",
+        "origin/work"
+      ],
+      "remote": [
+        {
+          "name": "origin/main",
+          "checkoutBranch": "main"
+        },
+        {
+          "name": "origin/work",
+          "checkoutBranch": "work"
+        },
+        {
+          "name": "origin/release",
+          "checkoutBranch": "release"
+        }
+      ],
+      "expected": [
+        "main",
+        "origin/work",
+        "origin/release"
+      ]
+    },
+    {
+      "why": "Keep both remotes when no local branch exists",
+      "local": [],
+      "remote": [
+        {
+          "name": "origin/feature/auth",
+          "checkoutBranch": "feature/auth"
+        },
+        {
+          "name": "fork/feature/auth",
+          "checkoutBranch": "feature/auth"
+        }
+      ],
+      "expected": [
+        "origin/feature/auth",
+        "fork/feature/auth"
+      ]
+    },
+    {
+      "why": "Exclude all aliases of a nested deletion target",
+      "local": [
+        "main",
+        "feature/auth"
+      ],
+      "remote": [
+        {
+          "name": "origin/feature/auth",
+          "checkoutBranch": "feature/auth"
+        },
+        {
+          "name": "fork/feature/auth",
+          "checkoutBranch": "feature/auth"
+        },
+        {
+          "name": "fork/release",
+          "checkoutBranch": "release"
+        }
+      ],
+      "deleting": "feature/auth",
+      "expected": [
+        "main",
+        "fork/release"
+      ]
+    },
+    {
+      "why": "Keep a literal local destination after excluding the deletion target",
+      "local": [
+        "main",
+        "origin/main",
+        "feature/main"
+      ],
+      "remote": [
+        {
+          "name": "origin/main",
+          "checkoutBranch": "main"
+        },
+        {
+          "name": "fork/main",
+          "checkoutBranch": "main"
+        },
+        {
+          "name": "fork/topic/main",
+          "checkoutBranch": "topic/main"
+        }
+      ],
+      "deleting": "main",
+      "expected": [
+        "origin/main",
+        "feature/main",
+        "fork/topic/main"
+      ]
+    },
+    {
+      "why": "Offer no destination when only the current branch and aliases exist",
+      "local": [
+        "main"
+      ],
+      "remote": [
+        {
+          "name": "origin/main",
+          "checkoutBranch": "main"
+        },
+        {
+          "name": "upstream/main",
+          "checkoutBranch": "main"
+        }
+      ],
+      "deleting": "main",
+      "expected": []
+    },
+    {
+      "why": "Use the mapped destination even when the remote contains a slash",
+      "local": [
+        "origin/topic"
+      ],
+      "remote": [
+        {
+          "name": "group/origin/topic",
+          "checkoutBranch": "topic"
+        },
+        {
+          "name": "gone/topic"
+        },
+        {
+          "name": "mirror/topic",
+          "checkoutBranch": "origin/topic"
+        }
+      ],
+      "expected": [
+        "origin/topic",
+        "group/origin/topic"
+      ]
+    },
+    {
+      "why": "Exclude a custom mapping back to the branch being deleted",
+      "local": [
+        "main",
+        "release/one"
+      ],
+      "remote": [
+        {
+          "name": "mirror/one",
+          "checkoutBranch": "release/one"
+        },
+        {
+          "name": "mirror/build",
+          "checkoutBranch": "release/two"
+        },
+        {
+          "name": "gone/topic"
+        }
+      ],
+      "deleting": "release/one",
+      "expected": [
+        "main",
+        "mirror/build"
+      ]
+    }
+  ]
+}

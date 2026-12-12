@@ -92,7 +92,7 @@ func completeShellFlag(cmd *cobra.Command, _ []string, word string) ([]string, c
 }
 
 func completeGitBranchFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
-	return completeGitBranches(cmd, word)
+	return completeGitBranches(cmd, word, nil)
 }
 
 func completeGitWorktreeFlag(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
@@ -150,8 +150,10 @@ func tabPositionFlagCompletions() map[string]cobra.CompletionFunc {
 
 func gitSetupFlagCompletions() map[string]cobra.CompletionFunc {
 	return map[string]cobra.CompletionFunc{
-		"base":         completeGitBranchFlag,
-		"checkout":     completeGitBranchFlag,
+		"base": completeGitBranchFlag,
+		"checkout": func(cmd *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
+			return completeGitBranches(cmd, word, gitCheckoutCandidates(""))
+		},
 		"use-worktree": completeGitWorktreeFlag,
 	}
 }
@@ -402,7 +404,32 @@ func completeWorkerShells(cmd *cobra.Command, word string) ([]string, cobra.Shel
 	})
 }
 
-func completeGitBranches(cmd *cobra.Command, word string) ([]string, cobra.ShellCompDirective) {
+// Filter against every local name before matching the shell prefix.
+// A remote needs a unique destination from the Worker's fetch mappings.
+func gitCheckoutCandidates(deleting string) func(*leapmuxv1.ListGitBranchesResponse) []*leapmuxv1.GitBranchEntry {
+	return func(list *leapmuxv1.ListGitBranchesResponse) []*leapmuxv1.GitBranchEntry {
+		local := make(map[string]bool)
+		if deleting != "" {
+			local[deleting] = true
+		}
+		for _, branch := range list.GetBranches() {
+			if !branch.GetIsRemote() {
+				local[branch.GetName()] = true
+			}
+		}
+		var choices []*leapmuxv1.GitBranchEntry
+		for _, branch := range list.GetBranches() {
+			name := branch.GetName()
+			if name == deleting || (branch.GetIsRemote() && (branch.GetCheckoutBranch() == "" || local[name] || local[branch.GetCheckoutBranch()])) {
+				continue
+			}
+			choices = append(choices, branch)
+		}
+		return choices
+	}
+}
+
+func completeGitBranches(cmd *cobra.Command, word string, candidates func(*leapmuxv1.ListGitBranchesResponse) []*leapmuxv1.GitBranchEntry) ([]string, cobra.ShellCompDirective) {
 	return withCompletionWorker(cmd, func(ctx context.Context, c control.Peer, workerID string) []string {
 		dir := completionGitDir(cmd, c, workerID)
 		if dir == "" {
@@ -413,10 +440,26 @@ func completeGitBranches(cmd *cobra.Command, word string) ([]string, cobra.Shell
 			return nil
 		}
 		var out []string
-		for _, b := range resp.GetBranches() {
-			clean := termsanitize.SingleLine(b.GetName())
-			if clean != "" && strings.HasPrefix(clean, word) {
-				out = append(out, formatCompletionCandidate(clean, ""))
+		branches := resp.GetBranches()
+		if candidates != nil {
+			branches = candidates(&resp)
+		}
+		for _, b := range branches {
+			// Cobra trims suggestions. Omit any ref that trimming or
+			// terminal sanitization would turn into a different argument.
+			name := b.GetName()
+			if name == "" || strings.TrimSpace(name) != name {
+				continue
+			}
+			value := "refs/heads/" + name
+			if b.IsRemote {
+				value = "refs/remotes/" + name
+				if candidates != nil {
+					value += ":refs/heads/" + b.GetCheckoutBranch()
+				}
+			}
+			if (strings.HasPrefix(name, word) || strings.HasPrefix(value, word)) && strings.TrimSpace(value) == value && termsanitize.SingleLine(value) == value {
+				out = append(out, value)
 			}
 		}
 		return out

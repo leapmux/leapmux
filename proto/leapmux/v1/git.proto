@@ -56,6 +56,9 @@ service WorkerGitService {
   rpc DeleteBranch(DeleteBranchRequest) returns (DeleteBranchResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
   }
+  rpc GetBranchDeletionStatus(GetBranchDeletionStatusRequest) returns (GetBranchDeletionStatusResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
+  }
   rpc GetGitDiff(GetGitDiffRequest) returns (GetGitDiffResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
   }
@@ -84,7 +87,7 @@ message GitSetup {
   oneof mode {
     GitCreateWorktree create_worktree = 1; // Create a git worktree before starting.
     GitWorktreeSelector use_worktree = 2;  // Use an existing worktree.
-    string checkout_branch = 3;           // Switch to a branch.
+    string checkout_branch = 3;           // Same selection as CheckoutBranchRequest.branch.
     GitCreateBranch create_branch = 4;    // Create a branch and switch to it.
   }
 }
@@ -431,6 +434,9 @@ message ListGitBranchesRequest {
 message GitBranchEntry {
   string name = 1;       // e.g. "main" or "origin/feature"
   bool is_remote = 2;    // true for remote tracking branches
+  // For a remote, the unique local branch from the configured fetch mapping.
+  // Absent when the ref can only serve as a creation base.
+  optional string checkout_branch = 3;
 }
 
 message ListGitBranchesResponse {
@@ -493,19 +499,10 @@ message InspectBranchDeletionResponse {
   string worktree_path = 2;
   string branch_name = 3;
   BranchGitState git_state = 4;
-  // Branches the dialog can switch to after deletion, excluding the one
-  // being deleted. Populated only when `is_worktree` is false (the
-  // worktree path stops every tab and removes the worktree, so it has
-  // no switch-target picker). When omitted, the dialog has nothing to
-  // render in its picker -- but the worktree path never reaches that
-  // render path, so the absence is correct.
+  // Full inventory for a primary checkout, including the current branch.
+  // Clients filter switch destinations. Linked worktrees omit this list.
   repeated GitBranchEntry branches = 5;
-  // Worktree DB row id when `is_worktree` is true; empty otherwise.
-  // Lets DeleteBranchDialog tell a tracked worktree (has a row, so
-  // closing its tabs with REMOVE actually deletes the dir) from an
-  // untracked one (created outside LeapMux) so it can toast honestly --
-  // an empty id means the worktree dir stays on disk after the tabs
-  // close.
+  // The tracking row ID, if the Worker tracks this linked worktree.
   string worktree_id = 6;
   // Whether `git worktree remove` is eligible cleanly (absent), requires
   // explicit force deletion, or is hard-blocked. Always absent when
@@ -517,6 +514,10 @@ message InspectBranchDeletionResponse {
   // Mirrors InspectLastTabCloseResponse.error_hint.
   string error_hint = 8;
   string removal_selection_id = 9;
+  // The full commit ID of the branch reviewed for in-place deletion.
+  string reviewed_tip = 10;
+  // Plain inspection reports detached HEAD separately from branch_name.
+  string detached_head_commit = 11;
 }
 
 // InspectWorktreeRemoval checks a checkout before tabs close. With a removal
@@ -568,12 +569,14 @@ message InspectBranchChangeResponse {
 }
 
 // CheckoutBranch switches a working directory to an existing branch.
-// `git checkout <branch>` for local branches; `git checkout -b <local>
+// `git switch <branch>` for local branches and `git checkout -b <local>
 // --track <remote>` for remote-tracking refs (e.g. "origin/foo") when no
 // matching local branch already exists.
 message CheckoutBranchRequest {
   string path = 1;
-  string branch = 2;          // local name; remote refs prefixed e.g. "origin/foo"
+  // A local ref, a remote ref with its expected local destination
+  // (refs/remotes/origin/foo:refs/heads/foo), or a manually entered short name.
+  string branch = 2;
 }
 
 message CheckoutBranchResponse {}
@@ -596,14 +599,36 @@ message CreateBranchResponse {}
 // the worker switches to a local fallback branch (main, master, or the sole
 // remaining local branch) before deleting it, or returns InvalidArgument if none
 // can be chosen unambiguously. If checkout succeeds but deletion fails, the
-// worker keeps the checkout and returns the deletion error.
+// Worker keeps the checkout and returns deletion_error in the result.
 message DeleteBranchRequest {
   string path = 1;
   string branch_to_delete = 2;
-  string switch_to_branch = 3; // Optional; see DeleteBranchRequest comment.
+  string switch_to_branch = 3; // Optional selection as in CheckoutBranchRequest.branch.
+  // The dialog supplies the reviewed tip. Explicit CLI deletion uses the branch name alone.
+  optional string reviewed_tip = 4;
+  // A caller can query this operation after losing the reply.
+  string operation_id = 5;
 }
 
-message DeleteBranchResponse {}
+message DeleteBranchResponse {
+  // The observed attachment after checkout. Empty when it could not be verified.
+  string checked_out_branch = 1;
+  // Nonempty only when checkout completed and deletion failed.
+  string deletion_error = 2;
+}
+
+message GetBranchDeletionStatusRequest {
+  string operation_id = 1;
+}
+
+message GetBranchDeletionStatusResponse {
+  // No outcome means the Worker has no record for this caller and ID.
+  oneof outcome {
+    bool pending = 1;
+    DeleteBranchResponse result = 2;
+    string refusal = 3;
+  }
+}
 
 message GetGitDiffRequest {
   string path = 1;
