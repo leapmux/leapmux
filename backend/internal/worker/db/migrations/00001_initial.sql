@@ -1022,8 +1022,8 @@ CREATE INDEX idx_agent_background_tasks_parent_child_status ON agent_background_
 -- worktree_tab_liveness above: one definition of the per-type predicate, not N
 -- that must agree.
 --
--- user_id is '' for agents and terminals and REAL for payload-backed tabs
--- (FILE and IMAGE), and that asymmetry is deliberate rather than a placeholder.
+-- user_id is '' for agents and terminals. File and browser tabs carry the
+-- owner's user_id.
 -- It mirrors worktree_tabs.user_id exactly (see worktree_tab_liveness).
 -- Agents and terminals use ID-only primary keys, so their stored identity
 -- needs no owner. Payload rows use (user_id, tab_id), so their stored identity

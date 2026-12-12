@@ -4082,6 +4082,42 @@ func TestCreateBranch_RemoteBaseWithoutTracking(t *testing.T) {
 	assertNoUpstream(t, repo, "feature-x")
 }
 
+func TestValidateBranchCreationArgs_TrimsOnlyASCIIPaddingAroundBase(t *testing.T) {
+	t.Parallel()
+	const padding = " \t\n\v\f\r"
+	for _, base := range []string{"", "main", "\u2003topic\u00a0"} {
+		_, got, err := validateBranchCreationArgs("feature", padding+base+padding)
+		require.NoError(t, err)
+		assert.Equal(t, base, got)
+	}
+	_, _, err := validateBranchCreationArgs("feature", padding+"--track"+padding)
+	require.ErrorIs(t, err, gitutil.ErrInvalidArgument)
+}
+
+func TestCreateBranch_PreservesRemoteBaseWhitespace(t *testing.T) {
+	t.Parallel()
+	repo := initRepo(t)
+	const base = "origin/topic\u00a0"
+	run(t, repo, "git", "update-ref", "refs/remotes/"+base, "HEAD")
+	run(t, repo, "git", "commit", "--allow-empty", "-m", "advance plain topic")
+	run(t, repo, "git", "update-ref", "refs/remotes/origin/topic", "HEAD")
+	selected := captureRunOutput(t, repo, "git", "rev-parse", "refs/remotes/"+base)
+	require.NotEqual(t, selected, captureRunOutput(t, repo, "git", "rev-parse", "HEAD"))
+	branches, err := listGitBranches(t.Context(), repo)
+	require.NoError(t, err)
+	assertBranchInventory(t, branches, []string{"main"}, []string{"origin/topic", base})
+
+	require.NoError(t, createBranchInDir(t.Context(), repo, "feature", base))
+	assert.Equal(t, selected, captureRunOutput(t, repo, "git", "rev-parse", "refs/heads/feature"))
+	assertNoUpstream(t, repo, "feature")
+
+	// The remaining ref must never substitute for the selected one.
+	run(t, repo, "git", "update-ref", "-d", "refs/remotes/"+base)
+	require.Error(t, createBranchInDir(t.Context(), repo, "missing-base", base))
+	assert.Equal(t, "feature", defaultBranchOf(t, repo))
+	assert.Empty(t, captureRunOutput(t, repo, "git", "for-each-ref", "refs/heads/missing-base"))
+}
+
 func TestCreateBranch_Duplicate(t *testing.T) {
 	t.Parallel()
 

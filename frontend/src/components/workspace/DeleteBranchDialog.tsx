@@ -629,7 +629,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   <BranchSelect
                     value={switchSelection.value()}
                     onChange={switchSelection.select}
-                    disabled={branchReviewExpired()}
+                    disabled={pending() || branchReviewExpired()}
                     local={branchPartition().local}
                     remote={branchPartition().remote}
                   />

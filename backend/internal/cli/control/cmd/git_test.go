@@ -524,19 +524,23 @@ func TestGitBranchDelete_OptionalSwitchTo(t *testing.T) {
 		assert.Equal(t, "", disp.deleteReqs[0].GetSwitchToBranch())
 	})
 
-	t.Run("explicit --switch-to passes the requested branch", func(t *testing.T) {
-		disp := &gitTestDispatcher{}
-		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
-		t.Setenv(controlenv.WorkerIDVariable, "worker-A")
-		t.Setenv(controlenv.WorkingDirVariable, "/repo")
+	// Completion omits origin/main when main exists. An explicit argument
+	// still goes directly to the Worker, which resolves it at checkout.
+	for _, target := range []string{"main", "origin/main"} {
+		t.Run("explicit --switch-to "+target, func(t *testing.T) {
+			disp := &gitTestDispatcher{}
+			startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+			t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+			t.Setenv(controlenv.WorkingDirVariable, "/repo")
 
-		data := runControl(t, "git", "branch", "delete", "feature/old", "--switch-to", "main").Data(t)
-		assert.Equal(t, true, data["ok"])
-		assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure}, disp.calledMethods())
-		require.Len(t, disp.deleteReqs, 1)
-		assert.Equal(t, "feature/old", disp.deleteReqs[0].GetBranchToDelete())
-		assert.Equal(t, "main", disp.deleteReqs[0].GetSwitchToBranch())
-	})
+			data := runControl(t, "git", "branch", "delete", "feature/old", "--switch-to", target).Data(t)
+			assert.Equal(t, true, data["ok"])
+			assert.Equal(t, []string{leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure}, disp.calledMethods())
+			require.Len(t, disp.deleteReqs, 1)
+			assert.Equal(t, "feature/old", disp.deleteReqs[0].GetBranchToDelete())
+			assert.Equal(t, target, disp.deleteReqs[0].GetSwitchToBranch())
+		})
+	}
 }
 
 func TestGitDiffResult_RenderText(t *testing.T) {

@@ -78,6 +78,38 @@ describe('the one-of-N menu (LoadingMenu)', () => {
     expect(menuTrigger(MENU)).toBeDisabled()
   })
 
+  it('accepts a fresh choice after the caller re-enables an open menu', () => {
+    const [disabled, setDisabled] = createSignal(false)
+    const onChange = vi.fn()
+    render(() => (
+      <LoadingMenu
+        ariaLabel="Thing"
+        value="a"
+        onChange={onChange}
+        disabled={disabled()}
+        emptyLabel="No things"
+        options={[
+          { value: 'a', label: 'Alpha' },
+          { value: 'b', label: 'Beta' },
+        ]}
+        data-testid={MENU}
+      />
+    ))
+    openMenu(MENU)
+    expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'true')
+    setDisabled(true)
+    expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'false')
+    pickMenuValue(MENU, 'b')
+    expect(onChange).not.toHaveBeenCalled()
+
+    setDisabled(false)
+    expect(menuTrigger(MENU)).toBeEnabled()
+    openMenu(MENU)
+    expect(menuTrigger(MENU)).toHaveAttribute('aria-expanded', 'true')
+    pickMenuValue(MENU, 'b')
+    expect(onChange).toHaveBeenCalledExactlyOnceWith('b')
+  })
+
   it('shows the placeholder when no choice has been made yet', () => {
     // A menu has no empty `<option>` to hold a prompt, so it lives on the
     // trigger. Without this a fresh dialog reads as though nothing exists.

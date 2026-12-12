@@ -1158,6 +1158,8 @@ test.describe('Branch context menu', () => {
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeEnabled()
     await expect(dialog.getByText(/git branch -D main/)).toContainText('checkout succeeded')
     await expect(dialog.getByRole('button', { name: 'Delete branch' })).toBeDisabled()
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toBeDisabled()
+    await expect(dialog.getByTestId('branch-select-menu-trigger')).toHaveAttribute('data-value', 'release')
     await expect(dialog.getByTestId('working-tree-name')).toHaveText('main')
     await expect(branchGroupRow(page)).toContainText('release')
     await dialog.getByRole('button', { name: 'Cancel' }).click()

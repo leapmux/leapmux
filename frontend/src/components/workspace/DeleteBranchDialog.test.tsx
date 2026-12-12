@@ -16,7 +16,7 @@ import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~
 import { ChannelError } from '~/lib/channelError'
 import { deferred, settle } from '~/test-support/async'
 import { makeBranches, makeInspectResp } from '~/test-support/gitBranchFixtures'
-import { menuOptionValues, menuTrigger, pickMenuValue } from '~/test-support/menu'
+import { menuOptionValues, menuTrigger, openMenu, pickMenuValue } from '~/test-support/menu'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
 
@@ -1382,6 +1382,7 @@ describe('DeleteBranchDialog', () => {
     expect(showInfoToast).not.toHaveBeenCalled()
     await waitFor(() => expect(cancelButton()).toBeEnabled())
     expect(deleteButton()).toBeEnabled()
+    expect(menuTrigger(branchMenu)).toBeEnabled()
     expect(pushButton()).toBeEnabled()
     await clickDelete()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
@@ -1424,6 +1425,37 @@ describe('DeleteBranchDialog', () => {
     expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
     expect(showInfoToast).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('locks the switch picker from submission through review expiry', async () => {
+    const deletion = deferred<DeleteBranchResponse>()
+    const query = deferred<ReturnType<typeof primary>>()
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      ...pushable,
+      branchNames: ['doomed', 'main', 'other'],
+    }))
+    vi.mocked(workerGit.deleteBranch).mockReturnValueOnce(deletion.promise)
+    vi.mocked(workerGit.getGitInfo).mockReturnValueOnce(query.promise)
+    renderDialog()
+    await selectSwitchTarget('main')
+    openMenu(branchMenu)
+    expect(menuTrigger(branchMenu)).toHaveAttribute('aria-expanded', 'true')
+    const other = screen.getByTestId('loading-menu-option-other')
+
+    await clickDelete()
+    expect.soft(menuTrigger(branchMenu)).toBeDisabled()
+    expect.soft(menuTrigger(branchMenu)).toHaveAttribute('aria-expanded', 'false')
+    deletion.reject(new ChannelError('rpc', 'branch in use'))
+    await waitFor(() => expect(workerGit.getGitInfo).toHaveBeenCalledOnce())
+    expect.soft(menuTrigger(branchMenu)).toBeDisabled()
+    fireEvent.click(other)
+    expect.soft(menuTrigger(branchMenu)).toHaveAttribute('data-value', 'main')
+
+    query.resolve(primary('release'))
+    await expectExpiredReview()
+    fireEvent.click(other)
+    expect(menuTrigger(branchMenu)).toHaveAttribute('data-value', 'main')
+    expect(workerGit.deleteBranch).toHaveBeenCalledTimes(1)
   })
 
   it.each([

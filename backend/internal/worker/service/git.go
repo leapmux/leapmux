@@ -1853,7 +1853,9 @@ func validateBranchCreationArgs(newBranch, baseBranch string) (string, string, e
 	if err := gitutil.ValidateBranchName(newBranch); err != nil {
 		return "", "", err
 	}
-	baseBranch = strings.TrimSpace(baseBranch)
+	// Git forbids ASCII whitespace in refs. Other whitespace, such as a
+	// trailing nonbreaking space, can distinguish two bases in the picker.
+	baseBranch = strings.Trim(baseBranch, " \t\n\v\f\r")
 	if baseBranch != "" {
 		if err := gitutil.ValidateBranchName(baseBranch); err != nil {
 			return "", "", err
@@ -2168,11 +2170,9 @@ var errNoTabWorkingDir = errors.New("tab has no working directory recorded")
 // store it in a payload keyed by user and tab ID, so they require userID.
 // Agent and terminal IDs are globally unique and allow an empty userID here.
 //
-// That latitude stops at this function. `hasOtherNonWorktreeTabOnBranch` takes
-// the same string and requires a real owner whatever the closing tab's type is,
-// because its payload-backed scan always runs: an agent close still has to see
-// the user's file and image tabs to know whether it is the last tab on the
-// branch.
+// hasOtherNonWorktreeTabOnBranch requires an owner for every tab type.
+// Even when an agent closes, the scan must include the user's file and
+// browser tabs to determine whether another tab still uses the branch.
 func (svc *Service) getTabWorkingDir(ctx context.Context, tabType leapmuxv1.TabType, tabID, userID string) (string, error) {
 	dir, err := svc.readTabWorkingDir(ctx, tabType, tabID, userID)
 	if err != nil {
