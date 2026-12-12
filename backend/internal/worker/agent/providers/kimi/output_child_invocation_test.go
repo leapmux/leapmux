@@ -29,10 +29,12 @@ func TestKimiChildInputReservationSettlesItsReceipt(t *testing.T) {
 	for _, tc := range []struct {
 		name                             string
 		uncertain, nativeUser, ownPrompt bool
+		holdOutput                       bool
 	}{
 		{name: "definite refusal"},
 		{name: "lost receipt", uncertain: true},
 		{name: "new native user survives refusal", nativeUser: true, ownPrompt: true},
+		{name: "new native user completes behind an earlier write", nativeUser: true, ownPrompt: true, holdOutput: true},
 		{name: "unrelated native user survives refusal", nativeUser: true, ownPrompt: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,6 +83,7 @@ func TestKimiChildInputReservationSettlesItsReceipt(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("the native child receipt did not settle")
 			}
+			awaitKimiTestOutput(t, rig.agent.sink)
 			row, _ := childOf(t, rig.sink, "session_1/agent-0")
 			want := bgtask.StatusEndedWithUnknownOutcome
 			if tc.nativeUser {
@@ -93,7 +96,17 @@ func TestKimiChildInputReservationSettlesItsReceipt(t *testing.T) {
 			assert.Equal(t, tc.uncertain && !tc.nativeUser, child.pendingPrompt != nil)
 			if tc.nativeUser {
 				assert.True(t, rig.agent.ActiveChildTurnState("session_1/agent-0").Active)
+				var releaseOutput func()
+				if tc.holdOutput {
+					releaseOutput = holdKimiTestOutput(t, rig.agent.sink)
+				}
 				native.agent.HandleOutput(kimiConversationTestFrame(t, rig.sessionID(), "agent-0", `{"type":"turn.ended","turn":{"turn_id":"user","ordinal":0,"kind":"agent","status":"ended","outcome":"completed","started_at":"2026-11-18T00:00:00Z","ended_at":"2026-11-18T00:00:01Z","steps":[]}}`))
+				if releaseOutput != nil {
+					row, _ = childOf(t, rig.sink, "session_1/agent-0")
+					assert.Equal(t, bgtask.StatusRunning, row.Status, "the close must wait for earlier writes")
+					releaseOutput()
+				}
+				awaitKimiTestOutput(t, rig.agent.sink)
 				row, _ = childOf(t, rig.sink, "session_1/agent-0")
 				assert.Equal(t, bgtask.StatusSucceeded, row.Status)
 			}

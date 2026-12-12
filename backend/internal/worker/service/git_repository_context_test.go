@@ -102,7 +102,8 @@ func TestCreateWorktreeFromRemoteRefInBareRepository(t *testing.T) {
 	const ref = "refs/remotes/origin/main"
 	remoteTip := run(t, checkout, "git", "rev-parse", "HEAD")
 	run(t, checkout, "git", "update-ref", ref, "HEAD")
-	run(t, checkout, "git", "commit", "--allow-empty", "-m", "advance local main")
+	run(t, checkout, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+		"commit", "--allow-empty", "-m", "advance local main")
 	run(t, checkout, "git", "tag", ref)
 	svc, _, _ := setupTestService(t)
 	plan, err := svc.validateCreateWorktree(t.Context(), createWorktreeValidation{
