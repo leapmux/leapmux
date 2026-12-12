@@ -49,7 +49,11 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
         Object.defineProperty(event, 'touches', { value: touches })
         container.dispatchEvent(event)
       }
-      async function replayMomentum(before: number, after: number) {
+      const realNow = performance.now.bind(performance)
+      const clock = Object.getOwnPropertyDescriptor(performance, 'now')
+      let elapsedMs = 0
+      let resumeAt: number | undefined
+      async function replayMomentum(before: number, after: number, rebasedAt: number) {
         const view = container.getBoundingClientRect()
         const row = Array.from(container.querySelectorAll<HTMLElement>('[data-seq]')).find((row) => {
           const box = row.getBoundingClientRect()
@@ -58,24 +62,17 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
         if (row === undefined)
           throw new Error('The view has no visible row after the rebase.')
         const rowTop = row.getBoundingClientRect().top - view.top
-        const realNow = performance.now.bind(performance)
-        const epoch = realNow()
-        const clock = Object.getOwnPropertyDescriptor(performance, 'now')
-        let elapsedMs = 250
-        let resumeAt: number | undefined
+        let firstDelay: number | undefined
         let sawNativeScroll = false
         const inspectScroll = (event: Event) => {
           if (event.isTrusted)
             sawNativeScroll = true
+          else
+            firstDelay ??= performance.now() - rebasedAt
         }
         container.addEventListener('scroll', inspectScroll)
-        Object.defineProperty(performance, 'now', {
-          configurable: true,
-          value: () => epoch + elapsedMs + (resumeAt === undefined
-            ? 0
-            : realNow() - resumeAt),
-        })
         try {
+          elapsedMs = 250
           deliverScroll(before - 4)
           const first = top()
           // The event of the translator's own write reads the position it just wrote.
@@ -89,6 +86,7 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
           const rowAfter = row.getBoundingClientRect()
           return {
             viewportHeight,
+            firstDelay,
             rebase: after - before,
             first: first - after,
             second: second - after,
@@ -101,13 +99,9 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
         }
         finally {
           container.removeEventListener('scroll', inspectScroll)
-          if (clock === undefined)
-            Reflect.deleteProperty(performance, 'now')
-          else
-            Object.defineProperty(performance, 'now', clock)
         }
       }
-      let rebase: { before: number, after: number } | undefined
+      let rebase: { before: number, after: number, at: number } | undefined
       recorder.start()
       try {
         Object.defineProperty(container, 'scrollTop', {
@@ -117,8 +111,18 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
             const before = top()
             set!.call(container, value)
             const after = top()
-            if (after - before > 2 * viewportHeight && before >= 12 && measuredDiffs.size > 0)
-              rebase ??= { before, after }
+            if (!rebase && after - before > 2 * viewportHeight && before >= 12 && measuredDiffs.size > 0) {
+              // Start the clock at the write. Waiting for the next frame before
+              // adding 250 ms can exceed the translator's 300 ms quiet interval.
+              const at = realNow()
+              rebase = { before, after, at }
+              Object.defineProperty(performance, 'now', {
+                configurable: true,
+                value: () => at + elapsedMs + (resumeAt === undefined
+                  ? 0
+                  : realNow() - resumeAt),
+              })
+            }
           },
         })
         // Keep moving toward older history until its first tall diff joins the measured rows. The driver uses the
@@ -138,7 +142,7 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
             // The setup moves belong to the finger. Only the samples after release
             // represent delayed compositor momentum.
             setContact(false)
-            return await replayMomentum(rebase.before, rebase.after)
+            return await replayMomentum(rebase.before, rebase.after, rebase.at)
           }
           await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
           if (rebase === undefined)
@@ -150,6 +154,10 @@ async function scrollThroughDelayedMomentum(page: Page, diffSeqs: string[]) {
       }
       finally {
         setContact(false)
+        if (clock === undefined)
+          Reflect.deleteProperty(performance, 'now')
+        else
+          Object.defineProperty(performance, 'now', clock)
         Reflect.deleteProperty(container, 'scrollTop')
         recorder.stop()
       }
@@ -204,6 +212,7 @@ codexTest('keeps the same row in view when old-coordinate momentum outlasts a co
   const result = await scrollThroughDelayedMomentum(page, editResults.map(String))
   expect(Math.max(...result.diffHeights), 'an older edit diff measured more than two viewports').toBeGreaterThan(2 * result.viewportHeight)
   expect(result.rebase).toBeGreaterThan(2 * result.viewportHeight)
+  expect(result.firstDelay, 'the first sample arrives 250 ms after the rebase').toBeCloseTo(250, 3)
   expect(result.first, 'the first old-coordinate sample moves the view by 4px').toBeCloseTo(-4, 0)
   expect(result.second, 'the later sample still moves the view by only 12px from the rebase').toBeCloseTo(-12, 0)
   expect(result.sawNativeScroll, 'the browser delivered its queued scroll event').toBe(true)

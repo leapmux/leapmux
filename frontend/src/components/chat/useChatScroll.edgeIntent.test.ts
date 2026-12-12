@@ -149,6 +149,84 @@ describe('useChatScroll overscroll-at-top drag', () => {
       h.dispose()
     })
 
+    it.each([false, true])(`keeps a sideways drag after ${command} with delayed touch start and repeated command %s`, (repeat) => {
+      const { h, events, load, wait } = edgeHarness(100)
+      try {
+        events.onPointerDown(pointer(0))
+        events.onPointerMove(pointer(50))
+        h.div.setScrollTop(0)
+        wait(command)
+        events.onTouchStart(touch(0))
+        if (repeat)
+          wait(command)
+        events.onTouchMove(touch(50, 1))
+        events.onTouchMove(touch(58, 1))
+        expect(h.currentTargetState()).toBe('waiting')
+        expect(load).not.toHaveBeenCalled()
+        h.reachTarget()
+        expect(h.div.getScrollTop()).toBe(h.maxScrollTop())
+      }
+      finally {
+        events.onTouchEnd(touch(0, 0, 0))
+        endPointer()
+        h.dispose()
+      }
+    })
+
+    it.each([
+      'pointer first',
+      'touch first',
+      'pointer cancellation',
+      'missed touchend',
+      'late touch',
+      'consumed pointer',
+    ])(`keeps both drag thresholds after ${command} with %s`, (order) => {
+      const consumed = order === 'consumed pointer'
+      const { h, events, load, wait } = edgeHarness(consumed ? 0 : 100)
+      try {
+        if (order === 'missed touchend') {
+          events.onPointerDown(pointer(100))
+          events.onTouchStart(touch(100))
+          endPointer()
+        }
+        if (consumed)
+          wait()
+        if (order === 'touch first')
+          events.onTouchStart(touch(0))
+        events.onPointerDown(pointer(0))
+        const delayedStart = order === 'late touch' || consumed
+        if (!delayedStart && order !== 'touch first')
+          events.onTouchStart(touch(0))
+        events.onPointerMove(pointer(50))
+        if (order === 'pointer cancellation')
+          endPointer(1, 'pointercancel')
+        expect(load).toHaveBeenCalledTimes(consumed ? 1 : 0)
+        load.mockClear()
+        h.div.setScrollTop(0)
+        wait(command)
+        if (delayedStart)
+          events.onTouchStart(touch(0))
+        events.onTouchMove(touch(50, 1))
+        expect.soft(h.currentTargetState()).toBe('waiting')
+        expect.soft(load).not.toHaveBeenCalled()
+        events.onTouchMove(touch(58, 1))
+        expect.soft(h.currentTargetState()).toBe('waiting')
+        expect(load).not.toHaveBeenCalled()
+        events.onTouchMove(touch(59, 1))
+        expect(h.currentTargetState()).toBeUndefined()
+        expect(load).not.toHaveBeenCalled()
+        events.onTouchMove(touch(61, 1))
+        expect(load).not.toHaveBeenCalled()
+        events.onTouchMove(touch(62, 1))
+        expect(load).toHaveBeenCalledTimes(consumed ? 0 : 1)
+      }
+      finally {
+        events.onTouchEnd(touch(0, 0, 0))
+        endPointer()
+        h.dispose()
+      }
+    })
+
     it.each(['touch', 'pen'])(`restarts a held %s drag after ${command}`, (device) => {
       const { h, events, load, wait } = edgeHarness(100)
       const move = (y: number, x = 1) => device === 'touch'
@@ -201,6 +279,37 @@ describe('useChatScroll overscroll-at-top drag', () => {
     h.reachTarget()
     expect(h.div.getScrollTop()).toBe(4500)
     h.dispose()
+  })
+
+  it.each([
+    ['pen', 'mouse'],
+    ['pen', 'touch'],
+    ['touch', 'pen'],
+  ])('keeps a %s drag active across a primary %s press', (first, second) => {
+    const { h, events, load, wait } = edgeHarness()
+    const other = (clientY: number) => new PointerEvent('pointermove', {
+      pointerType: second,
+      pointerId: 2,
+      isPrimary: true,
+      buttons: 1,
+      clientY,
+    })
+    try {
+      events.onPointerDown(pointer(0, first))
+      events.onPointerDown(other(0))
+      wait()
+      events.onPointerMove(pointer(12, first))
+      expect(load).toHaveBeenCalledOnce()
+      endPointer()
+      events.onPointerMove(other(12))
+      expect(load).toHaveBeenCalledTimes(second === 'mouse'
+        ? 1
+        : 2)
+    }
+    finally {
+      endPointer(2)
+      h.dispose()
+    }
   })
 
   it('keeps only the initiating pen through unrelated input and capture loss with contact', () => {

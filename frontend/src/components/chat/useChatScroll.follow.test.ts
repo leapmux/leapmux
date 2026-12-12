@@ -1709,6 +1709,29 @@ describe('useChatScroll follow mode with staged rows', () => {
     h.dispose()
   })
 
+  it.each(['send', 'End'])('keeps a drag at the old inferred maximum after %s', (command) => {
+    const h = mountScrollHarness({ holdTargets: true })
+    h.scrollTo(4490)
+    h.setStagedNewer(true)
+    const release = pressList(h)
+    try {
+      h.div.setScrollHeight(5200)
+      h.div.setClientHeight(600)
+      expect(h.div.getScrollTop()).toBe(4490)
+      // The command sees the new range before the resize observer. A later drag
+      // to the old inferred contact at 4400 is not a clamp in that range.
+      requestTail(h, command)
+      expect(h.currentTargetState()).toBe('waiting')
+      h.div.setScrollTop(4400)
+      h.reachTarget()
+      expect(h.div.getScrollTop()).toBe(4400)
+    }
+    finally {
+      release()
+      h.dispose()
+    }
+  })
+
   for (const command of ['send', 'End', 'button']) {
     it.each(['dispatch', 'admission', 'new drag'])(`allows only a drag after ${command} to cancel with %s first`, (order) => {
       const h = mountScrollHarness({ holdTargets: true })

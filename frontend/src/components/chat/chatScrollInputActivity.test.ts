@@ -98,6 +98,23 @@ describe('createScrollInputActivity', () => {
       expect(onInputEnded).not.toHaveBeenCalled()
     })
 
+    it('replaces only pointers of the same type as the new primary', () => {
+      const { activity, onInputStarted, onPointerEnded, onInputEnded } = mountActivity()
+      activity.onPointerDown(pointerDown(1, { pointerType: 'pen' }))
+      activity.onPointerDown(pointerDown(2))
+      activity.onPointerDown(pointerDown(3, { pointerType: 'touch' }))
+      expect(onPointerEnded).not.toHaveBeenCalled()
+      activity.onPointerDown(pointerDown(4, { pointerType: 'pen' }))
+      expect(onPointerEnded).toHaveBeenCalledExactlyOnceWith(1)
+      expect(onInputStarted).toHaveBeenCalledOnce()
+      fromBody(new PointerEvent('pointerup', { pointerId: 4 }))
+      fromBody(new MouseEvent('contextmenu'))
+      expect(activity.isActive()).toBe(true)
+      expect(onInputEnded).not.toHaveBeenCalled()
+      fromBody(new PointerEvent('pointerup', { pointerId: 3 }))
+      expect(onInputEnded).toHaveBeenCalledOnce()
+    })
+
     it('ends a pointer at its release anywhere in the window', () => {
       const { activity, onInputEnded } = mountActivity()
       activity.onPointerDown(pointerDown(1))

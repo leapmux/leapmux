@@ -35,10 +35,7 @@ describe('RelativeTime', () => {
   it.each(['', 'bad date'])('renders only the fallback for invalid input "%s"', (timestamp) => {
     const { container } = render(() => <RelativeTime timestamp={timestamp} steadyWidth suffix=" ago" fallback="—" />)
     expect(container.textContent).toBe('—')
-    expect(container.querySelector('svg, [data-widest-age]')).toBeNull()
-    fireEvent.mouseEnter(container)
-    vi.advanceTimersByTime(SHOW_DELAY_MS)
-    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    expect(container.children).toHaveLength(0)
   })
 
   it('updates the clock face and local tooltip when the hour changes', () => {

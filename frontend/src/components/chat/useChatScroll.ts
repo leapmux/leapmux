@@ -548,11 +548,10 @@ export interface UseChatScrollOptions extends PaginationCallbacks {
    */
   onSaveViewportScroll?: (state: ChatScrollState) => void
   /**
-   * Called for each `scroll` event that the scroll handler reads as a move while no
-   * pointer or touch is down: the reader's momentum, the coast after a flick, or a native
-   * scroll of a wheel or a key. Never for the event of an own write of this hook, which
-   * records its position at once, never for a clamp of the browser to a scroll range that
-   * shrank, and never for a drag still under the finger.
+   * Called for passive movement such as momentum after a flick or a native scroll
+   * from a wheel or key. Movement before a stationary press remains passive even
+   * when the event arrives during the press. A direct drag, a browser clamp alone
+   * and the echo of the hook's own write never trigger this callback.
    *
    * It exists because only this hook can tell a move of the reader from its own writes.
    * The scroll rail keeps itself lit on it, so a fling holds the rail for however long it
@@ -746,11 +745,9 @@ interface PreservedScroll {
  * across a geometry change, viewport restoration on tab switch, and load-older on
  * overscroll for touch/wheel/keyboard.
  *
- * The scroll handler does not classify a `scroll` event. Every own write records the
- * position it wrote at once, and the handler lowers the recorded position to the maximum
- * of a scroll range that shrank. So the event of an own write and a clamp of the browser
- * read as no move, and every event that moved the position is the reader's (see the
- * handler).
+ * Each write records its position immediately. The tracker compares adjacent samples
+ * to separate browser clamps from reader movement. A scroll event or the final
+ * release delivers a pending drag once, even if a clamp changed the coordinates.
  *
  * Attaches via ref callbacks so the same refs feed event handlers, effects,
  * and the imperative `getScrollState`/`forceScrollToBottom`/`pageScroll`
@@ -808,7 +805,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // createSeenScrollPosition). An own write notes its position at once, so the `scroll`
   // event of the write reads as no move.
   const seen = createSeenScrollPosition()
-  // The count of the reader's moves: the scroll events that the handler reads as a move.
+  // Count each reader move delivered by a scroll event or the final release.
   // The controller of chatScrollPreserve compares it across a re-render to learn whether
   // the view moved.
   let moveCount = 0
@@ -1722,15 +1719,17 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     jumpToLatest: signal => opts.onJumpToLatest?.(signal),
     animateToBottom: scrollToBottomAnimated,
   })
-  // Accept movement already present at the command. A delayed scroll event for
-  // that movement must neither cancel the request nor prefetch at the old position.
+  // Start from the current position and range. A delayed scroll event for
+  // earlier movement must neither cancel the request nor prefetch at the old position.
   const runTailCommand = (command: () => void) => batch(() => {
     inputActivity.resetOrigin()
     overscroll.resetOrigin()
     const el = visibleListEl()
-    if (el && !awaitingFirstView() && !paneHidden() && hasPendingMotion(el)) {
-      heldAnchor = null
-      staleNativeTranslator.invalidate()
+    if (el && !awaitingFirstView() && !paneHidden()) {
+      if (hasPendingMotion(el)) {
+        heldAnchor = null
+        staleNativeTranslator.invalidate()
+      }
       seen.note(el)
     }
     command()
@@ -2242,9 +2241,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   resumeFillAfterWait = bufferFiller.resumeAfterWait
 
   // Re-check the position after the parent clears saved scroll state.
-  // Restoration itself is handled exclusively by the ResizeObserver's
-  // hidden→visible path so that we avoid a race where this effect runs
-  // before the tab is actually hidden (clearing saved state too early).
+  // A visible mount or the ResizeObserver on show restores the saved position.
+  // Restoring here could clear the save before the tab actually hides.
   // `defer: true`: this effect exists for the CLEAR transition only. Its creation run
   // (saved undefined on a fresh mount) would schedule a check that reads the container
   // BEFORE the mount placement has moved it off scrollTop 0.
@@ -2472,7 +2470,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
         inputActivity.onPointerDown(event)
         overscroll.onPointerDown(event)
       },
-      onPointerMove: event => batch(() => overscroll.onPointerMove(event)),
+      onPointerMove: event => batch(() => {
+        inputActivity.onPointerMove(event)
+        overscroll.onPointerMove(event)
+      }),
       // Window capture also ends the drag on an outside release. Both paths
       // can report the same pointer without disturbing another contact.
       onPointerUp: event => overscroll.onPointerEnd(event.pointerId),
