@@ -9,8 +9,10 @@ import { ArtifactKind, DiscoveredArtifactRevisionSchema } from '~/generated/prot
 import { uint8ArrayToBase64 } from '~/lib/base64'
 import * as imageBlocks from '~/lib/imageBlocks'
 import * as imageDimensions from '~/lib/imageDimensions'
+import { classSelector } from '~/test-support/composedClass'
 import { testImageActions } from '~/test-support/imageActions'
 import { jpegBytes } from '~/test-support/imageBytes'
+import { toolImageBox } from '../toolStyles.css'
 import { ArtifactImageResultView } from './imageResult'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aCgkAAAAASUVORK5CYII='
@@ -177,6 +179,7 @@ describe('ArtifactImageResultView', () => {
         }}
       />
     ))
+    expect(container.querySelector(classSelector(toolImageBox))).toHaveAttribute('aria-hidden', 'true')
     expect(container.querySelector('[aria-hidden="true"]')).toHaveStyle({ 'aspect-ratio': '20 / 10' })
     expect(sniff).not.toHaveBeenCalled()
     expect(screen.queryByRole('img')).toBeNull()

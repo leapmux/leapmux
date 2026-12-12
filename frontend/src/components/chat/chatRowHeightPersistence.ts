@@ -69,8 +69,9 @@ type StoredRow = [id: string, digest: string, height: number]
  *    These rows can change height while their stored content stays identical.
  * 10: Markdown renders `mermaid` and `carousel` blocks as interactive rich
  *     segments with distinct layout heights from plain `<pre><code>` blocks.
+ * 11: IEC units can wrap a Web Fetch summary onto another line.
  */
-export const STORED_ROW_HEIGHTS_VERSION = 10
+export const STORED_ROW_HEIGHTS_VERSION = 11
 
 interface StoredRowHeights {
   v: typeof STORED_ROW_HEIGHTS_VERSION

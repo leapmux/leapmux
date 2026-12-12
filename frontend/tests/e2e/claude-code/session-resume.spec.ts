@@ -1,6 +1,7 @@
 import { expect } from '@playwright/test'
 import { typeAHandleLabel } from '../../../src/components/shell/resumeSession'
 import { AgentProvider, AgentStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { claudeTest, claudeProcessTest as test } from '../claude-fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from '../helpers/api'
 import { finishCleanup, withCleanup } from '../helpers/cleanup'
@@ -9,8 +10,8 @@ import { createFromSessionRow, openNewAgentFor, openSessionMenu, openSoleSession
 import { openResumeSubject, sessionPickerRepository } from '../helpers/nativeResumePicker'
 import { exerciseWorkerRestart, expectAnswerAndTurnEnd, waitForWorkerConnection, withRestartWorkspace } from '../helpers/nativeWorkerRestart'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { agentTabs, ARITHMETIC_ANSWER_TEXT, ARITHMETIC_PROMPT, assistantBubbles, chooseSettingsOption, composerEditor, expectAnyVisible, expectAssistantAnswer, expectSettingsChip, expectUserMessage, interruptButton, loginViaToken, menuOptionLabel, messageBubbles, openWorkspace, reopenWorkspace, SECOND_ARITHMETIC_ANSWER, SECOND_ARITHMETIC_ANSWER_TEXT, SECOND_ARITHMETIC_PROMPT, sendMessage, settingsBar, sidebarLeaves, visibleOnly, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
-import { closeNativeAgentAndWait, listAgentsViaAPI, waitForAgentStatusViaAPI } from '../helpers/workerTabs'
+import { agentTabs, ARITHMETIC_ANSWER_TEXT, ARITHMETIC_PROMPT, assistantBubbles, chooseSettingsOption, composerEditor, expectAnyVisible, expectAssistantAnswer, expectSettingsChip, expectUserMessage, interruptButton, loginViaToken, menuOptionLabel, messageBubbles, openWorkspace, reopenWorkspace, SECOND_ARITHMETIC_ANSWER, SECOND_ARITHMETIC_ANSWER_TEXT, SECOND_ARITHMETIC_PROMPT, sendMessage, settingsBar, sidebarLeaves, tabById, visibleOnly, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
+import { inspectLastTabCloseViaAPI, listAgentsViaAPI, waitForAgentStatusViaAPI, waitForWorkerAgentsClosed } from '../helpers/workerTabs'
 import { restartHub, restartWorker, stopHub, stopWorker, waitForWorkerOffline } from '../process-control-fixtures'
 import { CLAUDE_AGENT } from './scenarios'
 
@@ -477,8 +478,20 @@ claudeTest.describe('session picker in the New Agent dialog', () => {
     await expect(sessionMenuTrigger(firstDialog)).toHaveCount(0)
     await firstDialog.getByRole('button', { name: 'Cancel' }).click()
 
-    // Closing the tab releases the handle, and the picker offers it.
-    await closeNativeAgentAndWait({ leapmuxServer }, subjectId)
+    // The Worker requires proof that the Hub retired the tab. Close through the
+    // shell and wait for the Worker to release the session before opening the picker.
+    const inspection = await inspectLastTabCloseViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, TabType.AGENT, subjectId)
+    const subject = tabById(page, subjectId)
+    await subject.getByTestId('tab-close').click()
+    if (inspection.shouldPrompt) {
+      const close = page.getByRole('dialog').filter({
+        has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
+      })
+      await close.getByRole('button', { name: 'Close anyway', exact: true }).click()
+      await close.getByRole('button', { name: 'Confirm?', exact: true }).click()
+    }
+    await expect(subject).toHaveCount(0)
+    await waitForWorkerAgentsClosed({ leapmuxServer }, [subjectId])
 
     const dialog = await openNewAgentFor(page, AgentProvider.CLAUDE_CODE, subjectDir)
     const trigger = sessionMenuTrigger(dialog)

@@ -39,7 +39,7 @@ interface ResizeContext {
  * so the flush of a show decides first, with the state from before the show.
  */
 export function createViewportRestore(ctx: ScrollContext, extras: {
-  // The hook builds these two from the shared context, so they are not members of it.
+  refreshViewport: () => void
   stickToBottom: () => boolean
   forceScrollToBottom: () => void
   /** Clear the persisted saved-viewport scroll once a restore has consumed it. */
@@ -135,7 +135,7 @@ export function createViewportRestore(ctx: ScrollContext, extras: {
   // reader requests the tail. (Content-height growth is handled by the geometry effect,
   // not here.) A pane that was hidden asks for the tail: the rows that arrived while it
   // was hidden are staged, so the view moves once, when the last rows are measured. A
-  // resize of a visible pane sticks at once, unless a tail waits: a stick would put the
+  // resize of a visible pane sticks only while following. A premature stick would put the
   // view at the bottom of the measured rows, and the wait would move it again. A
   // restored at-bottom view windowed away from the live tail (hasMoreNewer) is NOT
   // really at the bottom -- the in-memory tail isn't the live tail -- so re-fetch
@@ -157,7 +157,10 @@ export function createViewportRestore(ctx: ScrollContext, extras: {
       void ctx.requestPlace({ kind: 'tail' })
     }
     else if (ctx.showWaitingPlace() === 'none') {
-      extras.stickToBottom()
+      if (ctx.isFollowing())
+        extras.stickToBottom()
+      else
+        extras.refreshViewport()
     }
     else {
       // A tail waits, or its placement just ran: record the position of the resized pane,
@@ -179,14 +182,9 @@ export function createViewportRestore(ctx: ScrollContext, extras: {
   // hide, and the view then waits for it. It reads the request, not follow mode: during a
   // jump to the latest page the request stands, and this restore must not end it.
   //
-  // Otherwise, and while that place waits, record the position as an own write: it
-  // re-seats the direction and velocity baselines (a viewport shrink clamps scrollTop with
-  // no write, and a stale baseline would read that clamp as the reader's move), runs the
-  // position check, and recomputes the rendered slice (a taller pane reveals rows below
-  // the old slice; safe to mount synchronously -- we're in a rAF, outside RO delivery). A
-  // place that showed recorded its write and refreshed the slice itself, and a second
-  // record would end the anchor that its placement holds for a row that does not show its
-  // height yet.
+  // Refresh the rendered slice at the new height without consuming a pending
+  // move. A placement already recorded its write and refreshed the slice.
+  // Recording again would release its held anchor before the row measured.
   //
   // A place that waits comes first. When it is reached, its placement puts the view there,
   // in place of the restore of the last anchor. While it still waits, the view stays, and
@@ -213,6 +211,8 @@ export function createViewportRestore(ctx: ScrollContext, extras: {
     // fire and replace the anchor. The flush of a visible resize reads the request again.
     const el = ctx.getEl()
     const ch = el?.clientHeight ?? 0
+    if (prevClientHeight > 0 && ch > 0)
+      ctx.noteScrollRange()
     const wasHidden = prevClientHeight === 0 && ch > 0
     const rc: ResizeContext = {
       wasHidden,

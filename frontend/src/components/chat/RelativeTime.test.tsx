@@ -1,7 +1,8 @@
-import { cleanup, render, screen } from '@solidjs/testing-library'
-import { createRoot } from 'solid-js'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WIDEST_COMPACT_AGE } from '~/lib/dateFormat'
+import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
+import { formatLocalDateTime, WIDEST_COMPACT_AGE } from '~/lib/dateFormat'
 import { RelativeTime, RelativeTimeAgo } from './RelativeTime'
 
 describe('RelativeTime', () => {
@@ -29,6 +30,35 @@ describe('RelativeTime', () => {
     expect(container.textContent?.trim()).toBe('')
     const bad = render(() => <RelativeTime timestamp="not a date" />)
     expect(bad.container.textContent?.trim()).toBe('')
+  })
+
+  it.each(['', 'bad date'])('renders only the fallback for invalid input "%s"', (timestamp) => {
+    const { container } = render(() => <RelativeTime timestamp={timestamp} steadyWidth suffix=" ago" fallback="—" />)
+    expect(container.textContent).toBe('—')
+    expect(container.querySelector('svg, [data-widest-age]')).toBeNull()
+    fireEvent.mouseEnter(container)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+  })
+
+  it('updates the clock face and local tooltip when the hour changes', () => {
+    const nine = new Date(2026, 4, 1, 9).toISOString()
+    const ten = new Date(2026, 4, 1, 10).toISOString()
+    const [timestamp, setTimestamp] = createSignal(nine)
+    const { container } = render(() => <RelativeTime timestamp={timestamp()} fallback="—" />)
+    const face = () => container.querySelector('svg')!
+    const first = face().innerHTML
+    setTimestamp(ten)
+    const fresh = render(() => <RelativeTime timestamp={ten} />)
+    expect(face().innerHTML).not.toBe(first)
+    expect(face().innerHTML).toBe(fresh.container.querySelector('svg')!.innerHTML)
+    fireEvent.mouseEnter(face().parentElement!)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe(formatLocalDateTime(new Date(ten)))
+    setTimestamp('')
+    expect(container.textContent).toBe('—')
+    setTimestamp(nine)
+    expect(face().innerHTML).toBe(first)
   })
 
   it('appends " ago" in the RelativeTimeAgo form', () => {

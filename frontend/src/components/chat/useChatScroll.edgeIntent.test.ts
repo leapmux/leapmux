@@ -1,9 +1,9 @@
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createRoot, createSignal } from 'solid-js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { useChatScroll } from './useChatScroll'
-import { installScrollTestEnv, makeFakeScrollDiv, makeStubVirtualizer, withStaticAdmission } from './useChatScroll.testkit'
+import { innerScrollerTarget, installScrollTestEnv, makeFakeScrollDiv, makeStubVirtualizer, mountScrollHarness, withStaticAdmission } from './useChatScroll.testkit'
 
 installScrollTestEnv()
 
@@ -86,13 +86,252 @@ describe('useChatScroll overscroll-at-top drag', () => {
     }
   }
 
-  const touch = (clientY: number) => ({
-    touches: [
-      { clientY },
-    ],
+  const touch = (clientY: number, clientX = 0, count = 1, target: EventTarget | null = null) => ({
+    touches: Array.from({ length: count }, () => ({ clientX, clientY })),
+    target,
   }) as unknown as TouchEvent
-  const pointer = (clientY: number, pointerType = 'touch') =>
-    ({ clientY, pointerType }) as unknown as PointerEvent
+  const pointer = (clientY: number, pointerType = 'touch', clientX = 0, pointerId = 1, buttons = 1) =>
+    new PointerEvent('pointermove', {
+      clientY,
+      pointerType,
+      clientX,
+      pointerId,
+      buttons,
+      isPrimary: pointerId === 1,
+    })
+  const endPointer = (pointerId = 1, type = 'pointerup', buttons = 0) =>
+    document.body.dispatchEvent(new PointerEvent(type, { pointerId, buttons, bubbles: true }))
+
+  function edgeHarness(top = 0) {
+    let older = false
+    const load = vi.fn()
+    const h = mountScrollHarness({
+      holdTargets: true,
+      hookOptions: {
+        hasOlderMessages: () => older,
+        onLoadOlderMessages: load,
+        onLoadNewerMessages: load,
+      },
+    })
+    h.scrollTo(top)
+    h.setStagedNewer(true)
+    const wait = (command = 'send') => {
+      if (command === 'End')
+        h.press('End')
+      else
+        h.hook.forceScrollToBottom()
+      expect(h.currentTargetState()).toBe('waiting')
+      older = true
+    }
+    return {
+      h,
+      events: h.hook.handlers,
+      load,
+      wait,
+    }
+  }
+
+  for (const command of ['send', 'End']) {
+    it.each(['touch', 'pen'])(`keeps a consumed %s pointer drag inactive after ${command}`, (device) => {
+      const { h, events, load, wait } = edgeHarness()
+      wait()
+      events.onPointerDown(pointer(0, device))
+      events.onPointerMove(pointer(20, device))
+      expect(load).toHaveBeenCalledOnce()
+      expect(h.currentTargetState()).toBeUndefined()
+      wait(command)
+      events.onPointerMove(pointer(40, device))
+      expect(h.currentTargetState()).toBe('waiting')
+      expect(load).toHaveBeenCalledOnce()
+      endPointer()
+      h.reachTarget()
+      expect(h.div.getScrollTop()).toBe(h.maxScrollTop())
+      h.dispose()
+    })
+
+    it.each(['touch', 'pen'])(`restarts a held %s drag after ${command}`, (device) => {
+      const { h, events, load, wait } = edgeHarness(100)
+      const move = (y: number, x = 1) => device === 'touch'
+        ? events.onTouchMove(touch(y, x))
+        : events.onPointerMove(pointer(y, device, x))
+      if (device === 'touch')
+        events.onTouchStart(touch(0))
+      else
+        events.onPointerDown(pointer(0, device))
+      move(50, 0)
+      h.div.setScrollTop(0)
+      wait(command)
+      move(50)
+      expect(h.currentTargetState()).toBe('waiting')
+      expect(load).not.toHaveBeenCalled()
+      move(device === 'pen'
+        ? 61
+        : 59)
+      expect(h.currentTargetState()).toBe(device === 'pen'
+        ? 'waiting'
+        : undefined)
+      expect(load).not.toHaveBeenCalled()
+      move(62)
+      expect(h.currentTargetState()).toBeUndefined()
+      expect(load).toHaveBeenCalledOnce()
+      if (device === 'touch')
+        events.onTouchEnd(touch(0, 0, 0))
+      else
+        endPointer()
+      h.dispose()
+    })
+  }
+
+  it.each([
+    'pointerup',
+    'pointercancel',
+    'lostpointercapture',
+    'blur',
+  ])('discards the pen origin after %s outside the list', (end) => {
+    const { h, events, load, wait } = edgeHarness()
+    events.onPointerDown(pointer(0, 'pen'))
+    if (end === 'blur')
+      window.dispatchEvent(new Event('blur'))
+    else
+      endPointer(1, end)
+    wait()
+    events.onPointerMove(pointer(20, 'pen', 0, 1, 0))
+    events.onPointerMove(pointer(20, 'pen'))
+    expect(load).not.toHaveBeenCalled()
+    h.reachTarget()
+    expect(h.div.getScrollTop()).toBe(4500)
+    h.dispose()
+  })
+
+  it('keeps only the initiating pen through unrelated input and capture loss with contact', () => {
+    const { h, events, load, wait } = edgeHarness()
+    events.onPointerDown(pointer(0, 'pen'))
+    wait()
+    events.onPointerMove(pointer(20, 'pen', 0, 2))
+    endPointer(2)
+    endPointer(1, 'lostpointercapture', 1)
+    events.onPointerMove(pointer(20, 'pen', 0, 1, 0))
+    expect(load).not.toHaveBeenCalled()
+    events.onPointerMove(pointer(12, 'pen'))
+    expect(load).toHaveBeenCalledOnce()
+    endPointer()
+    h.dispose()
+  })
+
+  it.each([
+    'pointer',
+    'touch',
+    'pointer first',
+    'touch first',
+    'late touch',
+    'pointercancel',
+  ])('loads once for one finger with %s', (order) => {
+    const { h, events, load, wait } = edgeHarness()
+    wait()
+    if (order !== 'touch')
+      events.onPointerDown(pointer(0))
+    if (order === 'late touch')
+      events.onPointerMove(pointer(20))
+    if (order !== 'pointer')
+      events.onTouchStart(touch(0))
+    if (order === 'pointercancel')
+      endPointer(1, 'pointercancel')
+    if (order === 'touch first')
+      events.onTouchMove(touch(20))
+    if (order !== 'touch' && order !== 'pointercancel')
+      events.onPointerMove(pointer(20))
+    if (order !== 'pointer')
+      events.onTouchMove(touch(20))
+    expect(load).toHaveBeenCalledOnce()
+    if (order !== 'pointer')
+      events.onTouchEnd(touch(0, 0, 0))
+    endPointer()
+    h.dispose()
+  })
+
+  it('keeps touch in control when the paired pointer starts second', () => {
+    const { h, events, load, wait } = edgeHarness()
+    wait()
+    events.onTouchStart(touch(0))
+    events.onPointerDown(pointer(0))
+    events.onPointerMove(pointer(20))
+    expect(h.currentTargetState()).toBe('waiting')
+    expect(load).not.toHaveBeenCalled()
+    events.onTouchMove(touch(20))
+    expect(h.currentTargetState()).toBeUndefined()
+    expect(load).toHaveBeenCalledOnce()
+    events.onTouchEnd(touch(0, 0, 0))
+    endPointer()
+    h.dispose()
+  })
+
+  it.each([true, false])('excludes a pinch with paired touch events %s', (paired) => {
+    const { h, events, load, wait } = edgeHarness()
+    wait()
+    events.onPointerDown(pointer(0))
+    if (paired)
+      events.onTouchStart(touch(0))
+    events.onPointerDown(pointer(0, 'touch', 0, 2))
+    if (paired) {
+      events.onTouchStart(touch(0, 0, 2))
+      events.onTouchMove(touch(20, 0, 2))
+    }
+    events.onPointerMove(pointer(20, 'touch', 0, 2))
+    events.onPointerMove(pointer(20))
+    endPointer(2)
+    if (paired) {
+      events.onTouchEnd(touch(20))
+      events.onTouchMove(touch(20))
+      events.onTouchEnd(touch(0, 0, 0))
+    }
+    events.onPointerMove(pointer(20))
+    endPointer()
+    expect(h.currentTargetState()).toBe('waiting')
+    expect(load).not.toHaveBeenCalled()
+    events.onPointerDown(pointer(0))
+    events.onPointerMove(pointer(20))
+    expect(load).toHaveBeenCalledOnce()
+    endPointer()
+    h.dispose()
+  })
+
+  for (const sign of [-1, 1]) {
+    it.each([true, false])(`routes a touch in direction ${sign} with inner room %s`, (room) => {
+      const { h, events, load, wait } = edgeHarness(sign === -1
+        ? 0
+        : 4500)
+      h.setHoldsTail(false)
+      wait()
+      // Keep the command pending, but make the corresponding edge loadable.
+      // Staged rows alone prevent a newer page request even at the bottom.
+      if (sign === 1) {
+        h.setHasNewer(true)
+        h.setStagedNewer(false)
+      }
+      const target = innerScrollerTarget(h.div.el, {
+        scrollTop: room
+          ? 200
+          : (sign === -1
+              ? 0
+              : 700),
+      })
+      try {
+        events.onTouchStart(touch(0, 0, 1, target))
+        for (const distance of [9, 20]) {
+          events.onTouchMove(touch(-sign * distance, 0, 1, target))
+          expect(h.currentTargetState()).toBe(room ? 'waiting' : undefined)
+          expect(load).toHaveBeenCalledTimes(!room && distance === 20
+            ? 1
+            : 0)
+        }
+      }
+      finally {
+        events.onTouchEnd(touch(0, 0, 0))
+        h.div.el.remove()
+        h.dispose()
+      }
+    })
+  }
 
   it('loads older history on a downward touch drag past the threshold while at the top', () => {
     createRoot((dispose) => {

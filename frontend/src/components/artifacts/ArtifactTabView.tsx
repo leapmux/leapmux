@@ -123,10 +123,10 @@ export function ArtifactTabView(props: {
     ? props.selectionDestination?.(origin()?.agentId || undefined)
     : undefined
   const kind = () => revision()?.kind
-  const isText = () => kind() !== undefined
-    && kind() !== ArtifactKind.BINARY
-    && kind() !== ArtifactKind.IMAGE
-    && kind() !== ArtifactKind.PDF
+  const supportsSource = (value: ArtifactKind | undefined) => value !== undefined
+    && value !== ArtifactKind.BINARY
+    && value !== ArtifactKind.IMAGE
+    && value !== ArtifactKind.PDF
   const supportsCompare = () => (kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG)
     && revisions.versions().length >= 2
   const representation = createMemo(() => requestedView() === 'source'
@@ -154,8 +154,10 @@ export function ArtifactTabView(props: {
     const loaded = body()
     if (loaded === undefined)
       return undefined
-    // Reports and charts use the original bytes in Source and Preview.
-    if (loaded.revision.kind === ArtifactKind.REPORT || loaded.revision.kind === ArtifactKind.CHART
+    // A Source request for a non-text revision displays Preview from the same
+    // bytes. Reports and charts also use their original bytes in both views.
+    const loadedKind = loaded.revision.kind
+    if (!supportsSource(loadedKind) || loadedKind === ArtifactKind.REPORT || loadedKind === ArtifactKind.CHART
       || representation() === ArtifactRepresentation.PREVIEW) {
       return readArtifactDocument(loaded)
     }
@@ -183,7 +185,7 @@ export function ArtifactTabView(props: {
     const compare = { key: 'compare', label: 'Compare' } as const
     const data = { key: 'data', label: 'Data' } as const
     const source = { key: 'source', label: 'Source' } as const
-    if (!isText()) {
+    if (!supportsSource(kind())) {
       return supportsCompare()
         ? [preview, compare]
         : [preview]

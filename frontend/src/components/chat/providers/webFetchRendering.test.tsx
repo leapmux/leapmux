@@ -52,6 +52,7 @@ describe('claude WebFetch tool_result rendering', () => {
     const text = container.textContent ?? ''
     expect(text).toContain('200')
     expect(text).toContain('OK')
+    expect(text).toContain('1.0 KiB')
     expect(text).toContain('Hello WebFetchBody')
   })
 
@@ -82,6 +83,7 @@ describe('kilo fetch tool_call_update rendering', () => {
     const text = container.textContent ?? ''
     expect(text).toContain('200')
     expect(text).toContain('OK')
+    expect(text).toContain('1.0 KiB')
     expect(text).toContain('Hello AcpWebFetchBody')
   })
 

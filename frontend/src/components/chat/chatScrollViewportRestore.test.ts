@@ -69,6 +69,7 @@ function harness(opts: {
   })
   const recordPosition = vi.fn()
   const extras = {
+    refreshViewport: vi.fn(),
     stickToBottom: vi.fn(() => true),
     forceScrollToBottom: vi.fn(),
     clearSavedViewportScroll: vi.fn(),
@@ -123,6 +124,58 @@ const SAVED_ANCHOR: ChatScrollState = {
 }
 
 describe('chatScrollViewportRestore handleResize', () => {
+  it('records each visible range before the frame', () => {
+    stubFrames()
+    const noteScrollRange = vi.fn()
+    const { el, restore, extras, recordPosition } = harness({
+      context: { noteScrollRange },
+    })
+    restore.initClientHeight()
+    for (const height of [600, 520]) {
+      Object.defineProperty(el, 'clientHeight', { value: height, configurable: true })
+      restore.handleResize()
+      expect(noteScrollRange).toHaveBeenCalledOnce()
+      noteScrollRange.mockClear()
+    }
+    expect(extras.stickToBottom).not.toHaveBeenCalled()
+    expect(recordPosition).not.toHaveBeenCalled()
+  })
+
+  it('ignores missing, hidden and first-show ranges', () => {
+    stubFrames()
+    const noteScrollRange = vi.fn()
+    let current: HTMLDivElement | undefined
+    const { el, restore } = harness({
+      context: {
+        noteScrollRange,
+        getEl: () => current,
+      },
+    })
+    restore.handleResize()
+    current = el
+    restore.handleResize()
+    restore.initClientHeight()
+    Object.defineProperty(el, 'clientHeight', { value: 0 })
+    restore.handleResize()
+    expect(noteScrollRange).not.toHaveBeenCalled()
+  })
+
+  it('refreshes a requested tail without following or consuming input', () => {
+    const frames = stubFrames()
+    const { restore, extras, recordPosition } = harness({
+      followRequested: true,
+      context: {
+        isFollowing: () => false,
+      },
+    })
+    restore.initClientHeight()
+    restore.handleResize()
+    frames.runFrames()
+    expect(extras.refreshViewport).toHaveBeenCalledOnce()
+    expect(extras.stickToBottom).not.toHaveBeenCalled()
+    expect(recordPosition).not.toHaveBeenCalled()
+  })
+
   it('defers a hidden->visible restore while an animation runs, then restores once it ends', () => {
     const frames = stubFrames()
     const { restore, state, placed } = harness({ saved: SAVED_ANCHOR })
@@ -265,7 +318,12 @@ describe('chatScrollViewportRestore handleResize', () => {
 
   it('sticks on a resize while the reader requests the tail', () => {
     const frames = stubFrames()
-    const { restore, extras } = harness({ saved: undefined, followRequested: true })
+    const { restore, extras } = harness({
+      followRequested: true,
+      context: {
+        isFollowing: () => true,
+      },
+    })
     restore.initClientHeight()
     restore.handleResize()
     frames.runFrames()
