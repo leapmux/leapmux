@@ -151,7 +151,7 @@ interface OpenStreamOpts {
 export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
   let stopped = false
   let currentClose: (() => void) | null = null
-  // Resolver for a active stream wait, so teardown can wake the loop immediately
+  // Resolver for an active stream wait, so teardown can wake the loop immediately
   // instead of waiting for a transport-level error that may never fire —
   // handle.cancel() detaches the listener synchronously, so onEnd/onError never
   // resolve the stream-wait Promise on a clean teardown with a live channel.
@@ -159,11 +159,26 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
   // Resolver for a pending reconnect wait, so teardown can wake the loop
   // immediately instead of letting it sit out the full backoff delay.
   let wakeReconnect: (() => void) | null = null
+  let retryWaitVisible = false
+
+  function setRetryWaitVisible(visible: boolean): void {
+    if (retryWaitVisible === visible)
+      return
+    retryWaitVisible = visible
+    opts.onRetryWaitChange?.(visible)
+  }
+
   function finishReconnectWait(): void {
     const wake = wakeReconnect
     wakeReconnect = null
     wake?.()
+    setRetryWaitVisible(false)
   }
+
+  // A refusal on another channel withdraws this control without advancing
+  // the private stream's automatic retry timer.
+  const unsubscribeFatalClose = opts.onRetryWaitChange
+    && channelManager.onFatalClose(() => setRetryWaitVisible(false))
 
   // Shared jittered backoff (matching useUserEvents / useWorkspaceConnection)
   // in place of the previous hand-rolled, jitter-free doubling closure.
@@ -325,15 +340,10 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
       if (streamProvedHealthy(openedAt))
         reconnectBackoff.reset(RECONNECT_KEY)
       await new Promise<void>((resolve) => {
-        const visible = !channelManager.fatalCloseInfo()
-        wakeReconnect = () => {
-          resolve()
-          if (visible)
-            opts.onRetryWaitChange?.(false)
-        }
+        wakeReconnect = resolve
         reconnectBackoff.schedule(RECONNECT_KEY, finishReconnectWait)
-        if (visible)
-          opts.onRetryWaitChange?.(true)
+        if (!channelManager.fatalCloseInfo())
+          setRetryWaitVisible(true)
       })
     }
   }
@@ -351,6 +361,7 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts) {
       if (stopped)
         return
       stopped = true
+      unsubscribeFatalClose?.()
       reconnectBackoff.cancelAll()
       wakeStream?.()
       wakeStream = null

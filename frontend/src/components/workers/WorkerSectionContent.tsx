@@ -43,7 +43,7 @@ import {
   managedSshHostKey,
   resolveGatewayName,
 } from '~/lib/sshGateways'
-import { errorText } from '~/styles/shared.css'
+import { errorText, srOnly } from '~/styles/shared.css'
 import {
   formatSshProgress,
   formatSshTargetSummary,
@@ -170,11 +170,12 @@ function formatSshSubtitle(host: SshHost, canInteractiveSignIn: boolean): {
   }
 }
 
-const SshConnectingSpinner: Component = () => (
+const SshConnectingSpinner: Component<{ manualRetryPending: boolean }> = props => (
   <span
     class={`${actionSlotResting} ${styles.sshSpinnerSlot}`}
     role="status"
     aria-label="Connecting"
+    aria-hidden={props.manualRetryPending || undefined}
     data-status="connecting"
   >
     <Spinner size="xs" />
@@ -400,58 +401,86 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     }
   }
 
-  function renderRetryAction(action: () => WorkerRetryAction, name: () => string, rowKey?: string) {
-    let button!: HTMLButtonElement
-    onCleanup(() => {
-      if (document.activeElement !== button)
+  function rowMenuTrigger(attribute: 'data-worker-id' | 'data-ssh-host-key', key: string) {
+    return list.querySelector<HTMLButtonElement>(`[${attribute}="${CSS.escape(key)}"] button[aria-expanded]`)
+  }
+
+  function registerWorkerButton() {
+    const section = list.closest('[data-testid^="section-header-"]')
+    return section?.querySelector<HTMLButtonElement>('[data-testid="sidebar-register-worker"]')
+  }
+
+  function restoreFocusAfterRemoval(control: Element, destination: () => HTMLButtonElement | null | undefined) {
+    if (document.activeElement !== control)
+      return
+    // Resolve the destination after Solid updates this sidebar. The user may
+    // move focus while the list replaces the row.
+    queueMicrotask(() => {
+      if (!list.isConnected || control.isConnected || (document.activeElement !== document.body && document.activeElement !== control))
         return
-      // A list refresh can replace the row. Resolve the destination after
-      // Solid updates this sidebar, without moving focus from another control.
-      queueMicrotask(() => {
-        if (!list.isConnected || (document.activeElement !== document.body && document.activeElement !== button))
-          return
-        const target = rowKey
-          ? list.querySelector<HTMLButtonElement>(`[data-retry-row="${CSS.escape(rowKey)}"] button[aria-expanded]`)
-          : list.closest('[data-testid^="section-header-"]')?.querySelector<HTMLButtonElement>('[data-testid="sidebar-register-worker"]')
-        if (target?.getClientRects().length)
-          target.focus()
-      })
+      const target = destination()
+      if (!target || getComputedStyle(target).visibility === 'hidden')
+        return
+      // A closed mobile drawer still has layout boxes because it slides
+      // horizontally out of the viewport.
+      const rect = target.getClientRects()[0]
+      if (rect && rect.right > 0 && rect.left < window.innerWidth)
+        target.focus()
     })
+  }
+
+  function renderRetryAction(action: () => WorkerRetryAction, name: () => string, menuTrigger?: () => HTMLButtonElement | null) {
+    let button!: HTMLButtonElement
+    onCleanup(() => restoreFocusAfterRemoval(button, menuTrigger ?? registerWorkerButton))
     return (
-      <button
-        ref={button}
-        type="button"
-        class={`outline ${styles.retryAction}`}
-        aria-label={`${action().inlineLabel} for ${name()}`}
-        aria-disabled={action().busy}
-        data-testid="worker-retry"
-        onClick={(event) => {
-          event.stopPropagation()
-          if (!action().busy)
-            void action().run()
-        }}
-      >
-        <Show when={action().busy}>
-          <span role="status" aria-label={`Retrying ${name()}`}><Spinner size="xs" /></span>
+      <>
+        <Show when={action().kind !== 'ssh'}>
+          <span class={srOnly} role="status" aria-live="polite">
+            {action().busy
+              ? `Retrying ${name()}`
+              : ''}
+          </span>
         </Show>
-        {action().inlineLabel}
-      </button>
+        <button
+          ref={button}
+          type="button"
+          class={`outline ${styles.retryAction}`}
+          aria-label={`${action().inlineLabel} for ${name()}`}
+          aria-disabled={action().busy}
+          data-testid="worker-retry"
+          onClick={(event) => {
+            event.stopPropagation()
+            if (!action().busy)
+              void action().run()
+          }}
+        >
+          <Show when={action().busy}>
+            <span aria-hidden="true"><Spinner size="xs" /></span>
+          </Show>
+          {action().inlineLabel}
+        </button>
+      </>
     )
   }
 
-  function renderRetryLine(action: () => WorkerRetryAction, name: () => string, rowKey?: string) {
+  function renderRetryLine(action: () => WorkerRetryAction, name: () => string, menuTrigger?: () => HTMLButtonElement | null) {
     return (
       <div class={styles.retrySubtitle}>
         <span class={styles.retryText}>{action().statusText}</span>
-        {renderRetryAction(action, name, rowKey)}
+        {renderRetryAction(action, name, menuTrigger)}
       </div>
     )
   }
 
-  function renderSshSubtitle(getEntry: () => ManagedSshHost, retry: () => WorkerRetryAction | undefined, rowKey: string) {
+  function renderSshSubtitle(
+    getEntry: () => ManagedSshHost,
+    sshAction: () => WorkerRetryAction | undefined,
+    menuTrigger: () => HTMLButtonElement | null,
+    inlineRetry = sshAction,
+  ) {
     const available = () => props.sshHostActions && reconnect.gatewayAvailable(getEntry().gatewayWorkerId)
     const inline = () => {
-      const action = retry()
+      const action = inlineRetry()
       return action?.inlineLabel && (action.kind !== 'ssh' || available())
         ? action
         : undefined
@@ -474,6 +503,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             : styles.sshSubtitle}
           data-testid="ssh-host-subtitle"
         >
+          <span class={srOnly} role="status" aria-live="polite">
+            {sshAction()?.busy
+              ? `Reconnecting SSH for ${sshHostDisplayName(getEntry().host)}`
+              : ''}
+          </span>
           <Show
             when={inline()}
             fallback={<ClippedText class={`${styles.sshSubtitleText} ${toneClass()}`} testId="ssh-host-stage" text={info().text} />}
@@ -483,7 +517,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                 <span class={`${styles.retryText} ${toneClass()}`} data-testid="ssh-host-stage">
                   {action().statusText ?? info().text}
                 </span>
-                {renderRetryAction(action, () => sshHostDisplayName(getEntry().host), rowKey)}
+                {renderRetryAction(action, () => sshHostDisplayName(getEntry().host), menuTrigger)}
               </>
             )}
           </Show>
@@ -588,8 +622,12 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
           {(workerId) => {
             const worker = createMemo<Worker>(previous => workersById().get(workerId) ?? previous, untrack(workersById).get(workerId)!)
             const workerTunnels = () => tunnel.tunnelsForWorker(workerId)
-            const rowKey = `worker:${workerId}`
+            const menuTrigger = () => rowMenuTrigger('data-worker-id', workerId)
             const linkedSsh = () => reconnect.linkedHost(workerId)
+            const linkedHostKey = () => {
+              const linked = linkedSsh()
+              return linked && managedSshHostKey(linked.gatewayWorkerId, linked.host.id)
+            }
             const workerAction = createMemo(() => reconnect.workerAction(workerId))
             const sshAction = createMemo(() => {
               const linked = linkedSsh()
@@ -623,7 +661,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   class={listStyles.item}
                   data-testid="worker-row"
                   data-worker-id={workerId}
-                  data-retry-row={rowKey}
+                  data-ssh-host-key={linkedHostKey()}
                   data-ssh-host-id={linkedSsh()?.host.id}
                   onClick={() => toggleExpanded(workerId)}
                 >
@@ -647,7 +685,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                         its place on hover, so the row's width never shifts. */}
                     <div class={actionSlot}>
                       <Show
-                        when={sshBusy()}
+                        when={sshBusy() || (sshAction()?.busy && inline()?.kind !== 'ssh')}
                         fallback={(
                           /* No tooltip: `actionSlotResting` is `pointer-events:
                              none`, so a hover on this dot never reaches it. The
@@ -665,7 +703,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           />
                         )}
                       >
-                        <SshConnectingSpinner />
+                        <SshConnectingSpinner manualRetryPending={sshAction()?.busy === true} />
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
@@ -709,11 +747,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   when={linkedSsh()}
                   fallback={(
                     <Show when={workerAction()}>
-                      {action => renderRetryLine(action, () => workerName() || workerId, rowKey)}
+                      {action => renderRetryLine(action, () => workerName() || workerId, menuTrigger)}
                     </Show>
                   )}
                 >
-                  {entry => renderSshSubtitle(entry, inline, rowKey)}
+                  {entry => renderSshSubtitle(entry, sshAction, menuTrigger, inline)}
                 </Show>
                 <div class={`${shared.childrenWrapper} ${isExpanded(workerId)
                   ? shared.childrenWrapperExpanded
@@ -791,11 +829,17 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             // removed key is being torn down so downstream memos never see undefined.
             const entry = createMemo<ManagedSshHost>(prev => currentEntry() ?? prev!, untrack(currentEntry)!)
             const label = () => sshHostDisplayName(entry().host)
-            const rowKey = `ssh:${hostKey}`
+            const menuTrigger = () => rowMenuTrigger('data-ssh-host-key', hostKey)
             const sshAction = createMemo(() => props.sshHostActions && reconnect.sshAction(entry()))
             const inProgress = () => isSshInProgress(entry().host)
             const dot = createMemo(() => sshHostDotState(entry().host.status?.state))
             const [rowEl, setRowEl] = createContextMenuAnchor()
+            onCleanup(() => {
+              // The open menu and its items belong to the row too.
+              const focused = document.activeElement
+              if (focused && rowEl()?.contains(focused))
+                restoreFocusAfterRemoval(focused, menuTrigger)
+            })
 
             const handleRowClick = () => {
               const current = entry()
@@ -816,7 +860,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="ssh-host-row"
-                  data-retry-row={rowKey}
+                  data-ssh-host-key={hostKey}
                   data-ssh-host-id={entry().host.id}
                   onClick={handleRowClick}
                 >
@@ -834,7 +878,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   <div class={sidebarActions}>
                     <div class={actionSlot}>
                       <Show
-                        when={inProgress()}
+                        when={inProgress() || (sshAction()?.busy && !sshAction()?.inlineLabel)}
                         fallback={(
                           <StatusDot
                             class={`${actionSlotResting} ${dot().className}`}
@@ -843,7 +887,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           />
                         )}
                       >
-                        <SshConnectingSpinner />
+                        <SshConnectingSpinner manualRetryPending={sshAction()?.busy === true} />
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
@@ -859,7 +903,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     </div>
                   </div>
                 </div>
-                {renderSshSubtitle(entry, sshAction, rowKey)}
+                {renderSshSubtitle(entry, sshAction, menuTrigger)}
               </>
             )
           }}

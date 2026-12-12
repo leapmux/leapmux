@@ -60,7 +60,7 @@ function account(): WorkerTrustScope {
 }
 const row = (id: string, online = true) => create(WorkerSchema, { id, online })
 
-function mount() {
+function mount(initiallyRefused = false) {
   return createRoot((dispose) => {
     const [workers, setWorkers] = createSignal([
       row('gw'),
@@ -70,7 +70,7 @@ function mount() {
     const [hosts, setHosts] = createSignal<ManagedSshHost[]>([])
     const [scope, setScope] = createSignal(account())
     const [status, setStatus] = createSignal<LocalWorkerStatus | null>(null)
-    const [relayRefused, refuse] = createSignal(false)
+    const [relayRefused, refuse] = createSignal(initiallyRefused)
     const [enabled, enable] = createSignal(true)
     const [gateways, setGateways] = createSignal([
       { id: 'gw', name: 'gw' },
@@ -166,6 +166,44 @@ describe('createWorkerReconnect', () => {
       row('w', false),
     ])
     expect(c.workerAction('w')?.statusText).toBe('Gateway other is offline')
+    s.dispose()
+  })
+
+  it.each(['offline', 'unavailable'] as const)('routes Worker retry through a live disconnected host when the connected gateway is %s', async (unavailable) => {
+    const s = mount()
+    const c = s.controller
+    const stale = host(SshHostState.CONNECTED)
+    const live = host(SshHostState.DISCONNECTED, 'other')
+    s.setHosts([live, stale])
+    expect(c.linkedHost('w')).toBe(stale)
+    const retired = c.inlineAction('w')!
+    s.setWorkers([
+      row('gw', unavailable !== 'offline'),
+      row('other'),
+      row('w', false),
+    ])
+    s.setGateways([
+      { id: 'other', name: 'other' },
+    ])
+
+    expect(c.linkedHost('w')).toBe(live)
+    await retired.run()
+    expect(s.force).not.toHaveBeenCalled()
+    await c.reconnectWorker('w')
+    expect(s.force).toHaveBeenCalledExactlyOnceWith(live)
+    expect(s.wake.mock.calls.flat()).toEqual(['w', 'other'])
+    expect(s.refresh).toHaveBeenCalledOnce()
+
+    s.setWorkers([
+      row('gw', false),
+      row('other', false),
+      row('w', false),
+    ])
+    expect(c.linkedHost('w')).toBe(stale)
+    expect(c.inlineAction('w')?.statusText).toBe('Gateway gw is offline')
+    await c.reconnectWorker('w')
+    expect(s.force).toHaveBeenCalledOnce()
+    expect(s.refresh).toHaveBeenCalledTimes(2)
     s.dispose()
   })
 
@@ -297,6 +335,80 @@ describe('createWorkerReconnect', () => {
     await c.reconnectWorker('w')
     expect(s.refresh).toHaveBeenCalledTimes(2)
     expect(s.wake).toHaveBeenCalledOnce()
+    s.dispose()
+  })
+
+  it.each([false, true])('blocks both waiting streams and SSH on refusal (initial refusal: %s)', async (initiallyRefused) => {
+    const s = mount(initiallyRefused)
+    const c = s.controller
+    const entry = host(SshHostState.CONNECTED)
+    s.setHosts([entry])
+    s.setWorkers([
+      row('gw'),
+      row('w'),
+    ])
+    s.watch.isWaiting.mockReturnValue(true)
+    s.privateStreams.isWaiting.mockReturnValue(true)
+
+    if (!initiallyRefused) {
+      const client = c.inlineAction('w')!
+      const force = c.sshAction(entry)!
+      expect(client.kind).toBe('streams')
+      expect(force.kind).toBe('ssh')
+      // The channel can be refused before the section receives its notification.
+      fatal.mockReturnValue({})
+      await client.run()
+      await force.run()
+    }
+
+    expect(c.gatewayUnavailableReason('gw')).toBe('refused')
+    expect(c.sshAction(entry)).toBeUndefined()
+    expect(c.workerAction('w')).toBeUndefined()
+    await c.reconnectWorker('w')
+    expect(s.force).not.toHaveBeenCalled()
+    expect(s.refresh).not.toHaveBeenCalled()
+    expect(s.wake).not.toHaveBeenCalled()
+    s.dispose()
+  })
+
+  it.each(['disabled', 'replaced'] as const)('does not wake from a late reconcile reply after the local Worker is %s', async (change) => {
+    const s = mount()
+    const c = s.controller
+    s.setStatus({
+      ...local,
+      state: 'error',
+      workerId: '',
+      instanceId: '',
+    })
+    const reply = deferred<LocalWorkerStatus>()
+    native.reconcileLocalWorker.mockReturnValueOnce(reply.promise)
+    const reconciling = c.localAction()!.run()
+    expect(native.reconcileLocalWorker).toHaveBeenCalledExactlyOnceWith(s.scope())
+
+    const accepted = change === 'disabled'
+      ? {
+          ...local,
+          enabled: false,
+          state: 'disabled' as const,
+          workerId: '',
+          instanceId: '',
+        }
+      : { ...local, instanceId: 'replacement' }
+    s.setStatus(accepted)
+    reply.resolve(local)
+    await reconciling
+    expect(native.wakeLocalWorkerReconnect).not.toHaveBeenCalled()
+    expect(s.wake).not.toHaveBeenCalled()
+    expect(c.localAction()).toBeUndefined()
+
+    if (change === 'disabled') {
+      expect(c.inlineAction('w')?.kind).toBe('refresh')
+    }
+    else {
+      expect(c.inlineAction('w')?.kind).toBe('wake')
+      await c.reconnectWorker('w')
+      expect(native.wakeLocalWorkerReconnect).toHaveBeenCalledExactlyOnceWith(s.scope(), 'w', 'replacement')
+    }
     s.dispose()
   })
 

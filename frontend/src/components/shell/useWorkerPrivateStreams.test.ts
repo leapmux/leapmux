@@ -220,6 +220,8 @@ describe('useWorkerPrivateStreams', () => {
         stream.onRetryWaitChange(true)
         subscriptions.reconnectNow('w1')
         expect(stream.reconnectNow).toHaveBeenCalledOnce()
+        stream.onRetryWaitChange(true)
+        expect(subscriptions.isWaiting('w1')).toBe(true)
 
         stream.onTabCloseFinished({
           tabId: 'a1',
@@ -230,10 +232,41 @@ describe('useWorkerPrivateStreams', () => {
         expect((await waiter.outcome)?.teardownState).toBe(TabTeardownState.CONFIRMED)
         await flush()
         expect(stream.closed, 'the stream closes once no waiter needs it').toBe(true)
+        expect(subscriptions.isWaiting('w1')).toBe(false)
+        stream.onRetryWaitChange(true)
+        subscriptions.reconnectNow('w1')
+        expect(subscriptions.isWaiting('w1')).toBe(false)
+        expect(stream.reconnectNow).toHaveBeenCalledOnce()
       }
       finally {
         dispose()
       }
+    })
+  })
+
+  it('clears a private stream retry wait on disposal and ignores subsequent callbacks', async () => {
+    await createRoot(async (dispose) => {
+      const s = mount()
+      emitAddTab({
+        type: TabType.AGENT,
+        id: 'a1',
+        tileId: s.harness.rootTileId,
+        position: 'a',
+        workerId: 'w1',
+      })
+      const subscriptions = s.run()
+      await flush()
+      const stream = firstOpened()
+      stream.onRetryWaitChange(true)
+      expect(subscriptions.isWaiting('w1')).toBe(true)
+
+      dispose()
+      expect(stream.closed).toBe(true)
+      expect(subscriptions.isWaiting('w1')).toBe(false)
+      stream.onRetryWaitChange(true)
+      subscriptions.reconnectNow('w1')
+      expect(subscriptions.isWaiting('w1')).toBe(false)
+      expect(stream.reconnectNow).not.toHaveBeenCalled()
     })
   })
 
@@ -1677,9 +1710,12 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         expect(sshHosts.hosts()).toEqual([])
 
         // w-both re-enters sshGatewayWorkerIds: stream MUST close and reopen for a fresh bootstrap snapshot.
+        bothStream1.onRetryWaitChange(true)
+        expect(subscriptions.isWaiting('w-both')).toBe(true)
         setGateways(new Set(['w-both']))
         await flush()
         expect(bothStream1.closed).toBe(true)
+        expect(subscriptions.isWaiting('w-both')).toBe(false)
         bothStream1.onRetryWaitChange(true)
         tabOnlyStream.onRetryWaitChange(true)
         subscriptions.reconnectNow('w-both')
@@ -1692,6 +1728,12 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
         const bothStreams = opened.filter(s => s.workerId === 'w-both')
         expect(bothStreams).toHaveLength(2)
         expect(bothStreams[1]!.closed).toBe(false)
+        bothStreams[1]!.onRetryWaitChange(true)
+        bothStream1.onRetryWaitChange(false)
+        expect(subscriptions.isWaiting('w-both')).toBe(true)
+        subscriptions.reconnectNow('w-both')
+        expect(bothStream1.reconnectNow).not.toHaveBeenCalled()
+        expect(bothStreams[1]!.reconnectNow).toHaveBeenCalledOnce()
         bothStreams[1]!.onSshHostsChanged([
           sampleHost('h-reborn'),
         ])

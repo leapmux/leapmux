@@ -23,7 +23,9 @@ function makeStubInstance(): TerminalInstance & { _log: string[] } {
     serializeAddon: {
       serialize: vi.fn(() => ''),
     } as any,
-    suppressInput: false,
+    get suppressInput() {
+      return this.pendingSnapshotReplay !== undefined
+    },
     webglAllowed: false,
     transparentBackground: false,
     fontsReady: Promise.resolve(),

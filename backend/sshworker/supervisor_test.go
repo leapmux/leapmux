@@ -1723,6 +1723,44 @@ func TestSupervisorResetRuntime(t *testing.T) {
 	assert.NotEqual(t, target.WorkerId, res.WorkerID)
 }
 
+func TestSupervisorConfirmedResetLeavesParkedTestSession(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+	t.Parallel()
+	srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "worker_hosted_lifecycle", nil)
+	ctx := testutil.WallClockContext(t)
+	require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+	broker := newTestStubAuthBroker()
+	broker.addGrant(&ClaimedGrant{GrantID: "test", GatewayWorkerID: "gw", Action: SignInActionTest})
+	broker.addGrant(&ClaimedGrant{GrantID: "adopt", HostID: "host", GatewayWorkerID: "gw", Action: SignInActionAdoptTest, LinkedTestGrantID: "test"})
+	sup, err := NewSupervisor(SupervisorConfig{
+		Runner: runner, Endpoint: endpoint, Version: "0.4.0", GatewayWorkerID: "gw", AuthBroker: broker,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+	spec := HostSpec{ID: "host", OwnerUserID: "usr-1", Config: cfg}
+	initial, err := sup.Connect(ctx, spec, ConnectOptions{RegistrationKey: "initial"})
+	require.NoError(t, err)
+	spec.WorkerID = initial.WorkerID
+	parked, err := sup.Test(ctx, cfg, TestOptions{DesktopAuthGrantID: "test", OwnerUserID: spec.OwnerUserID})
+	require.NoError(t, err)
+	require.True(t, parked.GetParkedSessionReady())
+	srv.ResetAuthAttempts()
+
+	result, err := sup.Connect(ctx, spec, ConnectOptions{
+		ForceReconnect: true, ResetStaleRegistration: true, RequireResetConfirmation: true,
+		RegistrationKey: "reset", DesktopAuthGrantID: "adopt",
+		ExpectedResetTarget: &leapmuxv1.SshRegistrationResetTarget{
+			Config: cfg, WorkerId: initial.WorkerID, Generation: initial.Status.GetGeneration(), RuntimeId: initial.Status.GetRuntimeId(),
+		},
+	})
+	require.NoError(t, err)
+	assert.NotEqual(t, initial.WorkerID, result.WorkerID)
+	assert.Equal(t, int32(1), srv.AuthAttempts(), "confirmed reset must authenticate a fresh SSH session")
+	assert.True(t, broker.HasValidGrant("adopt", "gw", spec.ID, cfg, []SignInAction{SignInActionAdoptTest}))
+}
+
 func TestSupervisorConfirmedResetLostReply(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("OpenSSH shell helper test runs on Unix")

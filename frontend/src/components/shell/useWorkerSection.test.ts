@@ -9,6 +9,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import { SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
@@ -26,6 +27,14 @@ vi.mock('~/components/common/Toast', () => ({
   showInfoToast: (...a: unknown[]) => mockShowInfoToast(...a),
   showWarnToast: (...a: unknown[]) => mockShowWarnToast(...a),
 }))
+
+vi.mock('~/components/workers/SshHostKeyDialog', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/components/workers/SshHostKeyDialog')>()
+  return {
+    ...actual,
+    SshConnectKeyDialog: vi.fn(actual.SshConnectKeyDialog),
+  }
+})
 
 const mockConnectSshHost = vi.fn()
 const mockDeleteSshHost = vi.fn()
@@ -1019,6 +1028,7 @@ describe('useWorkerSection', () => {
         expect(dialog()?.querySelector('[role="alert"] > :first-child')?.textContent).toContain('may stay stopped')
         const button = el.querySelector<HTMLButtonElement>('[data-testid="confirm-ssh-registration-reset"]')!
         expect(button.textContent).toContain('Reset registration')
+        expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
         button.click()
         expect(button.textContent).toContain('Confirm?')
         expect(mockConnectSshHost).toHaveBeenCalledOnce()
@@ -1230,7 +1240,9 @@ describe('useWorkerSection', () => {
         }),
       }))
       sshHostsStore.setGatewayHosts('gw', entries.map(e => e.host))
-      mockGetWorker.mockRejectedValue(new ConnectError('missing', Code.NotFound))
+      const missing = new ConnectError('missing', Code.NotFound)
+      const delayedLookup = deferred<unknown>()
+      mockGetWorker.mockReturnValueOnce(delayedLookup.promise).mockRejectedValueOnce(missing)
       mockConnectSshHost.mockImplementation(async (params) => {
         sshKeyLifecycle.trackAttempt('gw', params.id, undefined, undefined, params).commit(params.host)
         return params.host
@@ -1242,14 +1254,30 @@ describe('useWorkerSection', () => {
       document.body.appendChild(el)
       const unmount = render(() => createComponent(s.Dialogs, {}), el)
       await flush()
-      for (const entry of entries)
-        await s.sshHostActions.onReconnect(entry)
+      await s.sshHostActions.onReconnect(entries[0]!)
+      await s.sshHostActions.onReconnect(entries[1]!)
       await flush()
+      const dialog = () => el.querySelector<HTMLDialogElement>('[data-testid="reset-ssh-registration-dialog"]')
       const confirm = () => el.querySelector<HTMLButtonElement>('[data-testid="confirm-ssh-registration-reset"]')!
-      confirm().click()
+      expect(dialog()?.textContent).toContain('(two)')
+      expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
+      const visibleConfirm = confirm()
+      visibleConfirm.focus()
+      visibleConfirm.click()
+      expect(visibleConfirm.textContent).toContain('Confirm?')
+      delayedLookup.reject(missing)
+      await flush()
+      expect(el.querySelectorAll('dialog')).toHaveLength(1)
+      expect(dialog()?.textContent).toContain('(two)')
+      expect(confirm()).toBe(visibleConfirm)
+      expect(document.activeElement).toBe(visibleConfirm)
+      expect(visibleConfirm.textContent).toContain('Confirm?')
       el.querySelector<HTMLButtonElement>('[data-testid="cancel-ssh-registration-reset"]')!.click()
-      expect(el.textContent).toContain('two')
+      expect(dialog()?.textContent).toContain('(one)')
+      expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
+      expect(confirm().textContent).toContain('Reset registration')
       confirm().click()
+      expect(confirm().textContent).toContain('Confirm?')
       expect(mockGetWorker).toHaveBeenCalledTimes(2)
       refused = true
       fatalListeners.forEach(listener => listener())
@@ -1336,6 +1364,57 @@ describe('useWorkerSection', () => {
       hostEl.remove()
       sshHostsStore.reset()
       dispose()
+    })
+  })
+
+  it('closes an open unknown SSH host key prompt and blocks its retained trust handler on relay refusal', async () => {
+    await createRoot(async (dispose) => {
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw'),
+        ],
+      })
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const fingerprint = 'SHA256:unknown-key'
+      const host = create(SshHostSchema, {
+        id: 'unverified',
+        config: { target: 'server' },
+        status: {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+          hostKey: { fingerprint, keyType: 'ssh-ed25519' },
+        },
+      })
+      sshHostsStore.setGatewayHosts('gw', [host])
+      const section = mount()
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      const unmount = render(() => createComponent(section.Dialogs, {}), container)
+      try {
+        await flush()
+        const entry = { gatewayWorkerId: 'gw', host }
+        section.sshHostActions.onVerifyKey(entry)
+        const dialog = container.querySelector('[data-testid="ssh-host-key-dialog"]')
+        expect(dialog?.querySelector('[data-testid="ssh-host-key-trust"]')).toBeEnabled()
+        const controller = vi.mocked(SshConnectKeyDialog).mock.lastCall![0].controller
+        const target = controller.keyDialogHost()
+        expect(target).toEqual(entry)
+        const trust = () => controller.trustHostKey(target!, fingerprint)
+
+        refused = true
+        fatalListeners.forEach(listener => listener())
+        expect(section.relayRefused()).toBe(true)
+        expect(container.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
+        await trust()
+        expect(mockConnectSshHost).not.toHaveBeenCalled()
+        expect(controller.keyDialogHost()).toBeNull()
+        expect(container.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
+      }
+      finally {
+        unmount()
+        container.remove()
+        dispose()
+      }
     })
   })
 
@@ -1710,6 +1789,48 @@ describe('useWorkerSection', () => {
       await s.refetchWorkers()
       expect(s.offlineGatewayFor('target')).toBeUndefined()
       dispose()
+    })
+  })
+
+  it.each(['empty snapshot', 'local deletion'] as const)('ignores links removed before departure by %s and clears recorded links on scope retirement', async (removal) => {
+    await createRoot(async (dispose) => {
+      const [user, setUser] = createSignal('first')
+      const rows = (online: boolean) => ({
+        workers: [
+          worker('gateway', online),
+          worker('removed', false),
+          worker('retained', false),
+        ],
+      })
+      mockListWorkers.mockResolvedValue(rows(true))
+      mockWorkerInfo.mockReturnValue({ sshHostsEnabled: true })
+      const removed = create(SshHostSchema, { id: 'removed-host', workerId: 'removed' })
+      const retained = create(SshHostSchema, { id: 'retained-host', workerId: 'retained' })
+      const section = mount(user)
+      try {
+        await flush()
+        sshHostsStore.setGatewayHosts('gateway', [removed, retained])
+        if (removal === 'empty snapshot') {
+          sshHostsStore.setGatewayHosts('gateway', [])
+          sshHostsStore.setGatewayHosts('gateway', [retained])
+        }
+        else {
+          sshHostsStore.removeHostLocal('gateway', removed.id)
+        }
+        mockListWorkers.mockResolvedValue(rows(false))
+        await section.refetchWorkers()
+        sshHostsStore.removeGateway('gateway')
+        expect(section.offlineGatewayFor('retained')).toBe('gateway')
+        expect(section.offlineGatewayFor('removed')).toBeUndefined()
+
+        setUser('second')
+        await section.refetchWorkers()
+        expect(section.workers().map(w => w.id)).toContain('retained')
+        expect(section.offlineGatewayFor('retained')).toBeUndefined()
+      }
+      finally {
+        dispose()
+      }
     })
   })
 
