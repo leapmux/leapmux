@@ -1333,6 +1333,52 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     }
   })
 
+  it.each([
+    { stage: SshHostStage.WORKER_DELETED, restore: true },
+    { stage: SshHostStage.UNSPECIFIED, restore: false },
+  ])('restores focus only for deregistration when the gateway clears the link first (stage $stage)', async ({ stage, restore }) => {
+    const [workers, setWorkers] = createSignal([
+      makeWorker('build'),
+    ])
+    const [linked, setLinked] = createSignal(true)
+    render(() => (
+      <TunnelProvider store={createTunnelStore(authState.scope!)}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <TestSection
+            workers={workers()}
+            workerInfo={() => defaultWorkerInfo}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            sshHosts={[
+              {
+                gatewayWorkerId: 'gateway',
+                host: create(SshHostSchema, {
+                  id: 'host',
+                  workerId: linked()
+                    ? 'build'
+                    : '',
+                  status: linked()
+                    ? { state: SshHostState.CONNECTED }
+                    : { state: SshHostState.DISCONNECTED, stage },
+                }),
+              },
+            ]}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+    const trigger = within(screen.getByTestId('worker-row')).getByRole('button')
+    trigger.focus()
+    setLinked(false)
+    const saved = within(screen.getByTestId('ssh-host-row')).getByRole('button')
+    giveMenuTriggerLayout(saved)
+    await settle()
+    expect(trigger).toHaveFocus()
+    setWorkers([])
+    await settle()
+    expect(restore ? saved : document.body).toHaveFocus()
+  })
+
   it('shows distinct retries for interrupted, offline and SSH rows without toggling the row', async () => {
     const [waiting, setWaiting] = createSignal(true)
     const [refused, setRefused] = createSignal(false)

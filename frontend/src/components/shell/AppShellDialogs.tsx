@@ -48,7 +48,6 @@ import { placeWorkspaceInSection } from './placeWorkspaceInSection'
 import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
 import { SectionNameDialog } from './SectionNameDialog'
 import { useSectionOperations } from './useSectionOperations'
-import { isParentTabCreationError } from './useTabCreation'
 
 export interface KeyPinConfirmState {
   workerId: string
@@ -315,7 +314,6 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
     const viewIdentity = createDialogViewIdentity(dialog.value)
     const workspaceAtOpen = target.workspaceId ?? props.activeWorkspace()?.id ?? ''
     const focusedAtOpen = target.parentTabId ?? props.focusedTabId?.()
-    let destination: string | undefined
     return {
       // `||`, not `??`: there is no valid empty worker id or path, so an
       // empty string is the same "unknown" that `undefined` is, and both
@@ -331,21 +329,13 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           }
         : undefined,
       repoGitStore: props.repoGitStore,
-      onCreate: (input: T) => {
-        destination ??= workspaceAtOpen
-        return open({
-          ...input,
-          workspaceId: destination ?? '',
-          retryKey,
-          viewIdentity,
-          onObserved: () => dialog.close(),
-          onError: (error) => {
-            if (isParentTabCreationError(error))
-              destination = undefined
-            input.onError(error)
-          },
-        })
-      },
+      onCreate: (input: T) => open({
+        ...input,
+        workspaceId: workspaceAtOpen,
+        retryKey,
+        viewIdentity,
+        onObserved: () => dialog.close(),
+      }),
       onClose: () => {
         if (dialog.value() === target)
           dialog.close()
@@ -358,20 +348,21 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       {/* Both new-tab dialogs are KEYED on their target, like every other
           payload dialog below: a second `open` with a different branch has to
           re-point the dialog rather than leave it on the first one. */}
+      {/* Create the identity once per mounted dialog. A call inside the JSX
+          spread would run again on a workspace or active tab update and
+          detach the dialog from its pending creation request. */}
       <Show when={props.dialogs.newAgent.value()} keyed>
-        {target => (
-          <NewAgentDialog
-            {...createNewTabDialogProps<AgentCreationSubmission>(props.dialogs.newAgent, target, 'new-agent-dialog', props.creation.openAgent)}
-          />
-        )}
+        {(target) => {
+          const dialogProps = createNewTabDialogProps<AgentCreationSubmission>(props.dialogs.newAgent, target, 'new-agent-dialog', props.creation.openAgent)
+          return <NewAgentDialog {...dialogProps} />
+        }}
       </Show>
 
       <Show when={props.dialogs.newTerminal.value()} keyed>
-        {target => (
-          <NewTerminalDialog
-            {...createNewTabDialogProps<TerminalCreationSubmission>(props.dialogs.newTerminal, target, 'new-terminal-dialog', props.creation.openTerminal)}
-          />
-        )}
+        {(target) => {
+          const dialogProps = createNewTabDialogProps<TerminalCreationSubmission>(props.dialogs.newTerminal, target, 'new-terminal-dialog', props.creation.openTerminal)
+          return <NewTerminalDialog {...dialogProps} />
+        }}
       </Show>
 
       {/* Every payload dialog below renders under a KEYED <Show>, and that is

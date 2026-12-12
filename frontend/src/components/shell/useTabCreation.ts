@@ -195,7 +195,7 @@ export function isDefinitiveTabCreationError(error: unknown): error is ChannelEr
     && (error.code === Code.Aborted || error.code === Code.InvalidArgument || error.code === Code.NotFound)
 }
 
-export function isParentTabCreationError(error: unknown): error is ChannelError {
+function isParentTabCreationError(error: unknown): error is ChannelError {
   return error instanceof ChannelError && error.source === 'rpc' && error.code === Code.Aborted
 }
 
