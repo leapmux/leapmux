@@ -109,7 +109,6 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       loadingTask = getDocument({
         data: bytes.slice(),
         worker: pdfWorker,
-        isEvalSupported: false,
         enableXfa: false,
         useWorkerFetch: false,
       })

@@ -49,10 +49,10 @@
     "@tauri-apps/plugin-opener": "2.7.3",
     "@thisbeyond/solid-dnd": "^0.7.5",
     "@vanilla-extract/css": "^1.21.2",
-    "@xterm/addon-fit": "0.12.0-beta.335",
-    "@xterm/addon-serialize": "0.15.0-beta.333",
-    "@xterm/addon-webgl": "0.20.0-beta.332",
-    "@xterm/xterm": "6.1.0-beta.339",
+    "@xterm/addon-fit": "0.12.0-beta.336",
+    "@xterm/addon-serialize": "0.15.0-beta.334",
+    "@xterm/addon-webgl": "0.20.0-beta.333",
+    "@xterm/xterm": "6.1.0-beta.340",
     "altcha": "^3.2.2",
     "css-tree": "3.2.1",
     "dexie": "^4.4.5",
@@ -62,7 +62,7 @@
     "lightningcss": "^1.33.0",
     "lucide-solid": "^1.34.0",
     "parse5": "8.1.1",
-    "pdfjs-dist": "5.4.624",
+    "pdfjs-dist": "5.7.284",
     "pele": "1.13.0",
     "quickjs-emscripten": "0.32.0",
     "random-word-slugs": "^0.1.7",
@@ -113,7 +113,7 @@
     "macos-alias"
   ],
   "patchedDependencies": {
-    "@xterm/xterm@6.1.0-beta.339": "patches/@xterm%2Fxterm@6.1.0-beta.339.patch",
+    "@xterm/xterm@6.1.0-beta.340": "patches/@xterm%2Fxterm@6.1.0-beta.340.patch",
     "jsdom@31.0.1": "patches/jsdom@31.0.1.patch"
   }
 }
