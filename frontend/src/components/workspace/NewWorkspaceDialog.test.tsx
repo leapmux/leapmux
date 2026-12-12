@@ -4,7 +4,6 @@ import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { generateSlug } from 'random-word-slugs'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
@@ -17,6 +16,7 @@ import { ListGitBranchesResponseSchema, ListGitWorktreesResponseSchema } from '~
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { localStorageClearForTests, localStorageSet, PREFIX_WORKSPACE_GIT_MODE, setStorageAccountForTests } from '~/lib/browserStorage'
+import { generateSlug } from '~/lib/wordSlugs'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 /// <reference types="vitest/globals" />
 import { withPreferences } from '~/test-support/preferencesProvider'
@@ -32,8 +32,8 @@ const { WORKER_ID, WORKING_DIR, REPO_DIR, NEW_WORKSPACE_ID } = vi.hoisted(() => 
   NEW_WORKSPACE_ID: 'ws-new',
 }))
 
-vi.mock('random-word-slugs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('random-word-slugs')>()
+vi.mock('~/lib/wordSlugs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/lib/wordSlugs')>()
   return {
     ...actual,
     generateSlug: vi.fn(actual.generateSlug),

@@ -45,6 +45,7 @@ import {
   checkUserSettings,
   checkValidate,
   checkWire,
+  checkWordSlugs,
   checkWorkerVocab,
   ContractError,
   deriveWire,
@@ -1982,6 +1983,62 @@ describe('checkTabNames', () => {
   })
 })
 
+describe('checkWordSlugs', () => {
+  const ok = () => ({
+    adverbs: ['boldly', 'calmly', 'keenly'],
+    adjectives: ['amber', 'bold', 'calm'],
+    nouns: ['acorn', 'birch', 'cedar'],
+  })
+
+  it('accepts the shipped contract', () => {
+    expect(checkWordSlugs(readContract('word-slugs'))).toEqual({})
+  })
+
+  it('accepts a well-formed contract', () => {
+    expect(checkWordSlugs(ok())).toEqual({})
+  })
+
+  it('rejects an unsorted adverbs list', () => {
+    expectContractError(
+      () => checkWordSlugs({
+        ...ok(),
+        adverbs: ['calmly', 'boldly', 'keenly'],
+      }),
+      'adverbs must be sorted',
+    )
+  })
+
+  it('rejects an unsorted adjectives list', () => {
+    expectContractError(
+      () => checkWordSlugs({
+        ...ok(),
+        adjectives: ['bold', 'amber', 'calm'],
+      }),
+      'adjectives must be sorted',
+    )
+  })
+
+  it('rejects a repeated noun', () => {
+    expectContractError(
+      () => checkWordSlugs({
+        ...ok(),
+        nouns: ['acorn', 'cedar', 'cedar'],
+      }),
+      'nouns must be sorted',
+    )
+  })
+
+  it('rejects a word shared across pools', () => {
+    expectContractError(
+      () => checkWordSlugs({
+        ...ok(),
+        nouns: ['acorn', 'amber', 'cedar'],
+      }),
+      'nouns duplicates adjectives entry "amber"',
+    )
+  })
+})
+
 describe('checkListen', () => {
   const ok = () => ({
     _readme: 'x',
@@ -2185,6 +2242,7 @@ describe('generate', () => {
       'backend/generated/contracts/user-settings.go',
       'backend/generated/contracts/validate.go',
       'backend/generated/contracts/wire.go',
+      'backend/generated/contracts/word-slugs.go',
       'backend/generated/contracts/worker-vocab.go',
       'backend/generated/contracts/workspace-trust.go',
       'backend/generated/contracts/zcode-protocol.go',
@@ -2256,6 +2314,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/user-settings.ts',
       'frontend/src/generated/contracts/validate.ts',
       'frontend/src/generated/contracts/wire.ts',
+      'frontend/src/generated/contracts/word-slugs.ts',
       'frontend/src/generated/contracts/worker-vocab.ts',
       'frontend/src/generated/contracts/workspace-trust.ts',
       'frontend/src/generated/contracts/zcode-protocol.ts',

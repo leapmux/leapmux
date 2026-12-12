@@ -165,7 +165,6 @@ export default defineConfig({
       'fracturedjsonjs',
       'fzstd',
       'nanoid',
-      'random-word-slugs',
       'tinykeys',
     ],
   },

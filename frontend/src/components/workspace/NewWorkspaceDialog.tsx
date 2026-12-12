@@ -2,7 +2,6 @@ import type { Component } from 'solid-js'
 import type { WorkspaceStartPoint } from './workspaceStartPoint'
 import type { WorkspaceCreationSubmission } from '~/components/shell/useTabCreation'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import { generateSlug } from 'random-word-slugs'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { DialogColumns, DialogTopRow, DialogTopSection } from '~/components/common/Dialog'
 import { AgentProviderSelector } from '~/components/shell/AgentProviderSelector'
@@ -21,6 +20,7 @@ import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelecti
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { formatErrorMessage } from '~/lib/errors'
+import { generateSlug } from '~/lib/wordSlugs'
 import {
   gitModeStickyKey,
   readStickyGitMode,

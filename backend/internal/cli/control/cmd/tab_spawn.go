@@ -193,11 +193,10 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	return &openAgentResult{Agent: response.GetAgent(), TileID: response.GetPublication().GetTileId(), Position: response.GetPublication().GetPosition()}, nil
 }
 
-// openTerminalArgs mirrors openAgentArgs for terminal spawns. Shell
-// and ShellStartDir are terminal-only. The PTY's initial dimensions
-// are not exposed at the CLI: the worker defaults to 80x25 and the
-// frontend immediately resizes once the user attaches, so any caller-
-// supplied value would be overwritten in milliseconds.
+// openTerminalArgs mirrors openAgentArgs for terminal spawns. Shell and
+// ShellStartDir are terminal-only. Cols and Rows are optional: zero leaves
+// the Worker to apply its 80x25 default, while interactive attach callers
+// pass the local TTY dimensions to avoid an initial reflow flash.
 type openTerminalArgs struct {
 	ParentTabID   string
 	WorkspaceID   string
@@ -206,6 +205,8 @@ type openTerminalArgs struct {
 	WorkingDir    string
 	Shell         string
 	ShellStartDir string
+	Cols          uint32
+	Rows          uint32
 	// Title is optional, and empty means "you pick one": the worker then takes
 	// a random `Terminal <Name>` from the shared pool, the same answer it gives
 	// the quick-open buttons. It reaches the same field OpenAgentRequest has, so
@@ -220,9 +221,9 @@ type openTerminalArgs struct {
 }
 
 // terminalOpenRequest carries one immutable ordinary-tab creation intent.
-// Dimensions remain zero so the Worker applies its default before attachment.
+// Zero Cols/Rows let the Worker apply its default dimensions before attachment.
 func terminalOpenRequest(args openTerminalArgs, creation *leapmuxv1.TabCreation) *leapmuxv1.OpenTerminalRequest {
-	return &leapmuxv1.OpenTerminalRequest{WorkingDir: args.WorkingDir, Shell: args.Shell, ShellStartDir: args.ShellStartDir, Title: args.Title, GitSetup: args.GitSetup, InitialCommand: args.InitialCommand, Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}}
+	return &leapmuxv1.OpenTerminalRequest{WorkingDir: args.WorkingDir, Shell: args.Shell, ShellStartDir: args.ShellStartDir, Cols: args.Cols, Rows: args.Rows, Title: args.Title, GitSetup: args.GitSetup, InitialCommand: args.InitialCommand, Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}}
 }
 
 type openTerminalResult struct {

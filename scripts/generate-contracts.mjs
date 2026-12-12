@@ -1412,6 +1412,74 @@ ${tsStringRows(v.names, 8)}
 }
 
 // ---------------------------------------------------------------------------
+// word-slugs: shared adverb, adjective, and noun pools for random slugs
+// ---------------------------------------------------------------------------
+
+export function checkWordSlugs(v) {
+  const seenAcrossPools = new Map()
+  for (const field of ['adverbs', 'adjectives', 'nouns']) {
+    const list = v[field]
+    for (let i = 0; i < list.length; i++) {
+      const word = list[i]
+      if (i > 0) {
+        mustBe(list[i - 1] < word, 'word-slugs.json', `${field} must be sorted: ${jsonString(word)} follows ${jsonString(list[i - 1])}`)
+      }
+      const prevField = seenAcrossPools.get(word)
+      mustBe(prevField === undefined, 'word-slugs.json', `${field} duplicates ${prevField} entry ${jsonString(word)}`)
+      seenAcrossPools.set(word, field)
+    }
+  }
+  return {}
+}
+
+export function emitGoWordSlugs(v) {
+  return `${GO_HEADER('word-slugs.json')}package contracts
+
+// Shared adverb, adjective, and noun pools for random word slugs, generated
+// from contracts/word-slugs.json. The browser's WORD_SLUG_ADVERBS,
+// WORD_SLUG_ADJECTIVES, and WORD_SLUG_NOUNS read the same lists.
+
+// WordSlugAdverbs holds the sorted lowercase ASCII adverb pool.
+var WordSlugAdverbs = []string{
+${goStringRows(v.adverbs, 8)}
+}
+
+// WordSlugAdjectives holds the sorted lowercase ASCII adjective pool.
+var WordSlugAdjectives = []string{
+${goStringRows(v.adjectives, 8)}
+}
+
+// WordSlugNouns holds the sorted lowercase ASCII noun pool.
+var WordSlugNouns = []string{
+${goStringRows(v.nouns, 8)}
+}
+`
+}
+
+export function emitTsWordSlugs(v) {
+  return `${TS_HEADER('word-slugs.json')}
+// Shared adverb, adjective, and noun pools for random word slugs, generated
+// from contracts/word-slugs.json (Go's contracts.WordSlugAdverbs,
+// contracts.WordSlugAdjectives, and contracts.WordSlugNouns read the same lists).
+
+/** Sorted lowercase ASCII adverb pool. */
+export const WORD_SLUG_ADVERBS: readonly string[] = [
+${tsStringRows(v.adverbs, 8)}
+]
+
+/** Sorted lowercase ASCII adjective pool. */
+export const WORD_SLUG_ADJECTIVES: readonly string[] = [
+${tsStringRows(v.adjectives, 8)}
+]
+
+/** Sorted lowercase ASCII noun pool. */
+export const WORD_SLUG_NOUNS: readonly string[] = [
+${tsStringRows(v.nouns, 8)}
+]
+`
+}
+
+// ---------------------------------------------------------------------------
 // captcha: the protected RPCs' action vocabulary
 // ---------------------------------------------------------------------------
 
@@ -9165,6 +9233,15 @@ const DOMAINS = [
       checkTabNames(t)
       out['backend/generated/contracts/tab-names.go'] = emitGoTabNames(t)
       out['frontend/src/generated/contracts/tab-names.ts'] = emitTsTabNames(t)
+    },
+  },
+  {
+    name: 'word-slugs',
+    emit(out, read) {
+      const w = read('word-slugs')
+      checkWordSlugs(w)
+      out['backend/generated/contracts/word-slugs.go'] = emitGoWordSlugs(w)
+      out['frontend/src/generated/contracts/word-slugs.ts'] = emitTsWordSlugs(w)
     },
   },
   {

@@ -352,13 +352,14 @@ func TestRunAttachLoop_DetachAsyncSendSnapshotsAndDeadlines(t *testing.T) {
 			sent [][]byte
 		)
 		in := bytes.NewReader([]byte("ls\r\x1dignored"))
-		err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(_ context.Context, data []byte) error {
+		res, err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(_ context.Context, data []byte) error {
 			mu.Lock()
 			sent = append(sent, bytes.Clone(data))
 			mu.Unlock()
 			return nil
 		})
 		require.NoError(t, err)
+		assert.Equal(t, attachOutcomeDetached, res.Outcome)
 		assert.Equal(t, "prompt$ ", out.String())
 		mu.Lock()
 		assert.Equal(t, [][]byte{[]byte("ls\r")}, sent)
@@ -390,9 +391,13 @@ func TestRunAttachLoop_DetachAsyncSendSnapshotsAndDeadlines(t *testing.T) {
 
 		sendStarted := make(chan struct{}, 1)
 		releaseSend := make(chan struct{})
-		done := make(chan error, 1)
+		type loopOutcome struct {
+			res attachResult
+			err error
+		}
+		done := make(chan loopOutcome, 1)
 		go func() {
-			done <- runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, outWriter, items, func(sendCtx context.Context, _ []byte) error {
+			res, err := runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, outWriter, items, func(sendCtx context.Context, _ []byte) error {
 				select {
 				case sendStarted <- struct{}{}:
 				default:
@@ -404,6 +409,7 @@ func TestRunAttachLoop_DetachAsyncSendSnapshotsAndDeadlines(t *testing.T) {
 					return sendCtx.Err()
 				}
 			})
+			done <- loopOutcome{res: res, err: err}
 		}()
 
 		// Drain initial write notification.
@@ -431,7 +437,9 @@ func TestRunAttachLoop_DetachAsyncSendSnapshotsAndDeadlines(t *testing.T) {
 			Event:      &leapmuxv1.TerminalEvent_Closed{Closed: &leapmuxv1.TerminalClosed{}},
 		}}
 		close(releaseSend)
-		require.NoError(t, <-done)
+		gotOutcome := <-done
+		require.NoError(t, gotOutcome.err)
+		assert.Equal(t, attachOutcomeExited, gotOutcome.res.Outcome)
 
 		outMu.Lock()
 		got := outBuf.String()
@@ -446,7 +454,7 @@ func TestRunAttachLoop_DetachAsyncSendSnapshotsAndDeadlines(t *testing.T) {
 		items := make(chan screenFeedItem, 4)
 		var out bytes.Buffer
 
-		err := runAttachLoop(ctx, "t-1", info, 0x1d, bytes.NewReader([]byte("x")), &out, items, func(context.Context, []byte) error {
+		_, err := runAttachLoop(ctx, "t-1", info, 0x1d, bytes.NewReader([]byte("x")), &out, items, func(context.Context, []byte) error {
 			return errors.New("send boom")
 		})
 		require.Error(t, err)
@@ -465,7 +473,7 @@ func TestRunAttachLoop_DetachAsyncSendSnapshotsAndDeadlines(t *testing.T) {
 		serverConn, clientConn := net.Pipe()
 		defer func() { _ = serverConn.Close() }()
 		defer func() { _ = clientConn.Close() }()
-		err = runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, &out, items2, func(context.Context, []byte) error { return nil })
+		_, err = runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, &out, items2, func(context.Context, []byte) error { return nil })
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed late")
 	})
@@ -574,9 +582,14 @@ func TestTerminalAttachSession_SharesSingleChannelAndSurvivesReconnect(t *testin
 		},
 	}
 
-	done := make(chan error, 1)
+	type sessionOutcome struct {
+		res attachResult
+		err error
+	}
+	done := make(chan sessionOutcome, 1)
 	go func() {
-		done <- runTerminalAttachSession(ctx, "t-1", 0x1d, serverConn, out, deps)
+		res, err := runTerminalAttachSession(ctx, "t-1", 0x1d, serverConn, out, deps)
+		done <- sessionOutcome{res: res, err: err}
 	}()
 
 	// Channel 1 handles initial ListTerminals, initial ResizeTerminal, WatchEvents
@@ -607,7 +620,9 @@ func TestTerminalAttachSession_SharesSingleChannelAndSurvivesReconnect(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, 2, receive(t, ctx, sendCh), "SendInput after reconnect must route through channel 2")
 
-	require.NoError(t, <-done)
+	gotOutcome := <-done
+	require.NoError(t, gotOutcome.err)
+	assert.Equal(t, attachOutcomeDetached, gotOutcome.res.Outcome)
 	assert.True(t, closed2.Load(), "active transport must close on detach")
 	assert.Equal(t, int32(2), openCount.Load())
 
@@ -739,7 +754,7 @@ func TestRunAttachLoop_EOFReadErrorAndInitialSnapshot(t *testing.T) {
 			mu   sync.Mutex
 			sent [][]byte
 		)
-		err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(_ context.Context, data []byte) error {
+		res, err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(_ context.Context, data []byte) error {
 			<-eofReached
 			mu.Lock()
 			sent = append(sent, bytes.Clone(data))
@@ -747,6 +762,7 @@ func TestRunAttachLoop_EOFReadErrorAndInitialSnapshot(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		assert.Equal(t, attachOutcomeEOF, res.Outcome)
 		mu.Lock()
 		assert.Equal(t, [][]byte{[]byte("first"), []byte("second")}, sent)
 		mu.Unlock()
@@ -765,7 +781,7 @@ func TestRunAttachLoop_EOFReadErrorAndInitialSnapshot(t *testing.T) {
 			err:    io.EOF,
 			onEnd:  func() { close(eofReached) },
 		}
-		err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(context.Context, []byte) error {
+		_, err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(context.Context, []byte) error {
 			<-eofReached
 			return sendErr
 		})
@@ -780,7 +796,7 @@ func TestRunAttachLoop_EOFReadErrorAndInitialSnapshot(t *testing.T) {
 		var out bytes.Buffer
 		readErr := errors.New("stdin device closed")
 		in := &chunkedReader{err: readErr}
-		err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(context.Context, []byte) error {
+		_, err := runAttachLoop(ctx, "t-1", info, 0x1d, in, &out, items, func(context.Context, []byte) error {
 			return nil
 		})
 		require.ErrorIs(t, err, readErr)
@@ -801,10 +817,246 @@ func TestRunAttachLoop_EOFReadErrorAndInitialSnapshot(t *testing.T) {
 		defer func() { _ = serverConn.Close() }()
 		defer func() { _ = clientConn.Close() }()
 		var out bytes.Buffer
-		err := runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, &out, items, func(context.Context, []byte) error {
+		res, err := runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, &out, items, func(context.Context, []byte) error {
 			return nil
 		})
 		require.NoError(t, err)
+		assert.Equal(t, attachOutcomeExited, res.Outcome)
 		assert.Equal(t, "first-snap"+clearScreenAndHome+"second-snap", out.String())
 	})
+}
+
+func TestRunAttachLoop_ExitCodeFromStatusChangeAndClosed(t *testing.T) {
+	t.Parallel()
+	int32Ptr := func(v int32) *int32 { return &v }
+	cases := []struct {
+		name  string
+		event *leapmuxv1.TerminalEvent
+		want  *int32
+	}{
+		{
+			name: "status EXITED with code 0",
+			event: &leapmuxv1.TerminalEvent{
+				TerminalId: "t-1",
+				Event: &leapmuxv1.TerminalEvent_StatusChange{
+					StatusChange: &leapmuxv1.TerminalStatusChange{
+						Status:   leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
+						ExitCode: int32Ptr(0),
+					},
+				},
+			},
+			want: int32Ptr(0),
+		},
+		{
+			name: "status EXITED with code 42",
+			event: &leapmuxv1.TerminalEvent{
+				TerminalId: "t-1",
+				Event: &leapmuxv1.TerminalEvent_StatusChange{
+					StatusChange: &leapmuxv1.TerminalStatusChange{
+						Status:   leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
+						ExitCode: int32Ptr(42),
+					},
+				},
+			},
+			want: int32Ptr(42),
+		},
+		{
+			name: "status EXITED with signal code -1",
+			event: &leapmuxv1.TerminalEvent{
+				TerminalId: "t-1",
+				Event: &leapmuxv1.TerminalEvent_StatusChange{
+					StatusChange: &leapmuxv1.TerminalStatusChange{
+						Status:   leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
+						ExitCode: int32Ptr(-1),
+					},
+				},
+			},
+			want: int32Ptr(-1),
+		},
+		{
+			name: "status EXITED with unset exit code",
+			event: &leapmuxv1.TerminalEvent{
+				TerminalId: "t-1",
+				Event: &leapmuxv1.TerminalEvent_StatusChange{
+					StatusChange: &leapmuxv1.TerminalStatusChange{
+						Status: leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
+					},
+				},
+			},
+			want: nil,
+		},
+		{
+			name: "TerminalClosed with code 7",
+			event: &leapmuxv1.TerminalEvent{
+				TerminalId: "t-1",
+				Event: &leapmuxv1.TerminalEvent_Closed{
+					Closed: &leapmuxv1.TerminalClosed{ExitCode: int32Ptr(7)},
+				},
+			},
+			want: int32Ptr(7),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.DeadlineContext(t)
+			info := screenOf(80, 24, "")
+			info.Status = leapmuxv1.TerminalStatus_TERMINAL_STATUS_READY
+			items := make(chan screenFeedItem, 2)
+			items <- screenFeedItem{event: tc.event}
+			serverConn, clientConn := net.Pipe()
+			defer func() { _ = serverConn.Close() }()
+			defer func() { _ = clientConn.Close() }()
+			var out bytes.Buffer
+			res, err := runAttachLoop(ctx, "t-1", info, 0x1d, serverConn, &out, items, func(context.Context, []byte) error { return nil })
+			require.NoError(t, err)
+			assert.Equal(t, attachOutcomeExited, res.Outcome)
+			if tc.want == nil {
+				assert.Nil(t, res.ExitCode)
+			} else {
+				require.NotNil(t, res.ExitCode)
+				assert.Equal(t, *tc.want, *res.ExitCode)
+			}
+		})
+	}
+}
+
+func TestTerminalAttachSession_ReusesInitialTransportAndBeforeClose(t *testing.T) {
+	ctx := testutil.DeadlineContext(t)
+	clock := testutil.NewQuartzMock(t)
+
+	var (
+		mu      sync.Mutex
+		methods []string
+		order   []string
+	)
+	recordOrder := func(step string) {
+		mu.Lock()
+		order = append(order, step)
+		mu.Unlock()
+	}
+	resizeCh := make(chan struct{}, 2)
+	dispatcher := funcDispatcher(func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
+		mu.Lock()
+		methods = append(methods, req.GetMethod())
+		mu.Unlock()
+		switch req.GetMethod() {
+		case leapmuxv1connect.WorkerTerminalServiceResizeTerminalProcedure:
+			writeProtoResponse(rw, &leapmuxv1.ResizeTerminalResponse{})
+			resizeCh <- struct{}{}
+		case leapmuxv1connect.WorkerTabServiceCloseTabProcedure:
+			recordOrder("close-rpc")
+			writeProtoResponse(rw, &leapmuxv1.CloseTabResponse{})
+		default:
+			_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+		}
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatcher)
+	peer, err := newClient(&cli.Invocation{Command: &cobra.Command{}})
+	require.NoError(t, err)
+	wt, err := newWorkerWatchTransport(ctx, peer, "worker-A")
+	require.NoError(t, err)
+	tr := newFakeWatchTransport()
+	wt.transport = tr
+	wt.close = func() { recordOrder("transport-close") }
+
+	serverConn, clientConn := net.Pipe()
+	defer func() { _ = serverConn.Close() }()
+	defer func() { _ = clientConn.Close() }()
+	winch := make(chan os.Signal, 1)
+	var out bytes.Buffer
+
+	deps := attachSessionDeps{
+		initialTransport: wt,
+		initialInfo: &leapmuxv1.TerminalInfo{
+			TerminalId: "t-1",
+			Status:     leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTING,
+			Cols:       120,
+			Rows:       40,
+		},
+		initialCols: 120,
+		initialRows: 40,
+		openTransport: func(context.Context) (*workerWatchTransport, error) {
+			return nil, errors.New("openTransport must not be called when initialTransport stays up")
+		},
+		fallbackCall: func(context.Context, string, proto.Message, proto.Message) error {
+			return errors.New("fallbackCall must not be called while activeTransport is open")
+		},
+		clock: clock,
+		prepareLocalTerminal: func() (func(), func() (int, int, bool), <-chan os.Signal, error) {
+			return func() { recordOrder("tty-cleanup") }, func() (int, int, bool) { return 120, 40, true }, winch, nil
+		},
+		beforeClose: func(hookCtx context.Context, res attachResult, runErr error, call attachRPCCall) {
+			assert.NoError(t, runErr)
+			assert.Equal(t, attachOutcomeExited, res.Outcome)
+			require.NotNil(t, res.ExitCode)
+			assert.Equal(t, int32(0), *res.ExitCode)
+			recordOrder("before-close")
+			require.NoError(t, call(hookCtx, leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{
+				Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "t-1"},
+			}, &leapmuxv1.CloseTabResponse{}))
+		},
+	}
+
+	type sessionOutcome struct {
+		res attachResult
+		err error
+	}
+	done := make(chan sessionOutcome, 1)
+	go func() {
+		res, err := runTerminalAttachSession(ctx, "t-1", 0x1d, serverConn, &out, deps)
+		done <- sessionOutcome{res: res, err: err}
+	}()
+
+	receive(t, ctx, tr.opened)
+	requireOutputTerminalEntry(t, tr.lastRequest(), 0)
+	tr.push(terminalFrame("t-1", outputReplayDataEvent("hello", 5, false)))
+
+	// SIGWINCH still forwards ResizeTerminal even though the initial unchanged size was skipped.
+	winch <- os.Interrupt
+	receive(t, ctx, resizeCh)
+
+	zero := int32(0)
+	tr.push(terminalFrame("t-1", &leapmuxv1.TerminalEvent{
+		TerminalId: "t-1",
+		Event: &leapmuxv1.TerminalEvent_StatusChange{
+			StatusChange: &leapmuxv1.TerminalStatusChange{
+				Status:   leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED,
+				ExitCode: &zero,
+			},
+		},
+	}))
+
+	got := <-done
+	require.NoError(t, got.err)
+	assert.Equal(t, attachOutcomeExited, got.res.Outcome)
+	assert.Equal(t, "hello", out.String())
+
+	mu.Lock()
+	gotMethods := append([]string(nil), methods...)
+	gotOrder := append([]string(nil), order...)
+	mu.Unlock()
+	assert.Equal(t, []string{
+		leapmuxv1connect.WorkerTerminalServiceResizeTerminalProcedure,
+		leapmuxv1connect.WorkerTabServiceCloseTabProcedure,
+	}, gotMethods, "ListTerminals and unchanged initial ResizeTerminal must be skipped")
+	assert.Equal(t, []string{"tty-cleanup", "before-close", "close-rpc", "transport-close"}, gotOrder)
+}
+
+func TestWriteDetachHint_NormalAndEphemeral(t *testing.T) {
+	t.Parallel()
+
+	var normal bytes.Buffer
+	writeDetachHint(&normal, "4cbb3f34-1234-5678-9abc-def012345678", false)
+	assert.Equal(t, "\nDetached from terminal 4cbb3f34. Re-attach with: leapmux terminal attach 4cbb3f34\n", normal.String())
+
+	var ephem bytes.Buffer
+	writeDetachHint(&ephem, "4cbb3f34-1234-5678-9abc-def012345678", true)
+	assert.Equal(t, "\nDetached from ephemeral terminal 4cbb3f34. The temporary SSH Hub is shutting down.\n", ephem.String())
+	assert.NotContains(t, ephem.String(), "leapmux terminal attach")
+
+	// Guard key reset sequences in resetLocalTerminalModes.
+	for _, seq := range []string{"\x1b[?1047l", "\x1b[?1000l", "\x1b[?1002l", "\x1b[?1003l", "\x1b[?1006l", "\x1b[?2004l", "\x1b[?25h", "\x1b[0m"} {
+		assert.Contains(t, resetLocalTerminalModes, seq)
+	}
 }

@@ -2,7 +2,6 @@ import type { Accessor, Component, JSX } from 'solid-js'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
 import type { GitPathInfo } from '~/hooks/useGitPathInfo'
-import { generateSlug } from 'random-word-slugs'
 import { batch, createEffect, createMemo, createSignal, on, Show, untrack } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
 import { labelRow, pathPreview, radioGroup, radioRow, radioSubContent } from '~/components/common/Dialog.css'
@@ -16,6 +15,7 @@ import { dirtyWarningCopy, GIT_MODE_LABELS, GitMode } from '~/hooks/useGitModeSt
 import { createLogger } from '~/lib/logger'
 import { detectFlavor, join, parentDirectory, tildify } from '~/lib/paths'
 import { validateBranchName } from '~/lib/validate'
+import { generateSlug } from '~/lib/wordSlugs'
 import { warningText } from '~/styles/shared.css'
 
 const log = createLogger('GitOptions')

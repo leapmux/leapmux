@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "word-slugs.schema.json",
+  "title": "Word slug pool contract",
+  "description": "The shared lowercase ASCII adverb, adjective, and noun pools that Go and TypeScript use to generate random word slugs for workspace titles, SSH host display names, and Git branch names.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "adverbs", "adjectives", "nouns"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "adverbs": { "$ref": "#/$defs/wordList" },
+    "adjectives": { "$ref": "#/$defs/wordList" },
+    "nouns": { "$ref": "#/$defs/wordList" }
+  },
+  "$defs": {
+    "wordList": {
+      "type": "array",
+      "minItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]+$",
+        "minLength": 2,
+        "maxLength": 24
+      }
+    }
+  }
+}

@@ -65,7 +65,6 @@
     "pdfjs-dist": "5.7.284",
     "pele": "1.13.0",
     "quickjs-emscripten": "0.32.0",
-    "random-word-slugs": "^0.1.7",
     "rehype-stringify": "^10.0.1",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",

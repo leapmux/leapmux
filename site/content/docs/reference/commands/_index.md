@@ -23,6 +23,7 @@ This section lists every control command of `leapmux` with its arguments, flags,
 | Request structured JSON from an agent | `leapmux agent send <agent> "..." --wait --output-schema schema.json` |
 | Wait for any of several agents to finish | `leapmux agent wait <a1> <a2> --any` |
 | Answer a pending permission or question prompt | `leapmux agent approve <agent> [request]` / `leapmux agent deny <agent> [request]` / `leapmux agent answer <agent> [request]` |
+| Open an interactive shell on a Worker | `leapmux worker shell [worker]` |
 | Run a command in a terminal and wait for exit | `leapmux terminal open --command "make test; exit" --wait --exit` |
 | Inspect git status and diffs on a Worker | `leapmux git status` |
 | Stream workspace and agent events with checkpoints | `leapmux events --checkpoint "$LEAPMUX_DIR/tmp/events.ckpt"` |

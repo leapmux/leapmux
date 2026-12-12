@@ -318,7 +318,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  auth          Sign this CLI in to a hub, and manage its credentials\n" +
 	"  context       Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab\n" +
 	"  settings      Read and change your account preferences on the hub\n" +
-	"  worker        List workers, read what they report, and register new ones\n" +
+	"  worker        List workers, open shells, read what they report, and register new ones\n" +
 	"  ssh           Connect, inspect, and manage zero-install SSH-hosted Workers\n" +
 	"  tunnel        Forward TCP ports or connect stdio to a host on a worker over E2EE\n" +
 	"  setup         Set up CLI commands, shell completion, and Agent Skills\n" +
@@ -931,6 +931,7 @@ sidebar:
 | Request structured JSON from an agent | ` + "`leapmux agent send <agent> \"...\" --wait --output-schema schema.json`" + ` |
 | Wait for any of several agents to finish | ` + "`leapmux agent wait <a1> <a2> --any`" + ` |
 | Answer a pending permission or question prompt | ` + "`leapmux agent approve <agent> [request]` / `leapmux agent deny <agent> [request]` / `leapmux agent answer <agent> [request]`" + ` |
+| Open an interactive shell on a Worker | ` + "`leapmux worker shell [worker]`" + ` |
 | Run a command in a terminal and wait for exit | ` + "`leapmux terminal open --command \"make test; exit\" --wait --exit`" + ` |
 | Inspect git status and diffs on a Worker | ` + "`leapmux git status`" + ` |
 | Stream workspace and agent events with checkpoints | ` + "`leapmux events --checkpoint \"$LEAPMUX_DIR/tmp/events.ckpt\"`" + ` |

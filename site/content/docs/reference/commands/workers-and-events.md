@@ -24,7 +24,7 @@ These selectors and flags repeat across commands on this page.
 
 ## `leapmux worker`
 
-List workers, read what they report, and register new ones.
+List workers, open shells, read what they report, and register new ones.
 
 Aliases: `wk`.
 
@@ -84,6 +84,52 @@ _Common: `[worker]` (see [common arguments and flags](#common-arguments-and-flag
 ```sh
 leapmux worker ping
 leapmux worker ping name:build-box
+```
+
+### `leapmux worker shell`
+
+Open a new terminal tab in a Worker user's home directory and attach to it interactively over the encrypted Worker channel.
+
+By default, the tab closes automatically when the remote shell exits, and this command exits with the remote shell's exit status. Pass `--keep` to leave the tab and its scrollback open in LeapMux after exit.
+
+Press Ctrl-] (ASCII 0x1d, or the key set by `--detach`) to detach cleanly without closing the remote shell. LeapMux prints the command to re-attach later.
+
+Outside a LeapMux tab, `--workspace` defaults to your CLI context workspace, else the first active workspace on the Hub; if you have no active workspaces, LeapMux creates one with a random three-word title.
+
+_Aliases: `sh` · Does not support `-q` / `--quiet`._
+
+```text
+leapmux worker shell [worker] [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--dir string` | working directory of the terminal (default: the worker user's home directory) |
+| `--start-dir string` | directory the shell starts in (default: `--dir`) |
+| `--shell string` | shell to start (default: the worker's default shell) |
+| `--command string` | evaluate this command in the original shell after startup |
+| `--title string` | tab title (default: the worker picks one) |
+| `--detach string` | key sequence that detaches without closing the remote shell (e.g. ctrl-], ctrl-b, ctrl-a) (default: ctrl-]) |
+| `--keep` | keep the terminal tab open after the shell exits |
+| `--workspace string` | workspace for the new tab (default: current tab, CLI context, first active workspace, or a new workspace) |
+| `--tile string` | tile for the new tab (default: current tab's tile, else the workspace's first tile) |
+| `--focus` | reveal and focus the new tab in open LeapMux windows |
+| `--no-focus` | keep the new tab in the background without focusing it |
+
+_Common: `[worker]` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+# Open an interactive shell on your default worker.
+leapmux worker shell
+
+# Open a shell on a specific worker by name.
+leapmux worker shell name:gpu-box
+
+# Start in a specific directory and run a command after startup.
+leapmux worker shell name:gpu-box --dir ~/src/app --command 'git status'
+
+# Keep the tab open in LeapMux after the shell exits.
+leapmux worker shell --keep
 ```
 
 ### `leapmux worker deregister`

@@ -21,7 +21,7 @@ const pinOpTimeout = 10 * time.Second
 
 func newWorkerCommand() *cobra.Command {
 	workerReadPolicy := commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}
-	return cli.SetAliases(cli.Group("worker", "List workers, read what they report, and register new ones",
+	return cli.SetAliases(cli.Group("worker", "List workers, open shells, read what they report, and register new ones",
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
@@ -60,6 +60,7 @@ func newWorkerCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runWorkerPing,
 		}), workerReadPolicy),
+		newShellCommand(),
 		cli.NewLeaf(cli.Leaf{
 			Use:         "deregister <worker>",
 			Aliases:     []string{"rm"},

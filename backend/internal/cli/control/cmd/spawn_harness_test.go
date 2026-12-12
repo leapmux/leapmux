@@ -131,6 +131,7 @@ type recordingHub struct {
 
 	// canonicalPlacement makes fixture lookups read their exact IDs from the state.
 	canonicalPlacement bool
+	createWorkspace    func(*leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error)
 	deleteWorkspace    func(*leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error)
 
 	mu sync.Mutex
@@ -248,6 +249,16 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 	// the resolver's existence check and tab lookup, then the CRDT bootstrap.
 	// All three answer only when a test supplies a snapshot, so a test that
 	// wants the denial keeps getting it.
+	case procedure == leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure && h.createWorkspace != nil:
+		var req leapmuxv1.CreateWorkspaceRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, err
+		}
+		response, err := h.createWorkspace(&req)
+		if err != nil {
+			return nil, err
+		}
+		return proto.Marshal(response)
 	case procedure == leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure && h.deleteWorkspace != nil:
 		var req leapmuxv1.DeleteWorkspaceRequest
 		if err := proto.Unmarshal(payload, &req); err != nil {

@@ -2,11 +2,11 @@
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import type { GitInfoFields, GitPathInfo } from '~/hooks/useGitPathInfo'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { generateSlug } from 'random-word-slugs'
 import { createSignal, untrack } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { GitMode } from '~/hooks/useGitModeState'
+import { generateSlug } from '~/lib/wordSlugs'
 import { deferred, settle } from '~/test-support/async'
 import { checkoutCases } from '~/test-support/gitCheckoutChoices'
 import { menuOptions, menuOptionValues, menuTrigger, pickMenuValue } from '~/test-support/menu'
@@ -80,7 +80,7 @@ describe('indexBranches', () => {
 // Dialog callers do not change gitMode independently. These cases verify that later prop changes cannot override the internal selection.
 // ChangeBranchDialog tests cover clicks, but cannot observe that initial-only prop read.
 
-vi.mock('random-word-slugs', () => ({
+vi.mock('~/lib/wordSlugs', () => ({
   generateSlug: vi.fn(() => 'seeded-branch-name'),
 }))
 

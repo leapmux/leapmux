@@ -35,7 +35,7 @@ export enum GitMode {
  *
  * It lives HERE rather than in `GitOptions.tsx` because `BranchContextMenu`
  * renders once per branch row of every workspace, and `GitOptions.tsx` pulls in
- * `random-word-slugs`, `workerRpc`, `BranchSelect`, `WorktreeSelect` and
+ * `wordSlugs`, `workerRpc`, `BranchSelect`, `WorktreeSelect` and
  * `validate`. At run time this module imports only `solid-js` and
  * `~/lib/shallowEqual` (its proto imports are type-only and erased), and both
  * surfaces already import it -- so the table costs no new import edge.

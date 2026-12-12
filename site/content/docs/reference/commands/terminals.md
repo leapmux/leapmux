@@ -244,6 +244,8 @@ Attach this terminal interactively to a LeapMux terminal over the encrypted Work
 
 Press Ctrl-] (ASCII 0x1d, or the key set by `--detach`) to detach cleanly without closing the remote shell.
 
+To open a new terminal on a Worker and attach immediately in one step, use "leapmux worker shell".
+
 _Does not support `-q` / `--quiet`._
 
 ```text

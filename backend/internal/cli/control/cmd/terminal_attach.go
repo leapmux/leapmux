@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -35,7 +36,10 @@ Worker channel. Keystrokes travel straight to the remote PTY, output streams
 live to stdout, and local window resizes forward automatically.
 
 Press Ctrl-] (ASCII 0x1d, or the key set by --detach) to detach cleanly
-without closing the remote shell.`,
+without closing the remote shell.
+
+To open a new terminal on a Worker and attach immediately in one step, use
+"leapmux worker shell".`,
 		Examples: []cli.Example{
 			{Command: "leapmux terminal attach 4cbb3f34"},
 			{Comment: "Attach with Ctrl-b as the detach key.", Command: "leapmux terminal attach 4cbb3f34 --detach ctrl-b"},
@@ -79,11 +83,117 @@ func terminalSizeFD(out io.Writer, fallbackFD int) int {
 	return fallbackFD
 }
 
+// resetLocalTerminalModes resets sticky DEC private modes and SGR attributes on
+// a local TTY before termios restoration so detaching from a full-screen TUI
+// never leaves the host terminal app in alternate-screen, mouse-reporting, or
+// bracketed-paste mode. CSI ? 1047 l exits the alternate screen buffer without
+// running DECRC, so it is safe even when the session stayed on the normal screen.
+const resetLocalTerminalModes = "\x1b[?1047l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1015l\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b[?7h\x1b[?25h\x1b[0m"
+
+// attachOutcome describes why an interactive attach session ended.
+type attachOutcome uint8
+
+const (
+	attachOutcomeDetached attachOutcome = iota
+	attachOutcomeExited
+	attachOutcomeStartupFailed
+	attachOutcomeEOF
+	attachOutcomeCanceled
+)
+
+// attachResult reports how runTerminalAttachSession ended and the remote
+// shell's exit code when known.
+type attachResult struct {
+	Outcome  attachOutcome
+	ExitCode *int32
+}
+
+func copyInt32Ptr(v *int32) *int32 {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func isTerminalWriter(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+func invocationOutWriter(inv *cli.Invocation) io.Writer {
+	if inv.Printer != nil && inv.Printer.Out != nil {
+		return inv.Printer.Out
+	}
+	return inv.Command.OutOrStdout()
+}
+
+func invocationErrWriter(inv *cli.Invocation) io.Writer {
+	if inv.Printer != nil && inv.Printer.Err != nil {
+		return inv.Printer.Err
+	}
+	return inv.Command.ErrOrStderr()
+}
+
+// queryLocalTTYSize reads the local terminal's dimensions when in is a TTY.
+func queryLocalTTYSize(in io.Reader, out io.Writer) (cols, rows int, ok bool) {
+	f, isFile := in.(*os.File)
+	if !isFile || !term.IsTerminal(int(f.Fd())) {
+		return 0, 0, false
+	}
+	sizeFD := terminalSizeFD(out, int(f.Fd()))
+	cols, rows, err := term.GetSize(sizeFD)
+	return cols, rows, err == nil && cols > 0 && rows > 0
+}
+
+// prepareLocalTTY puts a local TTY into raw mode, installs a SIGWINCH listener,
+// and returns an idempotent cleanup function that resets sticky terminal modes
+// (when out is a TTY) and restores termios.
+func prepareLocalTTY(in io.Reader, out io.Writer) (func(), func() (int, int, bool), <-chan os.Signal, error) {
+	f, ok := in.(*os.File)
+	if !ok || !term.IsTerminal(int(f.Fd())) {
+		return func() {}, nil, nil, nil
+	}
+	ttyFD := int(f.Fd())
+	oldState, rawErr := term.MakeRaw(ttyFD)
+	if rawErr != nil {
+		return nil, nil, nil, cli.Wrap(cli.CodeInternal, rawErr, "put the local terminal into raw mode")
+	}
+	sizeFD := terminalSizeFD(out, ttyFD)
+	outIsTTY := isTerminalWriter(out)
+	winch, stopWinch := notifyResizeSignals()
+	cleanup := sync.OnceFunc(func() {
+		stopWinch()
+		if outIsTTY {
+			_, _ = io.WriteString(out, resetLocalTerminalModes)
+		}
+		_ = term.Restore(ttyFD, oldState)
+	})
+	getSize := func() (int, int, bool) {
+		cols, rows, err := term.GetSize(sizeFD)
+		return cols, rows, err == nil && cols > 0 && rows > 0
+	}
+	return cleanup, getSize, winch, nil
+}
+
+// writeDetachHint prints a short re-attach command to stderr after detaching
+// from an interactive terminal session.
+func writeDetachHint(errOut io.Writer, terminalID string, ephemeral bool) {
+	if errOut == nil || terminalID == "" {
+		return
+	}
+	shortID := cli.ShortID(terminalID)
+	if ephemeral {
+		_, _ = fmt.Fprintf(errOut, "\nDetached from ephemeral terminal %s. The temporary SSH Hub is shutting down.\n", shortID)
+		return
+	}
+	_, _ = fmt.Fprintf(errOut, "\nDetached from terminal %s. Re-attach with: leapmux terminal attach %s\n", shortID, shortID)
+}
+
 type attachRPCCall func(ctx context.Context, method string, req, resp proto.Message) error
 
-func syncAttachSize(ctx context.Context, call attachRPCCall, terminalID string, getSize func() (cols, rows int, ok bool)) {
-	cols, rows, ok := getSize()
-	if !ok || cols <= 0 || rows <= 0 {
+func sendAttachResize(ctx context.Context, call attachRPCCall, terminalID string, cols, rows int) {
+	if cols <= 0 || rows <= 0 {
 		return
 	}
 	rCtx, rCancel := rpcDeadline(ctx)
@@ -93,6 +203,14 @@ func syncAttachSize(ctx context.Context, call attachRPCCall, terminalID string, 
 		Rows:       uint32(rows),
 	}, nil)
 	rCancel()
+}
+
+func syncAttachSize(ctx context.Context, call attachRPCCall, terminalID string, getSize func() (cols, rows int, ok bool)) {
+	cols, rows, ok := getSize()
+	if !ok || cols <= 0 || rows <= 0 {
+		return
+	}
+	sendAttachResize(ctx, call, terminalID, cols, rows)
 }
 
 func sendAttachInput(ctx context.Context, call attachRPCCall, terminalID string, data []byte) error {
@@ -110,12 +228,29 @@ type readDeadliner interface {
 
 type attachSessionDeps struct {
 	openTransport func(ctx context.Context) (*workerWatchTransport, error)
-	fallbackCall  attachRPCCall
-	clock         quartz.Clock
+	// initialTransport optionally supplies an already-open Worker transport
+	// (such as the channel used for OpenTerminal) so attach reuses it without a
+	// second E2EE handshake. runTerminalAttachSession takes ownership and closes
+	// it on exit or reconnect.
+	initialTransport *workerWatchTransport
+	// initialInfo optionally supplies the terminal's starting state (such as a
+	// freshly opened terminal at offset 0), skipping the initial ListTerminals RPC.
+	initialInfo *leapmuxv1.TerminalInfo
+	// initialCols and initialRows record dimensions already sent to the Worker
+	// (for example in OpenTerminalRequest) so an unchanged initial ResizeTerminal
+	// RPC can be skipped.
+	initialCols  int
+	initialRows  int
+	fallbackCall attachRPCCall
+	clock        quartz.Clock
 	// prepareLocalTerminal optionally puts a local TTY into raw mode once the
 	// remote terminal is confirmed live, and returns cleanup, a size reader,
 	// and a resize notification channel.
 	prepareLocalTerminal func() (cleanup func(), getSize func() (cols, rows int, ok bool), winch <-chan os.Signal, err error)
+	// beforeClose optionally runs after the local TTY is restored and before
+	// the active transport closes, allowing callers (such as `leapmux worker shell`)
+	// to reuse the open E2EE channel for teardown RPCs like CloseTab.
+	beforeClose func(ctx context.Context, res attachResult, runErr error, call attachRPCCall)
 }
 
 func runTerminalAttach(inv *cli.Invocation) (any, error) {
@@ -139,10 +274,8 @@ func runTerminalAttach(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
-	out := inv.Command.OutOrStdout()
-	if inv.Printer != nil && inv.Printer.Out != nil {
-		out = inv.Printer.Out
-	}
+	out := invocationOutWriter(inv)
+	errOut := invocationErrWriter(inv)
 	in := inv.Stdin
 	if in == nil {
 		in = os.Stdin
@@ -157,35 +290,20 @@ func runTerminalAttach(inv *cli.Invocation) (any, error) {
 		},
 		clock: quartz.NewReal(),
 		prepareLocalTerminal: func() (func(), func() (int, int, bool), <-chan os.Signal, error) {
-			f, ok := in.(*os.File)
-			if !ok || !term.IsTerminal(int(f.Fd())) {
-				return func() {}, nil, nil, nil
-			}
-			ttyFD := int(f.Fd())
-			oldState, rawErr := term.MakeRaw(ttyFD)
-			if rawErr != nil {
-				return nil, nil, nil, cli.Wrap(cli.CodeInternal, rawErr, "put the local terminal into raw mode")
-			}
-			sizeFD := terminalSizeFD(out, ttyFD)
-			winch, stopWinch := notifyResizeSignals()
-			cleanup := func() {
-				stopWinch()
-				_ = term.Restore(ttyFD, oldState)
-			}
-			getSize := func() (int, int, bool) {
-				cols, rows, err := term.GetSize(sizeFD)
-				return cols, rows, err == nil && cols > 0 && rows > 0
-			}
-			return cleanup, getSize, winch, nil
+			return prepareLocalTTY(in, out)
 		},
 	}
-	return nil, runTerminalAttachSession(s.ctx, got.ID, detachByte, in, out, deps)
+	res, err := runTerminalAttachSession(s.ctx, got.ID, detachByte, in, out, deps)
+	if err == nil && res.Outcome == attachOutcomeDetached {
+		writeDetachHint(errOut, got.ID, s.ephemeral)
+	}
+	return nil, err
 }
 
 // runTerminalAttachSession runs an interactive attach session over ONE shared
 // workerWatchTransport tracked in activeTransport so ListTerminals,
-// WatchEvents, ResizeTerminal, and SendInput share a single E2EE channel and
-// survive watch reconnects.
+// WatchEvents, ResizeTerminal, SendInput, and optional beforeClose teardown
+// share a single E2EE channel and survive watch reconnects.
 func runTerminalAttachSession(
 	parentCtx context.Context,
 	terminalID string,
@@ -193,14 +311,18 @@ func runTerminalAttachSession(
 	in io.Reader,
 	out io.Writer,
 	deps attachSessionDeps,
-) error {
+) (attachResult, error) {
 	clock := deps.clock
 	if clock == nil {
 		clock = quartz.NewReal()
 	}
-	initialWT, err := deps.openTransport(parentCtx)
-	if err != nil {
-		return err
+	initialWT := deps.initialTransport
+	if initialWT == nil {
+		var err error
+		initialWT, err = deps.openTransport(parentCtx)
+		if err != nil {
+			return attachResult{}, err
+		}
 	}
 	var activeTransport atomic.Pointer[workerWatchTransport]
 	activeTransport.Store(initialWT)
@@ -218,11 +340,15 @@ func runTerminalAttachSession(
 		}
 	}()
 
-	infoCtx, infoCancel := rpcDeadline(parentCtx)
-	info, err := readTerminalInfo(infoCtx, initialWT.Call, terminalID)
-	infoCancel()
-	if err != nil {
-		return err
+	info := deps.initialInfo
+	if info == nil {
+		infoCtx, infoCancel := rpcDeadline(parentCtx)
+		var err error
+		info, err = readTerminalInfo(infoCtx, initialWT.Call, terminalID)
+		infoCancel()
+		if err != nil {
+			return attachResult{}, err
+		}
 	}
 
 	// Inspect status before entering raw mode or subscribing so an exited
@@ -230,29 +356,31 @@ func runTerminalAttachSession(
 	// its screen twice.
 	switch info.GetStatus() {
 	case leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED:
-		return terminalStartupFailedError(terminalID, info.GetStartupError())
+		return attachResult{Outcome: attachOutcomeStartupFailed}, terminalStartupFailedError(terminalID, info.GetStartupError())
 	case leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED:
 		if len(info.GetScreen()) > 0 {
 			if _, err := out.Write(info.GetScreen()); err != nil {
-				return err
+				return attachResult{}, err
 			}
 		}
-		return nil
+		return attachResult{Outcome: attachOutcomeExited, ExitCode: exitCodeOf(info)}, nil
 	default:
 	}
 
 	var (
-		getSize func() (cols, rows int, ok bool)
-		winch   <-chan os.Signal
+		getSize     func() (cols, rows int, ok bool)
+		winch       <-chan os.Signal
+		cleanupOnce = func() {}
 	)
 	if deps.prepareLocalTerminal != nil {
-		var cleanup func()
-		cleanup, getSize, winch, err = deps.prepareLocalTerminal()
+		cleanup, sz, wch, err := deps.prepareLocalTerminal()
 		if err != nil {
-			return err
+			return attachResult{}, err
 		}
+		getSize, winch = sz, wch
 		if cleanup != nil {
-			defer cleanup()
+			cleanupOnce = sync.OnceFunc(cleanup)
+			defer cleanupOnce()
 		}
 	}
 
@@ -269,7 +397,9 @@ func runTerminalAttachSession(
 	ctx, cancel := context.WithCancel(parentCtx)
 	var auxWG sync.WaitGroup
 	if getSize != nil {
-		syncAttachSize(ctx, callRPC, terminalID, getSize)
+		if cols, rows, ok := getSize(); ok && cols > 0 && rows > 0 && (cols != deps.initialCols || rows != deps.initialRows) {
+			sendAttachResize(ctx, callRPC, terminalID, cols, rows)
+		}
 		if winch != nil {
 			auxWG.Go(func() {
 				for {
@@ -319,7 +449,14 @@ func runTerminalAttachSession(
 	sendFn := func(sendCtx context.Context, data []byte) error {
 		return sendAttachInput(sendCtx, callRPC, terminalID, data)
 	}
-	return runAttachLoop(ctx, terminalID, info, detachByte, in, out, items, sendFn)
+	res, runErr := runAttachLoop(ctx, terminalID, info, detachByte, in, out, items, sendFn)
+	// Restore the local TTY before running beforeClose so any teardown notice
+	// prints in cooked mode, while activeTransport stays open for teardown RPCs.
+	cleanupOnce()
+	if deps.beforeClose != nil {
+		deps.beforeClose(parentCtx, res, runErr, callRPC)
+	}
+	return res, runErr
 }
 
 // clearScreenAndHome clears the local viewport and resets the cursor before
@@ -338,12 +475,12 @@ func runAttachLoop(
 	out io.Writer,
 	items <-chan screenFeedItem,
 	sendInput func(context.Context, []byte) error,
-) error {
+) (attachResult, error) {
 	sawInitialScreen := len(info.GetScreen()) > 0
 	initialEndOffset := info.GetScreenEndOffset()
 	if sawInitialScreen {
 		if _, err := out.Write(info.GetScreen()); err != nil {
-			return err
+			return attachResult{}, err
 		}
 	}
 
@@ -421,9 +558,9 @@ func runAttachLoop(
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return attachResult{Outcome: attachOutcomeCanceled}, nil
 		case sendErr := <-inputErrCh:
-			return sendErr
+			return attachResult{}, sendErr
 		case sc := <-stdinCh:
 			if len(sc.data) > 0 {
 				chunk := sc.data
@@ -432,9 +569,9 @@ func runAttachLoop(
 						select {
 						case inputQueue <- chunk[:idx]:
 						case sendErr := <-inputErrCh:
-							return sendErr
+							return attachResult{}, sendErr
 						case <-ctx.Done():
-							return nil
+							return attachResult{Outcome: attachOutcomeCanceled}, nil
 						}
 					}
 					// Drain queued keystrokes in order before canceling ctx on detach.
@@ -442,17 +579,17 @@ func runAttachLoop(
 					senderWG.Wait()
 					select {
 					case sendErr := <-inputErrCh:
-						return sendErr
+						return attachResult{}, sendErr
 					default:
-						return nil
+						return attachResult{Outcome: attachOutcomeDetached}, nil
 					}
 				}
 				select {
 				case inputQueue <- chunk:
 				case sendErr := <-inputErrCh:
-					return sendErr
+					return attachResult{}, sendErr
 				case <-ctx.Done():
-					return nil
+					return attachResult{Outcome: attachOutcomeCanceled}, nil
 				}
 			}
 			if sc.err != nil {
@@ -461,16 +598,16 @@ func runAttachLoop(
 					senderWG.Wait()
 					select {
 					case sendErr := <-inputErrCh:
-						return sendErr
+						return attachResult{}, sendErr
 					default:
-						return nil
+						return attachResult{Outcome: attachOutcomeEOF}, nil
 					}
 				}
-				return sc.err
+				return attachResult{}, sc.err
 			}
 		case item := <-items:
 			if done, feedErr := terminalFeedItemStatus(terminalID, item); done {
-				return feedErr
+				return attachResult{}, feedErr
 			}
 			if data := item.event.GetData(); data != nil {
 				chunk := data.GetData()
@@ -480,12 +617,12 @@ func runAttachLoop(
 					if !skipDuplicate {
 						if receivedOutput {
 							if _, err := io.WriteString(out, clearScreenAndHome); err != nil {
-								return err
+								return attachResult{}, err
 							}
 						}
 						if len(chunk) > 0 {
 							if _, err := out.Write(chunk); err != nil {
-								return err
+								return attachResult{}, err
 							}
 						}
 						receivedOutput = true
@@ -497,7 +634,7 @@ func runAttachLoop(
 					if len(chunk) > 0 {
 						receivedOutput = true
 						if _, err := out.Write(chunk); err != nil {
-							return err
+							return attachResult{}, err
 						}
 					}
 				}
@@ -505,14 +642,14 @@ func runAttachLoop(
 			if sc := item.event.GetStatusChange(); sc != nil {
 				switch sc.GetStatus() {
 				case leapmuxv1.TerminalStatus_TERMINAL_STATUS_EXITED:
-					return nil
+					return attachResult{Outcome: attachOutcomeExited, ExitCode: copyInt32Ptr(sc.ExitCode)}, nil
 				case leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED:
-					return terminalStartupFailedError(terminalID, sc.GetStartupError())
+					return attachResult{Outcome: attachOutcomeStartupFailed}, terminalStartupFailedError(terminalID, sc.GetStartupError())
 				default:
 				}
 			}
-			if item.event.GetClosed() != nil {
-				return nil
+			if closed := item.event.GetClosed(); closed != nil {
+				return attachResult{Outcome: attachOutcomeExited, ExitCode: copyInt32Ptr(closed.ExitCode)}, nil
 			}
 		}
 	}
