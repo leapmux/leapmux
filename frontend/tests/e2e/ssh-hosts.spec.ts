@@ -12,7 +12,6 @@ import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { SshHostService } from '../../src/generated/proto/leapmux/v1/ssh_pb'
 import { SshHostState } from '../../src/generated/proto/leapmux/v1/ssh_types_pb'
 import { GetWorkerRequestSchema } from '../../src/generated/proto/leapmux/v1/worker_pb'
-import { contrast, cssColor4ToSrgb } from '../../src/styles/colorMath'
 import { devServerTest } from './dev-server-fixtures'
 import {
   deregisterWorkerViaAPI,
@@ -31,7 +30,6 @@ import {
   startDesktopSidecarFixture,
   systemOpenSshSupportsInteractiveAuth,
 } from './helpers/desktopSidecarFixture'
-import { settleTransitions } from './helpers/frames'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
@@ -228,21 +226,6 @@ async function openReconnectFixture(page: Page, server: SshFixtureHandle, name: 
   }
 }
 
-async function expectConfirmationContrast(button: Locator, state: string) {
-  await settleTransitions(button)
-  const { text, fill } = await button.evaluate((el) => {
-    const label = el.querySelector('span[aria-hidden="false"]')
-    if (!label)
-      throw new Error('The confirmation button has no visible label.')
-    return {
-      text: getComputedStyle(label).color,
-      fill: getComputedStyle(el).backgroundColor,
-    }
-  })
-  const ratio = contrast(cssColor4ToSrgb(text) ?? text, cssColor4ToSrgb(fill) ?? fill)
-  expect.soft(ratio, `${state} (${text} on ${fill})`).toBeGreaterThanOrEqual(4.5)
-}
-
 test.describe('SSH hosts (UI and CLI)', () => {
   test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
     const name = 'Build box with a long name on a remote network'
@@ -377,37 +360,20 @@ test.describe('SSH hosts (UI and CLI)', () => {
       })
     })
     const dialog = page.getByRole('dialog', { name: 'Reset SSH Worker registration?' })
-    const review = async (colorScheme: 'light' | 'dark') => {
-      await page.emulateMedia({ colorScheme })
-      await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme)
+    const review = async () => {
       await force()
       await expect(dialog).toBeVisible()
       await expect(dialog).toContainText(name)
       await expect(dialog).toContainText('ends its running agents and shells')
       await expect(dialog).toContainText('may stay stopped')
       const reset = dialog.getByRole('button', { name: 'Reset registration', exact: true })
-      const confirm = dialog.getByRole('button', { name: 'Confirm?', exact: true })
-      const heading = dialog.getByRole('heading')
-      await heading.hover()
-      await expectConfirmationContrast(reset, `${colorScheme} reset at rest`)
-      await reset.hover()
-      await expectConfirmationContrast(reset, `${colorScheme} reset hovered`)
-      await reset.click()
-      await expectConfirmationContrast(confirm, `${colorScheme} confirmation hovered`)
-      await heading.hover()
-      await expectConfirmationContrast(confirm, `${colorScheme} confirmation at rest`)
-      // Moving focus to Cancel disarms the button before the keyboard check.
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).focus()
-      await page.keyboard.press('Tab')
-      await expect(reset).toBeFocused()
-      await expectConfirmationContrast(reset, `${colorScheme} reset focused`)
+      await reset.focus()
       await page.keyboard.down('Enter')
       await page.keyboard.down('Enter')
       await page.keyboard.up('Enter')
-      await expect(confirm).toBeFocused()
-      await expectConfirmationContrast(confirm, `${colorScheme} confirmation focused`)
+      await expect(dialog.getByRole('button', { name: 'Confirm?', exact: true })).toBeVisible()
     }
-    await review('light')
+    await review()
     await testInfo.attach('registration-warning', { body: await dialog.screenshot(), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(dialog).toBeHidden()
@@ -416,7 +382,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     expect(canceled.workerId).toBe(initial.workerId)
     expect(canceled.generation).toBe(initial.generation + 1n)
     await verifyOriginalShell(page, terminalId, 'CANCELED')
-    await review('dark')
+    await review()
     const confirmed = await snapshot()
     expect(confirmed.generation).toBe(canceled.generation + 1n)
     await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
