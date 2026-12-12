@@ -612,19 +612,20 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 		if plan.StartPoint == "" {
 			return errors.New("worktree startup requires an initial commit")
 		}
+		repository := gitutil.Repository{GitDir: plan.RepoGitDir}
 		var resolved string
 		var err error
 		if prefix, _ := splitBranchRef(plan.StartPoint); prefix != "" {
-			resolved, err = exactBranchCommit(ctx, plan.RepoGitDir, plan.StartPoint)
+			resolved, err = repository.Output(ctx, exactBranchCommitArgs(plan.StartPoint)...)
 		} else if plan.StartPoint == "HEAD" {
 			// HEAD belongs to the selected checkout. Other refs, including the
 			// immutable durable intent's object ID, use the common repository.
 			resolved, err = gitutil.Output(ctx, plan.WorkingDir, "rev-parse", "--verify", plan.StartPoint+"^{commit}")
 		} else {
-			resolved, err = (gitutil.Repository{GitDir: plan.RepoGitDir}).Output(ctx, "rev-parse", "--verify", plan.StartPoint+"^{commit}")
+			resolved, err = repository.Output(ctx, "rev-parse", "--verify", plan.StartPoint+"^{commit}")
 		}
 		if err != nil {
-			return fmt.Errorf("resolve the worktree's initial commit: %w", err)
+			return fmt.Errorf("resolve the worktree's initial commit from %q: %w", plan.StartPoint, err)
 		}
 		initial := strings.TrimSpace(resolved)
 		if initial == "" {
@@ -658,11 +659,11 @@ func (svc *Service) executeCreateWorktree(ctx context.Context, plan gitModePlan)
 		// deterministically yet, so deliberately NOT patched by hand here:
 		// deleting an index.lock that a live git process still holds trades a
 		// rare failure for a corrupt index.
-		if pruneErr := (gitutil.Repository{GitDir: plan.RepoGitDir}).Run(ctx, "worktree", "prune"); pruneErr != nil {
+		if pruneErr := repository.Run(ctx, "worktree", "prune"); pruneErr != nil {
 			slog.Warn("worktree prune before add failed; continuing",
 				"repo_root", plan.RepoRoot, "error", pruneErr)
 		}
-		return (gitutil.Repository{GitDir: plan.RepoGitDir}).Run(ctx, "worktree", "add", "-b", plan.BranchName, plan.WorktreePath, rollback.initialBranchCommit)
+		return repository.Run(ctx, "worktree", "add", "-b", plan.BranchName, plan.WorktreePath, rollback.initialBranchCommit)
 	})
 	if addErr != nil {
 		// A failed add can leave partial Git state. It does not prove this

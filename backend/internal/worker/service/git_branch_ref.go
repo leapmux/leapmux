@@ -27,8 +27,12 @@ func splitBranchRef(ref string) (prefix, name string) {
 
 // A tag can have the literal name refs/remotes/origin/main. Git's
 // revision parser can resolve that tag even after the selected ref vanishes.
+func exactBranchCommitArgs(ref string) []string {
+	return []string{"show-ref", "--verify", "--hash", "--", ref}
+}
+
 func exactBranchCommit(ctx context.Context, dir, ref string) (string, error) {
-	out, err := gitutil.Output(ctx, dir, "show-ref", "--verify", "--hash", "--", ref)
+	out, err := gitutil.Output(ctx, dir, exactBranchCommitArgs(ref)...)
 	if err != nil {
 		return "", fmt.Errorf("resolve branch %q: %w", ref, err)
 	}
