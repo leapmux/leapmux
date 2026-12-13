@@ -4,6 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
+import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -277,6 +278,12 @@ describe('LaunchDirectories', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(binding.form.workerId).toBe('other')
     expect(binding.form.startupOptions).toEqual({})
+
+    // When directoryChoice is 'selected', switching Workers MUST ask for confirmation.
+    binding.edit({ workingDir: '/explicit', directoryChoice: 'selected' })
+    switchWorker('third')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(binding.form.workerId).toBe('other')
   })
 
   it('hides redundant Choose folder button when picker is already open and trims whitespace from typed paths', () => {
@@ -304,8 +311,19 @@ describe('LaunchDirectories', () => {
     expect(launch.form.workingDir).toBe('/repo/trimmed')
   })
 
-  it('exposes primary-directory with data-full-path on the chip label only when a folder is selected', () => {
-    const launch = testLaunch('agent', 'host', '/work/leapmux-api')
+  it('exposes primary-directory with data-full-path on the chip label and toggles Pinned/Recent between popover and inline', () => {
+    const launch = {
+      ...testLaunch('agent', 'host', '/work/leapmux-api'),
+      pins: [
+        {
+          pinId: 'p1',
+          path: '/work/leapmux-api',
+          workerId: 'host',
+          state: 'ready' as const,
+        },
+      ],
+      recent: ['/work/other-repo'],
+    }
     render(() => (
       <LaunchDirectories
         layout="chip"
@@ -323,8 +341,102 @@ describe('LaunchDirectories', () => {
     const primary = screen.getByTestId('primary-directory')
     expect(primary).toHaveTextContent('leapmux-api')
     expect(primary).toHaveAttribute('data-full-path', '/work/leapmux-api')
+    const popover = screen.getByTestId('launcher-folder-popover')
+    expect(popover.querySelector('[data-testid="launcher-quick-folders"]')).not.toBeNull()
 
     launch.edit({ workingDir: '' })
     expect(screen.queryByTestId('primary-directory')).toBeNull()
+    expect(screen.queryByTestId('launcher-folder-popover')).toBeNull()
+    expect(screen.getByTestId('launcher-quick-folders')).toBeInTheDocument()
+  })
+
+  it('resets initialGitMode and initialShell on Worker switch so untouched sticky-Git and Terminal drafts stay clean', () => {
+    const confirm = vi.fn()
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+
+    // 1. Sticky CreateWorktree on an untouched Agent draft: switching Workers resets initialGitMode too.
+    const agentBinding = {
+      ...testLaunch('agent', 'host', '/suggested'),
+      confirm,
+    }
+    agentBinding.edit({
+      directoryChoice: 'suggested',
+      git: {
+        mode: GitMode.CreateWorktree,
+        worktreeBranch: 'wt-1',
+        worktreeBranchError: null,
+        worktreeBaseBranch: 'main',
+      },
+      initialGitMode: GitMode.CreateWorktree,
+    }, false)
+    expect(agentBinding.draft.dirty).toBe(false)
+
+    let switchAgentWorker!: (id: string) => void
+    function AgentHarness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: false, preselectedWorkerId: 'host', defaultWorkingDir: '/suggested' },
+        ...(agentBinding.form.git
+          ? {
+              gitMode: { initialIntent: agentBinding.form.git },
+            }
+          : {}),
+      })
+      const location = useLaunchLocation(agentBinding, dialog)
+      switchAgentWorker = id => location.setWorkerId(id, () => true)
+      return null
+    }
+    const agentView = render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <AgentHarness />
+      </WorkerRegistryProvider>
+    ))
+    switchAgentWorker('other')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(agentBinding.form.initialGitMode).toBe(GitMode.Current)
+    expect(agentBinding.draft.dirty).toBe(false)
+    // A second Worker switch must NOT ask for confirmation either.
+    switchAgentWorker('third')
+    expect(confirm).not.toHaveBeenCalled()
+    expect(agentBinding.form.workerId).toBe('third')
+    agentView.unmount()
+
+    // 2. Untouched Terminal draft with auto-loaded default shell: switching Workers clears initialShell.
+    const termBinding = {
+      ...testLaunch('terminal', 'host', '/suggested'),
+      confirm,
+    }
+    termBinding.edit({ directoryChoice: 'suggested' }, false)
+    termBinding.edit({ shell: '/bin/zsh' }, false)
+    expect(termBinding.form.initialShell).toBe('/bin/zsh')
+    expect(termBinding.draft.dirty).toBe(false)
+
+    let switchTermWorker!: (id: string) => void
+    function TermHarness() {
+      const dialog = useWorkerDialog({
+        worker: { exact: false, preselectedWorkerId: 'host', defaultWorkingDir: '/suggested' },
+      })
+      const location = useLaunchLocation(termBinding, dialog)
+      switchTermWorker = id => location.setWorkerId(id, () => true)
+      return null
+    }
+    render(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <TermHarness />
+      </WorkerRegistryProvider>
+    ))
+    switchTermWorker('other')
+    expect(termBinding.form.initialShell).toBeUndefined()
+    // Worker B's auto-loaded default shell arrives and must keep the untouched draft clean.
+    termBinding.edit({ shell: '/bin/bash' }, false)
+    expect(termBinding.form.initialShell).toBe('/bin/bash')
+    expect(termBinding.draft.dirty).toBe(false)
   })
 })

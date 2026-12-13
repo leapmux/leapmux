@@ -2340,16 +2340,34 @@ func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
 	reg.Locator = agenttest.RetryableLocator("codex", func(context.Context) bool { return true })
 	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
 
-	// Persist a live catalog for a root agent via catalogExplicit, and verify a
-	// child agent catalog does not overwrite provider_option_catalogs.
+	// Persist a live catalog for a root agent via rootSink.persistLiveCatalog
+	// (runCatalogOperation / catalogExplicit), and verify child/non-live/lost-CAS
+	// writes never overwrite provider_option_catalogs.
 	rootCatalog := []*leapmuxv1.AvailableOptionGroup{
 		{
 			Id:           agent.OptionIDModel,
 			Label:        "Model",
-			CurrentValue: "gpt-custom-live",
-			DefaultValue: "gpt-custom-live",
+			CurrentValue: agent.DefaultModelSentinel,
+			DefaultValue: agent.DefaultModelSentinel,
 			Mutable:      true,
 			Options: []*leapmuxv1.AvailableOption{
+				{
+					Id:   agent.DefaultModelSentinel,
+					Name: "Default (recommended)",
+					SubGroups: []*leapmuxv1.AvailableOptionGroup{
+						{
+							Id:            agent.OptionIDEffort,
+							Label:         "Effort",
+							CurrentValue:  "high",
+							ObservedValue: "medium",
+							Mutable:       true,
+							Options: []*leapmuxv1.AvailableOption{
+								{Id: "medium", Name: "Medium"},
+								{Id: "high", Name: "High"},
+							},
+						},
+					},
+				},
 				{
 					Id:   "gpt-custom-live",
 					Name: "GPT Custom Live",
@@ -2379,15 +2397,17 @@ func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
 			},
 		},
 	}
-	marshaledRoot, err := marshalOptionGroups(rootCatalog)
-	require.NoError(t, err)
-	recordProviderOptionCatalog(t.Context(), svc.Queries, provider, marshaledRoot)
 
-	// Insert a child agent and persist a synthetic catalog through its output sink;
-	// it must not overwrite the root provider catalog.
 	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
 		ID:            "root-agent-1",
 		Title:         "Root",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: provider,
+		Options:       "{}",
+	}))
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID:            "root-agent-nonlive",
+		Title:         "Root Non-Live",
 		WorkingDir:    t.TempDir(),
 		AgentProvider: provider,
 		Options:       "{}",
@@ -2399,8 +2419,11 @@ func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
 		AgentProvider: provider,
 		ParentAgentID: sql.NullString{String: "root-agent-1", Valid: true},
 	}))
-	_ = newTestRootOutputSink(t, svc.Output, "root-agent-1", provider)
+	rootServices := newTestRootOutputSink(t, svc.Output, "root-agent-1", provider)
 	rootSink := requireRootOutputSink(t, svc.Output, "root-agent-1")
+	rootSink.persistLiveCatalog(rootCatalog)
+
+	// Child agent sink persistence must not overwrite provider_option_catalogs.
 	childSink := rootSink.rawChildSink("child-agent-1")
 	require.NotNil(t, childSink)
 	childCatalog := []*leapmuxv1.AvailableOptionGroup{
@@ -2413,12 +2436,34 @@ func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
 	}
 	childSink.persistLiveCatalog(childCatalog)
 
-	// Trigger catalogActive on a non-running root agent (prepared.live == false)
-	// and confirm static fallback never overwrites provider_option_catalogs.
-	rootSink.BroadcastStatusActive("sess-non-live")
+	// Trigger catalogActive on a second non-running root agent whose option_groups
+	// column differs from static fallback (prepared.write == true, prepared.live == false);
+	// static fallback must never overwrite provider_option_catalogs.
+	_ = newTestRootOutputSink(t, svc.Output, "root-agent-nonlive", provider)
+	nonLiveSink := requireRootOutputSink(t, svc.Output, "root-agent-nonlive")
+	nonLiveSink.BroadcastStatusActive("sess-non-live")
 
-	// Simulate lost CAS on persistConfirmedAgentSettingsPreservingStartedSettings:
-	// stale expectedOptionGroups must leave provider_option_catalogs untouched.
+	// Start a live running mock provider for root-agent-1 returning a distinct
+	// catalog (live == true), then simulate a lost SQLite CAS via stale
+	// expectedOptionGroups: updated.OptionGroups != catalog must block the upsert.
+	lostCASCatalog := []*leapmuxv1.AvailableOptionGroup{
+		{
+			Id:      "lost_cas_axis",
+			Label:   "Lost CAS",
+			Mutable: true,
+			Options: []*leapmuxv1.AvailableOption{{Id: "y", Name: "Y"}},
+		},
+	}
+	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
+		AgentID:       "root-agent-1",
+		AgentProvider: provider,
+		WorkingDir:    t.TempDir(),
+	}, rootServices, func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+		return &presetCatalogAgent{RunningAgent: agenttest.NewRunningAgent("root-agent-1"), groups: lostCASCatalog}, nil
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { svc.Agents.StopAgent("root-agent-1") })
+
 	_, err = svc.persistConfirmedAgentSettingsPreservingStartedSettings(
 		"root-agent-1",
 		"{}",
@@ -2450,14 +2495,16 @@ func TestListAvailableProvidersServesPersistedCatalogAndPresets(t *testing.T) {
 	require.NotNil(t, liveExtra, "persisted root live catalog must be served")
 	assert.Empty(t, liveExtra.GetCurrentValue(), "stale per-session selection must not leak")
 	assert.Nil(t, optionids.GroupByID(got.GetOptionGroups(), "child_only_axis"), "child catalog must never overwrite provider_option_catalogs")
+	assert.Nil(t, optionids.GroupByID(got.GetOptionGroups(), "lost_cas_axis"), "lost-CAS live catalog must never overwrite provider_option_catalogs")
 
 	effort := optionids.GroupByID(got.GetOptionGroups(), agent.OptionIDEffort)
-	if effort != nil {
-		assert.Empty(t, effort.GetCurrentValue(), "unset effort must remain empty pre-launch")
-		assert.Empty(t, effort.GetObservedValue(), "observed effort must be cleared pre-launch")
-	}
+	require.NotNil(t, effort, "default model effort sub-group must be projected pre-launch")
+	assert.Empty(t, effort.GetCurrentValue(), "unset effort must remain empty pre-launch")
+	assert.Empty(t, effort.GetObservedValue(), "observed effort must be cleared pre-launch")
 
 	// Drop the table to inject DB read/write errors and confirm graceful fallback.
+	marshaledRoot, err := marshalOptionGroups(rootCatalog)
+	require.NoError(t, err)
 	_, err = svc.DB.ExecContext(t.Context(), "DROP TABLE provider_option_catalogs")
 	require.NoError(t, err)
 	recordProviderOptionCatalog(t.Context(), svc.Queries, provider, marshaledRoot)

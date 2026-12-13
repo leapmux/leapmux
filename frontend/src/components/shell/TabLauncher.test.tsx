@@ -4,6 +4,7 @@ import type { TabCreationOrigin } from './useTabCreation'
 import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,7 @@ import { AgentActivityState, AgentProvider, AgentStatus, ListAgentsResponseSchem
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { ChannelError } from '~/lib/channelError'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
@@ -23,6 +25,7 @@ import { settle } from '~/test-support/async'
 import { withTestBridge } from '~/test-support/crdtBridge'
 import { menuOptionLabels, pickMenuValue } from '~/test-support/menu'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
@@ -824,10 +827,15 @@ describe('launcher lifetime', () => {
     expect(draft.dirty).toBe(false)
   }))
 
-  it('allows Escape to close an explicit draft while a hover tooltip popover is open, but blocks when a menu popover is open', () => withTestBridge(async () => {
+  it('allows Escape and $mod+Enter while a hover tooltip popover is open, but blocks both when a menu popover is open', () => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new ChannelError('rpc', 'captured', { code: Code.InvalidArgument }))
     const { draft, drafts } = setup('agent')
     drafts.promote(draft.id)
     const panel = screen.getByTestId('tab-launcher')
+    const editor = await waitForPromptEditor()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
 
     const menuPopover = document.createElement('div')
     menuPopover.setAttribute('popover', 'manual')
@@ -835,6 +843,9 @@ describe('launcher lifetime', () => {
     menuPopover.setAttribute('data-popover-open', '')
     document.body.append(menuPopover)
     try {
+      fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+      await settle()
+      expect(openAgent).not.toHaveBeenCalled()
       fireEvent.keyDown(panel, { key: 'Escape' })
       expect(drafts.get(draft.id)).toBeDefined()
     }
@@ -848,6 +859,9 @@ describe('launcher lifetime', () => {
     tooltipPopover.setAttribute('data-popover-open', '')
     document.body.append(tooltipPopover)
     try {
+      fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
+      await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+      await settle()
       fireEvent.keyDown(panel, { key: 'Escape' })
       expect(drafts.get(draft.id)).toBeUndefined()
     }
@@ -891,6 +905,145 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
     fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
     await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+  }))
+
+  it.each(['cmd-enter-sends', 'enter-sends'] as const)('submits Agent once in background on $mod+Alt+Enter in %s mode without double-submit', mode => withTestBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockImplementation(() => new Promise(() => {}) as never)
+    const { draft, drafts, prefs } = setup('agent')
+    prefs.setEnterKeyMode(mode)
+    drafts.edit(draft.id, { prompt: 'Background chord' })
+    const editor = await waitForPromptEditor()
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true, altKey: true })
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+    await settle()
+    expect(openAgent).toHaveBeenCalledTimes(1)
+    expect(draft.phase).toBe('editing')
+    expect(draft.forms.agent.prompt).toBe('')
+    expect(drafts.pending().some(item => item.detached && item.id !== draft.id)).toBe(true)
+  }))
+
+  it('observes [data-launcher-center] ResizeObserver to toggle compact cramped mode only when canExpand is true', () => withTestBridge(async () => {
+    const previousResizeObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    const center = document.createElement('div')
+    center.setAttribute('data-launcher-center', '')
+    const tileHost = document.createElement('div')
+    center.append(tileHost)
+    document.body.append(center)
+    let centerSize = { width: 900, height: 800 }
+    const tileRect = { width: 388, height: 375 }
+    const makeRect = (s: { width: number, height: number }) => ({
+      width: s.width,
+      height: s.height,
+      top: 0,
+      left: 0,
+      right: s.width,
+      bottom: s.height,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    vi.spyOn(center, 'getBoundingClientRect').mockImplementation(() => makeRect(centerSize))
+    vi.spyOn(tileHost, 'getBoundingClientRect').mockImplementation(() => makeRect(tileRect))
+    try {
+      const drafts = createDraftTabStore()
+      const stores = createTestTabStores('ws-test')
+      const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
+      const draft = drafts.empty({ workspaceId: 'ws-test', tileId, mode: 'agent' })
+      const [canExpand, setCanExpand] = createSignal(true)
+      const [tileCount, setTileCount] = createSignal(2)
+      const repoGitStore = createRepoGitStore()
+      const creation = createTestTabCreation(stores)
+      const launcher = useLauncher({
+        metadata: stores.metadata,
+        drafts,
+        creation,
+        view: stores.view,
+        selection: stores.selection,
+        layout: {
+          ...stores.layoutStore,
+          focusedTileId: () => tileId,
+          setFocusedTile: vi.fn(),
+          tileOrderFor: () => (canExpand()
+            ? [tileId, 'tile-2']
+            : [tileId]),
+          tileCountForWorkspace: () => (canExpand()
+            ? tileCount()
+            : 1),
+          tiles: () => (canExpand()
+            ? [
+                { id: tileId },
+                { id: 'tile-2' },
+              ]
+            : [
+                { id: tileId },
+              ]),
+        } as never,
+        activeWorkspace: () => 'ws-test',
+        writable: () => true,
+        ready: () => true,
+        retry: vi.fn(),
+        browser: vi.fn(async () => false),
+        selectWorkspace: vi.fn(),
+        selectTab: vi.fn(),
+        openChildFile: vi.fn(),
+        pins: createCheckoutPinsStore({
+          online: () => true,
+          visible: () => true,
+          repoGit: repoGitStore,
+          retryablePinEdits: () => [],
+          retryPinEdit: vi.fn(),
+        }),
+      })
+      const workers = [
+        create(WorkerSchema, { id: 'host', online: true }),
+      ]
+      render(withPreferences(() => (
+        <WorkerRegistryProvider
+          registry={{
+            workers: () => workers,
+            sshGatewayWorkers: () => [],
+            loaded: () => true,
+            error: () => null,
+            refetch: vi.fn(),
+            openRegisterWorker: vi.fn(),
+            openConnectSsh: vi.fn(),
+          }}
+        >
+          <TabLauncher
+            draft={draft}
+            launcher={launcher}
+            view={stores.view}
+            repoGitStore={repoGitStore}
+            activity={() => undefined}
+          />
+        </WorkerRegistryProvider>
+      )), { container: tileHost })
+
+      await triggerResizeObserverFor(tileHost)
+      await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+
+      // Shrinking [data-launcher-center] to match the tile (388x375) exits cramped mode because Full View gains no room.
+      centerSize = { width: 388, height: 375 }
+      await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
+
+      // Re-expanding [data-launcher-center] restores cramped mode, then canExpand=false disables it again.
+      centerSize = { width: 900, height: 800 }
+      await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      setCanExpand(false)
+      setTileCount(1)
+      await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
+    }
+    finally {
+      center.remove()
+      globalThis.ResizeObserver = previousResizeObserver
+    }
   }))
 
   it('submits Terminal and Browser on universal $mod+Enter', () => withTestBridge(async () => {

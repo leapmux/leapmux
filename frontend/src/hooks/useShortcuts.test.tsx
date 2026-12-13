@@ -1154,12 +1154,13 @@ describe('useShortcuts', () => {
     const drafts = createDraftTabStore()
     const implicit = drafts.empty({ workspaceId: 'ws-1', tileId: 'tile-empty' })
     const changeMode = vi.fn((d, mode) => drafts.update(d.id, { mode }))
+    const close = vi.fn()
     props.layoutStore.focusedTileId = () => 'tile-empty'
     props.view.forTile = () => []
     props.selection.activeKeyForTile = () => null
     renderShortcuts({
       ...props,
-      launcher: { drafts, changeMode } as unknown as Launcher,
+      launcher: { drafts, changeMode, close } as unknown as Launcher,
     })
 
     const mod = /mac/i.test(navigator.platform)
@@ -1205,7 +1206,6 @@ describe('useShortcuts', () => {
       cancelable: true,
     }))
     expect(props.termOps.handleOpenTerminal).toHaveBeenCalledOnce()
-    const close = vi.fn()
     window.dispatchEvent(new KeyboardEvent('keydown', {
       key: 'w',
       code: 'KeyW',

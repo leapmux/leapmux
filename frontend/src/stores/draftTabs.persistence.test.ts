@@ -7,6 +7,7 @@ import {
   createDraftTabsPersistence,
   deserializeDraftTabs,
   serializeDraftTabs,
+  useDraftBeforeUnloadGuard,
 } from './draftTabs.persistence'
 import { createDraftTabStore } from './draftTabs.store'
 
@@ -299,6 +300,68 @@ describe('draftTabs.persistence', () => {
 
     expect(drafts.get(saved.id)).toBeDefined()
     expect(drafts.selected('tile-1')).toBeUndefined()
+    dispose()
+  })
+
+  it('keeps an untouched Terminal draft with an auto-loaded default shell clean across reload while keeping explicit shell overrides dirty', () => {
+    const store = createDraftTabStore()
+    const clean = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1', mode: 'terminal' })
+    // Simulate Worker default shell arrival (`markDirty = false`), which sets shell + initialShell.
+    store.edit(clean.id, { shell: '/bin/zsh' }, false)
+    expect(store.get(clean.id)?.dirty).toBe(false)
+    expect(store.get(clean.id)?.forms.terminal.edited).toBe(false)
+
+    const overridden = store.openDraft({ workspaceId: 'ws-1', tileId: 'tile-2', mode: 'terminal' })
+    store.edit(overridden.id, { shell: '/bin/zsh' }, false)
+    store.edit(overridden.id, { shell: '/opt/homebrew/bin/fish' })
+    expect(store.get(overridden.id)?.dirty).toBe(true)
+
+    const snapshot = serializeDraftTabs(store)
+    const restored = deserializeDraftTabs(snapshot)
+    const restoredClean = restored.items.find(d => d.id === clean.id)!
+    const restoredOverridden = restored.items.find(d => d.id === overridden.id)!
+    expect(restoredClean.dirty).toBe(false)
+    expect(restoredClean.forms.terminal.edited).toBe(false)
+    expect(restoredOverridden.dirty).toBe(true)
+    expect(restoredOverridden.forms.terminal.shell).toBe('/opt/homebrew/bin/fish')
+  })
+
+  it('guards beforeunload only for unsaved attachments or pending launches, never for text-only drafts', () => {
+    const drafts = createDraftTabStore()
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      useDraftBeforeUnloadGuard(drafts)
+    })
+
+    const fireBeforeUnload = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+
+    const draft = drafts.openDraft({ workspaceId: 'ws-1', tileId: 'tile-1' })
+    drafts.edit(draft.id, { prompt: 'Persisted text draft' })
+    expect(fireBeforeUnload()).toBe(false)
+
+    drafts.edit(draft.id, {
+      attachments: [
+        {
+          id: 'a1',
+          filename: 'shot.png',
+          mimeType: 'image/png',
+          size: 12,
+        },
+      ],
+    })
+    expect(fireBeforeUnload()).toBe(true)
+
+    drafts.edit(draft.id, { attachments: [] })
+    expect(fireBeforeUnload()).toBe(false)
+
+    drafts.update(draft.id, { phase: 'sending' })
+    expect(fireBeforeUnload()).toBe(true)
+
     dispose()
   })
 })

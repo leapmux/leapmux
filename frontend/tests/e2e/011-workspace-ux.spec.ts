@@ -93,6 +93,13 @@ test.describe('workspace navigation', () => {
       // Workspace drafts hide the welcome utility footer while keeping Tip of the Day on roomy tiles.
       await expect(visibleLauncher(page).getByTestId('launcher-footer')).toHaveCount(0)
       await expect(visibleLauncher(page).getByTestId('launcher-tip')).toBeVisible()
+
+      // Narrow workspace tiles (< 560px container width) hide Tip of the Day as well as the footer.
+      await page.setViewportSize({ width: 500, height: 680 })
+      await expect(visibleLauncher(page).getByTestId('launcher-footer')).toHaveCount(0)
+      await expect(visibleLauncher(page).getByTestId('launcher-tip')).toBeHidden()
+      await page.setViewportSize({ width: 1280, height: 720 })
+
       expect(createRequests).toHaveLength(1)
       expect(moves).toEqual([])
       await reopenEmptyWorkspace(page, workspaceId)

@@ -105,7 +105,7 @@ import { childTabBackgroundTasks, createTabTaskScope, shouldShowBackgroundTasksS
 import { hasGoalSurface, shouldShowGoalsAndTodosSection } from '~/stores/chatGoal'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createControlStore } from '~/stores/control.store'
-import { createDraftTabsPersistence } from '~/stores/draftTabs.persistence'
+import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { createLayoutStore, useLayoutFocusSweep } from '~/stores/layout.store'
@@ -361,16 +361,7 @@ export const AppShell: Component = () => {
   // via useTabPersistence.
   const drafts = createDraftTabStore()
   createDraftTabsPersistence(drafts, { onAccountEnd: auth.onAccountEnd })
-  createEffect(() => {
-    if (!drafts.pending().length && !drafts.hasUnsavedAttachments())
-      return
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = true
-    }
-    window.addEventListener('beforeunload', warn)
-    onCleanup(() => window.removeEventListener('beforeunload', warn))
-  })
+  useDraftBeforeUnloadGuard(drafts)
   const selection = createTabSelectionStore(tabView, tabMetadata, drafts.selectReal)
   const landmarkLabels = createLandmarkLabelCache()
   const chatStore = createChatStore({ landmarkLabels })

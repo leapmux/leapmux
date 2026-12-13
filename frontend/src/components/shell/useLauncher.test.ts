@@ -5,11 +5,13 @@ import { sectionClient, workspaceClient } from '~/api/clients'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import * as toast from '~/components/common/Toast'
+import { rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { GitMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
@@ -504,6 +506,45 @@ describe('launch eligibility', () => {
     }
   }))
 
+  it('expires the Undo slot after 5s and applies remembered sticky Git mode without marking the draft dirty', () => withLauncher(async ({ a, drafts, launcher }) => {
+    vi.useFakeTimers()
+    const mountedToasts: HTMLElement[] = []
+    vi.stubGlobal('ot', {
+      toast: {
+        el: (el: HTMLElement) => {
+          const clone = el.cloneNode(true) as HTMLElement
+          document.body.appendChild(clone)
+          mountedToasts.push(clone)
+          return clone
+        },
+      },
+    })
+    try {
+      launcher.changeMode(a, 'agent')
+      drafts.edit(a.id, { prompt: 'Expiring draft' })
+      launcher.close(a)
+      expect(launcher.hasUndoableDiscard()).toBe(true)
+
+      vi.advanceTimersByTime(5_000)
+      expect(launcher.hasUndoableDiscard()).toBe(false)
+      expect(launcher.undoLastDiscard()).toBe(false)
+      expect(mountedToasts[0]).toHaveAttribute('data-exiting')
+
+      const stickyKey = 'ws-sticky-key'
+      rememberStickyGitMode(stickyKey, GitMode.CreateWorktree)
+      const stickyDraft = launcher.open('agent', { stickyKey }, a.tileId)!
+      expect(stickyDraft.forms.agent.git?.mode).toBe(GitMode.CreateWorktree)
+      expect(stickyDraft.forms.agent.initialGitMode).toBe(GitMode.CreateWorktree)
+      expect(stickyDraft.dirty).toBe(false)
+    }
+    finally {
+      vi.useRealTimers()
+      for (const el of mountedToasts)
+        el.remove()
+      vi.unstubAllGlobals()
+    }
+  }))
+
   it('clears dirty when setParent reverts back to the origin parentTabId', () => withLauncher(async ({ first, drafts, launcher }) => {
     const d = drafts.openDraft({
       workspaceId: first,
@@ -655,7 +696,71 @@ describe('launch eligibility', () => {
     expect(drafts.selected(tileId)?.id).toBe(detachedId)
     bgDeferred.resolve(false)
 
+    // 3b. Retrying the recovered detached:false draft in foreground keeps it visible if it fails definitively.
+    let retryOrigin: Parameters<typeof creation.openAgent>[0] | undefined
+    openAgentSpy.mockImplementationOnce((origin) => {
+      retryOrigin = origin
+      origin.draftOrigin?.onPrepared('tab-fg-retry', TabType.AGENT, 'host', async () => false)
+      return Promise.resolve(false)
+    })
+    const retryPromise = launcher.submit(recovered!, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: vi.fn(),
+    })
+    // Recovered draft inherited the edited Terminal form, so foreground submit asks for cross-mode confirmation.
+    launcher.answer(true)
+    await retryPromise
+    expect(retryOrigin).toBeDefined()
+    retryOrigin!.onError(new ChannelError('rpc', 'Still invalid', { code: Code.InvalidArgument }))
+    expect(drafts.get(detachedId)).toBeDefined()
+    expect(drafts.get(detachedId)?.hidden).toBe(false)
+    expect(drafts.get(detachedId)?.phase).toBe('editing')
+
+    // 3c. Transient (non-definitive) async background failure keeps the detached attempt hidden in pending() and emits showWarnToast only.
+    drafts.selectDraft(d.id)
+    drafts.edit(d.id, { prompt: 'Transient background prompt' })
+    let transientOrigin: Parameters<typeof creation.openAgent>[0] | undefined
+    openAgentSpy.mockImplementationOnce((origin) => {
+      transientOrigin = origin
+      origin.draftOrigin?.onPrepared('tab-bg-transient', TabType.AGENT, 'host', async () => false)
+      return Promise.resolve(false)
+    })
+    expect(await launcher.submit(d, {
+      workerId: 'host',
+      request: { workingDir: '/repo' } as never,
+      onError: vi.fn(),
+    }, undefined, { background: true })).toBe(true)
+    const transientId = transientOrigin!.draftOrigin!.id
+    transientOrigin!.onError(new Error('network blip'))
+    expect(drafts.get(transientId)?.hidden).toBe(true)
+    expect(drafts.get(transientId)?.phase).toBe('pending')
+    expect(drafts.pending().some(item => item.id === transientId)).toBe(true)
+    expect(warnToast).toHaveBeenCalledTimes(1)
+    expect(notifToast).toHaveBeenCalledTimes(1)
+
     // 4. Async Terminal definitive failure removes detached even if inactive Agent form holds attachments, and calls showWarnToast.
+    drafts.edit(d.id, {
+      attachments: [
+        {
+          id: 'a2',
+          filename: 'inactive.png',
+          mimeType: 'image/png',
+          size: 4,
+        },
+      ],
+    })
+    const inactiveBytes = new Uint8Array([1, 2, 3, 4])
+    setAttachments(draftAttachmentKey(d.id), [
+      {
+        id: 'a2',
+        filename: 'inactive.png',
+        mimeType: 'image/png',
+        size: 4,
+        file: new File([inactiveBytes], 'inactive.png', { type: 'image/png' }),
+        data: inactiveBytes,
+      },
+    ])
     drafts.selectDraft(d.id)
     drafts.update(d.id, { mode: 'terminal' })
     let termOrigin: Parameters<typeof creation.openTerminal>[0] | undefined
@@ -673,6 +778,6 @@ describe('launch eligibility', () => {
     const detachedTermId = termOrigin!.draftOrigin!.id
     termOrigin!.onError(new ChannelError('rpc', 'Shell missing', { code: Code.InvalidArgument }))
     expect(drafts.get(detachedTermId)).toBeUndefined()
-    expect(warnToast).toHaveBeenCalledTimes(1)
+    expect(warnToast).toHaveBeenCalledTimes(2)
   }))
 })

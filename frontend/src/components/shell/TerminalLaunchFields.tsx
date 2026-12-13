@@ -89,13 +89,28 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     () => setError(''),
   )
   const { shell } = shellState
-  createEffect(on(shellState.shells, (shells) => {
-    if (shells.includes(form.shell))
-      shellState.setShell(form.shell)
-  }))
-  createEffect(on(shell, (choice) => {
-    if (choice)
-      edit({ shell: choice }, false)
+  const boundShellState = {
+    ...shellState,
+    setShell: (choice: string | null) => {
+      shellState.setShell(choice)
+      const next = choice ?? shellState.defaultShell()
+      if (next)
+        edit({ shell: next }, true)
+    },
+  }
+  createEffect(on([shellState.shells, shellState.defaultShell], ([shells, defaultShell]) => {
+    if (defaultShell && !launch.draft.origin.shell && form.initialShell !== defaultShell)
+      edit({ initialShell: defaultShell }, false)
+    if (shells.length === 0)
+      return
+    if (form.shell && shells.includes(form.shell)) {
+      if (untrack(shell) !== form.shell)
+        shellState.setShell(form.shell)
+      return
+    }
+    const fallback = defaultShell || shells[0] || ''
+    if (fallback && form.shell !== fallback)
+      edit({ shell: fallback }, false)
   }))
   const title = createTitleState(randomTerminalTitle, form.generatedTitle !== undefined
     ? { value: form.title, generated: form.generatedTitle }
@@ -331,7 +346,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               : {})}
           />
           <ShellSelector
-            state={shellState}
+            state={boundShellState}
             variant="chip"
             {...(props.onPickerClose
               ? { onClose: props.onPickerClose }

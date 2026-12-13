@@ -401,6 +401,20 @@ test('sends an Agent launch by keyboard and retries its lost Worker reply inside
 test('shows a compact launcher card in cramped grid tiles and opens center-area Full view with top-right close and auto-dismiss on navigation', async ({ page, authenticatedWorkspace }) => {
   const { workspaceId, agentId } = authenticatedWorkspace
   await page.setViewportSize({ width: 1280, height: 720 })
+
+  // 2x2 grid tiles (~515x320 at 1280x720) are below CRAMPED_MIN_HEIGHT_PX=420 and show compact cards.
+  await page.getByTestId('make-grid').first().click()
+  await page.getByTestId('grid-size-cell-1-1').click()
+  await expect(tiles(page)).toHaveCount(4)
+  await tiles(page).nth(1).click()
+  await expect(tiles(page).nth(1).getByTestId('launcher-compact')).toBeVisible()
+  await page.getByTestId('close-grid').click()
+  const closeTabs = page.getByRole('dialog', { name: 'Close tabs' })
+  await expect(closeTabs).toBeVisible()
+  await closeTabs.getByRole('button', { name: 'Move tabs' }).click()
+  await expect(tiles(page)).toHaveCount(1)
+
+  // 3x2 grid tiles show compact cards and support Full view expand/close/auto-dismiss.
   await page.getByTestId('make-grid').first().click()
   await page.getByTestId('grid-size-cell-1-2').click()
   await expect(tiles(page)).toHaveCount(6)
@@ -476,20 +490,35 @@ test('degrades narrow launcher to icon-only mode pills and overflow menu while k
   const launcher = visibleLauncher(page)
   await waitForWorker(page)
 
+  // Select Claude Code (which exposes Effort + Mode) so overflow collapse into [...] is exercised deterministically.
+  await launcher.getByTestId('launcher-model-picker-trigger').click()
+  await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
+
   // Mode pills render icon-only with accessible names at <= 460px width.
   const agentPill = launcher.getByRole('radio', { name: 'Agent', exact: true })
   await expect(agentPill).toBeVisible()
   expect(await agentPill.evaluate(el => el.textContent?.trim() ?? '')).toBe('')
 
-  // Composer footer collapses overflow controls into the more options trigger.
+  // Composer footer collapses Effort and Mode into the [...] menu while keeping both clickable.
   const footer = launcher.getByTestId('launcher-composer-footer')
   await expect(footer).toHaveAttribute('data-overflow-tier', /[23]/)
   const moreTrigger = launcher.getByTestId('launcher-more-options-trigger')
-  if (await moreTrigger.isVisible()) {
+  await expect(moreTrigger).toBeVisible()
+  await moreTrigger.click()
+  const moreMenu = page.getByTestId('launcher-more-options-menu')
+  await expect(moreMenu).toBeVisible()
+  const collapsedEffort = moreMenu.getByTestId('launcher-effort-trigger')
+  const collapsedMode = moreMenu.getByTestId('launcher-mode-trigger')
+  await expect(collapsedEffort).toBeVisible()
+  await expect(collapsedMode).toBeVisible()
+  await collapsedEffort.click()
+  const effortPopover = page.getByTestId('launcher-effort-popover')
+  await expect(effortPopover).toBeVisible()
+  await effortPopover.getByRole('menuitemradio').first().click()
+  await expect(effortPopover).toBeHidden()
+  if (await moreMenu.isVisible())
     await moreTrigger.click()
-    await expect(page.getByTestId('launcher-more-options-menu')).toBeVisible()
-    await page.keyboard.press('Escape')
-  }
+  await expect(moreMenu).toBeHidden()
 
   // Switching to Terminal focuses Open terminal so bare Enter launches directly.
   await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
@@ -497,6 +526,10 @@ test('degrades narrow launcher to icon-only mode pills and overflow menu while k
   await expect(openTerm).toBeEnabled()
   await expect(openTerm).toBeFocused()
   await page.keyboard.press('Enter')
+  // Editing Effort in Agent mode made the other mode dirty, so confirming the cross-mode prompt launches Terminal.
+  const crossModeDialog = page.getByRole('dialog', { name: 'Confirm draft change' })
+  await expect(crossModeDialog).toBeVisible()
+  await crossModeDialog.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect(activeXterm(page)).toBeVisible()
   await expect(page.getByTestId('tab-chip-count')).toHaveText('2')
 })

@@ -29,7 +29,7 @@ import { installTestBridge, seedWorkspace } from '~/test-support/crdtBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { isDefinitiveTabCreationError, useTabCreation } from './useTabCreation'
+import { agentRequestKey, isDefinitiveTabCreationError, useTabCreation } from './useTabCreation'
 
 const mockOpenAgent = vi.fn()
 const mockOpenTerminal = vi.fn()
@@ -1702,35 +1702,75 @@ describe('draft creation', () => {
     expect(s.focusEditor).not.toHaveBeenCalled()
   })
 
-  it('generates initialMessageId for attachment-only launches and distinguishes attachments with different bytes', async () => {
+  it('generates initialMessageId for attachment-only launches, reuses retry identity for identical bytes, distinguishes differing bytes, and keeps requestKey compact on 1 MiB attachments', async () => {
     const s = setup()
-    mockOpenAgent.mockImplementation((_w, req) => s.agentReply(req, true))
-    const pngA = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x01])
-    const pngB = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x02])
+    const oneMiBA = new Uint8Array(1024 * 1024)
+    oneMiBA[0] = 0x89
+    oneMiBA[oneMiBA.length - 1] = 0x01
+    const oneMiBB = new Uint8Array(1024 * 1024)
+    oneMiBB[0] = 0x89
+    oneMiBB[oneMiBB.length - 1] = 0x02
 
-    await s.coordinator.openAgent({
+    const reqA = create(OpenAgentRequestSchema, {
+      ...s.request,
+      initialMessage: '',
+      initialAttachments: [
+        { filename: 'shot.png', mimeType: 'image/png', data: oneMiBA },
+      ],
+    })
+    const reqB = create(OpenAgentRequestSchema, {
+      ...s.request,
+      initialMessage: '',
+      initialAttachments: [
+        { filename: 'shot.png', mimeType: 'image/png', data: oneMiBB },
+      ],
+    })
+    const keyA = agentRequestKey(reqA)
+    const keyB = agentRequestKey(reqB)
+    expect(keyA.length).toBeLessThan(512)
+    expect(keyA).not.toBe(keyB)
+
+    // Fail first attempt with a transport ChannelError so the operation stays in `operations`.
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('transport', 'disconnected'))
+    const ok1 = await s.coordinator.openAgent({
       ...s.origin,
       request: {
         ...s.request,
         initialAttachments: [
-          { filename: 'shot.png', mimeType: 'image/png', data: pngA },
+          { filename: 'shot.png', mimeType: 'image/png', data: oneMiBA },
         ],
       },
     })
+    expect(ok1).toBe(false)
     expect(sentAgent(0).initialMessageId).toBeTruthy()
     expect(sentAgent(0).initialAttachments).toHaveLength(1)
 
+    // Retrying with identical bytes reuses the same creation.tabId and initialMessageId.
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('transport', 'disconnected'))
     await s.coordinator.openAgent({
       ...s.origin,
       request: {
         ...s.request,
         initialAttachments: [
-          { filename: 'shot.png', mimeType: 'image/png', data: pngB },
+          { filename: 'shot.png', mimeType: 'image/png', data: oneMiBA },
         ],
       },
     })
-    expect(mockOpenAgent).toHaveBeenCalledTimes(2)
-    expect(sentAgent(1).initialMessageId).toBeTruthy()
-    expect(sentAgent(1).initialMessageId).not.toBe(sentAgent(0).initialMessageId)
+    expect(sentAgent(1).creation?.tabId).toBe(sentAgent(0).creation?.tabId)
+    expect(sentAgent(1).initialMessageId).toBe(sentAgent(0).initialMessageId)
+
+    // Retrying with different bytes (same filename/mime/size) allocates a distinct creation.tabId and initialMessageId.
+    mockOpenAgent.mockImplementationOnce((_w, req) => s.agentReply(req, true))
+    await s.coordinator.openAgent({
+      ...s.origin,
+      request: {
+        ...s.request,
+        initialAttachments: [
+          { filename: 'shot.png', mimeType: 'image/png', data: oneMiBB },
+        ],
+      },
+    })
+    expect(sentAgent(2).creation?.tabId).not.toBe(sentAgent(0).creation?.tabId)
+    expect(sentAgent(2).initialMessageId).not.toBe(sentAgent(0).initialMessageId)
   })
 })

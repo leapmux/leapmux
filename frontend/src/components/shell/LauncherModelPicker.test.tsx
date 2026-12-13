@@ -79,6 +79,13 @@ describe('LauncherModelPicker', () => {
     fireEvent.click(trigger)
     const search = screen.getByTestId('launcher-model-picker-search')
 
+    // Filter by provider name ("codex") matches Codex models while hiding Claude models.
+    fireEvent.input(search, {
+      target: { value: 'codex' },
+    })
+    expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-opus`)).toBeNull()
+    expect(screen.getByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)).toBeInTheDocument()
+
     // Filter by model name from another provider.
     fireEvent.input(search, {
       target: { value: 'gpt-5.4' },

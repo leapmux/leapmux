@@ -449,7 +449,13 @@ test('persists local draft text across immediate page.reload without blocking be
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
 
   // Immediate reload must not trigger a beforeunload prompt and must restore the draft.
+  const dialogs: string[] = []
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.type())
+    void dialog.accept()
+  })
   await page.reload()
+  expect(dialogs).toEqual([])
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
   await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Persist across reload')
 })
@@ -482,6 +488,16 @@ test('discards a dirty draft immediately with dynamic TabBar label, dirty dot, m
   await page.locator('output:not([data-exiting]) [data-toast-action]').filter({ hasText: 'Undo' }).click()
   await expect(page.getByTestId('draft-tab')).toHaveCount(1)
   await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Undo this draft')
+
+  // Closing again and waiting past the 5s Undo toast expiry makes $mod+z a no-op.
+  await page.keyboard.press(`${PLATFORM_MOD}+w`)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+  const undoToastAction = page.locator('output:not([data-exiting]) [data-toast-action]').filter({ hasText: 'Undo' })
+  await expect(undoToastAction).toBeVisible()
+  await expect(undoToastAction).toHaveCount(0, { timeout: 8_000 })
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press(`${PLATFORM_MOD}+z`)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(0)
 })
 
 test('delivers a pre-launch image attachment atomically with the initial message', async ({ page, authenticatedEmptyWorkspace, modelScript }) => {
@@ -508,7 +524,9 @@ test('delivers a pre-launch image attachment atomically with the initial message
   await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill(modelScript.prompt('Inspect this screenshot'))
   await launcher.getByTestId('launch-agent').click()
   await expect(page.getByTestId('tab')).toHaveCount(1)
-  await expect(userBubbles(page).filter({ hasText: 'Inspect this screenshot' })).toHaveCount(1)
+  const sentBubble = userBubbles(page).filter({ hasText: 'Inspect this screenshot' })
+  await expect(sentBubble).toHaveCount(1)
+  await expect(sentBubble).toContainText('prelaunch-shot.png')
   await expect(page.getByText('Image received in first turn.', { exact: true }).first()).toBeVisible()
 })
 

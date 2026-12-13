@@ -49,11 +49,23 @@ function applyOptionOverride(
   value: string,
 ): Record<string, string> {
   const next: Record<string, string> = { ...currentOverrides }
-  const writeGroup = (id: string, val: string, groups: AvailableOptionGroup[]) => {
-    const group = optionGroup(groups, id)
-    const baseline = baselineInitial !== undefined
-      ? baselineInitial[id]
-      : (group?.currentValue || group?.defaultValue)
+  // Resolve non-fork baselines without overlaying currentOverrides[id] onto
+  // currentValue: model reads directly from baseGroups, while model-dependent
+  // sub-groups project only the active model override so their catalog
+  // currentValue stays untouched.
+  const baselineFor = (id: string): string | undefined => {
+    if (baselineInitial !== undefined)
+      return baselineInitial[id]
+    if (id === OPTION_ID_MODEL)
+      return optionGroup(baseGroups, OPTION_ID_MODEL)?.currentValue
+    const activeModel = next[OPTION_ID_MODEL]
+    const baselineGroups = activeModel
+      ? projectOptionGroups(baseGroups, { [OPTION_ID_MODEL]: activeModel })
+      : baseGroups
+    return optionGroup(baselineGroups, id)?.currentValue
+  }
+  const writeGroup = (id: string, val: string) => {
+    const baseline = baselineFor(id)
     if (!val || (baseline !== undefined && val === baseline))
       delete next[id]
     else
@@ -64,12 +76,12 @@ function applyOptionOverride(
     ...baselineInitial,
     ...next,
   })
-  writeGroup(groupId, value, beforeGroups)
+  writeGroup(groupId, value)
 
   const chosenGroup = optionGroup(beforeGroups, groupId)
   const chosenOption = chosenGroup?.options.find(o => o.id === value)
   for (const effect of chosenOption?.clears ?? [])
-    writeGroup(effect.groupId, effect.value, beforeGroups)
+    writeGroup(effect.groupId, effect.value)
 
   if (groupId === OPTION_ID_MODEL) {
     const afterGroups = projectOptionGroups(baseGroups, {

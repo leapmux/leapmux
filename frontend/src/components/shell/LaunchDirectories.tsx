@@ -53,7 +53,12 @@ export function useLaunchLocation(binding: LaunchBinding, dialog: WorkerDialog) 
   })
   const reset = () => {
     gitMode.handleGitModeChange({ mode: GitMode.Current })
-    edit({ resume: '', git: undefined, checkoutPinId: '' })
+    edit({
+      resume: '',
+      git: undefined,
+      checkoutPinId: '',
+      initialGitMode: GitMode.Current,
+    })
   }
   function setWorkerId(id: string, canChange = () => !disposed && binding.isEditing()) {
     if (worker.workerId() === id)
@@ -81,6 +86,7 @@ export function useLaunchLocation(binding: LaunchBinding, dialog: WorkerDialog) 
           options: {},
           startupOptions: {},
           shell: '',
+          initialShell: undefined,
           shellStartDir: '',
           provider: undefined,
           lastProvider: undefined,

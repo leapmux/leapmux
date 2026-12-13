@@ -178,7 +178,7 @@ function deserializeGitIntent(raw: unknown): GitModeIntent | undefined {
   }
 }
 
-function serializeForm(form: DraftForm): PersistedDraftForm {
+function serializeForm(form: DraftForm, origin: DraftSeed): PersistedDraftForm {
   const directoriesByWorker: PersistedDraftForm['directoriesByWorker'] = {}
   for (const [workerId, entry] of Object.entries(form.directoriesByWorker)) {
     if (entry) {
@@ -209,7 +209,10 @@ function serializeForm(form: DraftForm): PersistedDraftForm {
     directoriesByWorker,
     url: form.url,
     networkWorkerId: form.networkWorkerId,
-    shell: form.shell,
+    // Omit an untouched auto-loaded default shell so reload does not treat it as an explicit edit.
+    shell: form.initialShell !== undefined && form.shell === form.initialShell && form.shell !== (origin.shell ?? '')
+      ? ''
+      : form.shell,
     shellStartDir: form.shellStartDir,
     options,
     startupOptions,
@@ -445,10 +448,10 @@ export function serializeDraftTabs(drafts: DraftTabStore, now = Date.now()): Per
       ? { parentTabId: d.parentTabId }
       : {}),
     forms: {
-      agent: serializeForm(d.forms.agent),
-      terminal: serializeForm(d.forms.terminal),
-      browser: serializeForm(d.forms.browser),
-      file: serializeForm(d.forms.file),
+      agent: serializeForm(d.forms.agent, d.origin),
+      terminal: serializeForm(d.forms.terminal, d.origin),
+      browser: serializeForm(d.forms.browser, d.origin),
+      file: serializeForm(d.forms.file, d.origin),
     },
     implicit: d.implicit,
     review: d.review,
@@ -659,5 +662,22 @@ export function createDraftTabsPersistence(drafts: DraftTabStore, opts: DraftTab
     window.removeEventListener('pagehide', onPageHide)
     document.removeEventListener('visibilitychange', onVisibilityChange)
     drafts.clearAccount()
+  })
+}
+
+/**
+ * Register a `beforeunload` warning only while at least one draft has a
+ * pending launch or in-memory file attachments that cannot survive reload.
+ */
+export function useDraftBeforeUnloadGuard(drafts: DraftTabStore): void {
+  createEffect(() => {
+    if (!drafts.pending().length && !drafts.hasUnsavedAttachments())
+      return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    onCleanup(() => window.removeEventListener('beforeunload', warn))
   })
 }

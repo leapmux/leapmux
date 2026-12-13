@@ -1550,4 +1550,36 @@ describe('GitOptions automatic base selection', () => {
     expect(input.value).toBe('second-branch')
     expect(intents[intents.length - 1]?.worktreeBranch).toBe('second-branch')
   })
+
+  it('renders chip variant with branch + mode label, hides sub-panel in Current, shows it on non-Current, and fires onClose', () => {
+    prepareGitMocks()
+    const [mode, setMode] = createSignal(GitMode.Current)
+    const onClose = vi.fn()
+    render(() => (
+      <GitOptions
+        variant="chip"
+        workerId="w1"
+        selectedPath="/repo"
+        gitInfo={makeGitInfo({ currentBranch: 'feature/chips' })}
+        gitMode={mode}
+        onGitModeChange={intent => setMode(intent.mode)}
+        onClose={onClose}
+      />
+    ))
+    const trigger = screen.getByTestId('git-mode-trigger')
+    expect(trigger).toHaveTextContent('feature/chips')
+    expect(trigger).toHaveTextContent('Use current state')
+    expect(screen.queryByLabelText('Branch Name')).toBeNull()
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create new branch', hidden: true }))
+    expect(trigger).toHaveTextContent('Create new branch')
+    expect(screen.getByLabelText('Branch Name')).toBeInTheDocument()
+
+    // Closing the mode popover notifies onClose for focus restoration.
+    const menu = document.querySelector<HTMLElement>('[popover]')
+    expect(menu).not.toBeNull()
+    menu!.showPopover()
+    menu!.hidePopover()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 })

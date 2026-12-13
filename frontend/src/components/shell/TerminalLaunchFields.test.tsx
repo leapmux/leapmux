@@ -12,6 +12,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { testLaunch } from '~/test-support/launch'
+import { pickMenuValue } from '~/test-support/menu'
 /// <reference types="vitest/globals" />
 import { withPreferences } from '~/test-support/preferencesProvider'
 
@@ -393,6 +394,31 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     fireEvent.click(createButton)
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
     expect(onCreate.mock.calls[0]?.[2]).toEqual({ background: true })
+    expect(launch.draft.dirty).toBe(false)
+  })
+
+  it('syncs initialShell from the Worker defaultShell after reloading an overridden shell so reverting clears dirty', async () => {
+    const launch = testLaunch('terminal', 'w-1', '/tmp')
+    // Simulate a hydrated draft reloaded with an overridden shell ('zsh') and no persisted initialShell.
+    launch.edit({ shell: 'zsh' }, true)
+    expect(launch.form.initialShell).toBeUndefined()
+    expect(launch.draft.dirty).toBe(true)
+
+    render(withPreferences(() => (
+      <TerminalLaunchFields
+        launch={launch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+      />
+    )))
+
+    // Worker's defaultShell ('bash') arrives; shell stays 'zsh' (dirty), and reverting back to 'bash' clears dirty.
+    await waitFor(() => expect(launch.form.initialShell).toBe('bash'))
+    expect(launch.form.shell).toBe('zsh')
+    expect(launch.draft.dirty).toBe(true)
+
+    pickMenuValue('shell-select-menu', 'bash')
+    await waitFor(() => expect(launch.form.shell).toBe('bash'))
     expect(launch.draft.dirty).toBe(false)
   })
 })

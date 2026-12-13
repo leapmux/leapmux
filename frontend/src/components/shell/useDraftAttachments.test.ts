@@ -139,4 +139,47 @@ describe('useDraftAttachments', () => {
     drafts.clearAccount()
     expect(getAttachments(draftAttachmentKey(d2.id))).toHaveLength(0)
   })
+
+  it('names pasted images sequentially and handles dropped DataTransfer payloads against the combined budget', async () => {
+    const [prompt, setPrompt] = createSignal('')
+    const state = createRoot((dispose) => {
+      disposals.push(dispose)
+      return useDraftAttachments({
+        draftId: () => 'draft-paste-drop',
+        provider: () => AgentProvider.CLAUDE_CODE,
+        prompt,
+        onMetadataChange: () => {},
+      })
+    })
+
+    const pastedPng = new File([
+      new Uint8Array([0x89, 0x50, 0x4E, 0x47]),
+    ], 'image.png', { type: 'image/png' })
+    await state.addFiles([pastedPng], true)
+    expect(state.attachments()).toHaveLength(1)
+    expect(state.attachments()[0]?.filename).toBe('Pasted Image 1.png')
+    expect(getAttachments(draftAttachmentKey('draft-paste-drop'))[0]?.filename).toBe('Pasted Image 1.png')
+
+    const droppedFile = new File(['hello dropped'], 'notes.txt', { type: 'text/plain' })
+    const dt = {
+      files: [droppedFile] as unknown as FileList,
+      items: [],
+    } as unknown as DataTransfer
+    await state.addDroppedDataTransfer(dt)
+    expect(state.attachments()).toHaveLength(2)
+    expect(state.attachments()[1]?.filename).toBe('notes.txt')
+
+    // Combined prompt + dropped file size > 10 MiB must be rejected with a warning toast.
+    vi.mocked(showWarnToast).mockClear()
+    setPrompt('x'.repeat(200 * 1024))
+    const hugeDropped = new File([
+      new Uint8Array(10 * 1024 * 1024 - 100 * 1024),
+    ], 'huge.png', { type: 'image/png' })
+    await state.addDroppedDataTransfer({
+      files: [hugeDropped] as unknown as FileList,
+      items: [],
+    } as unknown as DataTransfer)
+    expect(state.attachments()).toHaveLength(2)
+    expect(showWarnToast).toHaveBeenCalled()
+  })
 })

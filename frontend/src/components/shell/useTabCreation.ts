@@ -198,7 +198,7 @@ function hashBytesFnv1aPair(data: Uint8Array): string {
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
 }
 
-function agentRequestKey(request: OpenAgentRequest): string {
+export function agentRequestKey(request: OpenAgentRequest): string {
   if (request.initialAttachments.length === 0)
     return toJsonString(OpenAgentRequestSchema, request)
   const stripped = clone(OpenAgentRequestSchema, request)

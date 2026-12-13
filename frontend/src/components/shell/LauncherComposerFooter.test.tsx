@@ -13,6 +13,7 @@ import {
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { LauncherComposerFooter, resolveFooterOverflowTier } from './LauncherComposerFooter'
 import '~/components/chat/providers/claude/plugin'
+import '~/components/chat/providers/goose/plugin'
 
 function claudeOptionGroups() {
   return [
@@ -165,5 +166,70 @@ describe('LauncherComposerFooter', () => {
     await setWidth(footer, 320)
     expect(footer).toHaveAttribute('data-overflow-tier', '3')
     expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveAttribute('data-compact', 'true')
+  })
+
+  it('hides the mode chip inline when at defaultValue for providers without planMode and reveals it when overridden', async () => {
+    const groups = [
+      create(AvailableOptionGroupSchema, {
+        id: 'model',
+        label: 'Model',
+        defaultValue: 'goose-default',
+        currentValue: 'goose-default',
+        mutable: true,
+        order: 1,
+        options: [
+          create(AvailableOptionSchema, { id: 'goose-default', name: 'Goose Default' }),
+        ],
+      }),
+      create(AvailableOptionGroupSchema, {
+        id: 'permissionMode',
+        label: 'Permission Mode',
+        defaultValue: 'approve',
+        currentValue: 'approve',
+        mutable: true,
+        order: 2,
+        options: [
+          create(AvailableOptionSchema, { id: 'approve', name: 'Approve' }),
+          create(AvailableOptionSchema, { id: 'auto', name: 'Auto' }),
+        ],
+      }),
+    ]
+    const catalog = create(AvailableAgentProviderSchema, {
+      provider: AgentProvider.GOOSE,
+      optionGroups: groups,
+    })
+    const [values, setValues] = createSignal<Record<string, string>>({
+      model: 'goose-default',
+      permissionMode: 'approve',
+    })
+
+    render(() => (
+      <LauncherComposerFooter
+        provider={() => AgentProvider.GOOSE}
+        catalogs={() => [catalog]}
+        availableProviders={() => [AgentProvider.GOOSE]}
+        optionGroups={() => groups}
+        optionValues={values}
+        permissionPresets={() => []}
+        onSelectProviderModel={vi.fn()}
+        onOptionChange={vi.fn()}
+        onApplyPermissionPreset={vi.fn()}
+        hasContent={false}
+        submitDisabled={false}
+        submitting={false}
+        onSubmit={vi.fn()}
+      />
+    ))
+
+    const footer = screen.getByTestId('launcher-composer-footer')
+    await setWidth(footer, 700)
+    const moreMenu = screen.getByTestId('launcher-more-options-menu')
+    // At defaultValue ('approve'), permissionMode stays inside [...] rather than inline.
+    expect(moreMenu.querySelector('[data-testid="launcher-mode-trigger"]')).not.toBeNull()
+
+    // Overriding away from defaultValue surfaces the mode chip inline outside [...].
+    setValues({ model: 'goose-default', permissionMode: 'auto' })
+    expect(screen.queryByTestId('launcher-more-options-menu')).toBeNull()
+    expect(screen.getByTestId('launcher-mode-trigger')).toBeInTheDocument()
   })
 })
